@@ -77,6 +77,69 @@ def _amounts(breakdown):
     return {row.key: (row.lost.amount, row.alone.amount) for row in breakdown.rows}
 
 
+def test_operation_overlap_counts_full_loss_and_only_one_total(tmp_path):
+    doc = _document()
+    doc["maintenance"] = {
+        "reboot": {
+            "select": {"nodes": "X"},
+            "duration": 3,
+            "phases": [{"effect": "down"}],
+            "windows": [{"start": 2, "end": 8}],
+        }
+    }
+    doc["questions"]["time"].update(
+        maintenance=["reboot"], outages=[{"failures": "b", "start": 3, "end": 7}]
+    )
+    run = _run(tmp_path, doc)
+    key = {"kind": "work", "name": "reboot", "target": {"node": "X"}}
+    operations = netlab.losses(run, by="operation")
+    (work,) = operations.rows
+    assert work.key == key
+    assert (work.lost.amount, work.alone.amount, operations.lost.amount) == (24, 8, 40)
+    failure = netlab.losses(run, by="failure")
+    assert _amounts(failure) == {"b": (32, 16)}
+    assert (
+        failure.operation.amount,
+        failure.unknown.amount,
+        failure.no_failure.amount,
+    ) == (24, 0, 0)
+    assert netlab.losses(run, by="failure", where={"operation": key}).lost.amount == 24
+
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    screen = explorer.time_screen(by="operation", participant=dumps(key))
+    assert "operation" in screen["breakdown"]["options"]
+    assert screen["breakdown"]["rows"][0]["key"] == key
+    assert screen["breakdown"]["operation"]["exact"] == "24/1"
+
+
+def test_loss_through_undrain_is_named_until_routes_return(tmp_path):
+    doc = _document()
+    doc["domains"]["net"].update(spf_delay=1, drain={"hard": "exclude"})
+    doc["maintenance"] = {
+        "check": {
+            "select": {"nodes": "X"},
+            "duration": 3,
+            "phases": [{"drain": "hard"}],
+            "windows": [{"start": 2, "end": 8}],
+        }
+    }
+    doc["questions"]["time"].update(maintenance=["check"], outages=[])
+    run = _run(tmp_path, doc)
+    report = netlab.losses(run, by="operation")
+    assert {
+        row.key["kind"]: (row.lost.amount, row.alone.amount) for row in report.rows
+    } == {
+        "drain": (24, 24),
+        "undrain": (8, 8),
+    }
+    assert (report.lost.amount, report.operation.amount, report.unknown.amount) == (
+        32,
+        32,
+        0,
+    )
+    assert netlab.losses(run, by="operation", within=(6, 8)).operation.amount == 0
+
+
 def test_destination_restart_loss_belongs_to_the_repair_period(tmp_path):
     doc = _document()
     network = doc["network"]

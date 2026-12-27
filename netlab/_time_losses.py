@@ -36,6 +36,8 @@ _Offset = Quantity | str | int | float | Fraction
 _Window = tuple[Fraction, Fraction]
 _Leaf = tuple[str, int]
 _TimeReading = Callable[[Fraction, Fraction, Fraction, Mapping[str, Fraction]], None]
+_STARTS = {"task_start", "task_phase", "health_phase"}
+_ENDS = {"task_end", "task_return", "task_interrupt", "health_end"}
 
 
 def _bounds(window: object, unit: str, argument: str) -> _Window:
@@ -223,6 +225,84 @@ class _Failures:
         ), unknown or None in found
 
 
+def has_operations(run: TimeRun) -> bool:
+    return any(event["kind"] in _STARTS for event in run._row["events"])
+
+
+class _Operations:
+    """The active phases and their traced effects after a phase ends."""
+
+    def __init__(self, run: TimeRun, recovery: Recovery | None) -> None:
+        self.changes: dict[Fraction, list[tuple[str, int]]] = defaultdict(list)
+        self.keys: dict[str, Mapping[str, object]] = {}
+        self.active: Counter[str] = Counter()
+        if not has_operations(run):
+            return
+
+        traced: dict[int, Fraction] = defaultdict(Fraction)
+        if recovery is not None:
+            for change in recovery.changes:
+                if change.event is not None:
+                    traced[change.event] = max(
+                        traced[change.event], change.instant.amount
+                    )
+
+        running: dict[str, str] = {}
+        maintenance = run._owner_model.maintenance
+        phases: dict[str, Sequence[Mapping[str, object]]] = {}
+        for index, event in enumerate(run._row["events"]):
+            kind = event["kind"]
+            if kind not in _STARTS and kind not in _ENDS:
+                continue
+            health = kind.startswith("health_")
+            name, section, address = event["element"]["group" if health else "task"]
+            subject = _identity((health, name, section, address))
+            at = read_fraction(event["instant"])
+            previous = running.pop(subject, None)
+            if previous is not None:
+                self.changes[at].append((previous, -1))
+            if health:
+                action = "health"
+            elif kind in _STARTS:
+                if name not in phases:
+                    phases[name] = cast(
+                        Sequence[Mapping[str, object]],
+                        maintenance.value("phases", maintenance.row(name)) or (),
+                    )
+                program = phases[name]
+                action = (
+                    "drain"
+                    if program and "drain" in program[event.get("phase", 0)]
+                    else "work"
+                )
+            else:
+                action = (
+                    "undrain"
+                    if previous is not None and self.keys[previous]["kind"] == "drain"
+                    else "work"
+                )
+            target = (
+                address
+                if isinstance(address, Mapping)
+                else {section.removesuffix("s"): address}
+            )
+            key = {"kind": action, "name": name, "target": target}
+            identity = _identity(key)
+            self.keys[identity] = key
+            if kind in _STARTS:
+                running[subject] = identity
+                self.changes[at].append((identity, 1))
+            if traced[index] > at:
+                self.changes[at].append((identity, 1))
+                self.changes[traced[index]].append((identity, -1))
+
+    def advance(self, instant: Fraction) -> None:
+        for key, sign in self.changes.get(instant, ()):
+            self.active[key] += sign
+            if not self.active[key]:
+                del self.active[key]
+
+
 def _unknown_bgp(recovery: Recovery | None) -> dict[Fraction, int]:
     """The starts and stops of unknown BGP waits that led to route changes."""
     marks: dict[Fraction, int] = defaultdict(int)
@@ -285,7 +365,9 @@ def time_losses(
     leaves = len(run.leaves)
     rates = _Rates()
     failures = _Failures(run)
+    operations = _Operations(run, recovery)
     failed_with = {axis: _identity(kept[axis]) for axis in _CAUSES if axis in kept}
+    operated_with = _identity(kept["operation"]) if "operation" in kept else None
     # Without a trace, a physical change may leave the run rebuilding until
     # the recorded final convergence. The losses remain measured there.
     uncertain_since = min(failures.changes, default=covered)
@@ -306,11 +388,12 @@ def time_losses(
         certain_again,
         *delivery,
         *failures.changes,
+        *operations.changes,
         *starts,
         *unknown_bgp,
     }
     boundaries.update(window[1] for window in windows)
-    no_failure = unknown = bgp_unknown = Fraction(0)
+    no_failure = operation = unknown = bgp_unknown = Fraction(0)
     causes_known = True
     prior_loss: bool | None = False
     lost_before: bool | None = False
@@ -323,6 +406,7 @@ def time_losses(
             start, settled, end, _ = starts[instant]
             lost_before = prior_loss
         failures.advance(instant, new_period=new_period)
+        operations.advance(instant)
         for change, sign in delivery.get(instant, ()):
             rates.change(change, sign)
         observed = rates.covered == leaves
@@ -351,6 +435,8 @@ def time_losses(
             if any(_identity(cause[axis]) == value for cause in causes)
         }
         traffic.found.update(found)
+        if operated_with in operations.active:
+            traffic.found.add("operation")
         losing = rates.lost > threshold * rates.offered
         lost = rates.lost if losing else Fraction(0)
         if unresolved:
@@ -358,10 +444,14 @@ def time_losses(
             unknown += duration * lost
             if undecided > 0:
                 bgp_unknown += duration * lost
-        elif not causes:
+        elif not causes and not operations.active:
             no_failure += duration * lost
-        if len(found) != len(failed_with):
+        if len(found) != len(failed_with) or (
+            operated_with is not None and operated_with not in operations.active
+        ):
             continue
+        if operations.active:
+            operation += duration * lost
         if reading is not None:
             reading(
                 instant,
@@ -387,7 +477,15 @@ def time_losses(
                 [(keys, duration)],
                 rates.offered,
                 lost,
-                alone_known=not unresolved,
+                alone_known=not unresolved and not operations.active,
+            )
+        elif by == "operation":
+            rows.add_causes(
+                case,
+                [(tuple(operations.keys[key] for key in operations.active), duration)],
+                rates.offered,
+                lost,
+                alone_known=not unresolved and not causes,
             )
         elif by == "period":
             rows.add_causes(case, [((period,), duration)], rates.offered, lost)
@@ -425,6 +523,7 @@ def time_losses(
         volume(totals.lost),
         totals.losing,
         volume(no_failure),
+        volume(operation),
         volume(unknown),
         tuple(
             LossRow(
@@ -435,7 +534,8 @@ def time_losses(
                 rows.weight.whole[name],
                 rows.weight.alone.get(name, 0),
                 rows.present.whole[name]
-                if by != "reason" and (by not in _CAUSES or causes_known)
+                if by != "reason"
+                and (by not in (*_CAUSES, "operation") or causes_known)
                 else None,
                 rows.worst[name][1],
                 volume(rows.worst[name][0]),

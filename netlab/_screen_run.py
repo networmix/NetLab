@@ -26,13 +26,13 @@ from ._screen_time import (
     time_tracks,
 )
 from ._time_failures import failure_spans
-from ._time_losses import time_losses
+from ._time_losses import has_operations, time_losses
 from ._time_work import work_concurrency
 from .results import Quantity, Run, TimeRun
 from .views import json_value, topology_view
 
 _BREAKDOWNS: tuple[LossKey, ...] = ("element", "as", "node", "pair")
-_SELECTORS: tuple[LossKey, ...] = (*_BREAKDOWNS, "demand")
+_SELECTORS: tuple[LossKey, ...] = (*_BREAKDOWNS, "demand", "operation")
 
 
 def _index(value: int | None, size: int, name: str) -> int:
@@ -473,6 +473,9 @@ def _breakdown(
     table = model.tables()["nodes"]
     asns = {table.value("asn", index) for index in range(len(table))} - {None}
     options = [key for key in _BREAKDOWNS if key != "as" or len(asns) > 1]
+    operated = has_operations(run)
+    if operated:
+        options.append("operation")
     if by not in (*options, "demand"):
         raise ValueError("Choose a loss breakdown available in this run")
     result = (
@@ -547,6 +550,11 @@ def _breakdown(
         "no_failure": result.no_failure
         if result is not None and by == "element"
         else None,
+        **(
+            {"operation": result.operation if result is not None else None}
+            if operated
+            else {}
+        ),
         "total": total,
         "previous": max(0, offset - limit) if offset else None,
         "next": offset + limit if offset + limit < total else None,
@@ -760,6 +768,8 @@ def time_run_view(
     )
     run = ranked[0] if run is None else _index(run, len(runs), "run")
     chosen = runs[run]
+    if by == "operation" and not has_operations(chosen):
+        raise ValueError("Choose a loss breakdown available in this run")
     left, right = _window(chosen, start, end)
     begin, finish = (bound.amount for bound in chosen.covered)
     measurement = chosen.traffic
