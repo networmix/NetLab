@@ -529,6 +529,47 @@ print(view["navigation"]["counts"])
 its `name` and `type`. `netlab check` prints this list and returns it as
 `data.questions`, and the workspace has it as `questions`.
 
+`selection_counts(model)` gives the sizes of the selections that NetLab-Model resolved, and
+`attribute_value_counts(model)` lists the texts and flags in the attributes with the number
+of elements for each. Both show before a run whether a pattern or a condition finds what
+it should:
+
+```python
+from netlab_model import build_model, read_document
+from netlab.views import attribute_value_counts, selection_counts
+
+model = build_model(read_document("""
+network:
+  nodes:
+    leaf: {count: 4, attrs: {role: leaf}}
+    spine: {count: 2, attrs: {role: spine}}
+  links:
+    fabric: {ends: [leaf, spine], capacity: 100}
+failures:
+  one-spine: {nodes: "**", match: {attrs.role: spine}, any: 1}
+  one-link: {links: fabric, any: 1}
+""", name="fabric.yaml"))
+print(selection_counts(model)["failures"])
+# {'one-spine': {'nodes': 2}, 'one-link': {'links': 8}}
+print(attribute_value_counts(model))
+# {'nodes': {'role': [['leaf', 4], ['spine', 2]]}, 'links': {}, 'physical': {}}
+```
+
+The answer of `selection_counts` has the sections `domains`, `demands`, `failures`,
+`questions` and `health`, with the selections that their records state themselves. Records
+inside others and the selections of other sections, such as `maintenance`, are left out. A
+failure has the number of elements that it draws from, as `failure_pool` of NetLab-Model
+finds them: the eight links above have one name, and each can fail by itself. For a mix of
+failures, `modes` has a list for each mode, with the size of each of its failure sets. The
+`nodes` of a routing domain are its routers. A domain that also names links has no count of
+nodes, because its routers then include the ends of those links, and neither has a domain
+without routing.
+
+A number in `attribute_value_counts` is a frequency in the whole network. Nodes and links
+that hold others are not counted, and neither are the matches of a narrower selection.
+Numbers and attributes with more than 40 values are left out, so a value that is not
+listed can still be there.
+
 The view is a frame, which has either the whole topology or the neighborhood of one
 object. `navigation.mode` is `full` or `neighborhood`. In both, `counts` describes the
 whole topology and `omitted` the objects that are not in the frame, by `physical`,

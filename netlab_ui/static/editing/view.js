@@ -32,7 +32,10 @@ export function modelView(answer, draft) {
     ...network, ...kinds,
     demands: answer.demands.map(one => ({ name: one.address, from: one.sources, to: one.destinations, rate: one.rate })),
     domains: answer.domains.map(({ address, ...one }) => ({ name: address, ...one })),
-    questions: answer.questions, failures: answer.failures, modeShares: new Map(Object.entries(answer.mode_shares ?? {})), warnings: answer.warnings,
+    questions: answer.questions, failures: answer.failures, modeShares: new Map(Object.entries(answer.mode_shares ?? {})),
+    /** How many elements each selection of the file takes, what the attributes of the elements are, and the optics that a design brings. */
+    selections: answer.selections ?? {}, attributes: answer.attributes ?? {}, fabricOptics: answer.fabric_optics ?? {},
+    warnings: answer.warnings,
     times: Object.fromEntries(Object.entries(answer.times).map(([field, one]) => [field, ours(one)])),
     source: answer.source, study: Boolean(answer.rows), rows: answer.rows ?? [], row: answer.row ?? 0,
     /** The units that the file states. Those of the network, in `units`, include what NetLab takes without them. */

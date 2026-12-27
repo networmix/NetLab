@@ -301,8 +301,9 @@ and with `random_failures` over time.
 - **Model**: draw a network on a map or as a diagram, paste a list of links in CSV, text or
   GML, or generate one in steps. Every part of a model can be edited from its outline, the
   drawing, one page with all settings or the text, and each change keeps the comments and
-  the order of the file. After a change NetLab builds the first 40 rows of a study and the one
-  that you look at, and marks those that it refuses. See [Make a model of your
+  the order of the file. Beside a selection stands the number of elements that it takes.
+  After a change NetLab builds the first 40 rows of a study and the one that you look at,
+  and marks those that it refuses. See [Make a model of your
   own](ui/README.md#make-a-model-of-your-own).
 - **Map from Census data**: the step `geography_from_census` has all its settings on the
   Model page. **Build the map** shows the step that it has reached and can be stopped, and
@@ -377,6 +378,11 @@ and with `random_failures` over time.
   records](docs/python.md#run-model-jobs-in-python).
 - **Report of a running study**: the `published` event of `run_jobs` has the `report` of
   the study with the questions that its metrics read.
+- **Selections**: `netlab.views.selection_counts` gives the number of elements that the
+  selections of domains, demands, failures, questions and health policies take, and
+  `attribute_value_counts` the texts and flags in the attributes of a network with their
+  frequencies. See [Inspect a prepared
+  topology](docs/python.md#inspect-a-prepared-topology).
 - **Recipe preview**: `preview` can build through a selected step, reuse completed steps,
   report progress and cancel a running build. See [Build a recipe prefix and resume
   it](docs/python.md#build-a-recipe-prefix-and-resume-it).

@@ -11,6 +11,11 @@ export class Node {
   replaceChildren(...nodes) { this.children = nodes; }
   addEventListener(name, run) { this.listeners[name] = run; }
   matches() { return true; }
+  closest() { return null; }
+  hasAttribute(name) { return name in this.attributes; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  setCustomValidity() {}
+  dispatchEvent() { return true; }
   set textContent(text) { this.replaceChildren(text); }
   get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
 }
