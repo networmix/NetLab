@@ -69,6 +69,7 @@ _POST_ROUTES = {
     "/api/v1/preview/drawing": "preview_drawing",
     "/api/v1/preview/changes": "preview_changes",
     "/api/v1/preview/over-time": "preview_over_time",
+    "/api/v1/preview/over-time/check": "check_over_time",
     "/api/v1/preview/row": "preview_row",
     "/api/v1/preview/objects": "preview_objects",
     "/api/v1/preview/facts": "preview_facts",
@@ -84,6 +85,7 @@ _EDITOR_ROUTES = {
     "/api/v1/preview/drawing",
     "/api/v1/preview/changes",
     "/api/v1/preview/over-time",
+    "/api/v1/preview/over-time/check",
     "/api/v1/preview/row",
     "/api/v1/preview/objects",
     "/api/v1/preview/facts",
@@ -92,6 +94,14 @@ _EDITOR_ROUTES = {
     "/api/v1/save",
     "/api/v1/import-list",
 }
+_INSPECTIONS = {
+    "preview",
+    "preview_drawing",
+    "preview_cable_routes",
+    "preview_over_time",
+    "check_over_time",
+}
+"""What a page can stop by the ID that it gives."""
 _TERMINAL = {"cancelled", "completed", "failed"}
 
 Assets = dict[str, tuple[str, bytes]]
@@ -435,7 +445,7 @@ class Handler(BaseHTTPRequestHandler):
                 else _BODY_LIMIT
             )
             body = self._body(limit, editor=editor)
-            if action in {"preview", "preview_drawing", "preview_cable_routes"}:
+            if action in _INSPECTIONS:
                 inspections = self.headers.get_all("X-NetLab-Inspection", [])
                 if len(inspections) > 1:
                     raise WorkspaceError("Expected a single inspection ID")

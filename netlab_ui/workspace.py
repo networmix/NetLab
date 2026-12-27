@@ -45,6 +45,8 @@ MAX_INVENTORY = 512
 MAX_ROWS = 32
 MAX_INPUTS = 64
 MAX_CAUSES = 256
+_CHECK_SECONDS = 300
+"""The most time for the simulator to check a question. The person can stop it."""
 BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
 MAX_SOLVE_SECONDS = 3600
@@ -1874,6 +1876,8 @@ class Workspace:
         required: frozenset[str] = frozenset(),
         *,
         inspection: object = None,
+        background: bool = False,
+        seconds: int | None = None,
     ) -> dict:
         """Read a draft with its selected inputs, for the preview and for its pages."""
         request = _body(body, _DRAFT | required, _AUXILIARY | options)
@@ -1885,7 +1889,7 @@ class Workspace:
             for name in _ROUTE_ENDS:
                 _text(choices[name])
         values: tuple = ({**choices, "build_timeout": self._draft_seconds},)
-        with self._reading(inspection) as stop:
+        with self._reading(inspection, background=background) as stop:
             with self._changed:
                 project = self._project
                 entry = self._entry(request["id"], "model", "recipe")
@@ -1935,7 +1939,7 @@ class Workspace:
                 source=project.path.joinpath(*entry.relative),
                 closing=self._closing,
                 cancel=stop,
-                seconds=self._draft_seconds + 5,
+                seconds=self._draft_seconds + 5 if seconds is None else seconds,
             )
             with self._changed:
                 _check_cancelled(stop)
@@ -2028,14 +2032,34 @@ class Workspace:
             body, "changes", frozenset({"row"}), frozenset({"before"})
         )
 
-    def preview_over_time(self, body: object) -> dict:
+    def preview_over_time(self, body: object, *, inspection: object = None) -> dict:
         """Say what a draft needs to follow one failure of a question over time."""
+        return self._time_question("over_time", body, inspection)
+
+    def check_over_time(self, body: object, *, inspection: object = None) -> dict:
+        """Let the simulator check that question while nobody asks for anything else."""
+        return self._time_question(
+            "check_over_time",
+            body,
+            inspection,
+            background=True,
+            seconds=self._draft_seconds + _CHECK_SECONDS,
+        )
+
+    def _time_question(
+        self, operation: str, body: object, inspection: object, **limits: Any
+    ) -> dict:
         if isinstance(body, dict):
             _text(body.get("question"))
             _text(body.get("name"))
             _items(body.get("causes"), MAX_CAUSES)
         return self._inspect_draft(
-            body, "over_time", frozenset(), frozenset({"question", "causes", "name"})
+            body,
+            operation,
+            frozenset(),
+            frozenset({"question", "causes", "name"}),
+            inspection=inspection,
+            **limits,
         )
 
     def preview_objects(self, body: object) -> dict:

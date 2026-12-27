@@ -1,6 +1,7 @@
 """The workspace answers the pages of one record by the id of its file."""
 
 import json
+from contextlib import closing
 
 import pytest
 import yaml
@@ -120,6 +121,7 @@ def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path):
     )
     assert question["value"]["type"] == "loss_over_time"
     spf = {"label": "SPF delay", "value": 0.5, "unit": "s", "stated": True}
+    spf |= {"field": "spf_delay", "required": False}
     assert spf | {"targets": ["all"], "count": 1} in found["times"]
     assert [
         (one["value"], one["targets"])
@@ -136,3 +138,55 @@ def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path):
         True,
         [],
     )
+
+
+def test_a_missing_spf_delay_is_asked_for_and_the_check_is_a_request_of_its_own(
+    tmp_path,
+):
+    path = tmp_path / "model.yaml"
+    timers = {"nodes": "**", "set": {"detection_time": 1, "fib_update_time": 1}}
+    model = _MODEL | {
+        "units": {"rate": "Gb/s", "time": "s", "resolution": 0.0009765625},
+        "rules": [timers],
+        "domains": {"group": {"domains": {"all": _MODEL["domains"]["all"]}}},
+    }
+    cause = {"failure": "any", "effect": "down", "element": {"link": "one"}}
+    path.write_text(yaml.safe_dump(model))
+    with closing(open_workspace(path)) as workspace:
+        (key,) = [
+            one["id"]
+            for one in workspace.project_view()["inventory"]
+            if one["name"] == path.name
+        ]
+        source = workspace.source({"id": key})
+        body = {
+            "id": key,
+            "revision": source["revision"],
+            "question": "q",
+            "causes": [cause],
+            "name": "model",
+        }
+
+        def ask(document, check=False):
+            text = {"text": yaml.safe_dump(document)}
+            call = workspace.check_over_time if check else workspace.preview_over_time
+            return call(body | text)
+
+        found = ask(model)
+        (required,) = found["required"]
+        assert required == {
+            "path": ["domains", "group", "domains", "all", "spf_delay"],
+            "label": "SPF delay",
+            "unit": "s",
+            "target": "group/all",
+        }
+        assert all(change["value"] is not None for change in found["changes"])
+        model["domains"]["group"]["domains"]["all"]["spf_delay"] = 2
+        again = ask(model)
+        assert again["required"] == []
+        assert ask(model, check=True) == {"question": again["question"]}
+        workspace.cancel_inspection({"id": "left"})
+        with pytest.raises(WorkspaceError, match="cancelled"):
+            workspace.check_over_time(
+                body | {"text": yaml.safe_dump(model)}, inspection="left"
+            )

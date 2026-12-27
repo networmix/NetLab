@@ -249,13 +249,9 @@ def _changes(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     return model_changes(before, after)
 
 
-def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
-    """Name the question that follows a failure of a draft over time, and its changes."""
-    from netlab_model import fields
-
+def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
+    """The model of a draft and the question that follows one failure of it over time."""
     from netlab import failure_over_time
-
-    from ._changes import _plain
 
     _, prepared = study_rows(job, inputs, text)
     declared, row = prepared["rows"], 0
@@ -266,38 +262,74 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
         row = names.index(options["name"])
     model, _ = _draft(job, inputs, text, row, build_timeout=options["build_timeout"])
     found = failure_over_time(model, options["question"], options["causes"])
-    labels = {one.path.split(".", 1)[-1]: one.label for one in fields()}
+    return model, found, declared is not None
+
+
+def _place(section: str, address: str, field: str | None) -> list[str]:
+    """Where the document has an element. Its groups have the section inside them."""
+    *groups, name = address.split("/")
+    inner = [step for group in groups for step in (group, section)]
+    return [section, *inner, name, *(field.split(".") if field else ())]
+
+
+def _check_over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
+    """Let the simulator refuse the question that a draft would get."""
+    from netlab import check_failure_over_time
+
+    model, found, _ = _proposal(text, job, inputs, options)
+    check_failure_over_time(model, found)
+    return {"question": found.question}
+
+
+def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
+    """Name the question that follows a failure of a draft over time, and its changes."""
+    from netlab_model import fields
+
+    from ._changes import _plain
+
+    _, found, study = _proposal(text, job, inputs, options)
+    parts = (one.path.split(".", 1) + [one.label] for one in fields())
+    known = {part[1]: (part[0], part[-1]) for part in parts if len(part) == 3}
     # Most nodes have the same times, so each value is told once with what has it.
     times: dict[tuple, list[str]] = {}
     for one in found.times:
-        times.setdefault((one.field, one.value, one.unit, one.stated), []).append(
-            one.target
-        )
+        key = one.field, one.value, one.unit, one.stated, one.required
+        times.setdefault(key, []).append(one.target)
     return {
-        "study": declared is not None,
+        "study": study,
         "question": found.question,
         "exists": found.exists,
         "changes": [
             {
-                "path": [
-                    one.kind,
-                    one.address,
-                    *(one.field.split(".") if one.field else ()),
-                ],
+                "path": _place(one.kind, one.address, one.field),
                 "value": _plain(one.after),
             }
             for one in found.changes
+            if one.after is not None
+        ],
+        # Nobody but the person knows these, so they have no value here.
+        "required": [
+            {
+                "path": _place(f"{known[one.field][0]}s", one.target, one.field),
+                "label": known[one.field][1],
+                "unit": one.unit,
+                "target": one.target,
+            }
+            for one in found.times
+            if one.required
         ],
         "times": [
             {
-                "label": labels.get(field, field),
+                "field": field,
+                "label": known[field][1] if field in known else field,
                 "value": _plain(value),
                 "unit": unit,
                 "stated": stated,
+                "required": required,
                 "targets": targets[:_TARGETS],
                 "count": len(targets),
             }
-            for (field, value, unit, stated), targets in times.items()
+            for (field, value, unit, stated, required), targets in times.items()
         ],
     }
 
@@ -359,6 +391,8 @@ def _render(operation: str, values: tuple) -> dict:
         return _changes(*values)
     if operation == "over_time":
         return _over_time(*values)
+    if operation == "check_over_time":
+        return _check_over_time(*values)
     if operation in ("validate", "preview", "drawing", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}

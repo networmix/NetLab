@@ -1,35 +1,30 @@
 // Follows the failure of a case over time: writes the question into the model, saves it and runs it. NetLab says what
 // the question is and what it needs. Nothing is written before the person has seen it.
-import { button, dialog, element, form } from "../../frame/controls.js";
-import { Draft, addedLines } from "../../editing/draft.js";
+import { button, dialog, element, field, form, input } from "../../frame/controls.js";
+import { addedLines } from "../../editing/draft.js";
 import { inputsOf } from "../model/inputs.js";
+import { amount } from "../model/parts.js";
 import { save } from "../model/save.js";
 import { time } from "../../metrics/values.js";
+import { createProposal, readings } from "./proposal.js";
 import { text } from "./text.js";
 
 const words = text.simulate;
-/** All that the pages of a failure show. A study keeps what its file asks for. */
-const readings = { delivery: true, loads: true, recovery: true };
 const settings = { outputs: { loads: true, cost_distribution: true, reference_cost: true }, time_outputs: { ...readings, tables_at: [] } };
-
-/** The text with the changes that NetLab names, and nothing else changed. */
-export function written(before, { changes, study }) {
-  const draft = new Draft(before);
-  for (const { path, value } of changes) draft.put(path, value);
-  if (study) for (const [name, value] of Object.entries(readings)) if (!draft.value(["study", "time_outputs", name])) draft.put(["study", "time_outputs", name], value);
-  return draft;
-}
 
 const said = (value, unit) => typeof value === "number" ? time(value, unit) : String(value);
 
-/** What the run will take from the file, and the lines that it adds there. */
-function preview(answer, lines, unsaved) {
+/** What the run will take from the file, and the lines that it adds there. A value that waits for the person is empty. */
+function preview({ answer, next, step }, unsaved) {
+  const lines = addedLines(next), open = step === "needed" || step === "asking";
+  const value = one => open && one.field === "horizon" && !one.stated ? words.later : one.value === null ? words.missing : said(one.value, one.unit);
   return [
     element("table", { class: "facts", "aria-label": words.times }, element("thead", {}, element("tr", {}, element("th", {}, words.time), element("th", {}, words.of), element("th", { class: "number" }, words.value), element("th", {}, words.from))),
-      element("tbody", {}, ...answer.times.map(one => element("tr", {}, element("td", {}, one.label), element("td", {}, one.count > one.targets.length ? words.many(one.count) : one.targets.join(", ")),
-        element("td", { class: "number" }, one.value === null ? words.missing : said(one.value, one.unit)), element("td", {}, one.stated ? words.file : words.standard))))),
-    lines.length ? element("h3", {}, words.adds) : element("p", {}, words.exists(answer.question)),
+      element("tbody", {}, ...answer.times.filter(one => !one.required).map(one => element("tr", {}, element("td", {}, one.label), element("td", {}, one.count > one.targets.length ? words.many(one.count) : one.targets.join(", ")),
+        element("td", { class: "number" }, value(one)), element("td", {}, one.stated ? words.file : words.standard))))),
+    lines.length ? element("h3", {}, words.adds) : "",
     lines.length ? element("pre", { class: "added", tabindex: 0, "aria-label": words.adds }, ...lines.map(one => element("div", {}, element("span", { class: "line" }, String(one.number)), one.text))) : "",
+    answer.exists ? element("p", {}, words.exists(answer.question)) : "",
     unsaved ? element("p", { class: "note" }, words.unsaved) : "",
   ];
 }
@@ -49,35 +44,59 @@ async function openModel(app, source, visit) {
 export async function simulate(app, { ask, source }, title, visit) {
   if (!await visit(openModel(app, source, visit))) return;
   const { draft } = app, { id, file, text: before, changed: unsaved } = draft;
-  let answer;
+  let body, first;
   try {
     const inputs = await visit(inputsOf(app, before, id, visit));
-    answer = await visit.request("/preview/over-time", { id, revision: draft.revision, text: before, ...inputs, name: source.row, ...ask });
+    body = { id, revision: draft.revision, text: before, ...inputs, name: source.row, ...ask };
+    first = await visit.request("/preview/over-time", body);
   } catch (error) {
     if (error.name === "AbortError") throw error;
     app.say(error.message, button(words.model, () => app.open("model", { file: draft.file })));
     return;
   }
-  const next = written(before, answer), changed = next.file !== before;
-  let saved = { file, id, revision: draft.revision };
-  const sheet = dialog(title, form("simulate", preview(answer, addedLines(next), unsaved), changed || unsaved ? words.save : words.run, [button(words.cancel, () => sheet.close())], async () => {
-    if (app.running) return words.busy;
-    // The person has agreed, so the rest goes on also when another page is opened.
-    try {
-      const inputs = await inputsOf(app, next.file, id, app);
-      if (draft.id !== id || draft.text !== before) return words.moved;
-      draft.edit(next.file);
-      if (draft.changed) saved = await save(app, app);
-      await app.run({ [answer.study ? "study" : "model"]: { id, revision: saved.revision, ...inputs, ...answer.study ? {} : { settings } } },
-        { page: "case", row: answer.study ? source.row : null, state: { question: answer.question } });
-    } catch (error) {
-      if (draft.id === id && draft.changed && draft.text === next.file) draft.edit(before);
-      return error.message;
-    }
-    sheet.close();
-    if (changed) app.say(words.saved(file), button(words.undo, () => undo(app, saved, next.file, before)));
-    return null;
-  }));
+  let saved = { file, id, revision: draft.revision }, since = 0, clock = null, typing = null;
+  const shown = element("div", {}), status = element("p", { class: "note check", role: "status" }), boxes = first.required.map(() => input({ inputmode: "decimal" }));
+  const proposal = createProposal({ body, first, request: app.request, onChange });
+  const fill = () => proposal.fill(boxes.map(box => amount(box.value) ?? NaN));
+  const sheet = dialog(title, form("simulate", [...first.required.map((one, i) => field(words.required(one.label, one.target), boxes[i], words.unknown, element("span", {}, one.unit))), shown, status],
+    words.run, [button(words.cancel, () => sheet.close())], async () => {
+      const { step, answer, next } = proposal.state;
+      if (step !== "ready") return null;
+      if (app.running) return words.busy;
+      const changed = next.file !== before;
+      // The person has agreed, so the rest goes on also when another page is opened.
+      try {
+        const inputs = await inputsOf(app, next.file, id, app);
+        if (draft.id !== id || draft.text !== before) return words.moved;
+        draft.edit(next.file);
+        if (draft.changed) saved = await save(app, app);
+        await app.run({ [answer.study ? "study" : "model"]: { id, revision: saved.revision, ...inputs, ...answer.study ? {} : { settings } } },
+          { page: "case", row: answer.study ? source.row : null, state: { question: answer.question } });
+      } catch (error) {
+        if (draft.id === id && draft.changed && draft.text === next.file) draft.edit(before);
+        return error.message;
+      }
+      sheet.close();
+      if (changed) app.say(words.saved(file), button(words.undo, () => undo(app, saved, next.file, before)));
+      return null;
+    }), { onClose: end });
+  const send = sheet.querySelector("button[type=submit]");
+  for (const box of boxes) box.addEventListener("input", () => { send.disabled = true; clearTimeout(typing); typing = setTimeout(fill, 400); });
+  visit.signal.addEventListener("abort", () => sheet.close(), { once: true });
+
+  function end() { clearTimeout(typing); clearInterval(clock); proposal.end(); }
+  function onChange(state) {
+    const { step, next, problem, again } = state, tell = () => { status.textContent = words.steps[step](Math.round((Date.now() - since) / 1000)); };
+    shown.replaceChildren(...preview(state, unsaved));
+    clearInterval(clock);
+    since = Date.now();
+    if (step === "refused") status.replaceChildren(problem, " ", again ? button(words.again, fill, { class: "quiet" }) : ""); else tell();
+    if (step === "checking") clock = setInterval(tell, 1000);
+    status.classList.toggle("problem", step === "refused");
+    send.disabled = step !== "ready";
+    send.textContent = next.file !== before || unsaved ? words.save : words.run;
+  }
+  fill();
 }
 
 /**
