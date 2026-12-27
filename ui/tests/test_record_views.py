@@ -300,8 +300,17 @@ def test_study_and_record_check_the_recipe_input(tmp_path):
     jobs = tuple(study.jobs)
     batch = run_jobs(jobs, steps=study.steps)
     assert batch.study and batch[jobs[0].row].status == "completed"
-    plan = tmp_path / "plan.json"
+    plan = tmp_path / "saved.plan.json"
     write_plan(plan, batch.study)
+    other = tmp_path / "other"
+    other.mkdir()
+    source.write_bytes(original + b"# another revision\n")
+    alternate = read_study_file(source, output_dir=other)
+    different = run_jobs(alternate.jobs, steps=alternate.steps)
+    assert different.study.receipts.keys() == batch.study.receipts.keys()
+    assert different.study.receipts != batch.study.receipts
+    write_plan(tmp_path / "plan.json", different.study)
+    source.write_bytes(original)
     with closing(open_workspace(tmp_path)) as opened:
         files = {one["name"]: one["id"] for one in opened.project_view()["files"]}
         requests = [{"id": files[path.name]} for path in (jobs[0].output, plan)]
@@ -326,6 +335,126 @@ def test_study_and_record_check_the_recipe_input(tmp_path):
             assert [one["name"] for one in restored["changed_inputs"]] == [
                 geography.name
             ]
+
+
+@pytest.mark.parametrize("recipe", ["external", "inline", "sdk"])
+def test_a_single_recipe_record_preserves_its_written_text(tmp_path, recipe):
+    source = tmp_path / "model.yaml"
+    step = tmp_path / "step.yaml"
+    step.write_text(yaml.safe_dump({"questions": _MODEL["questions"]}))
+    start = {key: value for key, value in _MODEL.items() if key != "questions"}
+    add = (
+        {"questions": _MODEL["questions"]}
+        if recipe == "inline"
+        else {"file": step.name}
+    )
+    original = (
+        b"\xef\xbb\xbf# authored\r\n"
+        + yaml.safe_dump(start | {"recipe": [{"add": add}]}).encode().rstrip()
+        + b"  "
+    )
+    source.write_bytes(original)
+    study = read_study_file(source, output_dir=tmp_path)
+    job = (
+        ModelJob("direct", {}, tmp_path / "direct.run.json", recipe=source, workers=1)
+        if recipe == "sdk"
+        else next(study.jobs)
+    )
+    batch = run_jobs((job,), steps=study.steps)
+    assert batch.study is None
+    run = read_run(job.output)
+    assert run.status == "completed", run.issues
+    assert run.model_text.encode() == original
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_sdk_plan_restores_the_model_of_a_published_row(tmp_path, multiple):
+    library = tmp_path / "parts.yaml"
+    library.write_text("components: {Box: {}}\n")
+    original = b"\xef\xbb\xbf# original\r\n" + yaml.safe_dump(_MODEL).encode().rstrip()
+    source = tmp_path / "model.yaml"
+    source.write_bytes(original)
+    second = source
+    if multiple:
+        second = tmp_path / "second.yaml"
+        second.write_bytes(original + b"  # second model")
+    plan = tmp_path / "saved.plan.json"
+    batch = run_jobs(
+        [
+            ModelJob(
+                f"row{index}",
+                path,
+                tmp_path / f"row{index}.run.json",
+                workers=1,
+                libraries=(library,),
+                coordinates={"design": index},
+                metrics={"delivered": "1"},
+            )
+            for index, path in enumerate((source, second))
+        ],
+        report={
+            "metrics": ["delivered"],
+            "placement": "placed",
+            "axis": "design",
+            "baseline": 0,
+        },
+        plan_path=plan,
+    )
+    assert all(row.status == "completed" for row in batch.values())
+    assert len(json.loads(plan.read_bytes())["source_texts"]) == (2 if multiple else 1)
+    from netlab import read_plan
+
+    archive = read_plan(plan)
+    assert archive.model_text("row0").encode() == original
+    assert archive.model_text() == (None if multiple else original.decode())
+    library.write_text("components: {Box: {capex: 42}}\n")
+    with closing(open_workspace(tmp_path)) as opened:
+        files = {one["name"]: one["id"] for one in opened.project_view()["files"]}
+        ref = {"id": files[plan.name]}
+        ref["revision"] = opened.screen_inputs(ref)["revision"]
+        saved = opened.screen_inputs({**ref, "restore": True})
+        if multiple:
+            assert set(saved["rows"]) == {"row0", "row1"}
+            saved = opened.screen_inputs({**ref, "restore": True, "row": "row1"})
+        assert saved["text"].encode() == second.read_bytes()
+        assert saved["source"]["name"] == second.name
+        assert [change["name"] for change in saved["changed_inputs"]] == [library.name]
+        named = opened.model_differences({"ids": [files[plan.name]]})["differences"]
+        assert named[files[plan.name]]["inputs"] == [
+            {"name": library.name, "available": True}
+        ]
+
+        # A plan saved before it embedded model text can use an adjacent receipted run.
+        legacy = json.loads(plan.read_bytes())
+        legacy["source_texts"] = []
+        plan.write_text(json.dumps(legacy))
+        ref["revision"] = opened.screen_inputs({"id": files[plan.name]})["revision"]
+        saved = opened.screen_inputs({**ref, "restore": True})
+        if multiple:
+            assert set(saved["rows"]) == {"row0", "row1"}
+            saved = opened.screen_inputs({**ref, "restore": True, "row": "row1"})
+        assert saved["text"].encode() == second.read_bytes()
+
+
+def test_restoring_a_renamed_model_keeps_the_available_library(tmp_path):
+    source = tmp_path / "model.yaml"
+    source.write_text(yaml.safe_dump(_MODEL))
+    library = tmp_path / "parts.yaml"
+    library.write_text("components: {Box: {}}\n")
+    record = tmp_path / "model.run.json"
+    run_jobs((ModelJob("r", source, record, workers=1, libraries=(library,)),))
+    original = source.read_bytes()
+    source.rename(tmp_path / "moved.yaml")
+    library.write_text("components: {Box: {capex: 42}}\n")
+    with closing(open_workspace(tmp_path)) as opened:
+        files = {one["name"]: one["id"] for one in opened.project_view()["files"]}
+        ref = {"id": files[record.name]}
+        ref["revision"] = opened.screen_inputs(ref)["revision"]
+        saved = opened.screen_inputs({**ref, "restore": True})
+        assert saved["text"].encode() == original
+        assert saved["source"]["id"] is None
+        assert saved["source"]["read"]["libraries"] == [files[library.name]]
+        assert [change["name"] for change in saved["changed_inputs"]] == [library.name]
 
 
 def test_compare_uses_the_embedded_text_only_at_the_recorded_revision(tmp_path):

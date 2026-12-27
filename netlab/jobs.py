@@ -1170,6 +1170,7 @@ def _normalize_job(
         recipe=job.recipe,
         _inputs=job._inputs,
         _study=deepcopy(job._study),
+        _study_text=None if job._declares_study() else job._study_text,
         _document=job._document,
     )
     prefix = f"Row {job.row!r}"
@@ -2119,6 +2120,7 @@ def _run_jobs(
 ) -> Batch:
     from .plan import _bind_study, _finish_study, _prepare_study, _require_model
     from .results import Batch, _PublishedRow
+    from .run_record import _model_text, _source_header
 
     records: dict[str, Run | _PublishedRow] = {}
     preparation = (
@@ -2147,6 +2149,8 @@ def _run_jobs(
     # A plan that cannot be written is an error of the finished study.
     kept = preparation is not None and not preparation.unrepresentable
     receipts: dict[str, str] = {}
+    published_sources: dict[str, dict] = {}
+    sources: dict[tuple[str, str], dict] = {}
     unsaved = False
 
     def study_so_far() -> StudyPlan:
@@ -2155,6 +2159,7 @@ def _run_jobs(
             preparation,
             tuple(plan.values()),
             receipts,
+            published_sources,
             {name for name, result in records.items() if result.status == "refused"},
         )
 
@@ -2188,6 +2193,21 @@ def _run_jobs(
         records[job.row] = run
         if preparation is not None:
             receipts[job.row] = run.content_sha256
+            if run.status == "completed" and job._study is None:
+                saved = record.record if isinstance(record, _SealedJob) else record
+                provenance = saved["provenance"]
+                source = _source_header(provenance)
+                if source is not None and (text := _model_text(provenance)) is not None:
+                    key = source["name"], source["sha256"]
+                    published_sources[job.row] = sources.setdefault(
+                        key,
+                        {
+                            "kind": "model",
+                            "path": key[0],
+                            "sha256": key[1],
+                            "text": text,
+                        },
+                    )
             unsaved = True
             if len(receipts) < len(jobs) and plan_file and plan_file.due:
                 save_plan()

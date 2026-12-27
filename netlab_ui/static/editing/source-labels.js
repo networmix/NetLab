@@ -26,7 +26,11 @@ export function recordedDifference(schema, { path: location, recorded, status })
     const unit = recorded === "*" ? text.fail.bundle : text.fail.wire;
     return `${name}: ${text.fail.unit} ${unit.toLowerCase()}`;
   }
+  if (section === "study" && name === "vars" && typeof key === "string" && Array.isArray(recorded)) {
+    return `${key}: ${recorded.join(", ")}`;
+  }
   const field = sourceFieldLabel(schema, path), prefix = section !== "recipe" && path.length >= 3 && typeof name === "string" ? `${name}: ` : "";
+  const value = Array.isArray(recorded) ? recorded.join(", ") : recorded;
   if (status === "current") return `${prefix}No ${field.toLowerCase()}`;
-  return `${prefix}${field}${recorded == null ? "" : ` ${recorded}`}`;
+  return `${prefix}${field}${value == null ? "" : ` ${value}`}`;
 }

@@ -594,6 +594,10 @@ export async function openFrame(root, { transport, files, pages }) {
         if (stage.page !== "model" || draft.file !== name) return;
       }
       if (!name || draft.size !== null) {
+        if (saved.source?.folder_source && !files.project.launch_file) {
+          await files.openFolder(saved.source.folder_source, visit);
+          if (stage.visit !== visit) return;
+        }
         draft.start();
         const inputs = chosenFileAddress(saved.source?.read, files.beside(null));
         await go("model", { left: "yaml", ...inputs }, { again: true, discard: true });

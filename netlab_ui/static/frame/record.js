@@ -138,15 +138,24 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
   function restoreButton(visit, file) {
     return button(text.record.restore, async event => {
       const control = event.currentTarget;
-      control.disabled = true;
-      try {
-        const saved = await askInputs(visit, file, { restore: true });
-        if (visit === current) await restore(visit, saved);
-      } catch (error) {
-        if (visit !== current || error.name === "AbortError") return;
-        if (isRecordChange(error)) replaced(visit);
-        else say(error.message);
-      } finally { control.disabled = false; }
+      const use = async row => {
+        control.disabled = true;
+        try {
+          const saved = await askInputs(visit, file, { restore: true, ...(row === undefined ? {} : { row }) });
+          if (visit !== current) return;
+          if (!saved.rows) { await restore(visit, saved); return; }
+          details = dialog("Choose the model of a study row", element("div", {},
+            element("div", { class: "menu-list" }, ...saved.rows.map(name => button(name, () => {
+              details.close();
+              void use(name);
+            }))), closeButton()));
+        } catch (error) {
+          if (visit !== current || error.name === "AbortError") return;
+          if (isRecordChange(error)) replaced(visit);
+          else say(error.message);
+        } finally { control.disabled = false; }
+      };
+      await use();
     });
   }
 
@@ -183,13 +192,13 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
     try {
       const replies = await Promise.all(files.map(file => askInputs(visit, file)));
       if (reading !== mine) return;
-      visit.modelRead?.(saved => modelNow(files[0], replies[0].changes, saved));
+      visit.modelRead?.(saved => modelNow(files[0], replies[0].changes, saved), replies[0].changes);
       const changes = replies.flatMap(({ changes }, at) => changes.map(change => ({ file: files[at], change, paired })));
       const key = JSON.stringify(changes);
       if (shown === key) return;
       shown = key;
       details?.close();
-      const [file] = files, use = restore && file.source ? [restoreButton(visit, file)] : [];
+      const [file] = files, use = restore && (file.source || file.kind === "plan") ? [restoreButton(visit, file)] : [];
       if (!changes.length) { show("", use, null, { beside: true }); return; }
       const differ = (count, more) => `${count} ${more}${count === 1 ? "input" : "inputs"} changed or unavailable`;
       function expand() {
@@ -222,7 +231,7 @@ export function createInputVersions(replaced, { open, again, restore, say }) {
       visit.modelRead?.(() => null);
       if (isRecordChange(error)) throw error;
       shown = null;
-      show("Input versions unavailable", restore && files[0]?.source ? [restoreButton(visit, files[0])] : []);
+      show("Input versions unavailable", restore && (files[0]?.source || files[0]?.kind === "plan") ? [restoreButton(visit, files[0])] : []);
     }
   }
 

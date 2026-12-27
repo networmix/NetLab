@@ -1178,6 +1178,16 @@ def _source_header(provenance: dict) -> dict[str, str] | None:
     return None
 
 
+def _model_text(provenance: dict) -> str | None:
+    if "source_text" in provenance:
+        return provenance["source_text"]
+    source = _source_header(provenance)
+    model = provenance.get("model", {})
+    if source is not None and source["sha256"] == model.get("sha256"):
+        return model["document"]
+    return None
+
+
 def _check_sources(provenance: dict, *, required: bool) -> None:
     count = provenance.get("results_count")
     if (required or "results_count" in provenance) and (

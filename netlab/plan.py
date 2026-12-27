@@ -147,7 +147,7 @@ class StudyPlan:
         return self._study_plan_document["receipts"].copy()
 
     def model_text(self, row: str | None = None) -> str | None:
-        """Return the exact authored study text, for a row or a single-source plan."""
+        """Return the exact authored model text, for a row or a single-source plan."""
         sources = self._study_plan_document["source_texts"]
         if row is None:
             return sources[0]["text"] if len(sources) == 1 else None
@@ -155,6 +155,11 @@ class StudyPlan:
         if job._study_text is None:
             return None
         return job._study_text.decode("utf-8")
+
+    def row_input_files(self, row: str) -> tuple[dict, ...]:
+        """Copies of the input facts recorded for a single planned row."""
+        files = self._study_plan_document["rows"][self._positions[row]]["files"]
+        return tuple(dict(fact) for fact in files)
 
     @property
     def publications(self) -> tuple[Path, ...]:
@@ -832,6 +837,7 @@ def _finish_study(
     preparation: _Preparation,
     effective: Sequence[ModelJob],
     receipts: Mapping[str, str],
+    published_sources: Mapping[str, dict],
     refused: Collection[str],
 ) -> StudyPlan:
     """The plan with the receipts so far. A row has its evidence once it is published."""
@@ -865,6 +871,17 @@ def _finish_study(
                 raise ValueError(
                     f"{fact['path']}: missing or changed study source text"
                 )
+        elif (archived := published_sources.get(job.row)) is not None:
+            fact = {k: v for k, v in archived.items() if k != "text"}
+            if fact not in row["files"]:
+                raise ValueError(
+                    f"{job.row!r}: archived model differs from its source fact"
+                )
+            key = archived["path"], archived["sha256"]
+            source = sources.get(key)
+            if source is None:
+                source = sources[key] = (archived["text"].encode("utf-8"), archived)
+            submitted = replace(submitted, _study_text=source[0])
         if published and submitted.recipe and job.build_steps:
             row["steps"] = {
                 "trace": _input(job.build_steps, "prepared build steps"),
@@ -1090,13 +1107,13 @@ def _read_plan(
             text = fact["text"]
             source = text.encode("utf-8") if isinstance(text, str) else None
             if (
-                fact["kind"] != "study"
+                fact["kind"] not in {"study", "model"}
                 or key in sources
                 or source is None
                 or _digest(source) != key[1]
             ):
                 raise ValueError("invalid or duplicate study source text")
-            sources[key] = source
+            sources[key] = fact["kind"], source
         used_sources = set()
         source_cache: dict[tuple[Path, bool], bytes] = {}
         default_limit = _default_model_limit()
@@ -1119,17 +1136,38 @@ def _read_plan(
             if job._study is not None:
                 fact = job._study_fact()
                 key = fact["path"], fact["sha256"]
-                if key not in sources or fact not in files:
+                if (
+                    key not in sources
+                    or sources[key][0] != "study"
+                    or fact not in files
+                ):
                     raise ValueError(
                         f"{fact['path']}: the row lacks its archived study source"
                     )
                 used_sources.add(key)
-                job = replace(job, _study_text=sources[key])
                 settings = job._study["settings"]
+                job = replace(job, _study_text=sources[key][1])
                 if not _same_typed(
                     {k: data["report"].get(k) for k in settings}, settings
                 ):
                     raise ValueError("study settings do not match the report")
+            elif isinstance(job.model, Path) and job.row in _mapping(data["receipts"]):
+                fact = next(
+                    (
+                        item
+                        for item in files
+                        if item["kind"] == "model" and _path(item["path"]) == job.model
+                    ),
+                    None,
+                )
+                if fact is not None:
+                    key = fact["path"], fact["sha256"]
+                    if key in sources:
+                        kind, source = sources[key]
+                        if kind != "model":
+                            raise ValueError("invalid archived model source kind")
+                        used_sources.add(key)
+                        job = replace(job, _study_text=source)
             if structure_only:
                 _declared_sources(job, files)
             else:

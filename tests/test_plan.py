@@ -380,6 +380,10 @@ def test_comparison_rejects_conflicting_versions_before_opening_runs(
     if alias == "hardlink.yaml":
         Path(alias).hardlink_to(jobs[0].model)
         grants.append(Path(alias).absolute())
+    original_path = later["files"][0]["path"]
+    for source in document["source_texts"]:
+        if source["kind"] == "model" and source["path"] == original_path:
+            source["path"] = alias
     later["job"]["model"]["path"] = alias
     later["files"][0]["path"] = alias
     encoded = json.dumps(document).encode()
