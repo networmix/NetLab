@@ -3478,6 +3478,47 @@ def expect_focus_kept(page: Page) -> None:
     expect(page.locator(":focus")).to_have_count(1)
 
 
+def copy_text(page: Page, card: Locator, field: Locator) -> None:
+    """Text chosen with the mouse and copied gives no focus back to the last field."""
+    held: list[Route] = []
+    holding = True
+
+    def keep(route: Route) -> None:
+        if holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/v1/preview/drawing", keep)
+    field.fill("8")
+    page.keyboard.press("Enter")
+    title = card.get_by_role("heading").bounding_box()
+    assert title is not None
+    middle = title["y"] + title["height"] / 2
+    page.mouse.move(title["x"] + 2, middle)
+    page.mouse.down()
+    page.mouse.move(title["x"] + 80, middle)
+    page.mouse.up()
+    expect(page.locator(":focus")).to_have_count(0)
+    page.keyboard.press("ControlOrMeta+c")
+    for _ in range(WAIT // 50):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    assert held, "The check of the drawing did not wait"
+    holding = False
+    for route in held:
+        route.continue_()
+    # The answer of the check is drawn before the model can run.
+    expect(button(page, "Run")).to_be_enabled()
+    expect(page.locator("footer.status")).not_to_contain_text("Checking")
+    expect(page.locator(":focus")).to_have_count(0)
+    page.unroute("**/api/v1/preview/drawing", keep)
+    field.focus()
+    page.keyboard.press("Control+s")
+    expect(button(page, "Save")).to_be_disabled()
+
+
 def walk_model(page: Page) -> None:
     drawing = page.locator("svg.drawing:visible")
     line = drawing.get_by_role("button", name="Madrid – Paris", exact=True)
@@ -3489,12 +3530,15 @@ def walk_model(page: Page) -> None:
     line.focus()
     page.keyboard.press("Enter")
     expect(card).to_be_focused()
+    expect(card).to_have_role("group")
+    expect(card).to_have_accessible_name("Madrid – Paris")
     capacity = card.get_by_role("textbox", name="Capacity")
     tab_to(page, capacity)
-    capacity.fill("8")
+    capacity.fill("9")
     page.keyboard.press("Control+s")
     expect(button(page, "Save")).to_be_disabled()
     expect(capacity).to_be_focused()
+    copy_text(page, card, capacity)
     tab_to(page, button(card, "Close"), "Shift+Tab")
     page.keyboard.press("Escape")
     expect(card).to_be_hidden()
@@ -3517,11 +3561,13 @@ def walk_model(page: Page) -> None:
     press(button(page, "Undo"))
     expect(place).to_be_visible()
     press(button(page, "Undo"))
+    press(button(page, "Undo"))
     # Another press must not reach the next button.
     expect(button(page, "Undo")).to_be_disabled()
     expect_focus_kept(page)
     page.keyboard.press("Enter")
     expect(button(page, "Undo")).to_be_disabled()
+    press(button(page, "Redo"))
     press(button(page, "Redo"))
     expect(button(page, "Save")).to_be_disabled()
 
@@ -3570,6 +3616,9 @@ def walk_results(page: Page) -> None:
     tab_to(page, mark)
     page.keyboard.press("Enter")
     expect(page.locator(".case .side :focus")).to_have_count(1)
+    panel = page.locator(".case .side-body:focus")
+    expect(panel).to_have_role("group")
+    expect(panel).to_have_accessible_name(re.compile("^[^\n]{3,60}$"))
     page.keyboard.press("Escape")
     expect(mark).to_be_focused()
     expect(title).to_have_text("M – P fails")

@@ -7,9 +7,13 @@ const places = "header, footer, nav, aside, dialog, section:not(.page), form, ta
 /** What lies over the page or beside it, and leads back to what opened it. */
 const layers = "dialog, .menu, .popup, .help, .side";
 
-let byKeys = false, mark = null, page = () => null, ready = () => true, keeping = false;
+const moves = new Set(["Tab", "Enter", " ", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+
+let byKeys = false;  // Whether a person works with the keyboard: a key of `moves` was pressed on what has the focus, or gave it.
+let mark = null, page = () => null, ready = () => true, keeping = false;
 let tabbed = false;  // Tab was pressed and nothing has got the focus since: the person has left the page at its end.
 const left = new WeakMap();  // The mark of each page when a person went on to another one.
+let titles = 0;  // How many headings have an id by which their card is named.
 const origins = new WeakMap();  // What each card beside the page was opened from with the keyboard.
 
 const seen = node => node.isConnected && node.checkVisibility() && !node.closest("[inert]");
@@ -84,12 +88,20 @@ function settle() {
 export function watchFocus(root, { shown, whole }) {
   [page, ready] = [shown, whole];
   document.addEventListener("keydown", event => {
+    const on = document.activeElement;
     if (tabbed) mark = null;
-    byKeys = true;
     tabbed = event.key === "Tab";
+    if (!moves.has(event.key) || !on || on === document.body) return;
+    byKeys = true;
+    mark ??= remember(on);
   }, true);
-  document.addEventListener("pointerdown", () => { byKeys = false; }, true);
+  // A press of the mouse ends what the keyboard did: a control that loses the focus to it does not get it back.
+  document.addEventListener("pointerdown", () => {
+    byKeys = tabbed = false;
+    mark = null;
+  }, true);
   document.addEventListener("focusin", event => {
+    if (tabbed) byKeys = true;
     tabbed = false;
     if (!keeping) mark = remember(event.target);
   });
@@ -97,14 +109,22 @@ export function watchFocus(root, { shown, whole }) {
   return settle;
 }
 
+/** Names a card by the heading that a person sees, which can be a field with the name of the thing. */
+function entitle(card) {
+  const title = [...card.querySelectorAll("h1, h2, h3, input.title")].find(seen), field = title?.value;
+  card.setAttribute("role", "group");
+  if (field) card.setAttribute("aria-label", field); else card.removeAttribute("aria-label");
+  if (title && !field) card.setAttribute("aria-labelledby", title.id ||= `card-title-${++titles}`); else card.removeAttribute("aria-labelledby");
+}
+
 /** Moves the focus into a card that a person has opened with the keyboard, when `opened` resolves. */
 export async function enterCard(card, opened) {
-  const side = card.closest(".side");
-  if (!byKeys) { origins.delete(side); return; }
-  if (mark && mark.layer !== side) origins.set(side, mark);
+  const side = card.closest(".side"), keys = byKeys;
+  if (!keys) origins.delete(side); else if (mark && mark.layer !== side) origins.set(side, mark);
   await opened;
-  if (!seen(card) || card.contains(document.activeElement)) return;
-  stand(card).focus();
+  if (!seen(card)) return;
+  entitle(card);
+  if (keys && !card.contains(document.activeElement)) stand(card).focus();
 }
 
 /** Gives the focus back to what a closed card was opened from, if it was opened with the keyboard. */
