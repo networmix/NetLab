@@ -845,6 +845,14 @@ if __name__ == "__main__":
     assert "blackhole" in [way["outcome"] for way in view["path"]["ways"]]
 ```
 
+In `time["last_updates"]`, each router counts the demands that needed its update
+to recover. NetLab keeps the other updates at that instant and walks the paths
+with the router's old table. If any branch still loses its route, the demand
+counts here. A full link does not count as a lost route. When several updates
+are interchangeable, the first changed router from the source on the old paths
+gets the demand. If `time["last_updates_overlap"]` is true, some demands needed
+several updates and appear in more than one row.
+
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the
 end of the run, which differs if the demand changes with time. A loss that a run answers
 has the `interval` in which it held. If nobody simulated the failure and a question over

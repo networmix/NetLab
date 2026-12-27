@@ -287,6 +287,55 @@ def test_arpanet_loses_a_third_before_convergence(tmp_path):
     assert row["settled"] == 12
 
 
+@pytest.mark.parametrize(
+    ("source", "destination", "expected"),
+    [
+        # The old BBN-2 table points at the cut. The old BBN and MIT tables
+        # each send traffic back to their predecessor on the new path.
+        ("BBN-2", "RAND", {"BBN-2", "BBN", "MIT"}),
+        # Either UCLA or RAND suffices. UCLA is first from the source.
+        ("UCLA", "MIT", {"UCLA"}),
+    ],
+)
+def test_last_updates_for_one_arpanet_demand(tmp_path, source, destination, expected):
+    model = yaml.safe_load((_MODELS / "arpanet.yaml").read_text())
+    model["demands"] = {
+        "one": {"source": source, "destination": destination, "rate": 2}
+    }
+    explorer = _publish(tmp_path, model, **_ALL)
+    (row,) = explorer.failures()["list"]["rows"]
+    time = explorer.failure("loss-one-link", case=row["case"])["time"]
+    updates = time["last_updates"]
+    assert sorted(one["node"] for one in updates) == sorted(expected)
+    assert time["last_updates_overlap"] == (len(expected) > 1)
+    for one in updates:
+        assert (one["at"], one["flows"], one["leaf"]) == ("12", 1, ["one", 0])
+        assert one["steps"][-1]["node"] == one["node"]
+
+
+def test_the_new_split_at_was_still_needs_the_update_at_atl(tmp_path):
+    # WAS used to go only via ATL. Its new route also goes via NYC.
+    # Restoring WAS keeps the detour through MIA working, restoring ATL
+    # sends the part via ATL into the failed link again.
+    model = yaml.safe_load(_MODEL)
+    links = "WAS-ATL ATL-DAL DAL-PHX ATL-MIA MIA-DAL WAS-NYC NYC-CHI CHI-SEA SEA-PHX"
+    model["network"] = {
+        "nodes": {name: {} for name in links.replace("-", " ").split()},
+        "links": {
+            name: {"ends": name.split("-"), "capacity": 10, "metric": 1, "delay": 0}
+            for name in links.split()
+        },
+    }
+    model["failures"] = {"one-link": {"links": "ATL-DAL"}}
+    model["demands"] = {"big": {"source": "WAS", "destination": "PHX", "rate": 8}}
+    explorer = _publish(tmp_path, model, **_ALL)
+    (row,) = explorer.failures()["list"]["rows"]
+    time = explorer.failure("static", case=row["case"])["time"]
+    (update,) = time["last_updates"]
+    assert (update["node"], update["flows"], update["at"]) == ("ATL", 1, "3")
+    assert not time["last_updates_overlap"]
+
+
 def test_a_time_chooses_the_event_of_a_run_with_several(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["failures"] = {"one": {"links": "bd"}, "other": {"links": "ac"}}
