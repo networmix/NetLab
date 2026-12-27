@@ -82,3 +82,11 @@ test("the fields of a traffic matrix follow its model", () => {
   assert.ok(!names({ model: "uniform" }).some(one => ["gravity", "random_hose", "rounding"].includes(one)));
   assert.ok(names({ model: "$which" }).includes("gravity"));
 });
+
+test("equipment for several designs may name roles that one of them does not have", () => {
+  const draft = new Draft("recipe:\n  - wiring: {pop: $design}\n");
+  addStep(draft, modelView(emptyAnswer(), draft), { spec: steps.find(one => one.name === "equipment"), steps });
+  const added = draft.value(["recipe", 1, "equipment"]), known = steps.find(one => one.name === "equipment").fields.map(one => one.name);
+  assert.deepEqual(added, { unused_names: "allow" });
+  assert.ok(Object.keys(added).every(name => known.includes(name)));
+});
