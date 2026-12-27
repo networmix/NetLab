@@ -121,6 +121,15 @@ def _input_change_issues(
     return [{"rule": "input-changed", "message": message}]
 
 
+_FAILURE = {"question", "study", "case", "run", "at"}
+_RECORD_VIEWS: dict[str, AbstractSet[str]] = {
+    "network": frozenset(),
+    "failures": {"question", "study", "query", "limit"},
+    "failure": _FAILURE,
+    "failure_moment": _FAILURE | {"event", "loads", "leaf", "node"},
+}
+
+
 def _body(
     body: object, required: AbstractSet[str], extra: AbstractSet[str] = frozenset()
 ) -> dict:
@@ -1498,6 +1507,37 @@ class Workspace:
         self, body: object, *, abandoned: Callable[[], bool] | None = None
     ) -> dict:
         return self._screen_view("case", body, abandoned=abandoned)
+
+    def screen_record(
+        self, body: object, *, abandoned: Callable[[], bool] | None = None
+    ) -> dict:
+        """Answer about one record by the id of its file: a view of ``RunExplorer``."""
+        view = body.get("view") if isinstance(body, dict) else None
+        if not isinstance(view, str) or view not in _RECORD_VIEWS:
+            raise WorkspaceError("Unknown view of a record.")
+        options = _body(body, {"id", "view"}, _RECORD_VIEWS[view]).copy()
+        for name in ("question", "at", "event", "node"):
+            if name in options:
+                _text(options[name])
+        for name in ("study", "case", "run"):
+            if name in options:
+                _index(options[name])
+        key = options.pop("id")
+        with self._changed:
+            project = self._project
+            path = self._entry(key, "run").relative
+            parent = self._artifact(project, path).parent
+
+        def check_current() -> None:
+            if project is not self._project:
+                raise _unknown("file")
+
+        with self._run_reader(
+            project, path, parent, case_check=check_current, abandoned=abandoned
+        ) as opened:
+            assert opened is not None
+            session, stop = opened
+            return session.reader.case(options, cancel=stop.is_set)
 
     def prepare_case(self, body: object) -> dict:
         request = _body(body, {"snapshot", "ref"}, {"axis", "failure_group"})

@@ -700,6 +700,52 @@ of the question, from 0, which the other methods take.
 Pass a reference from one of these pages as `focus`. That of a wire has the link and
 both of its ends.
 
+### List failures and follow one over time
+
+`failures()` lists the failures of a `placement` or `loss_over_time` question with the
+greatest loss first, and says what the other questions answered. `failure()` opens one of
+them and `failure_moment()` shows the network at one time. A run over time joins the case
+of a placement in which the same elements are down and the same traffic is offered, so
+that one row has the loss `during` and `after` convergence:
+
+```python
+from pathlib import Path
+
+from netlab import ModelJob, TimeSelection, read_run, run_jobs
+from netlab.views import RunExplorer
+
+job = ModelJob(
+    "arpanet",
+    Path("tests/data/models/arpanet.yaml"),
+    Path("arpanet.run.json"),
+    time_outputs=TimeSelection(delivery=True, loads=True, recovery=True),
+    workers=1,
+)
+run_jobs([job])
+explorer = RunExplorer(read_run(job.output))
+(row,) = explorer.failures()["list"]["rows"]
+assert round(row["during"]["share"], 3) == 0.309
+assert round(row["after"]["share"], 3) == 0.224
+assert row["settled"] == 12
+
+time = explorer.failure("loss-one-link", case=row["case"])["time"]
+update = time["last_updates"][0]  # the FIB update that ended a loss last
+view = explorer.failure_moment(
+    "loss-one-link",
+    case=row["case"],
+    at=time["instants"][0]["exact"],
+    leaf=update["leaf"],
+    node=update["node"],
+)
+assert "blackhole" in [way["outcome"] for way in view["path"]["ways"]]
+```
+
+`at` is `before`, `after` or an exact time of the run such as `1/3`. A static case has
+only the first two. Of a run with several events, the time chooses the event, from its
+start until the next one begins. Paths and FIBs need `recovery`, and the places where
+traffic is lost need `loads`. Without `time_outputs` these parts are `None`. A path of a
+demand is known only over time.
+
 ### Read a case
 
 `case()` returns the readings of a case and a [frame](#inspect-a-prepared-topology) with

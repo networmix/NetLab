@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from netlab_model import Model, Place, Table
     from netlab_topogen import Step
 
+    from ._failure_case import Failures
     from ._view_cases import CaseRows
     from ._view_groups import Groups
     from ._view_moment import Moment, Moments
@@ -2291,12 +2292,110 @@ class RunExplorer:
         self._largest_loss: Fraction | None = None
         self._failure_group: tuple[tuple[str, str | None, str], dict] | None = None
         self._moments: tuple[tuple, Moments] | None = None
+        self._failures: Failures | None = None
 
     def case_screen(self, prepared: Mapping[str, Any]) -> dict:
         """Read Case using options returned by prepare_case_screen."""
         from ._screen_case import record_case_view
 
         return record_case_view(self._run, self, **prepared)
+
+    def network(self) -> dict:
+        """Return ``topology_view`` of the network that the record is about."""
+        return topology_view(self._failure_reader().topology)
+
+    def _failure_reader(self) -> Failures:
+        from ._failure_case import Failures
+        from .topology import topology
+
+        if self._failures is None:
+            if self._graph is None:
+                model = self._run.model
+                if model is None:
+                    raise ValueError("The record has no network")
+                self._graph = Graph(topology(model))
+            self._failures = Failures(self._run, self._graph.base)
+        return self._failures
+
+    def failures(
+        self,
+        *,
+        question: str | None = None,
+        study: int = 0,
+        query: str = "",
+        limit: int = 50,
+    ) -> dict:
+        """Return every question with its status, and one list of failures.
+
+        ``lists`` names the lists: one for each study of a ``placement`` or
+        ``loss_over_time`` question. A run over time joins the case of a placement
+        that takes the same elements down for the same traffic, and has no list of
+        its own then. ``list`` is that of ``question`` and ``study``, or the first.
+        Its ``rows`` start with the greatest loss after convergence, ``after``.
+        ``during`` is the greatest loss at any moment before. ``query`` keeps the
+        rows with all its words in the names of the failed elements, ``found`` counts
+        them, and ``rest`` is the greatest loss of those past ``limit``. Without any
+        loss, the rows start with the fullest link instead.
+        """
+        return self._failure_reader().results(
+            question=question, study=study, query=query, limit=limit
+        )
+
+    def failure(
+        self,
+        question: str,
+        study: int = 0,
+        *,
+        case: int | None = None,
+        run: int | None = None,
+        at: str | None = None,
+    ) -> dict:
+        """Return one failure of a list, with its neighbors and its course over time.
+
+        ``case`` is its position in a study of a placement, ``run`` in one of a
+        ``loss_over_time`` question. ``time`` has the loss by reason in each
+        interval, the ``instants`` at which a rate, a route or an element changed,
+        when each demand had its route again, and the FIB updates that ended losses
+        with the steps before them. Of a run with several events it is the
+        convergence period that contains ``at``.
+        """
+        return self._failure_reader().failure(
+            question, study, case=case, run=run, at=at
+        )
+
+    def failure_moment(
+        self,
+        question: str,
+        study: int = 0,
+        *,
+        at: str,
+        case: int | None = None,
+        run: int | None = None,
+        event: str | None = None,
+        loads: bool = False,
+        leaf: list | None = None,
+        node: str | None = None,
+    ) -> dict:
+        """Return the network ``before`` a failure, ``after`` convergence or at a time.
+
+        ``at`` is one of these words or an exact time such as ``"1/3"``, and
+        ``event`` a time of the event that they mean in a run with several. The view
+        has what is ``down``, the ``loads`` of each wire in both directions, what
+        each node receives, the demands that lose traffic and the ``places`` where
+        it is lost. ``loads`` solves a static case again if they are not recorded.
+        ``leaf`` adds the path of a demand with its changes, and ``node`` its FIB.
+        """
+        return self._failure_reader().moment(
+            question,
+            study,
+            case=case,
+            run=run,
+            at=at,
+            event=event,
+            loads=loads,
+            leaf=leaf,
+            node=node,
+        )
 
     def _outcome(self, question: str) -> Outcome:
         if not isinstance(question, str) or question not in tuple(self._run):

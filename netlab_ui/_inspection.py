@@ -529,6 +529,8 @@ def _warm_inspect(pipe: Connection, memory: int) -> None:
 def _case_view(explorer: Any, options: dict) -> dict:
     from netlab.views import ScreenConflict
 
+    if (view := options.pop("view", None)) is not None:
+        return getattr(explorer, view)(**options)
     try:
         return explorer.case_screen(options)
     except ScreenConflict as error:

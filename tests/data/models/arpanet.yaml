@@ -1,0 +1,65 @@
+units: {rate: kb/s, time: s, resolution: 0.0009765625}
+physical:
+  Cleveland: {attrs.lat: 41.5045, attrs.lon: -81.5971}
+  Springfield: {attrs.lat: 39.8017, attrs.lon: -89.6437}
+  Boston: {attrs.lat: 42.3851, attrs.lon: -71.1249}
+  Pittsburgh: {attrs.lat: 40.4412, attrs.lon: -79.9428}
+  New-Bedford: {attrs.lat: 41.6362, attrs.lon: -70.9342}
+  Palo-Alto: {attrs.lat: 37.4273, attrs.lon: -122.136}
+  Santa-Barbara: {attrs.lat: 34.4208, attrs.lon: -119.698}
+  Los-Angeles: {attrs.lat: 34.0304, attrs.lon: -118.409}
+  Salt-Lake-City: {attrs.lat: 40.7608, attrs.lon: -111.891}
+network:
+  nodes:
+    CASE: {location: Cleveland}
+    ILLINOIS: {location: Springfield}
+    HARVARD: {location: Boston}
+    CARNEGIE: {location: Pittsburgh}
+    MITRE: {location: New-Bedford}
+    AMES: {location: Palo-Alto}
+    BURROUGHS: {location: Boston}
+    BBN: {location: Boston}
+    MIT: {location: Boston}
+    BBN-2: {location: Boston}
+    SRI: {location: Palo-Alto}
+    UCSB: {location: Santa-Barbara}
+    UCLA: {location: Los-Angeles}
+    Stanford: {location: Palo-Alto}
+    RAND: {location: Los-Angeles}
+    SDC: {location: Los-Angeles}
+    UTAH: {location: Salt-Lake-City}
+    Lincoln: {location: Boston}
+  links:
+    case-lincoln: {ends: [CASE, Lincoln], capacity: 50}
+    case-carnegie: {ends: [CASE, CARNEGIE], capacity: 50}
+    illinois-mit: {ends: [ILLINOIS, MIT], capacity: 50}
+    illinois-utah: {ends: [ILLINOIS, UTAH], capacity: 50}
+    harvard-bbn-2: {ends: [HARVARD, BBN-2], capacity: 50}
+    harvard-burroughs: {ends: [HARVARD, BURROUGHS], capacity: 50}
+    carnegie-mitre: {ends: [CARNEGIE, MITRE], capacity: 50}
+    mitre-burroughs: {ends: [MITRE, BURROUGHS], capacity: 50}
+    ames-sri: {ends: [AMES, SRI], capacity: 50}
+    ames-stanford: {ends: [AMES, Stanford], capacity: 50}
+    bbn-mit: {ends: [BBN, MIT], capacity: 50}
+    bbn-bbn-2: {ends: [BBN, BBN-2], capacity: 50}
+    mit-lincoln: {ends: [MIT, Lincoln], capacity: 50}
+    bbn-2-rand: {ends: [BBN-2, RAND], capacity: 50}
+    sri-utah: {ends: [SRI, UTAH], capacity: 50}
+    sri-ucsb: {ends: [SRI, UCSB], capacity: 50}
+    sri-ucla: {ends: [SRI, UCLA], capacity: 50}
+    ucsb-ucla: {ends: [UCSB, UCLA], capacity: 50}
+    ucla-stanford: {ends: [UCLA, Stanford], capacity: 50}
+    ucla-rand: {ends: [UCLA, RAND], capacity: 50}
+    rand-sdc: {ends: [RAND, SDC], capacity: 50}
+    sdc-utah: {ends: [SDC, UTAH], capacity: 50}
+rules:
+  - {nodes: '**', set: {detection_time: 1, fib_update_time: 1, local_repair: false}}
+domains:
+  net: {nodes: '**', spf_delay: 10, forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  all-pairs: {source: '**', destination: '**', rate: 306, mode: pairwise}
+failures:
+  one-link: {links: bbn-2-rand}
+questions:
+  loss-one-link: {type: placement, demands: '**', failures: one-link}
+  one-link-in-time: {type: loss_over_time, demands: '**', failures: one-link, horizon: 60}

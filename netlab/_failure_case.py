@@ -1,0 +1,999 @@
+"""One failure before, during and after convergence: its loss, loads, paths and FIBs."""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
+from fractions import Fraction
+from typing import TYPE_CHECKING, Any, cast
+
+from ._failure_list import (
+    Failure,
+    FailureList,
+    Followed,
+    cause_view,
+    direction_view,
+    fullest_view,
+    gather,
+    instant,
+    kind_of,
+    messages,
+    name_key,
+    order,
+)
+from ._view_moment import Moments
+from ._view_summary import _flow, _scale
+from .results import Quantity
+
+if TYPE_CHECKING:
+    from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route
+    from .results import Case, Run
+    from .topology import Topology
+
+# A full link drops traffic that still has its route. Every other loss is one of the
+# route: an element that is down, a loop, or no route at all.
+_FULL = "capacity"
+_ANSWERS = {"max_scale": _scale, "max_flow": _flow}
+_FLOWS = 1000
+_LOSING = 100
+_ROUTES = 500
+_UPDATES = 300
+_PATHS = 64
+
+_Leaf = tuple[str, int]
+
+
+def _ends(run: Run, question: str) -> dict[_Leaf, tuple[tuple[str, ...], ...]]:
+    from netlab_model import ask
+
+    model = run.model
+    assert model is not None
+    request, nodes = ask(model, question), model.nodes.addresses
+    names = [model.demands.addresses[int(row)] for row in request.demands.rows]
+    return {
+        (names[leaf.demand], leaf.expansion): (
+            tuple(nodes[node] for node in leaf.source),
+            tuple(nodes[node] for node in leaf.destination),
+        )
+        for leaf in request.leaves
+    }
+
+
+def _exact(at: str) -> Fraction:
+    try:
+        return Fraction(at)
+    except (ValueError, ZeroDivisionError) as error:
+        raise ValueError(
+            f"Write before, after or an exact time such as 12 or 1/3, not {at!r}"
+        ) from error
+
+
+def _number(amount: Fraction | int) -> float:
+    return float(amount)
+
+
+class Course:
+    """A followed run, or its part around one event, kept while a person looks at it."""
+
+    def __init__(self, run: Run, followed: Followed, topology: Topology) -> None:
+        self.run, self.followed, self.topology = run, followed, topology
+        self.timed = followed.run
+        self.unit = self.timed.time_unit
+        self.recovery: Recovery | None = self.timed.recovery
+        self.moments = Moments(run, followed.question, self.timed)
+        self.ends = _ends(run, followed.question)
+        self.start, self.end = followed.start, followed.end
+        self.changes = () if self.recovery is None else self.recovery.changes
+        first, last = (bound.amount for bound in self.timed.covered)
+        found = {row.start.amount for row in self.timed.traffic or ()}
+        found |= {step.start for step in followed.steps}
+        found |= {change.instant.amount for change in self.changes} | {first}
+        whole = sorted(at for at in found if first <= at < last)
+        self.instants = [at for at in whole if self.start <= at < self.end]
+        # The state in which the event found the network, unless the run begins with it.
+        self.before = next((at for at in reversed(whole) if at < self.start), None)
+        self._far = {(link, a): b for link, a, b in topology.wires} | {
+            (link, b): a for link, a, b in topology.wires
+        }
+
+    def _to(self, link: str, node: str, stated: str | None) -> str:
+        return self._far[link, node] if stated is None else stated
+
+    def state(self, at: Fraction) -> Fraction:
+        """The last instant at which anything changed, up to this one."""
+        place = bisect_right(self.instants, at) - 1
+        if place < 0 or at >= self.end:
+            raise ValueError(
+                f"Choose a time from {self.start} to {self.end} {self.unit}"
+            )
+        return self.instants[place]
+
+    # Flows ------------------------------------------------------------------------
+
+    def _losses(self) -> dict[_Leaf, tuple[Fraction, Fraction]]:
+        """Each leaf that lost its route: the end of that, and all it lost."""
+        found: dict[_Leaf, tuple[Fraction, Fraction]] = {}
+        for row in self.timed.delivery or ():
+            start, end = (bound.amount for bound in row.interval)
+            start, end = max(start, self.start), min(end, self.end)
+            lost = sum((one.amount for one in row.loss.values()), Fraction(0))
+            if not lost or start >= end:
+                continue
+            leaf = row.demand, row.expansion
+            last, volume = found.get(leaf, (self.start, Fraction(0)))
+            if any(one.amount for why, one in row.loss.items() if why != _FULL):
+                last = max(last, end)
+            found[leaf] = last, volume + lost * (end - start)
+        return found
+
+    def flows(self) -> dict:
+        losses = self._losses()
+        rows = list(self.ends) if len(self.ends) <= _FLOWS else list(losses)[:_FLOWS]
+        view = []
+        for leaf in rows:
+            last, volume = losses.get(leaf, (self.start, Fraction(0)))
+            sources, destinations = self.ends[leaf]
+            view.append(
+                {
+                    "leaf": list(leaf),
+                    "from": list(sources),
+                    "to": list(destinations),
+                    "recovered": instant(last)
+                    if self.start < last < self.end
+                    else None,
+                    "lasting": last == self.end,
+                    "volume": _number(volume),
+                }
+            )
+        return {"rows": view, "total": len(self.ends)}
+
+    def last_updates(self) -> list[dict]:
+        """The FIB updates that ended losses, each with the steps before it, last first."""
+        if self.recovery is None:
+            return []
+        at_times: defaultdict[Fraction, list] = defaultdict(list)
+        for change in self.changes:
+            at_times[change.instant.amount].append(change)
+        groups: defaultdict[tuple[Fraction, str], list[_Leaf]] = defaultdict(list)
+        caused = {}
+        for leaf, (last, _) in self._losses().items():
+            sources, destinations = self.ends[leaf]
+            if last not in at_times or len(sources) + len(destinations) != 2:
+                continue
+            found = [
+                change
+                for change in at_times[last]
+                if destinations[0] in change.routes
+                or any(to == destinations[0] for _, to in change.mesh_routes)
+            ]
+            if len(found) > 1:
+                # Several nodes updated this destination at once: one on the new path.
+                on = {node for path in self.paths(leaf, last) for node in path.nodes}
+                found = [change for change in found if change.node in on] or found
+            if found:
+                key = last, found[0].node
+                groups[key].append(leaf)
+                caused[key] = found[0].step
+        ordered = sorted(groups, key=lambda key: (-key[0], -len(groups[key]), key[1]))
+        return [
+            {
+                "at": instant(key[0]),
+                "node": key[1],
+                "flows": len(groups[key]),
+                "leaf": list(groups[key][0]),
+                "steps": self.steps(caused[key]),
+            }
+            for key in ordered
+        ]
+
+    def steps(self, step: int | None) -> list[dict]:
+        assert self.recovery is not None
+        return [self._step(one) for one in self.recovery.chain(step)]
+
+    @staticmethod
+    def _step(step: RecoveryStep) -> dict:
+        return {
+            "kind": step.kind,
+            "node": step.node,
+            "to": step.to,
+            "link": step.link,
+            "start": _number(step.start.amount),
+            "end": _number(step.end.amount),
+        }
+
+    # Routes -----------------------------------------------------------------------
+
+    def paths(self, leaf: _Leaf, at: Fraction) -> tuple[RecoveryPath, ...]:
+        assert self.recovery is not None
+        return self.recovery.walk(leaf, Quantity(at, self.unit))
+
+    def path_view(
+        self, leaf: _Leaf, at: Fraction, old: Iterable[RecoveryPath] = ()
+    ) -> dict:
+        """The ways of one leaf at an instant, and the links of its old ways."""
+        found = self.paths(leaf, at)
+        kinds: dict[tuple[str, str, str], str] = {}
+        rank = {"now": 0, "loop": 1, "blackhole": 2}
+
+        def add(link: str, a: str, b: str, kind: str) -> None:
+            key = link, a, b
+            if key not in kinds or rank[kind] > rank[kinds[key]]:
+                kinds[key] = kind
+
+        for path in found:
+            last = path.nodes[-1]
+            turn = path.nodes.index(last) if path.outcome == "loop" else len(path.links)
+            for i, (link, a) in enumerate(zip(path.links, path.nodes, strict=False)):
+                whole = i + 1 < len(path.nodes)
+                to = path.nodes[i + 1] if whole else self._to(link, a, None)
+                add(link, a, to, "loop" if i >= turn else "now")
+            if path.outcome == "blackhole" and path.links:
+                a = last if len(path.links) == len(path.nodes) else path.nodes[-2]
+                add(path.links[-1], a, self._to(path.links[-1], a, None), "blackhole")
+        steps = [self._crossing(*key, kind) for key, kind in kinds.items()]
+        steps += [
+            self._crossing(link, a, b, "old")
+            for link, a, b in dict.fromkeys(
+                way
+                for path in old
+                for way in zip(path.links, path.nodes, path.nodes[1:], strict=False)
+            )
+            if (link, a, b) not in kinds
+        ]
+        ordered = sorted(found, key=lambda path: (-path.share, path.nodes))
+        return {
+            "leaf": list(leaf),
+            "from": self.ends[leaf][0][0],
+            "to": self.ends[leaf][1][0],
+            "steps": steps,
+            "ways": [
+                {
+                    "nodes": list(path.nodes),
+                    "links": list(path.links),
+                    "share": _number(path.share),
+                    "outcome": path.outcome,
+                }
+                for path in ordered[:_PATHS]
+            ],
+            "ways_total": len(found),
+        }
+
+    def _crossing(self, link: str, a: str, b: str, kind: str) -> dict:
+        wire = link, a, b
+        if wire not in self.topology.wires:
+            wire = link, b, a
+        return {"wire": list(wire), "from": a, "to": b, "kind": kind}
+
+    def path_changes(self, leaf: _Leaf) -> list[dict]:
+        """The instants at which the ways of one leaf change, each with the first way."""
+        assert self.recovery is not None
+        _, (destination, *_) = self.ends[leaf]
+        times = {self.start} | {
+            change.instant.amount
+            for change in self.changes
+            if self.start <= change.instant.amount < self.end
+            and (
+                destination in change.routes
+                or any(to == destination for _, to in change.mesh_routes)
+            )
+        }
+        told: list[dict] = []
+        last = None
+        for at in sorted(times)[:_UPDATES]:
+            found = sorted(
+                self.paths(leaf, at), key=lambda one: (-one.share, one.nodes)
+            )
+            said = [(one.nodes, one.links, one.share, one.outcome) for one in found]
+            if said == last:
+                continue
+            last = said
+            told.append(
+                {
+                    "at": instant(at),
+                    "nodes": list(found[0].nodes),
+                    "outcome": found[0].outcome,
+                    "ways": len(found),
+                }
+            )
+        return told
+
+    def _hops(self, node: str, route: Route | None) -> dict:
+        if route is None:
+            return {"hops": [], "tunnels": []}
+        return {
+            "hops": [
+                {"to": self._to(hop.link, node, hop.to), "link": hop.link}
+                for hop in route.next_hops
+            ],
+            "tunnels": [
+                {"to": one.tail, "links": list(one.links), "lsps": len(one.lsps)}
+                for one in route.tunnels
+            ],
+        }
+
+    def fib(self, node: str, at: Fraction) -> dict:
+        """The routes of a node at an instant, each with what it was and its next change.
+
+        What a route was is that before the event, and at the start of the run if the
+        run begins with it.
+        """
+        assert self.recovery is not None
+        known = self.recovery
+        first: dict[tuple[str | None, str], Route] = {
+            (None, to): route for to, route in known.initial.get(node, {}).items()
+        }
+        first |= dict(known.initial_mesh.get(node, {}))
+        held, following = dict(first), {}
+        since = self.start if self.before is None else self.before
+        for change in known.changes:
+            if change.node != node:
+                continue
+            routes = {(None, to): one for to, one in change.routes.items()}
+            for key, route in (routes | dict(change.mesh_routes)).items():
+                if change.instant.amount <= at:
+                    held[key] = route
+                    if self.before is not None and change.instant.amount <= since:
+                        first[key] = route
+                elif change.instant.amount < self.end:
+                    following.setdefault(key, change.instant.amount)
+        rows = []
+        for mesh, to in sorted(
+            {*held, *following}, key=lambda key: (key[1], key[0] or "")
+        ):
+            key = mesh, to
+            now, was = held.get(key), first.get(key)
+            shown, old = self._hops(node, now), self._hops(node, was)
+            rows.append(
+                {
+                    "to": to,
+                    "mesh": mesh,
+                    "protocol": None if now is None else now.protocol,
+                    **shown,
+                    "was": old if old != shown else None,
+                    "next": instant(following[key]) if key in following else None,
+                }
+            )
+        return {
+            "node": node,
+            "rows": rows[:_ROUTES],
+            "total": len(rows),
+            "changed": sum(row["was"] is not None for row in rows),
+        }
+
+    def updates(self, node: str | None = None) -> dict:
+        """The FIB updates of one node, or of all, in the order of time."""
+        assert self.recovery is not None
+        rows = [
+            {
+                "at": instant(change.instant.amount),
+                "node": change.node,
+                "to": [*change.routes, *(to for _, to in change.mesh_routes)][:8],
+                "routes": len(change.routes) + len(change.mesh_routes),
+            }
+            for change in self.changes
+            if node in (None, change.node)
+            and self.start <= change.instant.amount < self.end
+        ]
+        return {"rows": rows[:_UPDATES], "total": len(rows)}
+
+    # Loads ------------------------------------------------------------------------
+
+    def loads(self, at: Fraction) -> dict[tuple[str, str, str], tuple] | None:
+        loads = self.timed.loads
+        if loads.status != "observed":
+            return None
+        return {
+            key: (reading.value.amount, reading.capacity.amount)
+            for key in loads._source.positions
+            if (reading := loads.at(*key, at)).value is not None
+            and reading.capacity is not None
+        }
+
+    def places(self, at: Fraction) -> list[dict] | None:
+        """Where traffic is lost at an instant, and why, the greatest loss first."""
+        rows = self.timed.loads.loss
+        if rows is None:
+            return None
+        totals: defaultdict[tuple, Fraction] = defaultdict(Fraction)
+        for row in rows:
+            for (start, end), rate in row.intervals:
+                if start.amount <= at < end.amount:
+                    totals[row.side, row.place, row.cause] += rate.amount
+        return [
+            {
+                **(
+                    {"node": place}
+                    if isinstance(place, str)
+                    else direction_view(place, self.topology)
+                ),
+                "side": side,
+                "cause": cause,
+                "lost": _number(rate),
+            }
+            for (side, place, cause), rate in sorted(
+                totals.items(), key=lambda one: (-one[1], str(one[0]))
+            )[:_LOSING]
+            if rate
+        ]
+
+
+class Failures:
+    """All failures of one record, read once and answered in parts of limited size."""
+
+    def __init__(self, run: Run, topology: Topology) -> None:
+        self.run, self.topology = run, topology
+        self.lists = gather(run)
+        self._ordered: dict[tuple[str, int], dict] = {}
+        self._courses: dict[tuple, Course] = {}
+        self._loads: tuple[Case, dict] | None = None
+
+    def _list(self, question: object, study: object) -> FailureList:
+        for listed in self.lists:
+            if listed.question == question and listed.study == study:
+                return listed
+        raise ValueError("Unknown list of failures")
+
+    def _find(
+        self, question: object, study: object, case: object, run: object
+    ) -> tuple[FailureList, Failure]:
+        """A failure by its static case, or by the run that followed it."""
+        if (case is None) == (run is None):
+            raise ValueError("Name either a case or a run")
+        if case is not None:
+            listed = self._list(question, study)
+            return listed, listed.at(cast(int, case))
+        for listed in self.lists:
+            for one in listed.failures:
+                timed = one.timed
+                if timed is not None and (
+                    timed.question,
+                    timed.study,
+                    timed.position,
+                ) == (question, study, run):
+                    return listed, one
+        raise ValueError(f"{question}: study {study} has no run {run}")
+
+    def _course(self, failure: Failure | None, at: str | None = None) -> Course | None:
+        """The run of a failure. Of a run with several events, the part around a time."""
+        followed = None if failure is None else failure.timed
+        if followed is None:
+            return None
+        periods = followed.run.convergence_periods
+        place = None
+        if periods and len(periods) > 1:
+            first = next((one for one in periods if one.events), periods[0])
+            when = first.start.amount
+            if at not in (None, "before", "after"):
+                when = _exact(at)
+            place = max(
+                (i for i, one in enumerate(periods) if one.start.amount <= when),
+                default=0,
+            )
+        key = followed.question, followed.study, followed.position, place
+        if key not in self._courses:
+            while len(self._courses) >= 4:
+                self._courses.pop(next(iter(self._courses)))
+            part = followed
+            if place is not None:
+                assert periods is not None
+                part = replace(followed, period=periods[place])
+            self._courses[key] = Course(self.run, part, self.topology)
+        return self._courses[key]
+
+    def _named(self, listed: FailureList) -> dict:
+        """Name and order the rows once. The order gives a failure its rank."""
+        key = listed.question, listed.study
+        if key not in self._ordered:
+            causes = {
+                one.position: [cause_view(cause, self.topology) for cause in one.causes]
+                for one in listed.failures
+            }
+            names = {position: name_key(found) for position, found in causes.items()}
+            losing = any(
+                loss is not None and loss.lost
+                for one in listed.rows
+                for loss in (one.after, one.during)
+            )
+            fullest = (
+                {}
+                if losing or len(listed.rows) > _FLOWS
+                else {
+                    one.position: fullest_view(one.case, self.topology)
+                    for one in listed.rows
+                }
+            )
+
+            def share(one: Failure) -> float:
+                found = fullest.get(one.position)
+                if found is None:
+                    return -1
+                return float("inf") if found["share"] is None else found["share"]
+
+            order(listed.rows, names, share if fullest else None)
+            self._ordered[key] = {
+                "causes": causes,
+                "fullest": fullest if any(fullest.values()) else None,
+                "kind": kind_of([causes[one.position] for one in listed.rows]),
+            }
+        return self._ordered[key]
+
+    # The list ---------------------------------------------------------------------
+
+    def _question(self, name: str) -> dict:
+        outcome = self.run[name]
+        answered = outcome.status == "answered"
+        return {
+            "name": name,
+            "type": outcome.type,
+            "status": outcome.status,
+            "messages": messages(outcome),
+            # A question without a list of failures has its whole answer here.
+            "text": _ANSWERS[outcome.type](outcome)["text"]
+            if answered and outcome.type in _ANSWERS
+            else [],
+        }
+
+    def _row(self, one: Failure, named: dict) -> dict:
+        after, during = one.after, one.during
+        timed = one.timed
+        fullest = named["fullest"]
+        return {
+            "case": one.position,
+            "causes": named["causes"][one.position],
+            "after": None if after is None else after.view(),
+            "during": None if during is None else during.view(),
+            "timed": timed is not None,
+            "settled": None
+            if timed is None or timed.settled is None
+            else _number(timed.settled),
+            "fullest": None if fullest is None else fullest.get(one.position),
+        }
+
+    def _summary(self, listed: FailureList, named: dict) -> dict:
+        healthy = listed.healthy
+        base = Fraction(0)
+        if healthy is not None and healthy.after is not None:
+            base = healthy.after.share
+        view: dict[str, Any] = {}
+        for name in ("after", "during"):
+            shares = [
+                loss.share
+                for one in listed.rows
+                if (loss := getattr(one, name)) is not None
+            ]
+            view[name] = (
+                {
+                    "most": _number(max(shares)),
+                    "known": len(shares),
+                    "losing": sum(share > 0 for share in shares),
+                    "higher": sum(share > base for share in shares),
+                    "lower": sum(share < base for share in shares),
+                }
+                if shares
+                else None
+            )
+        timed = [one.timed for one in listed.rows if one.timed is not None]
+        settled = [one.settled for one in timed]
+        known = [at for at in settled if at is not None]
+        excused = [one.after.excused for one in listed.rows if one.after is not None]
+        fullest = [one for one in (named["fullest"] or {}).values() if one is not None]
+        return {
+            **view,
+            "convergence": {
+                "most": _number(max(known)) if known else None,
+                "same": len(set(settled)) == 1,
+                "unfinished": len(settled) - len(known),
+            }
+            if timed
+            else None,
+            "excused": _number(max(excused, default=Fraction(0))),
+            "fullest": max(
+                fullest,
+                key=lambda one: float("inf") if one["share"] is None else one["share"],
+                default=None,
+            ),
+        }
+
+    def results(
+        self,
+        *,
+        question: str | None = None,
+        study: int = 0,
+        query: str = "",
+        limit: int = 50,
+    ) -> dict:
+        """Every question of the record, and the failures of one list, worst first."""
+        if type(limit) is not int or not 1 <= limit <= _FLOWS:
+            raise ValueError(f"limit must be a whole number from 1 to {_FLOWS}")
+        if not isinstance(query, str):
+            raise ValueError("query must be text")
+        listed = (
+            next(iter(self.lists), None)
+            if question is None
+            else self._list(question, study)
+        )
+        view: dict[str, Any] = {
+            "warnings": [one["message"] for one in self.run.warnings],
+            "issues": [
+                issue.get("message") or issue["rule"] for issue in self.run.issues
+            ],
+            "questions": [self._question(name) for name in self.run],
+            "lists": [
+                {
+                    "question": one.question,
+                    "study": one.study,
+                    "name": one.name,
+                    "type": one.type,
+                    "kind": self._named(one)["kind"],
+                    "failures": len(one.rows),
+                    "time_question": one.time_question,
+                    "units": {"rate": one.rate_unit, "time": one.time_unit},
+                    "healthy": None
+                    if one.healthy is None
+                    else self._row(one.healthy, self._named(one)),
+                    "summary": self._summary(one, self._named(one)),
+                }
+                for one in self.lists
+            ],
+            "list": None,
+        }
+        if listed is None:
+            return view
+        named, words = self._named(listed), query.casefold().split()
+        found = [
+            one
+            for one in listed.rows
+            if not words
+            or all(
+                word in name_key(named["causes"][one.position]).casefold()
+                for word in words
+            )
+        ]
+        rest = [
+            loss.share
+            for one in found[limit:]
+            for loss in (one.after, one.during)
+            if loss is not None
+        ]
+        view["list"] = {
+            "question": listed.question,
+            "study": listed.study,
+            "kind": named["kind"],
+            "units": {"rate": listed.rate_unit, "time": listed.time_unit},
+            "healthy": None
+            if listed.healthy is None
+            else self._row(listed.healthy, named),
+            "rows": [self._row(one, named) for one in found[:limit]],
+            "found": len(found),
+            "rest": _number(max(rest)) if rest else None,
+        }
+        return view
+
+    # One failure ------------------------------------------------------------------
+
+    def failure(
+        self,
+        question: str,
+        study: int = 0,
+        *,
+        case: int | None = None,
+        run: int | None = None,
+        at: str | None = None,
+    ) -> dict:
+        """One failure with its place in the list and what happened over time.
+
+        Of a run with several events, ``at`` chooses the event.
+        """
+        listed, one = self._find(question, study, case, run)
+        named = self._named(listed)
+        rank = next((i for i, row in enumerate(listed.rows) if row is one), None)
+        places = {
+            "previous": None if not rank else rank - 1,
+            "next": 0 if rank is None else rank + 1,
+        }
+        row = self._row(one, named)
+        view = {
+            **self._address(listed, one),
+            "list": {"question": listed.question, "study": listed.study},
+            "kind": named["kind"],
+            "units": {"rate": listed.rate_unit, "time": listed.time_unit},
+            "row": {**row, "fullest": fullest_view(one.case, self.topology)},
+            "healthy": None
+            if listed.healthy is None
+            else self._row(listed.healthy, named),
+            "is_healthy": one.healthy,
+            "rank": rank,
+            "failures": len(listed.rows),
+            **{
+                name: self._address(listed, listed.rows[place])
+                if place is not None and place < len(listed.rows)
+                else None
+                for name, place in places.items()
+            },
+            "time": None,
+        }
+        course = self._course(one, at)
+        if course is not None:
+            view["time"] = self._time_view(course)
+            part = course.followed
+            if part.period is not None:
+                after, during = part.after, part.during
+                view["row"] |= {
+                    "after": None if after is None else after.view(),
+                    "during": None if during is None else during.view(),
+                    "settled": None
+                    if part.settled is None
+                    else _number(part.settled - part.start),
+                    "causes": [
+                        cause_view(cause, self.topology)
+                        for cause in course.moments.at(course.start).causes
+                    ],
+                }
+        return view
+
+    @staticmethod
+    def _address(listed: FailureList, one: Failure) -> dict:
+        """What names a failure: its static case, or else its run."""
+        if one.case is not None or one.timed is None:
+            return {
+                "question": listed.question,
+                "study": listed.study,
+                "case": one.position,
+                "run": None,
+            }
+        timed = one.timed
+        return {
+            "question": timed.question,
+            "study": timed.study,
+            "case": None,
+            "run": timed.position,
+        }
+
+    def _time_view(self, course: Course) -> dict:
+        part = course.followed
+        volume = sum(
+            ((end - start) * loss.lost for start, end, loss, _ in part.traffic),
+            Fraction(0),
+        )
+        return {
+            "question": part.question,
+            "study": part.study,
+            "run": part.position,
+            "part": part.period is not None,
+            "start": _number(course.start),
+            "end": _number(course.end),
+            "complete": course.timed.complete,
+            "volume": _number(volume) if part.traffic else None,
+            "course": [
+                {
+                    "start": _number(start),
+                    "end": _number(end),
+                    "offered": _number(loss.offered),
+                    "loss": {why: _number(rate) for why, rate in by.items()},
+                }
+                for start, end, loss, by in part.traffic
+            ],
+            "instants": [
+                {"exact": instant(at), "at": _number(at)} for at in course.instants
+            ],
+            "settled": None if part.settled is None else _number(part.settled),
+            "routes": course.recovery is not None,
+            "flows": course.flows(),
+            "last_updates": course.last_updates(),
+        }
+
+    def _static(self, case: Case, recompute: bool) -> dict:
+        view: dict[str, Any] = {
+            "nodes": self._nodes(
+                (leaf.destinations, leaf.offered.amount, leaf.delivered.amount)
+                for leaf in case.leaves
+            ),
+            "demands": self._demands(
+                (
+                    leaf.demand,
+                    leaf.expansion,
+                    leaf.sources,
+                    leaf.destinations,
+                    leaf.offered.amount,
+                    leaf.delivered.amount,
+                    {},
+                )
+                for leaf in case.leaves
+            ),
+            "places": None,
+        }
+        loads = None
+        if case.has_loads or recompute:
+            if self._loads is None or self._loads[0] is not case:
+                self._loads = case, self.run.loads_of(case)
+            capacities = case.capacities
+            total: defaultdict[tuple, Fraction] = defaultdict(Fraction)
+            for scope in self._loads[1].values():
+                for direction, amount in scope.items():
+                    total[self._key(direction)] += amount.amount
+            loads = {
+                self._key(direction): (total[self._key(direction)], amount.amount)
+                for direction, amount in capacities.items()
+            }
+        return view | {
+            "loads": self._loads_view(loads),
+            "loads_recorded": case.has_loads,
+            "down": self._down(self.topology.with_case(case), case.causes),
+        }
+
+    def _key(self, direction: tuple) -> tuple[str, str, str]:
+        found = direction_view(direction, self.topology)
+        return found["link"], found["from"], found["to"]
+
+    def _loads_view(self, loads: Mapping[tuple, tuple] | None) -> list[dict] | None:
+        if loads is None:
+            return None
+        rows = []
+        for link, a, b in self.topology.wires:
+            pair = [loads.get(key) for key in ((link, a, b), (link, b, a))]
+            if any(one is not None for one in pair):
+                rows.append(
+                    {
+                        "wire": [link, a, b],
+                        "directions": [
+                            None if one is None else [_number(part) for part in one]
+                            for one in pair
+                        ],
+                    }
+                )
+        return rows
+
+    @staticmethod
+    def _nodes(leaves: Iterable[tuple]) -> list[dict]:
+        """What each node receives of the traffic that is for it alone."""
+        found: dict[str, list[Fraction]] = {}
+        for destinations, offered, delivered in leaves:
+            if len(destinations) == 1:
+                row = found.setdefault(destinations[0], [Fraction(0), Fraction(0)])
+                row[0] += offered
+                row[1] += delivered
+        return [
+            {"node": node, "offered": _number(offered), "delivered": _number(delivered)}
+            for node, (offered, delivered) in found.items()
+        ]
+
+    @staticmethod
+    def _demands(leaves: Iterable[tuple]) -> dict:
+        """The demands that lose traffic, the greatest loss first."""
+        losing = [one for one in leaves if one[4] > one[5]]
+        losing.sort(key=lambda one: (one[5] - one[4], one[0], one[1]))
+        return {
+            "rows": [
+                {
+                    "leaf": [demand, expansion],
+                    "from": list(sources),
+                    "to": list(destinations),
+                    "offered": _number(offered),
+                    "delivered": _number(delivered),
+                    "loss": {why: _number(rate) for why, rate in loss.items()},
+                }
+                for demand, expansion, sources, destinations, offered, delivered, loss in losing[
+                    :_LOSING
+                ]
+            ],
+            "total": len(losing),
+        }
+
+    @staticmethod
+    def _down(state: Topology, causes: Iterable[Mapping]) -> dict:
+        """What is out of service, with the wires that failed elements take down."""
+        effects = state.effects
+        assert effects is not None
+        held = effects.down, effects.drop
+        return {
+            "nodes": sorted({node for one in held for node in one.nodes}),
+            "wires": [list(key) for one in held for key in sorted(one.wires)],
+            "physical": [
+                cause["element"]["physical"]
+                for cause in causes
+                if "physical" in cause["element"]
+            ],
+        }
+
+    def moment(
+        self,
+        question: str,
+        study: int = 0,
+        *,
+        case: int | None = None,
+        run: int | None = None,
+        at: str,
+        event: str | None = None,
+        loads: bool = False,
+        leaf: list | None = None,
+        node: str | None = None,
+    ) -> dict:
+        """The network at one time: ``before``, ``after`` convergence or an instant.
+
+        ``event`` is any time of the event that ``before`` and ``after`` mean, in a run
+        with several. ``loads`` recomputes the loads that a static case did not record.
+        """
+        listed, one = self._find(question, study, case, run)
+        chosen = at not in ("before", "after")
+        course = self._course(one, at if chosen else event)
+        calm = self._course(listed.healthy)
+        shown, when, static = course, None, one.case
+        if chosen:
+            if course is None:
+                raise ValueError("This failure has no answer over time")
+            when = course.state(_exact(at))
+        elif at == "after":
+            if course is not None and course.followed.settled is not None:
+                when = course.instants[-1]
+        elif course is not None and course.before is not None:
+            when = course.before
+        elif listed.healthy is None:
+            raise ValueError("The record has no answer without failures")
+        else:
+            shown, static = calm, listed.healthy.case
+            if static is None and calm is not None:
+                when = calm.instants[-1]
+        if when is not None:
+            assert shown is not None
+            view = self._followed(shown, when)
+        elif static is not None:
+            view = self._static(static, loads)
+        else:
+            raise ValueError("Routes were still changing when the run ended")
+        view |= {"at": at, "path": None, "paths": None, "fib": None, "updates": None}
+        if shown is None or shown.recovery is None:
+            return view
+        # The routes of a static answer are those of its run.
+        time = shown.instants[-1] if when is None else when
+        if leaf is not None:
+            key = self._leaf(shown, leaf)
+            old: Iterable[RecoveryPath] = ()
+            if course is not None and at != "before":
+                if course.before is not None:
+                    old = course.paths(key, course.before)
+                elif calm is not None and calm.recovery is not None:
+                    old = calm.paths(key, calm.start)
+            view["path"] = shown.path_view(key, time, old)
+            if course is not None and course.recovery is not None:
+                view["paths"] = course.path_changes(key)
+        if node is not None:
+            view["fib"] = shown.fib(node, time)
+        if course is not None and course.recovery is not None:
+            view["updates"] = course.updates(node)
+        return view
+
+    def _followed(self, course: Course, when: Fraction) -> dict:
+        moment = course.moments.at(when)
+        rows = [
+            (
+                row.demand,
+                row.expansion,
+                *course.ends[row.demand, row.expansion],
+                row.offered.amount,
+                row.delivered.amount,
+                {why: rate.amount for why, rate in row.loss.items()},
+            )
+            for row in moment.rows
+        ]
+        loads = self._loads_view(course.loads(when))
+        return {
+            "nodes": self._nodes((row[3], row[4], row[5]) for row in rows),
+            "demands": self._demands(rows),
+            "places": course.places(when),
+            "loads": loads,
+            "loads_recorded": loads is not None,
+            "down": self._down(moment.overlay(self.topology), moment.causes),
+        }
+
+    @staticmethod
+    def _leaf(course: Course, leaf: object) -> _Leaf:
+        if not isinstance(leaf, (list, tuple)) or len(leaf) != 2:
+            raise ValueError("leaf must be a demand and its number")
+        key = leaf[0], leaf[1]
+        if key not in course.ends:
+            raise ValueError("Unknown demand")
+        if any(len(side) != 1 for side in course.ends[key]):
+            raise ValueError("The demand has several nodes at one end")
+        return key

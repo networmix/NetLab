@@ -1,0 +1,385 @@
+"""The failures that a record answers about, each with its loss, the greatest first."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+from itertools import islice
+from json import dumps
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from ._view_moment import steps
+from .results import _takes_nothing
+
+if TYPE_CHECKING:
+    from ._run_course import ConvergencePeriod
+    from .results import Case, Outcome, Run, TimeRun
+    from .topology import Topology
+
+_KINDS = {"link": "link", "wire": "link", "node": "node"}
+_WHOLE: Mapping[str, Any] = {
+    "down": {"nodes": [], "links": [], "edges": []},
+    "drop": {"nodes": [], "links": [], "edges": []},
+    "circuits": [],
+}
+
+
+class Loss(NamedTuple):
+    """The traffic of the whole network at once, without that of failed nodes."""
+
+    offered: Fraction
+    lost: Fraction
+    excused: Fraction
+
+    @property
+    def share(self) -> Fraction:
+        return self.lost / self.offered if self.offered else Fraction(0)
+
+    def view(self) -> dict:
+        return {
+            "offered": float(self.offered),
+            "lost": float(self.lost),
+            "share": float(self.share),
+            "excused": float(self.excused),
+        }
+
+
+def instant(value: Fraction) -> str:
+    """A time as text that keeps it exact, such as ``12`` or ``1/3``."""
+    return str(value)
+
+
+def _removed(case: Mapping, drained: Mapping | None) -> str:
+    """What is out of service. Different causes can take the same elements."""
+    held = {name: case.get(name, nothing) for name, nothing in _WHOLE.items()}
+    held["drained"] = [
+        [sorted(dumps(one, sort_keys=True) for one in names) for names in kind.values()]
+        for kind in (drained or {}).values()
+        if any(kind.values())
+    ]
+    return dumps(held, sort_keys=True)
+
+
+@dataclass(eq=False)
+class Followed:
+    """One run of a time question, or the part of it around one event.
+
+    It is kept because each reading of a run makes a new object.
+    """
+
+    question: str
+    study: int
+    position: int
+    run: TimeRun
+    period: ConvergencePeriod | None = None
+
+    def __post_init__(self) -> None:
+        run, period = self.run, self.period
+        self.steps = steps(run)
+        bounds = run.covered if period is None else (period.start, period.end)
+        self.start, self.end = (bound.amount for bound in bounds)
+        self.traffic = [
+            (
+                max(row.start.amount, self.start),
+                min(row.end.amount, self.end),
+                Loss(
+                    row.offered.amount,
+                    sum((one.amount for one in row.loss.values()), Fraction(0)),
+                    row.excused.amount,
+                ),
+                {why: one.amount for why, one in row.loss.items()},
+            )
+            for row in run.traffic or ()
+            if row.start.amount < self.end and row.end.amount > self.start
+        ]
+        settled = run.convergence if period is None else period.settled
+        self.settled = None if settled is None else settled.amount
+        if period is not None and self.settled == self.end:
+            # The next event or the end of the run came before routes were at rest.
+            self.settled = None
+
+    @property
+    def one_state(self) -> bool:
+        """Whether the same elements are down from the start of the run to its end."""
+        return len(self.steps) == 1
+
+    @property
+    def during(self) -> Loss | None:
+        """The greatest loss at any moment while routes still changed."""
+        found = [
+            loss
+            for start, _, loss, _ in self.traffic
+            if self.settled is None or start < self.settled
+        ]
+        return max(found, key=lambda loss: loss.share, default=None)
+
+    @property
+    def after(self) -> Loss | None:
+        """The loss at the end, if routes have stopped changing by then."""
+        if self.settled is None or not self.traffic:
+            return None
+        return self.traffic[-1][2]
+
+
+@dataclass(eq=False)
+class Failure:
+    """One failure: its answer without time, its run over time, or both."""
+
+    position: int
+    causes: Sequence[Mapping]
+    healthy: bool
+    case: Case | None = None
+    static: Loss | None = None
+    timed: Followed | None = None
+
+    @property
+    def after(self) -> Loss | None:
+        # One run holds the loss during and after convergence in the same units, so
+        # they can be compared. The case without time stands in when there is none.
+        followed = None if self.timed is None else self.timed.after
+        return followed or self.static
+
+    @property
+    def during(self) -> Loss | None:
+        return None if self.timed is None else self.timed.during
+
+
+@dataclass(eq=False)
+class FailureList:
+    """The failures of one study of one question, in the order of their loss."""
+
+    question: str
+    study: int
+    name: str | None
+    type: str
+    state: Sequence[Any]
+    rate_unit: str
+    healthy: Failure | None
+    rows: list[Failure]
+    time_question: str | None = None
+    time_unit: str | None = None
+
+    @property
+    def failures(self) -> Iterable[Failure]:
+        return (*([] if self.healthy is None else [self.healthy]), *self.rows)
+
+    def at(self, position: int) -> Failure:
+        found = next((one for one in self.failures if one.position == position), None)
+        if found is None:
+            raise ValueError(
+                f"{self.question}: study {self.study} has no case {position}"
+            )
+        return found
+
+
+def _static_loss(row: Mapping, q: Fraction) -> Loss | None:
+    if "demands" not in row:
+        return None
+    total = {
+        name: sum(one[f"{name}_units"] for one in row["demands"]) * q
+        for name in ("offered", "delivered", "excused")
+    }
+    return Loss(
+        total["offered"], total["offered"] - total["delivered"], total["excused"]
+    )
+
+
+def _static_lists(question: str, outcome: Outcome) -> list[tuple[FailureList, dict]]:
+    answer = outcome._inner
+    assert answer is not None and outcome.q is not None
+    cases, found = iter(outcome.cases), []
+    for index, study in enumerate(answer["result"]["studies"]):
+        rows, removed = [], {}
+        for position, row in enumerate(study["cases"]):
+            whole = position == 0 and _takes_nothing(study)
+            one = Failure(position, row["causes"], whole, next(cases))
+            one.static = _static_loss(row, outcome.q)
+            rows.append(one)
+            removed[_removed(row, study["drained"])] = one
+        healthy = rows.pop(0) if rows and rows[0].healthy else None
+        listed = FailureList(
+            question,
+            index,
+            study["name"],
+            outcome.type,
+            study["state"],
+            answer["rate_unit"],
+            healthy,
+            rows,
+        )
+        found.append((listed, removed))
+    return found
+
+
+def _time_lists(question: str, outcome: Outcome) -> list[FailureList]:
+    found = []
+    for index, study in enumerate(outcome.time_studies):
+        rows = [
+            Failure(
+                position,
+                run._row["case"]["causes"],
+                run.control,
+                timed=Followed(question, index, position, run),
+            )
+            for position, run in enumerate(study.runs)
+        ]
+        healthy = next((one for one in rows if one.healthy), None)
+        if rows:
+            run = study.runs[0]
+            found.append(
+                FailureList(
+                    question,
+                    index,
+                    study.name,
+                    outcome.type,
+                    (),
+                    run.rate_unit,
+                    healthy,
+                    [one for one in rows if one is not healthy],
+                    question,
+                    run.time_unit,
+                )
+            )
+    return found
+
+
+def _join(listed: FailureList, removed: dict, timed: FailureList) -> bool:
+    """Give the cases of a static study the runs with the same elements down."""
+    pairs = []
+    for one in timed.failures:
+        assert one.timed is not None
+        if not one.timed.one_state:
+            return False
+        row = one.timed.run._row["case"]
+        if (twin := removed.get(_removed(row, row.get("drained")))) is None:
+            continue
+        # Another question can ask about other traffic. Its loss is not that of the case.
+        start = one.timed.traffic[0][2] if one.timed.traffic else None
+        if start and twin.static and start.offered != twin.static.offered:
+            return False
+        pairs.append((twin, one.timed))
+    if not pairs:
+        return False
+    for twin, followed in pairs:
+        twin.timed = followed
+    listed.time_question, listed.time_unit = timed.question, timed.time_unit
+    return True
+
+
+def gather(run: Run) -> list[FailureList]:
+    """List the failures of all answered questions that say what is lost."""
+    static: list[tuple[FailureList, dict]] = []
+    timed: list[FailureList] = []
+    for question in run:
+        outcome = run[question]
+        if outcome.status != "answered":
+            continue
+        if outcome.type == "loss_over_time":
+            timed.extend(_time_lists(question, outcome))
+        elif outcome.type == "placement":
+            static.extend(_static_lists(question, outcome))
+    apart = []
+    for listed in timed:
+        # Of several studies with these failures, the one with the same name comes first.
+        order = sorted(static, key=lambda one: one[0].name != listed.name)
+        joined = any(
+            one.time_question is None and _join(one, removed, listed)
+            for one, removed in order
+        )
+        if not joined:
+            apart.append(listed)
+    return [*(one for one, _ in static), *apart]
+
+
+def cause_view(cause: Mapping, topology: Topology) -> dict:
+    """What failed: its kind, address and, for a link, its two nodes."""
+    element = cause["element"]
+    (kind, address), *_ = element.items()
+    ends = None
+    if kind == "physical":
+        place = topology.physical.get(address)
+        kind = "cable" if place is not None and place.ends else "place"
+    elif _KINDS.get(kind) == "link":
+        kind = "link"
+        ends = element.get("ends")
+        if ends is None and "from" in element and "to" in element:
+            ends = element["from"], element["to"]
+        if ends is None:
+            wires = [key[1:] for key in topology.wires if key[0] == address]
+            ends = wires[0] if len(wires) == 1 else None
+    return {
+        "kind": _KINDS.get(kind, kind),
+        "address": address,
+        "ends": None if ends is None else list(ends),
+        "effect": cause["effect"],
+    }
+
+
+def kind_of(rows: Sequence[Sequence[Mapping]]) -> str | None:
+    """The kind of element that fails in all these failures, if there is one."""
+    kinds = {cause["kind"] for causes in rows for cause in causes}
+    return next(iter(kinds)) if len(kinds) == 1 else None
+
+
+def direction_view(
+    direction: tuple[str, str, str | None], topology: Topology
+) -> dict[str, str]:
+    """Name a direction of a link by its link and both nodes."""
+    link, sender, receiver = direction
+    if receiver is None:
+        receiver = next(
+            b if a == sender else a
+            for name, a, b in topology.wires
+            if name == link and sender in (a, b)
+        )
+    return {"link": link, "from": sender, "to": receiver}
+
+
+def fullest_view(case: Case | None, topology: Topology) -> dict | None:
+    """The link direction with the greatest share of its remaining capacity in use."""
+    found = None if case is None or not case.has_loads else case.fullest
+    if found is None:
+        return None
+    return {
+        **direction_view(found.direction, topology),
+        "load": float(found.load.amount),
+        "capacity": float(found.capacity.amount),
+        "share": None if found.share is None else float(found.share),
+    }
+
+
+def name_key(causes: Sequence[Mapping]) -> str:
+    return " + ".join(
+        " ".join(cause["ends"]) if cause["ends"] else str(cause["address"])
+        for cause in causes
+    )
+
+
+def order(
+    rows: list[Failure],
+    names: Mapping[int, str],
+    share: Callable[[Failure], float] | None,
+) -> None:
+    """Put the greatest loss first. Without any loss, the fullest link decides."""
+
+    def key(one: Failure) -> tuple:
+        after, during = one.after, one.during
+        return (
+            after is None,
+            0 if after is None else -after.share,
+            0 if during is None else -during.share,
+            0 if share is None else -share(one),
+            names[one.position],
+            one.position,
+        )
+
+    rows.sort(key=key)
+
+
+def messages(outcome: Outcome, most: int = 20) -> list[str]:
+    """Why a question has no answer."""
+    said = [issue.get("message") or issue["rule"] for issue in outcome.issues]
+    if outcome.reason is not None:
+        said.insert(0, outcome.reason)
+    return list(islice(dict.fromkeys(said), most))

@@ -25,6 +25,10 @@ edits, each run is saved to a new directory, and time questions with
   loss before and after each convergence, and the peak direction in the
   selected loads. `Run.loads_of(case)` can also recover omitted loads from a
   checked static case. Maintenance metrics give the peak of simultaneous work.
+- `RunExplorer.failures`, `failure` and `failure_moment` list the failures of a run
+  with the loss during and after convergence, and give the loads, the paths and the FIB
+  of a node at any time of one failure. See
+  [List failures](docs/python.md#list-failures-and-follow-one-over-time).
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
