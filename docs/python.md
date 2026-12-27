@@ -836,6 +836,11 @@ demand, head and tail. The plan and the summary both use `pair_requested` and
 give the number of LSPs and how many are up. See [how a controller lays
 LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
 
+For a `loss_over_time` question `shown` is the run that the line describes, and
+`largest_loss` the greatest loss of all runs as a [combined
+reading](#combine-readings-when-some-are-unknown), with the run as `ref`. If some runs
+stopped early, its `bound` is `at_least`.
+
 A maximum scale states `fit`: `largest`, `at_least`, `none` or `every_multiple`. Its
 `bottleneck` is `None` if no step of the search stopped the healthy network. Otherwise
 it has the `status` `established` or `not_established`, `scale`, `next_scale` and the
@@ -1520,9 +1525,12 @@ each. `coverage` counts for each metric the pairs that have a difference.
 
 An answer has the status of both sides, `metrics` and, where available, readings by
 case. A reading has `before`, `after`, `delta` and `reason`, and exact values are
-fractions as text with a unit. Check `delta` before you use it: it is null if [the two
+fractions as text with a unit. A value with `"bound": "at_least"` is only a lower bound,
+because a run stopped early or a case has no answer. Check `delta` before you use it: it is null if [the two
 values cannot be subtracted](cli.md#when-there-is-no-difference), and a missing answer
-never counts as zero.
+never counts as zero. `compared_cases` counts the cases in
+which at least one result has a difference, 0 included, as `known` of `total`. The weight of
+a case is not a result.
 
 A `placement` has the largest reading over its failures as `largest.lost_share`,
 `largest.excused`, `largest.path_stretch` and, if nothing is lost and the loads were

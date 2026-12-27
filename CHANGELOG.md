@@ -392,7 +392,8 @@ and with `random_failures` over time.
   a count or a mean of several `PartReading`, and says [whether it is only a lower
   bound](docs/python.md#combine-readings-when-some-are-unknown), how many readings it
   rests on and why the others are missing. `TimeRun.gap` has the reason and the covered time of a
-  run that stopped early.
+  run that stopped early. `netlab run`, `inspect` and `diff` also say which
+  numbers are only lower bounds.
 - **Where the traffic is lost**: `losses` divides the loss of a placement among the failed
   elements, the failure rules, the demands, the reasons, the ends of the traffic or their AS
   numbers. Everything that takes part has the whole loss, with the part that it has alone
