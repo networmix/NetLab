@@ -46,6 +46,8 @@ if TYPE_CHECKING:
         TimeStudy as ModelTimeStudy,
     )
 
+    from ._recovery import Recovery
+    from ._run_course import ConvergencePeriod, TrafficPeriod
     from ._time_work import (
         CampaignCourse,
         FieldValues,
@@ -589,6 +591,31 @@ class LspPlan:
     lsps_up: int
 
 
+def _scope_loads(
+    scopes: Sequence[_Data], unit: str
+) -> dict[tuple[str, str], dict[_Direction, Quantity]]:
+    loads = {}
+    for row in scopes:
+        scope = row["scope"]
+        directions = {}
+        for link, values in row["loads"].items():
+            if isinstance(values, dict):
+                directions.update(
+                    ((link, sender, None), Quantity(Fraction(amount), unit))
+                    for sender, amount in values.items()
+                )
+            else:
+                directions.update(
+                    (
+                        (link, direction["from"], direction["to"]),
+                        Quantity(Fraction(direction["value"]), unit),
+                    )
+                    for direction in values
+                )
+        loads[(scope["kind"], scope["address"])] = directions
+    return loads
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Case:
     """One static case, addressed by study name, plan state and case index."""
@@ -1066,26 +1093,8 @@ class Case:
             raise self._error("loads", reason)
         if self._live is not None:
             return _live_loads(self._live, self.index, self._unit)
-        loads = {}
-        for row in self._case["scopes"] if selected is None else selected:
-            scope = row["scope"]
-            directions = {}
-            for link, values in row["loads"].items():
-                if isinstance(values, dict):
-                    directions.update(
-                        ((link, sender, None), Quantity(Fraction(amount), self._unit))
-                        for sender, amount in values.items()
-                    )
-                else:
-                    directions.update(
-                        (
-                            (link, direction["from"], direction["to"]),
-                            Quantity(Fraction(direction["value"]), self._unit),
-                        )
-                        for direction in values
-                    )
-            loads[(scope["kind"], scope["address"])] = directions
-        return loads
+        rows = self._case["scopes"] if selected is None else selected
+        return _scope_loads(rows, self._unit)
 
     @property
     def capacities(self) -> dict[_Direction, Quantity]:
@@ -1675,6 +1684,27 @@ class TimeRun:
         )
 
     @property
+    def recovery(self) -> Recovery | None:
+        """Initial forwarding tables and their changes, when captured."""
+        from ._recovery import recovery
+
+        return recovery(self)
+
+    @property
+    def traffic(self) -> tuple[TrafficPeriod, ...] | None:
+        """Rates over the whole network, when delivery was captured."""
+        from ._run_course import traffic
+
+        return traffic(self)
+
+    @property
+    def convergence_periods(self) -> tuple[ConvergencePeriod, ...] | None:
+        """Cut the covered run at events that begin a new convergence period."""
+        from ._run_course import convergence_periods
+
+        return convergence_periods(self)
+
+    @property
     def tables_at(self) -> tuple[TableCapture, ...] | None:
         captures = self._row.get("tables_at")
         if captures is None:
@@ -2189,6 +2219,28 @@ class Run(Mapping[str, Outcome]):
 
     def __contains__(self, key: object) -> bool:
         return self.get(key) is not None
+
+    def loads_of(self, case: Case) -> dict[tuple[str, str], dict[_Direction, Quantity]]:
+        """Read a case's loads or recompute them from this checked record."""
+        outcome = self.get(case.question) if isinstance(case, Case) else None
+        if outcome is None or case not in outcome.cases:
+            raise ValueError("The case belongs to another run")
+        if case.has_loads or case._live is not None or case.failure is not None:
+            return case.loads
+
+        from ._screen_loads import case_loads
+
+        answer = outcome._inner
+        assert answer is not None
+        study = next(
+            index
+            for index, row in enumerate(answer["result"]["studies"])
+            if row is case._saved_study
+        )
+        loads = case_loads(self, answer, study, case.index)
+        if loads["source"] == "unavailable":
+            raise case._error("loads", loads["message"])
+        return _scope_loads(loads["scopes"], loads["unit"])
 
     @property
     def warnings(self) -> tuple[_Data, ...]:
