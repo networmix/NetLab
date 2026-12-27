@@ -1,6 +1,7 @@
 // Runs the open model. It is saved first, so that the results belong to a file.
 import { button, dialog, element, field, form, input } from "../../frame/controls.js";
-import { inputsOf, save } from "./save.js";
+import { inputsOf } from "./inputs.js";
+import { save } from "./save.js";
 import { amount } from "./parts.js";
 import { text } from "./text.js";
 
@@ -33,7 +34,7 @@ export async function run(app, checked, options, visit) {
   if (draft.changed || !draft.id) return;
   // A new file has an address of its own, and this visit ended with the old one. The person still wants the run.
   const inputs = await inputsOf(app, draft.text, draft.id, app);
-  await app.run({ [now.study ? "study" : "model"]: { id: draft.id, revision: draft.revision, inputs, ...settings(now, options) } });
+  await app.run({ [now.study ? "study" : "model"]: { id: draft.id, revision: draft.revision, ...inputs, ...settings(now, options) } });
 }
 
 /** Asks what a run computes, how long it may take and what it keeps. `set` gets the options. */

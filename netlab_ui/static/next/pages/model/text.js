@@ -50,6 +50,11 @@ export const text = {
     options: "Run options", questions: "Questions", some: (n, all) => `Runs ${n} of ${count(all, "question")}.`, solve: "Time limit of one run", build: "Time limit to build the network", seconds: "s", most: n => `At most ${n}`, needLimit: n => `Enter a time up to ${n} s.`, needQuestion: "Choose a question.",
     keep: "Keep in the results", loads: "Load of every link", delivery: "Delivered traffic over time", timeLoads: "Load of every link over time", keepTip: "The results of a large network need more space with it.",
   },
+  inputs: {
+    menu: "Libraries and results…", title: "Libraries and results", libraries: "Libraries", results: "Results", none: "There is no other model in this folder.",
+    tips: { libraries: "Files with blueprints and equipment that this model uses.", results: "Files with forwarding tables that this model uses." },
+    with: names => `With ${names}`, gone: name => `${name} is not in the folder of this model.`,
+  },
   warnings: { title: "To check", count: n => `To check: ${n}`, tip: "Settings that NetLab takes but that look like a slip." },
   changes: {
     title: "Changes", tip: "What differs from the saved file.", none: "The model is the same.", fresh: "The saved file does not have this variant.", more: n => `and ${n.toLocaleString("en-US")} more`, unset: "not set",

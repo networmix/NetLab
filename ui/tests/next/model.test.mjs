@@ -1,7 +1,8 @@
 // What the parts of the model page work out without a browser.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCheck, filesNamed } from "../../../netlab_ui/static/next/pages/model/check.js";
+import { createCheck } from "../../../netlab_ui/static/next/pages/model/check.js";
+import { chosenFiles, filesNamed, readWith } from "../../../netlab_ui/static/next/pages/model/inputs.js";
 import { amount } from "../../../netlab_ui/static/next/pages/model/parts.js";
 import { pathOf } from "../../../netlab_ui/static/next/pages/model/record.js";
 import { loose } from "../../../netlab_ui/static/next/pages/model/values.js";
@@ -40,7 +41,7 @@ test("a text names the files of its folder, and not itself", () => {
 test("only the answer about the newest text reaches the page", async () => {
   const waiting = [], answers = [];
   let text = "a: 1";
-  const check = createCheck((route, body) => new Promise(done => waiting.push({ body, done })), () => ({ text, id: null, revision: null, row: 0, files: [] }), { onWait() {}, onAnswer: said => answers.push(said.answer) });
+  const check = createCheck((route, body) => new Promise(done => waiting.push({ body, done })), () => ({ text, id: null, revision: null, row: 0, files: [], chosen: chosenFiles({}) }), { onWait() {}, onAnswer: said => answers.push(said.answer) });
   const tick = () => new Promise(done => setTimeout(done, 5));
   check.start();
   await tick();
@@ -71,7 +72,7 @@ test("the other runs of a study are built in the background, again after a stop,
     if (said instanceof Error) throw said;
     return said;
   };
-  const check = createCheck(request, () => ({ text, id: null, revision: null, row: 0, files: [] }), { onWait() {}, onAnswer() {}, onRow: (row, issue) => told.push([text, row, issue?.message ?? null]) });
+  const check = createCheck(request, () => ({ text, id: null, revision: null, row: 0, files: [], chosen: chosenFiles({}) }), { onWait() {}, onAnswer() {}, onRow: (row, issue) => told.push([text, row, issue?.message ?? null]) });
   const tick = () => new Promise(done => setTimeout(done, 20));
   check.start();
   await tick();
@@ -81,4 +82,28 @@ test("the other runs of a study are built in the background, again after a stop,
   check.start();
   await tick();
   assert.deepEqual(told.slice(2), [["a: 2", 1, null], ["a: 2", 2, null], ["a: 2", 3, null]]);
+});
+
+test("a model is read with the files that it names and those that a person chose", async () => {
+  const files = ["me.yaml", "lib.yaml", "a,b.yaml"].map((name, i) => ({ id: String(i), name, kind: "model" })).concat({ id: "9", name: "map.json", kind: "input" });
+  const chosen = chosenFiles({ libraries: "lib.yaml,a%2Cb.yaml" }), asked = [], request = async (path, { id }) => { asked.push(id); return { revision: `r${id}` }; };
+  const read = await readWith(request, { text: "file: map.json # lib.yaml", files, id: "0", chosen });
+  assert.deepEqual(read, { inputs: [{ id: "1", revision: "r1" }, { id: "9", revision: "r9" }], libraries: [{ id: "1", revision: "r1" }, { id: "2", revision: "r2" }], results: [] });
+  assert.deepEqual(asked, ["1", "9", "2"], "each file is read once");
+  await assert.rejects(readWith(request, { text: "", files, id: "0", chosen: chosenFiles({ results: "gone.yaml" }) }), /gone.yaml is not in the folder/);
+});
+
+test("a changed input file is noticed, and the same one is not read as a change", async () => {
+  let version = "1", drawn = 0;
+  const files = [{ id: "7", name: "map.json", kind: "input" }], request = async path => path === "/input" ? { revision: version } : (drawn += 1, {});
+  const check = createCheck(request, () => ({ text: "file: map.json", id: "0", revision: "r", row: 0, files, chosen: chosenFiles({}) }), { onWait() {}, onAnswer() {} }), tick = () => new Promise(done => setTimeout(done, 20));
+  check.start();
+  await tick();
+  await check.look();
+  await tick();
+  assert.equal(drawn, 1);
+  version = "2";
+  await check.look();
+  await tick();
+  assert.equal(drawn, 2);
 });
