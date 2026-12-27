@@ -166,6 +166,11 @@ def test_import_list_returns_draft_and_missing_measurements(
         assert status == 200
         answer = json.loads(response)
         assert answer["format"] == format
+        assert answer["counts"] == {
+            "nodes": 3,
+            "links": 2,
+            "missing": {"coordinates": 2 if format == "text" else 3, "capacity": 1},
+        }
         assert answer["places"] == (
             [{"nodes": ["NYC"], "center": [40, -74]}] if format == "text" else []
         )

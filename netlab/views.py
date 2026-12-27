@@ -1470,10 +1470,12 @@ def preview_sites(
 
 
 def cable_routes_view(model: Model, *, source: str, destination: str) -> dict:
-    """Show the cable alternatives as JSON, with a reading for each known length."""
-    from ._cable_routes import cable_routes
+    """Show cable alternatives and the coordinate-based length of a new direct cable."""
+    from ._cable_routes import route_reading
 
+    routes, length = route_reading(model, source, destination)
     return {
+        "straight_length": json_value(length),
         "routes": [
             {
                 "cables": route.cables,
@@ -1483,8 +1485,8 @@ def cable_routes_view(model: Model, *, source: str, destination: str) -> dict:
                 "unknown": route.unknown,
                 "shared": route.shared,
             }
-            for route in cable_routes(model, source, destination)
-        ]
+            for route in routes
+        ],
     }
 
 
@@ -2754,7 +2756,9 @@ def facts(
     wire focus. A physical focus also answers ``carried_wires`` across this
     element, its contents and routes using them. Its ``total`` counts distinct
     wires, and each item gives a wire ID and whether all its carriers pass
-    over the element (``whole``). An outcome also answers the case sections,
+    over the element (``whole``). ``rated_capacity`` gives the sum of the
+    symmetric capacities over all pages when every wire is wholly carried.
+    An outcome also answers the case sections,
     in original order.
     ``load_scopes`` counts nonzero directions in the case frame of ``focus``,
     as ``case_view`` chooses it. ``load_directions`` lists every direction of

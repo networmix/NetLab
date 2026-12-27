@@ -644,6 +644,7 @@ def test_model_and_case_pages_share_one_path_and_check_arguments(tmp_path):
             "offset": offset,
             "total": 2,
             "items": [{"wire": [name, *ends], "whole": whole}],
+            "rated_capacity": None,
         }
         assert facts(model, **options) == expected
         assert explorer.facts("probe", 1, **options) == expected
@@ -654,7 +655,12 @@ def test_model_and_case_pages_share_one_path_and_check_arguments(tmp_path):
         "offset": 0,
         "total": 0,
         "items": [],
+        "rated_capacity": None,
     }
+    all_on_shared = build_model(_shared())
+    assert facts(all_on_shared, section="carried_wires", focus=cable, limit=1)[
+        "rated_capacity"
+    ] == {"approx": 20, "exact": "20/1", "unit": "Gb/s"}
     for section in ("causes", "down", "demand_readings", "load_directions"):
         assert explorer.facts("probe", 1, section=section) == facts(
             outcome, 1, section=section

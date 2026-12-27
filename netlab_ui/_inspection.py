@@ -7,7 +7,7 @@ import json
 import os
 import pickle
 import tempfile
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from functools import partial
@@ -350,11 +350,18 @@ def _read_topology_list(text: bytes, options: dict) -> dict:
                 }
             ],
         ) from error
+    network = imported.document["network"]
+    missing = Counter(item.field for item in imported.missing)
     return {
         "document": imported.document,
         "format": imported.format,
         "missing": [asdict(measurement) for measurement in imported.missing],
         "places": [asdict(place) for place in imported.places],
+        "counts": {
+            "nodes": len(network["nodes"]),
+            "links": len(network["links"]),
+            "missing": {field: missing[field] for field in ("coordinates", "capacity")},
+        },
     }
 
 

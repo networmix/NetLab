@@ -327,6 +327,29 @@ class Topology:
             wires.update(self._carrier_rows.get(current, ()))
         return seen, tuple(self._wire_order[row] for row in sorted(wires))
 
+    def carried_capacity(self, address: str) -> Quantity | None:
+        """Sum the symmetric ratings of wires wholly carried by this element.
+
+        A partial path, asymmetric rating or empty set has no single capacity.
+        """
+        return self._carried_capacity(*self._wires_over(address))
+
+    def _carried_capacity(
+        self, carriers: set[str], wires: tuple[WireID, ...]
+    ) -> Quantity | None:
+        total = Fraction()
+        unit = None
+        for wire in wires:
+            summary = self.wire_summary(wire)
+            a, b = summary.directions
+            if a.capacity != b.capacity or any(
+                carrier.address not in carriers for carrier in summary.carriers
+            ):
+                return None
+            total += a.capacity.amount
+            unit = a.capacity.unit
+        return Quantity(total, unit) if wires else None
+
 
 def _reference(column: Column, row: int, stated: State) -> str | None:
     if column.state[row] == stated:

@@ -239,11 +239,24 @@ def test_preview_routes_uses_draft_cable_lengths_and_checks_the_revision(
     document["physical"]["trunk-2"]["length"] = 600
     edited = {**draft, "text": yaml.safe_dump(document, sort_keys=False)}
 
-    (unknown,) = client.ok("/preview/routes", {**draft, **pair})["routes"]
+    before = client.ok("/preview/routes", {**draft, **pair})
+    (unknown,) = before["routes"]
+    assert before["straight_length"] is None
     assert unknown["length"] is None
     assert unknown["unknown"] == ["trunk-1", "trunk-2"]
     reply = client.ok("/preview/routes", {**edited, **pair})
     assert reply == _sdk(cable_routes_view(_model(edited["text"], path), **pair))
+    document["physical"].update(
+        west={"attrs.lat": 0, "attrs.lon": 0},
+        east={"attrs.lat": 0, "attrs.lon": 0.000001},
+    )
+    short = {**draft, "text": yaml.safe_dump(document, sort_keys=False)}
+    distance = client.ok(
+        "/preview/routes", {**short, "source": "west", "destination": "east"}
+    )
+    assert distance["routes"] == []
+    assert distance["straight_length"]["unit"] == "m"
+    assert distance["straight_length"]["approx"] == pytest.approx(0.11119508)
     assert reply["routes"] == [
         {
             "cables": ["trunk-1", "trunk-2"],

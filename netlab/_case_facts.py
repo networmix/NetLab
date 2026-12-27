@@ -318,7 +318,11 @@ def fact_page(
                     "whole": all(carrier.address in carriers for carrier in options),
                 }
 
-            return page(wires, covered)
+            found = page(wires, covered)
+            found["rated_capacity"] = json_value(
+                graph.base._carried_capacity(carriers, wires)
+            )
+            return found
         return page(
             graph.base.wire_summary(cast("WireKey", ref[1])).carriers,
             lambda carrier: {"address": carrier.address, "circuits": carrier.circuits},
