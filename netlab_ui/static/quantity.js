@@ -68,15 +68,23 @@ export function readableQuantities(quantities) {
 
   const base = Math.max(...indices);
   const inBase = (amount, index) => amount.approx * 1000 ** (index - base);
-  const largest = amounts.reduce((max, amount, i) => Math.max(max, Math.abs(inBase(amount, indices[i]))), 0);
+  let largest = 0, smallest = Infinity;
+  for (const [i, amount] of amounts.entries()) {
+    const size = Math.abs(inBase(amount, indices[i]));
+    largest = Math.max(largest, size);
+    if (size > 0) smallest = Math.min(smallest, size);
+  }
   let step = largest === 0 ? 0 : Math.floor(Math.log10(largest) / 3);
   // At three significant digits, 999.5 is already displayed as 1000.
   if (largest / 1000 ** step >= 999.5) step += 1;
-  const index = Math.max(0, Math.min(base + step, family.length - 1));
+  // The smallest nonzero value should still read as at least 0.1 in the shared unit.
+  const readableStep = Math.floor((Math.log10(smallest) + 1) / 3);
+  const index = Math.max(0, Math.min(base + Math.min(step, readableStep), family.length - 1));
   return quantities.map(amount => {
     if (absent(amount)) return "–";
     const scale = 1000 ** (family.indexOf(unitText(amount.unit)) - index);
-    return `${readable(amount.approx * scale)} ${family[index]}`;
+    const scaled = amount.approx * scale;
+    return `${(Math.abs(scaled) >= 1000 ? whole : readable)(scaled)} ${family[index]}`;
   });
 }
 
