@@ -2910,6 +2910,8 @@ class Workspace:
                 "participant_by",
                 "network_revision",
                 "map_losses_only",
+                "work_losses",
+                "format",
                 "pixels",
             },
         ).copy()
@@ -2918,6 +2920,8 @@ class Workspace:
             and type(request["map_losses_only"]) is not bool
         ):
             raise WorkspaceError("Choose whether to read only the map's losses.")
+        if "work_losses" in request and type(request["work_losses"]) is not bool:
+            raise WorkspaceError("Choose whether to read the work's losses.")
         for key in {
             "question",
             "revision",
@@ -2928,6 +2932,7 @@ class Workspace:
             "by",
             "participant_by",
             "network_revision",
+            "format",
         } & request.keys():
             _text(request[key], limit=256)
         if "participant" in request:
