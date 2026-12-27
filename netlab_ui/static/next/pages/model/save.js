@@ -1,17 +1,7 @@
 // Saves the open model. A new one asks for its name.
 import { button, dialog, field, form, input } from "../../frame/controls.js";
-import { filesNamed } from "./check.js";
+import { inputsOf } from "./inputs.js";
 import { text } from "./text.js";
-
-/** The files that a text names, with the versions that the server has read. */
-export async function inputsOf(app, content, own, visit) {
-  const found = [];
-  for (const one of filesNamed(content, app.files.beside(app.draft.file), own)) {
-    const { revision } = await visit.request("/input", { id: one.id });
-    found.push({ id: one.id, revision });
-  }
-  return found;
-}
 
 async function create(app, name, visit) {
   const { new_model_prefix } = app.files.project;
@@ -46,7 +36,7 @@ export async function save(app, visit, label = text.actions.save) {
   const { draft } = app;
   if (!draft.id) { await name(app, visit, { title: text.save.title, label, first: text.save.first }); return; }
   await draft.save(async content => {
-    const inputs = await inputsOf(app, content, draft.id, visit), saved = await visit.request("/save", { id: draft.id, text: content, revision: draft.revision, inputs });
+    const inputs = await inputsOf(app, content, draft.id, visit), saved = await visit.request("/save", { id: draft.id, text: content, revision: draft.revision, ...inputs });
     return { file: draft.file, id: draft.id, revision: saved.revision };
   });
 }

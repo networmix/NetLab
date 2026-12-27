@@ -24,6 +24,7 @@ import { showChanges, showWarnings } from "./changes.js";
 import { createCheck } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
+import { chooseFiles, chosenFiles } from "./inputs.js";
 import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
 import { createOutline } from "./outline.js";
@@ -144,7 +145,7 @@ export function createWork(host, app) {
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   let built = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
-  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file) }), {
+  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()) }), {
     onWait: () => app.refresh(),
     onRow(at, issue) { built.set(at, issue); if (issue) paint(); else app.refresh(); },
     onAnswer({ answer, issues: said }) {
@@ -167,6 +168,9 @@ export function createWork(host, app) {
       paint();
     },
   });
+
+  // Another program may have changed a file that the model is read with.
+  window.addEventListener("focus", () => { if (host.isConnected && !readOnly()) check.look(); });
 
   /** What stands beside the drawing: "outline", "yaml" or "none". */
   const left = () => state().left ?? (wide.matches ? "outline" : "none");
@@ -286,7 +290,7 @@ export function createWork(host, app) {
 
   return {
     show,
-    menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: visit => saveCopy(app, visit) }] : [],
+    menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: visit => saveCopy(app, visit) }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],
     actions: () => [
       { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo"), run: source.undo },
       { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
@@ -302,8 +306,10 @@ export function createWork(host, app) {
       const { nodes, links } = desk.view, more = desk.view.omitted, counts = nodes.length ? [text.status.nodes(nodes.length + more.nodes), text.status.links(links.length + more.wires)] : [], after = desk.partial ? [text.status.after(Number(upto() ?? 0))] : [];
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const said = valid ? [...counts, ...counts.length ? after : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
+      const besides = Object.values(chosenFiles(state())).flat();
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
       return [...[...said, ...check.waiting ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one)),
+        besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
         valid && desk.view.warnings.length ? button(text.warnings.count(desk.view.warnings.length), () => showWarnings(desk.view.warnings, desk.view.source, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
         draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : ""];
