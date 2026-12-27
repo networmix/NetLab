@@ -165,6 +165,9 @@ edits, each run is saved to a new directory, and time questions with
   It says which inputs changed, matches the rows and gives the change in each answer,
   or the reason why two answers cannot be subtracted. In Python it is `diff`. See
   [Compare two runs after an edit](docs/cli.md#compare-two-runs-after-an-edit).
+- **Outline of the world**: `netlab.views.world_outline` gives the land and the states
+  that NetLab draws under a network to a program that draws a map of its own. See
+  [The network by site](docs/python.md#the-network-by-site).
 - **What extra capacity buys**: `run`, `compare` and the Study screen give the added
   CAPEX of a variant, the scale and mean delivery that it adds, and the price of each
   unit. A variant without a price says why. See

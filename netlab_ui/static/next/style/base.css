@@ -1,0 +1,95 @@
+/* The look of every page: one scale for spacing, one for type, and named colors for light and dark. A test refuses a
+   size or a color that has no name here. */
+:root {
+  color-scheme: light dark;
+  /* Spacing in steps of 4. The number is the count of steps. */
+  --space-half: 2px; --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px; --space-12: 48px;
+  /* Type: line heights are on the same grid. Touch has larger sizes, below. */
+  --text-mark: 11px; --text-small: 12px; --text-body: 13px; --text-head: 15px; --text-title: 17px; --text-figure: 22px;
+  --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  /* Heights of controls: in a bar, in a panel, and the least for a link. */
+  --control: 32px; --control-small: 28px; --control-least: 24px;
+  --round-mark: 2px; --round: 6px; --round-panel: 10px;
+  --header: 56px;
+  /* Surfaces and text. Text has a contrast of 4.5 to 1 or more, and the edge of a field 3 to 1 or more. */
+  --surface: light-dark(#fff, #1a2423); --paper: light-dark(#f7f8f6, #131b1a); --track: light-dark(#edf3f2, #22302e); --hover: light-dark(#f1f5f3, #243331);
+  --ink: light-dark(#1c2829, #e4ecea); --muted: light-dark(#546465, #a3b5b1); --line: light-dark(#d7dfdc, #33433f); --edge: light-dark(#7f908c, #788b86);
+  --accent: light-dark(#006f68, #63c9ba); --accent-deep: light-dark(#00564f, #8cdccf); --accent-light: light-dark(#e6f4f0, #1f3b37); --on-accent: light-dark(#fff, #10201e);
+  --danger: light-dark(#a63e2d, #f29a86); --danger-light: light-dark(#faeeea, #3b231e); --danger-line: light-dark(#e6c0b7, #6b3c32);
+  --warn: light-dark(#7a5600, #e5bf67); --warn-light: light-dark(#fdf4e3, #35290f); --warn-line: light-dark(#ecd9ae, #64501f); --added: light-dark(#cdeed8, #1f4a30);
+  --dark: light-dark(#203839, #2c4442); --on-dark: light-dark(#e4eeeb, #e4eeeb); --on-dark-accent: light-dark(#8fd8ca, #8fd8ca);
+  --focus: light-dark(#155bbb, #7db2ff); --focus-light: light-dark(#155bbb24, #7db2ff33);
+  --glass: light-dark(#fffffff0, #1a2423f0); --backdrop: light-dark(#1c282959, #00000099);
+  --shadow: 0 8px 24px light-dark(#1c282929, #00000073); --shadow-side: 0 0 32px light-dark(#1c282926, #00000073);
+  /* The text of a model, as editor.css asks for it. */
+  --editor-line: light-dark(#eaf3ef, #20302d); --editor-chosen: light-dark(#bee1dd, #2f5a54); --editor-chosen-ink: light-dark(#173537, #e4ecea);
+  /* Drawings and charts. */
+  --node: light-dark(#0b5f56, #4fb3a5); --wire: light-dark(#54727b, #8aa7b0); --cable: light-dark(#b86e00, #e5a040); --cable-light: light-dark(#d99a3d, #a8742a);
+  --land-line: light-dark(#c3d0cc, #3d504b); --state-line: light-dark(#e2e8e6, #2a3835); --dot: light-dark(#2f6f8f, #6db1d2); --share: light-dark(#2f8a7e, #4fb3a5);
+  --lost: light-dark(#c8553d, #e5745b); --lost-light: light-dark(#c8553d3d, #e5745b4d); --lost-line: light-dark(#e08e78, #b9604b); --lost-anyway: light-dark(#c3cccc, #5a6a69);
+  --lost-more: light-dark(#6f1a0a, #ffb9a8); --lost-path: light-dark(#3d4f5c, #9fb4c2);
+  --loop: light-dark(#6a51a3, #a992e0); --capacity: light-dark(#d98a00, #e8a63a); --way: light-dark(#00796b, #4fc2b2); --away: light-dark(#9fb0ad, #5f716e);
+  --session: light-dark(#8c7ae0, #a497ea); --work: light-dark(#1f5d78, #6fb3d0); --automation: light-dark(#b06f00, #dfa04a);
+  --detection: light-dark(#5b6b69, #93a5a2); --propagation: light-dark(#5aa9e6, #5aa9e6); --computation: light-dark(#1f5fae, #7fb0ee); --deletion: light-dark(#e3a008, #e3a008);
+  --controller: light-dark(#c98bb9, #c98bb9); --install: light-dark(#00897b, #35b3a4);
+  font: var(--text-body)/20px system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+a { color: var(--accent); }
+h1 { font-size: var(--text-figure); line-height: 28px; font-weight: 600; margin: 0 0 var(--space-2); }
+h2 { font-size: var(--text-title); line-height: 24px; font-weight: 600; margin: 0; }
+h3 { font-size: var(--text-head); line-height: 20px; font-weight: 600; margin: 0 0 var(--space-2); }
+strong { font-weight: 600; }
+p { margin: 0 0 var(--space-2); }
+code { font-family: var(--mono); font-size: var(--text-small); }
+small, .note { color: var(--muted); font-size: var(--text-small); line-height: 16px; font-weight: 400; }
+
+button, select, input, textarea { font: inherit; color: inherit; }
+button, select { cursor: pointer; }
+button { min-height: var(--control); border: 1px solid var(--line); border-radius: var(--round); background: var(--surface); padding: var(--space-half) var(--space-3); font-weight: 500; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--accent-deep); }
+button:disabled { opacity: .45; cursor: default; }
+button.quiet { min-height: var(--control-least); border-color: transparent; color: var(--accent); padding-inline: 0; background: none; }
+button.quiet:hover:not(:disabled) { border-color: transparent; text-decoration: underline; }
+button.icon { width: var(--control); padding: 0; font-size: var(--text-head); }
+button.close { min-width: var(--control-least); min-height: var(--control-least); border: 0; background: none; font-size: var(--text-title); line-height: 1; padding: var(--space-1) var(--space-2); color: var(--muted); }
+
+input:not([type=checkbox], [type=radio]), select, textarea { min-height: var(--control); border: 1px solid var(--edge); border-radius: var(--round); background: var(--surface); padding: var(--space-1) var(--space-2); min-width: 0; max-width: 100%; }
+input:not([type=checkbox], [type=radio]):hover, select:hover, textarea:hover { border-color: var(--accent); }
+input::placeholder { color: var(--muted); opacity: 1; }
+input:is([type=checkbox], [type=radio]) { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); flex: none; }
+input[readonly] { background: var(--paper); }
+textarea { width: 100%; font: var(--text-small)/20px var(--mono); }
+
+.field { display: grid; gap: var(--space-1); margin-bottom: var(--space-3); }
+.field > span:first-child { font-weight: 600; }
+.field input, .field select { width: 100%; }
+.with-unit { display: flex; gap: var(--space-2); align-items: center; }
+.with-unit input { flex: 1; }
+.with-unit select { width: auto; }
+.buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-4); }
+.problem { color: var(--danger); }
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: var(--round); overflow: hidden; }
+.segmented button { border: 0; border-radius: 0; color: var(--muted); }
+.segmented button:focus-visible { outline-offset: -2px; }
+.segmented [aria-pressed=true] { background: var(--accent-light); color: var(--accent); }
+
+.metric-name { color: var(--muted); }
+.metric-label { cursor: help; }
+.metric-label:hover { color: var(--accent); }
+.metric-value { min-height: 32px; font-size: var(--text-figure); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 32px; }
+
+/* A finger needs more room than a pointer, and a phone larger type. iOS enlarges the page at a field with type below 16. */
+@media (pointer: coarse) {
+  :root { --control: 44px; --control-small: 44px; --control-least: 32px; --text-mark: 12px; --text-small: 13px; --text-body: 15px; --text-head: 17px; --text-title: 20px; --text-figure: 24px; }
+  input:not([type=checkbox], [type=radio]), select, textarea { font-size: 16px !important; }
+}

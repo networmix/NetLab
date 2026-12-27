@@ -1,0 +1,25 @@
+# Start {start}
+A model describes a network and the questions about it. It is one YAML file, and every change on the screen is a change of this file.
+## The screen
+- The name of the file in the header opens the files of the project and the examples.
+- Model has the network and everything that is asked about it. Results has what NetLab answered.
+- Point at a name to read what it means. On a touch screen, tap the name. With the keyboard, move to it with `Tab`.
+- The address in the browser names what is on the screen: the file, the tab, the case and the moment. Copy it to return to the same place, or to show it to somebody who works in the same session.
+## The order of work
+1. Make the network: draw it, paste a list, or generate it in steps.
+2. Choose the routing and add traffic.
+3. Say what can fail.
+4. Ask questions about the network.
+5. Add seeds or variants when you compare designs.
+6. Press Run.
+
+# Keys {keys}
+- `Cmd+Z` or `Ctrl+Z`: undo. With Shift: redo.
+- `Cmd+S` or `Ctrl+S`: save.
+- `Enter`: accept the value of a field.
+- `Esc`: close a menu, a tooltip or a panel, or go one level up in the results.
+
+# Data on the map {data}
+- Cities: GeoNames, https://www.geonames.org, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/. The list was shortened, and names, coordinates and populations were simplified.
+- Airport codes: OurAirports, public domain.
+- Outlines of land and states: Natural Earth, public domain.

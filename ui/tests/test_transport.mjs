@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTransport } from "../../netlab_ui/static/app.js";
+import { createTransport } from "../../netlab_ui/static/transport.js";
 
 test("switching sources waits for cancellation, even with an outstanding Preview response", async (t) => {
   const previewReply = Promise.withResolvers();

@@ -8,11 +8,12 @@ import secrets
 import socket
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import PurePosixPath
 from select import select
 from typing import Any, Protocol, cast
@@ -40,8 +41,12 @@ _ASSET_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
+    ".json": "application/json",
+    ".txt": "text/plain; charset=utf-8",
     ".svg": "image/svg+xml",
 }
+# The address of each document. Everything else keeps its path below /static/.
+_DOCUMENTS = {"index.html": "/", "next/index.html": "/next"}
 _ID = r"[A-Za-z0-9_.~-]+"
 _JOB_PATH = re.compile(rf"/api/v1/jobs/({_ID})/(events|cancel)")
 _JSON_TYPE = re.compile(
@@ -96,23 +101,32 @@ class Workspace(Protocol):
     def close(self) -> None: ...
 
 
-def load_assets() -> Assets:
-    """Load the flat, packaged application assets once at startup."""
-    directory = files("netlab_ui").joinpath("static")
-    assets = {
-        "/netlab/quantity.json": (
-            "application/json",
-            files("netlab").joinpath("quantity.json").read_bytes(),
-        )
-    }
+def _packaged(directory: Traversable, prefix: str = "") -> Iterator[tuple[str, bytes]]:
     for entry in directory.iterdir():
-        name = entry.name
-        suffix = PurePosixPath(name).suffix
-        if entry.is_file() and (
-            name in {"index.html", "netlab.svg"} or suffix in {".js", ".css"}
+        name = prefix + entry.name
+        if entry.is_dir():
+            yield from _packaged(entry, f"{name}/")
+        elif (
+            name in _DOCUMENTS
+            or name == "netlab.svg"
+            or PurePosixPath(name).suffix in {".js", ".css", ".json", ".txt"}
         ):
-            route = "/" if name == "index.html" else f"/static/{name}"
-            assets[route] = (_ASSET_TYPES[suffix], entry.read_bytes())
+            yield name, entry.read_bytes()
+
+
+def load_assets() -> Assets:
+    """Load the packaged application assets once at startup."""
+    from netlab.views import world_outline
+
+    outline = json.dumps(world_outline(), separators=(",", ":")).encode("ascii")
+    quantities = files("netlab").joinpath("quantity.json").read_bytes()
+    assets = {
+        "/netlab/quantity.json": (_ASSET_TYPES[".json"], quantities),
+        "/netlab/world.json": (_ASSET_TYPES[".json"], outline),
+    }
+    for name, content in _packaged(files("netlab_ui").joinpath("static")):
+        route = _DOCUMENTS.get(name, f"/static/{name}")
+        assets[route] = (_ASSET_TYPES[PurePosixPath(name).suffix], content)
     if "/" not in assets:
         raise FileNotFoundError("NetLab UI index.html is missing from the installation")
     return assets
@@ -339,8 +353,8 @@ class Handler(BaseHTTPRequestHandler):
             asset = self._service.assets.get(self.path)
             if asset is not None:
                 if self.command == "GET":
-                    if self.path == "/":
-                        mime, body = asset
+                    mime, body = asset
+                    if self.path in _DOCUMENTS.values():
                         nonce = secrets.token_urlsafe(24)
                         self._send(
                             200,

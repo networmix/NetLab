@@ -1,0 +1,36 @@
+// The open model and its text while a person changes it. The model page edits it, and every page can read it.
+
+export function createDraft() {
+  const change = new EventTarget();
+  let turn = 0;  // Which text is open. An answer about another one changes nothing.
+  let state = { file: null, id: null, text: "", saved: "", revision: null };
+  const set = next => { state = { ...state, ...next }; change.dispatchEvent(new Event("change")); };
+
+  return {
+    get file() { return state.file; },
+    get id() { return state.id; },
+    get text() { return state.text; },
+    get revision() { return state.revision; },
+    get changed() { return state.text !== state.saved; },
+    /** Calls back after every change. */
+    on(listener, signal) { change.addEventListener("change", listener, { signal }); },
+    /** Reads a file of the project. A file too large for an editor has no text, and its answer says so. */
+    async open(file, path, visit) {
+      const answer = await visit.request("/source", { id: file.id });
+      turn += 1;
+      set({ file: path, id: file.id, text: answer.text ?? "", saved: answer.text ?? "", revision: answer.revision });
+      return answer;
+    },
+    /** A new model, which has no file yet. */
+    start(text = "") { turn += 1; set({ file: null, id: null, text, saved: "", revision: null }); },
+    edit(text) { if (text !== state.text) set({ text }); },
+    /**
+     * Saves the text with `send(text)`, which gives the file, id and revision that it has then. The person can go on
+     * writing, or open another file, before the server has answered.
+     */
+    async save(send) {
+      const mine = turn, { text } = state, { file, id, revision } = await send(text);
+      if (mine === turn) set({ file, id, revision, saved: text });
+    },
+  };
+}

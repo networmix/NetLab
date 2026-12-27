@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTransport } from "../../netlab_ui/static/app.js";
+import { createTransport } from "../../netlab_ui/static/transport.js";
 import { mount } from "../../netlab_ui/static/case.js";
 import { openScreens } from "../../netlab_ui/static/screens.js";
 import { writeLink } from "../../netlab_ui/static/link.js";

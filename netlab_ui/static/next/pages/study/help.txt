@@ -1,0 +1,14 @@
+# Comparing results {study}
+- Every row is a metric and every column a variant. Point at the name of a metric to read what it means, and at a value to see its range over the seeds.
+- A value is the median of the seeds. The dots under it are the single seeds.
+- The effect against the baseline is taken seed by seed, because one seed gives the same traffic to every variant. It is gray when its interval also has room for no difference.
+- A run that is left out of a comparison is named with the reason.
+## From the summary to one failure
+1. Select a variant in the head of the table. The bars show which kinds of failure lose the traffic, and the map shows where.
+2. Click a bar, a place on the map or a row to open that case.
+- Cases lists every failure, Demands every pair of nodes with traffic, Equipment the cost and power of the parts.
+- If the model has several questions, switch between them at the top. A question about growth shows the links that limit the traffic.
+## Comparing two runs
+- Run lists the runs of this model. Beside the time stands what was different from the model as it is now.
+- Compare with puts the numbers of another run under those of this run. Variants are matched by name.
+- Use the model of this run puts the model back as it was for the run on the screen. Undo returns to the model that you had.

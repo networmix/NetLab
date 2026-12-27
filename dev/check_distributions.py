@@ -19,7 +19,11 @@ from zipfile import ZipFile
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 MODELS = CHECKOUT / "tests/data/models"
-LICENSES = ("LICENSE", "ui/editor/licenses/THIRD-PARTY.txt")
+LICENSES = (
+    "LICENSE",
+    "ui/cities/LICENSE.txt",
+    "ui/editor/licenses/THIRD-PARTY.txt",
+)
 
 
 def package_inventory(directory: Path) -> set[str]:

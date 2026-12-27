@@ -1,0 +1,66 @@
+// An answer that comes after the person has gone on changes nothing: no text, no page and no status.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
+import { createFiles } from "../../../netlab_ui/static/next/frame/files.js";
+import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
+import { pages } from "../../../netlab_ui/static/next/pages/index.js";
+
+const page = id => new URL(`../../../netlab_ui/static/next/pages/${id}/page.js`, import.meta.url);
+
+// The little of a document that a page draws with.
+class Node {
+  constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, listeners: {} }); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; }
+  addEventListener(name, run) { this.listeners[name] = run; }
+  matches() { return true; }
+  get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
+}
+globalThis.document = { createElement: tag => new Node(tag) };
+
+/** A project of two models and two records whose answers come when the test lets them. */
+function workspace() {
+  const names = ["A.yaml", "B.yaml", "A.run.json", "B.run.json"], waiting = [], said = [];
+  const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? "run" : "model" }));
+  const project = rows => ({ files: inventory, inventory, examples: [], rows });
+  const request = (path, { id }) => new Promise(resolve => waiting.push(() =>
+    resolve(path === "/source" ? { text: `text of ${names[id]}`, revision: id } : project([{ name: names[id], status: "completed" }]))));
+  const draft = createDraft(), files = createFiles({ request }, project([]));
+  const app = { request, files, draft, state: {}, href: () => "#", move: (...all) => said.push(all), open: (...all) => said.push(all), say: one => said.push(one), refresh() {}, leaving: run => run(), help() {} };
+  return { app, waiting, said, visit: () => createVisit(request) };
+}
+const settled = () => new Promise(done => setTimeout(done, 5));
+
+for (const { id, section } of pages) {
+  test(`${id}: the answer about A comes after the person has asked for B`, async () => {
+    const { app, waiting, said, visit } = workspace(), { mount } = await import(page(id)), host = new Node("section");
+    const { show } = mount(host, app), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : "run.json";
+    const first = visit(), second = visit();
+    const gone = assert.rejects(first(show({ [key]: `A.${end}` }, first)), { name: "AbortError" });
+    await settled();
+    assert.equal(waiting.length, 1, "the page has asked for A");
+    first.end();
+    const shown = second(show({ [key]: `B.${end}` }, second));
+    await settled();
+    const before = JSON.stringify(host);
+    waiting.shift()();
+    await gone;
+    await settled();
+    assert.deepEqual([JSON.stringify(host), app.draft.file, app.draft.text, files(app), said], [before, null, "", [], []]);
+    waiting.shift()();
+    await shown;
+    assert.equal(section === "model" ? app.draft.text : files(app)[0], section === "model" ? "text of B.yaml" : "B.run.json");
+    assert.ok(!JSON.stringify(host).includes(`A.${end}`));
+  });
+}
+const files = app => app.files.project.rows.map(row => row.name);
+
+test("whatever a page waits for goes through its visit", () => {
+  for (const { id } of pages) {
+    const text = readFileSync(page(id), "utf8");
+    assert.deepEqual(text.match(/^.*(?:\bawait (?!visit[(.])|\.then\().*$/gm) ?? [], [], id);
+  }
+});

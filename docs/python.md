@@ -886,6 +886,11 @@ passes a place if one of its nodes stands there or an element of its route ends 
 `capacity` is what these links can carry each way. If a link consists of circuits, only
 the circuits that pass count.
 
+A program with a map of its own can draw the same land under it.
+`netlab.views.world_outline()` gives the lines of land and states as longitude, latitude
+and the size of the detail that each point adds, so that a map can leave out what it is
+too small to show.
+
 For a run in time, `sites_at(question, study, run, instant)` returns the same view with
 its map. The events up to that instant say what is down or drained, and the recorded
 delivery what arrived. The losses are scaled by the largest loss within the run.

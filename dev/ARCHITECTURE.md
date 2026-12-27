@@ -348,3 +348,86 @@ model.
 | Study persistence and public projections | [plan.py](../netlab/plan.py), [topology.py](../netlab/topology.py), [views.py](../netlab/views.py) |
 | Model studies and metric readings | [study.py](../netlab/study.py), [metrics/](../netlab/metrics/) |
 | Failure laws from model declarations | [failure_law.py](../netlab/failure_law.py) |
+
+## Browser pages
+
+The server of the [local workspace](../ui/README.md) has two pages. `/` is the present
+workspace. `/next` is the one that will replace it, from `netlab_ui/static/next`. Both
+have the same key, requests, limits and content policy, and `transport.js` and `dom.js`
+belong to both. The browser reads the modules as they are, without a build. A number that
+is worth having without a screen comes from NetLab and is not computed there.
+
+### The frame and its pages
+
+`frame/` has the header, the sections, files, themes, tooltips, Help and the status line.
+`pages/index.js` lists the pages. Each page is a folder that nothing else reads:
+
+| File | Content |
+| --- | --- |
+| `page.js` | exports `mount(host, app)` |
+| `page.css` | its style, with the sizes and colors of `style/base.css` |
+| `text.js` | its words: names, values and questions, one sentence at most |
+| `help.txt` | its topics of Help, one with the id of the page |
+
+`mount` runs once, when the page is opened for the first time, and the page then stays,
+so that it keeps what a person has not saved. It returns `show(state, visit)`, which draws
+the page for an address, and if needed `actions()` for the header, `status()` for the status
+line and `up(state)`, the address one level up for Escape. An action has `id`, `label`
+and `run`, and `icon`, `disabled`, `primary` and `about` if it needs them. The keys for
+save, undo and redo press the actions `save`, `undo` and `redo`.
+
+Everything that a person can return to is in the address: `#/case?record=…&case=12&at=3.2`
+has the page and its state as texts by name. A page therefore changes what it shows only
+through `app.move(change)`, or `app.open(page, state)` for another page, and draws it in
+`show`. With `{replace: true}` the Back button skips the state before, as for a moment
+that is dragged along an axis. `app.href` writes the address for a link. Files are named
+by their path in the project, because an id of the server lasts for one session.
+
+A person can go on to another address before the server has answered. The answer then
+belongs to a page that nobody asks for, and it must change neither the page nor the draft
+nor the status line. So every `await` of a page goes through the visit that the frame
+gives to `show`:
+
+```js
+async function show({ record, case: one }, visit) {
+  if (!await visit(openRecord(app, host, record, visit))) return;
+  const answer = await visit.request("/screens/case", { record, case: one });
+  host.replaceChildren(drawn(answer));
+}
+```
+
+When the visit is over, `await visit(…)` stops the function there with an `AbortError`,
+which the frame keeps to itself, and `visit.request` also tells the server to stop. The
+`run(visit)` of an action gets the visit in which it is pressed. A test starts every page
+with one file, goes on to another and only then lets the first answer come.
+
+`app.draft` is the open model with its text, for every page. Only the model page changes
+it, and saves it with `draft.save`, which keeps what was written or opened in the
+meantime. The frame asks before another file takes the place of changes that are not saved.
+
+### Words
+
+What a page shows has no explanations. They are tooltips, given with `tip`, and topics of
+Help. Metrics have theirs in `metrics/text.js`, by the ids of NetLab's reports, and a
+share such as that of `BW@` is an argument. Tests refuse a text that is not used, one with
+several sentences, and a size or color without a name.
+
+### Editing a model
+
+`editing/` changes the text of a model without a page. A `Draft` holds the text, and a
+change replaces only the characters that differ, so comments, the order of the file, its
+line breaks and the way its numbers are written stay. An edit changes only the objects it
+is made for. When a value or a record serves others too, the edit is made where the
+object uses it, or its button says what else changes: `changeLabel` and `deleteLabel`
+write such buttons. `names.js` finds the record that each name stands for, `rename.js` and `removal.js`
+use it, `levels.js` groups nodes, links and cables for drawing, and `changes.js`,
+`additions.js`, `copies.js` and `routes.js` have the single changes. The tests in
+`ui/tests/next` make each edit in every example and compare the models before and after it
+with `netlab_model.changes`.
+
+### Map
+
+`map/geo.js` places coordinates in Web Mercator and draws the outline that
+`netlab.views.world_outline` gives. `map/cities.json` has the cities and airports that the
+search finds. `dev/build_cities.py` makes it, and `ui/cities/LICENSE.txt` names the
+sources.
