@@ -231,6 +231,7 @@ export async function openFrame(root, { transport, files, pages }) {
             if (!record) { problem(element("p", {}, text.missing.file(state.record))); return; }
             target.record = record;
             if (!state.revision) visit.pin({ revision: record.revision });
+            else if (stage.shown === target) remember(target);
           }
           showPage();
           const showing = made.show(state, visit, { again });
@@ -305,7 +306,8 @@ export async function openFrame(root, { transport, files, pages }) {
     const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
     const status = result && usable ? result.status.map(one => element("span", {}, one)) : [];
     const fileStatus = loading || switching ? text.loading : kept;
-    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", {}, fileStatus) : ""));
+    footer.classList.toggle("model-status", page === "model");
+    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : ""));
     if (jobs.running && ticker === null) ticker = setInterval(showSeconds, 250);
     if (!jobs.running && ticker !== null) { clearInterval(ticker); ticker = null; }
     document.title = [stage.shown?.record?.source?.name ?? state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");

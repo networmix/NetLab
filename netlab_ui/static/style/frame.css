@@ -41,6 +41,18 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 
 .status { grid-row: 4; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); align-items: center; min-height: 32px; padding: var(--space-1) var(--space-6); border-top: 1px solid var(--line); background: var(--surface); color: var(--muted); }
 .status button { min-height: var(--control-small); }
+.model-status { display: grid; grid-template: "state edits saved" var(--control-small) / minmax(0, 1fr) minmax(0, 2fr) auto; gap: 0 var(--space-3); min-width: 0; }
+.model-status:not(:has(.model-edit-summary > button)) { grid-template-columns: minmax(0, 1fr) 0 auto; }
+.model-status .file-status { grid-area: saved; white-space: nowrap; }
+.model-status-state, .model-edit-summary { display: flex; align-items: center; min-width: 0; gap: var(--space-2); white-space: nowrap; }
+.model-status-state { grid-area: state; overflow-x: auto; scrollbar-width: none; }
+.model-status-state > * { flex: none; }
+.model-edit-summary { grid-area: edits; }
+.model-edit-summary .edit-total { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.edit-total-pair { display: grid; text-align: start; font-size: var(--text-small); line-height: 1.15; }
+.edit-total-pair > span { overflow: hidden; text-overflow: ellipsis; }
+.model-edit-summary .more-edit-totals { flex: none; white-space: nowrap; }
+.model-status :focus-visible { outline-offset: -2px; }
 .notice { position: fixed; z-index: 20; bottom: 46px; left: 50%; transform: translateX(-50%); display: flex; gap: var(--space-3); align-items: center; width: max-content; max-width: min(640px, 100vw - 32px); padding: var(--space-2) var(--space-4); background: var(--warn-light); border: 1px solid var(--warn-line); border-radius: var(--round-panel); box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .notice .close { margin-left: auto; }
 .run-status-notice { padding: var(--space-3) var(--space-4); overflow-wrap: anywhere; }
@@ -85,6 +97,8 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
   .top { grid-template: 1fr auto / auto minmax(0, 1fr) auto; row-gap: 0; padding: 0 var(--space-4); }
   .tabs { grid-area: 2 / 1 / auto / -1; height: auto; }
   .status { padding-inline: var(--space-4); }
+  .model-status, .model-status:not(:has(.model-edit-summary > button)) { grid-template: "edits edits" var(--control-least) "state saved" var(--control-small) / minmax(0, 1fr) auto; }
+  .model-edit-summary button { min-height: var(--control-least); }
 }
 /* On a phone the name of the file needs the room of the logo, and of the buttons that belong to every page. */
 @media (max-width: 599px) {

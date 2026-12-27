@@ -28,7 +28,7 @@ import { kindOf, loadFields } from "../../editing/schema.js";
 import { stepOf } from "../../editing/steps.js";
 import { createBuilding, unbuilt } from "./building.js";
 import { createCard } from "./card.js";
-import { showChanges, showWarnings } from "./changes.js";
+import { showChanges, showEditTotals, showWarnings } from "./changes.js";
 import { createCheck, keyOf, subjectOf } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
@@ -59,11 +59,12 @@ function wireCapacities(wires) {
 function capacityChanges(before, after) {
   const rows = [], sameUnit = before.unit === after.unit;
   const unchanged = (old, next) => old.exact === next.exact && (sameUnit || next.exact === "0/1");
-  const label = (name, old, next) => {
+  const directionChange = (from, to, old, next, both = false) => {
     const oldUnit = sameUnit || old.exact === "0/1" ? "" : ` ${before.unit}`;
     const a = capacityValue(old), b = capacityValue(next), equal = a === b && old.exact !== next.exact;
-    return text.status.change(name, `${equal ? old.exact.replace(/\/1$/, "") : a}${oldUnit}`,
-      `${equal ? next.exact.replace(/\/1$/, "") : b} ${after.unit}`);
+    const direction = text.status.direction(from, to, both);
+    const values = `${equal ? old.exact.replace(/\/1$/, "") : a}${oldUnit} → ${equal ? next.exact.replace(/\/1$/, "") : b} ${after.unit}`;
+    return { full: `${text.status.capacity(direction)} ${values}`, short: [direction, values] };
   };
   let symmetric = !before.omitted && !after.omitted;
   for (const key of new Set([...before.capacities.keys(), ...after.capacities.keys()])) {
@@ -78,14 +79,17 @@ function capacityChanges(before, after) {
     const forward = !unchanged(old, next), back = !unchanged(oldBack, nextBack);
     if (!forward && !back) continue;
     const [, from, to] = directions[0].identity;
-    if (same) rows.push([key, label(text.status.capacity(from, to, true), old, next)]);
-    else {
-      const a = forward && label(text.status.capacity(from, to), old, next);
-      const b = back && label(text.status.capacity(to, from), oldBack, nextBack);
-      if (a && b && sameUnit && sameDifference(old, next, oldBack, nextBack)) rows.push([key, `${a}, ${b}`]);
-      else {
-        if (a) rows.push([key, a]);
-        if (b) rows.push([`${key}:reverse`, b]);
+    if (same) {
+      const { full, short } = directionChange(from, to, old, next, true);
+      rows.push([key, full, short]);
+    } else {
+      const a = forward && directionChange(from, to, old, next);
+      const b = back && directionChange(to, from, oldBack, nextBack);
+      if (a && b && sameUnit && sameDifference(old, next, oldBack, nextBack)) {
+        rows.push([key, `${a.full}, ${b.full}`, [text.status.direction(from, to, true), `${a.short[1]}, ${b.short[1]}`]]);
+      } else {
+        if (a) rows.push([key, a.full, a.short]);
+        if (b) rows.push([`${key}:reverse`, b.full, b.short]);
       }
     }
   }
@@ -582,22 +586,33 @@ export function createWork(host, app) {
     },
     status() {
       const { totals } = reading ?? {}, counts = totals?.nodes ? [["nodes", text.status.nodes(totals.nodes)], ["links", text.status.links(totals.links)]] : [];
-      const readings = new Map(counts);
-      if (desk.checked) for (const [name, change] of changes) readings.set(name, change);
+      const edits = valid && desk.checked ? changes : [];
+      // A bulk capacity edit gets its three directions before the scalar totals.
+      const scalar = ([name]) => ["nodes", "links", "traffic"].includes(name);
+      const summary = [...edits.filter(one => !scalar(one)), ...edits.filter(scalar)];
+      const openTotals = event => showEditTotals(summary, event.currentTarget), shown = summary.slice(0, 3), more = summary.length - shown.length;
       const good = valid && !check.waiting && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const needsMap = unbuilt(refusals), before = needsMap ? text.census.before : text.status.before;
       const error = needsMap ? text.census.unbuilt : left() === "yaml" ? "" : text.status.errors(refusals.length);
-      const said = valid ? [...readings] : [error, counts.length ? before : ""].filter(Boolean).map(one => [null, one]);
+      const said = valid ? counts.map(([, value]) => value) : [error, counts.length ? before : ""].filter(Boolean);
       const besides = Object.values(chosenFiles(state())).flat();
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
-      if (check.waiting || valid && desk.partial && !built.has(row)) said.push([null, text.status.check]);
-      return [...said.map(([, value]) => element("span", { class: valid || needsMap ? null : "problem" }, value)),
+      if (check.waiting || valid && desk.partial && !built.has(row)) said.push(text.status.check);
+      return [element("div", { class: "model-edit-summary" },
+        ...shown.map(([name, value, short]) => button(more && short
+          ? element("span", { class: "edit-total-pair" }, ...short.map(part => element("span", {}, part)))
+          : element("span", {}, value), openTotals,
+        { class: "quiet edit-total", title: value, "aria-label": value, "aria-haspopup": "dialog", "data-action": `edit-total:${name}` })),
+        more ? button(text.status.moreTotals(more), openTotals,
+          { class: "quiet more-edit-totals", "aria-haspopup": "dialog", "data-action": "more-edit-totals" }) : ""),
+      element("div", { class: "model-status-state", role: "group", "aria-label": text.status.modelStatus, tabindex: 0 },
+        ...said.map(value => element("span", { class: valid || needsMap ? null : "problem" }, value)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
         valid && desk.view.warnings.length ? button(text.warnings.count(desk.view.warnings.length), () => showWarnings(desk.view.warnings, desk.view.source, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
         draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : "",
-        good ? element("span", {}, frameText.run.good) : ""];
+        good ? element("span", {}, frameText.run.good) : "")];
     },
   };
 }

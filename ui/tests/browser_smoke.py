@@ -3322,6 +3322,99 @@ def check_capacity_directions(
     )
 
 
+def check_model_edit_summary(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "model-edit-summary"
+    project.mkdir()
+    model = project / "bulk.yaml"
+    edges = [f"edge{i:02}" for i in range(30)]
+    original = (
+        "units: {rate: Gb/s}\nnetwork:\n  nodes: {a: {}, "
+        + ", ".join(f"{name}: {{}}" for name in edges)
+        + "}\n  links:\n"
+    )
+    original += "".join(
+        f"    {name}: {{ends: [a, {name}], capacity: {{a: 100, {name}: 30}}}}\n"
+        for name in edges
+    )
+    original += "domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}\ndemands: {flow: {source: a, destination: edge00, rate: 10}}\nquestions: {q: {type: placement, demands: '**'}}\n"
+    model.write_text(original, encoding="utf-8")
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"edit-summary-{width}",
+            model,
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            status = page.locator("footer.status")
+            expect(status).to_contain_text("✓ No errors")
+            editor = page.get_by_role("textbox", name="Source text")
+            editor_frame = page.locator(".model .text")
+            drawing = page.get_by_role("group", name="Network", exact=True)
+            main = page.locator("main.pages")
+
+            def heights(*nodes: Locator) -> list[float]:
+                values = [node.bounding_box() for node in nodes]
+                assert all(values), values
+                return [item["height"] for item in values if item is not None]
+
+            initial_map = heights(main, status, drawing)
+            open_yaml(page)
+            initial_editor = heights(main, status, editor_frame)
+            changed = original.replace(": 30}", ": 60}")
+            replace_source(editor, changed)
+            expect(button(status, "Capacity edge00 → a 30 → 60 Gb/s")).to_be_visible()
+            assert heights(main, status, editor_frame) == initial_editor, (
+                initial_editor,
+                heights(main, status, editor_frame),
+            )
+            expect(button(status, re.compile(r"^Capacity edge"))).to_have_count(3)
+            more = button(status, "and 27 more")
+            expect(more).to_be_visible()
+            expect(status.get_by_text("Not saved", exact=True)).to_be_visible()
+            press(more)
+            panel = page.get_by_role("dialog", name="Edit totals")
+            entries = panel.get_by_role("listitem")
+            expect(entries).to_have_text(
+                [f"Capacity {name} → a 30 → 60 Gb/s" for name in edges]
+            )
+            scroll = panel.get_by_role("list")
+            assert scroll.evaluate("node => node.scrollHeight > node.clientHeight")
+            scroll.press("End")
+            assert scroll.evaluate("node => node.scrollTop > 0")
+            expect(entries.last).to_be_in_viewport()
+            page.keyboard.press("Escape")
+            expect(panel).to_be_hidden()
+            expect(more).to_be_focused()
+            if width == 390:
+                link(page.locator("header"), "Model").click()
+            else:
+                button(page, "YAML").click()
+            expect(drawing).to_be_visible()
+            assert heights(main, status, drawing) == initial_map, (
+                initial_map,
+                heights(main, status, drawing),
+            )
+            open_yaml(page)
+            replace_source(
+                editor,
+                changed.replace("nodes: {a: {}", "nodes: {new: {}, a: {}", 1).replace(
+                    "rate: 10", "rate: 123456789012"
+                ),
+            )
+            expect(status).to_contain_text("Total traffic 10 → 123,456,789,012 Gb/s")
+            expect(status).to_contain_text("Nodes 31 → 32")
+            assert heights(main, status, editor_frame) == initial_editor
+            fits(page)
+            print(
+                f"PASS 30 edit totals scroll independently of Model at {width} px",
+                flush=True,
+            )
+
+
 def check_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     project = root / "map"
     project.mkdir()
@@ -3574,6 +3667,61 @@ def check_case_tabs(
         "PASS case tab links keep the page usable and history rechecks the record",
         flush=True,
     )
+
+
+def check_return_to_case(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "return-to-case"
+    project.mkdir()
+    original = (
+        MODEL.replace("max_loss: 0", "failures: cut")
+        + "failures: {cut: {links: wire}}\n"
+    )
+    for name in ("tabs", "other"):
+        source = project / f"{name}.yaml"
+        source.write_text(original, encoding="utf-8")
+        result = run_jobs(
+            [ModelJob(name, source, project / f"{name}.run.json", workers=1)]
+        )
+        assert result[name].status == "completed", result[name].reason
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"return-to-case-{width}",
+            project,
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            header = page.locator("header")
+            main = page.locator("main")
+            results = link(header, "Results")
+            model_file(page, "tabs.yaml")
+            expect(page.locator("footer")).to_contain_text("✓ No errors")
+            results.click()
+            main.locator('a[href^="#/case?"]:visible').first.click()
+            links = link(main.locator(".side-tabs"), "Links")
+            expect(links).to_be_visible()
+            links.click()
+            expect(links).to_have_attribute("aria-current", "true")
+            for name in ("Model", "Outline") if width == 390 else ("Model",):
+                link(header, name).click()
+                expect(page).to_have_url(re.compile(r"#/model\?.*file=tabs\.yaml"))
+                expect(results).to_have_attribute(
+                    "href", re.compile(r"#/case\?.*tab=links")
+                )
+                results.click()
+                expect(links).to_have_attribute("aria-current", "true")
+            model_file(page, "other.yaml")
+            results.click()
+            expect(page).to_have_url(
+                re.compile(r"#/results\?.*record=other\.run\.json")
+            )
+            print(
+                f"PASS tabs.yaml returns to Links and other.yaml opens its own Results at {width} px",
+                flush=True,
+            )
 
 
 def check_case_names(
@@ -3865,9 +4013,11 @@ SECTIONS = {
     "keyboard": check_keyboard,
     "draft-recovery": check_draft_recovery,
     "capacity-directions": check_capacity_directions,
+    "model-edit-summary": check_model_edit_summary,
     "map": check_map,
     "near-links": check_near_links,
     "case-tabs": check_case_tabs,
+    "return-to-case": check_return_to_case,
     "case-names": check_case_names,
     "case-arrangement": check_case_arrangement,
     "refresh": check_refresh,
