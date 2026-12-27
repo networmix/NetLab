@@ -13,6 +13,7 @@ from netlab_ui import workspace as workspace_module
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_variants import linked_study
 from tests.test_screen_views import STATIC
+from ui.tests.test_workspace import wait_for_screen_rows
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +42,7 @@ def project(tmp_path):
 def ready(workspace, request):
     reply = workspace.screen_variants(request)
     while reply["progress"]["running"]:
-        workspace._screen_reader.join(timeout=60)
+        wait_for_screen_rows(workspace, timeout=60)
         reply = workspace.screen_variants(request)
     return reply
 
@@ -207,7 +208,7 @@ def test_an_answer_about_the_rows_so_far_is_given_while_others_are_read(
         reply = inspect(operation, *values, **options)
         if operation == "screen_view" and not second.is_set() and values[2]:
             second.set()
-            workspace._screen_reader.join(timeout=60)
+            wait_for_screen_rows(workspace, timeout=60)
         return reply
 
     monkeypatch.setattr(workspace, "_read_screen_row", read_in_turn)
@@ -215,7 +216,7 @@ def test_an_answer_about_the_rows_so_far_is_given_while_others_are_read(
     workspace.open_file({"id": files["first/study.plan.json"]})
     workspace.screen_variants({})
     assert first.wait(30)
-    while not workspace._screen_rows:
+    while not any(reading.rows for reading in workspace._screen_reads.values()):
         sleep(0.01)
     reply = workspace.screen_variants({})
     assert reply["progress"] == {"ready": 1, "total": 2, "running": True}
@@ -273,7 +274,7 @@ study:
         job = workspace.start({"study": chosen})
         assert published.wait(60)
         workspace.screen_variants({})
-        workspace._screen_reader.join(timeout=60)
+        wait_for_screen_rows(workspace, timeout=60)
         during = workspace.screen_variants({})
         assert during["progress"] == {"ready": 1, "total": 2, "running": True}
         assert medians(during) == [["6/1"], [None]]

@@ -88,7 +88,8 @@ export function mount(host, app) {
       return;
     }
     // A record without a plan is a study of its own, whatever else was opened before.
-    const { id, kind, revision } = visit.record, target = kind === "plan" ? { plan_revision: revision } : { record: id };
+    const { id, kind, revision } = visit.record;
+    const target = kind === "plan" ? { plan: id, plan_revision: revision } : { record: id, record_revision: revision };
     const query = { ...asked(state), ...target };
     const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
