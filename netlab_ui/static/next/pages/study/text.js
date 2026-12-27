@@ -2,7 +2,7 @@
 export const text = {
   back: "Results", none: "No study is open", parts: "Parts of the study",
   tabs: { overview: "Overview", distribution: "Distribution", loss: "Loss", growth: "Growth", equipment: "Equipment" }, tables: "Tables",
-  progress: "Study progress", finished: (ready, total) => `${ready} of ${total} runs finished`, refused: count => `${count} refused`, reading: (ready, total) => `Reading the results: ${ready} of ${total}`,
+  progress: "Study progress", finished: (ready, total) => `${ready} of ${total} runs finished`, refused: count => `${count} refused`, reading: (ready, total) => `${ready} of ${total} runs ready`,
   baseline: "Baseline", noBaseline: "None", versus: "Compare with", noVersus: "No other run", versusTip: "Shows the numbers of another run under those of this one, matched by the names of the variants.",
   lost: "This run is no longer in the project", wait: "Reading the cases", readingOther: "Reading the other run",
   variant: "Variant", isBaseline: "baseline", comparison: "Comparison", offered: "Offered traffic", more: "More metrics", fewer: "Fewer metrics",
