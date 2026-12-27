@@ -14,9 +14,15 @@ export function up(state) {
 export function mount(host, app, { work: make = createWork } = {}) {
   const { draft, files } = app, room = element("div", { class: "room" }), empty = element("p", { class: "empty" });
   const work = make(room, app);
-  let problem = null;
+  let problem = null, shown = null;
 
-  function display(said) { problem = said; empty.replaceChildren(said ?? ""); host.replaceChildren(said ? empty : room); }
+  function display(said) {
+    problem = said;
+    empty.replaceChildren(said ?? "");
+    const next = said ? empty : room;
+    // What stays in its place keeps the focus.
+    if (next !== shown) host.replaceChildren(shown = next);
+  }
 
   async function show(state, visit) {
     if (!state.file && draft.file) { app.move({ file: draft.file }, { replace: true }); return; }

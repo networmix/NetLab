@@ -2351,8 +2351,8 @@ class Workspace:
                 revision = inputs[project.path.joinpath(*entry.relative)]
             name = str(project.path.joinpath(*entry.relative))
             parent = project.parent_identity(entry.relative)
-        if not self._reader.acquire(blocking=False):
-            raise _busy()
+        with self._changed:
+            self._take_reader(_Inspection(None))
         try:
             self._close_run_reader()
             validation = None
@@ -2405,8 +2405,8 @@ class Workspace:
         examples = _examples()
         if example not in examples.EXAMPLES:
             raise _unknown("example")
-        if not self._reader.acquire(blocking=False):
-            raise _busy()
+        with self._changed:
+            self._take_reader(_Inspection(None))
         try:
             self._close_run_reader()
             with self._changed:
