@@ -131,13 +131,14 @@ export function createCompare(desk) {
   }
 
   function variants(axis, base) {
+    const refused = option => { const said = desk.refusedIn(axis.name, option); return said ? element("p", { class: "problem" }, said) : ""; };
     return element("div", { class: "variants" }, ...axis.options.map(option => element("div", { class: "variant-row" },
       button(option === base ? "★" : "☆", () => desk.edit(draft => study.compareWith(draft, axis.name, option)), { class: "star", "aria-label": `${words.baseline}: ${option}`, "aria-pressed": String(option === base), title: words.baselineTip }),
       title(option, axis.options, next => desk.edit(draft => study.renameOption(draft, axis, option, next)), { "aria-label": words.name }),
       button("⋯", event => choose(event.currentTarget, option, [
         [words.show, () => desk.showVariant(axis.name, option)], [text.record.duplicate, () => askOption(axis, option)],
         ...axis.options.length > 1 ? [[text.record.remove, () => desk.edit(draft => study.removeOption(draft, axis, option))]] : [],
-      ]), { class: "more", "aria-label": text.record.more(option), "aria-haspopup": "menu" }))),
+      ]), { class: "more", "aria-label": text.record.more(option), "aria-haspopup": "menu" }), refused(option))),
     button(`+ ${words.add}`, () => askOption(axis, axis.options.at(-1)), { class: "quiet" }));
   }
 
