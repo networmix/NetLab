@@ -42,7 +42,6 @@ from ._losses import _identity, losses
 from ._place_names import PlaceNames
 from ._question_traffic import stated, traffic_share
 from ._recovery import _Walks
-from ._run_course import controller_events
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import operation_label, phase_reader, timeline_facts
 from ._time_losses import operation_events
@@ -343,8 +342,8 @@ class Course:
         assert controller is not None
         read, ready = controller.read.amount, controller.ready.amount
         stages: list[tuple[str, str | None, Fraction, Fraction]] = []
-        if (events := controller_events(self.timed, controller)) is not None:
-            stages.append(("controller_read", None, events[1], read))
+        if controller.events is not None:
+            stages.append(("controller_read", None, controller.events[1].amount, read))
         stages.extend(
             (
                 ("controller", None, read, ready),

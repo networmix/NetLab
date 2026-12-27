@@ -1,0 +1,45 @@
+units: {resolution: 1, time: ms, rate: Gb/s}
+network:
+  nodes:
+    A: {detection_time: 1, fib_update_time: 45, local_repair: false, switchover: false}
+    Am: {detection_time: 1, fib_update_time: 45, local_repair: false, switchover: false}
+    An: {detection_time: 1, fib_update_time: 45, local_repair: false, switchover: false}
+    A2: {detection_time: 1, fib_update_time: 45, local_repair: false, switchover: false}
+    B: {detection_time: 1, fib_update_time: 0, local_repair: false, switchover: false}
+    Bm: {detection_time: 1, fib_update_time: 0, local_repair: false, switchover: false}
+    Bn: {detection_time: 1, fib_update_time: 0, local_repair: false, switchover: false}
+    B2: {detection_time: 1, fib_update_time: 0, local_repair: false, switchover: false}
+  links:
+    A-Am: {ends: [A, Am], capacity: 40, metric: 1, delay: 0}
+    Am-A2: {ends: [Am, A2], capacity: 40, metric: 1, delay: 0}
+    A-An: {ends: [A, An], capacity: 40, metric: 3, delay: 0}
+    An-A2: {ends: [An, A2], capacity: 40, metric: 3, delay: 0}
+    B-Bm: {ends: [B, Bm], capacity: 40, metric: 1, delay: 0}
+    Bm-B2: {ends: [Bm, B2], capacity: 40, metric: 1, delay: 0}
+    B-Bn: {ends: [B, Bn], capacity: 40, metric: 3, delay: 0}
+    Bn-B2: {ends: [Bn, B2], capacity: 40, metric: 3, delay: 0}
+    A2-B: {ends: [A2, B], capacity: 40, metric: 9, delay: 0}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    controller_period: 20
+    controller_delay: 2
+    forwarding: {routing: shortest_paths, admission: none}
+    meshes:
+      gold: {demands: '**', count: 1, routing: centralized_te, admission: none}
+demands:
+  a: {source: A, destination: A2, rate: 10}
+  b: {source: A, destination: B2, rate: 10}
+failures:
+  f0: {links: [Am-A2], effect: down}
+  f1: {links: [Bm-B2], effect: down}
+questions:
+  timed:
+    type: loss_over_time
+    demands: '**'
+    horizon: 200
+    controller_phase: 20
+    outages:
+    - {failures: f0, start: 0}
+    - {failures: f1, start: 21}

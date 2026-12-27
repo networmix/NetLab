@@ -184,7 +184,8 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
             1,
             7,
             [
-                # This failure was before the preceding read.
+                # The preceding read did not see this failure yet.
+                ("controller_read", 0, 5.5),
                 ("controller", 5.5, 6),
                 ("tunnel_installation", 6, 7),
             ],
@@ -303,20 +304,26 @@ def test_controller_convergence_follows_the_last_event_before_read(
     ]
 
 
-def test_a_record_from_before_per_router_installation_requires_a_rerun(tmp_path):
+@pytest.mark.parametrize("per_router", [False, True])
+def test_an_earlier_tunnel_recovery_record_requires_a_rerun(tmp_path, per_router):
     _publish(tmp_path, _tunnel_model(5, 0.5, 1), **_ALL)
     path = tmp_path / "failures.run.json"
     record = json.loads(path.read_text())
     question = next(row for row in record["questions"] if row["name"] == "timed")
     document = question["observation"]["document"]
     run = document["answers"][0]["result"]["studies"][0]["runs"][-1]
-    event = next(
-        i for i, row in enumerate(run["events"]) if row["kind"] == "tunnels_installed"
-    )
     (change,) = (row for row in run["recovery"]["changes"] if "controller" in row)
-    del change["controller"]
-    change["event"] = event
-    assert change["instant"] == run["events"][event]["instant"]
+    if per_router:
+        del change["controller"]["events"]
+    else:
+        event = next(
+            i
+            for i, row in enumerate(run["events"])
+            if row["kind"] == "tunnels_installed"
+        )
+        del change["controller"]
+        change["event"] = event
+        assert change["instant"] == run["events"][event]["instant"]
     question["expected"]["answer_sha256"] = fingerprint(document)
     record["content_sha256"] = _content_digest(record)
     path.write_text(json.dumps(record))
@@ -324,6 +331,86 @@ def test_a_record_from_before_per_router_installation_requires_a_rerun(tmp_path)
     with pytest.raises(RecordError, match="earlier build.*Rerun the job") as error:
         read_run(path)
     assert error.value.issue["rule"] == "record-version"
+
+
+@pytest.mark.parametrize(
+    ("model_name", "second_fault", "installed", "periods"),
+    [
+        (
+            "controller_late_detection",
+            1500,
+            [(2, 980, 1500), (2, 980, 1500)],
+            [
+                (0, 0, 980, 0, 0),
+                (980, None, 1500, 5200, None),
+                (1500, 2200, 6000, 14000, 0),
+            ],
+        ),
+        (
+            "controller_late_detection",
+            2050,
+            [(2, 980, 980), (3, 2050, 2050)],
+            [(0, 0, 980, 0, 0), (980, 3200, 6000, 23210, 0)],
+        ),
+        (
+            "controller_replaced_answer",
+            None,
+            [(2, 0, 21)],
+            [(0, None, 21, 420, None), (21, 46, 200, 500, 0)],
+        ),
+        (
+            "controller_long_path",
+            None,
+            [(2, 1, 1), (2, 1, 1), (2, 1, 1)],
+            [(0, 0, 1, 0, 0), (1, 35, 120, 374, 935)],
+        ),
+    ],
+    ids=["D1", "D2", "replaced", "long-8"],
+)
+def test_controller_periods_follow_the_seen_events(
+    tmp_path, model_name, second_fault, installed, periods
+):
+    model = yaml.safe_load((_MODELS / f"{model_name}.yaml").read_text())
+    if second_fault is not None:
+        model["questions"]["timed"]["outages"][1]["start"] = second_fault
+    _publish(tmp_path, model, **_ALL)
+    run = read_run(tmp_path / "failures.run.json")["timed"].time_studies[0].runs[-1]
+    answers = [
+        change.controller for change in run.recovery.changes if change.controller
+    ]
+    assert [
+        (answer.cycle, *(instant.amount for instant in answer.events))
+        for answer in answers
+    ] == installed
+    assert [
+        tuple(
+            None if x is None else x.amount
+            for x in (
+                period.start,
+                period.settled,
+                period.end,
+                period.lost_before,
+                period.lost_after,
+            )
+        )
+        for period in run.convergence_periods
+    ] == periods
+
+
+def test_a_drop_on_an_unused_link_does_not_move_the_start_of_the_wait(tmp_path):
+    model = yaml.safe_load((_MODELS / "controller_late_detection.yaml").read_text())
+    model["failures"]["unused"] = {"links": "A-An", "effect": "drop"}
+    model["questions"]["timed"]["outages"].append(
+        {"failures": "unused", "start": 1600, "end": 1650}
+    )
+    _publish(tmp_path, model, **_ALL)
+    run = read_run(tmp_path / "failures.run.json")["timed"].time_studies[0].runs[-1]
+    (answer,) = (
+        change.controller
+        for change in run.recovery.changes
+        if change.controller and change.controller.cycle == 2
+    )
+    assert tuple(instant.amount for instant in answer.events) == (980, 980)
 
 
 def test_a_controller_read_without_a_route_change_does_not_extend_convergence(tmp_path):

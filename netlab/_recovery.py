@@ -51,6 +51,8 @@ class ControllerInstallation:
     cycle: int
     read: Quantity
     ready: Quantity
+    events: tuple[Quantity, Quantity] | None = None
+    """The times of the first and last network events observed, if any."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,8 +440,12 @@ def recovery(run: TimeRun) -> Recovery | None:
         controller = row.get("controller")
         if controller is None:
             return None
+        events = controller["events"]
         return ControllerInstallation(
-            controller["cycle"], time(controller["read"]), time(controller["ready"])
+            controller["cycle"],
+            time(controller["read"]),
+            time(controller["ready"]),
+            (time(events["first"]), time(events["last"])) if events else None,
         )
 
     initial: defaultdict[str, list[Mapping[str, Any]]] = defaultdict(list)

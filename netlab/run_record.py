@@ -327,6 +327,18 @@ def _time_runs(observation: dict):
     )
 
 
+def _older_controller_trace(observation: dict) -> bool:
+    try:
+        return any(
+            isinstance(controller := change.get("controller"), dict)
+            and controller.keys() == {"cycle", "read", "ready"}
+            for _, row in _time_runs(observation)
+            for change in row.get("recovery", {}).get("changes", ())
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def _complete_time_window(row: dict) -> bool:
     from netlab_model import read_fraction
 
@@ -372,7 +384,15 @@ def _check_document(
     observation, expected = question["observation"], question["expected"]
     kind = observation["kind"]
     document = observation["document"]
-    checked = build_answers(document, model=model)
+    try:
+        checked = build_answers(document, model=model)
+    except ValueError as error:
+        if kind == "loss_over_time" and _older_controller_trace(observation):
+            raise RecordError(
+                "The tunnel recovery trace was made by an earlier build. Rerun the job.",
+                "record-version",
+            ) from error
+        raise
     answers = checked["answers"]
     versions = checked["provenance"]["versions"]
     packages = provenance["packages"]

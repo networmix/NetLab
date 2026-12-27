@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from .results import Quantity, _LossByReason
 
 if TYPE_CHECKING:
-    from ._recovery import ControllerInstallation, Recovery
+    from ._recovery import Recovery
     from .results import TimeRun
 
 
@@ -167,41 +167,14 @@ def _peaks(run: TimeRun, cuts: list[Fraction]) -> dict[int, DirectionPeak]:
 
 def _changes_network(event: Mapping[str, object]) -> bool:
     # Redundant actions can change the network together without an individual effect.
-    return ("change" in event or "batch" in event) and (
-        event.get("work_effect") != "none" or bool(event.get("change"))
+    settings = event.get("set")
+    return (
+        ("change" in event or "batch" in event)
+        and (event.get("work_effect") != "none" or bool(event.get("change")))
+        or event["kind"] == "task_end"
+        and isinstance(settings, Mapping)
+        and "capacity" in settings
     )
-
-
-def _controller_moments(run: TimeRun) -> tuple[Fraction, ...]:
-    from netlab_model import read_fraction
-
-    return tuple(
-        sorted(
-            {
-                read_fraction(event["instant"])
-                for event in run._row["events"]
-                if _changes_network(event)
-            }
-        )
-    )
-
-
-def controller_events(
-    run: TimeRun, installation: ControllerInstallation
-) -> tuple[Fraction, Fraction] | None:
-    """First and last recorded network events between consecutive reads."""
-    from netlab_model import read_fraction
-
-    read = installation.read.amount
-    moments = run._keep("controller_moments", _controller_moments)
-    first = 0
-    if installation.cycle > 1:
-        period = read_fraction(run._row["run"]["controller"]["period"])
-        first = bisect_right(moments, read - period)
-    stop = bisect_right(moments, read)
-    if first < stop:
-        return moments[first], moments[stop - 1]
-    return None
 
 
 def routing_periods(
@@ -239,14 +212,15 @@ def routing_periods(
         origins.append(origin)
         windows[origin] = max(windows.get(origin, origin), step.end.amount)
     changes: list[tuple[Fraction, Fraction]] = []
-    reads: dict[int, tuple[Fraction, Fraction] | None] = {}
+    observed: set[tuple[Fraction, Fraction]] = set()
     for change in recovery.changes:
         at = change.instant.amount
         if (controller := change.controller) is not None:
-            if controller.cycle not in reads:
-                reads[controller.cycle] = controller_events(run, controller)
-            events = reads[controller.cycle]
-            origin = at if events is None else events[1]
+            origin = at
+            if controller.events is not None:
+                first, last = controller.events
+                origin = last.amount
+                observed.add((first.amount, origin))
         elif change.event is not None:
             origin = instants[change.event]
         else:
@@ -282,14 +256,12 @@ def routing_periods(
         index = bisect_right(cuts, origin) - 1
         latest[index] = max(latest.get(index, at), at)
 
-    # Earlier periods still waiting for a read end when a new event takes over.
+    # Earlier periods the answer still accounts for ended before its last cause.
     interrupted: set[int] = set()
-    for events in reads.values():
-        if events is not None:
-            first, last = events
-            interrupted.update(
-                range(bisect_right(cuts, first) - 1, bisect_right(cuts, last) - 1)
-            )
+    for first, last in observed:
+        interrupted.update(
+            range(bisect_right(cuts, first) - 1, bisect_right(cuts, last) - 1)
+        )
 
     return tuple(
         (

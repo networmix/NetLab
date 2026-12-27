@@ -172,11 +172,12 @@ routing recovered:
 - `convergence_periods` divides the run into half-open intervals, each with the events
   that started it and the loss before and after forwarding settled. A change at the
   right end belongs to the period of its cause. When a controller cycle changes
-  forwarding, its wait and convergence begin at the last network event after the
-  preceding read and no later than its own read. An event during computation or
-  installation joins that period. Earlier events in the same read window keep
-  their periods. If a new event ends one of those periods before the read, the
-  period is interrupted while waiting for the controller. An interrupted period,
+  forwarding, its wait and convergence begin at the latest network event newly
+  visible to that cycle, using when the event occurred. An event during
+  computation or installation joins that period. Earlier periods from the
+  first newly visible event are interrupted. If a newer answer takes over before
+  a router writes its table, the earliest event of a path kept from the earlier
+  answer also counts. An interrupted period,
   including one cut short by the end of the run, puts all its loss in `lost_before`
   and has no `settled` or `lost_after` value. If the cycle changes no routes, the
   periods settle with the IGP. The losses of all periods add up to `TimeRun.lost`

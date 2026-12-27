@@ -347,9 +347,10 @@ and with `random_failures` over time.
   its computation and installation from the cycle recorded at that router.
   The steps show the part of each interval that falls within the selected period.
   Loss during a controller cycle counts before convergence. The period starts
-  at the last network event before the cycle's read. Earlier periods cut short
-  by another event also count their loss before convergence. Records from early
-  builds that kept only the installation of the whole cycle require a rerun.
+  at the latest network event newly visible to the cycle. Earlier periods from
+  its first newly visible event count as interrupted. An event during
+  computation or installation joins the same period. Older records without
+  these event times require a rerun.
 - **Simulate** follows one failure over time from its page, or all failures of a question
   from Results. It asks for the times that the model lacks, says of each value whether it
   is an example, from the model or entered, and lists the lines of the file that will
