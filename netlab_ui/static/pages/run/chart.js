@@ -1,28 +1,43 @@
 import { element, exactText, svgElement } from "../../dom.js";
-import { quantityText, timeText, timeTexts } from "../../quantity.js";
+import { isLong, readableQuantities, timeTexts } from "../../quantity.js";
+import { ticks } from "../../metrics/values.js";
 import { text } from "./text.js";
 
-const loss = quantity => quantityText(quantity, "number", true);
+const percent = share => `${Number((share * 100).toPrecision(3))}%`;
 
-export function lossChart({ chart, start, end, instant }, zoom) {
-  const { samples, peak, cuts, causes } = chart, width = samples.length, height = 100;
+export function lossChart({ chart, instant, traffic_saved: saved, variant, work }, zoom, choose) {
+  const { sample_shares: samples, peak_share: peak, cuts, causes, positions, quiet, deadline } = chart;
+  if (!saved) return element("p", { class: "note run-chart" }, text.noTraffic);
+  const width = samples.length, height = 100;
+  const marks = ticks(peak.approx || 0.001, 4).filter(one => one <= 1);
+  const ceiling = Math.max(peak.approx, marks.at(-1));
   const paths = Object.fromEntries(causes.map(({ cause }) => [cause, []]));
-  if (peak.approx > 0) samples.forEach((sample, index) => {
+  if (saved && peak.approx > 0) samples.forEach((sample, index) => {
     let bottom = height;
     for (const [cause, path] of Object.entries(paths)) {
-      const amount = height * (sample?.[cause]?.approx ?? 0) / peak.approx;
+      const amount = height * (sample?.[cause]?.approx ?? 0) / ceiling;
       if (amount > 0) path.push(`M${index},${bottom}v${-amount}h1v${amount}z`);
       bottom -= amount;
     }
   });
   const drag = svgElement("rect", { y: 0, height, class: "run-selection" });
   const at = instant && instant.position.approx * width;
+  const selected = instant?.span_positions?.map(position => position.approx);
+  const line = (x, className) => svgElement("line", { x1: x, x2: x, y1: 0, y2: height, class: className });
   const plot = svgElement("svg", {
-    viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none", role: "img",
-    "aria-label": text.causes, "aria-describedby": instant ? "run-chart-help run-chart-at" : "run-chart-help",
-  }, ...Object.entries(paths).map(([cause, path]) => svgElement("path", {
+    viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none", role: "slider", tabindex: "0",
+    "aria-label": text.chart, "aria-describedby": "run-chart-help",
+    "aria-valuemin": 0, "aria-valuemax": Math.max(1, positions.length - 1),
+    "aria-valuenow": Math.max(0, positions.findIndex(one => one.at.exact === instant?.at.exact)),
+    "aria-valuetext": instant ? exactText(instant.at) : text.whole,
+  }, ...marks.map(mark => svgElement("line", {
+    x1: 0, x2: width, y1: height * (1 - mark / ceiling), y2: height * (1 - mark / ceiling), class: "run-grid",
+  })), ...Object.entries(paths).map(([cause, path]) => svgElement("path", {
     "data-cause": cause, d: path.join(" "),
-  })), drag, ...instant ? [svgElement("line", { x1: at, x2: at, y1: 0, y2: height, class: "run-cursor" })] : []);
+  })), ...selected ? [svgElement("rect", { x: selected[0] * width, y: 0, width: (selected[1] - selected[0]) * width,
+    height, class: "run-selection" })] : [], drag, ...instant ? [line(at, "run-cursor")] : [],
+  ...deadline ? [line(deadline.approx * width, "run-deadline")] : []);
+
   let origin = null;
   const position = event => {
     const box = plot.getBoundingClientRect();
@@ -44,15 +59,48 @@ export function lossChart({ chart, start, end, instant }, zoom) {
     if (origin === null) return;
     const at = position(event);
     if (Math.abs(at - origin) >= 3) zoom(cuts[Math.floor(Math.min(at, origin))], cuts[Math.ceil(Math.max(at, origin))]);
+    else if (variant === "schedule") choose(cuts[Math.floor(at)]);
     clear();
   });
   plot.addEventListener("lostpointercapture", clear);
-  const [first, last] = timeTexts([start, end]);
+  plot.addEventListener("keydown", event => {
+    const here = instant?.position.approx ?? -1;
+    const next = event.key === "ArrowRight" ? positions.find(one => one.position.approx > here)
+      : event.key === "ArrowLeft" ? positions.findLast(one => one.position.approx < here)
+      : event.key === "Home" ? positions[0] : event.key === "End" ? positions.at(-1) : null;
+    if (next) { event.preventDefault(); choose(next.at.exact, true); }
+  });
+
+  const axisTicks = chart.ticks.map(one => one.at);
+  const elapsed = axisTicks.at(-1)?.approx - axisTicks[0]?.approx;
+  const seconds = axisTicks[0]?.unit === "ms" && elapsed >= 10000 && !isLong(axisTicks.at(-1));
+  const labels = timeTexts(seconds ? axisTicks.map(tick => {
+    const [n, d = "1"] = tick.exact.split("/");
+    return { ...tick, exact: `${n}/${1000n * BigInt(d)}`, approx: tick.approx / 1000, unit: "s" };
+  }) : axisTicks);
+  const mark = (label, position, axis, className, title) => {
+    const node = element("span", { class: className, title }, label);
+    node.style[axis] = `${100 * position}%`;
+    return node;
+  };
   return element("figure", { class: "run-chart" },
-    element("figcaption", {}, element("h2", {}, text.causes), element("small", {}, `${text.peak} ${loss(peak)}`),
-      instant ? element("small", { id: "run-chart-at", class: "run-at", title: exactText(instant.at) }, text.at(timeText(instant.at))) : ""),
-    plot, element("div", { class: "run-axis" }, element("span", {}, first), element("span", {}, last)),
-    element("small", { id: "run-chart-help" }, text.drag),
-    element("ul", { class: "run-legend" }, ...causes.map(({ cause, volume }) => element("li", {},
-      element("i", { "data-cause": cause, "aria-hidden": "true" }), `${text.cause[cause] ?? cause} ${loss(volume)}`))));
+    element("div", { class: "run-plot" }, element("div", { class: "run-y-axis", "aria-hidden": "true" },
+      ...marks.map(value => mark(percent(value), 1 - value / ceiling, "top"))), plot),
+    element("div", { class: "run-x-axis" },
+      ...chart.ticks.map((one, index) => mark(one.at.approx === 0 ? "0" : labels[index], one.position.approx, "left",
+        `run-tick${index === chart.ticks.length - 1 ? " run-tick-end" : ""}`, exactText(one.at))),
+      ...quiet.map(([from, to]) => mark("//", (from.approx + to.approx) / 2, "left", "run-quiet", text.quiet))),
+    element("small", { id: "run-chart-help" }, variant === "schedule" ? text.chooseTime : text.drag),
+    work.finish && deadline ? element("small", { class: "run-finish", title: exactText(work.finish.deadline) }, `${text.by} ${timeTexts([work.finish.deadline])[0]}`) : "",
+    variant === "schedule" ? lossLegend(chart) : "");
+}
+
+export function lossLegend(chart, downtime = false) {
+  const { causes } = chart;
+  const volumes = readableQuantities(causes.map(one => one.volume));
+  if (!causes.length && !downtime) return "";
+  return element("ul", { class: "run-legend" },
+    ...causes.map(({ cause, volume }, index) => element("li", { title: exactText(volume) },
+      element("i", { "data-cause": cause, "aria-hidden": "true" }), `${text.cause[cause] ?? cause} ${volumes[index]}`)),
+    downtime ? element("li", {}, element("i", { "data-kind": "downtime", "aria-hidden": "true" }), text.down) : "");
 }

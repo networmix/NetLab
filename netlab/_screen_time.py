@@ -602,7 +602,11 @@ def _value_track(field: FieldValues) -> Object:
 
 
 def time_tracks(
-    run: TimeRun, action: _Phase, losing: Iterable[tuple[Fraction, Fraction]]
+    run: TimeRun,
+    action: _Phase,
+    losing: Iterable[tuple[Fraction, Fraction]],
+    *,
+    include_failures: bool = False,
 ) -> Object | None:
     """Put each element's health, drains and work on one axis with the losses.
 
@@ -630,7 +634,7 @@ def time_tracks(
         if key not in worked:
             rows[policies[key], key[0], key[1]] = bars
     courses = run.campaigns or ()
-    if not rows and not courses:
+    if not rows and not courses and not include_failures:
         return None
 
     def first(bars: list[Object]) -> Fraction:
@@ -639,6 +643,8 @@ def time_tracks(
         return min(busy, default=run.horizon.amount)
 
     failures, failed = _failures(run)
+    if not rows and not courses and not failed:
+        return None
     ordered = sorted(rows.items(), key=lambda row: first(row[1]))
     active = sorted(
         [

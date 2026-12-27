@@ -193,6 +193,7 @@ def test_loss_while_a_bgp_decision_has_no_known_cause(tmp_path):
         0,
         75600,
     )
+    assert selected.unknown_bgp == selected.unknown
 
 
 def test_run_screen_needs_a_measurement_for_a_part_of_a_lean_run(tmp_path):

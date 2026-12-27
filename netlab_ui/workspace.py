@@ -2898,6 +2898,7 @@ class Workspace:
                 "offset",
                 "work_offset",
                 "breakdown_offset",
+                "event_order",
                 "by",
                 "participant",
                 "network_revision",
@@ -2916,6 +2917,7 @@ class Workspace:
             "start",
             "end",
             "at",
+            "event_order",
             "by",
             "network_revision",
         } & request.keys():

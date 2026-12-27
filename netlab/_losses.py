@@ -135,7 +135,8 @@ class LossBreakdown:
     or durations in the run's unit of ``time``. ``unanswered`` covers cases
     without an answer or intervals without delivery evidence. The time
     attribution named by ``attribution`` reads the whole network before applying
-    traffic filters.
+    traffic filters. ``unknown_bgp`` counts the part of ``unknown`` that
+    overlaps a BGP decision wait without a recorded cause.
     """
 
     by: LossKey
@@ -149,6 +150,7 @@ class LossBreakdown:
     unknown: Quantity
     rows: tuple[LossRow, ...]
     attribution: Literal["whole_network"] | None = None
+    unknown_bgp: Quantity | None = None
 
     def __repr__(self) -> str:
         return (

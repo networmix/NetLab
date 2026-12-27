@@ -1109,6 +1109,119 @@ class Failures:
             found["Maintenance"] = _study_label(None, listed.state).strip()
         return found
 
+    @staticmethod
+    def _time_course(listed: FailureList) -> dict | None:
+        """A study whose results lead to a time axis."""
+        timed = [one.timed for one in listed.rows if one.timed is not None]
+        if (
+            not timed
+            and listed.healthy is not None
+            and listed.healthy.timed is not None
+        ):
+            timed = [listed.healthy.timed]
+        if listed.type != "loss_over_time" or not any(
+            not one.one_state
+            or one.run.tasks
+            or one.run.health
+            or one.run.campaigns
+            or one.run.finish
+            for one in timed
+        ):
+            return None
+        return {
+            "question": listed.question,
+            "study": listed.study,
+            "count": len(timed),
+            "run": timed[0].position,
+            "schedule": any(
+                one.run.tasks
+                or one.run.health
+                or one.run.campaigns
+                or one.run.finish
+                or one.run.convergence_periods is None
+                for one in timed
+            ),
+        }
+
+    def _course_rows(self, listed: FailureList, limit: int, schedule: bool) -> dict:
+        from ._screen_run import _period_readings, _periods
+        from ._view_work import finish_view
+        from .views import json_value
+
+        measured = [
+            (one, one.timed.run.lost)
+            for one in (listed.rows or listed.failures)
+            if one.timed is not None
+        ]
+        measured.sort(
+            key=lambda item: -item[1].amount if item[1] is not None else float("inf")
+        )
+        largest = measured[0][1]
+        following = [
+            quantity.amount for _, quantity in measured[1:6] if quantity is not None
+        ]
+        # A very large loss gets a broken bar, with room left for the rest.
+        broken = bool(
+            largest is not None
+            and following
+            and largest.amount > 5 * max(following) > 0
+        )
+        scale = (
+            max(following) * 2
+            if broken
+            else largest.amount
+            if largest is not None
+            else 0
+        )
+        curves: dict[str, list[dict]] = {"during": [], "after": []}
+        readings: dict[int, dict] = {}
+        if schedule and len(measured) > 1:
+            for one, _ in measured:
+                assert one.timed is not None
+                run = one.timed.run
+                traffic = run.traffic or ()
+                known, periods = _periods(run, traffic)
+                if not known or not traffic:
+                    continue
+                _period_readings(periods, traffic, run)
+                for phase in curves:
+                    share = max(
+                        (period[f"peak_{phase}"] for period in periods),
+                        default=None,
+                    )
+                    if share is not None:
+                        curves[phase].append({"run": one.position, "share": share})
+                        readings.setdefault(one.position, {})[phase] = share
+            for curve in curves.values():
+                curve.sort(key=lambda point: point["share"], reverse=True)
+        return json_value(
+            {
+                "rows": [
+                    {
+                        "run": one.position,
+                        "draw": self._draw(listed, one),
+                        "lost": quantity,
+                        "readings": readings.get(one.position, {}),
+                        "bar": min(Fraction(1), quantity.amount / scale)
+                        if quantity is not None and scale
+                        else Fraction(),
+                        "broken": broken and index == 0,
+                    }
+                    for index, (one, quantity) in enumerate(measured[:limit])
+                ],
+                "remaining": max(0, len(measured) - limit),
+                "finish": finish_view(
+                    self.run[listed.question].time_studies[listed.study]
+                )
+                if schedule
+                else None,
+                "curves": {
+                    phase: {"total": len(curve), "points": curve[:limit]}
+                    for phase, curve in curves.items()
+                },
+            }
+        )
+
     def results(
         self,
         *,
@@ -1181,6 +1294,9 @@ class Failures:
         if listed is None:
             return view
         named = self._named(listed)
+        if (course := self._time_course(listed)) is not None:
+            view["course"] = course
+            view["course_runs"] = self._course_rows(listed, limit, course["schedule"])
         # The number of a draw is whole, so that 1 does not also find 10.
         numbers = {int(found) for found in _DRAW.findall(query)}
         # A title joins its names with signs of its own, such as "Draw 2: B – D".
@@ -1845,8 +1961,10 @@ class Failures:
         return rows
 
     @staticmethod
-    def _nodes(leaves: Iterable[tuple]) -> list[dict]:
+    def _nodes(leaves: Iterable[tuple], unit: str | None = None) -> list[dict]:
         """What each node receives of the traffic that is for it alone."""
+        from .views import json_value
+
         found: dict[str, list[Fraction]] = {}
         for destinations, offered, delivered in leaves:
             if len(destinations) == 1:
@@ -1871,6 +1989,14 @@ class Failures:
                 if offered
                 else None,
                 "loss_rank": order[offered - delivered],
+                **(
+                    {
+                        "offered_rate": json_value(Quantity(offered, unit)),
+                        "delivered_rate": json_value(Quantity(delivered, unit)),
+                    }
+                    if unit is not None
+                    else {}
+                ),
             }
             for node, (offered, delivered) in found.items()
         ]
@@ -2145,7 +2271,10 @@ class Failures:
         # Without its delivery a run does not say what was lost, nor that nothing was.
         recorded = course.timed.delivery is not None
         return {
-            "nodes": self._nodes((row[3], row[4], row[5]) for row in rows)
+            "nodes": self._nodes(
+                ((row[3], row[4], row[5]) for row in rows),
+                course.followed.run.rate_unit,
+            )
             if recorded
             else None,
             "demands": demands(rows) if recorded else None,
