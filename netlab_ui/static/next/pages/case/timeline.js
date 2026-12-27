@@ -52,7 +52,7 @@ export function createTimeline({ course, healthy, unit, onTime, onPick, onStep }
       const line = svg("g", { class: update === picked ? "update chosen" : "update", tabindex: "0", role: "button", "aria-label": tail },
         svg("rect", { class: "row", x: 0, y: from, width, height: row }),
         ...update.steps.map(step => svg("rect", { class: `step ${lookOf[step.kind]}`, x: x(step.start), y: from + drop, width: Math.max(1.5, x(step.end) - x(step.start) - 1), height: 12 },
-          svg("title", {}, `${text.steps[step.kind] ?? step.kind}, ${[step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")}: ${time(step.end - step.start, unit)}`))),
+          svg("title", {}, `${text.steps[step.kind] ?? step.kind}, ${[step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")}: ${time(step.duration, unit)}`))),
         svg("text", { class: "tail", x: small ? left : width - right + 8, y: from + (small ? 13 : 15) }, short(tail, small ? 44 : 28)));
       line.addEventListener("click", () => onPick(update));
       line.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onPick(update); } });

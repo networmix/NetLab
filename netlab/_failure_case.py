@@ -243,6 +243,7 @@ class Course:
             "link": step.link,
             "start": _number(step.start.amount),
             "end": _number(step.end.amount),
+            "duration": _number(step.end.amount - step.start.amount),
         }
 
     # Routes -----------------------------------------------------------------------

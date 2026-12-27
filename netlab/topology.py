@@ -348,7 +348,7 @@ class Topology:
                 return None
             total += a.capacity.amount
             unit = a.capacity.unit
-        return Quantity(total, unit) if wires else None
+        return Quantity(total, unit) if unit is not None else None
 
 
 def _reference(column: Column, row: int, stated: State) -> str | None:

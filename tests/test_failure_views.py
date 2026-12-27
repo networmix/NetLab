@@ -127,6 +127,7 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
     (update,) = time["last_updates"]
     assert (update["node"], update["at"]) == ("A", "3")
     assert [step["kind"] for step in update["steps"]][-1] == "fib_update"
+    assert update["steps"][-1]["duration"] == 1
     run = small.failure("timed", run=time["run"])
     assert run["row"] == view["row"]
     with pytest.raises(ValueError, match="either a case or a run"):

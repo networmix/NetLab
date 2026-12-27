@@ -2,6 +2,7 @@
 
 import json
 from contextlib import closing
+from copy import deepcopy
 
 import pytest
 import yaml
@@ -72,6 +73,10 @@ def test_the_views_of_a_record(workspace):
         ({"view": "failure", "question": "x", "case": 0}, "Unknown list"),
         (
             {"view": "failure_moment", "question": "q", "case": 0, "at": "x"},
+            "Write before, after or an exact time",
+        ),
+        (
+            {"view": "failure_moment", "question": "q", "case": 0, "at": "0"},
             "over time",
         ),
     ],
@@ -184,16 +189,20 @@ def test_a_missing_spf_delay_is_asked_for_and_the_check_is_a_request_of_its_own(
         }
         assert all(change["value"] is not None for change in found["changes"])
         # A question already in the file needs the missing timer as well.
+        saved = deepcopy(model)
         for change in found["changes"]:
             section, name = change["path"]
-            model.setdefault(section, {})[name] = change["value"]
-        missing = ask(model)
+            saved.setdefault(section, {})[name] = change["value"]
+        missing = ask(saved)
         assert missing["exists"] and not missing["changes"]
         assert missing["question"] == found["question"]
         assert missing["required"] == [required]
+        saved["domains"]["group"]["domains"]["all"]["spf_delay"] = 2
+        ready = ask(saved)
+        assert ready["exists"] and ready["question"] == found["question"]
+        assert ready["required"] == []
         model["domains"]["group"]["domains"]["all"]["spf_delay"] = 2
         again = ask(model)
-        assert again["exists"] and again["question"] == found["question"]
         assert again["required"] == []
         assert ask(model, check=True) == {"question": again["question"]}
         # NetLab has a question for more traffic too, and only the simulator refuses it.

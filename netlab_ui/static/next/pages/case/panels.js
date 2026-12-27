@@ -88,7 +88,7 @@ export function pathPanel({ course, moment, units, link, now }) {
     paths ? table(text.path.changes, heads(text.when.title, text.path.changes), paths.map(one => opens(one.at === now, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, time(exactNumber(one.at)))),
       element("td", {}, way(one.nodes, one.outcome), one.ways > 1 ? element("small", {}, ` ${text.path.more(one.ways - 1)}`) : "")))) : "",
     update?.steps.length ? table(text.path.step, heads(text.path.step, text.path.node, number("th", units.time ?? "")), update.steps.map(step => element("tr", {}, element("td", {}, swatch(lookOf[step.kind]), text.steps[step.kind] ?? step.kind),
-      element("td", {}, [step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")), number("td", time(step.end - step.start))))) : "",
+      element("td", {}, [step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")), number("td", time(step.duration))))) : "",
   ];
 }
 
