@@ -101,11 +101,10 @@ has the loss during convergence beside the loss after it.
 
 A simulation needs to know how long it takes to detect a failure, to compute new routes
 and to install them. If the model does not state these times, the dialog asks for them
-and proposes values. Beside each value it says whether it is an example, comes from the
-model or was entered by you. If you replace an expression such as `$wait`, it also says
-how many runs of the study this changes. The dialog lists the lines of the file that will
-change. **Save and simulate** writes them and runs the model, and **Undo** restores the
-file.
+and proposes examples. A note marks each value that comes from the model or that you have
+entered. If you replace an expression such as `$wait`, the note also says how many runs of
+the study this changes. The dialog lists the lines of the file that will change. **Save and
+simulate** writes them and runs the model, and **Undo** restores the file.
 
 With the proposed times, the failure of BBN-2 – RAND loses up to 30.9% of the traffic for
 12 s and then the 22.4% that you have already seen. Move the marker on the time axis to
