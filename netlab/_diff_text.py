@@ -31,8 +31,10 @@ def _quantities(*values) -> list[str]:
         if isinstance(unit, list):
             unit = _unit_text(tuple(unit))
         if unit in ("s", "ms") and _is_long(abs(amount), unit):
-            return ("-" if amount < 0 else "") + _time_text(abs(amount), unit)
-        return written + (f" {unit}" if unit else "")
+            shown = ("-" if amount < 0 else "") + _time_text(abs(amount), unit)
+        else:
+            shown = written + (f" {unit}" if unit else "")
+        return f"at least {shown}" if "bound" in value else shown
 
     return [text(value) for value in values]
 

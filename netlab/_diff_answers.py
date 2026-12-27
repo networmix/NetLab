@@ -9,6 +9,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import Any
 
+from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._draws import (
     demand_difference,
     demand_draws,
@@ -44,7 +45,7 @@ from .jobs import _plain
 from .metrics.campaign import campaign_metrics
 from .metrics.model import _placement_availability, _published
 from .metrics.work import finish_metrics, health_metrics, maintenance_metrics
-from .results import Case, Run, TimeRun, TimeStudy, _takes_nothing
+from .results import Case, Quantity, Run, TimeRun, TimeStudy, _takes_nothing
 from .views import _exact, case_view, json_value
 
 Object = dict[str, Any]
@@ -67,6 +68,8 @@ def reading(
         reason = reason or "reading unavailable"
     elif before["unit"] != after["unit"]:
         reason = "different units"
+    elif "bound" in before or "bound" in after:
+        reason = reason or "a lower bound has no difference"
     elif not reason:
         delta = _exact(_amount(after) - _amount(before), after["unit"])
     return dict(before=before, after=after, delta=delta, reason=reason)
@@ -214,14 +217,24 @@ def _delivery_metrics(result: Object, prefix: str, values: Object | None) -> Non
             result[f"{prefix}.{name}"] = values[name]
 
 
-def _largest(metrics: Object, name: str, values, unit: str | None) -> None:
-    found = [value for value in values if value is not None]
-    if found:
-        metrics[f"largest.{name}"] = _exact(max(found), unit)
+def _bounded(found: CombinedReading) -> Object | None:
+    """A reading as JSON, with ``bound`` if its true value can only be larger."""
+    if found.value is None:
+        return None
+    bound = {"bound": found.bound} if found.bound == "at_least" else {}
+    return json_value(found.value) | bound
 
 
-def _shares(losses) -> list[Fraction]:
-    return [loss.share for loss in losses if loss is not None]
+def _largest(metrics: Object, name: str, parts: Iterable[PartReading]) -> None:
+    value = _bounded(combine_readings("largest", parts))
+    if value is not None:
+        metrics[f"largest.{name}"] = value
+
+
+def _share(loss: Loss) -> PartReading:
+    if not loss.offered:
+        return PartReading(None, ReadingGap("no_traffic"))
+    return PartReading(loss.share)
 
 
 def _placed_loss(case: Case) -> Loss | None:
@@ -246,9 +259,24 @@ def _failure_metrics(
         else path_stretch(case._case, costs, loss.offered > loss.lost).value
         for case, loss in zip(cases, losses, strict=True)
     ]
-    _largest(metrics, "lost_share", _shares(losses), None)
-    _largest(metrics, "excused", [one and one.excused for one in losses], unit)
-    _largest(metrics, "path_stretch", stretches, None)
+    # A case without an answer can have more of everything than the others.
+    unknown = [
+        PartReading(None, ReadingGap("not_run", case.failure.message))
+        for case in cases
+        if case.failure is not None
+    ]
+    answered = [loss for loss in losses if loss is not None]
+    _largest(metrics, "lost_share", [*map(_share, answered), *unknown])
+    _largest(
+        metrics,
+        "excused",
+        [*(PartReading(Quantity(one.excused, unit)) for one in answered), *unknown],
+    )
+    _largest(
+        metrics,
+        "path_stretch",
+        [*(PartReading(one) for one in stretches if one is not None), *unknown],
+    )
     shares: dict[int, Fraction] = {}
     # The fullest link says something only where nothing is lost.
     if not any(loss is not None and loss.lost for loss in losses):
@@ -259,7 +287,7 @@ def _failure_metrics(
             and (full := case.fullest) is not None
             and full.share is not None
         }
-    _largest(metrics, "utilization", shares.values(), None)
+    _largest(metrics, "utilization", [*map(PartReading, shares.values()), *unknown])
     for case, loss, stretch in zip(cases, losses, stretches, strict=True):
         values: Object = {}
         if loss is not None:
@@ -276,6 +304,22 @@ _MOMENTS = {"during": "during", "after": "end"}
 """What a run over time says of its loss, and how a comparison calls it."""
 
 
+def _timed_share(timed: Followed, name: str) -> PartReading:
+    """The share that one run lost while routes changed, or after they came to rest."""
+    if not timed.recorded:
+        return PartReading(None, ReadingGap("not_recorded"))
+    unsettled = (
+        None
+        if timed.settled is not None
+        else timed.run.gap or ReadingGap("not_reached")
+    )
+    loss: Loss | None = getattr(timed, name)
+    if loss is None:
+        return PartReading(None, unsettled or ReadingGap("no_change"))
+    part = _share(loss)
+    return part if part.gap or unsettled is None else PartReading(part.value, unsettled)
+
+
 def timed_largest(rows: Iterable[Failure]) -> Object:
     """The largest readings of the runs over time that these failures have."""
     runs = [(one.healthy, one.timed) for one in rows if one.timed is not None]
@@ -289,11 +333,21 @@ def timed_largest(rows: Iterable[Failure]) -> Object:
     if offered:
         metrics["offered"] = _exact(max(offered), run.rate_unit)
     for name, moment in _MOMENTS.items():
-        shares = _shares(getattr(timed, name) for timed in failed)
-        _largest(metrics, f"{moment}.lost_share", shares, None)
-    settled = [timed.settled for timed in failed]
-    if None not in settled:
-        _largest(metrics, "convergence", settled, run.time_unit)
+        _largest(
+            metrics,
+            f"{moment}.lost_share",
+            [_timed_share(timed, name) for timed in failed],
+        )
+    _largest(
+        metrics,
+        "convergence",
+        [
+            PartReading(None, timed.run.gap or ReadingGap("not_reached"))
+            if timed.settled is None
+            else PartReading(Quantity(timed.settled, run.time_unit))
+            for timed in failed
+        ],
+    )
     return metrics
 
 
@@ -306,11 +360,21 @@ def _timed_cases(
     other run of the study has the same.
     """
 
-    def view(loss: Loss | None, name: str) -> Object:
+    def view(timed: Followed, name: str, moment: str) -> Object:
+        loss: Loss | None = getattr(timed, name)
         if loss is None:
             return {}
         values = delivery_view(loss.offered, loss.offered - loss.lost, unit)
-        return {f"{name}.{key}": value for key, value in values.items()}
+        gap = _timed_share(timed, name).gap
+        if gap is not None and loss.offered:
+            for key, value in (
+                ("lost", Quantity(loss.lost, unit)),
+                ("lost_share", loss.share),
+            ):
+                values[key] = _bounded(
+                    combine_readings("largest", [PartReading(value, gap)])
+                )
+        return {f"{moment}.{key}": value for key, value in values.items()}
 
     unit = study.runs[0].rate_unit
     weighted = [run.occurrence for run in study.runs if run.weight]
@@ -334,7 +398,7 @@ def _timed_cases(
             **{
                 each: value
                 for name, moment in _MOMENTS.items()
-                for each, value in view(getattr(one.timed, name), moment).items()
+                for each, value in view(one.timed, name, moment).items()
             },
             "convergence": json_value(run.convergence),
         }
@@ -380,6 +444,10 @@ def _placement(
             _, item["losses"] = _delivery(cases[0])
     _delivery_metrics(metrics, "healthy", view["healthy"])
     _delivery_metrics(metrics, "worst", view["worst"])
+    if view["worst"] and not view["complete"]:
+        lost = Quantity(_amount(metrics["worst.lost"]), cases[0].rate_unit)
+        parts = PartReading(lost), PartReading(None, ReadingGap("not_run"))
+        metrics["worst.lost"] = _bounded(combine_readings("largest", parts))
     references = (outcome._observation or {}).get("reference_cost")
     failures = _failure_metrics(item, failed, references, cases[0].rate_unit)
     healthy = metrics.get("healthy.delivered")
@@ -693,10 +761,19 @@ def _question(
             elif timed.iterations:
                 demand = run_demand(outcome, run.model, timed)
                 entry["demand_draws"] = demand, timed.iterations
+            loss = combine_readings(
+                "largest", [PartReading(r.lost, r.gap) for r in runs]
+            )
+            stable = [
+                PartReading(r.convergence)
+                if r.convergence is not None
+                else PartReading(None, r.gap or ReadingGap("not_reached"))
+                for r in runs
+            ]
             entry["metrics"] = {
-                "worst.loss": json_value(timed.worst_loss),
+                "worst.loss": _bounded(loss),
                 "mean.loss": json_value(timed.weighted_loss),
-                "largest.convergence": json_value(timed.largest_convergence),
+                "largest.convergence": _bounded(combine_readings("largest", stable)),
             }
             if unknown is None and (listed := lists.get(index)) is not None:
                 rows = list(listed.failures)
@@ -706,8 +783,8 @@ def _question(
                 entry["metrics"].update(_campaign_readings(timed))
                 entry["metrics"].update(_work_readings(timed))
             else:
-                entry["details"]["reason"] = next(
-                    (r.status for r in runs if not r.complete), "no draws"
+                entry["details"]["reason"] = (
+                    f"{loss.total} runs: {loss.reason}" if runs else "no draws"
                 )
         return
     offsets = {id(case): i for i, case in enumerate(outcome.cases)}

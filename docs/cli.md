@@ -353,6 +353,10 @@ that of the healthy network, or the mean over the draws if the demand is drawn. 
 answer lists up to three cases, those with the largest change in loss or flow, and
 `--json` gives all of them.
 
+If a run stopped early, or a case has no answer, the largest loss is known only among the
+others. The report then writes `at least 275 Mb`, and `unavailable` if all that is known
+is 0. `reason` says how many runs stopped, and at what time.
+
 ### When there is no difference
 
 If two numbers do not answer the same question, the report shows both and gives the
