@@ -246,7 +246,7 @@ export function mount(host, app) {
           const line = host.querySelector(".study-network-differences");
           if (line && JSON.stringify([network_comparison, network_differences]) !==
               JSON.stringify([previous?.network_comparison, previous?.network_differences])) {
-            updateNetworkDifferences(line, other, state.record, state.versus);
+            updateNetworkDifferences(line, other, ...[state.record, state.versus].map(name => drawn.runNames?.get(name) ?? name));
           }
         } else {
           shown = current;
@@ -289,6 +289,8 @@ export function mount(host, app) {
   }
 
   function drawnPage({ state, title, files, answer, waiting, cases, rows, rowError, saveRows, saveCsv, map, runNames }) {
+    /** A run by its time, or by its file while the saved results are read. */
+    const named = name => runNames?.get(name) ?? name;
     const { variants, progress, run_status: runStatus } = answer;
     const chosen = designOf(variants, state.variant, readKey, same);
     const list = parts(answer, state.tab), tab = chosenTab(list, state);
@@ -384,12 +386,11 @@ export function mount(host, app) {
     function overviewPickers() {
       const others = files.filter(one => one.name !== state.record);
       if (!files.length) return "";
-      const label = name => runNames?.get(name) ?? name;
       const menu = [[state.record, runNames?.get(state.record) ?? state.record.split("/").at(-1)],
-        ...others.filter(one => one.kind === "plan").map(one => [one.name, label(one.name)])];
+        ...others.filter(one => one.kind === "plan").map(one => [one.name, named(one.name)])];
       const record = select(menu, state.record);
       record.addEventListener("change", () => app.open("study", { record: record.value }));
-      const versus = select([["", text.noVersus], ...others.map(one => [one.name, label(one.name)])], state.versus ?? "");
+      const versus = select([["", text.noVersus], ...others.map(one => [one.name, named(one.name)])], state.versus ?? "");
       versus.addEventListener("change", () => app.move({ versus: versus.value || null, versus_revision: null, other_question: null, other_variant: null }));
       return element("div", { class: "study-design study-runs" },
         element("label", { class: "picker" }, element("span", {}, text.run), record),
@@ -450,24 +451,24 @@ export function mount(host, app) {
         tabindex: minimum > table ? 0 : null, role: "region", "aria-label": text.comparison }, compared) : "";
       if (unanswered) return [element("p", { class: "note", role: "status" }, currentQuestion.reason), comparisonRoom];
       const own = hasMetrics(answer);
-      const heading = current?.question && other ? element("h2", {}, text.studyQuestion(state.record, current)) : "";
-      const body = [apart(answer, state), ...!own ? [
+      const heading = current?.question && other ? element("h2", {}, text.studyQuestion(named(state.record), current)) : "";
+      const body = [apart(answer, { ...state, versus: named(state.versus) }), ...!own ? [
         element("p", { class: "note" }, text.netlabQuestionReadings),
         ...readingTable(current?.descriptions ?? []),
       ] : [], comparisonRoom, own && !growing ? metricsButton() : ""];
       const plot = curve(answer.availability, variants, answer.bw_levels, split ? room - table - 32 : room,
-        { chosen, choose: selectDesign, overlaid: other?.availability, other: other?.question ? text.studyQuestion(state.versus, other) : state.versus });
+        { chosen, choose: selectDesign, overlaid: other?.availability, other: other?.question ? text.studyQuestion(named(state.versus), other) : named(state.versus) });
       const parts = element("div", { class: "overview" }, element("div", {}, heading, ...body), plot);
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       const differences = element("div", { class: "study-network-differences" });
-      if (other) updateNetworkDifferences(differences, other, state.record, state.versus);
+      if (other) updateNetworkDifferences(differences, other, named(state.record), named(state.versus));
       return [other ? differences : "", parts, ...growing ? growth() : [profile(answer, chosen, room), mapRoom(false)], other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
-        text.studyQuestion(state.record, current), text.studyQuestion(state.versus, other))] : [],
+        text.studyQuestion(named(state.record), current), text.studyQuestion(named(state.versus), other))] : [],
         ...answer.progress.running ? [] : [leftOut(answer)]];
     }
 
     function otherStudy(other, every, room) {
-      const name = state.versus, variant = state.other_variant;
+      const name = named(state.versus), variant = state.other_variant;
       const chosenOther = other.variants.find(one => written(one.variant) === variant);
       const empty = [["", text.chooseQuestion]];
       const controls = element("div", { class: "choices" },
@@ -477,7 +478,7 @@ export function mount(host, app) {
       );
       const unmatched = other.question && !other.matching_scopes.some(scope => questionKey(scope) === questionKey(other));
       const unmatchedVariants = other.question && !unmatched ? [
-        ...variants.filter(one => !other.paired_variants.some(each => same(each, one.variant))).map(one => `${state.record} · ${one.label}`),
+        ...variants.filter(one => !other.paired_variants.some(each => same(each, one.variant))).map(one => `${named(state.record)} · ${one.label}`),
         ...other.variants.filter(one => !other.paired_variants.some(each => same(each, one.variant))).map(one => `${name} · ${one.label}`),
       ] : [];
       const selected = chosenOther ? [chosenOther] : other.variants;

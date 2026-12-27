@@ -935,13 +935,13 @@ test("a run of an earlier model says so and leads to the run of the model as it 
     return { visit, line: versions.root.children[0].textContent, buttons: versions.root.children[1].children };
   };
   const { visit, line, buttons } = await notice([change("a.yaml", "sha256:now")]);
-  assert.deepEqual([line, buttons.map(one => one.textContent)], ["The model has changed since this run.", ["Open the run of this model", "Run again"]]);
-  for (const one of buttons) one.listeners.click();
+  assert.deepEqual([line, buttons.map(one => one.textContent)], ["The model has changed since this run.", ["Open the run of this model", "Run again", "Input versions"]]);
+  for (const one of buttons.slice(0, 2)) one.listeners.click();
   assert.deepEqual(said, ["new/plan.json", "again"]);
   assert.equal(await modelNow(visit, saved), "sha256:now");
   // Without a run of the model as it is now there is only another run. An input beside the model is counted.
   const alone = await notice([change("a.yaml", "sha256:other"), change("map.csv", null)]);
-  assert.deepEqual([alone.line, alone.buttons.map(one => one.textContent)], ["The model has changed since this run. · 1 other input changed or unavailable", ["Run again"]]);
+  assert.deepEqual([alone.line, alone.buttons.map(one => one.textContent)], ["The model has changed since this run. · 1 other input changed or unavailable", ["Run again", "Input versions"]]);
   // A model that is gone, and another input, keep their own words.
   assert.match((await notice([change("a.yaml", null)])).line, /^a\.yaml · .* unavailable$/);
   assert.match((await notice([change("map.csv", "sha256:now")])).line, /^map\.csv · /);

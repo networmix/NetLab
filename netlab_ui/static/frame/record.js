@@ -116,7 +116,8 @@ export function createInputVersions(replaced, { open, again }) {
   const root = element("div", { class: "input-versions record-notice", role: "region", "aria-label": "Recorded input versions", hidden: "" }, status, actions);
   let current = null, reading = null, shown = null, details = null;
 
-  function show(message, controls = [], expand) {
+  function show(message, controls = [], expand, { beside = false } = {}) {
+    root.className = `input-versions record-notice${beside ? " notice-beside" : ""}`;
     status.replaceChildren(expand ? button(message, expand, { class: "input-version-detail", title: message }) : message);
     actions.replaceChildren(...controls);
     root.hidden = !message;
@@ -181,11 +182,11 @@ export function createInputVersions(replaced, { open, again }) {
         // The run beside this one can be of an earlier text of the same model. The list of versions says so.
         const others = changes.filter(item => item !== model && !(ofModel(file, item.change) && item.change.current !== null));
         const message = [text.record.modelChanged, ...others.length ? [differ(others.length, "other ")] : []].join(" · ");
-        const rerun = button(text.record.again, again);
-        show(message, [rerun], expand);
+        const say = ways => show(message, [...ways, button(text.record.again, again), button("Input versions", expand)], null, { beside: true });
+        say([]);
         const { files: saved } = await visit.request("/results", { model: file.source.name });
         const same = saved.find(one => one.model_sha256 === model.change.current && one.name !== file.name);
-        if (reading === mine && shown === key && same) show(message, [button(text.record.sameModel, () => open(same)), rerun], expand);
+        if (reading === mine && shown === key && same) say([button(text.record.sameModel, () => open(same))]);
         return;
       }
       if (changes.length === 1 && !paired) {

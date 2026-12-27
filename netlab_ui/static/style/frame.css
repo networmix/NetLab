@@ -23,6 +23,10 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .record-notice-text { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .record-notice button, .input-versions-list button { min-height: var(--control-small); }
 .version-actions { white-space: nowrap; }
+/* A reason in words, with what can be done about it right after it. */
+.notice-beside { flex-wrap: wrap; }
+.notice-beside .record-notice-text { flex: 0 1 auto; white-space: normal; }
+.notice-beside .version-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .input-versions .input-version-detail { max-width: 100%; padding-inline: var(--space-1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .input-versions-list { display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
 .input-versions-list button { margin-inline-start: var(--space-2); }
