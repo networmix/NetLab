@@ -3628,7 +3628,7 @@ def check_study_live_link(
     project.mkdir()
     source = mixed_study().replace("11, 12, 13]", "11, 12, 13, 14, 15, 16, 17, 18]")
     (project / "study.yaml").write_text(
-        source.replace("iterations: 19", "iterations: 180"), encoding="utf-8"
+        source.replace("iterations: 19", "iterations: 12000"), encoding="utf-8"
     )
     with workspace(browser, entrypoint, root / "study-live-link-ui", project) as page:
         model_file(page, "study.yaml")
@@ -3636,26 +3636,20 @@ def check_study_live_link(
         expect(page.get_by_role("status", name="Progress", exact=True)).to_contain_text(
             "of 24 runs finished"
         )
-        link(page.locator("header"), "Results").click()
-        study = link(page.locator("main"), "Study")
-        try:
-            expect(study).to_be_visible(timeout=2_000)
-        except AssertionError:
-            # The older UI needed a reload even to offer the link. Proceed to test the link itself.
-            reloaded = True
-            page.reload()
-        else:
-            reloaded = False
-        study.click()
+        # Run opens the study by itself. The list of the runs that are ready links to it.
         parts = page.locator('.study-navigation nav[data-running="true"]')
         failure = page.get_by_text(
             "Cannot access 'current' before initialization", exact=False
         )
         expect(parts.or_(failure)).to_be_visible(timeout=JOB_WAIT)
         assert not failure.is_visible(), failure.inner_text()
-        expect(parts).to_have_attribute("data-completed", re.compile(r"^[1-9]\d*$"))
+        some = re.compile(r"^[1-9]\d*$")
+        expect(parts).to_have_attribute("data-completed", some, timeout=JOB_WAIT)
+        page.evaluate("location.hash = '#/results?file=study.yaml'")
+        link(page.locator(".page.results:not([hidden])"), "Study").click()
+        expect(parts).to_be_visible(timeout=JOB_WAIT)
+        expect(parts).to_have_attribute("data-completed", some)
         assert opened_record(page).endswith(".run.json")
-        assert not reloaded, "Results offered Study only after reloading"
         progress(page, "24 of 24 runs finished")
         expect(page).to_have_url(re.compile(r"#/study\?record=[^&]*/plan\.json"))
     print(
@@ -4371,16 +4365,27 @@ def check_stopped_run(
             main = page.get_by_role("main")
             run, stop = button(page, "Run 60"), page.locator("[data-action=stop]")
             results = page.locator("header").get_by_role("link", name="Results")
-            none = main.get_by_text("0 of 60 runs finished", exact=True)
+            # A page that was left keeps its last words, and nobody sees them.
+            none = main.locator(".page:not([hidden])").get_by_text(
+                "0 of 60 runs finished", exact=True
+            )
 
             model_file(page, name)
-            run.click()
-            stop.click()
-            expect(none).to_be_visible(timeout=JOB_WAIT)
-            expect(results).to_have_attribute("aria-current", "page")
-            expect(button(page, name)).to_be_visible()
-            expect(page.locator("div.notice")).to_be_hidden()
-            fits(page)
+            # Stop comes before the study is on the screen, and after it.
+            for seen in (False, True):
+                run.click()
+                if seen:
+                    expect(page.locator(".page.study:not([hidden])")).to_contain_text(
+                        "0 of 60 runs finished"
+                    )
+                stop.click()
+                expect(page).to_have_url(re.compile(r"#/results\?.*stopped="))
+                expect(none).to_be_visible(timeout=JOB_WAIT)
+                expect(results).to_have_attribute("aria-current", "page")
+                expect(button(page, name)).to_be_visible()
+                expect(page.locator("div.notice")).to_be_hidden()
+                fits(page)
+                link(page, "Model").click()
 
             # Run is still there, and what is ready at the next Stop stays.
             run.click()
