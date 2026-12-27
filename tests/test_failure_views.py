@@ -111,6 +111,7 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
         (3, 20, {"capacity": 2}),
     ]
     assert time["volume"] == 3 * 8 + 17 * 2
+    assert time["duration"] == 20 and time["has_convergence"]
     assert time["worst_at"] == "0"
     assert time["settled_at"] == "3"
     assert [(part["share"], part["loss_shares"]) for part in time["course"]] == [

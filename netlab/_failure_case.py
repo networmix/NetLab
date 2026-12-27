@@ -964,6 +964,8 @@ class Failures:
             "loss_recorded": part.recorded,
             "start": _number(course.start),
             "end": _number(course.end),
+            "duration": _number(course.end - course.start),
+            "has_convergence": part.settled is None or part.settled > course.start,
             "complete": course.timed.complete,
             "volume": _number(volume) if part.recorded else None,
             "worst_at": worst_at,

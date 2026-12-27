@@ -104,7 +104,7 @@ export function mount(host, app) {
     if (healthy) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", text.when.before]] : [], ...course && (course.settled === null || course.settled > course.start) ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
+    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
     const all = instants(), i = all.findIndex(one => one.exact === (now === "after" ? course?.settled_at : now));
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: all[i + by] ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
@@ -134,7 +134,7 @@ export function mount(host, app) {
     if (whole) return element("div", { class: "figures" }, metric("loss_healthy", after ? percent(after.share) : text.notRecorded), ...placed);
     return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
       metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: known.follow = button(text.simulate.run, follow) } : {}),
-      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.end - course.start, units.time)) }) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
+      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.duration, units.time)) }) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
       // While traffic is still lost at the end, the volume only tells how long the simulation is.
       course?.volume > 0 && !(after?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", ...placed);
   }
