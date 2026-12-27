@@ -1020,6 +1020,15 @@ def _check_study_source(value: object, coordinates: object) -> dict:
     return value
 
 
+def _source_header(provenance: dict) -> dict[str, str] | None:
+    files = provenance.get("input_files", ())
+    for kind in ("model", "study"):
+        for fact in files:
+            if fact["kind"] == kind:
+                return {"name": fact["path"], "sha256": fact["sha256"]}
+    return None
+
+
 def _check_sources(provenance: dict, *, required: bool) -> None:
     count = provenance.get("results_count")
     if (required or "results_count" in provenance) and (
@@ -1510,6 +1519,8 @@ def _check_record(
             model_digest=provenance["model"]["sha256"] if model is not None else None,
         )
     _check_sources(provenance, required=completed)
+    if "source" in record and record["source"] != _source_header(provenance):
+        raise ValueError("source header does not match the captured input")
     sources = [f for f in provenance.get("input_files", ()) if f["kind"] == "study"]
     if "study" in record:
         study = _check_study_source(record["study"], record["coordinates"])
@@ -1693,6 +1704,7 @@ def _seal_record(record: dict, *, checked: _CheckedModel | None = None) -> Run:
             model, complete, timed, outputs, time_outputs = _check_record(
                 record, checked=checked
             )
+            record["source"] = _source_header(record.get("provenance", {}))
             record["reuse_key"] = _reuse_key(record, complete, timed)
             record["content_sha256"] = _content_digest(record)
             return _from_record(record, model, outputs, time_outputs)
