@@ -1,7 +1,7 @@
 // Requests to the workspace server, and the key of the session that they carry.
 
 export function createTransport(token) {
-  const readerSlotPaths = new Set(["/preview", "/preview/objects", "/preview/facts", "/preview/sites", "/open", "/source", "/save"]);
+  const readerSlotPaths = new Set(["/preview", "/preview/drawing", "/preview/objects", "/preview/facts", "/preview/sites", "/open", "/source", "/save"]);
   const cancellablePaths = new Set(["/open", "/source"]);
   const pendingOperations = [];
   let reading;
@@ -96,7 +96,7 @@ export function createTransport(token) {
 
   async function request(path, body, { signal, onDispatch } = {}) {
     signal?.throwIfAborted();
-    const preview = path === "/preview";
+    const preview = path === "/preview" || path === "/preview/drawing";
     const id = signal && (preview || cancellablePaths.has(path)) && !body?.example ? crypto.randomUUID() : null;
     const payload = JSON.stringify(id && !preview ? { ...body, operation: id } : body);
     if (!readerSlotPaths.has(path)) {
