@@ -17,6 +17,9 @@ edits, each run is saved to a new directory, and time questions with
 - **Study workspace**: opening plans and reading study views reuses a bounded
   pool of local readers. A reader that fails or exceeds a limit is discarded.
 
+- `losses` also accepts a recorded time run and a half-open window. It reports
+  loss volumes and durations by traffic, failure or convergence period.
+
 - A time selection can keep the changes to forwarding tables and their recovery
   steps with `TimeSelection(recovery=True)`. The record checks this evidence
   when read.

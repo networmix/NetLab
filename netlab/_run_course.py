@@ -85,7 +85,7 @@ def traffic(run: TimeRun) -> tuple[TrafficPeriod, ...] | None:
         now = {name: rate for name, rate in held.items() if rate}
         if at < covered[1] and (not found or found[-1][1] != now):
             found.append((at, now))
-    ends = [at for at, _ in found[1:]] + [covered[1]]
+    ends = [at for at, _ in found[1:]] + ([covered[1]] if found else [])
 
     def quantity(value: Fraction) -> Quantity:
         return Quantity(value, run.rate_unit)
@@ -162,7 +162,10 @@ def _peaks(run: TimeRun, cuts: list[Fraction]) -> dict[int, DirectionPeak]:
     return peaks
 
 
-def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
+def routing_periods(
+    run: TimeRun,
+) -> tuple[tuple[Fraction, Fraction, Fraction, tuple[int, ...]], ...] | None:
+    """Cuts and settling instants without reading traffic or loads."""
     recovery = run.recovery
     if recovery is None:
         return None
@@ -191,7 +194,7 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
         )
         origins.append(origin)
         windows[origin] = max(windows.get(origin, origin), step.end.amount)
-    changes = []
+    changes: list[tuple[Fraction, Fraction]] = []
     for change in recovery.changes:
         origin = (
             instants[change.event]
@@ -232,13 +235,25 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
         index = bisect_right(cuts, origin) - 1
         latest[index] = max(latest.get(index, at), at)
 
+    return tuple(
+        (start, min(end, latest.get(index, start)), end, tuple(event_groups[index]))
+        for index, (start, end) in enumerate(pairwise(cuts))
+    )
+
+
+def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
+    windows = routing_periods(run)
+    if windows is None:
+        return None
+    if not windows:
+        return ()
+    cuts = [window[0] for window in windows] + [windows[-1][2]]
     traffic_rows = run.traffic
     integral = None if traffic_rows is None else _loss_integral(traffic_rows)
     peaks = _peaks(run, cuts)
     unit = run.rate_unit, run.time_unit
     found = []
-    for index, (start, end) in enumerate(pairwise(cuts)):
-        settled = min(end, latest.get(index, start))
+    for index, (start, settled, end, events) in enumerate(windows):
         lost_before = lost_after = excused = None
         if integral is not None:
             left, excused_left = integral(start)
@@ -252,7 +267,7 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
                 Quantity(start, run.time_unit),
                 Quantity(settled, run.time_unit),
                 Quantity(end, run.time_unit),
-                tuple(event_groups[index]),
+                events,
                 lost_before,
                 lost_after,
                 excused,

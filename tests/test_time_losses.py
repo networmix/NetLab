@@ -1,0 +1,190 @@
+"""Loss attribution with observed time, exact boundaries and scoped traffic."""
+
+from dataclasses import replace
+from fractions import Fraction
+
+import pytest
+
+import netlab
+
+
+def _document(*, independent=False, left_rate=8):
+    wires = {"a": ("A", "X"), "b": ("X", "T")}
+    demands = {"new": {"source": "A", "destination": "T", "rate": 8}}
+    if independent:
+        wires["b"] = ("Y", "T")
+        demands = {
+            "old": {"source": "A", "destination": "X", "rate": left_rate},
+            "new": {"source": "Y", "destination": "T", "rate": 8},
+        }
+    return {
+        "units": {"resolution": 1, "rate": "Gb/s", "time": "s"},
+        "network": {
+            "nodes": {
+                node: {
+                    "detection_time": int(independent),
+                    "fib_update_time": 0,
+                    "local_repair": False,
+                }
+                for node in sorted({node for ends in wires.values() for node in ends})
+            },
+            "links": {
+                name: {"ends": ends, "capacity": 10, "delay": 0}
+                for name, ends in wires.items()
+            },
+        },
+        "domains": {
+            "net": {
+                "nodes": "**",
+                "spf_delay": 0,
+                "forwarding": {"routing": "shortest_paths", "admission": "none"},
+            },
+        },
+        "demands": demands,
+        "questions": {
+            "time": {
+                "type": "loss_over_time",
+                "demands": "**",
+                "horizon": 8,
+                "outages": [
+                    {"failures": "a", "start": 1, "end": 5},
+                    {"failures": "b", "start": 3, "end": 7},
+                ],
+            },
+        },
+        "failures": {name: {"links": name, "effect": "down"} for name in wires},
+    }
+
+
+def _run(tmp_path, doc, *, recovery=True):
+    job = netlab.ModelJob(
+        "timed",
+        doc,
+        tmp_path / "record.json",
+        names=("time",),
+        workers=1,
+        time_outputs=netlab.TimeSelection(delivery=True, recovery=recovery),
+    )
+    netlab.run_jobs((job,))
+    (study,) = netlab.read_run(job.output)["time"].time_studies
+    return next(row for row in study.runs if row.events)
+
+
+def _amounts(breakdown):
+    return {row.key: (row.lost.amount, row.alone.amount) for row in breakdown.rows}
+
+
+def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
+    run = _run(tmp_path, _document())
+    result = netlab.losses(run, by="failure")
+    assert result.basis == "time"
+    assert result.attribution == "whole_network"
+    assert (result.total_weight, result.unanswered, result.weight) == (8, 0, 6)
+    assert result.lost == run.lost == netlab.Quantity(Fraction(48), ("Gb/s", "s"))
+    assert result.offered.amount == 64
+    assert (result.no_failure.amount, result.unknown.amount) == (0, 0)
+    assert _amounts(result) == {"a": (32, 16), "b": (32, 16)}
+    assert [
+        (row.weight, row.alone_weight, row.present, row.worst_lost.amount)
+        for row in result.rows
+    ] == [
+        (4, 2, 4, 16),
+        (4, 2, 4, 16),
+    ]
+    assert [tuple(bound.amount for bound in row.worst) for row in result.rows] == [
+        (1, 3),
+        (3, 5),
+    ]
+    clipped = netlab.losses(run, by="failure", within=(2, "9/2"))
+    assert (clipped.total_weight, clipped.lost.amount) == (Fraction(5, 2), 20)
+    assert _amounts(clipped) == {"a": (20, 8), "b": (12, 0)}
+    period = netlab.losses(run, by="period", where={"period": (3, 5)}, within=(4, 6))
+    (row,) = period.rows
+    assert tuple(bound.amount for bound in row.key) == (3, 5)
+    assert tuple(bound.amount for bound in row.worst) == (4, 5)
+    assert (period.lost.amount, row.worst_lost.amount) == (8, 8)
+    outside = netlab.losses(run, by="period", where={"period": (3, 5)}, within=(1, 2))
+    assert outside.lost.amount == 0 and outside.rows == ()
+    threshold = netlab.losses(
+        run,
+        by="failure",
+        beyond=Fraction(1, 2),
+        within=(netlab.Quantity(Fraction(6), "s"), 8),
+    )
+    assert (threshold.lost.amount, threshold.weight, threshold.total_weight) == (
+        8,
+        1,
+        2,
+    )
+
+
+@pytest.mark.parametrize(
+    "rate, expected", [(8, {"a": (8, 0), "b": (8, 0)}), (0, {"b": (8, 8)})]
+)
+def test_attribution_reads_the_whole_network_before_where(tmp_path, rate, expected):
+    run = _run(tmp_path, _document(independent=True, left_rate=rate))
+    period = next(
+        period for period in run.convergence_periods if period.start.amount == 3
+    )
+    assert period.settled.amount == 4
+    result = netlab.losses(run, by="failure", where={"demand": "new"}, within=(3, 4))
+    assert result.lost.amount == 8
+    assert _amounts(result) == expected
+    assert _amounts(
+        netlab.losses(run, by="source", where={"demand": "new"}, within=(3, 4))
+    ) == {
+        "Y": (8, 8),
+    }
+
+
+def test_absent_recovery_and_uncovered_delivery_are_explicit(tmp_path):
+    run = _run(tmp_path, _document(), recovery=False)
+    estimated = netlab.losses(run, by="failure")
+    assert estimated.lost == run.lost
+    assert estimated.unknown == run.lost and estimated.rows == ()
+    with pytest.raises(ValueError, match="recovery=True"):
+        netlab.losses(run, by="period")
+    row = run._row
+    with pytest.raises(ValueError, match="delivery=True"):
+        netlab.losses(
+            replace(run, _row={k: v for k, v in row.items() if k != "delivery"}),
+            by="failure",
+        )
+    delivery = row["delivery"]
+    omitted = next(
+        part for part in delivery if tuple(map(Fraction, part["interval"])) == (1, 7)
+    )
+    incomplete = replace(
+        run,
+        _row={**row, "delivery": [part for part in delivery if part is not omitted]},
+    )
+    found = netlab.losses(incomplete, by="demand")
+    assert found.unanswered == 6 and found.lost.amount == 0
+    partial = replace(
+        run,
+        _row={
+            **row,
+            "run": {**row["run"], "covered": (0, 7)},
+            "delivery": delivery[:-1],
+        },
+    )
+    found = netlab.losses(partial, by="demand", within=(6, 8))
+    assert (found.unanswered, found.lost.amount, found.total_weight) == (1, 8, 2)
+
+
+def test_splitting_delivery_does_not_change_rows_or_the_worst_period(tmp_path):
+    run = _run(tmp_path, _document())
+    row = run._row
+    split = []
+    for part in row["delivery"]:
+        start, stop = map(Fraction, part["interval"])
+        middle = (start + stop) / 2
+        split.extend(
+            (
+                {**part, "interval": (start, middle)},
+                {**part, "interval": (middle, stop)},
+            )
+        )
+    split_run = replace(run, _row={**row, "delivery": split})
+    for by in ("failure", "period", "reason", "priority", "destination"):
+        assert netlab.losses(split_run, by=by) == netlab.losses(run, by=by)
