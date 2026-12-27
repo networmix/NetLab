@@ -1058,7 +1058,7 @@ def _study_questions(
                     study=entry.study,
                     panel=panel,
                     status="answered",
-                    loss=None,
+                    loss=Reading(None),
                     lost_traffic=False,
                     has_failures_or_works=False,
                 ),
@@ -1067,20 +1067,26 @@ def _study_questions(
             if not entry.weight or panel == "growth":
                 continue
             if entry.ref.timed:
-                share = entry.readings.get("loss_share", Reading(None)).value
+                share = entry.readings.get("loss_share", Reading(None))
             else:
                 delivery = entry.readings.get("delivery", Reading(None)).value
-                share = None if delivery is None else 1 - delivery
+                share = Reading(None if delivery is None else 1 - delivery)
             loss = entry.readings.get("loss", Reading(None)).value
             recorded = entry.readings.get("recorded_loss", Reading(None)).value
             item["lost_traffic"] |= any(
-                value is not None and value > 0 for value in (share, loss, recorded)
+                value is not None and value > 0
+                for value in (share.value, loss, recorded)
             )
-            if share is not None and (item["loss"] is None or share > item["loss"]):
+            current = item["loss"]
+            if share.value is not None and (
+                current.value is None or share.value > current.value
+            ):
                 item.update(loss=share, case_ref=entry.ref.view())
+            elif current.value is None and current.reason is None and share.reason:
+                item["loss"] = share
     by_name: dict[str, list[Object]] = defaultdict(list)
     for (name, _), item in answered.items():
-        by_name[name].append({**item, "loss": Reading(item["loss"]).view()})
+        by_name[name].append({**item, "loss": item["loss"].view()})
     for name in by_name:
         asked.setdefault(name, {})
     tabs = [

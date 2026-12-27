@@ -143,6 +143,7 @@ def test_study_demand_probability_counts_healthy_traffic(checked):
     )
     study = ScreenStudy.from_summaries([pack_summary(row)])
     page = table_view(study, selection=selection, table="demand_summary")
+    assert "variant" not in {column["key"] for column in page["columns"]}
     (demand,) = page["rows"]
     assert demand["demand"] == "d"
     assert demand["offered"]["exact"] == "10/1"
@@ -151,6 +152,66 @@ def test_study_demand_probability_counts_healthy_traffic(checked):
     assert demand["loss"]["exact"] == "5/2"
     assert demand["most_case_ref"] == failed.ref.view()
     assert table_view(study, **demand["table_query"])["total"] == 2
+
+
+def test_study_summaries_keep_typed_designs_separate(tmp_path):
+    source = STATIC.replace("study: {}\n", "")
+    plain = yaml.safe_load(source)
+    protected = yaml.safe_load(source)
+    protected["network"]["links"]["backup"] = {"ends": ["A", "B"], "capacity": 10}
+    runs = []
+    for name, design, model in (("plain", 1, plain), ("protected", "1", protected)):
+        job = ModelJob(
+            name,
+            model,
+            tmp_path / f"{name}.run.json",
+            coordinates={"design": design},
+            workers=1,
+        )
+        run = _publish(job, _run_job(job))
+        assert run.status == "completed", run.issues
+        runs.append(read_run(job.output))
+
+    study = ScreenStudy.from_runs(runs, report={"axis": "design"})
+    selection = {"question": "placed", "study": "cable", "state": []}
+    tables = {}
+    for table in ("case_summary", "demand_summary"):
+        options = {"table": table, "selection": selection}
+        tables[table] = page = table_view(study, **options)
+        assert ("variant", "Variant") in {
+            (column["key"], column["label"]) for column in page["columns"]
+        }
+        exported = list(
+            csv.DictReader(StringIO(table_view(study, **options, format="csv")))
+        )
+        assert [row["variant"] for row in exported] == [
+            row["variant_label"] for row in page["rows"]
+        ]
+        assert len({row["variant"] for row in exported}) == 2
+        assert len({row["id"] for row in page["rows"]}) == len(page["rows"])
+
+    losses = {}
+    for row in tables["case_summary"]["rows"]:
+        design = row["variant"]
+        loss = Fraction(row["loss_share"]["exact"])
+        losses[design] = max(losses.get(design, Fraction()), loss)
+    assert losses == {1: Fraction(1), "1": Fraction(0)}
+
+    page = tables["demand_summary"]
+    assert page["total"] == 2
+    demands = {row["variant"]: row for row in page["rows"]}
+    assert demands[1]["most"]["exact"] == "10/1"
+    assert Fraction(demands[1]["loss_probability"]["exact"]) > 0
+    assert Fraction(demands[1]["loss"]["exact"]) > 0
+    for key in ("most", "loss_probability", "loss"):
+        assert demands["1"][key]["exact"] == "0/1"
+    for demand in demands.values():
+        assert demand["demand"] == "d"
+        assert (demand["runs"]["used"], demand["runs"]["planned"]) == (1, 1)
+        details = table_view(study, **demand["table_query"])
+        assert {row["variant_label"] for row in details["rows"]} == {
+            demand["variant_label"]
+        }
 
 
 def test_study_questions_use_their_own_offered_traffic(checked):
@@ -216,6 +277,38 @@ def test_study_questions_use_their_own_offered_traffic(checked):
     assert unanswered["reason"] == "Missing work inputs"
     explicit = variants_view(study, question="works", use_study_question=True)
     assert explicit["question"] == "works"
+
+
+def test_timed_study_reports_recorded_loss_without_a_loss_share(checked):
+    _, _, study, _ = checked
+    (row,) = study.rows
+    healthy = replace(
+        row.observations[0],
+        weight=Fraction(1),
+        readings={"delivery": Reading(Fraction(1))},
+    )
+    timed = replace(
+        healthy,
+        ref=replace(healthy.ref, question="works", timed=True),
+        basis="run",
+        study=None,
+        readings={
+            "loss_share": Reading(None, reason="not-recorded"),
+            "loss": Reading(Fraction(9), ("Gb/s", "s")),
+        },
+    )
+    study = ScreenStudy.from_rows(
+        [replace(row, questions=("placed", "works"), observations=(healthy, timed))]
+    )
+    answer = variants_view(study, use_study_question=True)
+    placed, works = answer["study_questions"]
+    assert placed["loss"]["exact"] == "0/1"
+    assert works["lost_traffic"]
+    assert works["loss"]["reason"] == "not-recorded"
+    assert answer["default_study_question"] == {"question": "works", "study": None}
+    page = table_view(study, selection={"question": "works"}, table="demand_summary")
+    assert page["status"] == "unavailable"
+    assert page["reason"] == "placement-required"
 
 
 def test_case_explains_why_a_scale_search_has_no_loads(tmp_path):

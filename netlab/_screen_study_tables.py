@@ -1,6 +1,6 @@
 """Checked, fixed summaries for the Cases and Demands tabs of Study."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -9,7 +9,7 @@ from itertools import groupby
 
 from ._screen_data import Object, Reading, Unit, runs_view
 from ._screen_groups import cause_label
-from ._screen_study import ScreenStudy, _key, page_start
+from ._screen_study import ScreenStudy, _key, only_variant, page_start
 from ._screen_table import (
     Column,
     LoadRun,
@@ -27,6 +27,7 @@ from ._screen_table import (
 
 _CASES = (
     Column("name", "Failed elements"),
+    Column("variant", "Variant"),
     Column("kind", "Failure"),
     Column("weight_kind", "Probability or count"),
     Column("occurrences", "Occurrences", "metric"),
@@ -38,6 +39,7 @@ _CASES = (
 )
 _DEMANDS = (
     Column("demand", "Demand"),
+    Column("variant", "Variant"),
     Column("from", "From"),
     Column("to", "To"),
     Column("offered", "Offered", "metric"),
@@ -147,6 +149,8 @@ def _demands(
     study: ScreenStudy, selection: Object, load: LoadRun | None
 ) -> list[Object]:
     totals: dict[str, Fraction] = defaultdict(Fraction)
+    run_variants: dict[str, str] = {}
+    variants: Object = {}
 
     def weighted_cases() -> Iterator[Object]:
         for case in _base_rows(
@@ -158,18 +162,25 @@ def _demands(
             case_readings=None,
         ):
             if weight := case["weight"].value:
-                totals[case["row"]] += weight
+                name = case["row"]
+                totals[name] += weight
+                if name not in run_variants:
+                    variant = case["variant"]
+                    key = _key(variant)
+                    run_variants[name] = key
+                    variants[key] = variant
                 yield case
 
-    grouped: dict[str, _Demand] = defaultdict(_Demand)
+    grouped: dict[tuple[str, str], _Demand] = defaultdict(_Demand)
     rows = _demand_rows(_demand_cases(weighted_cases(), study, load))
     for row_name, run_rows in groupby(rows, key=lambda row: row["row"]):
         demands: dict[str, _Demand] = defaultdict(_Demand)
         for row in run_rows:
             demands[row["demand"]].add(row)
+        variant_key = run_variants[row_name]
         total = totals[row_name]
         for name, run in demands.items():
-            group = grouped[name]
+            group = grouped[variant_key, name]
             group.units.update(run.units)
             group.kinds.update(run.kinds)
             group.references.update(run.references)
@@ -183,14 +194,20 @@ def _demands(
             group.hits += run.hits / total
             group.weight += 1
 
+    runs = Counter(run_variants.values())
     return [
-        _demand_view(name, group, len(totals), study.snapshot, selection)
-        for name, group in grouped.items()
+        _demand_view(name, variants[key], group, runs[key], study.snapshot, selection)
+        for (key, name), group in grouped.items()
     ]
 
 
 def _demand_view(
-    name: str, group: _Demand, runs: int, snapshot: str, selection: Object
+    name: str,
+    variant: object,
+    group: _Demand,
+    runs: int,
+    snapshot: str,
+    selection: Object,
 ) -> Object:
     unit = next(iter(group.units)) if len(group.units) == 1 else None
     mixed_units = len(group.units) > 1
@@ -213,8 +230,9 @@ def _demand_view(
         "mixed-units" if mixed_units else "mixed-weight-kinds" if mixed_kinds else None
     )
     return {
-        "id": _key(name),
+        "id": _key([variant, name]),
         "demand": name,
+        "variant": variant,
         "from": sender,
         "to": receiver,
         "offered": mean(group.offered, unit, reason),
@@ -228,7 +246,7 @@ def _demand_view(
         "table_query": {
             "table": "demands",
             "snapshot": snapshot,
-            "selection": selection,
+            "selection": only_variant(selection, variant),
             "filters": [_equal_to("demand", name)],
         },
     }
@@ -251,8 +269,14 @@ def study_table(
     if format not in {"json", "csv"}:
         raise ValueError("Use JSON or CSV table format")
     selection, _ = study.observation_selection(selection)
+    axis = study.axis(selection.get("axis"))
     cases = table == "case_summary"
-    columns = _CASES if cases else _DEMANDS
+    variants = study.variant_names(axis)
+    columns = tuple(
+        column
+        for column in (_CASES if cases else _DEMANDS)
+        if column.key != "variant" or len(variants) > 1
+    )
     rows = _cases(study, selection) if cases else _demands(study, selection, load)
     fields = [column.view(rows) for column in columns]
     keys = {column.key for column in columns}
@@ -284,7 +308,8 @@ def study_table(
                     "message": f"The table has {runs['used']} of {runs['planned']} runs.",
                 }
             )
-        return _csv(rows, columns, rows, None)
+        exported = [{**row, "variant": variants[_key(row["variant"])]} for row in rows]
+        return _csv(exported, columns, rows, None)
     tag = sha256(
         _key([study.snapshot, selection, table, filters, order]).encode()
     ).hexdigest()
@@ -292,7 +317,18 @@ def study_table(
         cursor or None, tag, "This cursor belongs to another table selection"
     )
     stop = offset + limit
-    names = {"variant": study.variant_names(study.axis(selection.get("axis")))}
+    if available or cases:
+        reason = {}
+    elif any(obs.ref.timed for *_, obs in study.select(selection, axis)):
+        reason = {
+            "reason": "placement-required",
+            "message": "Demand summaries need static placement results.",
+        }
+    else:
+        reason = {
+            "reason": "readings-unavailable",
+            "message": "No recorded readings for this selection.",
+        }
     return dict(
         table=table,
         snapshot=study.snapshot,
@@ -304,9 +340,13 @@ def study_table(
         sort=order,
         filters=asked,
         available=available,
-        rows=[_wire(row, names) for row in rows[offset:stop]],
+        rows=[
+            {**_wire(row, {"variant": variants}), "variant_key": _key(row["variant"])}
+            for row in rows[offset:stop]
+        ],
         total=len(rows),
         offset=offset,
         previous=f"{tag}:{max(0, offset - limit)}" if offset else None,
         next=f"{tag}:{stop}" if stop < len(rows) else None,
+        **reason,
     )
