@@ -83,7 +83,7 @@ class Column:
             aggregate=self.aggregate,
             summary_label="max across cases"
             if self.key == "p99" or (self.pivot and self.key.startswith("p99:"))
-            else _SUMMARY_LABELS.get(self.aggregate),
+            else _SUMMARY_LABELS.get(self.aggregate or ""),
             **(
                 {"groupable": False}
                 if self.kind == "dimension" and not self.groupable
@@ -211,7 +211,7 @@ def _parse_filters(
             )
             continue
         key = item.get("key")
-        if key not in fields:
+        if not isinstance(key, str) or key not in fields:
             raise ValueError(f"{key}: unknown table column")
         if "text" not in item or "op" in item:
             if item.get("op") not in (*OPERATORS, "contains") or "value" not in item:
@@ -1280,7 +1280,9 @@ def table_view(
             else entry
             for entry in rows
         ]
-    query = dict(snapshot=snapshot, selection=selection, table=table, filters=pre)
+    query: Object = dict(
+        snapshot=snapshot, selection=selection, table=table, filters=pre
+    )
     if include_axes:
         query["include_axes"] = True
     if load_ref is not None:
