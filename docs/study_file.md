@@ -106,7 +106,7 @@ The start and every shared step must give the same result in both rows. A variab
 the starting model reads therefore cannot differ between them, and has to move into a
 later step. `check`, `run` and `build` compare the two as soon as both are built, while
 one of them may already be solving. The first difference stops the command. Rows that
-were already published stay on disk, and no plan is written.
+were already published stay on disk with the plan of the unfinished study.
 
 ## Read the results
 
@@ -176,7 +176,8 @@ completes the report with the names of the question and the failure study, or re
 `None` if the file names no metrics. To preview edited text under the name of the
 original file, pass it as `source=`.
 
-To save the results, call `netlab.run_jobs(study.jobs, steps=study.steps)`. The batch
+To save the results, call `netlab.run_jobs(study.jobs, steps=study.steps)`, with
+`plan_path=` for the plan. The batch
 contains a plan if the file [declares a study](#read-the-results). Each job carries the
 path and the digest of the file, and the rows fail if the file has changed in the
 meantime. If you limited the inputs of the reader with `inputs=`, pass the same value to

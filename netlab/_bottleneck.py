@@ -632,18 +632,56 @@ def _links(
     ], known
 
 
+def corridor_wires(
+    case: Case, boundary: Mapping[str, Any], wires: Iterable[tuple[str, str, str]]
+) -> list[dict[str, Any]]:
+    """The corridors of a boundary, each ``from`` a place ``to`` another over its wires."""
+    from ._view_graph import ref_json
+
+    model = case.model
+    places, sites, _ = _places(model)
+    at = {name: row for row, name in enumerate(model.nodes.addresses)}
+    held: dict[frozenset[int], list[list[str]]] = defaultdict(list)
+    for link, a, b in wires:
+        pair = frozenset((places[at[a]], places[at[b]]))
+        held[pair].append([link, a, b])
+    known = [ref_json(site) for site in sites]
+    found = []
+    for corridor in boundary["corridors"]:
+        start, end = corridor["ends"]
+        if boundary["direction"] == "in":
+            start, end = end, start
+        pair = frozenset(map(known.index, corridor["refs"]))
+        found.append({**corridor, "from": start, "to": end, "wires": held[pair]})
+    return found
+
+
 def _next_scale(case: Case, scale: Fraction) -> Fraction:
     """The first step of the search above the scale that fits; it does not fit."""
     if case._live is not None:
         step = case._live.request.scale_resolution
         assert step is not None
         return scale + Fraction(step)
-    return min(
-        probe
-        for item in case._case["history"]
-        if item["outcome"] == "infeasible"
-        and (probe := Fraction(item["scale"])) > scale
+    refused = refused_scale(case._case["history"], scale)
+    assert refused is not None
+    return refused
+
+
+def refused_scale(history: Iterable[Mapping], scale: Fraction) -> Fraction | None:
+    """The least probe above a scale that did not fit, if the search made one."""
+    probes = (
+        Fraction(one["scale"]) for one in history if one["outcome"] == "infeasible"
     )
+    return min((probe for probe in probes if probe > scale), default=None)
+
+
+def case_scale_digits(case: Case) -> int:
+    """The digits that the scale of a case is written with."""
+    from ._view_summary import scale_digits
+
+    assert case.scale is not None
+    refused = case.stop_reason == "resolution"
+    return scale_digits(case.scale, _next_scale(case, case.scale) if refused else None)
 
 
 def _identity(places: Iterable[Site], direction: str) -> str:
@@ -670,6 +708,7 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
     from netlab_model import MissingInput, Refused
 
     from ._view_graph import ref_json
+    from ._view_summary import scale_digits, scale_quantity
     from .views import _exact
 
     if case.failure is not None or case.stop_reason != "resolution":
@@ -677,12 +716,13 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
     q, unit = case._rate(1).amount, case.rate_unit
     scale = case.scale or Fraction(0)
     following = _next_scale(case, scale)
+    digits = scale_digits(scale, following)
     model = case.model
     view: dict[str, Any] = {
         "status": "not_established",
         "reason": None,
-        "scale": None if case.scale is None else _exact(scale),
-        "next_scale": _exact(following),
+        "scale": None if case.scale is None else scale_quantity(scale, digits),
+        "next_scale": scale_quantity(following, digits),
         "quantum": _exact(q, unit),
         "boundary": None,
     }
@@ -760,7 +800,9 @@ def bottleneck(case: Case) -> dict[str, Any] | None:
             "place_count": len(first),
             "direction": direction,
             "capacity": _exact(capacity * q, unit),
-            "limit": _exact(fits * step),
+            "limit": scale_quantity(
+                fits * step, scale_digits(fits * step, (fits + 1) * step)
+            ),
             "needed": None if case.scale is None else _exact(at_scale * q, unit),
             "needed_next": _exact(at_next * q, unit),
             "load": _exact(load * q, unit) if known else None,

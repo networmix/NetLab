@@ -6,6 +6,7 @@
 .rows :is(th, td) { padding: var(--space-1) var(--space-6) var(--space-1) 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
 .rows p { margin: 0; }
 .rows .number { text-align: end; font-variant-numeric: tabular-nums; }
+.rows td.number { white-space: nowrap; }
 .rows .strong { font-weight: 600; }
 .rows .opens { cursor: pointer; }
 .rows .opens:hover { background: var(--hover); }

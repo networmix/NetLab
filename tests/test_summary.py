@@ -806,12 +806,15 @@ def test_the_capacity_of_a_boundary_is_compared_with_what_must_cross():
         place_count=1,
         direction="out",
         capacity=rate(10),
-        limit=dict(exact="2/1"),
+        limit=dict(exact="2/1", text="2"),
         needed=rate("9.9999999"),
         load=None,
     )
     view = dict(
-        boundary=boundary, status="open", reason=None, scale=dict(exact="19/10")
+        boundary=boundary,
+        status="open",
+        reason=None,
+        scale=dict(exact="19/10", text="1.9"),
     )
     assert bottleneck_lines(view)[1:] == [
         "nearest: A, out: 10 Gb/s of capacity allow 2",

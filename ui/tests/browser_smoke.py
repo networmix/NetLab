@@ -1067,6 +1067,14 @@ def record_with_cables(page: Page, record: str) -> None:
         expect(page).to_have_url(re.compile("demand=sync"))
         expect(page.locator("tr.chosen")).to_contain_text("DC1 → DC2")
         expect(page.locator(".map-room .way-end")).to_have_count(2)
+        # Any object of the network can be found, and a cable lists its links.
+        finder = page.get_by_role("searchbox", name="Find a link, node or demand")
+        finder.fill("duct")
+        page.locator(".case-finder").get_by_role("button", name="duct Cable").click()
+        through = page.get_by_role("table", name="Links through it (2)")
+        expect(through.locator("tr")).to_have_text(
+            [re.compile("PoP1.*Failed"), re.compile("PoP2.*Failed")]
+        )
         page.goto(f"{address}#/run?record={record}&question=duct-timeline&run=0")
         loss = page.get_by_role("group", name="Lost volume", exact=True)
         expect(loss.get_by_role("status")).to_have_text("172 Gb")

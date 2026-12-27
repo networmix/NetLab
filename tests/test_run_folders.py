@@ -104,6 +104,11 @@ def test_interrupted_study_keeps_only_committed_rows(tmp_path, monkeypatch, caps
     assert not reply.out and "compare started" not in reply.err
     assert {p.name: p.read_bytes() for p in first.iterdir()} == previous
     second = Path("results/capacity-2")
-    assert [p.name for p in second.iterdir()] == ["capacity-1.run.json"]
+    assert {p.name for p in second.iterdir()} == {
+        "capacity-1.run.json",
+        "capacity.plan.json",
+    }
     (group,) = diff(first, second)["groups"]
     assert group["after"]["unfinished"] and len(group["pairs"]) == 1
+    main(["diff", str(first), str(second)])
+    assert "(unfinished, 1 of 3 records)" in capsys.readouterr().out

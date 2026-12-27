@@ -80,6 +80,22 @@ edits, each run is saved to a new directory, and time questions with
   of a node at any time of one failure. What a run did not record is `None` and is
   never taken from another answer. See
   [List failures](docs/python.md#list-failures-and-follow-one-over-time).
+- `RunExplorer.failure` and `failure_moment` also open the network without failures at the
+  largest scale of a `max_scale` question, with its loads and the boundary that holds it.
+  A scale has a `text` with as many digits as tell it from the next step of the search,
+  which does not fit, and Case, Growth, Results and Tables show it.
+  Results, Growth and Tables lead to this network, and its map marks the links of the
+  boundary.
+- Case says why a failure without a simulation over time loses traffic, how much the
+  failure counts among all of its question, and which other failures lose as much.
+- A question with drawn demand lists its draws on Results and Case, and not failures. A
+  draw has its number, its traffic against the mean demand and, if the question also has
+  failures, what failed in it. `RunExplorer.failures` gives them as `draw`, and `failure`
+  as `demand_factors`. A replayed table and maintenance say what is out of service, and
+  Run names each run by its place in the list.
+- Case finds any node, place, link, cable or demand of the network. A place lists its
+  nodes, a link its cables, and a cable the links that it carries.
+  `RunExplorer.failure_demands` finds the demands.
 - A failed link that has others beside it is shown with its own name, on Results and Case
   and in `RunExplorer.failures`, where `parallel` marks it. A case opened from Study or
   Tables leads back to the place it was opened from.
@@ -140,6 +156,10 @@ edits, each run is saved to a new directory, and time questions with
   command line, Python and the workspace. Before, a study without metrics left only its
   records. Its folder now opens as a study, `compare` says that it needs a report with
   metrics, and `netlab diff` says if the plan of such a study is missing.
+- **Interrupted studies**: the plan of a study is saved before its first record and kept up
+  to date, so a cancelled, interrupted or killed study opens with the runs that it has.
+  Before, only the records were left. In Python pass `plan_path` to `run_jobs`. See
+  [finish an interrupted study](docs/study_plan.md#finish-an-interrupted-study).
 - **`overwrite` in Python**: **BREAKING** `run_jobs` and `write_plan` no longer
   replace existing files. Pass `overwrite=True` to replace them.
 - **Settings of a run in Python**: **BREAKING** `run` and `ModelJob` take

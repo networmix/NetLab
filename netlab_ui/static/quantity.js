@@ -43,7 +43,8 @@ export function quantityText(quantity, display = "number", showUnit = false) {
   let text;
   if (approx == null) text = exact.endsWith("/1") ? exact.slice(0, -2) : exact;
   else if (display === "percent") text = percent(quantity);
-  else if (display === "ratio") text = `${number(approx)}×`;
+  // The scale of a search has a text that never reads as the next probe.
+  else if (display === "ratio") text = `${quantity.text ?? number(approx)}×`;
   else text = number(approx);
   return showUnit && unit ? `${text} ${unitText(unit)}` : text;
 }
@@ -80,6 +81,7 @@ function distinct(quantities, write) {
   }
   return texts;
 }
+export const distinctTexts = (...quantities) => distinct(quantities, (quantity, digits) => digits ? rounded(fraction(quantity), digits) : quantityText(quantity));
 export const timeTexts = times => distinct(times, timeText);
 
 // Whether a time is written in days, hours, minutes and seconds.

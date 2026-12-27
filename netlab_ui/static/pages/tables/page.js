@@ -27,6 +27,13 @@ function request(state, target) {
   };
 }
 
+/** What names the case of a row on its page, or null without a page. A question for the largest scale only has that of the network without failures, which needs no number. */
+export function caseOf(row) {
+  if (!row.case_ref) return null;
+  if (!absent(row.scale)) return row.healthy ? {} : null;
+  return row.lost?.reason === "placement-unavailable" ? null : { case: row.case_ref.case_index };
+}
+
 /** The address of a table request that an answer of a study has ready. */
 export function tableAddress(record, query) {
   return {
@@ -34,6 +41,9 @@ export function tableAddress(record, query) {
     filters: serial(query.filters.map(sent)), load: query.load_ref && serial(query.load_ref),
   };
 }
+
+/** The name of a saved table. That of a part of the runs says so, because the table itself does not. */
+export const csvName = (name, { used, planned }) => used < planned ? name.replace(/(\.csv)?$/, `-${used}-of-${planned}-runs.csv`) : name;
 
 export function mount(host, app) {
   let current, timer;
@@ -124,7 +134,7 @@ export function mount(host, app) {
       const { name, content } = await visit(app.download(endpoint, {
         ...body, snapshot: answer.snapshot, cursor: undefined, format: "csv",
       }, { signal }));
-      const file = element("a", { href: URL.createObjectURL(content), download: name ?? "" });
+      const file = element("a", { href: URL.createObjectURL(content), download: csvName(name ?? "", answer.runs) });
       file.click();
       setTimeout(() => URL.revokeObjectURL(file.href), 60_000);
     } catch (error) {
@@ -235,12 +245,13 @@ export function mount(host, app) {
         if (row.table_query && metric && !absent(value)) extra.href = app.href("tables", tableAddress(state.record, {
           ...row.table_query, filters: [...row.table_query.filters, ...(column.filters ?? [])],
         }));
-        if (column.key === lead && row.case_ref && answer.case_records[row.case_ref.record_revision]) {
+        const shown = column.key === lead ? caseOf(row) : null;
+        if (shown && answer.case_records[row.case_ref.record_revision]) {
           const ref = row.case_ref;
           const record = answer.case_records[ref.record_revision];
           const place = { record, revision: ref.record_revision, question: ref.question, study: ref.study_index };
           extra.href = ref.run_index === undefined
-            ? app.href("case", { ...place, case: ref.case_index, demand: row.demand, failure_group: row.failure_group,
+            ? app.href("case", { ...place, ...shown, demand: row.demand, failure_group: row.failure_group,
               above: app.href("tables", state) })
             : app.href("run", { ...place, run: ref.run_index });
         }

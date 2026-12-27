@@ -76,6 +76,7 @@ export function comparison(answer, { wide, chosen, every, choose }) {
 
   const span = variants.length + 1;
   const table = element("table", { class: `compare ${wide ? "columns" : "stacked"}`, "aria-label": text.comparison });
+  if (answer.metrics.length && answer.point_count > 1) table.append(element("caption", { class: "note" }, text.taken.median(answer.point_label)));
   if (wide) {
     table.append(element("thead", {}, element("tr", {}, element("td", {}), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
       ...offered ? [element("tbody", {}, element("tr", {}, element("th", { scope: "row" }, offeredName()), ...variants.map(one => element("td", { class: mark(one) }, offeredOf(one.healthy_load)))))] : [],

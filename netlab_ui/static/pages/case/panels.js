@@ -1,8 +1,10 @@
 // The parts beside the map: where traffic is lost, the demands, the path of one, the nodes with their FIBs, the links.
 import { button, element } from "../../frame/controls.js";
 import { metricName } from "../../metrics/metric.js";
+import { quantityText } from "../../quantity.js";
 import { amount, exactNumber, percent, time } from "../../metrics/values.js";
 import { causeLook, causeName, lookOf, swatch } from "./timeline.js";
+import { cableCard, groupOf, linkCard, placeHead } from "./objects.js";
 import { text } from "./text.js";
 
 const most = 300;
@@ -26,25 +28,52 @@ function opens(on, ...cells) {
   return node;
 }
 
+/** Why a demand loses traffic. A reason without an amount is one of those that its record gives for all its parts. */
+const whyOf = loss => Object.keys(loss).map(causeName).join(Object.values(loss).includes(null) ? text.loss.or : ", ");
+/** The demand that a person has chosen, when it is not in the list of those that lose traffic. */
+function chosenDemand({ demands }, units) {
+  const one = demands?.chosen;
+  if (!one || demands.rows.some(row => leafKey(row.leaf) === leafKey(one.leaf))) return [];
+  return [element("h3", {}, flowName(one)), element("p", {}, one.lost > 0 ? text.loss.of(amount(one.delivered), amount(one.offered, units.rate), amount(one.lost)) : text.loss.whole(amount(one.offered, units.rate)))];
+}
 /** Whether some texts together hold all the words that are looked for. */
 const has = (words, ...texts) => { const all = texts.join(" ").toLowerCase(); return words.every(one => all.includes(one)); };
 
-export function lossPanel({ moment, units, course, link, chosen, find }) {
-  const { places, demands } = moment, name = one => one.node ?? text.flow(one.from, one.to);
+export function lossPanel({ moment, units, course, link, chosen, find, drawn }) {
+  const { places, demands, reasons } = moment, name = one => one.node ?? text.flow(one.from, one.to);
   if (!demands) return [note(text.loss.notRecorded)];
-  if (!demands.total) return [note(text.loss.none)];
+  const own = chosenDemand(moment, units);
+  if (!demands.total) return [...own, note(text.loss.none)];
   // An answer can be without the reasons, and a record without the network that has no failures.
   const { rows } = demands, known = rows.some(one => Object.keys(one.loss).length), whole = rows.some(one => one.healthy !== null), tab = course?.routes ? "path" : "loss";
   return [
-    element("h3", {}, text.loss.places),
+    ...own, element("h3", {}, text.loss.places),
+    ...reasons ? [element("p", {}, Object.entries(reasons).map(([why, rate]) => `${causeName(why)} ${amount(rate, units.rate)}`).join(", "))] : [],
     places === null ? note(text.loss.unknown) : table(text.loss.places, heads(text.loss.place, text.loss.cause, number("th", `${text.loss.lost}, ${units.rate ?? ""}`)), places.map(one =>
       opens(false, element("td", {}, element("a", { href: link(one.node ? { tab: "nodes", node: one.node } : { tab: "links", link: one.link }) }, name(one))),
         element("td", {}, swatch(causeLook(one.cause)), causeName(one.cause)), number("td", amount(one.lost))))),
     element("h3", {}, text.loss.demands, units.rate ? `, ${units.rate}` : ""), find(demands.found, demands.total),
-    rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(chosen === leafKey(one.leaf) || chosen === one.leaf[0],
+    rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", drawn ? text.loss.mean : text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(chosen === leafKey(one.leaf) || chosen === one.leaf[0],
       element("td", {}, element("a", { href: link({ tab, demand: leafKey(one.leaf) }), title: one.leaf[0] }, flowName(one))), ...whole ? [number("td", one.healthy === null ? "" : amount(one.healthy))] : [], number("td", amount(one.delivered)),
-      number("td", amount(one.lost)), ...known ? [element("td", {}, list(Object.keys(one.loss).map(causeName)))] : []))) : "",
+      number("td", amount(one.lost)), ...known ? [element("td", {}, whyOf(one.loss))] : []))) : "",
     demands.found > rows.length ? element("p", { class: "note" }, `${text.loss.more(demands.found - rows.length)} `, element("a", { href: link({ all: 1 }) }, text.all)) : "",
+  ];
+}
+
+const sentence = said => said[0].toUpperCase() + said.slice(1);
+/** What keeps the traffic from growing further, in the words of NetLab, and the links between places that it names. */
+export function limitPanel({ scale, moment, units, link, chosen }) {
+  const { bottleneck } = scale, boundary = bottleneck?.boundary;
+  if (!bottleneck) return [...chosenDemand(moment, units), note(sentence(scale.text))];
+  const row = one => {
+    const [wire] = one.wires, on = one.wires.some(([name]) => name === chosen), name = text.flow(one.from, one.to);
+    return opens(on, element("td", {}, wire ? element("a", { href: link({ link: on ? null : wire[0] }), title: list(one.wires.map(([id]) => id)) }, name) : name),
+      number("td", quantityText(one.load)), number("td", quantityText(one.capacity)));
+  };
+  return [
+    ...chosenDemand(moment, units), ...bottleneck.text.map(line => element("p", {}, sentence(line))),
+    ...boundary ? [element("h3", {}, metricName("boundary")), table(text.scale.links, heads(text.scale.between, number("th", `${text.links.load}, ${boundary.capacity.unit}`), number("th", text.links.capacity)), boundary.corridors.map(row)),
+      boundary.corridor_count > boundary.corridors.length ? note(text.scale.more(boundary.corridor_count - boundary.corridors.length)) : ""] : [],
   ];
 }
 
@@ -92,13 +121,13 @@ export function pathPanel({ course, moment, units, link, now }) {
   ];
 }
 
-export function nodesPanel({ moment, network, units, link, node, course, leaves, find, words }) {
+export function nodesPanel({ moment, network, units, link, node, place, enter, course, leaves, find, words }) {
   const { fib, updates } = moment;
   if (!node) {
     // Every node is here for its forwarding table, also when no traffic ends at it.
     const received = new Map((moment.nodes ?? []).map(one => [one.node, one])), rank = one => received.get(one)?.loss_rank ?? received.size;
-    const names = network.nodes.map(one => one.address), nodes = names.filter(one => has(words, one)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "en", { numeric: true })), counted = received.size > 0;
-    return [moment.nodes === null ? note(text.nodes.notRecorded) : counted ? "" : note(text.nodes.several), find(nodes.length, names.length),
+    const names = place ? groupOf(network, place) : network.nodes.map(one => one.address), nodes = names.filter(one => has(words, one)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "en", { numeric: true })), counted = received.size > 0;
+    return [...place ? placeHead({ link, name: place, nodes: names, enter }) : [], moment.nodes === null ? note(text.nodes.notRecorded) : counted ? "" : note(text.nodes.several), find(nodes.length, names.length),
       table(text.tabs.nodes, heads(text.nodes.node, ...counted ? [number("th", `${text.nodes.received}, ${units.rate ?? ""}`), number("th", text.nodes.offered), number("th", text.loss.lost)] : []), nodes.slice(0, most).map(name => {
         const one = received.get(name), cells = one ? [amount(one.delivered), amount(one.offered), one.loss_share === null ? "" : percent(one.loss_share)] : ["", "", ""];
         return opens(false, element("td", {}, element("a", { href: link({ node: name }) }, name)), ...counted ? cells.map(said => number("td", said)) : []);
@@ -134,11 +163,13 @@ const loadsOf = moment => (moment.loads ?? []).flatMap(({ wire: [name, a, b], di
 const loadsTable = (label, rows, units, link, chosen) => table(label, heads(text.links.link, number("th", `${text.links.load}, ${units.rate ?? ""}`), number("th", text.links.capacity), number("th", text.links.utilization)), rows.map(one => opens(one.name === chosen,
   element("td", {}, element("a", { href: link({ tab: "links", node: null, link: one.name === chosen ? null : one.name }), title: one.name }, text.flow(one.from, one.to))), number("td", amount(one.load)), number("td", amount(one.capacity)), number("td", one.share === null ? "" : percent(one.share)))));
 
-export function linksPanel({ moment, units, link, chosen, compute, find, words }) {
+export function linksPanel({ moment, network, units, link, chosen, cable, either, compute, find, words }) {
+  if (cable) return cableCard({ network, down: moment.down, either, link, name: cable });
   const { wires } = moment.down, failed = wires.filter(one => has(words, ...one)), { placement_loads: placed } = moment, all = loadsOf(placed ?? moment), known = all.filter(one => has(words, one.name, one.from, one.to));
   const rows = [...known.filter(one => one.name === chosen), ...known.filter(one => one.name !== chosen)];
   const loads = label => [loadsTable(label, rows.slice(0, most), units, link, chosen), rows.length > most ? note(text.links.more(rows.length - most)) : ""];
   return [
+    ...chosen ? linkCard({ network, down: moment.down, link, name: chosen }) : [],
     find(failed.length + rows.length, wires.length + all.length),
     ...failed.length ? [element("h3", {}, text.links.failed(failed.length)), table(text.links.failed(failed.length), "", failed.slice(0, most).map(([name, a, b]) => opens(name === chosen,
       element("td", {}, element("a", { href: link({ link: name === chosen ? null : name }) }, text.between(a, b))), element("td", {}, name)))), failed.length > most ? note(text.links.others(failed.length - most)) : "", element("h3", {}, text.links.load)] : [],

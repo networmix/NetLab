@@ -2,16 +2,32 @@
 // Address: record, question and study (the list), find (words to look for), all (every row).
 import { element, input, keepFocus } from "../../frame/controls.js";
 import { svgElement as svg } from "../../dom.js";
+import { quantityText } from "../../quantity.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { amount, percent, ticks, time } from "../../metrics/values.js";
 import { holds, isStudy } from "../study/running.js";
 import { text } from "./text.js";
 
-const first = 30, every = 1000;
+const first = 30, every = 1000, few = 3;
 /** The name of one failed element. The nodes do not name a link that has others beside it. */
 export const causeName = one => !one.ends ? one.address : one.parallel ? `${text.between(...one.ends)} (${one.address})` : text.between(...one.ends);
-/** The name of what failed. */
-export const failureName = causes => causes.map(causeName).join(" + ") || text.healthy;
+const drawn = kind => kind === "demand" || kind === "demand_and_failure";
+/** The word for one case of a list of this kind. */
+export const caseWord = kind => drawn(kind) ? text.one.draw : text.one.failure;
+/** The name of a case: what failed in it, which draw of the demand it is, or both. */
+export function caseName(row) {
+  const { draw } = row;
+  if (!draw) return failureName(row);
+  if (draw.number === null) return draw.with_failures ? text.draw.healthy : text.draw.mean;
+  return draw.with_failures ? text.draw.both(draw.number, failureName(row)) : text.draw.name(draw.number);
+}
+/** The name of what failed: the elements that failed together, or each of the failures that leave the same network. */
+export function failureName({ causes, cause_sets: sets, standing }) {
+  const together = found => found.map(causeName).join(" + ");
+  if (!sets) return together(causes) || (standing ? standing[0].toUpperCase() + standing.slice(1) : text.healthy);
+  // Each of these failures alone leaves the same network, so they are one case.
+  return [...sets.slice(0, few).map(found => together(found.map(i => causes[i]))), ...sets.length > few ? [text.others(sets.length - few)] : []].join(text.or);
+}
 
 export function mount(host, app) {
   let asked = null, typing = null;
@@ -26,6 +42,7 @@ export function mount(host, app) {
       : element("p", { class: "empty" }, text.none);
   }
 
+  const runName = one => one.draw ? text.runs.drawn(one.case, one.draw.number === null ? text.runs.mean : text.runs.draw(one.draw.number)) : text.runs.name(one.case);
   const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
   const settled = ({ most, same, unfinished }, unit) => most === null ? text.unsettled : unfinished || same ? time(most, unit) : text.upTo(time(most, unit));
@@ -38,7 +55,8 @@ export function mount(host, app) {
   function answer(question, lists, chosen) {
     if (question.status !== "answered") return [element("strong", {}, text.states[question.status] ?? question.status), ...question.messages.map(one => element("p", { class: "note" }, one))];
     const own = lists.filter(one => one.question === question.name || one.time_questions.includes(question.name));
-    if (!own.length) return question.text.map(one => element("p", {}, one));
+    if (!own.length) return [...question.text.map(one => element("p", {}, one)), ...question.scales.map(({ study, name, factor, fit }) =>
+      element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: question.name, study: study || null, above: app.href("results", app.state) }) }, text.scale(quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""))];
     return own.map(list => {
       const { after, during, convergence } = list.summary, joined = list.time_questions.includes(question.name), shown = isShown(list, chosen);
       const lost = one => one.most > 0 ? text.upTo(percent(one.most)) : percent(0), said = list.several_events ? list.summary.peak_share != null && text.runs.lost(lost({ most: list.summary.peak_share })) : joined && list.question !== question.name ? during && text.moving(lost(during), settled(convergence, list.units.time))
@@ -57,12 +75,12 @@ export function mount(host, app) {
     const marks = ticks(Math.max(0.001, ...list.rows.map(highest)), 5), end = marks.at(-1);
     return [element("table", { class: "rows losses", "aria-label": text.kinds.run(chosen.failures) },
       element("thead", {}, element("tr", {}, element("th", {}, text.failed.run), element("th", { class: "number" }, text.runs.highest), element("th", { class: "bars" }))),
-      element("tbody", {}, ...list.rows.map(one => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, text.runs.name(one.case))), element("td", { class: "number strong" }, one.peak_share == null ? missing(one) : percent(one.peak_share)),
-        element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "after", width: `${highest(one) / end * 100}%`, height: 16 }))))))), rest(list)];
+      element("tbody", {}, ...list.rows.map(one => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, runName(one))), element("td", { class: "number strong" }, one.peak_share == null ? missing(one) : percent(one.peak_share)),
+        element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "after", width: `${highest(one) / end * 100}%`, height: 16 }))))))), rest(list, text.run.toLowerCase())];
   }
-  function rest(list) {
+  function rest(list, one) {
     const left = list.found - list.rows.length;
-    return left ? element("p", { class: "note" }, `${text.rest(left, percent(list.rest ?? 0))} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "";
+    return left ? element("p", { class: "note" }, `${text.rest(left, percent(list.rest ?? 0), one)} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "";
   }
 
   function questions(view) {
@@ -72,14 +90,14 @@ export function mount(host, app) {
   }
 
   function figures(list, units) {
-    const { after, during, convergence, excused, fullest, stretch } = list.summary, base = list.healthy?.after?.share ?? 0;
-    const loss = (id, one) => metric(id, one.most > 0 ? text.upTo(percent(one.most)) : percent(0), { below: base > 0 ? text.change(one.higher, one.lower, one.known) : text.lossIn(one.losing, one.known) });
+    const { after, during, convergence, excused, fullest, stretch } = list.summary, base = list.healthy?.after?.share ?? 0, one = caseWord(list.kind);
+    const loss = (id, found) => metric(id, found.most > 0 ? text.upTo(percent(found.most)) : percent(0), { below: base > 0 ? text.change(found.higher, found.lower, found.known, one) : text.lossIn(found.losing, found.known, one) });
     return element("div", { class: "figures" },
-      after ? loss("loss_after", after) : metric("loss_after", missing(list.summary)), during ? loss("loss_before", during) : metric("loss_before", missingDuring(list.summary)),
+      after ? loss("loss_after", after) : metric("loss_after", missing(list.summary)), during ? loss("loss_before", during) : list.kind === "demand" && !convergence ? "" : metric("loss_before", missingDuring(list.summary)),
       ...convergence ? [metric("convergence", settled(convergence, units.time), { below: convergence.unfinished ? text.unfinished(convergence.unfinished) : null })] : [],
-      ...base > 0 ? [metric("loss_healthy", percent(base))] : [],
+      ...base > 0 ? [metric(drawn(list.kind) ? "loss_mean_demand" : "loss_healthy", percent(base))] : [],
       ...fullest?.share != null ? [metric("utilization", text.upTo(percent(fullest.share)), { below: text.between(fullest.from, fullest.to) })] : [],
-      ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, failureName(stretch.causes)) : null })] : [],
+      ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
       ...excused > 0 ? [metric("excused", text.upTo(amount(excused, units.rate)))] : []);
   }
 
@@ -95,11 +113,11 @@ export function mount(host, app) {
   }
 
   function table(list, view) {
-    const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest);
+    const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
     const most = Math.max(base, ...rows.flatMap(row => [row.after?.share ?? 0, row.during?.share ?? 0])), marks = ticks(Math.max(most, 0.001), 5).filter(one => one <= 1), end = Math.max(marks.at(-1), most);
     const line = row => {
-      const link = element("a", { href: opens(list, row) }, failureName(row.causes));
-      const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link),
+      const link = element("a", { href: opens(list, row) }, caseName(row));
+      const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
         ...full ? [element("td", {}, row.fullest ? text.between(row.fullest.from, row.fullest.to) : ""), element("td", { class: "number strong" }, row.fullest?.share == null ? text.unmoved : percent(row.fullest.share)),
           element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
           : [...timed ? [element("td", { class: "number" }, row.during ? percent(row.during.share) : missingDuring(row))] : [], element("td", { class: "number strong" }, row.after ? percent(row.after.share) : missing(row)), element("td", { class: "bars" }, bar(row, base, end))]);
@@ -111,20 +129,21 @@ export function mount(host, app) {
       : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], element("th", { class: "number" }, metricName("loss_after")), element("th", { class: "bars" }, scale)];
     const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, base));
     return [
-      element("table", { class: "rows losses", "aria-label": text.failures }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...heads)), element("tbody", {}, ...rows.map(line))),
-      rest(list),
-      full ? "" : element("p", { class: "key" }, ...base > 0 ? [key("common", text.key.healthy)] : [], key("after", text.key.after), ...more ? [key("more", text.key.more)] : [], ...timed ? [key("dot", text.key.during)] : []),
+      element("table", { class: "rows losses", "aria-label": text.kinds[kindOf(view)](view.failures) }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...traffic ? [element("th", { class: "number" }, text.draw.traffic)] : [], ...heads)), element("tbody", {}, ...rows.map(line))),
+      rest(list, caseWord(view.kind)),
+      full ? "" : element("p", { class: "key" }, ...base > 0 ? [key("common", drawn(view.kind) ? text.key.mean : text.key.healthy)] : [], key("after", text.key.after), ...more ? [key("more", text.key.more)] : [], ...timed ? [key("dot", text.key.during)] : []),
     ];
   }
 
   function search(list, view) {
     if (view.failures <= first && !app.state.find) return "";
-    const box = input({ type: "search", value: app.state.find ?? "", placeholder: text.find, "aria-label": text.find });
+    const one = caseWord(view.kind);
+    const box = input({ type: "search", value: app.state.find ?? "", placeholder: text.find(one), "aria-label": text.find(one) });
     box.addEventListener("input", () => {
       clearTimeout(typing);
       typing = setTimeout(() => app.move({ find: box.value.trim() || null }, { replace: true }), 250);
     });
-    return element("div", { class: "find" }, box, app.state.find ? element("span", { class: "note", role: "status" }, list.found ? text.found(list.found) : text.nothing) : "");
+    return element("div", { class: "find" }, box, app.state.find ? element("span", { class: "note", role: "status" }, list.found ? text.found(list.found, one) : text.nothing) : "");
   }
 
   function warnings(list) {
@@ -138,7 +157,7 @@ export function mount(host, app) {
     if (list) list.time_only = view.questions.find(one => one.name === list.question).type === "loss_over_time";
     keepFocus(host, () => host.replaceChildren(warnings([...view.warnings, ...view.issues]), questions(view),
       ...chosen ? [element("section", { class: "failures" }, element("h2", {}, text.kinds[kindOf(chosen)](chosen.failures)), ...chosen.several_events ? histories(list, chosen) : [figures(chosen, chosen.units),
-        ...chosen.failures ? [search(list, chosen), ...table(list, chosen)] : [element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.healthy)]])] : []));
+        ...chosen.failures ? [search(list, chosen), ...table(list, chosen)] : [element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, list.healthy ? caseName(list.healthy) : text.healthy)]])] : []));
   }
 
   async function show(state, visit) {

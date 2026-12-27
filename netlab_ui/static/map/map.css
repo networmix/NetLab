@@ -38,6 +38,7 @@
 .cable.thin .line { stroke-width: 2.5; }
 .cable:is(.gap, .failed) .line { stroke-dasharray: 6 8; }
 .cable.failed .line { stroke: var(--danger); opacity: 1; }
+.cable.either .line { stroke: var(--danger); stroke-dasharray: 1 9; opacity: 1; }
 .cable:is(:hover, :focus-visible, .chosen, .used) .line { stroke: var(--cable); opacity: 1; }
 
 .mark { color: var(--node); }
@@ -93,6 +94,7 @@
 .legend i:is(.between, .failed, .way-old) { height: 0; border-top: 3px dashed currentColor; border-radius: 0; background: none; }
 .legend i.between { color: var(--wire); }
 .legend i.failed { color: var(--danger); }
+.legend i.either { height: 0; border-top: 4px dotted var(--danger); border-radius: 0; background: none; }
 .legend i.ring { border: 1px solid var(--lost); background: var(--lost-light); }
 .legend i + span { color: var(--ink); }
 .legend small { font-variant-numeric: tabular-nums; }

@@ -15,7 +15,7 @@ export const swatch = look => element("i", { class: `swatch ${look}` });
 const short = (name, most) => name.length > most ? `${name.slice(0, most - 1)}…` : name;
 
 /** `onTime(at)` gets a time of the axis, and `onPick(update)` the update of a row. */
-export function createTimeline({ course, healthy, unit, onTime, onPick, onStep }) {
+export function createTimeline({ course, healthy, drawn, unit, onTime, onPick, onStep }) {
   const { start, end: last, settled } = course, node = element("div", { class: "timeline" }), curve = 72, few = 3;
   // Convergence takes most of the width. A run in which no route changes is shown whole.
   const end = settled === null || settled <= start ? last : Math.min(last, start + (settled - start) * 1.15);
@@ -63,7 +63,7 @@ export function createTimeline({ course, healthy, unit, onTime, onPick, onStep }
     drag(reach, root);
     const looks = Object.keys(text.looks).filter(look => shown.some(update => update.steps.some(step => lookOf[step.kind] === look)));
     keepFocus(node, () => node.replaceChildren(root, element("div", { class: "more" }, updates.length > few ? button(all ? text.chart.fewer : text.chart.more(updates.length - few), () => { all = !all; draw(); }, { class: "quiet" }) : "",
-      element("p", { class: "key" }, ...used.map(cause => element("span", {}, swatch(causeLook(cause)), causeName(cause))), ...healthy > 0 ? [element("span", {}, swatch("healthy"), text.chart.healthy)] : [],
+      element("p", { class: "key" }, ...used.map(cause => element("span", {}, swatch(causeLook(cause)), causeName(cause))), ...healthy > 0 ? [element("span", {}, swatch("healthy"), drawn ? text.chart.mean : text.chart.healthy)] : [],
         ...looks.map(look => element("span", {}, swatch(look), text.looks[look]))))));
     place();
   }

@@ -376,10 +376,10 @@ the jobs.
 ## Choose how to publish
 
 By default `run_jobs` and `write_plan` write only to names that are not in use, so use a
-new directory for each batch. `run_jobs` checks all output names before it starts any
-work or sends an event, and `write_plan` checks its name before it writes. If a file
-appears at one of the names in the meantime, it is kept and the write fails. Records
-that were already saved remain.
+new directory for each batch. `run_jobs` checks all output names and `plan_path` before
+it starts any work or sends an event, and `write_plan` checks its name before it writes.
+If a file appears at one of the names in the meantime, it is kept and the write fails.
+Records that were already saved remain.
 
 `overwrite=True` replaces a file in one step. This can make an [earlier
 plan](study_plan.md#save-the-study) unusable, because it refers to the old record. Any
@@ -420,8 +420,9 @@ stopped at regular checks, so a stage can run slightly longer than its limit.
 To stop a batch, pass a `threading.Event` as `cancel` and set it. NetLab stops the
 workers, sends `cancelled` for every row that is not saved, in the order of the jobs,
 and raises `concurrent.futures.CancelledError`. Saved records remain. A cancelled row
-has no record, and a cancelled study no plan. If all rows were already saved, the batch
-returns as usual.
+has no record. With `plan_path` a cancelled study keeps [its
+plan](study_plan.md#finish-an-interrupted-study). If all rows were already saved, the
+batch returns as usual.
 
 ## Preview and grant inputs
 
@@ -679,7 +680,8 @@ LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how
 A maximum scale states `fit`: `largest`, `at_least`, `none` or `every_multiple`. Its
 `bottleneck` is `None` if no step of the search stopped the healthy network. Otherwise
 it has the `status` `established` or `not_established`, `scale`, `next_scale` and the
-`quantum` of the rounding. If the search found a boundary that traffic has to cross,
+`quantum` of the rounding. Both scales have a `text` with as many digits as tell them
+apart. If the search found a boundary that traffic has to cross,
 `boundary` describes it:
 
 | Field | Meaning |
@@ -794,6 +796,33 @@ another answer: without `delivery`, `row["during"]` and `view["demands"]` are `N
 demand is known only over time. If a run kept no `loads`, a moment after its convergence
 has `placement_loads`: the `question` with the same failure and, if asked with
 `loads=True`, the `loads` of its placement.
+
+`failure_demands()` finds demands of a failure by words, also those that lose nothing.
+The `leaf` of a row can be given to `failure_moment()`, whose `demands` then have this
+demand as `chosen`. Without a simulation, `loss` of a demand has `lost_path` and
+`lost_capacity`, and `reasons` their sums over all demands. The record splits a loss for a
+whole demand only, so both amounts are `None` where several of its parts lose traffic for
+both reasons. In `failure()`, `weight` is the number of draws or the chance of the case
+among all of its study, and `same_loss` counts the other failures that lose as much and
+names the `next`. `cause_sets` of a row is given if several failures leave the same
+network: each set has the places of the `causes` that failed together.
+
+If a question draws its demand, its cases are draws. `kind` of the list is then `demand`,
+or `demand_and_failure` if some draws also have failures. `draw` of a row has the
+`number`, which is `None` for the mean demand, and the `traffic` against the mean.
+`demand_factors` in `failure()` has the factor of each drawn demand, those furthest from
+the mean first. `failures(query="draw 7")` finds one draw. A run over time joins only the
+placement case with the same draw. `standing` names the maintenance of a case, or what a
+replayed table has out of service, because neither has `causes`.
+
+A `max_scale` question has no failures in this list. `scales` of the question names
+the largest scale of each `study` in which one fits, with the `name` of its failures and
+maintenance. Without `case` and `run`,
+`failure()` opens its network without failures at the largest scale that fits:
+`is_healthy` is true, and `scale` has the `factor`, the `fit` and the `bottleneck`, whose
+corridors also name their wires and say where the traffic goes `from` and `to`.
+`failure_moment()` with `at="before"` gives its loads and demands. The record of a scale
+that does not fit has only totals.
 
 ### Read a case
 

@@ -65,6 +65,7 @@
 .curves .band { opacity: .16; }
 .curves .limit { stroke: var(--danger); stroke-dasharray: 2 3; }
 .study caption { padding: var(--space-4) var(--space-3) var(--space-1); font-weight: 600; text-align: start; }
+.study caption.note { padding-top: 0; font-weight: 400; }
 .curves .ruler { stroke: var(--muted); }
 .reading { position: absolute; top: 12px; display: grid; gap: var(--space-half); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round); background: var(--glass); font-size: var(--text-small); pointer-events: none; white-space: nowrap; }
 

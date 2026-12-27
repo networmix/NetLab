@@ -28,12 +28,15 @@ from netlab import (
     preview,
     read_plan,
     read_run,
+    read_study,
     readings,
     run_jobs,
     write_plan,
 )
 from netlab.failure_law import DesignFailurePolicy
+from netlab.study_file import read_study_file
 
+EXAMPLES = Path(__file__).parents[1] / "docs/examples/study"
 DIAMOND = Path(__file__).parent / "data/models/placement_diamond.yaml"
 _READ_COMPARISON_ROW = study_module._read_comparison_row
 REPORT = {
@@ -1137,3 +1140,152 @@ def test_failure_law_retains_exact_weights_and_rejects_bad_totals():
     wire["common_total"] = "2"
     with pytest.raises(ValueError, match="failure law"):
         _read_law(wire)
+
+
+INTERRUPTED = """
+import os, signal, sys
+from pathlib import Path
+from threading import Event
+
+from netlab import run_jobs
+from netlab.study_file import read_study_file
+
+if __name__ == "__main__":
+    how, stop = sys.argv[1], Event()
+    if how == "between":
+        # The first record is there, and its receipt is not.
+        from netlab import plan
+
+        write, plans = plan._save_plan, []
+
+        def killed(*args):
+            if plans:
+                os.kill(os.getpid(), signal.SIGKILL)
+            plans.append(write(*args))
+            return plans[0]
+
+        plan._save_plan = killed
+
+    def on_event(event):
+        if event.kind == "published":
+            if how == "cancel":
+                stop.set()
+            elif how == "interrupt":
+                raise KeyboardInterrupt
+            else:
+                os.kill(os.getpid(), signal.SIGKILL)
+
+    study = read_study_file(Path(sys.argv[2]), output_dir=Path("out"))
+    run_jobs(
+        study.jobs,
+        steps=study.steps,
+        cancel=stop,
+        on_event=on_event,
+        plan_path="out/study.plan.json",
+        overwrite=len(sys.argv) > 3,
+    )
+"""
+
+
+@pytest.mark.parametrize("sizes", ["[8]", "[8, 10, 16]"])
+@pytest.mark.parametrize("before", [False, True])
+def test_a_kill_after_a_record_leaves_its_study(tmp_path, monkeypatch, sizes, before):
+    monkeypatch.chdir(tmp_path)
+    source, script = tmp_path / "capacity.yaml", tmp_path / "script.py"
+    text = (EXAMPLES / "capacity.yaml").read_text()
+    text = text.replace("[8, 10, 16]", sizes).replace("  baseline: {cap: 8}\n", "")
+    source.write_text(text)
+    script.write_text(INTERRUPTED)
+    path, old = Path("out/study.plan.json"), {}
+    if before:
+        study = read_study_file(source, output_dir=Path("out"))
+        run_jobs(study.jobs, plan_path=path)
+        old = {job.output: job.output.read_bytes() for job in study.jobs}
+        source.write_text(text.replace("rate: 12", "rate: 9"))
+    command = [sys.executable, script, "between", source, *["overwrite"] * before]
+    assert subprocess.run(command, capture_output=True).returncode < 0
+    plan = read_plan(path)
+    found = read_study("out")
+    assert (
+        not plan.receipts and len(plan.rows) == len(found.rows) == sizes.count(",") + 1
+    )
+    first, *rest = found.rows
+    # Neither the new record nor one of the old study is taken for a row of this one.
+    assert first.path.read_bytes() != old.get(first.path)
+    for row in found.rows if before else [first]:
+        assert row.status != "ready"
+        assert "no publication receipt" in str(row.reason)
+    assert before or all(row.status == "missing" for row in rest)
+
+
+@pytest.mark.parametrize("how", ["cancel", "interrupt", "kill"])
+@pytest.mark.parametrize("name", ["capacity", "inline"])
+def test_an_interrupted_study_keeps_its_plan(tmp_path, monkeypatch, name, how):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / f"{name}.yaml"
+    source.write_bytes((EXAMPLES / f"{name}.yaml").read_bytes())
+    script = tmp_path / "script.py"
+    script.write_text(INTERRUPTED)
+    ended = subprocess.run(
+        [sys.executable, script, how, source], capture_output=True, text=True
+    )
+    assert ended.returncode != 0
+    path = Path("out/study.plan.json")
+    plan = read_plan(path)
+    names = [job.row for job in plan.rows]
+    assert list(plan.receipts) == names[:1] and len(names) > 1
+    found = read_study("out")
+    assert [row.status for row in found.rows] == ["ready"] + ["missing"] * (
+        len(names) - 1
+    )
+    pinned = read_plan(
+        path, inputs=[source], expected_sha256=sha256(path.read_bytes()).hexdigest()
+    )
+    if "baseline" in pinned.report:
+        with pytest.raises(ValueError, match="unfinished: 1 of 3 rows"):
+            compare(pinned, [row.path for row in found.rows])
+    # The answers of the first attempt are reused, and the plan is complete.
+    study = read_study_file(source, output_dir=Path("out"))
+    batch = run_jobs(
+        study.jobs,
+        steps=study.steps,
+        previous={names[0]: found.rows[0].path},
+        overwrite=True,
+        plan_path=path,
+    )
+    assert batch.plan_sha256 == sha256(path.read_bytes()).hexdigest()
+    assert read_plan(path).receipts == batch.study.receipts
+    assert list(batch.study.receipts) == names
+
+
+def test_a_plan_is_not_written_more_often_than_it_is_worth(tmp_path, monkeypatch):
+    from netlab import plan as module
+
+    written = []
+    save, clock = module._save_plan, iter(range(1000))
+
+    def slow(plan, *args):
+        written.append(len(plan.receipts))
+        next(clock)
+        return save(plan, *args)
+
+    monkeypatch.setattr(module, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(module, "_save_plan", slow)
+    source = tmp_path / "capacity.yaml"
+    text = (EXAMPLES / "capacity.yaml").read_text()
+    source.write_text(text.replace("[8, 10, 16]", str([8, *range(10, 19)])))
+    study = read_study_file(source, output_dir=tmp_path)
+    path = tmp_path / "study.plan.json"
+    run_jobs(study.jobs, plan_path=path)
+    assert written == [0, 1, 10]
+    assert len(read_plan(path).receipts) == 10
+
+
+def test_a_name_in_use_is_refused_before_the_study_starts(tmp_path):
+    study = read_study_file(EXAMPLES / "capacity.yaml", output_dir=tmp_path)
+    path = tmp_path / "study.plan.json"
+    path.write_text("kept")
+    with pytest.raises(FileExistsError, match="study.plan.json"):
+        run_jobs(study.jobs, plan_path=path)
+    assert [one.name for one in tmp_path.iterdir()] == [path.name]
+    assert path.read_text() == "kept"

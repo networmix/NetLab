@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from bisect import bisect_right
-from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import cached_property, partial
@@ -22,6 +23,8 @@ from ._failure_list import (
     gather,
     instant,
     kind_of,
+    largest_scale,
+    largest_scales,
     messages,
     name_key,
     order,
@@ -30,13 +33,25 @@ from ._failure_list import (
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
 from ._view_moment import Moments
-from ._view_summary import _flow, _scale
+from ._view_summary import (
+    _causes_text,
+    _fit,
+    _flow,
+    _scale,
+    _scale_text,
+    _state_names,
+    _study_label,
+    _time_causes,
+    bottleneck_lines,
+    boundary_name,
+    scale_quantity,
+)
 from ._view_work import member_text
-from .results import Quantity
+from .results import Quantity, _cause_weights
 
 if TYPE_CHECKING:
     from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route
-    from .results import Case, Run
+    from .results import Case, Leaf, Run, TimeRun
     from .topology import Topology
 
 # A full link drops traffic that still has its route. Every other loss is one of the
@@ -49,6 +64,9 @@ _EVENTS = 200
 _ROUTES = 500
 _UPDATES = 300
 _PATHS = 64
+_FACTORS = 100
+_DRAW = re.compile(r"\bdraw\s+(\d+)\b", re.IGNORECASE)
+_FACTOR_DIGITS = 3
 
 _Leaf = tuple[str, int]
 _Reader = Callable[[Iterable[tuple]], dict]
@@ -84,6 +102,12 @@ def _check_page(query: object, limit: object) -> None:
         raise ValueError(f"limit must be a whole number from 1 to {_FLOWS}")
     if not isinstance(query, str):
         raise ValueError("query must be text")
+
+
+def _named_by(query: str, leaf: Sequence) -> bool:
+    """Whether the name and the ends of a demand together have all the words."""
+    said = " ".join((leaf[0], *leaf[2], *leaf[3])).casefold()
+    return all(word in said for word in query.casefold().split())
 
 
 def _number(amount: Fraction | int) -> float:
@@ -471,6 +495,7 @@ class Failures:
         self._ordered: dict[tuple[str, int], dict] = {}
         self._courses: dict[tuple, Course] = {}
         self._loads: tuple[Case, dict] | None = None
+        self._largest: dict[tuple[str, int], FailureList | None] = {}
         self._groups: FailureGroups | None = None
 
     def _list(self, question: object, study: object) -> FailureList:
@@ -501,11 +526,19 @@ class Failures:
     ) -> tuple[FailureList, Failure]:
         """A failure by its static case, or by the run that followed it.
 
-        Without either, the first failure of the question, or why it has none.
+        Without either, the first failure of the question, or why it has none. Of a
+        ``max_scale`` question it is the network without failures at the largest scale.
         """
         if case is not None and run is not None:
             raise ValueError("Name either a case or a run")
         if case is None and run is None:
+            if isinstance(question, str) and type(study) is int:
+                key = question, study
+                if key not in self._largest:
+                    self._largest[key] = largest_scale(self.run, question, study)
+                if (listed := self._largest[key]) is not None:
+                    assert listed.healthy is not None
+                    return listed, listed.healthy
             return self._first(question, study)
         if case is not None:
             listed = self._list(question, study)
@@ -599,13 +632,17 @@ class Failures:
             self._ordered[key] = {
                 "causes": causes,
                 "fullest": fullest if any(fullest.values()) else None,
-                "kind": kind_of([causes[one.position] for one in listed.rows]),
+                "kind": kind_of([causes[one.position] for one in listed.rows])
+                if listed.varies == "failure"
+                else listed.varies,
             }
         return self._ordered[key]
 
     # The list ---------------------------------------------------------------------
 
     def _question(self, name: str) -> dict:
+        from ._bottleneck import case_scale_digits
+
         outcome = self.run[name]
         answered = outcome.status == "answered"
         return {
@@ -617,15 +654,82 @@ class Failures:
             "text": _ANSWERS[outcome.type](outcome)["text"]
             if answered and outcome.type in _ANSWERS
             else [],
+            # The page of a case shows these without failures, by question and study.
+            "scales": [
+                {
+                    "study": study.study,
+                    "name": _study_label(study.name, study.state).strip()
+                    if study.name or study.state
+                    else None,
+                    "factor": scale_quantity(scale, case_scale_digits(case)),
+                    "fit": _fit(case),
+                }
+                for study, case, scale in largest_scales(name, outcome)
+            ],
         }
 
-    def _row(self, one: Failure, named: dict) -> dict:
+    def _draw(self, listed: FailureList, one: Failure) -> dict | None:
+        """The draw of the demand that a case is, and its traffic in means."""
+        if one.demand_factors is None:
+            return None
+        mean = None if listed.healthy is None else listed.healthy.offered
+        offered = one.offered
+        return {
+            "number": one.draw,
+            "with_failures": listed.varies != "demand",
+            "traffic": scale_quantity(offered / mean, _FACTOR_DIGITS)
+            if one.draw is not None and offered is not None and mean
+            else None,
+        }
+
+    @staticmethod
+    def _factors(one: Failure) -> dict | None:
+        """What each drawn demand offers in means, those furthest from it first."""
+        if one.draw is None or one.demand_factors is None:
+            return None
+        factors = [(name, Fraction(said)) for name, said in one.demand_factors.items()]
+        factors.sort(key=lambda row: -abs(row[1] - 1))
+        return {
+            "total": len(factors),
+            "rows": [
+                {"address": name, "factor": scale_quantity(factor, _FACTOR_DIGITS)}
+                for name, factor in factors[:_FACTORS]
+            ],
+        }
+
+    @staticmethod
+    def _standing(listed: FailureList, one: Failure) -> str | None:
+        """The maintenance or, as in a replayed table, what is down without a cause."""
+        if one.causes:
+            return None
+        if listed.state:
+            return _study_label(None, listed.state).strip()
+        if one.healthy:
+            return None
+        if one.case is not None:
+            names = _state_names(one.case)
+        elif one.timed is not None and one.timed.one_state:
+            names = _time_causes(one.timed.run)
+        else:
+            return None
+        return _causes_text(names[:3], len(names[3:])) if names else None
+
+    def _words(self, listed: FailureList, one: Failure, named: dict) -> str:
+        """The words that find a case in its list."""
+        draw = "" if one.draw is None else f"draw {one.draw} "
+        found = name_key(named["causes"][one.position]) or self._standing(listed, one)
+        return draw + (found or "no failure")
+
+    def _row(self, listed: FailureList, one: Failure, named: dict) -> dict:
         after, during = one.after, one.during
         timed = one.timed
         fullest = named["fullest"]
         return {
             "case": one.position,
             "causes": named["causes"][one.position],
+            "cause_sets": self._sets(one),
+            "draw": self._draw(listed, one),
+            "standing": self._standing(listed, one),
             "after": None if after is None else after.view(),
             "during": None if during is None else during.view(),
             "peak_share": max(
@@ -690,6 +794,9 @@ class Failures:
                 "most": _number(cast(Fraction, longest.stretch)),
                 "case": longest.position,
                 "causes": named["causes"][longest.position],
+                "cause_sets": self._sets(longest),
+                "draw": self._draw(listed, longest),
+                "standing": self._standing(listed, longest),
             },
             "convergence": {
                 "most": _number(max(known)) if known else None,
@@ -740,7 +847,7 @@ class Failures:
                     "units": {"rate": one.rate_unit, "time": one.time_unit},
                     "healthy": None
                     if one.healthy is None
-                    else self._row(one.healthy, self._named(one)),
+                    else self._row(one, one.healthy, self._named(one)),
                     "summary": self._summary(one, self._named(one)),
                 }
                 for one in self.lists
@@ -749,14 +856,16 @@ class Failures:
         }
         if listed is None:
             return view
-        named, words = self._named(listed), query.casefold().split()
+        named = self._named(listed)
+        # The number of a draw is whole, so that 1 does not also find 10.
+        numbers = {int(found) for found in _DRAW.findall(query)}
+        words = _DRAW.sub(" ", query).casefold().split()
         found = [
             one
             for one in listed.rows
-            if not words
-            or all(
-                word in name_key(named["causes"][one.position]).casefold()
-                for word in words
+            if (not numbers or {one.draw} == numbers)
+            and all(
+                word in self._words(listed, one, named).casefold() for word in words
             )
         ]
         rest = [
@@ -772,8 +881,8 @@ class Failures:
             "units": {"rate": listed.rate_unit, "time": listed.time_unit},
             "healthy": None
             if listed.healthy is None
-            else self._row(listed.healthy, named),
-            "rows": [self._row(one, named) for one in found[:limit]],
+            else self._row(listed, listed.healthy, named),
+            "rows": [self._row(listed, one, named) for one in found[:limit]],
             "found": len(found),
             "rest": _number(max(rest)) if rest else None,
         }
@@ -802,7 +911,7 @@ class Failures:
             "previous": None if not rank else rank - 1,
             "next": 0 if rank is None else rank + 1,
         }
-        row = self._row(one, named)
+        row = self._row(listed, one, named)
         view = {
             **self._address(listed, one),
             "list": {"question": listed.question, "study": listed.study},
@@ -811,15 +920,23 @@ class Failures:
             "stretch_share": STRETCH_SHARE,
             "source": self._source(),
             "ask": None
-            if one.healthy or one.case is None or one.timed is not None
+            # A question over time about one failure needs a demand that is not drawn.
+            if not one.causes
+            or one.case is None
+            or one.timed is not None
+            or one.demand_factors is not None
             else {"question": listed.question, "causes": self._one_set(one)},
             "row": {**row, "fullest": fullest_view(one.case, self.topology)},
             "healthy": None
             if listed.healthy is None
-            else self._row(listed.healthy, named),
+            else self._row(listed, listed.healthy, named),
             "is_healthy": one.healthy,
+            "scale": self._scale_of(listed, one),
             "rank": rank,
             "failures": len(listed.rows),
+            "demand_factors": self._factors(one),
+            "weight": self._weight(listed, one),
+            "same_loss": self._same_loss(listed, one),
             "group": None
             if failure_group is None
             else self._group(listed, one, failure_group),
@@ -834,6 +951,12 @@ class Failures:
         course = self._course(one, at)
         view["has_before"] = listed.healthy is not None or (
             course is not None and course.before is not None
+        )
+        # Without an earlier state, a draw has only the network at the mean demand beside it.
+        view["before_mean_demand"] = (
+            one.draw is not None
+            and listed.healthy is not None
+            and (course is None or course.before is None)
         )
         if course is not None:
             view["time"] = self._time_view(course) | {
@@ -854,6 +977,99 @@ class Failures:
                     ],
                 }
         return view
+
+    def _scale_of(self, listed: FailureList, one: Failure) -> dict | None:
+        """The largest scale that fits, and the links that hold it."""
+        if listed.type != "max_scale":
+            return None
+        from ._bottleneck import (
+            bottleneck,
+            case_scale_digits,
+            corridor_wires,
+        )
+
+        case = one.case
+        assert case is not None and case.scale is not None
+        held = None if case.state else bottleneck(case)
+        boundary = None if held is None else held["boundary"]
+        if boundary is not None:
+            boundary = {
+                **boundary,
+                "corridors": corridor_wires(case, boundary, self.topology.wires),
+            }
+        return {
+            "factor": scale_quantity(case.scale, case_scale_digits(case)),
+            "fit": _fit(case),
+            "text": _scale_text(case),
+            "bottleneck": held
+            and {
+                **held,
+                "boundary": boundary,
+                "name": None if boundary is None else boundary_name(boundary),
+                "text": bottleneck_lines(held),
+            },
+        }
+
+    @staticmethod
+    def _sets(one: Failure) -> list[list[int]] | None:
+        """The causes that failed together, the likeliest first, by their place.
+
+        Several sets can leave the same network. Each of them is this failure alone.
+        """
+        if one.case is None:
+            return None
+        weights = [found for found in _cause_weights(one.case._case) if found[0]]
+        if len(weights) < 2:
+            return None
+        return [list(found) for found, _ in sorted(weights, key=lambda one: -one[1])]
+
+    @staticmethod
+    def _weight(listed: FailureList, one: Failure) -> dict | None:
+        """How much the failure counts among all of its ``study``: draws or a chance."""
+
+        def basis(failure: Failure) -> Case | TimeRun | None:
+            if failure.case is not None or failure.timed is None:
+                return failure.case
+            run = failure.timed.run
+            return None if run.control else run
+
+        own = basis(one)
+        if own is None or listed.type == "max_scale":
+            return None
+        kind = own.weight_kind
+        total = sum(
+            Fraction(other.weight)
+            for failure in listed.failures
+            if (other := basis(failure)) is not None and other.weight_kind == kind
+        )
+        if not total:
+            return None
+        return {
+            "kind": kind,
+            "amount": _number(Fraction(own.weight)),
+            "total": _number(total),
+            "share": _number(own.weight / total),
+            "study": _study_label(listed.name, listed.state).strip()
+            if listed.name or listed.state
+            else None,
+        }
+
+    def _same_loss(self, listed: FailureList, one: Failure) -> dict | None:
+        """The other failures that lose as much after convergence, and the next one."""
+        if one.healthy or listed.several_events or not (one.after and one.after.lost):
+            return None
+        same = [
+            place
+            for place, row in enumerate(listed.rows)
+            if row is one
+            or (row.after is not None and row.after.lost == one.after.lost)
+        ]
+        at = next(i for i, place in enumerate(same) if listed.rows[place] is one)
+        following = listed.rows[same[(at + 1) % len(same)]]
+        return {
+            "failures": len(same) - 1,
+            "next": None if following is one else self._address(listed, following),
+        }
 
     @staticmethod
     def _one_set(one: Failure) -> tuple:
@@ -919,6 +1135,14 @@ class Failures:
     @staticmethod
     def _address(listed: FailureList, one: Failure) -> dict:
         """What names a failure: its static case, or else its run."""
+        if listed.type == "max_scale":
+            # Only the network without failures is shown, so the question names it.
+            return {
+                "question": listed.question,
+                "study": listed.study,
+                "case": None,
+                "run": None,
+            }
         if one.case is not None or one.timed is None:
             return {
                 "question": listed.question,
@@ -1022,11 +1246,26 @@ class Failures:
                 )
         return found
 
-    def _static(self, case: Case, recompute: bool, demands: _Reader) -> dict:
+    def _static(self, one: Failure, recompute: bool, demands: _Reader) -> dict:
+        case = one.case
+        assert case is not None
+        leaves = one.leaves
+        reasons = self._reasons(case)
+        losing = Counter(
+            leaf.demand for leaf in leaves if leaf.offered != leaf.delivered
+        )
+
+        def why(leaf: Leaf) -> dict[str, Fraction | None]:
+            """The record splits the loss by reason for a whole demand only."""
+            found = reasons.get(leaf.demand, {})
+            if len(found) == 1:
+                return dict.fromkeys(found, leaf.offered.amount - leaf.delivered.amount)
+            return dict(found if losing[leaf.demand] == 1 else dict.fromkeys(found))
+
         view: dict[str, Any] = {
             "nodes": self._nodes(
                 (leaf.destinations, leaf.offered.amount, leaf.delivered.amount)
-                for leaf in case.leaves
+                for leaf in leaves
             ),
             "demands": demands(
                 (
@@ -1036,11 +1275,17 @@ class Failures:
                     leaf.destinations,
                     leaf.offered.amount,
                     leaf.delivered.amount,
-                    {},
+                    why(leaf),
                 )
-                for leaf in case.leaves
+                for leaf in leaves
             ),
             "places": None,
+            "reasons": {
+                name: _number(sum(found.get(name, 0) for found in reasons.values()))
+                for name in sorted(
+                    {name for found in reasons.values() for name in found}
+                )
+            },
         }
         loads = self._case_loads(case) if case.has_loads or recompute else None
         return view | {
@@ -1048,8 +1293,22 @@ class Failures:
             "loads_recorded": case.has_loads,
             "can_compute_loads": loads is None,
             "placement_loads": None,
-            "down": self._down(self.topology.with_case(case), case.causes),
+            "down": self._down(
+                self.topology.with_case(case), case.causes, self._sets(one)
+            ),
         }
+
+    @staticmethod
+    def _reasons(case: Case) -> dict[str, dict[str, Fraction]]:
+        """What each demand of a placement loses for want of a path and of capacity."""
+        if case.kind != "placement":
+            return {}
+        found: defaultdict[str, dict[str, Fraction]] = defaultdict(dict)
+        for name in ("lost_path", "lost_capacity"):
+            for demand, rate in getattr(case, name).items():
+                if rate.amount:
+                    found[demand][name] = rate.amount
+        return found
 
     def _case_loads(self, case: Case) -> list[dict] | None:
         """The loads of a placement, computed again if the record has none."""
@@ -1143,7 +1402,7 @@ class Failures:
         if one.case is not None:
             return {
                 (leaf.demand, leaf.expansion): leaf.delivered.amount
-                for leaf in one.case.leaves
+                for leaf in one.leaves
             }
         course = self._course(one)
         assert course is not None
@@ -1158,56 +1417,108 @@ class Failures:
         healthy: Mapping[_Leaf, Fraction],
         query: str,
         limit: int,
+        chosen: Iterable | None,
     ) -> dict:
-        """The demands that lose traffic, the greatest loss first."""
+        """The demands that lose traffic, the greatest loss first, and the chosen one."""
+        leaves = list(leaves)
         losing = [one for one in leaves if one[4] > one[5]]
         losing.sort(key=lambda one: (one[5] - one[4], one[0], one[1]))
-        words = query.casefold().split()
-        found = [
-            one
-            for one in losing
-            if not words
-            or all(
-                word in " ".join((one[0], *one[2], *one[3])).casefold()
-                for word in words
-            )
-        ]
+        found = [one for one in losing if _named_by(query, one)]
+
+        def row(one: tuple) -> dict:
+            demand, expansion, sources, destinations, offered, delivered, loss = one
+            whole = healthy.get((demand, expansion))
+            return {
+                "leaf": [demand, expansion],
+                "from": list(sources),
+                "to": list(destinations),
+                "offered": _number(offered),
+                "delivered": _number(delivered),
+                "lost": _number(offered - delivered),
+                "healthy": None if whole is None else _number(whole),
+                "loss": {
+                    why: None if rate is None else _number(rate)
+                    for why, rate in loss.items()
+                },
+            }
+
+        asked = None
+        if chosen is not None:
+            asked = next((one for one in leaves if list(one[:2]) == list(chosen)), None)
+            if asked is None:
+                raise ValueError("Unknown demand")
+        return {
+            "rows": [row(one) for one in found[:limit]],
+            "found": len(found),
+            "total": len(losing),
+            "chosen": None if asked is None else row(asked),
+        }
+
+    def demands(
+        self,
+        question: str,
+        study: int = 0,
+        *,
+        case: int | None = None,
+        run: int | None = None,
+        query: str = "",
+        limit: int = _LOSING,
+    ) -> dict:
+        """The demands of a failure with all the words, whether they lose or not."""
+        _check_page(query, limit)
+        _, one = self._find(question, study, case, run)
+        if one.case is not None:
+            leaves: list[tuple] = [
+                (leaf.demand, leaf.expansion, leaf.sources, leaf.destinations)
+                for leaf in one.leaves
+            ]
+        else:
+            course = self._course(one)
+            assert course is not None
+            leaves = [(*key, *ends) for key, ends in course.ends.items()]
+        found = [row for row in leaves if _named_by(query, row)]
         return {
             "rows": [
                 {
                     "leaf": [demand, expansion],
                     "from": list(sources),
                     "to": list(destinations),
-                    "offered": _number(offered),
-                    "delivered": _number(delivered),
-                    "lost": _number(offered - delivered),
-                    "healthy": None
-                    if (whole := healthy.get((demand, expansion))) is None
-                    else _number(whole),
-                    "loss": {why: _number(rate) for why, rate in loss.items()},
                 }
-                for demand, expansion, sources, destinations, offered, delivered, loss in found[
-                    :limit
-                ]
+                for demand, expansion, sources, destinations in found[:limit]
             ],
             "found": len(found),
-            "total": len(losing),
         }
 
     @staticmethod
-    def _down(state: Topology, causes: Iterable[Mapping]) -> dict:
-        """What is out of service, with the wires that failed elements take down."""
+    def _down(
+        state: Topology,
+        causes: Sequence[Mapping],
+        sets: Sequence[Sequence[int]] | None = None,
+    ) -> dict:
+        """What is out of service, with the wires that failed elements take down.
+
+        Only one of several ``sets`` of causes is down. What all of them have is in
+        ``physical``, and ``either`` has the rest of each.
+        """
+        failed = [
+            {
+                causes[place]["element"]["physical"]: None
+                for place in found
+                if "physical" in causes[place]["element"]
+            }
+            for found in sets or [range(len(causes))]
+        ]
+        always = [name for name in failed[0] if all(name in one for one in failed)]
         effects = state.effects
         assert effects is not None
         held = effects.down, effects.drop
         return {
             "nodes": sorted({node for one in held for node in one.nodes}),
             "wires": [list(key) for one in held for key in sorted(one.wires)],
-            "physical": [
-                cause["element"]["physical"]
-                for cause in causes
-                if "physical" in cause["element"]
-            ],
+            "physical": always,
+            "either": [[name for name in one if name not in always] for one in failed]
+            if sets
+            else [],
         }
 
     def moment(
@@ -1233,12 +1544,14 @@ class Failures:
         ``query`` keeps the losing demands with all its words, and ``limit`` cuts them.
         """
         _check_page(query, limit)
+        if leaf is not None and (not isinstance(leaf, (list, tuple)) or len(leaf) != 2):
+            raise ValueError("leaf must be a demand and its number")
         listed, one = self._find(question, study, case, run)
         chosen = at not in ("before", "after")
         requested = _exact(at) if chosen else None
         course = self._course(one, at if chosen else event)
         calm = self._course(listed.healthy)
-        shown, when, static = course, None, one.case
+        shown, when, static = course, None, one
         if requested is not None:
             if course is None:
                 raise ValueError("This failure has no answer over time")
@@ -1253,11 +1566,15 @@ class Failures:
         elif listed.healthy is None:
             raise ValueError("The record has no answer before this failure")
         else:
-            shown, static = calm, listed.healthy.case
-            if static is None and calm is not None:
+            shown, static = calm, listed.healthy
+            if static.case is None and calm is not None:
                 when = calm.instants[-1]
         demands = partial(
-            self._demands, healthy=self._whole(listed), query=query, limit=limit
+            self._demands,
+            healthy=self._whole(listed),
+            query=query,
+            limit=limit,
+            chosen=leaf,
         )
         phase = at if requested is None else "during"
         if when is not None:
@@ -1279,7 +1596,6 @@ class Failures:
                     "loads": self._case_loads(one.case) if loads else None,
                 }
         else:
-            assert static is not None
             view = self._static(static, loads, demands)
         view |= {
             "at": at,
@@ -1293,8 +1609,8 @@ class Failures:
             return view
         # The routes of a static answer are those of its run.
         time = shown.instants[-1] if when is None else when
-        if leaf is not None:
-            key = self._leaf(shown, leaf)
+        key = None if leaf is None else self._leaf(shown, leaf)
+        if key is not None:
             old: Iterable[RecoveryPath] = ()
             if course is not None and at != "before":
                 if course.before is not None:
@@ -1332,6 +1648,7 @@ class Failures:
             else None,
             "demands": demands(rows) if recorded else None,
             "places": course.places(when),
+            "reasons": None,
             "loads": loads,
             "loads_recorded": loads is not None,
             "can_compute_loads": False,
@@ -1340,12 +1657,9 @@ class Failures:
         }
 
     @staticmethod
-    def _leaf(course: Course, leaf: object) -> _Leaf:
-        if not isinstance(leaf, (list, tuple)) or len(leaf) != 2:
-            raise ValueError("leaf must be a demand and its number")
+    def _leaf(course: Course, leaf: Sequence) -> _Leaf | None:
+        """The demand whose path the run follows. It has one node at each end."""
         key = leaf[0], leaf[1]
         if key not in course.ends:
             raise ValueError("Unknown demand")
-        if any(len(side) != 1 for side in course.ends[key]):
-            raise ValueError("The demand has several nodes at one end")
-        return key
+        return None if any(len(side) != 1 for side in course.ends[key]) else key
