@@ -271,13 +271,30 @@ def _place(section: str, address: str, field: str | None) -> list[str]:
     return [section, *inner, name, *(field.split(".") if field else ())]
 
 
+def _recorded_model_changes(model: Any, options: dict) -> dict:
+    from netlab_model import build_model, read_document
+
+    from ._changes import model_changes
+
+    if "recorded_model" not in options:
+        return {}
+    before = build_model(
+        read_document(options["recorded_model"], name="<recorded model>")
+    )
+    return {
+        "_effective_changes": model_changes(
+            before, model, omit_additions=frozenset({"questions", "failures"})
+        )
+    }
+
+
 def _check_over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     """Let the simulator refuse the question that a draft would get."""
     from netlab import check_failure_over_time
 
     model, found, _ = _proposal(text, job, inputs, options)
     check_failure_over_time(model, found)
-    return {"question": found.question}
+    return {"question": found.question, **_recorded_model_changes(model, options)}
 
 
 def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
@@ -286,7 +303,7 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
 
     from ._changes import _plain
 
-    _, found, study = _proposal(text, job, inputs, options)
+    model, found, study = _proposal(text, job, inputs, options)
     parts = (one.path.split(".", 1) + [one.label] for one in fields())
     known = {part[1]: (part[0], part[-1]) for part in parts if len(part) == 3}
     # Most nodes have the same times, so each value is told once with what has it.
@@ -295,6 +312,7 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
         key = one.field, one.value, one.unit, one.stated, one.required
         times.setdefault(key, []).append(one.target)
     return {
+        **_recorded_model_changes(model, options),
         "study": study,
         "question": found.question,
         "exists": found.exists,

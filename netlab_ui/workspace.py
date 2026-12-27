@@ -1816,6 +1816,61 @@ class Workspace:
         return None
 
     @staticmethod
+    def _launch_input_path(project: ProjectFiles, record: Path, location: str) -> Path:
+        written = Path(location)
+        if written.is_absolute():
+            return Path(normpath(written))
+        candidates = dict.fromkeys(
+            Path(normpath(folder / written)) for folder in (project.path, record.parent)
+        )
+        found = []
+        for path in candidates:
+            if not path.is_relative_to(project.path) or path == project.path:
+                continue
+            try:
+                if project.kind(path.relative_to(project.path).parts) != "folder":
+                    found.append(path)
+            except (WorkspaceError, OSError):
+                pass
+        if len(found) > 1:
+            names = ", ".join(
+                path.relative_to(project.path).as_posix() for path in found
+            )
+            raise WorkspaceError(
+                f"The recorded input {location!r} matches more than one file: {names}.",
+                code="ambiguous_input",
+            )
+        return found[0] if found else Path(normpath(project.path / written))
+
+    def _launch_source(
+        self, project: ProjectFiles, record: Path, location: str
+    ) -> dict:
+        name = Path(location).name
+        try:
+            path = self._launch_input_path(project, record, location)
+            if not path.is_relative_to(project.path):
+                return {
+                    "id": None,
+                    "problem": f"The record points to another folder for {name}.",
+                }
+            relative = path.relative_to(project.path).parts
+            if relative:
+                kind = project.kind(relative)
+                if kind in {"model", "recipe"}:
+                    entry = _Entry(relative, kind)
+                    if self._single is None or entry in self._entry_ids:
+                        return {
+                            "id": self._entry_view(entry)["id"],
+                            "name": "/".join(relative),
+                        }
+        except WorkspaceError as error:
+            if error.code == "ambiguous_input":
+                return {"id": None, "problem": str(error)}
+        except OSError:
+            pass
+        return {"id": None, "name": name}
+
+    @staticmethod
     def _record_notice_view(project: ProjectFiles, notice: dict) -> dict:
         """Only offer links to model files in the open project."""
 
@@ -1893,11 +1948,11 @@ class Workspace:
             path = reply["source"].pop("path")
             with self._changed:
                 check_current()
-                reply["source"]["id"] = (
-                    None if path is None else self._study_source_id(project, path)
+                reply["source"].update(
+                    {"id": None}
+                    if path is None
+                    else self._launch_source(project, artifact.path, path)
                 )
-                if path is not None:
-                    reply["source"]["name"] = Path(path).name
         if view in {"record_status", "failures"} and reply["notice"] is not None:
             with self._changed:
                 check_current()
@@ -1985,6 +2040,7 @@ class Workspace:
         *,
         with_text: bool,
         held: Event | None = None,
+        effective: bool = False,
     ) -> tuple[str, list[dict], str | None, dict | None]:
         with self._run_reader(
             project, artifact.relative, artifact.parent, held=held
@@ -2000,12 +2056,14 @@ class Workspace:
             facts = ([source] if source else []) + identity["inputs"]
             model = identity["model"]
             embedded = None
-            if model is not None and any(fact["sha256"] == model for fact in facts):
+            if model is not None and (
+                effective or any(fact["sha256"] == model for fact in facts)
+            ):
                 embedded = session.reader.case(
                     {
                         "view": "recorded_input_text",
                         "sha256": model,
-                        "limit": _COMPARE_INPUT_BYTES,
+                        "limit": MAX_SOURCE if effective else _COMPARE_INPUT_BYTES,
                         "metadata": not with_text,
                     },
                     cancel=stop.is_set,
@@ -2019,7 +2077,7 @@ class Workspace:
         data: bytes,
         inputs: dict[Path, str],
         facts: list[dict],
-        model: str | None,
+        effective: dict | None,
         embedded: dict | None,
     ) -> list[dict]:
         """Compare a checked draft's source bytes and pinned inputs to its answer."""
@@ -2033,7 +2091,10 @@ class Workspace:
         for path in dict.fromkeys((*recorded, *current)):
             previous = recorded.get(path, set())
             version = f"sha256:{current[path]}" if path in current else None
-            if previous == {version}:
+            fields = effective if path == primary else None
+            if fields is not None and not fields["total"]:
+                continue
+            if fields is None and previous == {version}:
                 continue
             name = (
                 path.relative_to(project.path).as_posix()
@@ -2052,23 +2113,14 @@ class Workspace:
                 "recorded": sorted(previous),
                 "current": version,
                 "basis": basis,
-                "can_compare": False,
             }
-            if path == primary and model in previous and embedded is not None:
-                text = data.decode("utf-8")
-                lines = embedded["lines"]
-                if (
-                    embedded["too_large"]
-                    or len(data) > _COMPARE_INPUT_BYTES
-                    or (
-                        lines is not None
-                        and lines + len(text.splitlines()) > _COMPARE_INPUT_LINES
-                    )
-                ):
+            if fields is not None:
+                change["fields"] = fields
+            elif path == primary:
+                if embedded is not None and embedded["too_large"]:
                     change["comparison_too_large"] = True
-                elif embedded["text"] is not None:
-                    change["can_compare"] = True
-                    change["diff"] = _input_diff(embedded["text"], text, basis)
+                else:
+                    change["comparison_unavailable"] = True
             changes.append(change)
         return changes
 
@@ -2527,13 +2579,45 @@ class Workspace:
                 if reference is not None:
                     record = self._entry(reference["id"], "run")
                     artifact = self._artifact(project, record.relative)
-            sources = None
             recorded = None
+            facts = None
+            embedded = None
             if artifact is not None and reference is not None:
                 sources = self._record_input_source(
-                    project, artifact, reference["revision"], with_text=True, held=stop
+                    project,
+                    artifact,
+                    reference["revision"],
+                    with_text=True,
+                    held=stop,
+                    effective=True,
                 )
-                recorded = self._record_auxiliary(project, primary, sources[1], request)
+                facts = [
+                    {
+                        **fact,
+                        "path": str(
+                            self._launch_input_path(
+                                project, artifact.path, fact["path"]
+                            )
+                        ),
+                    }
+                    for fact in sources[1]
+                ]
+                if facts and facts[0]["kind"] in {"model", "study", "recipe"}:
+                    origin = Path(facts[0]["path"])
+                    if not origin.is_relative_to(project.path):
+                        raise WorkspaceError(
+                            f"The record points to another folder for {origin.name}.",
+                            code="missing_input",
+                        )
+                    if origin != primary:
+                        raise WorkspaceError(
+                            f"The record points to {origin.relative_to(project.path)}.",
+                            code="wrong_input",
+                        )
+                recorded = self._record_auxiliary(project, primary, facts, request)
+                embedded = sources[3]
+                if embedded is not None and embedded["text"] is not None:
+                    values[0]["recorded_model"] = embedded["text"]
             job, inputs, auxiliary = self._editor_job(
                 request, entry, project, cancel=stop, recorded=recorded
             )
@@ -2564,11 +2648,16 @@ class Workspace:
                     or self._entries.get(request["id"]) != entry
                 ):
                     raise _unknown("file")
-                if artifact is not None and sources is not None:
+                if artifact is not None and facts is not None:
                     self._check_artifact(project, artifact, run=True)
-                    _, facts, model, embedded = sources
                     result["input_changes"] = self._draft_input_changes(
-                        project, primary, data, inputs, facts, model, embedded
+                        project,
+                        primary,
+                        data,
+                        inputs,
+                        facts,
+                        result.pop("_effective_changes", None),
+                        embedded,
                     )
                     result["read"] = {
                         role: [

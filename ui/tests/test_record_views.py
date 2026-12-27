@@ -3,12 +3,13 @@
 import json
 from contextlib import closing
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 import yaml
-from netlab_model import build_model, write_model
+from netlab_model import build_model, read_model, view_digest, write_model
 
-from netlab import ModelJob, run_jobs, write_plan
+from netlab import ModelJob, read_run, run_jobs, write_plan
 from netlab.study_file import read_study_file
 from netlab_ui._inspection import _render
 from netlab_ui._project_files import digest
@@ -262,8 +263,8 @@ def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path):
     )
 
 
-def test_time_proposal_compares_the_text_it_will_use_with_the_record(tmp_path):
-    model = _MODEL | {
+def _time_model():
+    return _MODEL | {
         "units": {"rate": "Gb/s", "time": "s", "resolution": 0.0009765625},
         "rules": [
             {
@@ -284,8 +285,12 @@ def test_time_proposal_compares_the_text_it_will_use_with_the_record(tmp_path):
         },
         "demands": {"d": _MODEL["demands"]["d"] | {"rate": 2}},
     }
-    original = write_model(build_model(model), compact=True)
-    path = tmp_path / "model.json"
+
+
+def test_time_proposal_compares_the_effective_yaml_model_with_the_record(tmp_path):
+    model = _time_model()
+    original = yaml.safe_dump(model)
+    path = tmp_path / "model.yaml"
     path.write_text(original)
     record = tmp_path / "r.run.json"
     run_jobs((ModelJob("r", path, record, workers=1),), inputs=(path,))
@@ -305,20 +310,189 @@ def test_time_proposal_compares_the_text_it_will_use_with_the_record(tmp_path):
             "record": ref,
         }
         assert workspace.preview_over_time(request)["input_changes"] == []
-        edited = original.replace('"rate":2', '"rate":8')
-        assert edited != original
+        edited = yaml.safe_dump(
+            model | {"demands": {"d": model["demands"]["d"] | {"rate": 8}}}
+        )
         prepared = request | {"text": edited}
         (change,) = workspace.preview_over_time(prepared)["input_changes"]
         assert change["recorded"] == [f"sha256:{digest(original.encode())}"]
         assert change["current"] == f"sha256:{digest(edited.encode())}"
         assert change["basis"] == "Draft"
-        assert '"rate":2' in change["diff"] and '"rate":8' in change["diff"]
+        assert {
+            "kind": "demands",
+            "address": "d",
+            "status": "changed",
+            "field": "rate",
+            "before": 2,
+            "after": 8,
+        } in change["fields"]["changes"]
         assert workspace.check_over_time(prepared)["input_changes"] == [change]
+        extended = deepcopy(model)
+        first = workspace.preview_over_time(request)
+        for item in first["changes"]:
+            section, name = item["path"]
+            extended[section][name] = item["value"]
+        for link in ("one", "two"):
+            again = request | {
+                "text": yaml.safe_dump(extended),
+                "causes": [
+                    {"failure": "any", "effect": "down", "element": {"link": link}}
+                ],
+            }
+            assert workspace.preview_over_time(again)["input_changes"] == []
         with pytest.raises(WorkspaceError, match="records changed") as error:
             workspace.preview_over_time(request | {"record": ref | {"revision": "old"}})
         assert error.value.code == "record_changed"
         assert workspace.screen_inputs(ref)["changes"] == []
         assert path.read_text() == original
+
+
+def test_case_launch_restores_libraries_and_external_results_and_names_missing_files(
+    tmp_path,
+):
+    model = _time_model()
+    model["network"] = deepcopy(model["network"])
+    model["network"]["nodes"]["A"]["hardware"] = {"component": "Box"}
+    source = tmp_path / "network.yaml"
+    source.write_text(yaml.safe_dump(model))
+    library = tmp_path / "library.yaml"
+    library.write_text("components: {Box: {}}\n")
+    other = tmp_path / "other.yaml"
+    other.write_text("vars: {unused: 10}\n")
+    results = tmp_path / "prior.yaml"
+    results.write_text(
+        yaml.safe_dump(
+            {
+                "results": {
+                    "snap": {
+                        "model": {
+                            "digest": view_digest(read_model(source, (library, other))),
+                            "producer": "hand",
+                        },
+                        "forwarding": [
+                            {
+                                "node": "A",
+                                "domain": "all",
+                                "destination": "B",
+                                "next_hops": [{"link": "one"}],
+                            },
+                            {
+                                "node": "B",
+                                "domain": "all",
+                                "destination": "B",
+                                "action": "receive",
+                            },
+                        ],
+                    }
+                }
+            }
+        )
+    )
+    record = tmp_path / "r.run.json"
+    run_jobs(
+        (
+            ModelJob(
+                "r",
+                source,
+                record,
+                libraries=(other, library),
+                results=(results,),
+                workers=1,
+            ),
+        ),
+        inputs=(source, library, other, results),
+    )
+    run = read_run(record)
+    assert run.status == "completed", run.issues
+    with closing(open_workspace(tmp_path)) as workspace:
+        files = {
+            one["name"]: one["id"] for one in workspace.project_view()["inventory"]
+        }
+        picked = workspace.source({"id": files[source.name]})
+        request = {
+            "id": files[source.name],
+            "revision": picked["revision"],
+            "text": source.read_text(),
+            "question": "q",
+            "causes": [
+                {"failure": "any", "effect": "down", "element": {"link": "one"}}
+            ],
+            "name": source.stem,
+            "record": {"id": files[record.name], "revision": run.content_sha256},
+        }
+        prepared = workspace.preview_over_time(request)
+        assert prepared["input_changes"] == []
+        assert prepared["read"]["inputs"] == []
+        assert [one["id"] for one in prepared["read"]["libraries"]] == [
+            files[other.name],
+            files[library.name],
+        ]
+        assert [one["id"] for one in prepared["read"]["results"]] == [
+            files[results.name]
+        ]
+        checked = workspace.check_over_time(request | prepared["read"])
+        assert checked["read"] == prepared["read"]
+        library.unlink()
+        results.unlink()
+        with pytest.raises(WorkspaceError) as error:
+            workspace.preview_over_time(request)
+        assert error.value.code == "missing_input"
+        assert library.name in str(error.value) and results.name in str(error.value)
+
+
+def test_case_launch_refuses_a_relative_path_that_matches_twice(tmp_path, monkeypatch):
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    model = _time_model()
+    text = yaml.safe_dump(model)
+    (nested / "network.yaml").write_text(text)
+    (tmp_path / "network.yaml").write_text(text)
+    record = nested / "r.run.json"
+    with monkeypatch.context() as patch:
+        patch.chdir(nested)
+        run_jobs(
+            (ModelJob("r", Path("network.yaml"), record, workers=1),),
+            inputs=(Path("network.yaml"),),
+        )
+    run = read_run(record)
+    assert run.input_files[0]["path"] == "network.yaml"
+    with closing(open_workspace(tmp_path)) as workspace:
+        folder = next(
+            one for one in workspace.project_view()["files"] if one["name"] == "nested"
+        )
+        workspace.open_file({"id": folder["id"]})
+        files = {
+            one["name"]: one["id"] for one in workspace.project_view()["inventory"]
+        }
+        ref = {"id": files["nested/r.run.json"], "revision": run.content_sha256}
+        case = workspace.screen_record(
+            ref | {"view": "failure", "question": "q", "case": 1}
+        )
+        assert case["source"]["id"] is None
+        assert "matches more than one file" in case["source"]["problem"]
+        picked = workspace.source({"id": files["network.yaml"]})
+        with pytest.raises(
+            WorkspaceError, match="network.yaml, nested/network.yaml"
+        ) as error:
+            workspace.preview_over_time(
+                {
+                    "id": files["network.yaml"],
+                    "revision": picked["revision"],
+                    "text": text,
+                    "question": "q",
+                    "causes": [
+                        {"failure": "any", "effect": "down", "element": {"link": "one"}}
+                    ],
+                    "name": "network",
+                    "record": ref,
+                }
+            )
+        assert error.value.code == "ambiguous_input"
+        (tmp_path / "network.yaml").unlink()
+        case = workspace.screen_record(
+            ref | {"view": "failure", "question": "q", "case": 1}
+        )
+        assert case["source"]["id"] == files["nested/network.yaml"]
 
 
 def test_a_missing_spf_delay_is_asked_for_and_the_check_is_a_request_of_its_own(

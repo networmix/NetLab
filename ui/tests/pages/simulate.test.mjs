@@ -94,17 +94,18 @@ const changes = {
 /** What only the disk knows. The server compares the versions of the check before it writes or runs, and refuses. */
 const outside = { "file on disk": one => { one.disk.a.turn += 1; }, "library on disk": one => { one.disk.t.turn += 1; } };
 
-test("Simulate shows the source diff and pins before starting a run", async () => {
-  const diff = "--- Recorded\n+++ Draft\n-rate: 2\n+rate: 8\n";
+test("Simulate shows the effective changes and pins before starting a run", async () => {
   const one = await page(filled, { inputChanges: [{
     name: "a.yaml", recorded: ["sha256:0123456789"], current: "sha256:abcdef0123",
-    basis: "Draft", can_compare: true, diff,
+    basis: "Draft", fields: { total: 1, changes: [
+      { kind: "demands", address: "d", field: "rate", status: "changed", before: 2, after: 8 },
+    ] },
   }] });
   await one.follow();
   await turn();
   const shown = one.sheet();
   assert.match(shown.textContent, /a.yaml · Recorded 01234567 · Draft abcdef01/);
-  assert.equal(shown.querySelector("details").querySelector("pre").textContent, diff);
+  assert.match(shown.querySelector("details").textContent, /demands \/ d \/ rate changed from 2 to 8/);
   assert.deepEqual(one.sent, []);
   await one.press();
   assert.deepEqual(one.sent.map(([path]) => path), ["/jobs"]);

@@ -1,6 +1,7 @@
 """A saved model uses the authenticated job and publication API."""
 
 import json
+import shutil
 import subprocess
 import sys
 from contextlib import closing, contextmanager
@@ -177,10 +178,33 @@ def test_model_recipe_uses_the_selected_input_and_build_deadline(service, tmp_pa
         completed = finished(service, job)
         (row,) = completed["rows"]
         assert row["status"] == "completed", completed
-        saved = netlab.read_run(Path(completed["location"]) / row["record"]["name"])
+        record = Path(completed["location"]) / row["record"]["name"]
+        saved = netlab.read_run(record)
         assert saved.model is not None
         assert set(saved) == {"impact", "other"}
         assert saved.build["timeout"] == 40
+        files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+        ref = {
+            "id": files[record.relative_to(tmp_path).as_posix()],
+            "question": "impact",
+        }
+        cases = workspace.screen_record(ref | {"view": "failures"})
+        case = cases["list"]["rows"][0]["case"]
+        failure = workspace.screen_record(ref | {"view": "failure", "case": case})
+        assert failure["source"]["id"] == source["id"]
+
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    shutil.copyfile(model, copy / model.name)
+    shutil.copyfile(record, copy / record.name)
+    with closing(open_workspace(copy)) as workspace:
+        files = {
+            one["name"]: one["id"] for one in workspace.project_view()["inventory"]
+        }
+        ref = {"id": files[record.name], "question": "impact"}
+        failure = workspace.screen_record(ref | {"view": "failure", "case": case})
+        assert failure["source"]["id"] is None
+        assert "points to another folder" in failure["source"]["problem"]
         assert any(
             item["path"] == str(dependency) for item in saved.build["input_files"]
         )

@@ -39,13 +39,22 @@ const versions = ({ file, change, paired }) => [
 /** The recorded and chosen input versions shown before an action on an answer. */
 export function launchInputVersions(changes) {
   if (!changes.length) return "";
+  const field = one => [one.kind, one.address, one.field].filter(Boolean).join(" / ");
+  const value = one => one === null ? "unset" : typeof one === "string" ? one : JSON.stringify(one);
+  const describe = one => one.status === "changed"
+    ? `${field(one)} changed from ${value(one.before)} to ${value(one.after)}`
+    : `${field(one)} ${one.status}`;
   return element("section", { "aria-label": "Recorded input versions" },
     element("p", { class: "note" }, "Inputs differ from the recorded calculation. This run uses the versions shown here."),
     element("ul", { class: "input-versions-list" }, ...changes.map(change =>
       element("li", {}, element("span", {}, versions({ change })),
         change.comparison_too_large ? element("span", {}, "Too large to compare") : "",
-        change.can_compare ? element("details", {}, element("summary", {}, "Compare versions"),
-          element("pre", { class: "input-diff" }, change.diff)) : ""))));
+        change.comparison_unavailable ? element("span", {}, "Effective model comparison unavailable") : "",
+        change.fields ? element("details", { open: true },
+          element("summary", {}, "Effective model changes"),
+          element("ul", {}, ...change.fields.changes.map(one => element("li", {}, describe(one)))),
+          change.fields.total > change.fields.changes.length
+            ? element("p", {}, `Showing ${change.fields.changes.length} of ${change.fields.total} changes`) : "") : ""))));
 }
 
 async function askInputs(visit, file, more) {

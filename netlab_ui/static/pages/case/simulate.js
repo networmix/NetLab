@@ -31,8 +31,8 @@ function preview({ answer, next }, unsaved) {
 
 /** Opens the model of the record. Resolves to false when the person keeps another draft or there is no such file. */
 async function openModel(app, source, visit) {
-  const { draft, files } = app, file = files.project.inventory.find(one => one.id === source.id);
-  if (!file) { app.say(source.name ? words.connect(source.name) : words.noFile); return false; }
+  const { draft, files } = app, file = files.project.inventory.find(one => one.id === source.id) ?? (source.id && source.name ? source : null);
+  if (!file) { app.say(source.problem ?? (source.name ? words.connect(source.name) : words.noFile)); return false; }
   if (draft.changed && draft.file === file.name) return true;
   if (draft.changed) { app.say(words.other(draft.file ?? words.untitled), button(words.model, () => app.open("model", draft.file ? { file: draft.file } : {}))); return false; }
   // The file may have changed since it was read.

@@ -24,11 +24,17 @@ def _plain(value: Any) -> Any:
     return str(value)
 
 
-def model_changes(before: Model, after: Model) -> dict:
+def model_changes(
+    before: Model, after: Model, *, omit_additions: frozenset[str] = frozenset()
+) -> dict:
     """List the first changes between two models, with the number of all of them."""
     from netlab_model import changes
 
-    found = changes(before, after)
+    found = tuple(
+        one
+        for one in changes(before, after)
+        if one.status != "added" or one.kind not in omit_additions
+    )
     return {
         "total": len(found),
         "changes": [
