@@ -1,36 +1,29 @@
 // What NetLab says about the text while a person changes it. Only the newest text counts: a question that is under way
 // is answered to its end, because the reader of the server would start anew after a stop, and then the newest one goes.
 import { emptyAnswer } from "../../editing/view.js";
+import { readWith } from "./inputs.js";
 
 /** How many runs of a study are built after each change. */
 const most = 40;
 const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
 
-/** The files beside the model that a text names, such as the map of a recipe. */
-export function filesNamed(text, files, own) {
-  const words = new Set(text.match(/[^\s'"[\]{},]+/g) ?? []);
-  return files.filter(one => ["model", "input"].includes(one.kind) && one.id !== own && words.has(one.name));
-}
-
 /**
- * `question()` is what the page shows: { text, id, revision, row, upto, files }, where `upto` is the number of steps
+ * `question()` is what the page shows: { text, id, revision, row, upto, files, chosen }, where `chosen` has the libraries and
+ * results that it is read with, and `upto` is the number of steps
  * after which it stops. `onAnswer` gets { answer } for a network, or
  * { issues } for a text that NetLab refuses, and `onWait` is called when a question begins or ends. The other runs of a
  * study are built one after another, and `onRow(row, issue)` tells of each, with null for a good one. The server stops
  * such a build when anything else is asked, and then it is asked for again.
  */
 export function createCheck(request, question, { onAnswer, onWait, onRow }) {
-  let round = 0, wanted = null, answered = null, timer = null, busy = false, settled = [];
-  const key = ({ text, id, revision, row, upto }) => JSON.stringify([text, id, revision, row, upto]);
+  let round = 0, read = null, wanted = null, answered = null, timer = null, busy = false, settled = [];
+  const key = ({ text, id, revision, row, upto, chosen }) => JSON.stringify([text, id, revision, row, upto, chosen]);
 
-  async function ask({ text, id, revision, row, upto, files }, path = "/preview/drawing") {
+  async function ask({ text, id, revision, row, upto, files, chosen }, path = "/preview/drawing") {
     if (blank(text)) return { answer: emptyAnswer() };
     try {
-      const inputs = await Promise.all(filesNamed(text, files, id).map(async one => {
-        const { revision: version } = await request("/input", { id: one.id });
-        return { id: one.id, revision: version };
-      }));
-      return { answer: await request(path, { text, ...id ? { id, revision } : {}, row, ...upto == null ? {} : { upto }, inputs }) };
+      const read = await readWith(request, { text, files, id, chosen });
+      return { read, answer: await request(path, { text, ...id ? { id, revision } : {}, row, ...upto == null ? {} : { upto }, ...read }) };
     } catch (error) {
       // Without an answer about the text itself, the next look at the page asks again.
       return error.issues?.length ? { issues: error.issues } : { issues: [{ message: error.message, places: [] }], lost: true, stopped: error.code === "cancelled" };
@@ -64,7 +57,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
       wanted = null;
       // The person may have opened another file, and then nobody asks about this one any more.
       if (asked.key !== key(question())) continue;
-      if (!said.lost) answered = asked.key;
+      if (!said.lost) { answered = asked.key; read = said.read ?? null; }
       onAnswer(said);
       last = { question: asked.question, rows: said.answer?.rows?.length ?? 0 };
     }
@@ -86,6 +79,15 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
       if (wanted?.key !== asked) wanted = { key: asked, question: now };
       clearTimeout(timer);
       timer = setTimeout(run, delay);
+    },
+    /** Asks again when a file that the answered text was read with has another version now. */
+    async look() {
+      const before = answered, now = question();
+      if (before === null || read === null || this.waiting) return;
+      const next = await readWith(request, now).catch(() => null);
+      if (answered !== before || JSON.stringify(next) === JSON.stringify(read)) return;
+      answered = null;
+      this.start();
     },
     /** Tells why NetLab refuses a text, or null, before it takes the place of the present one. */
     async refusal(text) { return (await ask({ ...question(), text, upto: null })).issues?.[0].message ?? null; },
