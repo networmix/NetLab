@@ -946,8 +946,12 @@ def check_model_immediate_edit(
                     delete_kind("ab")
                 elif action == "undo-typing":
                     button(card, "Actions").click()
-                    page.get_by_role("menuitem", name=re.compile("^Delete question")).click()
-                    sheet = page.get_by_role("dialog", name=re.compile("^Delete question"))
+                    page.get_by_role(
+                        "menuitem", name=re.compile("^Delete question")
+                    ).click()
+                    sheet = page.get_by_role(
+                        "dialog", name=re.compile("^Delete question")
+                    )
                     if sheet.is_visible():
                         button(sheet, "Delete").click()
                 else:
@@ -970,14 +974,19 @@ def check_model_immediate_edit(
                 assert "temporary comment" not in amended
                 expect(page.locator("[data-action=run]")).to_be_enabled()
                 redo.click()
-                assert "temporary comment" in source() and "placement: backup" in source()
+                assert (
+                    "temporary comment" in source() and "placement: backup" in source()
+                )
                 undo.click()
                 assert source() == amended
                 undo.click()
                 assert source() == original
                 redo.click()
                 assert source() == amended
-                print(f"PASS Undo and Redo keep the right report bindings at {width} px", flush=True)
+                print(
+                    f"PASS Undo and Redo keep the right report bindings at {width} px",
+                    flush=True,
+                )
                 return
             if action == "save":
                 assert "Spare-2:" in first
