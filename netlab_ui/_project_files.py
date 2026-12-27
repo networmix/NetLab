@@ -278,6 +278,15 @@ class ProjectFiles:
                     )
             return _read_at(folder, relative[-1], limit)
 
+    @contextmanager
+    def opened(self, relative: Relative) -> Iterator[BinaryIO]:
+        """Open a file to read a part of it."""
+        with (
+            _walk(self._fd, relative[:-1]) as folder,
+            _open_at(folder, relative[-1], None) as file,
+        ):
+            yield file
+
     def duplicate(self) -> ProjectFiles:
         return ProjectFiles(self.path, directory=self._fd)
 

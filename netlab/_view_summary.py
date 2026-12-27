@@ -328,6 +328,12 @@ def _verdict_text(study: StaticStudy) -> str:
     return f"{verdict} in {count} of {len(judged)} cases"
 
 
+def _limits_text(outcome: Outcome, study: StaticStudy) -> str:
+    """Whether a study keeps its limits, and which of them it breaks."""
+    text = _verdict_text(study)
+    return f"{text}: {_broken_text(outcome, study)}" if study.violated_cases else text
+
+
 def _delay_text(
     case: Case, view: Mapping, delay: Delay, several: bool, held: bool
 ) -> str:
@@ -433,10 +439,8 @@ def _placement_study(
     }
     parts = []
     if outcome.verdict is not None:
-        text = _verdict_text(study)
+        text = _limits_text(outcome, study)
         broken = study.violated_cases
-        if broken:
-            text += f": {_broken_text(outcome, study)}"
         view["verdict"] = "violated" if broken else "held"
         view["violated"] = {
             "healthy_reference": healthy_state
@@ -1526,6 +1530,29 @@ def _question(outcome: Outcome, report: Mapping) -> dict:
         "loss_over_time": _time,
     }
     return {**header, **readers[outcome.type](outcome)}
+
+
+def broken_limits(outcome: Outcome) -> list[dict]:
+    """The lines about limits that the answer breaks, each with its study if several."""
+    several, lines = len(outcome.static_studies or outcome.time_studies) > 1, []
+    if outcome.type == "placement" and outcome.verdict is not None:
+        for study in outcome.static_studies:
+            if study.violated_cases:
+                label = _study_label(study.name, study.state).strip()
+                lines.append((label, _limits_text(outcome, study)))
+    for study in outcome.time_studies if outcome.type == "loss_over_time" else ():
+        view = finish_view(study)
+        # Whether a run that stopped early would have met it is not known.
+        if view is not None and any(
+            view["runs"][name] for name in ("late", "unfinished", "closed")
+        ):
+            lines.append((study.name, view["text"]))
+    return [
+        _AnswerLine(
+            text, name=(name or None) if several else None, capitalize=False
+        ).screen()
+        for name, text in lines
+    ]
 
 
 def answer_text(outcome: Outcome, report: Mapping) -> dict:

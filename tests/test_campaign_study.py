@@ -83,12 +83,29 @@ def _record(path, coordinates, stop, events, course):
             for at, kind, more in events
         ),
     ]
-    made = sorted([*run["events"], *added], key=lambda event: event["instant"])
-    moved = {e["position"]: i for i, e in enumerate(made, 1) if "position" in e}
+    old_events = run["events"]
+    made = sorted(enumerate([*old_events, *added]), key=lambda item: item[1]["instant"])
+    moved = {old: new for new, (old, _) in enumerate(made)}
+    positions = {
+        (event["instant"], event["position"]): moved[old] + 1
+        for old, event in enumerate(old_events)
+    }
     run["events"] = [
-        {**e, "position": i, **({"batch": moved[e["batch"]]} if "batch" in e else {})}
-        for i, e in enumerate(made, 1)
+        {
+            **event,
+            "position": moved[old] + 1,
+            **(
+                {"batch": positions[event["instant"], event["batch"]]}
+                if "batch" in event
+                else {}
+            ),
+        }
+        for old, event in made
     ]
+    for kind in ("steps", "changes"):
+        for row in run["recovery"][kind]:
+            if "event" in row:
+                row["event"] = moved[row["event"]]
     run["campaigns"] = [
         {
             "campaign": "sw",

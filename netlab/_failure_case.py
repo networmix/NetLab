@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
@@ -12,7 +13,7 @@ from functools import cached_property, partial
 from itertools import zip_longest
 from typing import TYPE_CHECKING, Any, cast
 
-from netlab_model import fraction_text, read_fraction
+from netlab_model import Index, fraction_text, model_number, read_fraction
 
 from ._case_limits import limits_view
 from ._case_time import static_case
@@ -36,7 +37,7 @@ from ._failure_list import (
     parallel_pairs,
 )
 from ._place_names import PlaceNames
-from ._question_traffic import traffic_share
+from ._question_traffic import stated, traffic_share
 from ._recovery import _Walks
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
@@ -51,6 +52,7 @@ from ._view_summary import (
     answer_text,
     bottleneck_lines,
     boundary_name,
+    broken_limits,
     scale_quantity,
 )
 from ._view_work import member_text
@@ -62,6 +64,17 @@ if TYPE_CHECKING:
     from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route, RoutingChange
     from .results import Case, Leaf, Outcome, Run, TimeRun
     from .topology import Topology
+
+# The kinds of failures in the order of the lists. All others come after them.
+# The fields of a question that change what a failure loses, and their names.
+_ASKED = {
+    "at": "At",
+    "scale": "Scale",
+    "forwarding": "Forwarding",
+    "exclude": "Exclude",
+    "iterations": "Iterations",
+    "seed": "Seed",
+}
 
 # A full link drops traffic that still has its route. Every other loss is one of the
 # route: an element that is down, a loop, or no route at all.
@@ -551,6 +564,24 @@ class Course:
         ]
 
 
+def _loses(listed: FailureList) -> bool:
+    """Whether any case or run of a list lost traffic."""
+    for one in listed.failures:
+        if any(loss and loss.lost for loss in (one.after, one.during, one.simulated)):
+            return True
+        # A run without its loss over time still says how much it lost.
+        volume = None if one.timed is None else one.timed.run.lost
+        if volume is not None and volume.amount > 0:
+            return True
+    return False
+
+
+def record_source(run: Run) -> dict:
+    """The file and the row of a study that a record answers."""
+    files = run.input_files
+    return {"path": files[0]["path"] if files else None, "row": run.row}
+
+
 class Failures:
     """All failures of one record, read once and answered in parts of limited size."""
 
@@ -755,6 +786,7 @@ class Failures:
             "status": outcome.status,
             "messages": messages(outcome),
             **self._answer(outcome),
+            "broken": broken_limits(outcome) if outcome.status == "answered" else [],
             # The page of a case shows these without failures, by question and study.
             "scales": [
                 {
@@ -881,6 +913,13 @@ class Failures:
                 if shares
                 else None
             )
+        if view["simulated"] is not None:
+            view["simulated"]["differs"] = sum(
+                one.simulated is not None
+                and one.after is not None
+                and one.simulated.share != one.after.share
+                for one in listed.rows
+            )
         timed = [one.timed for one in listed.rows if one.timed is not None]
         settled = [one.settled for one in timed]
         known = [at for at in settled if at is not None]
@@ -926,6 +965,87 @@ class Failures:
             ),
         }
 
+    def _apart(self, lists: Sequence[FailureList]) -> dict[tuple[str, int], list[dict]]:
+        """What tells a list from the others about the same kind of failure.
+
+        That is what their questions ask differently, or else the name of the question.
+        """
+        found: dict[tuple[str, int], list[dict]] = {}
+        groups = defaultdict(list)
+        for one in lists:
+            kind = self._named(one)["kind"] if one.rows else "healthy"
+            groups[kind, one.several_events].append(one)
+        for group in groups.values():
+            asked = [self._asked(one) if len(group) > 1 else {} for one in group]
+            differ = [
+                name
+                for name in dict.fromkeys(name for one in asked for name in one)
+                if len({(name in one, one.get(name)) for one in asked}) > 1
+            ]
+            said = [
+                [{"label": name, "value": one[name]} for name in differ if name in one]
+                for one in asked
+            ]
+            if len({str(one) for one in said}) < len(group):
+                said = [
+                    [
+                        {"label": None, "value": one.question},
+                        *([{"label": None, "value": one.name}] if one.name else []),
+                    ]
+                    for one in group
+                ]
+            for one, words in zip(group, said, strict=True):
+                found[one.question, one.study] = words
+        return found
+
+    @cached_property
+    def _document(self) -> dict:
+        from netlab_model import model_document
+
+        return model_document(self._model)
+
+    @cached_property
+    def _written(self) -> tuple[str, ...]:
+        """The questions of the record in the order in which the file has them."""
+        from ._question_choice import written_questions
+
+        return written_questions(self.run)
+
+    def _asked(self, listed: FailureList) -> dict[str, str | None]:
+        """What shapes the loss of a list, in words: the fields of its question."""
+        from .jobs import _plain
+
+        def words(value: object) -> str:
+            if isinstance(value, (int, float, Fraction)):
+                return fraction_text(model_number(value))
+            return value if isinstance(value, str) else json.dumps(_plain(value))
+
+        found: dict[str, str | None] = {}
+        if self.run.model is not None:
+            table = self._model.questions
+            row = table.row(listed.question)
+            for name, label in _ASKED.items():
+                if (value := stated(self._model, listed.question, name)) is not None:
+                    unit = (
+                        f" {self._model.units.effective_time}" if name == "at" else ""
+                    )
+                    found[label] = f"{words(value)}{unit}"
+            selection = table.relation("demands")
+            if (place := int(selection.places[row])) >= 0:
+                written: Any = [self._document] * len(selection.pool[place])
+                for i, one in enumerate(selection.pool[place]):
+                    for key in self._model.place(one).key_path:
+                        at = key.position if isinstance(key, Index) else key
+                        written[i] = written[i][at]
+                found["Demands"] = ", ".join(map(words, written))
+        if listed.type == "loss_over_time":
+            found["Over time"] = None
+        if listed.name is not None:
+            found["Failures"] = listed.name
+        if listed.state:
+            found["Maintenance"] = _study_label(None, listed.state).strip()
+        return found
+
     def results(
         self,
         *,
@@ -935,18 +1055,32 @@ class Failures:
         limit: int = 50,
     ) -> dict:
         """Every question of the record, and the failures of one list, worst first."""
+        from ._question_choice import first_question
+
         _check_page(query, limit)
+        tabs = self._tabs()
+        lists = [one for _, one in tabs if one is not None]
         listed = (
-            next(iter(self.lists), None)
+            first_question(
+                lists,
+                loses=_loses,
+                has_failures_or_works=lambda one: bool(one.rows),
+            )
             if question is None
             else self._list(question, study)
         )
+        apart = self._apart(lists)
         view: dict[str, Any] = {
+            "source": record_source(self.run),
             "warnings": [one["message"] for one in self.run.warnings],
             "issues": [
                 issue.get("message") or issue["rule"] for issue in self.run.issues
             ],
-            "questions": [self._question(name) for name in self.run],
+            "questions": [self._question(name) for name in self._written],
+            "tabs": [
+                {"question": name, "study": None if one is None else one.study}
+                for name, one in tabs
+            ],
             "lists": [
                 {
                     "question": one.question,
@@ -955,6 +1089,7 @@ class Failures:
                     "type": one.type,
                     "kind": self._named(one)["kind"],
                     "failures": len(one.rows),
+                    "runs": self._runs(one),
                     "time_questions": one.time_questions,
                     "several_events": one.several_events,
                     "units": {"rate": one.rate_unit, "time": one.time_unit},
@@ -962,11 +1097,21 @@ class Failures:
                     if one.healthy is None
                     else self._row(one, one.healthy, self._named(one)),
                     "summary": self._summary(one, self._named(one)),
+                    "apart": apart[one.question, one.study],
                     "ask": {"question": one.question}
                     if self._all_to_follow(one)
                     else None,
+                    "ask_runs": sum(
+                        len(each.sets)
+                        for other in lists
+                        if other.question == one.question
+                        for each in other.rows
+                        if each.causes
+                    )
+                    if self._all_to_follow(one)
+                    else None,
                 }
-                for one in self.lists
+                for one in lists
             ],
             "list": None,
         }
@@ -1047,7 +1192,7 @@ class Failures:
             "kind": named["kind"],
             "units": {"rate": listed.rate_unit, "time": listed.time_unit},
             "stretch_share": STRETCH_SHARE,
-            "source": self._source(),
+            "source": record_source(self.run),
             "ask": None
             if followed is None
             else {"question": listed.question, "causes": followed[1]},
@@ -1115,6 +1260,40 @@ class Failures:
         """The model of the record. A record that answers a question has one."""
         assert self.run.model is not None
         return self.run.model
+
+    def _tabs(self) -> list[tuple[str, FailureList | None]]:
+        """The lists, and the answered questions without one, in the order of the file.
+
+        A list that joins several questions stands where the first of them is written.
+        """
+        order = {name: i for i, name in enumerate(self._written)}
+        placed: list[tuple[tuple[int, int], str, FailureList | None]] = []
+        listed = set()
+        for one in self.lists:
+            names = one.question, *one.time_questions
+            listed.update(names)
+            place = min(order[name] for name in names), order[one.question]
+            placed.append((place, one.question, one))
+        placed.extend(
+            ((i, i), name, None)
+            for name, i in order.items()
+            if name not in listed and self.run[name].status == "answered"
+        )
+        return [(name, one) for _, name, one in sorted(placed, key=lambda one: one[0])]
+
+    @staticmethod
+    def _runs(listed: FailureList) -> dict[str, int]:
+        """How many runs over time the failures of a list need, and how many there are.
+
+        A case that several sets of causes lead to needs a run for each of them.
+        """
+        return {
+            "timed": sum(
+                sum(one.sets.values()) if one.sets else one.timed is not None
+                for one in listed.rows
+            ),
+            "total": sum(len(one.sets) or 1 for one in listed.rows),
+        }
 
     def _all_to_follow(self, listed: FailureList) -> bool:
         """Whether one question over time can follow all failures of a placement.
@@ -1275,11 +1454,6 @@ class Failures:
             if following.position == one.position
             else self._address(listed, self._beside(one, following)),
         }
-
-    def _source(self) -> dict:
-        """The file and the row of a study that the record answers."""
-        files = self.run.input_files
-        return {"path": files[0]["path"] if files else None, "row": self.run.row}
 
     def _static_twin(self, one: Failure, course: Course) -> dict | None:
         """The placement with what this part of a run takes down, and what it loses."""

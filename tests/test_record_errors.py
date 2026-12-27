@@ -5,7 +5,7 @@ from pickle import dumps, loads
 
 import pytest
 
-from netlab import ModelJob, RecordError, read_run, run_jobs
+from netlab import ModelJob, RecordError, read_header, read_run, run_jobs
 
 
 @pytest.mark.parametrize(
@@ -18,10 +18,14 @@ from netlab import ModelJob, RecordError, read_run, run_jobs
 def test_foreign_or_old_schema_is_structured(tmp_path, found, rule):
     path = tmp_path / "result.run.json"
     path.write_text(json.dumps({"schema": found}))
-    with pytest.raises(RecordError) as error:
-        read_run(path)
-    assert error.value.issue["rule"] == rule
-    assert error.value.issue["args"] == {"found": found, "supported": "netlab-run/8"}
+    for reader in (read_header, read_run):
+        with pytest.raises(RecordError) as error:
+            reader(path)
+        assert error.value.issue["rule"] == rule
+        assert error.value.issue["args"] == {
+            "found": found,
+            "supported": "netlab-run/8",
+        }
 
 
 @pytest.mark.parametrize(
@@ -31,13 +35,44 @@ def test_foreign_or_old_schema_is_structured(tmp_path, found, rule):
 def test_a_file_without_a_whole_record_is_refused_by_a_code(tmp_path, content, rule):
     path = tmp_path / "result.run.json"
     path.write_bytes(content)
-    with pytest.raises(RecordError) as error:
+    for reader in (read_header, read_run):
+        with pytest.raises(RecordError) as error:
+            reader(path)
+        assert error.value.issue["rule"] == rule
+        restored = loads(dumps(error.value))
+        assert restored.locations == (path,)
+        assert restored.message == restored.without_outer_location(path)
+        assert str(restored) == error.value.issue["message"]
+
+
+def test_the_header_of_a_record_is_read_without_the_rest(tmp_path):
+    source = tmp_path / "input.yaml"
+    source.write_text(
+        "network: {nodes: {A: {}, B: {}}, links: {ab: {ends: [A, B], capacity: 1}}}\n"
+        "questions: {cut: {type: max_flow, source: A, destination: B}}\n"
+    )
+    path, plain = tmp_path / "result.run.json", tmp_path / "plain.run.json"
+    run_jobs((ModelJob("w", source, path, workers=1),))
+    run = read_run(path)
+    header = read_header(path)
+    assert (header.row, header.status) == (run.row, run.status) == ("w", "completed")
+    assert dict(header.coordinates) == dict(run.coordinates)
+    assert header.source == str(source)
+
+    # What follows the header is not looked at.
+    data = path.read_bytes()
+    path.write_bytes(data[: data.index(b'"duration"') + 10] + b"\xff" * 100_000)
+    assert read_header(path) == header
+    with pytest.raises(RecordError):
         read_run(path)
-    assert error.value.issue["rule"] == rule
-    restored = loads(dumps(error.value))
-    assert restored.locations == (path,)
-    assert restored.message == restored.without_outer_location(path)
-    assert str(restored) == error.value.issue["message"]
+    with path.open("rb") as file:
+        assert read_header(path, file) == header
+        assert not file.closed
+
+    # A model that is given as an object has no file.
+    model = {"network": {"nodes": {"A": {}}}}
+    run_jobs((ModelJob("plain", model, plain, workers=1),))
+    assert read_header(plain).source is None
 
 
 def test_record_location_deduplication_does_not_read_the_reason():

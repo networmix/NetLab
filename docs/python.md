@@ -5,6 +5,7 @@
 | `run` | Answer questions in the current process, without a file |
 | `run_jobs` | Run many rows in worker processes and save a record for each |
 | `read_run` | Open a saved record |
+| `read_header` | Read the row, the status and the model file of a record without its answers |
 | `preview` | Check the inputs and build the model without solving it |
 | `warnings` | List [quantities of a model that look like a slip](#check-quantities) |
 | `cable_routes` | Suggest [ways over laid cables](#find-a-way-over-laid-cables) between two places |
@@ -375,7 +376,23 @@ time run both the writer and the reader compare the horizon, the quiet time and 
 precision with the model. A valid partial time run can be read for the period that it
 covers, but has no reuse key.
 
-A file that `read_run` refuses raises `RecordError`, a `ValueError` whose `issue` has
+`read_header` reads only the first fields of a record, so it takes the same short time
+for a record of any size. Use it to list the records of a folder:
+
+```python
+from pathlib import Path
+
+from netlab import read_header
+
+for path in Path("records").glob("*.run.json"):
+    header = read_header(path)
+    print(path.name, header.row, header.status, header.source)
+```
+
+It does not check the rest of the file. Open the record with `read_run` before you use
+its answers.
+
+A file that `read_run` or `read_header` refuses raises `RecordError`, a `ValueError` whose `issue` has
 the reason as a code in `rule`:
 
 | `rule` | The file |
@@ -528,6 +545,47 @@ print(view["navigation"]["counts"])
 `questions_view(model)` lists the questions in the order in which they run, each with
 its `name` and `type`. `netlab check` prints this list and returns it as
 `data.questions`, and the workspace has it as `questions`.
+
+`selection_counts(model)` gives the sizes of the selections that NetLab-Model resolved, and
+`attribute_value_counts(model)` lists the texts and flags in the attributes with the number
+of elements for each. Both show before a run whether a pattern or a condition finds what
+it should:
+
+```python
+from netlab_model import build_model, read_document
+from netlab.views import attribute_value_counts, selection_counts
+
+model = build_model(read_document("""
+network:
+  nodes:
+    leaf: {count: 4, attrs: {role: leaf}}
+    spine: {count: 2, attrs: {role: spine}}
+  links:
+    fabric: {ends: [leaf, spine], capacity: 100}
+failures:
+  one-spine: {nodes: "**", match: {attrs.role: spine}, any: 1}
+  one-link: {links: fabric, any: 1}
+""", name="fabric.yaml"))
+print(selection_counts(model)["failures"])
+# {'one-spine': {'nodes': 2}, 'one-link': {'links': 8}}
+print(attribute_value_counts(model))
+# {'nodes': {'role': [['leaf', 4], ['spine', 2]]}, 'links': {}, 'physical': {}}
+```
+
+The answer of `selection_counts` has the sections `domains`, `demands`, `failures`,
+`questions` and `health`, with the selections that their records state themselves. Records
+inside others and the selections of other sections, such as `maintenance`, are left out. A
+failure has the number of elements that it draws from, as `failure_pool` of NetLab-Model
+finds them: the eight links above have one name, and each can fail by itself. For a mix of
+failures, `modes` has a list for each mode, with the size of each of its failure sets. The
+`nodes` of a routing domain are its routers. A domain that also names links has no count of
+nodes, because its routers then include the ends of those links, and neither has a domain
+without routing.
+
+A number in `attribute_value_counts` is a frequency in the whole network. Nodes and links
+that hold others are not counted, and neither are the matches of a narrower selection.
+Numbers and attributes with more than 40 values are left out, so a value that is not
+listed can still be there.
 
 The view is a frame, which has either the whole topology or the neighborhood of one
 object. `navigation.mode` is `full` or `neighborhood`. In both, `counts` describes the
@@ -808,6 +866,11 @@ both of its ends.
 greatest loss first, and says what the other questions answered. `failure()` opens one
 of them and `failure_moment()` shows the network at one time.
 
+`questions` and `lists`, the lists of failures, keep the order of the model file. If two
+lists have the same kind of failure, `apart` says what their questions ask differently,
+such as the scale of the demand. Without `question`, `list` is the first one that lost
+traffic. If none did, it is the first with failures.
+
 A run over time joins the case of a placement if both questions offer the same by their
 definitions and the same elements fail. The demands, the seed of the draws and the time
 of the failure must be the same, and equal totals are not enough. Every placement that
@@ -867,10 +930,11 @@ is true, some demands needed several updates and appear in more than one row.
 `text` of a question, and of a study of a placement, is a list of lines. Each has its
 words in `text` and, if it begins with a name from the model, that name in `name`.
 `capitalize` says whether a page can begin the line with a capital letter, which would
-change the spelling of a name.
+change the spelling of a name. `broken` has the lines about limits that the answer breaks.
 
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the
-end of the run, which differs if the demand changes with time. A loss that a run answers
+end of the run, which differs if the demand changes with time. `differs` in the summary
+of a list counts the cases for which it does. A loss that a run answers
 has the `interval` in which it held. If nobody simulated the failure and a question over
 time can follow it, `failure()` has `ask`. `failure_over_time()` can still name a time
 that the model has to state first.

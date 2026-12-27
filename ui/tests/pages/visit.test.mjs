@@ -19,7 +19,7 @@ function workspace(results = "run", readTable = table, source = "model") {
   const names = ["A.yaml", "B.yaml", `A.${results}.json`, `B.${results}.json`], waiting = [], said = [];
   const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? results : source }));
   const project = rows => ({ files: inventory, inventory, examples: [], rows });
-  const record = { questions: [], lists: [], list: null, warnings: [], issues: [] };
+  const record = { questions: [], tabs: [], lists: [], list: null, warnings: [], issues: [] };
   const request = (path, { id, plan }) => path === "/screens/record" ? Promise.resolve(record) : new Promise(resolve => waiting.push(() => {
     if (path === "/screens/table") resolve(readTable(names[plan]));
     else if (path === "/screens/run") resolve({ questions: [] });
