@@ -4485,6 +4485,54 @@ def walk_results(page: Page) -> None:
     expect(link(page, "Tables")).to_be_focused()
 
 
+def scroll_number(page: Page, number: Locator, other: Locator) -> None:
+    """The explanation of the number with the focus stays when the page scrolls."""
+    window = page.viewport_size
+    assert window is not None
+    page.set_viewport_size({"width": 390, "height": 450})
+    number.focus()
+    tooltip = page.get_by_role("tooltip")
+    words = tooltip.inner_text().split()
+    assert words
+
+    def scroll(by: int) -> None:
+        number.evaluate(
+            """(node, by) => new Promise(done => {
+              let host = node.parentElement;
+              while (host.scrollHeight <= host.clientHeight + 200) host = host.parentElement;
+              host.addEventListener("scroll", () => requestAnimationFrame(done), { once: true });
+              host.scrollTop += by;
+            })""",
+            by,
+        )
+
+    def beside() -> None:
+        mark, box = number.bounding_box(), tooltip.bounding_box()
+        assert mark is not None and box is not None
+        below = box["y"] - mark["y"] - mark["height"]
+        above = mark["y"] - box["y"] - box["height"]
+        assert min(abs(below - 6), abs(above - 6)) < 2, (mark, box)
+
+    beside()
+    scroll(20)
+    expect(tooltip).to_be_visible()
+    beside()
+    scroll(1000)
+    expect(tooltip).to_have_count(0)
+    expect(number).to_have_accessible_description(" ".join(words))
+    scroll(-1000)
+    expect(tooltip).to_be_visible()
+    # One that the mouse has opened closes, and gives way to that of the focus.
+    other.hover()
+    expect(page.locator("#tip")).to_be_visible()
+    expect(page.locator("#tip-focus")).to_be_hidden()
+    scroll(20)
+    expect(page.locator("#tip")).to_have_count(0)
+    expect(number).to_have_accessible_description(" ".join(words))
+    page.mouse.move(1, 1)
+    page.set_viewport_size(window)
+
+
 def walk_study(page: Page) -> None:
     room = page.locator(".study-map-room")
     expect(room.locator("[data-key]").first).to_be_visible()
@@ -4501,6 +4549,7 @@ def walk_study(page: Page) -> None:
     page.keyboard.press("ArrowRight")
     expect(stops.nth(1)).to_be_focused()
     expect(page.get_by_role("tooltip")).to_be_visible()
+    scroll_number(page, stops.nth(1), stops.first)
 
     press(button(page, "More metrics"))
     fewer = button(page, "Fewer metrics")
