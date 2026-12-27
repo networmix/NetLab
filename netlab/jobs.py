@@ -108,6 +108,9 @@ class ModelJob:
     max_rows: int | None = None
     _read_refusal: tuple = field(default=(), kw_only=True, repr=False)
     _study: dict | None = field(default=None, kw_only=True, repr=False)
+    _study_text: bytes | None = field(
+        default=None, kw_only=True, repr=False, compare=False
+    )
     _written_step_paths: Mapping[tuple[int, str], str] = field(
         default_factory=dict, kw_only=True, repr=False
     )
@@ -571,6 +574,20 @@ def _run_job(
             packages=run_packages(built=False),
             metrics=dict(job.metrics),
         )
+        if job._study is not None and not job._declares_study():
+            if job._study_text is not None:
+                provenance["source_text"] = job._study_text.decode("utf-8")
+        elif job._study is None and isinstance(job.model, Path) and model.sources:
+            authored = model.sources[0].data
+            if (
+                authored is not None
+                and _digest(authored) != document_digest
+                and any(
+                    fact["kind"] == "model" and fact["sha256"] == _digest(authored)
+                    for fact in source_files
+                )
+            ):
+                provenance["source_text"] = authored.decode("utf-8")
         warnings = _model_warnings(model, names)
         if warnings:
             provenance["model"]["warnings"] = warnings
