@@ -404,11 +404,11 @@ function completion(context, tree, references, inventory, format) {
 }
 
 /** Mount the source editor. The caller owns SDK requests and file authorization. */
-export function createModelEditor(parent, { onChange } = {}) {
+export function createModelEditor(parent, { onChange, showSyntaxStatus = true } = {}) {
   const editable = new Compartment();
   const structure = element("div", { class: "model-editor-outline" });
   const outline = element("details", {}, element("summary", {}, "Outline"), structure);
-  const syntaxStatus = element("p", { class: "model-editor-status", role: "status" });
+  const syntaxStatus = element("p", { class: "model-editor-status", role: "status", hidden: "" });
   const navigationStatus = element("p", { class: "model-editor-navigation", role: "status" });
   const diagnostics = element("div", { class: "model-editor-issues", role: "alert", hidden: "" });
   const host = element("div", { class: "model-editor-input" });
@@ -508,6 +508,7 @@ export function createModelEditor(parent, { onChange } = {}) {
   });
 
   function renderSyntax() {
+    if (!showSyntaxStatus) return;
     const { state, problem } = syntaxReport;
     syntaxStatus.dataset.syntax = state;
     syntaxStatus.hidden = false;

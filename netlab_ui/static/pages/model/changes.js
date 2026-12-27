@@ -1,5 +1,5 @@
 // What the open text changes in the model of its saved file, as NetLab compares them.
-import { button, dialog, element } from "../../frame/controls.js";
+import { button, dialog, element, focusOn } from "../../frame/controls.js";
 import { flow } from "../../editing/yaml.js";
 import { inputsOf } from "./inputs.js";
 import { text } from "./text.js";
@@ -11,6 +11,14 @@ const shown = value => value === null ? words.unset : typeof value === "string" 
 export function sentence({ kind, address, status, field, before, after }, label) {
   const of = `${words.kinds[kind] ?? text.words(kind)} ${address}`.trim();
   return status !== "changed" ? `${of} ${words.said[status]}` : `${of}${field ? `, ${label(kind, field)}` : ""}: ${words.from(shown(before), shown(after))}`;
+}
+
+/** Shows the whole set of changes made by the latest accepted edit. */
+export function showEditTotals(readings, trigger) {
+  const sheet = dialog(text.status.editTotals, element("div", {},
+    element("ul", { class: "change-list", tabindex: 0 }, ...readings.map(([, value]) => element("li", {}, value))),
+    element("div", { class: "buttons" }, button(text.close, () => sheet.close()))),
+  { onClose: () => focusOn(trigger) });
 }
 
 /** Shows the settings that NetLab takes but that look like a slip. `reveal` leads to a line of the text. */

@@ -1,8 +1,19 @@
 // A result names the model that was run. Check the saved source and its inputs before offering another run.
 import { text } from "./text.js";
 
-export function createRecordRun(request, start, changed) {
+export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
   let current = null;
+
+  /** Checks the saved file. Any other reading of the server goes before this one and ends it, and then it is asked again. */
+  async function preview(body, signal) {
+    while (true) {
+      try { return await request("/preview/file", { ...body, background: true }, { signal }); } catch (error) {
+        if (error.code !== "cancelled" || signal.aborted) throw error;
+        await new Promise(done => { setTimeout(done, pause); });
+        signal.throwIfAborted();
+      }
+    }
+  }
 
   async function check(record, signal, again = false) {
     const source = record?.source;
@@ -18,7 +29,7 @@ export function createRecordRun(request, start, changed) {
         ...Object.entries(source.read).map(async ([role, files]) => [role, await Promise.all(files.map(revision))]),
       ]);
       const body = { id, revision: file.revision, ...Object.fromEntries(inputs) };
-      const { study, questions } = await request("/preview/file", { ...body, background: true }, { signal });
+      const { study, questions } = await preview(body, signal);
       signal.throwIfAborted();
       mine.problem = !study && !questions.length ? text.record.noQuestions : null;
       mine.body = mine.problem ? null : { [study ? "study" : "model"]: body };

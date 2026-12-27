@@ -31,7 +31,7 @@ test("a run is followed to its end, and its first record is told once", async ()
   await jobs.start({ study: {} });
   assert.equal(jobs.running, true);
   await until(() => said.includes("completed"));
-  assert.deepEqual(said, ["0/2", "results/1.run.json", "1/2", "1/2", "2/2", "completed"]);
+  assert.deepEqual(said, ["0/0", "0/2", "results/1.run.json", "1/2", "1/2", "2/2", "completed"]);
   assert.equal(jobs.running, false);
 });
 
@@ -96,6 +96,35 @@ test("a run that is being stopped takes no older state", async () => {
   const { jobs, asked } = follow([[]], state(3, "running", row(1), row(2)));
   await jobs.stop();
   assert.deepEqual([asked.at(-1)[0], jobs.stopping, jobs.running], ["/jobs/j/cancel", true, true]);
+});
+
+test("Stop during preparation cancels only the returned active job, once", async () => {
+  for (const status of ["running", "completed", "replaced"]) {
+    const asked = [];
+    let launched;
+    const request = async path => {
+      asked.push(path);
+      if (path === "/jobs") return new Promise(resolve => { launched = resolve; });
+      return state(1, "cancelled", row(1));
+    };
+    async function* stream() { yield state(0, "running", row(1)); }
+    const jobs = createJobs({ request, stream }, null, {
+      onChange() {}, onRecord() {}, onEnd() {}, onLost() {}, wait: 0,
+    });
+    const pending = jobs.start({ model: {} }, null, "model.yaml");
+    await jobs.stop();
+    await jobs.stop();
+    assert.equal(jobs.preparing, true);
+    assert.equal(jobs.stopping, true);
+    assert.equal(jobs.source, "model.yaml");
+    assert.deepEqual(asked, ["/jobs"]);
+    if (status === "replaced") jobs.replace(null);
+    launched({ ...state(0, status === "completed" ? status : "running", row(1)), model: "model.yaml" });
+    await pending;
+    assert.deepEqual(asked, status === "running" ? ["/jobs", "/jobs/j/cancel"] : ["/jobs"]);
+    assert.equal(jobs.preparing, false);
+    assert.equal(jobs.stopping, false);
+  }
 });
 
 test("a study opens with its variants, and a plain model with its results", () => {

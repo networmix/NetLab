@@ -1,6 +1,8 @@
 /* The map and the diagram of a network. */
 .network { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-2); min-width: 0; min-height: 0; height: 100%; }
 .network .canvas { position: relative; grid-row: 2; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--surface); }
+.network .canvas > [data-map-overlay] { position: absolute; inset: var(--space-2) auto auto var(--space-2); }
+.network .canvas:has(.crumbs:not([hidden]), .tray:not([hidden])) > [data-map-overlay] { inset: auto var(--space-2) calc(var(--control) + 2 * var(--space-2)) auto; }
 .network .viewport { height: 100%; overflow: auto; }
 .network .map .viewport { overflow: hidden; }
 .network .canvas.pale .drawing { opacity: .4; }
@@ -93,7 +95,7 @@
 .as-1 { color: var(--as-1); } .as-2 { color: var(--as-2); } .as-3 { color: var(--as-3); } .as-4 { color: var(--as-4); } .as-5 { color: var(--as-5); } .as-rest { color: var(--as-rest); }
 .way-now { color: var(--way); } .way-old { color: var(--edge); } .way-blackhole { color: var(--lost); } .way-loop { color: var(--loop); }
 
-.legend { display: flex; flex-wrap: wrap; gap: var(--space-half) var(--space-1); align-items: center; grid-row: 1; max-height: 68px; overflow: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: var(--space-half) var(--space-1); align-items: center; grid-row: 1; max-height: max(68px, 2 * var(--control-small) + var(--space-half)); overflow: auto; }
 .legend > strong { padding: var(--space-1) var(--space-2) var(--space-1) 0; }
 .legend > :is(button, span) { display: flex; gap: var(--space-2); align-items: center; min-height: var(--control-small); padding: var(--space-1) var(--space-2); border: 0; background: none; font-weight: 500; }
 .legend > button:hover, .legend [aria-pressed=true] { background: var(--accent-light); }

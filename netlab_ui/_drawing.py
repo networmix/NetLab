@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
+from math import fsum, isfinite
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -27,6 +28,14 @@ def _value(table: Table, field: str, row: int) -> bool | str | float | None:
         return None
     value: Any = found[0]
     return value if isinstance(value, (bool, str)) else float(value)
+
+
+def _rate_sum(values: Iterable[Fraction | float]) -> float | None:
+    try:
+        total = fsum(values)
+    except OverflowError:
+        return None
+    return total if isfinite(total) else None
 
 
 def _stated(
@@ -192,6 +201,22 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     demands = {name: row for row, name in enumerate(model.demands.addresses)}
     for item in view["demands"]:
         item["rate"] = _value(model.demands, "rate", demands[item["address"]])
+    totals = {
+        "nodes": sum(node.is_leaf for node in network.nodes.values()),
+        "links": len(network.wires),
+        # A wire counts once, with its rated capacity in the first direction.
+        "capacity": _rate_sum(
+            network.wire_summary(wire).directions[0].capacity.amount
+            for wire in network.wires
+        ),
+        "traffic": _rate_sum(
+            found[0]
+            for row in demands.values()
+            if (found := model.demands.effective_at("rate", row)) is not None
+            and isinstance(found[0], (int, float, Fraction))
+            and not isinstance(found[0], bool)
+        ),
+    }
     nodes = {name: row for row, name in enumerate(model.nodes.addresses)}
     leaves = [nodes[node["address"]] for node in view["nodes"] if node["is_leaf"]]
     source = model.sources[0].name if model.sources else None
@@ -207,6 +232,7 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
             ]
     return {
         **view,
+        "totals": totals,
         "source": source and names.get(source, source),
         "failures": list(model.failures.addresses),
         "mode_shares": mode_shares,

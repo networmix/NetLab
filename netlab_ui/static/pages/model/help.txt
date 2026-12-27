@@ -1,8 +1,8 @@
 # The model {model}
-- The outline on the left lists all parts of the model. `+` beside a heading adds a part.
+- The outline on the left lists all parts of the model. `+` beside a heading adds a part. On a narrow screen, Outline is a tab in the header.
 - The middle shows the network on a map or as a diagram. Settings lists every setting of the model on one page, with its variants, and the defaults in gray. Click a heading to change a setting.
 - The panel on the right has the properties of what is selected.
-- The text in the YAML tab and the screen are the same file. A change on one side is seen on the other, and comments and the order of the file stay.
+- YAML beside Outline has the text of the model. The text and the screen are the same file. A change on one side is seen on the other, and comments and the order of the file stay.
 ## Changes and mistakes
 - Undo and Redo in the header work for every change, on the map, in the panel and in the text. If a field of the panel is not finished, they first take back what you typed there.
 - Deleting something also deletes what cannot be without it, for example the links of a node and the demands that name it. The button or the line of the `⋯` menu says what else goes, and Undo brings all of it back.
@@ -10,6 +10,8 @@
 - When NetLab refuses a value, the problem is written at the field, and the part in the outline gets a red mark. The network from before the refused step stays on the screen.
 - A value that cannot be used, such as an unfinished number, stays in its field with the reason. Save and Run wait until you correct it or press Restore.
 - A model with errors can be saved but not run.
+- After a change, the status line shows which totals of the network are different now, for example the number of links, the total capacity or the total traffic. Changes compares the model with the saved file.
+- “No errors” in the status line means that NetLab accepts the model as it is on the screen.
 - “To check” in the status line counts settings that are allowed but look like a slip: a platform that is too small for its links, a node that sends more than its links carry, a largest power below the typical power, or a cable shorter than the way between its ends. They do not stop a run.
 - Run saves the model first. Save a copy in the file menu keeps the present file and goes on in a new one.
 
@@ -26,7 +28,7 @@
 - A new model writes `admission: none`: traffic that does not fit is dropped at the full link. The answers without time and the simulation then follow the same rule.
 
 # Generating a network {steps}
-A large network is made in steps. Each step takes the network of the step before it. Select a step to see the network right after it.
+A large network is made in steps. Each step takes the network of the step before it. Select a step to see the network right after it. The map then has the name of the step, and × beside it shows the whole network again. If a later step fails, × is disabled and its tooltip gives the reason.
 1. Map: metros and road corridors, from a map file or from Census data of the United States. Census data needs the packages of `netlab[geography]`, installed before NetLab starts. Put the three archives that the step names into the folder of the model and press Build the map. This takes longer than a check, and you can stop it. The map then serves every later change until you close NetLab, but another number of cities or another setting of the map needs a new build. A run builds the map for itself.
 2. Sites: PoPs in every metro and data centres in the metros that you choose.
 3. Site links: links inside metros and along the corridors, with a starting capacity.

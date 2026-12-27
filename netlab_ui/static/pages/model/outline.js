@@ -111,13 +111,13 @@ export function createOutline(host, desk) {
       ["maintenance", named("maintenance")], ["campaigns", named("campaigns")], ["health", named("health")]];
     const top = host.scrollTop;
     const made = stepsOf(draft.value(["recipe"])).map(([one, i], n) => { const spec = stepOf(one); return part(spec.label, told(draft, one[spec.name]?.[spec.note]), `recipe/${i}`, { step: String(n + 1) }); });
-    const chosen = desk.compare.chosen(), { rows } = view;
+    const chosen = desk.compare.chosen(), axes = desk.compare.axes(), { rows } = view;
     keepFocus(host, () => host.replaceChildren(
       section("recipe", made),
       section("network", counts.map(([name, n, more, about]) => count(words.counted[name], n, name, more, about))),
       ...["domains", "demands", "failures", "questions"].map(name => section(name, [...named(name), ...name === "demands" ? madeSets() : []])),
-      section("compare", desk.compare.axes().map(([name, note]) => part(name, note, `compare/${name}`)), rows.length > 1 ? words.runs(rows.length) : ""),
-      desk.view.questions.length || chosen.length ? section("metrics", [part(chosen[0] ?? text.record.unset, chosen.length > 1 ? `+${chosen.length - 1}` : "", "metrics")]) : "",
+      section("compare", axes.map(([name, note]) => part(name, note, `compare/${name}`)), rows.length > 1 ? words.runs(rows.length) : ""),
+      chosen.length || axes.length ? section("metrics", [part(chosen[0] ?? text.record.unset, chosen.length > 1 ? `+${chosen.length - 1}` : "", "metrics")]) : "",
       section("components", named("components")),
       ...others.filter(([name, rows]) => more || (name === "units" ? units : rows.length)).map(([name, rows]) => section(name, rows)),
       button(more ? words.less : words.more, () => { more = !more; paint(); }, { class: "quiet" })));

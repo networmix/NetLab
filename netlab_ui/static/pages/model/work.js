@@ -8,9 +8,11 @@
 //   write(text)          puts another model in place of this one
 //   whole()              shows all of the network with the next change, as after a search has moved the map
 //   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
+import { svgElement } from "../../dom.js";
 import { button, element, keepFocus, select } from "../../frame/controls.js";
 import { createSeen } from "../../frame/seen.js";
 import { byCheck } from "../../frame/send.js";
+import { text as frameText } from "../../frame/text.js";
 import { Draft } from "../../editing/draft.js";
 import { opened } from "../../editing/levels.js";
 import { linksOver } from "../../editing/routes.js";
@@ -21,10 +23,12 @@ import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
 import { readWireKey, wireKey } from "../../map/network.js";
 import { readDrawingPath, samePath, writeDrawingPath } from "../../map/path.js";
 import { rowLike } from "../../editing/vary.js";
+import { sameDifference } from "../../quantity.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
+import { stepOf } from "../../editing/steps.js";
 import { createBuilding, unbuilt } from "./building.js";
 import { createCard } from "./card.js";
-import { showChanges, showWarnings } from "./changes.js";
+import { showChanges, showEditTotals, showWarnings } from "./changes.js";
 import { createCheck, keyOf, subjectOf } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
@@ -41,6 +45,62 @@ import { createSource } from "./source.js";
 import { createWays } from "./ways.js";
 import { text } from "./text.js";
 
+const amountText = amount => amount.toLocaleString("en-US", { maximumSignificantDigits: 12 });
+const zeroCapacity = { exact: "0/1", approx: 0 };
+const capacityValue = amount => amount.approx === null ? amount.exact.replace(/\/1$/, "") : amountText(amount.approx);
+
+function wireCapacities(wires) {
+  return new Map(wires.map(({ identity: [link, a, b], directions }) => [
+    wireKey([link, ...[a, b].sort()]), a <= b ? directions : [...directions].reverse(),
+  ]));
+}
+
+/** Compare the server's rated capacities by wire and sender, even when the drawing order changes. */
+function capacityChanges(before, after) {
+  const rows = [], sameUnit = before.unit === after.unit;
+  const unchanged = (old, next) => old.exact === next.exact && (sameUnit || next.exact === "0/1");
+  const directionChange = (from, to, old, next, both = false) => {
+    const oldUnit = sameUnit || old.exact === "0/1" ? "" : ` ${before.unit}`;
+    const a = capacityValue(old), b = capacityValue(next), equal = a === b && old.exact !== next.exact;
+    const direction = text.status.direction(from, to, both);
+    const values = `${equal ? old.exact.replace(/\/1$/, "") : a}${oldUnit} → ${equal ? next.exact.replace(/\/1$/, "") : b} ${after.unit}`;
+    return { full: `${text.status.capacity(direction)} ${values}`, short: [direction, values] };
+  };
+  let symmetric = !before.omitted && !after.omitted;
+  for (const key of new Set([...before.capacities.keys(), ...after.capacities.keys()])) {
+    const previous = before.capacities.get(key), current = after.capacities.get(key);
+    // Outside a bounded drawing, absence cannot distinguish an added wire from a hidden one.
+    if (!previous && before.omitted || !current && after.omitted) continue;
+    const directions = current ?? previous;
+    const [old, oldBack] = previous?.map(one => one.capacity) ?? [zeroCapacity, zeroCapacity];
+    const [next, nextBack] = current?.map(one => one.capacity) ?? [zeroCapacity, zeroCapacity];
+    const same = old.exact === oldBack.exact && next.exact === nextBack.exact;
+    symmetric &&= same;
+    const forward = !unchanged(old, next), back = !unchanged(oldBack, nextBack);
+    if (!forward && !back) continue;
+    const [, from, to] = directions[0].identity;
+    if (same) {
+      const { full, short } = directionChange(from, to, old, next, true);
+      rows.push([key, full, short]);
+    } else {
+      const a = forward && directionChange(from, to, old, next);
+      const b = back && directionChange(to, from, oldBack, nextBack);
+      if (a && b && sameUnit && sameDifference(old, next, oldBack, nextBack)) {
+        rows.push([key, `${a.full}, ${b.full}`, [text.status.direction(from, to, true), `${a.short[1]}, ${b.short[1]}`]]);
+      } else {
+        if (a) rows.push([key, a.full, a.short]);
+        if (b) rows.push([`${key}:reverse`, b.full, b.short]);
+      }
+    }
+  }
+  const a = before.totals.capacity, b = after.totals.capacity;
+  if (rows.length && symmetric && a != null && b != null && (a !== b || !sameUnit)) {
+    return [["capacity", text.status.change(text.status.totals.capacity,
+      amountText(a) + (!sameUnit && a !== 0 ? ` ${before.unit}` : ""), `${amountText(b)} ${after.unit}`)]];
+  }
+  return rows;
+}
+
 /** What is selected, as the address has it: an object of the drawing, or a record of the text. A mark for several objects is known by the first of them. */
 export function writeObject(object) {
   if (!object) return null;
@@ -55,12 +115,21 @@ export function readObject(said) {
   return { kind, address: /^(nodes|wires)$/.test(kind) ? [address] : address };
 }
 
+/** The two directions of the same arrow for editing history. */
+function historyArrow(forward) {
+  return svgElement("svg", { viewBox: "0 0 20 20", width: 18, height: 18, fill: "none", stroke: "currentColor",
+    "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" },
+  svgElement("path", { d: "M7 4 3 8l4 4M3 8h9a4 4 0 0 1 0 8H8", transform: forward ? "translate(20 0) scale(-1 1)" : null }));
+}
+
 /** Fills a host with the drawing, the text and the panels of the open draft. */
 export function createWork(host, app) {
   const { draft, files } = app, wide = matchMedia("(min-width: 840px)");  // From this width the outline has room beside the drawing.
-  const listHost = element("nav", { class: "outline", "aria-label": text.outline.title }), textHost = element("section", { class: "text", "aria-label": text.bar.source, hidden: "" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
-  const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side", hidden: "" }), middle = element("section", { class: "middle" }, bar, issues, drawing, sheet);
-  const page = element("div", { class: "work" }, listHost, textHost, middle, side);
+  const listHost = element("nav", { class: "outline", "aria-label": text.outline.title }), textHost = element("section", { class: "text", "aria-label": text.bar.source, hidden: "" });
+  const tools = element("div", { class: "left-tools" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
+  const cut = element("div", { class: "map-step", "data-map-overlay": "", hidden: "" }), stepName = element("span");
+  const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side", hidden: "" }), middle = element("section", { class: "middle" }, issues, drawing, sheet);
+  const page = element("div", { class: "work" }, tools, listHost, textHost, bar, middle, side);
   host.append(page);
 
   let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, moved = null, outdated = null, saving = null, given = 0, options = standard;  // `wanted` is the object of the card under its new name, once it is drawn.
@@ -69,6 +138,9 @@ export function createWork(host, app) {
   const state = () => onModel() ? app.state : modelState, json = () => (draft.file ?? "").endsWith(".json");
   const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
   const readOnly = () => json() || recording();
+  const showWhole = button("×", () => { back = false; app.move({ select: null }, { replace: true }); },
+    { title: text.status.whole, "aria-label": text.status.whole });
+  cut.append(stepName, showWhole);
 
   const source = createSource(textHost, (said, own) => {
     if (!ready) return;
@@ -176,6 +248,7 @@ export function createWork(host, app) {
   };
   const map = desk.map = createMap(drawing, {
     view: emptyAnswer(),
+    overlay: cut,
     // The panel could cover the mark before the second click that opens it.
     onSelect: (object, drawn) => {
       forms.close();
@@ -188,7 +261,12 @@ export function createWork(host, app) {
       if (writeDrawingPath(at) !== (state().at ?? null)) desk.go(at);
     },
     onLayer: ({ color, hidden, stacked }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() || null, stacked: stacked ? "1" : null }, { replace: true }),
-    edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
+    edit: {
+      onLink: (a, b) => forms.newLink(a, b),
+      onEmpty: ({ spot }) => { if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); },
+      legendAction: layer => layer === "as" && valid && !readOnly() && map.level.items.some(one => one.nodes.length)
+        ? button(`+ ${text.as.add}`, () => forms.newSystem(), { class: "new-as" }) : null,
+    },
   });
   desk.compare = createCompare(desk);
   const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk), record = createRecord(desk), outline = createOutline(listHost, desk);
@@ -199,6 +277,7 @@ export function createWork(host, app) {
 
   let built = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
   let drawingKey = null;
+  let reading = null, changes = [];
   let selection;  // What the address selected when the drawing last showed it.
   const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()), opening: draft.opening });
   const ways = createWays(app.request, () => ({ ...question(), row: desk.view.row }));
@@ -219,7 +298,14 @@ export function createWork(host, app) {
       if (onModel()) app.move({ row: null }, { replace: true });
       else { row = 0; check.start(); }
     },
-    onRow(at, issue) { built.set(at, issue); if (onModel() && issue && !desk.partial) paint(); else app.refresh(); },
+    onRow(at, issue) {
+      built.set(at, issue);
+      if (onModel() && issue && !desk.partial) paint();
+      else {
+        if (onModel() && at === row) paintStepExit();
+        app.refresh();
+      }
+    },
     onAnswer({ answer, issues: said, read }, asked) {
       valid = !said;
       drawingKey = answer ? keyOf(asked) : null;
@@ -232,9 +318,29 @@ export function createWork(host, app) {
         const next = held && held.row === row ? rowLike(answer.rows ?? [], held.coordinates, row) : answer.row ?? 0;
         desk.view = modelView(answer, source.draft);
         held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
+        const scope = JSON.stringify([asked.opening, asked.upto, held?.coordinates ?? null, asked.chosen]);
+        const unit = desk.view.units.rate, { totals } = answer;
+        const current = { scope, text: asked.text, totals, unit, capacities: wireCapacities(answer.wires), omitted: answer.omitted.wires };
+        if (reading?.scope === scope) {
+          const capacity = capacityChanges(reading, current);
+          if (reading.text !== asked.text) {
+            changes = Object.entries(totals).flatMap(([name, value]) => {
+              if (name === "capacity") return capacity;
+              const rate = name === "traffic", before = reading.totals[name];
+              if (value == null || before == null || value === before && (!rate || unit === reading.unit || value === 0)) return [];
+              const old = amountText(before) + (rate && unit !== reading.unit && before !== 0 ? ` ${reading.unit}` : "");
+              const next = amountText(value) + (rate ? ` ${unit}` : "");
+              return [[name, text.status.change(text.status.totals[name], old, next)]];
+            });
+          } else if (capacity.length || reading.unit !== unit || Object.entries(totals).some(([name, value]) => value !== reading.totals[name])) changes = [];
+        } else changes = [];
+        reading = current;
         // The page draws the variant that a person chose, also when it has another number now.
         if (next !== row) queueMicrotask(() => { if (onModel()) app.move({ row: next ? String(next) : null }, { replace: true }); });
-        desk.partial = upto() !== null;
+        desk.partial = asked.upto != null;
+        const step = desk.partial && source.draft.value(["recipe"])?.[asked.upto - 1];
+        cut.hidden = !step;
+        if (step) stepName.textContent = text.status.after(stepOf(step).label);
         map.replace(answer, { whole: first, read: desk.view });
         const item = wanted && wanted.from === state().select && map.level.items.find(one => samePath(one.path, wanted.path));
         wanted = null;
@@ -304,20 +410,25 @@ export function createWork(host, app) {
   }
 
   function paintBar() {
-    const { view } = desk, now = state(), diagram = now.view === "diagram", settings = now.view === "settings", { rows } = view, inside = Boolean(now.at);
-    const choices = [["map", text.bar.map], ["diagram", text.bar.diagram], ["settings", text.bar.settings]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), { "aria-pressed": String(id === (settings ? "settings" : diagram ? "diagram" : "map")) }));
+    const { view } = desk, now = state(), settings = now.view === "settings", { rows } = view, inside = Boolean(now.at);
+    const canMap = map.level.mappable || !inside && !map.level.items.length, diagram = now.view === "diagram" || !canMap;
+    const choices = [["map", text.bar.map], ["diagram", text.bar.diagram], ["settings", text.bar.settings]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), {
+      "aria-pressed": String(id === (settings ? "settings" : diagram ? "diagram" : "map")),
+      disabled: id === "map" && !canMap ? "" : null,
+    }));
     const variant = select(rows.map((one, i) => [String(i), Object.values(one.coordinates).join(", ") || one.name]), String(view.row));
     variant.setAttribute("aria-label", text.bar.variant);
     variant.addEventListener("change", () => app.move({ row: variant.value === "0" ? null : variant.value }));
-    finder.adds(inside || diagram || !map.level.mappable && map.level.items.length > 0);
+    finder.adds(inside || diagram);
     finder.node.inert = !valid || readOnly();
     paste.hidden = inside || settings || readOnly();
     finder.node.hidden = settings;
     // The field stays where it is, because a person may be typing into it when an answer comes.
-    keepFocus(views, () => views.replaceChildren(
-      element("div", { class: "segmented", role: "group" }, ...[["outline", text.outline.title], ["yaml", text.bar.source]].map(([id, label]) => button(label, () => app.move({ left: left() === id ? "none" : id }, { replace: true }), { "aria-pressed": String(left() === id) }))),
-      inside || !(map.level.mappable || !map.level.items.length) ? "" : element("div", { class: "segmented", role: "group" }, ...choices),
-      rows.length > 1 ? variant : ""));
+    keepFocus(tools, () => tools.replaceChildren(element("div", { class: "segmented", role: "group" },
+      ...[["outline", text.outline.title], ["yaml", text.bar.source]].map(([id, label]) => button(label, () => {
+        app.move({ left: wide.matches && left() === id ? "none" : id }, { replace: true });
+      }, { "aria-pressed": String(left() === id) })))));
+    keepFocus(views, () => views.replaceChildren(element("div", { class: "segmented", role: "group" }, ...choices), rows.length > 1 ? variant : ""));
   }
 
   const problem = ({ message, places }) => {
@@ -339,8 +450,21 @@ export function createWork(host, app) {
     (from ?? views.querySelector("button"))?.focus({ preventScroll: true });
   }
 
+  function paintStepExit() {
+    if (cut.hidden) return;
+    const issue = desk.checked ? built.get(row) : upto() === null ? refusals[0] : null;
+    const recipe = source.draft.value(["recipe"]);
+    const at = issue && Array.isArray(recipe) ? recipe.findIndex((_, i) => about(["recipe", i], issue)) : -1;
+    const step = at < 0 ? "" : `${text.record.step(at + 1)}, ${stepOf(recipe[at]).label}`;
+    showWhole.disabled = Boolean(issue);
+    const reason = issue ? text.status.wholeBlocked(issue.message, step) : "";
+    showWhole.title = reason || text.status.whole;
+    cut.title = reason;
+  }
+
   function paint() {
     paintBar();
+    paintStepExit();
     issues.hidden = !refusals.length;
     issues.classList.toggle("waits", unbuilt(refusals));
     keepFocus(issues, () => issues.replaceChildren(...unbuilt(refusals) ? census() : refusals.slice(0, 6).map(problem)));
@@ -380,6 +504,10 @@ export function createWork(host, app) {
       ready = true;
       desk.view = modelView(emptyAnswer(), new Draft(""));
       map.replace(emptyAnswer(), { whole: true });
+      desk.partial = false;
+      cut.hidden = true;
+      reading = null;
+      changes = [];
       valid = true;
       refusals = [];
       held = wanted = moved = null;
@@ -393,6 +521,11 @@ export function createWork(host, app) {
     const beside = left();
     listHost.hidden = beside !== "outline";
     textHost.hidden = beside !== "yaml";
+    const problemsHost = beside === "yaml" ? textHost : middle;
+    if (issues.parentNode !== problemsHost) {
+      if (beside === "yaml") textHost.append(issues);
+      else middle.prepend(issues);
+    }
     if (beside === "yaml") source.seen();
     page.classList.toggle("with-outline", beside === "outline");
     page.classList.toggle("with-text", beside === "yaml");
@@ -465,24 +598,43 @@ export function createWork(host, app) {
     actions() {
       const { answer } = seen, problem = runProblem(answer);
       return [
-        { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo") && !unfinished(), run: source.undo },
-        { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
+        { id: "undo", icon: historyArrow(false), label: text.actions.undo, disabled: !source.can("undo") && !unfinished(), run: source.undo },
+        { id: "redo", icon: historyArrow(true), label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
         { id: "save", label: text.actions.save, disabled: recording() || !(draft.changed || typed()) || !kept.ready, waits: halfway() ? text.held.field : null, run: onSave },
         runAction(answer, problem),
         { id: "options", icon: "⋯", label: text.run.options, disabled: problem !== null, run: () => askOptions(app, answer, options, next => { options = next; app.refresh(); }) },
       ];
     },
     status() {
-      const { nodes, links } = desk.view, more = desk.view.omitted, counts = nodes.length ? [text.status.nodes(nodes.length + more.nodes), text.status.links(links.length + more.wires)] : [], after = desk.partial ? [text.status.after(Number(upto() ?? 0))] : [];
+      const { totals } = reading ?? {}, counts = totals?.nodes ? [["nodes", text.status.nodes(totals.nodes)], ["links", text.status.links(totals.links)]] : [];
+      const edits = valid && desk.checked ? changes : [];
+      const scalar = ([name]) => ["nodes", "links", "traffic"].includes(name);
+      const capacities = edits.filter(one => !scalar(one)), otherTotals = edits.filter(scalar);
+      const readings = new Map([...counts, ...otherTotals]);
+      const shown = capacities.slice(0, 3), more = capacities.length - shown.length;
+      const openTotals = event => showEditTotals([...capacities, ...otherTotals], event.currentTarget);
+      const good = valid && !check.waiting && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
       // The drawing and its numbers are those of the last text that NetLab accepted.
-      const said = valid ? [...counts, ...counts.length ? after : []] : unbuilt(refusals) ? [text.census.unbuilt, ...counts.length ? [text.census.before] : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
+      const needsMap = unbuilt(refusals), before = needsMap ? text.census.before : text.status.before;
+      const error = needsMap ? text.census.unbuilt : left() === "yaml" ? "" : text.status.errors(refusals.length);
+      const said = valid ? [...readings.values()] : [error, counts.length ? before : ""].filter(Boolean);
       const besides = Object.values(chosenFiles(state())).flat();
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
-      return [...[...said, ...check.waiting || valid && desk.partial && !built.has(row) ? [text.status.check] : []].map(one => element("span", { class: valid || unbuilt(refusals) ? null : "problem" }, one)),
+      if (check.waiting || valid && desk.partial && !built.has(row)) said.push(text.status.check);
+      return [element("div", { class: "model-edit-summary" },
+        ...shown.map(([name, value, short]) => button(shown.length === 3 && short
+          ? element("span", { class: "edit-total-pair" }, ...short.map(part => element("span", {}, part)))
+          : element("span", {}, value), openTotals,
+        { class: "quiet edit-total", title: value, "aria-label": value, "aria-haspopup": "dialog", "data-action": `edit-total:${name}` })),
+        more ? button(text.status.moreTotals(more), openTotals,
+          { class: "quiet more-edit-totals", "aria-haspopup": "dialog", "data-action": "more-edit-totals" }) : ""),
+      element("div", { class: "model-status-state", role: "group", "aria-label": text.status.modelStatus, tabindex: 0 },
+        ...said.map(value => element("span", { class: valid || needsMap ? null : "problem" }, value)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
         valid && desk.view.warnings.length ? button(text.warnings.count(desk.view.warnings.length), () => showWarnings(desk.view.warnings, desk.view.source, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
-        draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : ""];
+        draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : "",
+        good ? element("span", {}, frameText.run.good) : "")];
     },
   };
 }

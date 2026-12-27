@@ -15,6 +15,7 @@ export function focusOn(old, host = document) {
   const same = node => node.tagName === old.tagName && said(node) === said(old);
   const node = old.isConnected ? old : [...host.querySelectorAll("button, a, input, select, [tabindex]")].find(same);
   node?.focus({ preventScroll: true });
+  return node;
 }
 
 /** Changes a part of the page without taking the focus away from the control that a person just used. */

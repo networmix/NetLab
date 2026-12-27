@@ -24,7 +24,15 @@ export const text = {
     running: ({ step, seconds }) => ["Building the map from Census data", ...step ? [`step ${step.index} of ${step.total}`] : [], `${Math.floor(seconds)} s`].join(", "),
     other: "NetLab is building the map of another model.", first: "Build the map first.",
   },
-  status: { nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: n => `After step ${n}`, before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}` },
+  status: {
+    nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: name => `After: ${name}`, whole: "Show the whole network", before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}`,
+    totals: { nodes: "Nodes", links: "Links", capacity: "Total capacity", traffic: "Total traffic" },
+    wholeBlocked: (message, step) => step ? `${step}. ${message}` : message,
+    editTotals: "Edit totals", modelStatus: "Model status", moreTotals: n => `and ${n.toLocaleString("en-US")} more`,
+    direction: (from, to, both = false) => `${from} ${both ? "↔" : "→"} ${to}`,
+    capacity: direction => `Capacity ${direction}`,
+    change: (label, before, now) => `${label} ${before} → ${now}`,
+  },
   find: { any: "Find by name", place: "Find a city, airport or node", node: "Name of a node", show: "Show", nothing: "Nothing found", airport: (code, city, area) => `${code}: ${city}, ${area}`, city: (name, area) => `${name}, ${area}` },
   paste: {
     title: "Paste a list", label: "Links and coordinates, CSV or GML", sample: "BBN RAND 50\nnode BBN 42.36 -71.06", example: "ARPANET, 1971",
@@ -50,7 +58,7 @@ export const text = {
     renamed: (from, to) => `${from} becomes ${to}.`, stars: lines => `A name with * may select other nodes: check line ${lines}.`,
     needPlace: "Choose a city or an empty place.", occupied: name => `${name} already has nodes.`, obstacle: "This place cannot be copied here, but a blueprint in the text can.",
   },
-  as: { title: "AS", name: asn => `AS ${asn}`, none: "No AS", several: "Several", add: "New AS", number: "AS number", need: "Enter a whole number from 1 to 4294967295." },
+  as: { title: "AS", name: asn => `AS ${asn}`, none: "No AS", several: "Several", add: "New AS", number: "AS number", need: "Enter a whole number from 1 to 4294967295.", target: "Assign to", choose: "Choose a node or place." },
   outline: {
     censusUnavailable: "To build a map from Census data, run pip install 'netlab[geography]' in NetLab's Python environment, then choose Census again.",
     title: "Outline", recipe: "Generation", compare: "Compare", metrics: "Metrics", network: "Network", domains: "Routing", demands: "Traffic", failures: "Failures", questions: "Questions", components: "Equipment", units: "Units", vars: "Variables", blueprints: "Blueprints",

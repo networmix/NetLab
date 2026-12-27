@@ -145,6 +145,9 @@ and with `random_failures` over time.
   [guide](ui/README.md) and **Help** in the header explain them. The attributes
   `data-preview-state`, `data-source-id` and the others that 0.11.0 described for browser
   automation are gone.
+- **Run and edit status**: **Run** and **Stop** share a place in the header across the
+  workspace. The status line shows preparation, elapsed time and how many runs have
+  finished. After accepting an edit, NetLab shows which network totals changed.
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
 - **Limits of a calculation**: a study can have more than 32 rows, and the deadline of 180
@@ -326,9 +329,12 @@ and with `random_failures` over time.
   from Results. It asks for the times that the model lacks, says of each value whether it
   is an example, from the model or entered, and lists the lines of the file that will
   change before it saves them. Undo restores the text.
-- **Run** has the lost traffic of a run over time and divides it by failed element, node, AS
-  or demand for the chosen interval. Maintenance shows the work, its stages and what it
-  waited for.
+- **Run** shows the lost traffic of a run over time above the times when each element was
+  down, and divides it by failed element, node, AS or demand for the chosen interval. The
+  events can be sorted by their loss during and after convergence, their convergence time
+  and their lost volume. A run with planned work shows the work on the same time axis, with
+  the traffic of each node at a chosen moment. Maintenance has the stages and what the work
+  waited for. Several runs are listed by the volume that they lost.
 - **Study** can show the runs of one seed on every tab, draw single seeds in Distribution
   and choose one of several questions. A plan without metrics shows what each run delivers
   and loses.
