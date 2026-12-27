@@ -54,6 +54,8 @@ edits, each run is saved to a new directory, and time questions with
   the latitude at the center of the visible map. Nearby nodes in a group
   have a spherical center independent of their names. Model uses the same
   place points on the map and for straight cable length.
+- The map of a model lists nodes without coordinates beside it and says how many
+  links it cannot draw. It never puts such a node at an estimated point.
 - **Study workspace**: opening plans and reading study views reuses a bounded
   pool of local readers. A reader that fails or exceeds a limit is discarded.
 

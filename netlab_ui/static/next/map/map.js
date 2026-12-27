@@ -205,7 +205,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
       const mark = button(item.nodes.length > 1 ? `${item.name} (${item.nodes.length})` : item.name, () => pick(item), { "data-key": item.key, class: isChosen(item) ? "chosen" : null });
       mark.addEventListener("dblclick", () => item.inner && open(item));
       return mark;
-    }), off.length > 40 ? text.more(off.length - 40) : "");
+    }), off.length > 40 ? text.more(off.length - 40) : "", ...now.unplaced ? [element("span", { class: "note" }, text.undrawn(now.unplaced))] : []);
   }
 
   function drawDiagram(paint, id) {

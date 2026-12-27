@@ -4,7 +4,7 @@ const many = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ?
 const measured = (value, unit) => unit ? `${number(value)} ${unit}` : number(value);
 
 export const text = {
-  title: "Network", all: "All places", noPlace: "No place", more: n => `+ ${n}`,
+  title: "Network", all: "All places", noPlace: "No place", more: n => `+ ${n}`, undrawn: n => `${many(n, "link")} not drawn`,
   between: (a, b) => `${a} – ${b}`, along: (a, b) => `${a} → ${b}`,
   nodes: n => many(n, "node"), links: n => many(n, "link"), cables: n => many(n, "cable"),
   omitted: ({ nodes, wires }) => `Not shown: ${many(nodes, "node")}, ${many(wires, "link")}`,

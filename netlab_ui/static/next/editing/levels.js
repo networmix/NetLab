@@ -80,7 +80,8 @@ function described(index, [key, held], before) {
 
 /**
  * The drawing at a path: its items, the bundles of links between them, the cables between places, and the links
- * that leave it. `mappable` tells whether the items stand at different points of a map.
+ * that leave it. `mappable` tells whether the items stand at different points of a map, and `unplaced` counts the
+ * links that a map cannot draw, because an end of theirs has no point.
  */
 export function level(index, at) {
   // A family such as leaf[1], leaf[2] opens into its members, which stand at the same step of the path.
@@ -117,8 +118,9 @@ export function level(index, at) {
     if (a && b && a !== b) join(cables, "cable|", a, b, "cables", cable);
   }
   const spots = items.map(item => item.spot).filter(Boolean), apart = spots.length > 1 && !groupPoint(spots, index.view.mapGroupChord);
+  const unplaced = [...bundles.values()].reduce((sum, { a, b, links }) => sum + (a.spot && b.spot ? 0 : links.length), 0);
   return {
-    at, items, bundles: [...bundles.values()], cables: [...cables.values()], out: [...out.values()], inside,
+    at, items, unplaced, bundles: [...bundles.values()], cables: [...cables.values()], out: [...out.values()], inside,
     nodes: items.reduce((sum, item) => sum + item.nodes.length, 0), mappable: at.length ? apart : spots.length > 0,
   };
 }

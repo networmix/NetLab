@@ -72,3 +72,11 @@ test("family members in separate cities still split when they span cities or mis
     if (left[1] === 12) assert.deepEqual(level(index, ["region[1]"]).items.map(item => item.spot), [[10, 10], [12, 10]]);
   }
 });
+
+test("links to a node without a point are counted, because a map cannot draw them", () => {
+  const places = [{ id: "X", lat: 1, lon: 1, mapPoint: [1, 1] }, { id: "Y", lat: 5, lon: 5, mapPoint: [5, 5] }, { id: "Z" }];
+  const nodes = [node("a", "X"), node("b", "Y"), node("c", "Z"), node("d")];
+  const count = links => level(indexModel(view(nodes, links, places)), []).unplaced;
+  assert.equal(count([link("a", "b")]), 0);
+  assert.equal(count([link("a", "b"), link("a", "c"), link("c", "a"), link("c", "d")]), 3);
+});
