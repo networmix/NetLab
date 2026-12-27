@@ -1,25 +1,34 @@
-// One failure of a record: before it, during convergence and after it. The map, the course of the loss over time and the
-// parts beside them all show the same time. Address: record, question, study, case or run (the failure), at (before,
+// One failure of a record, or the network without failures at the largest scale that fits, which a question about that
+// scale names without a case or a run. A failure is shown before it, during convergence and after it. The map, the course
+// of the loss over time and the parts beside them all show the same time. Address: record, question, study, case or run (the failure), at (before,
 // after or an exact time of the run), event (a time of the event that before and after mean, in a run with several),
-// tab, node (its forwarding table), demand (its path, by name:number or by its name), failure_group (its elements are
+// tab, node (its forwarding table), place (its nodes, or those of a group), cable (its links), demand (its path, by name:number or by its name), failure_group (its elements are
 // marked), link, layer (the color of the map), hide and stacked (what lies over the map, as on the page of a model),
 // loads (compute them), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { readAddress } from "../../frame/address.js";
+import { recordNotice, recordStatus } from "../../frame/record.js";
+import { tip } from "../../frame/tips.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
+import { placeOf } from "../../map/objects.js";
 import { wireKey } from "../../map/network.js";
 import { metric } from "../../metrics/metric.js";
 import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
-import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
-import { causeName } from "../results/page.js";
+import { quantityText } from "../../quantity.js";
+import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
+import { createFinder } from "./finder.js";
+import { groupOf, isCable, sharedName } from "./objects.js";
+import { caseName, caseWord, causeName, failureName } from "../results/page.js";
+import { text as resultsText } from "../results/text.js";
 import { simulate } from "./simulate.js";
 import { text } from "./text.js";
 import { createTimeline } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
-const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label })), own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "hide", "stacked", "loads", "find", "all", "above"];
+const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
+const own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "place", "cable", "layer", "hide", "stacked", "loads", "find", "all", "above"];
 
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
@@ -28,7 +37,8 @@ const runOf = state => {
   return { page: "run", state: at ? { ...run, at } : run };
 };
 /** One level up: from a node or a link to all of them, from a moment of a run to the run, and from another case to the results. */
-export const up = state => state.node || state.link ? { page: "case", state: without(state, "node", "link") }
+const object = ["node", "link", "place", "cable"], holds = state => object.some(name => state[name]);
+export const up = state => holds(state) ? { page: "case", state: without(state, ...object) }
   : back(state) ? back(state)
   : state.run !== undefined && state.at ? runOf(state)
   : { page: "results", state: without(state, "case", "run", ...own) };
@@ -37,8 +47,10 @@ export const up = state => state.node || state.link ? { page: "case", state: wit
 const back = state => state.above ? readAddress(state.above) : null;
 
 /** What stays chosen on the way to the next failure. */
-const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "demand", "find", "all"];
+const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "place", "cable", "demand", "find", "all"];
 const nameOf = causes => causes.map(causeName).join(" + ");
+/** The name of an event in a draw of the demand has the number of the draw. */
+const inDraw = ({ draw }, name) => draw && draw.number !== null ? resultsText.draw.both(draw.number, name) : name;
 /** What changes in a part of a run with several events, in the order of time. */
 const eventsOf = (course, unit) => course.events.map(one => [nameOf([one]), text.changes[one.event]].filter(Boolean).join(" ")).join(", ") || text.event(time(course.start, unit));
 /** What the address says about the failure, as numbers. */
@@ -47,16 +59,28 @@ const asks = state => ({ question: state.question, study: Number(state.study ?? 
 export const failureKey = state => JSON.stringify([state.record, state.revision, asks(state), state.failure_group ?? null]);
 const place = ({ question, study, case: one, run }) => ({ question, study: study || null, case: one, run });
 
+/** The instant before or after a time, which need not be one of them. There is none past the ends. */
+export function beside(instants, exact, by) {
+  const at = exactNumber(exact), place = instants.findIndex(one => one.exact === exact || one.at === at), later = instants.findIndex(one => one.at > at), next = later < 0 ? instants.length : later;
+  return instants[place >= 0 ? place + by : by < 0 ? next - 1 : next];
+}
+
 /** What the map draws: numbers that the answer does not have are left out. `path` says whether the path is drawn. */
 export function drawn(moment, demand, path) {
   // Without paths the ends of a demand are still known.
-  const flow = !moment.path && demand && moment.demands?.rows.find(one => leafKey(one.leaf) === demand);
+  const flow = !moment.path && demand && moment.demands?.chosen;
   const way = flow ? { steps: [], ends: [...flow.from, ...flow.to] } : path && moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to] } : null;
   return { down: moment.down, ...moment.nodes ? { nodes: moment.nodes } : {}, ...moment.loads ? { loads: moment.loads } : {}, ...way ? { path: way } : {} };
 }
 
+/** The parts beside the map. At the largest scale nothing is lost, and what limits the scale comes first. */
+export const partsOf = failure => failure.scale ? scaleParts : usualParts;
+/** The links that limit the scale. */
+export const limiting = failure => (failure.scale?.bottleneck?.boundary?.corridors ?? []).flatMap(one => one.wires);
+
 export function mount(host, app) {
   let known = {}, map = null, timeline = null, looks = {}, waiting = null, typing = null, scene = null;
+  let finder = null;
   let shown = null;  // The visit of the page as it is now. What a button asks for ends with it.
 
   /** Whether the page shows another failure than its address says. Its action is off then. */
@@ -72,7 +96,8 @@ export function mount(host, app) {
     timeline?.destroy();
     map?.destroy();
     known = {};
-    map = timeline = scene = null;
+    finder?.close();
+    map = timeline = scene = finder = null;
   }
 
   // Times ------------------------------------------------------------------------------------------------------------
@@ -101,19 +126,20 @@ export function mount(host, app) {
   }
   const choose = (at, options) => app.move({ at, event: isWord(at) ? event() : null }, options);
   function step(by, now) {
-    const all = instants(), at = now === "after" ? known.failure.time.settled_at : now, i = all.findIndex(one => one.exact === at);
-    const next = all[Math.min(all.length - 1, Math.max(0, i + by))];
-    if (next && next.exact !== at) choose(next.exact, { replace: true });
+    const next = beside(instants(), now === "after" ? known.failure.time.settled_at : now, by);
+    if (next) choose(next.exact, { replace: true });
   }
+
+  /** Whether nothing fails and nothing converges in this draw of the demand. */
+  const stands = () => { const { row, time: course } = known.failure; return Boolean(row.draw) && !row.causes.length && !row.standing && !course?.has_convergence; };
 
   function phases(now) {
     const { time: course, units, is_healthy: healthy } = known.failure;
     if (healthy) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
-    const all = instants(), i = all.findIndex(one => one.exact === (now === "after" ? course?.settled_at : now));
-    const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: all[i + by] ? null : "" });
+    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
+    const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.settled_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now), units.time)), walk(1, "›", text.later)) : "");
   }
@@ -124,24 +150,36 @@ export function mount(host, app) {
   // The parts --------------------------------------------------------------------------------------------------------
   function head() {
     const { row, rank, failures, previous, next, is_healthy: healthy } = known.failure;
-    const go = (to, sign, label) => to ? element("a", { class: "go", href: app.href("case", { record: app.state.record, ...place(to), ...Object.fromEntries(kept.map(name => [name, app.state[name]])) }), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
-    const title = element("h1", {}, known.failure.time?.part ? eventsOf(known.failure.time, known.failure.units.time) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : healthy ? text.healthy : text.title(nameOf(row.causes), row.causes.length));
+    const to = one => app.href("case", { record: app.state.record, ...place(one), ...Object.fromEntries(kept.map(name => [name, app.state[name]])) });
+    const go = (one, sign, label) => one ? element("a", { class: "go", href: to(one), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
+    const title = element("h1", {}, known.failure.time?.part ? inDraw(row, eventsOf(known.failure.time, known.failure.units.time)) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : known.failure.scale ? resultsText.scale(quantityText(known.failure.scale.factor, "ratio"), known.failure.scale.fit) : healthy || !row.causes.length ? caseName(row) : text.title(caseName(row), row.cause_sets ? 1 : row.causes.length));
     const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const above = back(app.state) ?? results();
-    return [upLink(app, above, text.from[above.page] ?? text.back), mark, element("div", { class: "head" }, title,
-      rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back }, go(previous, "‹", text.previous), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next)))];
+    const { weight, same_loss: same, demand_factors: factors } = known.failure, one = caseWord(known.failure.kind), counts = [
+      ...factors?.total === 1 ? [text.factors.of(factors.rows[0].address, quantityText(factors.rows[0].factor, "ratio"))] : row.draw?.traffic ? [text.factors.traffic(quantityText(row.draw.traffic, "ratio"))] : [],
+      ...weight ? [tip(element("span", {}, [weight.kind === "occurrences" ? text.weight.draws(weight.amount, weight.total) : text.weight.chance(percent(weight.share)), weight.study].filter(Boolean).join(" ")), text.weight.tip)] : [],
+      ...same?.next ? [element("a", { href: to(same.next) }, text.sameLoss(same.failures, one))] : [],
+    ];
+    return [upLink(app, above, known.failure.scale && above.page === "results" ? text.scale.back : text.from[above.page] ?? text.back[one]), mark, element("div", { class: "head" }, title,
+      rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back[one] }, go(previous, "‹", text.previous(one)), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next(one)))), counts.length ? element("p", { class: "note counts" }, ...counts.flatMap((one, i) => i ? [" · ", one] : [one])) : "", factors?.total > 1 ? drawnDemands(factors) : ""];
   }
+  /** What each drawn demand offers in this draw, against its mean. */
+  const drawnDemands = ({ total, rows }) => element("details", { class: "history" }, element("summary", {}, text.factors.title(total)),
+    element("table", { class: "facts", "aria-label": text.factors.title(total) }, element("thead", {}, element("tr", {}, element("th", {}, text.factors.demand), element("th", { class: "number" }, text.factors.factor))),
+      element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", {}, one.address), element("td", { class: "number" }, quantityText(one.factor, "ratio")))))),
+    total > rows.length ? element("p", { class: "note" }, text.factors.first(rows.length)) : "");
   /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
-  const results = () => several() || app.state.run !== undefined && app.state.at ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
+  const results = () => known.failure.scale ? { page: "results", state: { record: app.state.record } } : several() || app.state.run !== undefined && app.state.at ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
 
   function figures() {
     const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, settled, fullest, stretch, loss_recorded: recorded } = row;
     // The placement answers for the network after convergence, whatever time is shown.
     const placed = [full(fullest, course), stretch ? metric("case_stretch", text.times(stretch), { share: known.failure.stretch_share, below: course ? text.when.after : null }) : ""];
-    if (whole) return element("div", { class: "figures" }, metric("loss_healthy", after ? percent(after.share) : text.notRecorded), ...placed);
+    const least = row.draw ? "loss_mean_demand" : "loss_healthy";
+    if (whole) return element("div", { class: "figures" }, metric(least, after ? percent(after.share) : text.notRecorded), ...placed);
     return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
-      metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: known.follow = button(text.simulate.run, follow) } : {}),
-      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.duration, units.time)) }) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
+      stands() && !course ? "" : metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: known.follow = button(text.simulate.run, follow) } : {}),
+      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.duration, units.time)) }) : "", base > 0 ? metric(least, percent(base)) : "",
       // While traffic is still lost at the end, the volume only tells how long the simulation is.
       course?.volume > 0 && !(after?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", ...placed);
   }
@@ -149,7 +187,7 @@ export function mount(host, app) {
   function follow() {
     const { key } = known, still = () => key === failureKey(app.state);
     if (!still()) return null;
-    return simulate(app, { ...known.failure, still }, `${text.simulate.run}: ${nameOf(known.failure.row.causes)}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
+    return simulate(app, { ...known.failure, still }, `${text.simulate.run}: ${failureName(known.failure.row)}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
   }
   const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: course ? text.at(text.flow(one.from, one.to), text.when.after.toLowerCase()) : text.flow(one.from, one.to) }) : "";
 
@@ -179,12 +217,12 @@ export function mount(host, app) {
   }
 
   function panel(state, now) {
-    const { failure, moment, network } = known, tab = chosenTab(list, state), all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, leaves, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
-    const parts = {
-      loss: () => lossPanel({ ...all, chosen: state.demand }), demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel(all),
-      links: () => linksPanel({ ...all, chosen: state.link, compute: () => app.move({ loads: 1 }) }),
+    const { failure, moment, network } = known, tab = chosenTab(partsOf(failure), state), enter = () => map.open(placeOf(map.index, { kind: "nodes", address: groupOf(network, state.place) })), all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, leaves, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
+    const panels = {
+      limit: () => limitPanel({ ...all, scale: failure.scale, chosen: state.link }), loss: () => lossPanel({ ...all, chosen: state.demand, drawn: Boolean(failure.row.draw) }), demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, place: state.place, enter }),
+      links: () => linksPanel({ ...all, chosen: state.link, cable: state.cable, either: failure.row.cause_sets && failureName(failure.row), compute: () => app.move({ loads: 1 }) }),
     };
-    return parts[tab]();
+    return panels[tab]();
   }
 
   /** The box that filters the table below it. `found` is what the server or the page has found, and `total` counts without it. */
@@ -203,7 +241,7 @@ export function mount(host, app) {
     const { failure } = known;
     timeline?.destroy();
     timeline = failure.time?.course.length ? createTimeline({
-      course: failure.time, healthy: failure.healthy?.after?.share ?? 0, unit: failure.units.time,
+      course: failure.time, healthy: failure.healthy?.after?.share ?? 0, drawn: Boolean(failure.row.draw), unit: failure.units.time,
       onTime(when, last) {
         // The marker follows the pointer. The network of that time is asked for when it rests.
         const at = before(when);
@@ -213,44 +251,58 @@ export function mount(host, app) {
       },
       onStep: by => step(by, known.now),
       onPick(update) {
-        const i = instants().findIndex(one => one.exact === update.at);
-        app.move({ demand: leafKey(update.leaf), tab: "path", layer: null, at: (instants()[i - 1] ?? instants()[i]).exact, event: null });
+        // The network that the update ended. The next event can end a loss of this one, and its time is not in this part.
+        app.move({ demand: leafKey(update.leaf), tab: "path", layer: null, at: (beside(instants(), update.at, -1) ?? instants()[0]).exact, event: null });
       },
     }) : null;
     scene = { top: element("div", {}), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }) };
-    host.replaceChildren(scene.top, element("div", { class: timeline ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? "", ...history()), element("div", { class: "map-room" }, map.node),
+    host.replaceChildren(scene.top, element("div", { class: timeline ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? "", ...history()), element("div", { class: "map-room" }, finder.node, map.node),
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
 
   function draw(state, now) {
     waits(false);
-    const { failure, moment } = known, tab = chosenTab(list, state);
+    const { failure, moment } = known, list = partsOf(failure), tab = chosenTab(list, state);
     known.now = now;
     known.update = failure.time?.last_updates.find(one => moment.path && leafKey(one.leaf) === leafKey(moment.path.leaf)) ?? null;
     keepFocus(host, () => {
-      scene.top.replaceChildren(...head(), figures());
+      scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures());
       scene.phases.replaceChildren(phases(now));
       scene.parts.replaceChildren(tabs(app, "case", list, { label: text.parts }));
       scene.panel.replaceChildren(...panel(state, now));
     });
     timeline?.show(onAxis(now), known.update);
-    map.mark((failure.group?.wires ?? []).map(wireKey));
+    map.mark([...failure.group?.wires ?? [], ...limiting(failure)].map(wireKey));
     map.show(drawn(moment, state.demand, tab === "path" || Boolean(state.demand)));
     looks = { layer: state.layer ?? null, hide: state.hide ?? null, stacked: state.stacked ?? null };
     map.overlays({ hidden: state.hide?.split(",") ?? [], stacked: state.stacked === "1" });
     map.layer(state.layer === "none" ? null : state.layer);
-    map.select(state.node ? { kind: "node", address: state.node } : state.link ? wireOf(state.link) : null);
+    map.select(chosenObject(state));
   }
   function wireOf(name) {
     const wire = known.network.wires.find(one => one.identity[0] === name);
     return wire ? { kind: "wire", address: wire.identity } : null;
   }
 
-  function selected(object) {
-    const address = object && (Array.isArray(object.address) && object.kind !== "wire" ? object.address[0] : object.address);
-    if (!object) app.move({ node: null, link: null });
-    else if (object.kind.startsWith("node")) app.move({ node: address, link: null, tab: "nodes" });
-    else if (object.kind.startsWith("wire")) app.move({ link: address[0], node: null, tab: "links" });
+  /** What the address has chosen, as an object of the map. */
+  function chosenObject({ node, link, place, cable }) {
+    const { network } = known, isStone = name => network.physical.some(one => one.address === name);
+    if (node) return { kind: "node", address: node };
+    if (link) return wireOf(link);
+    if (cable) return isStone(cable) ? { kind: "physical", address: cable } : null;
+    if (!place) return null;
+    const nodes = groupOf(network, place);
+    return isStone(place) ? { kind: "physical", address: place } : nodes.length ? { kind: "nodes", address: nodes } : null;
+  }
+  const move = change => app.move({ ...Object.fromEntries(object.map(name => [name, null])), ...change });
+
+  function selected(found) {
+    if (!found) { move({}); return; }
+    const { kind, address } = found;
+    if (kind === "node") move({ tab: "nodes", node: address });
+    else if (kind === "nodes") move({ tab: "nodes", place: sharedName(address) });
+    else if (kind.startsWith("wire")) move({ tab: "links", link: kind === "wire" ? address[0] : address[0][0] });
+    else move(isCable(known.network.physical.find(one => one.address === address)) ? { tab: "links", cable: address } : { tab: "nodes", place: address });
   }
 
   // The answers -------------------------------------------------------------------------------------------------------
@@ -262,13 +314,19 @@ export function mount(host, app) {
     // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
     waits(Boolean(known.key) && known.key !== key);
     clearTimeout(waiting);
-    if (!record || !question || Object.values(one).some(Number.isNaN)) {
+    const empty = notice => {
       clear();
-      host.replaceChildren(upLink(app, { page: "results", state: without(state, "case", "run", ...own) }, text.back), element("p", { class: "empty" }, text.none));
-      return;
-    }
+      host.replaceChildren(upLink(app, { page: "results", state: without(state, "case", "run", ...own) }, text.scale.back),
+        notice ? recordNotice(app, notice) : element("p", { class: "empty" }, text.none));
+    };
+    if (!record) { empty(null); return; }
     const { id, revision } = visit.record;
     if (record !== known.record || revision !== known.revision) { clear(); host.replaceChildren(); }
+    const notice = known.id === id ? known.notice : await visit(recordStatus(visit));
+    if (notice?.empty || !question || Object.values(one).some(Number.isNaN)) {
+      empty(notice);
+      return;
+    }
     const ask = (view, more) => visit.request("/screens/record", { id, revision, view, ...more });
     const named = { question, study, ...one };
     const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
@@ -276,35 +334,36 @@ export function mount(host, app) {
     if (known.id !== id || known.revision !== revision) {
       const network = await visit(ask("network"));
       clear();
-      Object.assign(known, { id, record, network, revision });
+      Object.assign(known, { id, record, network, revision, notice });
       map = createMap(element("div", {}), { view: network, onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
         const next = { layer: color === null ? "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
         if (Object.entries(next).some(([key, value]) => value !== looks[key])) app.move(next, { replace: true });
       } });
     }
+    finder ??= createFinder({ network: known.network, choose: move, demands: (query, limit) => shown.request("/screens/record", { id: known.id, revision: known.revision, view: "failure_demands", ...asks(app.state), query, limit }) });
     if (known.key !== key || !isIn(chosen, known.failure.time)) {
       let failure;
       try { failure = await visit(ask("failure", { ...named, ...chosen ? { at: chosen } : {}, ...group ? { failure_group: group } : {} })); } catch (error) {
         // The case that was shown does not stay under the address of one that is refused.
-        if (error.name !== "AbortError") { clear(); host.replaceChildren(upLink(app, up(state), text.back)); }
+        if (error.name !== "AbortError") { clear(); host.replaceChildren(upLink(app, up(state), text.scale.back)); }
         throw error;
       }
-      // An address without a case or a run means the first failure of the question.
-      if (!Object.keys(one).length) { app.move(place(failure), { replace: true }); return; }
+      // An address without a case or a run means the largest scale of the question, or else its first failure.
+      if (!Object.keys(one).length && !failure.scale) { app.move(place(failure), { replace: true }); return; }
       failure.time?.last_updates.forEach(update => { update.when = exactNumber(update.at); });
       Object.assign(known, { key, failure });
       build();
     }
-    const now = state.at ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(list, state);
-    const leaf = routed ? state.demand ? readLeaf(state.demand, known.failure.time.flows?.rows ?? []) : tab === "path" ? known.failure.time.last_updates[0]?.leaf ?? null : null : null;
+    const now = state.at ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
+    const leaf = state.demand ? readLeaf(state.demand, known.failure.time?.flows?.rows ?? known.network.demands.map(one => ({ leaf: [one.address, 0] }))) : routed && tab === "path" ? known.failure.time.last_updates[0]?.leaf ?? null : null;
     try { known.moment = await visit(ask("failure_moment", {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && tab === "nodes" ? { node: state.node } : {},
     })); } catch (error) {
       // A page that has shown nothing yet leads back instead of standing empty.
-      if (error.name !== "AbortError" && !scene.top.childElementCount) { const above = back(state) ?? results(); clear(); host.replaceChildren(upLink(app, above, text.from[above.page] ?? text.back)); }
+      if (error.name !== "AbortError" && !scene.top.childElementCount) { const above = back(state) ?? results(); clear(); host.replaceChildren(upLink(app, above, text.from[above.page] ?? text.scale.back)); }
       throw error;
     }
     draw(state, now);
   }
-  return { show, up: state => state.node || state.link || state.above || !known.failure ? up(state) : results() };
+  return { show, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
 }

@@ -141,7 +141,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
   function cable(group) {
     const said = look.cable(group), thin = now.cables.length > 40, offset = thin ? 3.5 : 7;
     const beside = said.gap ? -offset : isStacked() ? 0 : offset, parts = aside(lineOf(group.a, group.b, stack().routes), beside);
-    return pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, said.said,
+    return pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", said.either && "either", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, said.said,
       svg("path", { class: "line", d: pathOf(parts) }), ...said.failed ? [cross(pointAt(parts, length(parts) / 2))] : []);
   }
   const drawnCables = () => showsCables() ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];
@@ -246,7 +246,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
       return node;
     };
     const key = (name, label) => element("span", {}, element("i", { class: name }), element("span", {}, label));
-    const rows = [...layer ? [element("strong", {}, text.layers[layer.id]), ...parts.map(row)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [],
+    const rows = [...layer ? [element("strong", {}, text.layers[layer.id]), ...parts.map(row)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note" }, text.omitted(network.omitted))] : []];
     legend.hidden = !rows.length;
     keepFocus(legend, () => legend.replaceChildren(...rows));

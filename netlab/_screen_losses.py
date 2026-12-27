@@ -289,7 +289,13 @@ def losses_block(
             for item in facts["limits"]:
                 name = item["key"]
                 column = limits.setdefault(
-                    name, {"key": name, "text": item["text"], "priorities": []}
+                    name,
+                    {
+                        "key": name,
+                        "text": item["text"],
+                        "priorities": [],
+                        "over": "together",
+                    },
                 )
                 touched = column["priorities"]
                 touched.extend(p for p in item["priorities"] if p not in touched)
@@ -324,7 +330,13 @@ def losses_block(
         "notes": _notes(study, variants, rows, lines, significance),
         "priorities": list(priorities.values()),
         "columns": [
-            {"key": key, "label": label, "note": note}
+            {
+                "key": key,
+                "label": label,
+                "note": note,
+                # The draws add up over the points, and the other numbers do not.
+                "over": "together" if key == "losing" else "median",
+            }
             for key, (label, note) in columns.items()
         ],
         "limits": list(limits.values()),

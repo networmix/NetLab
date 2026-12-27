@@ -1766,8 +1766,11 @@ def _compare(
             "Rows from a declared study require their StudyPlan for comparison"
         )
     receipts = study.receipts if study is not None else None
-    if receipts is not None and receipts.keys() != keys.keys():
-        raise ValueError("Publication receipts must cover exactly the planned rows")
+    if receipts is not None and inventory is None and receipts.keys() != keys.keys():
+        raise ValueError(
+            f"The study is unfinished: {len(receipts)} of {len(keys)} rows are "
+            "published. Finish it, or read what there is with read_study"
+        )
     if trusted:
         _check_source_versions(plan)
     probabilities = tuple(levels.values())

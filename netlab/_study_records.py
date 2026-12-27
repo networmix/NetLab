@@ -165,7 +165,13 @@ def _inventory(
                 )
             unassigned.append(found)
             continue
-        if found.revision is not None and (
+        if found.revision is not None and target not in receipts:
+            found = _refuse(
+                found,
+                "record-not-published",
+                f"{path}: the plan has no publication receipt for row {target!r}",
+            )
+        elif found.revision is not None and (
             found.row != target or found.revision != receipts[target]
         ):
             found = _refuse(

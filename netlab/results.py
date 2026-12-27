@@ -996,17 +996,7 @@ class Case:
                 for row in self._live.study.delivery(self.index)
             )
         if self._kind == "placement":
-            return tuple(
-                Leaf(
-                    row["demand"],
-                    row["expansion"],
-                    tuple(row["sources"]),
-                    tuple(row["destinations"]),
-                    self._rate(row["result"]["delivered_units"]),
-                    self._rate(row["offered_units"]),
-                )
-                for row in self._case["rows"]
-            )
+            return self._recorded_leaves()
         ordinals: Counter[str] = Counter()
         leaves = []
         for row in self._case["pairs"]:
@@ -1023,6 +1013,20 @@ class Case:
             )
             ordinals[name] += 1
         return tuple(leaves)
+
+    def _recorded_leaves(self) -> tuple[Leaf, ...]:
+        """The leaves in the record of a placement, or of a scale search where it fits."""
+        return tuple(
+            Leaf(
+                row["demand"],
+                row["expansion"],
+                tuple(row["sources"]),
+                tuple(row["destinations"]),
+                self._rate(row["result"]["delivered_units"]),
+                self._rate(row["offered_units"]),
+            )
+            for row in self._case["rows"]
+        )
 
     def _traffic_units(
         self, by_leaf: bool
@@ -2616,12 +2620,14 @@ class Batch(Mapping[str, Run]):
     """The published runs of a batch by row name, in the order they were submitted.
 
     ``plan`` has the jobs as they were run. ``study`` is the plan of a declared
-    study, or None if the batch was run without a report.
+    study, or None if the batch was run without a report. ``plan_sha256`` is the
+    digest of its file, if ``run_jobs`` was given a path for it.
     """
 
     _runs: Mapping[str, Run | _PublishedRow] = field(repr=False)
     _plan: tuple[ModelJob, ...] = field(repr=False)
     study: StudyPlan | None
+    plan_sha256: str | None
     _generated: frozenset[str] = field(repr=False)
 
     def __init__(
@@ -2630,6 +2636,7 @@ class Batch(Mapping[str, Run]):
         plan: tuple[ModelJob, ...],
         *,
         study: StudyPlan | None = None,
+        plan_sha256: str | None = None,
         generated: frozenset[str] = frozenset(),
     ) -> None:
         order = tuple(job.row for job in plan)
@@ -2644,6 +2651,7 @@ class Batch(Mapping[str, Run]):
         )
         object.__setattr__(self, "_plan", deepcopy(plan))
         object.__setattr__(self, "study", study)
+        object.__setattr__(self, "plan_sha256", plan_sha256)
         object.__setattr__(self, "_generated", generated)
 
     @property

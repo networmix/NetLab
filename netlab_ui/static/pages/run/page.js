@@ -2,6 +2,7 @@
 import { chooser, exactText } from "../../dom.js";
 import { nameText, quantityText, timeText, timeTexts } from "../../quantity.js";
 import { element, input } from "../../frame/controls.js";
+import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { lossChart } from "./chart.js";
@@ -14,6 +15,8 @@ const value = (label, amount) => element("div", { role: "group", "aria-label": l
   element("dt", {}, label), element("dd", { role: "status" }, amount));
 const span = bounds => timeTexts(bounds).join(" – ");
 const query = value => value == null || !/^\d+$/.test(value) ? value : Number(value);
+/** The name of a run, as in the list of the results. */
+const titleOf = (run, draw) => draw ? text.drawn(run, draw.number === null ? text.mean : text.draw(draw.number)) : text.title(run);
 const serial = value => JSON.stringify(value);
 
 export const up = state => state.from || state.to
@@ -177,6 +180,11 @@ export function mount(host, app) {
     }
     host.append(element("p", { role: "status" }, text.loading));
     const file = visit.record;
+    const notice = await visit(recordStatus(visit));
+    if (notice?.empty) {
+      host.replaceChildren(back, recordNotice(app, notice));
+      return;
+    }
     const data = await visit.request("/screens/run", {
       id: file.id, question: state.question, study: query(state.study), run: query(state.run),
       start: state.from, end: state.to, at: state.at, revision: file.revision, offset: query(state.offset), work_offset: query(state.work_offset),
@@ -184,7 +192,7 @@ export function mount(host, app) {
       network_revision: network?.record === state.record ? network.revision : "new",
     });
     if (!data.questions.length) {
-      host.replaceChildren(back, element("p", { class: "empty" }, text.none));
+      host.replaceChildren(back, notice ? recordNotice(app, notice) : element("p", { class: "empty" }, text.none));
       return;
     }
     const address = { record: state.record, question: data.question, study: data.study, run: data.run };
@@ -217,10 +225,11 @@ export function mount(host, app) {
       data.studies.length > 1 ? chooser(text.study, "run-study",
         data.studies.map(item => [String(item.index), item.name || `${text.unnamed} ${item.index + 1}`]), String(data.study),
         study => change({ study, run: null })) : "",
-      data.runs.length > 1 ? chooser(text.whole, "run-number", data.runs.map(item => [String(item.index), text.title(item.number)]),
+      data.runs.length > 1 ? chooser(text.whole, "run-number", data.runs.map(item => [String(item.index), titleOf(item.index, item.draw)]),
         String(data.run), run => change({ run })) : "",
     ];
-    host.replaceChildren(back, element("h1", {}, text.title(data.number)),
+    host.replaceChildren(back, element("h1", {}, titleOf(data.run, data.draw)),
+      recordNotice(app, notice),
       element("div", { class: "run-choices" }, ...choices),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
       element("dl", { class: "run-values" },

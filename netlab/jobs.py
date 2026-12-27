@@ -62,7 +62,7 @@ if TYPE_CHECKING:
 
     from .artifacts import _OutputParent
     from .inputs import _Inputs, _Location
-    from .plan import _Preparation
+    from .plan import StudyPlan, _PlanFile, _Preparation
     from .results import (
         Batch,
         Issue,
@@ -2055,6 +2055,7 @@ def _run_jobs(
     cancel: Event | None,
     targets: Mapping[str, _AtomicTarget],
     previous: Mapping[str, Path],
+    plan_file: _PlanFile | None,
 ) -> Batch:
     from .plan import _bind_study, _finish_study, _prepare_study, _require_model
     from .results import Batch, _PublishedRow
@@ -2083,9 +2084,28 @@ def _run_jobs(
         if cancel is not None and cancel.is_set() and len(records) < len(jobs):
             raise _BatchCancelled
 
+    # A plan that cannot be written is an error of the finished study.
+    kept = preparation is not None and not preparation.unrepresentable
     receipts: dict[str, str] = {}
+    unsaved = False
+
+    def study_so_far() -> StudyPlan:
+        assert preparation is not None
+        return _finish_study(
+            preparation,
+            tuple(plan.values()),
+            receipts,
+            {name for name, result in records.items() if result.status == "refused"},
+        )
+
+    def save_plan() -> None:
+        nonlocal unsaved
+        if plan_file and kept and unsaved:
+            plan_file.write(study_so_far())
+            unsaved = False
 
     def publish(job: ModelJob, record: _JobRecord | _SealedJob) -> None:
+        nonlocal unsaved
         check_cancelled()
         target = targets.get(job.row)
         if preparation is not None:
@@ -2094,6 +2114,8 @@ def _run_jobs(
                 job.row,
                 record.record if isinstance(record, _SealedJob) else record,
             )
+        if plan_file and kept and not records:
+            plan_file.declare(study_so_far())
         run = _publish(
             job,
             record,
@@ -2106,6 +2128,9 @@ def _run_jobs(
         records[job.row] = run
         if preparation is not None:
             receipts[job.row] = run.content_sha256
+            unsaved = True
+            if len(receipts) < len(jobs) and plan_file and plan_file.due:
+                save_plan()
         emit(
             JobEvent(
                 "published",
@@ -2146,26 +2171,29 @@ def _run_jobs(
                 previous=previous,
             )
     except _BatchCancelled:
+        save_plan()
         for job in jobs:
             if job.row not in records:
                 emit(JobEvent("cancelled", job.row, None, None))
         raise CancelledError from None
+    except BaseException:
+        save_plan()
+        raise
 
     effective = tuple(plan.values())
-    study = (
-        _finish_study(
-            preparation,
-            effective,
-            receipts,
-            {name for name, result in records.items() if result.status == "refused"},
-        )
-        if preparation is not None
-        else None
-    )
+    study = None if preparation is None else study_so_far()
+    if plan_file is not None and study is not None:
+        plan_file.write(study)
     generated = frozenset(
         job.row for job in jobs if job.row in builds and plan[job.row].build_steps
     )
-    return Batch(records, effective, study=study, generated=generated)
+    return Batch(
+        records,
+        effective,
+        study=study,
+        plan_sha256=None if plan_file is None else plan_file.sha256,
+        generated=generated,
+    )
 
 
 def run_jobs(
@@ -2183,6 +2211,7 @@ def run_jobs(
     input_max_bytes: int | None = None,
     overwrite: bool = False,
     previous: Mapping[str, Path] | None = None,
+    plan_path: str | Path | None = None,
 ) -> Batch:
     """Run independent rows in worker processes and publish each one when it is done.
 
@@ -2200,6 +2229,12 @@ def run_jobs(
     the start in the worker until the result is received. Setting ``cancel`` stops
     the work that is left and keeps the published records. If any row is then
     unpublished, ``concurrent.futures.CancelledError`` is raised.
+
+    With ``plan_path`` the plan of a declared study is saved there before the first
+    record, and replaced as a whole while rows are published. An interrupted batch so
+    leaves a plan with the receipts of the rows that it published. The batch has the
+    digest of the finished plan as ``plan_sha256``. With ``overwrite=True`` the new plan
+    replaces the old one first, and the records of the old study no longer count.
 
     ``on_event`` is called on the thread of the caller. ``project_run`` can take a
     few values from each checked ``Run``; it has to be picklable. The ``published``
@@ -2265,6 +2300,13 @@ def run_jobs(
         if inputs is not None or output_parent is not None or not overwrite
         else None
     )
+    plan_file = None
+    if plan_path is not None:
+        from .plan import _PlanFile
+
+        plan_file = _PlanFile(
+            Path(plan_path), output_parent=output_parent, overwrite=overwrite
+        )
     prior_submission = any(job._inputs is not None for job in normalized_rows)
     normalized, builds, refused = _prepare_jobs(
         normalized_rows,
@@ -2316,4 +2358,5 @@ def run_jobs(
         cancel=cancel,
         targets=targets,
         previous=earlier,
+        plan_file=plan_file,
     )

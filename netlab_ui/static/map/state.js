@@ -1,6 +1,7 @@
 // What a case or a moment of a run adds to a network: what failed, how full the links are, what each node receives,
 // and the way of one demand. Everything is named by the addresses of `topology_view`:
-//   down:  { nodes: [address], wires: [identity], physical: [address] }
+//   down:  { nodes: [address], wires: [identity], physical: [address], either: [[address], [address]] }, where `either` has
+//          alternatives: the elements of one of its lists failed, and it is not known of which
 //   loads: [{ wire: identity, directions: [[load, capacity], [load, capacity]], utilization: [{ share }, { share }] }]
 //   nodes: [{ node: address, offered, delivered, loss_share }]
 //   path:  { steps: [{ wire: identity, from: node, to: node, kind: "now" | "old" | "blackhole" | "loop" }], ends: [node] }
@@ -15,7 +16,7 @@ function share(utilization) {
 }
 
 export function readState(state, network) {
-  const down = { nodes: new Set(state?.down?.nodes), wires: new Set((state?.down?.wires ?? []).map(wireKey)), physical: new Set(state?.down?.physical) };
+  const down = { nodes: new Set(state?.down?.nodes), wires: new Set((state?.down?.wires ?? []).map(wireKey)), physical: new Set(state?.down?.physical), either: new Set(state?.down?.either?.flat()) };
   const loads = new Map((state?.loads ?? []).map(({ wire, directions, utilization }) => [wireKey(wire), { directions, share: share(utilization) }]));
   const received = new Map((state?.nodes ?? []).map(one => [one.node, one])), { rate } = network.units;
   const failedLink = link => down.wires.has(link.key);
@@ -24,7 +25,7 @@ export function readState(state, network) {
   function item({ name, nodes, placeId }) {
     const gone = nodes.filter(node => down.nodes.has(node.id)).length, known = nodes.map(node => received.get(node.id)).filter(Boolean);
     const [offered, delivered] = ["offered", "delivered"].map(key => known.reduce((sum, one) => sum + one[key], 0));
-    const failed = down.physical.has(placeId) || nodes.length > 0 && gone === nodes.length, some = failed || !gone ? null : text.someFailed(gone, nodes.length);
+    const failed = down.physical.has(placeId) || nodes.length > 0 && gone === nodes.length, some = failed ? null : gone ? text.someFailed(gone, nodes.length) : down.either.has(placeId) ? text.either : null;
     const lines = [nodes.length === 1 && nodes[0].id === name ? name : `${name}, ${text.nodes(nodes.length)}`, failed ? text.failed : some, known.length ? text.received(delivered, offered, rate) : null];
     const missing = known.length === 1 ? known[0].loss_share ?? 0 : offered > 0 ? 1 - delivered / offered : 0;
     return { failed, some, missing: Math.max(0, missing), said: lines.filter(Boolean).join("\n") };
@@ -43,11 +44,11 @@ export function readState(state, network) {
   }
 
   function cable({ a, b, cables }) {
-    const failed = cables.every(one => down.physical.has(one.id));
+    const failed = cables.every(one => down.physical.has(one.id)), either = !failed && cables.some(one => down.either.has(one.id));
     const missing = [...new Set(cables.flatMap(one => one.missing ?? []))];
-    return { failed, gap: missing.length > 0, said: [`${text.between(a.name, b.name)}, ${text.cables(cables.length)}`,
+    return { failed, either, gap: missing.length > 0, said: [`${text.between(a.name, b.name)}, ${text.cables(cables.length)}`,
       ...missing.length ? [text.unplaced(missing.join(", "))] : [],
-      ...cables.slice(0, 6).map(one => down.physical.has(one.id) ? `${one.id}: ${text.failed}` : one.id)].join("\n") };
+      ...cables.slice(0, 6).map(one => down.physical.has(one.id) ? `${one.id}: ${text.failed}` : down.either.has(one.id) ? `${one.id}: ${text.either}` : one.id)].join("\n") };
   }
-  return { item, bundle, cable, loads, path: state?.path ?? null, shows: { down: Object.values(down).some(set => set.size), nodes: received.size > 0 } };
+  return { item, bundle, cable, loads, path: state?.path ?? null, shows: { down: [down.nodes, down.wires, down.physical].some(set => set.size), either: down.either.size > 0, nodes: received.size > 0 } };
 }

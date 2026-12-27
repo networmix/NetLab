@@ -4,11 +4,12 @@ import test from "node:test";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/pages/study/cases.js";
 import { stepAt } from "../../../netlab_ui/static/pages/study/curve.js";
 import { apart, least, leftOut } from "../../../netlab_ui/static/pages/study/compare.js";
+import { added, limits } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts } from "../../../netlab_ui/static/pages/study/page.js";
-import { added, limits } from "../../../netlab_ui/static/pages/study/growth.js";
 import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
+import { caseOf, csvName } from "../../../netlab_ui/static/pages/tables/page.js";
 
 class Node {
   constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, style: {} }); }
@@ -28,6 +29,8 @@ const metric = (name, points, more = {}) => ({ metric: name, label: name, units:
 test("near medians are rounded, and a small effect does not read as none", () => {
   assert.equal(medianOf(share, { median: { exact: "7596400001/10000000000", approx: 0.7596400001 }, text: "75.96400001%" }), "75.96%");
   assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { approx: 1.53 }, text: "1.53" }), "1.530×");
+  // A scale that fits brings its text, so that it never reads as the next one.
+  assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { exact: "10009/10000", approx: 1.0009, text: "1.0009" } }), "1.0009×");
   assert.equal(medianOf(share, { median: null, text: "none (0 of 5)" }), "none (0 of 5)");
   const effect = (normalization, approx) => ({ normalization, estimate: { approx }, text: "exact" });
   assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10].map(one => effectText(effect("difference", one), true)), ["+8.95 pp", "−8.95 pp", "0.00 pp", "<0.01 pp"]);
@@ -127,6 +130,36 @@ test("two variants with one label keep their own shares and links", () => {
   assert.deepEqual(links.map(one => [one.textContent, one.attributes.href]), [["25.00%", "rows of 20"], ["75.00%", 'rows of "20"']]);
 });
 
+test("growth names the way of the traffic and the scale that does not fit, and opens the largest one", () => {
+  const ratio = (exact, approx) => ({ exact, approx, unit: null, text: String(approx) }), rate = (exact, approx) => ({ exact, approx, unit: "Gb/s" }), ref = { record_revision: "r", question: "growth", study_index: 0, case_index: 0 };
+  const row = direction => ({ variant_key: "a", coordinates: {}, status: "established", text: [""], scale: ratio("127/100", 1.27), next_scale: ratio("32/25", 1.28), ref,
+    boundary: { direction, limit: ratio("127/100", 1.27), capacity: rate("160/1", 160), needed_next: rate("160001/1000", 160.001), corridors: [{ ends: ["Denver", "Chicago"], load: rate("1/1", 1), capacity: rate("160/1", 160) }] } });
+  const drawn = (one, link = found => `case of ${found.question}`) => limits({ axis: "design", variants: [{ label: "a", variant_key: "a" }], bottleneck: { boundaries: [{ name: "Denver", rows: [one] }], unnamed: [] } }, link);
+  assert.ok(drawn(row("out")).textContent.includes("Denver → Chicago") && drawn(row("in")).textContent.includes("Chicago → Denver"));
+  assert.ok(drawn(row("in")).textContent.includes("160.001 Gb/s at 1.28×"));
+  assert.deepEqual(drawn(row("in")).find("a").map(one => one.attributes.href), ["case of growth"]);
+  assert.ok(!drawn({ ...row("in"), scale: null }).find("a").length && !drawn(row("in"), () => null).find("a").length);
+});
+
+test("shares of draws say that they take the seeds together, and the other numbers that they are medians", () => {
+  const rows = [{ label: "a", draws: 80, runs: { used: 2, planned: 2 }, limits: {}, classes: [{ priority: null, cells: { losing: { text: "51.0%" }, volume: { text: "21.1%" } } }] }].map(row => ({ ...row, classes: row.classes.map(one => ({ ...one, cells: Object.fromEntries(Object.entries(one.cells).map(([key, cell]) => [key, { ...cell, note: null, runs: { used: 2, planned: 2 } }])) })) }));
+  const columns = [{ key: "losing", label: "Draws losing traffic", over: "together" }, { key: "volume", label: "Volume lost", over: "median" }];
+  const heads = point_count => often({ point_count, point_label: "seeds", draw_losses: { priorities: [null], columns, notes: [], limits: [], rows } }).find("th").slice(1, 3).map(one => one.textContent);
+  assert.deepEqual(heads(2), ["Draws losing traffic seeds together", "Volume lost median of seeds"]);
+  assert.deepEqual(heads(1), ["Draws losing traffic", "Volume lost"]);
+});
+
+test("the name of a saved table says that runs are missing", () => {
+  assert.deepEqual([{ used: 6, planned: 6 }, { used: 1, planned: 6 }].map(runs => csvName("cases.csv", runs)), ["cases.csv", "cases-1-of-6-runs.csv"]);
+});
+
+test("a row of a table opens the case that the page of a case can show", () => {
+  const case_ref = { case_index: 3 }, lost = { reason: "placement-unavailable" }, scale = { exact: "2/1", approx: 2 };
+  assert.deepEqual(caseOf({ case_ref, lost: { exact: "0/1" }, scale: lost }), { case: 3 });
+  assert.deepEqual(caseOf({ case_ref, lost, scale, healthy: true }), {});
+  for (const row of [{ case_ref, lost, scale, healthy: false }, { case_ref, lost, scale: { reason: "no-feasible-scale" }, healthy: true }, { lost }]) assert.equal(caseOf(row), null);
+});
+
 test("a value of every type comes back from the address", () => {
   for (const one of [{ type: "bool", value: true }, { type: "bool", value: false }, { type: "null", value: null }, { type: "str", value: "a:b" }]) assert.deepEqual(readKey(written(one)), one);
 });
@@ -183,7 +216,8 @@ test("Growth marks a boundary that only appears to hold the network", () => {
   const variants = [{ variant_key: "old", label: "Original" }, { variant_key: "new", label: "Added capacity" }];
   const nearest = { variant_key: "old", coordinates: {}, status: "unestablished", text: ["nearest boundary only"] };
   const established = { variant_key: "new", coordinates: {}, status: "established", text: ["established"] };
-  const bottleneck = { boundaries: [{ name: "Link A–B", rows: [{ ...nearest, boundary: { corridors: [] } }, { ...established, boundary: { corridors: [] } }] }], unnamed: [] };
+  const rate = approx => ({ approx, exact: `${approx}/1`, unit: "Gb/s" }), boundary = { capacity: rate(10), needed_next: rate(11), corridors: [] };
+  const bottleneck = { boundaries: [{ name: "Link A–B", rows: [{ ...nearest, boundary }, { ...established, boundary }] }], unnamed: [] };
   const rows = limits({ bottleneck, variants }, () => null).find("tbody")[0].find("tr");
   assert.deepEqual(rows[0].find("p").map(one => [one.attributes.class, one.textContent]), [["unknown", "Nearest boundary only"]]);
   assert.deepEqual(rows[1].find("p"), []);

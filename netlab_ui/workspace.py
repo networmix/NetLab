@@ -153,9 +153,11 @@ def _input_change_issues(
 
 _FAILURE = {"question", "study", "case", "run", "at"}
 _RECORD_VIEWS: dict[str, AbstractSet[str]] = {
+    "record_status": frozenset(),
     "network": frozenset(),
     "failures": {"question", "study", "query", "limit"},
     "failure": _FAILURE | {"failure_group"},
+    "failure_demands": (_FAILURE - {"at"}) | {"query", "limit"},
     "failure_moment": _FAILURE | {"event", "loads", "leaf", "node", "query", "limit"},
 }
 
@@ -932,12 +934,20 @@ class Workspace:
     def result_files(self, body: object) -> dict:
         """The plans and run records of the project, without the records of a plan.
 
-        A folder that has a plan is a study, and the plan stands for its records.
+        A folder that has a plan is a study, and the plan stands for its records. The
+        plan of the running study changes with every row, so it waits for the end.
         """
         _body(body, frozenset())
         with self._changed:
             if self._single is not None:
                 return {"files": [], "truncated": False}
+            with self._progress:
+                job = self._job
+                changing = (
+                    None
+                    if job is None or job.status in _TERMINAL
+                    else Path(job.location).name
+                )
             folders: deque[Relative] = deque([()])
             found, truncated = [], False
             while folders:
@@ -949,7 +959,11 @@ class Workspace:
                     continue
                 truncated |= limited
                 folders.extend((*folder, n) for n, kind in listed if kind == "folder")
-                plans = [name for name, kind in listed if kind == "plan"]
+                plans = [
+                    name
+                    for name, kind in listed
+                    if kind == "plan" and folder != (changing,)
+                ]
                 names = plans or [name for name, kind in listed if kind == "run"]
                 kind = "plan" if plans else "run"
                 found.extend(_Entry((*folder, name), kind) for name in names)
@@ -1413,6 +1427,19 @@ class Workspace:
                 for row in (row for one in reply["variants"] for row in one["rows"]):
                     found = state.artifacts.get(row["revision"])
                     row["record"] = found and "/".join(found[0].relative)
+            if action in {"variants", "table"} and not isinstance(reply, str):
+                notices = [row for row in state.summaries.values() if row.get("notice")]
+                if notices:
+                    reply["record_notices"] = {
+                        "total": len(notices),
+                        "rows": [
+                            {
+                                "row": row["row"],
+                                **self._record_notice_view(project, row["notice"]),
+                            }
+                            for row in notices[:25]
+                        ],
+                    }
             if reply.get("source") is not None:
                 records = state.summaries.values()
                 fact = next(iter(records))["source"]
@@ -1700,6 +1727,43 @@ class Workspace:
             pass
         return None
 
+    @staticmethod
+    def _record_notice_view(project: ProjectFiles, notice: dict) -> dict:
+        """Only offer links to model files in the open project."""
+
+        def model_path(location: str | None) -> str | None:
+            if not location:
+                return None
+            path = Path(normpath(location))
+            if path.is_absolute():
+                if not path.is_relative_to(project.path):
+                    return None
+                path = path.relative_to(project.path)
+            if not path.parts or ".." in path.parts:
+                return None
+            try:
+                if project.kind(path.parts) == "model":
+                    return path.as_posix()
+            except (WorkspaceError, OSError):
+                pass
+            return None
+
+        source = model_path(notice["source"])
+        return {
+            **notice,
+            "source": source,
+            "issues": [
+                {
+                    **issue,
+                    "places": [
+                        {**place, "file": model_path(place.get("source"))}
+                        for place in issue.get("places", ())
+                    ],
+                }
+                for issue in notice["issues"]
+            ],
+        }
+
     def screen_record(
         self, body: object, *, abandoned: Callable[[], bool] | None = None
     ) -> dict:
@@ -1744,6 +1808,10 @@ class Workspace:
                 reply["source"]["id"] = (
                     None if path is None else self._study_source_id(project, path)
                 )
+        if view in {"record_status", "failures"} and reply["notice"] is not None:
+            with self._changed:
+                check_current()
+                reply["notice"] = self._record_notice_view(project, reply["notice"])
         return reply
 
     def screen_inputs(self, body: object) -> dict:

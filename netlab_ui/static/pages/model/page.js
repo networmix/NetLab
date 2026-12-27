@@ -49,8 +49,10 @@ export function mount(host, app, { work: make = createWork } = {}) {
       large.show(state);
       return null;
     }
+    // A file that was open before is not read again, and until the page counts as shown nothing in it takes the focus.
+    visit.opened();
     display(null);
-    work.show(state);
+    work.show(state, visit);
     return null;
   }
   return { show, up, menu: () => problem ? [] : part().menu(), actions: () => problem ? [] : part().actions(), status: () => problem ? [] : part().status() };

@@ -371,6 +371,8 @@ def _metrics(
         texts = _value_texts(view["metric"], amounts)
         for point, text in zip(known, texts, strict=True):
             point["text"] = text
+        if view["metric"] == "alpha_star":
+            _write_scales(view["variants"], known, ready.values())
         for point in points:
             if not point["included"]:
                 point.setdefault("reason", _NO_PAIR)
@@ -390,6 +392,33 @@ def _metrics(
                 )
         views.append(view)
     return views
+
+
+def _write_scales(
+    variants: Sequence[Object], points: Sequence[Object], rows: Iterable[ScreenRow]
+) -> None:
+    """Write healthy scales so that none reads as the next probe of its search."""
+    from ._view_summary import scale_quantity
+
+    digits = max(
+        (
+            entry.readings["scale"].digits or 0
+            for row in rows
+            for entry in row.observations
+            if entry.healthy and "scale" in entry.readings
+        ),
+        default=0,
+    )
+    if not digits:
+        return
+    for point in points:
+        point["text"] = scale_quantity(Fraction(_amount(point["value"])), digits)[
+            "text"
+        ]
+    for item in variants:
+        if item["median"] is not None and not item["median"].get("status"):
+            item["median"] = scale_quantity(Fraction(_amount(item["median"])), digits)
+            item["text"] = item["median"]["text"]
 
 
 def _amount(value: Mapping[str, Any]) -> Fraction | float:

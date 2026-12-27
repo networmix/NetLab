@@ -17,7 +17,7 @@ import signal
 import subprocess
 import sys
 import sysconfig
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, nullcontext, suppress
 from importlib import import_module, metadata
 from importlib.resources import files as package_files
@@ -25,7 +25,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from traceback import extract_tb
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     Browser,
@@ -134,6 +134,30 @@ def cancelled_preview(response: Response) -> bool:
     )
 
 
+def incomplete_keyboard_demand(path: str, status: int, body: str) -> bool:
+    """A demand added before the first drawing has no nodes to take its ends from."""
+    if path != "/api/v1/preview/drawing" or status != 400:
+        return False
+    try:
+        error = json.loads(body)["error"]
+        found = [
+            (issue["rule"], tuple(place["key_path"]))
+            for issue in error["issues"]
+            for place in issue["places"]
+        ]
+        return (
+            error["code"] == "invalid"
+            and len(error["issues"]) == 2
+            and sorted(found)
+            == [
+                ("type", ("demands", "demand", "destination")),
+                ("type", ("demands", "demand", "source")),
+            ]
+        )
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 @contextmanager
 def browser_context(
     browser: Browser | BrowserType, *, touch: bool = False
@@ -160,6 +184,7 @@ def workspace(
     *,
     touch: bool = False,
     address: str | None = None,
+    allow_refusal: Callable[[str, int, str], bool] | None = None,
 ) -> Iterator[Page]:
     home = directory / "home"
     home.mkdir(parents=True, mode=0o700)
@@ -212,7 +237,17 @@ def workspace(
                         and (path, status) != ("/favicon.ico", 404)
                         and not cancelled_preview(response)
                     ):
-                        errors.append(f"HTTP {status} for {path}")
+                        detail = ""
+                        if 400 <= status < 500:
+                            try:
+                                body = response.text()
+                            except Exception as error:
+                                detail = f"\nCould not read the response body: {error}"
+                            else:
+                                if allow_refusal and allow_refusal(path, status, body):
+                                    return
+                                detail = f"\n{body[:2400]}"
+                        errors.append(f"HTTP {status} for {path}{detail}")
 
                 def console_seen(message: ConsoleMessage) -> None:
                     # Check Chromium's HTTP diagnostics through response_seen.
@@ -1092,6 +1127,14 @@ def record_with_cables(page: Page, record: str) -> None:
         expect(page).to_have_url(re.compile("demand=sync"))
         expect(page.locator("tr.chosen")).to_contain_text("DC1 → DC2")
         expect(page.locator(".map-room .way-end")).to_have_count(2)
+        # Any object of the network can be found, and a cable lists its links.
+        finder = page.get_by_role("searchbox", name="Find a link, node or demand")
+        finder.fill("duct")
+        page.locator(".case-finder").get_by_role("button", name="duct Cable").click()
+        through = page.get_by_role("table", name="Links through it (2)")
+        expect(through.locator("tr")).to_have_text(
+            [re.compile("PoP1.*Failed"), re.compile("PoP2.*Failed")]
+        )
         page.goto(f"{address}#/run?record={record}&question=duct-timeline&run=0")
         loss = page.get_by_role("group", name="Lost volume", exact=True)
         expect(loss.get_by_role("status")).to_have_text("172 Gb")
@@ -1386,6 +1429,208 @@ def check_changed_and_missing(
     )
 
 
+def check_record_status(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    model = """\
+network:
+  nodes: {a: {}, b: {}}
+  links:
+    ab: {ends: [a, b], capacity: 10}
+"""
+    questions = """\
+domains:
+  all: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  load: {source: a, destination: b, rate: 1}
+questions:
+  placed: {type: placement, demands: load}
+"""
+    message = "link 'ab' capacity must be a nonnegative number"
+    for width in (1280, 390):
+        project = root / f"record-status-{width}"
+        project.mkdir()
+        for name, body, status, timeout in (
+            ("bad", model.replace("capacity: 10", "capacity: -1"), "refused", None),
+            ("slow", model, "timeout", 0.00001),
+            ("empty", model, "completed", None),
+        ):
+            source = project / f"{name}.yaml"
+            source.write_text(body, encoding="utf-8")
+            output = project / f"{name}.run.json"
+            result = run_jobs(
+                (ModelJob(name, source, output, workers=1, timeout=timeout),)
+            )
+            assert result[name].status == status, result[name].reason
+        source = project / "solve.yaml"
+        source.write_text(
+            "units: {rate: Gb/s, time: s}\n"
+            + model.replace("capacity: 10", "capacity: 10, delay: 0")
+            + questions
+            + "  moving: {type: loss_over_time, demands: load, failures: loss, horizon: 20}\n"
+            + "failures:\n  loss: {links: ab}\n",
+            encoding="utf-8",
+        )
+        report = {
+            "metrics": ["delivered"],
+            "placement": "placed",
+            "axis": "choice",
+            "baseline": "good",
+        }
+        jobs = [
+            ModelJob(
+                name,
+                project / f"{name}.yaml",
+                project / "study" / f"{name}.run.json",
+                workers=1,
+                coordinates={"choice": name},
+                **readings(report),
+            )
+            for name in ("bad", "empty")
+        ]
+        jobs.append(
+            ModelJob(
+                "good",
+                source,
+                project / "study" / "good.run.json",
+                workers=1,
+                coordinates={"choice": "good"},
+                names=("placed",),
+                **readings(report),
+            )
+        )
+        (project / "study").mkdir()
+        batch = run_jobs(jobs, report=report)
+        assert batch.study and batch["bad"].status == "refused"
+        assert batch["empty"].status == "completed"
+        write_plan(project / "study" / "batch.plan.json", batch.study)
+        with workspace(
+            browser,
+            entrypoint,
+            project / "browser",
+            project,
+            refusals=("/api/v1/preview/drawing",) * 2,
+            address="/",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            address = page.url.partition("#")[0]
+            for name, status, detail in (
+                ("bad", "Run refused", message),
+                ("slow", "Run timed out", "Row exceeded its 1e-05 s limit"),
+                ("empty", "The model has no questions.", "Add a question"),
+            ):
+                for screen in ("results", "case", "run", "study", "tables"):
+                    query = {"record": f"{name}.run.json"}
+                    if screen == "case" and name != "slow":
+                        query["question"] = "placed"
+                    page.goto(f"{address}#/{screen}?{urlencode(query)}")
+                    shown = page.locator(
+                        f"section.page.{screen}:not([hidden]) .run-status-notice"
+                    )
+                    expect(shown.get_by_text(status, exact=True)).to_be_visible()
+                    expect(shown).to_contain_text(detail)
+                    if screen == "results":
+                        expect(
+                            page.get_by_role("table", name="Questions")
+                        ).to_have_count(0)
+                if name == "bad":
+                    with page.expect_response(
+                        lambda response: urlsplit(response.url).path
+                        == "/api/v1/preview/drawing"
+                        and response.status == 400
+                    ):
+                        shown.get_by_role("link", name="bad.yaml, line 4").click()
+                    text = page.locator(".cm-content")
+                    expect(text).to_be_focused()
+                    # The line is shown once, and what follows leaves the cursor alone.
+                    expect(page).to_have_url(
+                        re.compile(r"#/model\?file=bad\.yaml&left=yaml$")
+                    )
+                    selected = page.evaluate(
+                        "getSelection().anchorNode.parentElement.closest('.cm-line')?.textContent"
+                    )
+                    assert selected and "capacity: -1" in selected, selected
+                    button(page, "Diagram").click()
+                    expect(page).to_have_url(re.compile("view=diagram"))
+                    expect(text).not_to_be_focused()
+                if name == "empty":
+                    link = shown.get_by_role("link", name="Add a question")
+                    add = page.locator('[data-section="questions"] .plus')
+                    link.click()
+                    expect(add).to_be_focused()
+                    # The model is open now, and the link leads there again.
+                    page.go_back()
+                    link.click()
+                    expect(add).to_be_focused()
+                    expect(page).to_have_url(
+                        re.compile(r"#/model\?file=empty\.yaml&left=outline$")
+                    )
+                    add.click()
+                    form = page.locator(".model .side input:focus")
+                    # The question names a demand, and the model has none yet.
+                    with page.expect_response(
+                        lambda response: urlsplit(response.url).path
+                        == "/api/v1/preview/drawing"
+                        and response.status == 400
+                    ):
+                        page.get_by_role(
+                            "menuitem", name="Lost traffic", exact=True
+                        ).click()
+                    expect(page).to_have_url(re.compile("select=.*questions"))
+                    # The answer to the new text must not take the focus away.
+                    expect(page.get_by_text("1 error", exact=True)).to_be_visible()
+                    expect(form).to_be_visible()
+                    button(page, "Undo").click()
+                    expect(button(page, "Undo")).to_be_disabled()
+            for screen in ("study", "tables"):
+                page.goto(f"{address}#/{screen}?record=study/batch.plan.json")
+                notices = page.locator(
+                    f"section.page.{screen}:not([hidden]) .run-status-notice"
+                )
+                refused = notices.filter(has_text="Run refused")
+                expect(refused).to_contain_text(message)
+                expect(
+                    refused.get_by_role("link", name="bad.yaml, line 4")
+                ).to_be_visible()
+                expect(
+                    notices.filter(has_text="The model has no questions.")
+                ).to_contain_text("Add a question")
+            page.goto(f"{address}#/model?file=solve.yaml")
+            start = page.get_by_role("button", name="Run", exact=True)
+            expect(start).to_be_enabled()
+            start.click()
+            results = page.locator("section.page.results:not([hidden])")
+            expect(
+                results.get_by_role("row").filter(has_text="moving")
+            ).to_contain_text("Write detection_time on 'a'", timeout=JOB_WAIT)
+            page.goto(f"{address}#/model?file=solve.yaml")
+            page.get_by_role("button", name="Run options").click()
+            page.get_by_label("Time limit of one run").fill("0.00001")
+            page.get_by_role("button", name="Use", exact=True).click()
+            start.click()
+            expect(results.locator(".run-status-notice")).to_contain_text(
+                "Run timed out", timeout=JOB_WAIT
+            )
+            page.goto(f"{address}#/model?file=solve.yaml")
+            page.get_by_role("button", name="Run options").click()
+            page.get_by_label("Time limit of one run").fill("")
+            page.get_by_role("checkbox", name="moving", exact=True).uncheck()
+            page.get_by_role("checkbox", name="Delivered traffic over time").check()
+            page.get_by_role("button", name="Use", exact=True).click()
+            start.click()
+            refusal = results.locator(".run-status-notice")
+            expect(refusal.get_by_role("status")).to_have_text(
+                "Run refused", timeout=JOB_WAIT
+            )
+            expect(refusal).to_contain_text(
+                "Delivery and loads over time come only from a loss_over_time question"
+            )
+            print(
+                f"PASS notices on all five pages, study rows and live solves at {width} px",
+                flush=True,
+            )
+
+
 def check_held_run(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -1617,7 +1862,13 @@ def check_keyboard(
     source = project / "one.yaml"
     source.write_text(MODEL, encoding="utf-8")
     for width in WIDTHS:
-        with workspace(browser, entrypoint, root / f"keyboard-{width}", source) as page:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"keyboard-{width}",
+            source,
+            allow_refusal=incomplete_keyboard_demand,
+        ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             file = button(page, source.name)
             press(file)
@@ -1682,8 +1933,11 @@ def check_draft_recovery(
             with page.expect_response(
                 lambda reply: reply.status == 400
                 and reply.url.endswith("/preview/drawing")
-            ):
+            ) as preview:
                 replace_source(editor, "network: [\n")
+            issue = preview.value.json()["error"]["issues"][0]
+            assert issue["rule"] == "invalid-yaml"
+            expect(page.locator(".model .issues")).to_contain_text(issue["message"])
             stale = page.get_by_text("Drawing from before the error", exact=True)
             expect(stale).to_be_visible()
             expect(wire).to_have_attribute("aria-label", previous)
@@ -1766,6 +2020,7 @@ SECTIONS = {
     "model-actions": check_model_actions,
     "tables": check_tables_address,
     "run-map": check_run_map,
+    "record-status": check_record_status,
     "cables": check_record_with_cables,
     "studies": check_studies,
     "table-export": check_table_export,

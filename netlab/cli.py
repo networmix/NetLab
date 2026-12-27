@@ -506,9 +506,11 @@ def _run_files(
 
     from .jobs import run_jobs
     from .run_record import PublicationError
+    from .study_file import declares_study
     from .views import summary_text, summary_view
 
     published: dict[str, str | None] = {}
+    plan_path = args.output_dir / f"{source.stem}.plan.json"
     progress = _progress(jobs)
 
     def on_event(event: JobEvent) -> None:
@@ -539,6 +541,7 @@ def _run_files(
             inputs=grants,
             on_event=on_event,
             output_parent=args.output_parent,
+            plan_path=plan_path if declares_study(jobs[0]) else None,
         )
     except Refused as error:
         return replace(_file_error(error, source), data=committed())
@@ -549,7 +552,6 @@ def _run_files(
     except (OSError, PublicationError) as error:
         return _problem(1, "publication", str(error), data=committed())
 
-    from .plan import write_plan
     from .study import _compare, _model_digest, _same_model_rows
     from .views import comparison_view, plan_view
 
@@ -561,9 +563,11 @@ def _run_files(
     plan = batch.study
     data: dict[str, Any] = {"rows": rendered}
     if plan is not None:
-        plan_path = args.output_dir / f"{source.stem}.plan.json"
-        digest = write_plan(plan_path, plan, output_parent=args.output_parent)
-        data["plan"] = {**plan_view(plan), "path": str(plan_path), "sha256": digest}
+        data["plan"] = {
+            **plan_view(plan),
+            "path": str(plan_path),
+            "sha256": batch.plan_sha256,
+        }
     comparison = None
     comparison_issues = []
     projections = {}
@@ -852,6 +856,7 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
 
 
 def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
+    from ._screen_table import table_runs
     from .plan import read_plan
     from .run_record import read_run
     from .views import (
@@ -923,7 +928,16 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         loads = partial(parts, "loads")
         answer = table_view(study, load=load, loads=loads, **request)
     if isinstance(answer, str):
-        return _Reply(data={"csv": answer}, text=answer.rstrip("\n"))
+        # The table has no place for it, so whoever saves the file learns it here.
+        runs = table_runs(study, request["selection"])
+        partial_table = runs["used"] < runs["planned"]
+        return _Reply(
+            data={"csv": answer, "runs": runs},
+            text=answer.rstrip("\n"),
+            warnings=[f"The table has {runs['used']} of {runs['planned']} runs"]
+            if partial_table
+            else [],
+        )
     return _Reply(data=answer, text=json.dumps(answer, indent=2, allow_nan=False))
 
 

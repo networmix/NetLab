@@ -67,9 +67,14 @@ def _readings(metrics):
 
 
 def _source(info):
-    progress = "plan missing, expected count unknown, " if info["unfinished"] else ""
-    unit = "record" if info["count"] == 1 else "records"
-    return f"{info['source']['path']} ({progress}{info['count']} {unit})"
+    count, planned = info["count"], info["planned"]
+    if info["unfinished"] and planned is not None:
+        records = f"unfinished, {count} of {planned} records"
+    else:
+        records = f"{count} record{'' if count == 1 else 's'}"
+        if info["unfinished"]:
+            records = f"plan missing, expected count unknown, {records}"
+    return f"{info['source']['path']} ({records})"
 
 
 _INVENTORY = ("forwarding links", "capex")

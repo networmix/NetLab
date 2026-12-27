@@ -147,7 +147,12 @@ def test_every_number_is_the_one_of_compare(solved, baseline):
         assert told["label"] == shown["label"]
         for a, b in zip(told["variants"], shown["variants"], strict=True):
             assert (a["variant"], a["text"]) == (b["variant"], b["text"])
-            assert a["median"] == b["median"]
+            # The page also has the text of a scale, which compare has in its line.
+            told_median, median = a["median"], b["median"]
+            if median is not None and "text" in median:
+                assert median["text"] in a["text"]
+                median = {key: median[key] for key in told_median}
+            assert told_median == median
             assert [p["value"] for p in a["points"]] == [
                 p["value"] for p in b["points"]
             ]

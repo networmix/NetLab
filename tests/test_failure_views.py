@@ -1,5 +1,6 @@
 """The list of failures, one failure over time and the network at one moment."""
 
+import json
 from fractions import Fraction
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 import yaml
 
 from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run_jobs
+from netlab._screen_data import pack_summary, summarize, unpack_summary
 from netlab._screen_groups import FailureGroups
 from netlab.views import RunExplorer
 
@@ -62,6 +64,18 @@ def _named(view):
         ["-".join(cause["ends"]) for cause in row["causes"]]
         for row in view["list"]["rows"]
     ]
+
+
+def test_the_list_of_questions_names_the_largest_scales_that_can_be_opened(small):
+    scales = {one["name"]: one["scales"] for one in small.failures()["questions"]}
+    assert (scales["static"], scales["timed"]) == ([], [])
+    (one,) = scales["growth"]
+    shown = small.failure("growth", one["study"])
+    assert shown["is_healthy"]
+    assert (one["factor"], one["fit"]) == (
+        shown["scale"]["factor"],
+        shown["scale"]["fit"],
+    )
 
 
 def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
@@ -148,7 +162,7 @@ def test_the_network_before_during_and_after(small):
         return small.failure_moment("static", case=case, at=moment, leaf=leaf, node="A")
 
     before, during, after = at("before"), at("2"), at("after")
-    assert before["down"] == {"nodes": [], "wires": [], "physical": []}
+    assert before["down"] == {"nodes": [], "wires": [], "physical": [], "either": []}
     assert during["down"]["wires"] == after["down"]["wires"] == [["bd", "B", "D"]]
     assert _load(before, "ab") == [[8, 10], [0, 10]]
     assert _load(after, "ac") == [[6, 6], [0, 6]]
@@ -384,6 +398,33 @@ def test_the_demands_of_a_case_can_be_searched_and_cut(tmp_path):
     assert lost == pytest.approx(row["after"]["lost"])
 
 
+def test_every_demand_of_a_failure_can_be_found_and_chosen(tmp_path, small):
+    model = yaml.safe_load(_MODEL)
+    model["demands"]["big"] = {
+        "source": "A",
+        "destination": ["B", "D"],
+        "rate": 8,
+        "mode": "pairwise",
+    }
+    del model["questions"]["timed"]
+    explorer = _publish(tmp_path, model)
+    (row,) = explorer.failures()["list"]["rows"][-1:]
+    where = {"question": "static", "case": row["case"]}
+    found = explorer.failure_demands(**where, query="BIG d")
+    assert found == {
+        "rows": [{"leaf": ["big", 1], "from": ["A"], "to": ["D"]}],
+        "found": 1,
+    }
+    assert explorer.failure_demands(**where, limit=1)["found"] == 2
+    demands = explorer.failure_moment(**where, at="after", leaf=["big", 1])["demands"]
+    assert demands["rows"] == []
+    assert (demands["chosen"]["delivered"], demands["chosen"]["lost"]) == (4, 0)
+    with pytest.raises(ValueError, match="Unknown demand"):
+        explorer.failure_moment(**where, at="after", leaf=["big", 7])
+    timed = small.failure_demands("timed", run=0)
+    assert [one["leaf"] for one in timed["rows"]] == [["big", 0]]
+
+
 def test_failures_of_several_links_are_not_named_as_one(tmp_path):
     model = yaml.safe_load(_MODEL)
     del model["questions"]["timed"]
@@ -422,9 +463,8 @@ def test_a_failure_that_no_run_followed_says_what_to_ask(tmp_path, small):
         one["element"] for one in explorer._run["static"].cases[view["case"]].causes
     ]
     assert (view["stretch_share"], view["source"]["row"]) == (0.99, "failures")
-    for asked in ({}, {"case": 0}):
-        with pytest.raises(ValueError, match="1.25|no failures"):
-            explorer.failure("growth", **asked)
+    with pytest.raises(ValueError, match="growth has no failures"):
+        explorer.failure("growth", case=0)
     # These questions have failures, but not at this address.
     for question, asked in (("static", {"study": 9}), ("timed", {"case": 0})):
         with pytest.raises(ValueError, match="Unknown list of failures"):
@@ -434,6 +474,189 @@ def test_a_failure_that_no_run_followed_says_what_to_ask(tmp_path, small):
     assert small.failure("timed")["time"]["question"] == "timed"
     assert small.failure("static")["ask"] is None
     assert small.failures()["lists"][0]["summary"]["stretch"] is None
+
+
+def test_a_case_without_time_says_why_traffic_is_lost(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["demands"]["big"] = {
+        "source": "A",
+        "destination": ["B", "D"],
+        "rate": 16,
+        "mode": "pairwise",
+    }
+    model["failures"] = {"one-link": {"links": "**", "any": 2}}
+    del model["questions"]["timed"], model["questions"]["growth"]
+    explorer = _publish(tmp_path, model)
+    listed = explorer.failures()["list"]["rows"]
+    found = {
+        frozenset(cause["address"] for cause in row["causes"]): row["case"]
+        for row in listed
+    }
+
+    def lost(*links):
+        view = explorer.failure_moment(
+            "static", case=found[frozenset(links)], at="after"
+        )
+        rows = {row["to"][0]: row["loss"] for row in view["demands"]["rows"]}
+        return view["reasons"], rows
+
+    # A is cut off, and nothing reaches either of the two.
+    assert lost("ab", "ac") == (
+        {"lost_path": 16},
+        {"B": {"lost_path": 8}, "D": {"lost_path": 8}},
+    )
+    # B is cut off, and D has only the way over C. The record has one split for both.
+    unsplit = {"lost_path": None, "lost_capacity": None}
+    assert lost("ab", "bd") == (
+        {"lost_capacity": 2, "lost_path": 8},
+        {"B": unsplit, "D": unsplit},
+    )
+
+
+def test_failures_with_the_same_lost_traffic_lead_to_each_other(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    # Both failures lose 5, and the traffic to D is not offered when D is down.
+    model["demands"] = {
+        "one": {"source": "A", "destination": "B", "rate": 5},
+        "two": {"source": "A", "destination": "C", "rate": 5},
+        "gone": {"source": "A", "destination": "D", "rate": 4},
+    }
+    ends = {"ab": ["A", "B"], "ac": ["A", "C"], "ad": ["A", "D"]}
+    model["network"]["links"] = {
+        name: {"ends": pair, "capacity": 10} for name, pair in ends.items()
+    }
+    alone, both = [{"links": "ab"}], [{"links": "ac"}, {"nodes": "D"}]
+    model["failures"] = {
+        "modes": {
+            "modes": [{"weight": 1, "failures": found} for found in (alone, both)]
+        }
+    }
+    model["questions"] = {
+        "static": {"type": "placement", "demands": "**", "failures": "modes"}
+    }
+    explorer = _publish(tmp_path, model)
+    rows = {len(row["causes"]): row for row in explorer.failures()["list"]["rows"]}
+    lost = [(row["after"]["offered"], row["after"]["lost"]) for row in rows.values()]
+    assert sorted(lost) == [(10, 5), (14, 5)]
+    same = explorer.failure("static", case=rows[1]["case"])["same_loss"]
+    assert (same["failures"], same["next"]["case"]) == (1, rows[2]["case"])
+
+
+def test_failures_that_leave_the_same_network_are_one_case_with_their_weight(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["physical"] = {
+        "P": {},
+        "Q": {},
+        "R": {},
+        "near": {"ends": ["P", "Q"], "length": 1},
+        "far": {"ends": ["Q", "R"], "length": 1},
+        "other": {"ends": ["P", "R"], "length": 1},
+        "way": {"ends": ["P", "R"], "segments": ["near", "far"]},
+    }
+    model["units"]["length"] = "km"
+    for name, place in {"A": "P", "B": "R", "D": "P"}.items():
+        model["network"]["nodes"][name] = {"location": place}
+    for name, via in {"ab": "way", "bd": "other"}.items():
+        del model["network"]["links"][name]["delay"]
+        model["network"]["links"][name]["via"] = via
+    model["failures"] = {"one-link": {"physical": ["near", "far", "other"], "any": 1}}
+    del model["questions"]["timed"], model["questions"]["growth"]
+    explorer = _publish(tmp_path, model)
+    rows = {
+        tuple(sorted(cause["address"] for cause in row["causes"])): row
+        for row in explorer.failures()["list"]["rows"]
+    }
+    assert rows["other",]["cause_sets"] is None
+    both = rows["far", "near"]
+    assert sorted(both["cause_sets"]) == [[0], [1]]
+    view = explorer.failure("static", case=both["case"])
+    assert view["weight"]["kind"] == "chance"
+    assert view["weight"]["share"] == pytest.approx(2 / 3)
+    # Without either link the traffic goes over C, so both cases lose the same.
+    assert view["weight"]["study"] == "under one-link"
+    # Only one of the two failed, whichever it is, and the link over them is down.
+    down = explorer.failure_moment("static", case=both["case"], at="after")["down"]
+    assert (down["physical"], sorted(down["either"])) == ([], [["far"], ["near"]])
+    assert [wire[0] for wire in down["wires"]] == ["ab"]
+    other = explorer.failure_moment("static", case=rows["other",]["case"], at="after")
+    assert (other["down"]["physical"], other["down"]["either"]) == (["other"], [])
+    assert view["same_loss"]["failures"] == 1
+    assert view["same_loss"]["next"]["case"] == rows["other",]["case"]
+    whole = explorer.failure("static", case=0)
+    assert (whole["same_loss"], whole["weight"]["amount"]) == (None, 0)
+
+
+def test_a_scale_that_fits_never_reads_as_the_next_one(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    # 1.2509 times 8 takes 10248 units of 1/1024, and the next step takes one more.
+    for link in ("ab", "bd"):
+        model["network"]["links"][link]["capacity"] = 10.0078125
+    model["questions"]["growth"]["resolution"] = 0.0001
+    explorer = _publish(tmp_path, model)
+    scale = explorer.failure("growth")["scale"]
+    held = scale["bottleneck"]
+    assert (held["scale"]["text"], held["next_scale"]["text"]) == ("1.2509", "1.251")
+    (question,) = [
+        one for one in explorer.failures()["questions"] if one["name"] == "growth"
+    ]
+    assert question["scales"][0]["factor"] == scale["factor"] == held["scale"]
+    assert question["text"][0].startswith("scale 1.2509 ")
+    # The server keeps what a table shows of a record as JSON.
+    packed = json.dumps(
+        pack_summary(summarize(read_run(tmp_path / "failures.run.json")))
+    )
+    (reading,) = [
+        entry.readings["scale"].view()
+        for entry in unpack_summary(json.loads(packed)).observations
+        if entry.healthy and "scale" in entry.readings
+    ]
+    assert reading == scale["factor"]
+
+
+def test_each_study_of_a_largest_scale_has_its_name_and_boundary(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["failures"]["first"] = {"links": "ab", "any": 1}
+    model["failures"]["second"] = {"links": "cd", "any": 1}
+    model["questions"]["growth"]["failures"] = ["first", "second"]
+    explorer = _publish(tmp_path, model)
+    (question,) = [
+        one for one in explorer.failures()["questions"] if one["name"] == "growth"
+    ]
+    names = [(one["study"], one["name"]) for one in question["scales"]]
+    assert names == [(0, "under first"), (1, "under second")]
+    first, second = (explorer.failure("growth", n)["scale"] for n in (0, 1))
+    assert second["bottleneck"]["next_scale"]["text"] == "1.5"
+    assert first == second
+
+
+def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["questions"]["none"] = {**model["questions"]["growth"], "resolution": 3}
+    explorer = _publish(tmp_path, model)
+    view = explorer.failure("growth")
+    assert view["is_healthy"] and (view["case"], view["failures"]) == (None, 0)
+    # Of 8, 1.25 times fills the way over B, which has room for 10.
+    after = view["row"]["after"]
+    assert (after["offered"], after["lost"]) == (10, 0)
+    scale = view["scale"]
+    assert (scale["factor"]["exact"], scale["fit"]) == ("5/4", "largest")
+    held = scale["bottleneck"]
+    assert held["next_scale"]["exact"] == "3/2"
+    (first, *_) = held["boundary"]["corridors"]
+    assert (first["from"], first["to"]) == tuple(first["ends"])
+    assert {first["from"], first["to"]} == set(first["wires"][0][1:])
+    moment = explorer.failure_moment("growth", at="before")
+    (full, *_) = [one for one in moment["loads"] if one["wire"][0] == "ab"]
+    assert full["directions"][0] == [10, 10]
+    assert moment["demands"]["total"] == 0
+    assert [(one["node"], one["delivered"]) for one in moment["nodes"]] == [("D", 10)]
+    # Every page writes the scale and the next probe with the same digits.
+    assert (scale["factor"]["text"], held["next_scale"]["text"]) == ("1.25", "1.5")
+    assert explorer.failure("static")["scale"] is None
+    with pytest.raises(ValueError, match="none: no scale fits"):
+        explorer.failure("none")
+    with pytest.raises(ValueError, match="growth has no study 1"):
+        explorer.failure("growth", 1)
 
 
 def test_a_run_with_several_events_lists_them_and_its_static_case(tmp_path):
@@ -663,3 +886,133 @@ def test_a_run_that_ended_early_has_no_network_after_convergence(tmp_path):
     last = view["time"]["instants"][-1]["exact"]
     moment = explorer.failure_moment("static", case=view["case"], at=last, loads=True)
     assert (moment["loads"], moment["placement_loads"]) == (None, None)
+
+
+_DRAWN = {"mean": 1, "distribution": "lognormal", "sigma": 0.3}
+
+
+def _drawn(folder, question):
+    model = yaml.safe_load(_MODEL)
+    model["demands"]["big"]["scale"] = _DRAWN
+    model["failures"] = {"mode": {"links": "bd", "probability": 0.5}}
+    model["questions"] = {"asked": question | {"iterations": 8, "seed": 3}}
+    selection = _ALL if question["type"] == "loss_over_time" else {}
+    return _publish(folder, model, **selection)
+
+
+@pytest.mark.parametrize("kind", ["placement", "loss_over_time"])
+def test_a_draw_of_the_demand_is_not_called_a_failure(tmp_path, kind):
+    question = {"type": kind, "demands": "big"}
+    if kind == "loss_over_time":
+        question["horizon"] = 20
+    explorer = _drawn(tmp_path, question)
+    view = explorer.failures()
+    listed, rows = view["lists"][0], view["list"]["rows"]
+    assert (listed["kind"], view["list"]["kind"]) == ("demand", "demand")
+    assert sorted(row["draw"]["number"] for row in rows) == list(range(8))
+    assert not any(row["causes"] or row["draw"]["with_failures"] for row in rows)
+    assert listed["healthy"]["draw"]["number"] is None
+    found = explorer.failures(query="Draw 5")["list"]["rows"]
+    assert [row["draw"]["number"] for row in found] == [5]
+
+    address = "run" if kind == "loss_over_time" else "case"
+    one = explorer.failure("asked", **{address: found[0]["case"]})
+    assert one["ask"] is None
+    assert one["before_mean_demand"]
+    (factor,) = one["demand_factors"]["rows"]
+    assert factor["address"] == "big"
+    # The one drawn record is all of the traffic.
+    assert factor["factor"]["text"] == one["row"]["draw"]["traffic"]["text"]
+    assert one["weight"]["total"] == 8
+    if kind == "loss_over_time":
+        # All draws have the same failure, or none, so its number does not name a run.
+        shown = explorer.time_screen(run=found[0]["case"])
+        assert shown["draw"] == {"number": 5}
+        assert {run["draw"]["number"] for run in shown["runs"]} == {None, *range(8)}
+
+
+def test_a_draw_of_demand_and_failures_says_both(tmp_path):
+    explorer = _drawn(
+        tmp_path, {"type": "placement", "demands": "big", "failures": "mode"}
+    )
+    view = explorer.failures()
+    rows = view["list"]["rows"]
+    assert view["list"]["kind"] == "demand_and_failure"
+    assert all(row["draw"]["with_failures"] for row in rows)
+    failed = [row for row in rows if row["causes"]]
+    assert 0 < len(failed) < len(rows)
+    for words, expected in (("B D draw", failed), ("no failure", None)):
+        found = explorer.failures(query=words)["list"]["rows"]
+        wanted = expected or [row for row in rows if not row["causes"]]
+        assert [one["case"] for one in found] == [one["case"] for one in wanted]
+    # A question over time about one failure needs a demand that is not drawn.
+    assert explorer.failure("asked", case=failed[0]["case"])["ask"] is None
+
+
+def test_a_draw_joins_only_the_run_with_the_same_demand(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["demands"]["big"]["scale"] = _DRAWN
+    timed = {"type": "loss_over_time", "demands": "big", "horizon": 20, "iterations": 4}
+    model["questions"] = {
+        "static": {"type": "placement", "demands": "big", "iterations": 4, "seed": 3},
+        "same": timed | {"seed": 3},
+        "other": timed | {"seed": 4},
+        "failing": timed | {"seed": 3, "failures": "one-link"},
+    }
+    # Without the traffic of the runs, only the draws tell the demands apart.
+    explorer = _publish(tmp_path, model, outputs=StaticSelection(loads=True))
+    joined = {
+        one["question"]: one["time_questions"] for one in explorer.failures()["lists"]
+    }
+    assert joined == {
+        "static": ["same"],
+        "other": ["other"],
+        "failing": ["failing"],
+    }
+    for row in explorer.failures(question="static")["list"]["rows"]:
+        run = explorer.failure("static", case=row["case"])["time"]["run"]
+        same = explorer.failure("same", run=run)
+        assert same["row"]["draw"]["number"] == row["draw"]["number"]
+
+
+_REPLAY = """
+units: {resolution: 1}
+network:
+  nodes: {s: {}, b: {}, t: {}}
+  links:
+    sb: {ends: [s, b], capacity: 10}
+    p: {ends: [b, t], capacity: 6}
+    qlink: {ends: [b, t], capacity: 4}
+domains:
+  amber:
+    nodes: [s, b]
+    links: [sb]
+    forwarding: {routing: shortest_paths}
+    meshes:
+      uncontrolled: {demands: full-traffic, count: 1, routing: centralized_te, admission: none}
+  blue: {nodes: [b, t], links: [p, qlink], transit: false, forwarding: {routing: shortest_paths}}
+demands:
+  traffic: {source: s, destination: t, rate: 8}
+  full-traffic: {source: s, destination: t, rate: 8}
+results:
+  cut:
+    model: {digest: 'sha256:bb7cef8995cea367ffd99c759d19ed48eeeb4ef7eb4333e0ff985fbae3d18c54'}
+    case: {down: [p]}
+    forwarding:
+      - {node: s, domain: amber, destination: t, next_hops: [{link: sb}]}
+      - {node: b, domain: amber, destination: t, hand_to: blue}
+      - {node: b, domain: blue, destination: t, next_hops: [{link: qlink}]}
+      - {node: t, domain: blue, destination: t, action: receive}
+questions:
+  controlled: {type: placement, demands: traffic, forwarding: {table: cut}}
+"""
+
+
+def test_a_replayed_table_says_what_is_out_of_service(tmp_path):
+    # A replayed table gives the state of its network and not what led to it.
+    explorer = _publish(tmp_path, yaml.safe_load(_REPLAY))
+    (row,) = explorer.failures()["list"]["rows"]
+    assert (row["causes"], row["draw"]) == ([], None)
+    assert row["standing"] == "link p down"
+    assert explorer.failure("controlled", case=row["case"])["ask"] is None
+    assert explorer.failures(query="link p")["list"]["found"] == 1

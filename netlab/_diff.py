@@ -66,8 +66,12 @@ def _parameters(value):
     return value
 
 
-def _plans(folder: Path, paths: list[Path], parent: tuple[int, int]) -> Object:
+def _plans(
+    folder: Path, paths: list[Path], parent: tuple[int, int]
+) -> tuple[Object, set[str]]:
+    """What the plans say of each record, and the records that they do not have yet."""
     expected: Object = {}
+    unpublished = set()
     for path in paths:
         with _snapshot(path, parent) as copy:
             plan = read_plan(copy)
@@ -80,9 +84,11 @@ def _plans(folder: Path, paths: list[Path], parent: tuple[int, int]) -> Object:
                     f"{folder}: duplicate or invalid planned record {name}"
                 )
             if job.row not in receipts:
-                raise ValueError(f"{path}: missing receipt for {job.row}")
+                unpublished.add(name)
+                continue
             expected[name] = dict(
                 plan=path.name,
+                planned=len(rows),
                 row=job.row,
                 study=job._study,
                 coordinates=dict(job.coordinates),
@@ -92,7 +98,7 @@ def _plans(folder: Path, paths: list[Path], parent: tuple[int, int]) -> Object:
                 start=_read_document(stored["job"]["model"], paths=True),
                 recipe=_read_document(stored["job"]["recipe"], paths=True),
             )
-    return expected
+    return expected, unpublished
 
 
 def _equipment(run: Run, costs: Object | None) -> Object:
@@ -221,6 +227,7 @@ def _read_row(
         reason=run.reason,
         answers=projected,
         plan=expected and expected["plan"],
+        planned=expected and expected["planned"],
         report=report,
         versions=versions,
         document=document,
@@ -266,6 +273,7 @@ def _record(path: Path, queue: TaskQueue, cancel: Event | None, staging: str) ->
                 source=row["source"],
                 report=row["report"],
                 plan=None,
+                planned=None,
                 count=1,
                 unfinished=False,
             ),
@@ -281,12 +289,16 @@ def _folder(
     info = folder.stat()
     parent = info.st_dev, info.st_ino
     entries = sorted(folder.iterdir())
-    plans = _plans(
+    plans, unpublished = _plans(
         folder,
         [p for p in entries if p.name.endswith(".plan.json") or p.name == "plan.json"],
         parent,
     )
-    records = {p.name: p for p in entries if p.name.endswith(".run.json")}
+    records = {
+        p.name: p
+        for p in entries
+        if p.name.endswith(".run.json") and p.name not in unpublished
+    }
     if missing := plans.keys() - records.keys():
         raise ValueError(f"{folder}: missing planned records {sorted(missing)}")
     if not records:
@@ -344,9 +356,11 @@ def _folder(
                 source=first["source"],
                 report=first["report"],
                 plan=first["plan"],
+                planned=first["planned"],
                 count=len(rows),
-                unfinished=first["plan"] is None
-                and first["identity"]["kind"] == "study"
+                unfinished=len(rows) < first["planned"]
+                if first["plan"] is not None
+                else first["identity"]["kind"] == "study"
                 and bool(first["report"] or first["coordinates"]),
             ),
         )

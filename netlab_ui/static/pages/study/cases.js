@@ -46,7 +46,8 @@ export function stepsOf({ points }, curve) {
   return list.map(({ curve_share, value: { approx } }) => [curve_share.approx, approx, approx, approx]);
 }
 
-export function distribution(found, variants, { width, move, table, every }) {
+/** `points` names what a variant takes together, if it has several. */
+export function distribution(found, variants, { width, move, table, every, points }) {
   const { distribution: shown, limits, metrics, failure_kinds: failures } = found;
   if (!shown?.series.length) return element("p", {}, found.message ?? words.none);
   const { display, unit } = shown, limit = limits[shown.limit], at = one => placeOf(variants, one.variant_key);
@@ -70,7 +71,7 @@ export function distribution(found, variants, { width, move, table, every }) {
   const part = kind => {
     const series = pooled.filter(one => one.weight_kind === kind), lines = series.map(one => ({ at: at(one), name: variants[at(one)].label, steps: stepsOf(one, shown.curve) }));
     const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, words.missing(variants[at(one)].label, quantityText(one.unmeasured_share, "percent"))));
-    return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "keys" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs)))),
+    return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "keys" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs)))), points ? element("p", { class: "note" }, text.taken.together(points)) : "",
       lines.some(one => one.steps.length) ? curves(lines, [], width, { title: shown.label, number, tick, limit: limit?.approx }) : "", ...missing, shown.past.label ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
   };
 
