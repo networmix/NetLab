@@ -340,7 +340,7 @@ export function createWork(host, app) {
   }
 
   /** Draws the page for a state of its address. The draft has the file of that state. */
-  function show(now) {
+  function show(now, visit) {
     const file = draft.file ?? "";
     // The steps of Undo belong to one opening of one file. A new model that was just saved has a name now, and keeps them.
     if (!ready || source.text !== draft.text || opening !== draft.opening || shownFile && shownFile !== file) {
@@ -382,6 +382,8 @@ export function createWork(host, app) {
       const add = listHost.querySelector('[data-section="questions"] .plus');
       add?.focus();
     }
+    // A link asks for this once. In the address it would come again with every change of the page.
+    if (now.line || now.column || now.focus) visit.pin({ line: null, column: null, focus: null });
   }
 
   /** Why a run is not possible although the page shows what was checked, or null. The steps after the chosen one can still fail. */
