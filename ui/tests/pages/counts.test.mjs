@@ -59,7 +59,7 @@ function saidFor(cell) {
 function ofOneRun(cell) {
   const table = cell.up(tag("table")), name = table?.attributes["aria-label"];
   if (name === "Tightest links") return true;
-  return /^Parts · |^Grouped costs$/.test(name ?? "");
+  return (name === "Cost" || name === "Power") && cell.up(tag("tbody"))?.tag === "tbody";
 }
 
 const tabs = parts(answers.whole.variants).map(one => one.id);

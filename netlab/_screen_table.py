@@ -611,6 +611,24 @@ def _base_rows(
                 **(
                     {
                         "causes": sorted(causes, key=_key),
+                        "failed_set": sorted(
+                            {
+                                _key([cause["effect"], kind, member])
+                                for key, cause in combination.items()
+                                for group in (row.failure_groups.get(key, {}),)
+                                for kind, members in (
+                                    ("node", group.get("nodes", ())),
+                                    ("wire", group.get("wires", ())),
+                                    (
+                                        "element",
+                                        ()
+                                        if group.get("nodes") or group.get("wires")
+                                        else (cause,),
+                                    ),
+                                )
+                                for member in members
+                            }
+                        ),
                         "name": " + ".join(
                             caption(row.failure_groups[key])
                             if key in row.failure_groups

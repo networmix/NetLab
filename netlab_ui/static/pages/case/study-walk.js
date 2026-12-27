@@ -2,16 +2,14 @@ import { readAddress } from "../../frame/address.js";
 import { rowsQuery } from "../study/rows.js";
 
 /** Read the same checked, sorted list that opened this case. */
-export async function studyWalk(state, visit, href) {
+export async function studyWalk(state, visit, { href, find }) {
   const above = readAddress(state.above);
   if (above?.page !== "study" || above.state.tab !== "cases" ||
       !above.state.record || !above.state.revision || !above.state.snapshot) return null;
   const from = above.state;
   const [question, study, design, rank] = JSON.parse(state.case_walk);
   if (typeof question !== "string" || !Number.isSafeInteger(rank) || rank < 0) return null;
-  const { files } = await visit.request("/results", {});
-  const file = files.find(one => one.name === from.record)
-    ?? (await visit.request("/results", { path: from.record })).files[0];
+  const file = await find(from.record);
   if (!file) return null;
   const target = file.kind === "plan" ? { plan: file.id, plan_revision: from.revision }
     : { record: file.id, record_revision: from.revision };

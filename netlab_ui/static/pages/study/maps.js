@@ -28,8 +28,8 @@ function chosenRecord(answer, ref) {
   return ref && answer.variants.flatMap(one => one.rows).find(row => row.revision === ref.record_revision)?.record;
 }
 
-export async function readMap(target, read) {
-  const { record: id, ref, row } = target, revision = ref.record_revision;
+export async function readMap(target, id, read) {
+  const { ref, row } = target, revision = ref.record_revision;
   const prepared = await read("/screens/record", { id, revision, view: "record_map" });
   const network = recordNetworkOf(prepared);
   if (!row) return { network };

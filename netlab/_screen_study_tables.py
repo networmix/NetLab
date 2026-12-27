@@ -74,9 +74,6 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
         variant = _key(row["variant"])
         kind = row["weight_kind"]
         totals[variant, kind] += weight
-        causes = row.get("causes")
-        # A consequence shared by several cause combinations still has one case
-        # reference. Partition its weight by the recorded typed combinations.
         loss = row["loss_share"]
         if loss.value is None:
             loss = row["lost"]
@@ -86,32 +83,52 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
             if path.value is not None and offered.value and path.unit == offered.unit
             else Reading(None)
         )
+        failed = row.pop("failed_set", None)
+        timed = "run_index" in row["case_ref"]
         identity = _key(
             [
                 variant,
                 kind,
-                causes,
-                row["failed"],
-                str(loss.value) if loss.value is not None else None,
+                failed,
+                row["id"] if timed or failed is None or loss.value is None else None,
                 loss.unit,
-                loss.reason,
-                row["id"] if causes is None or loss.value is None else None,
             ]
         )
-        if identity in groups:
-            item = groups[identity]
-            item["weight"] = Reading(item["weight"].value + weight)
-            item["case_count"] += 1
-            for name in ("offered", "lost", "path", "path_share"):
-                if item[name] != row[name]:
-                    item[name] = Reading(None, reason="different-case-readings")
-        else:
+        if identity not in groups:
             groups[identity] = {
                 **row,
                 "id": identity,
                 "case_count": 1,
                 "name": row.get("name") or row["kind"],
             }
+            continue
+        item = groups[identity]
+        item["weight"] = Reading(item["weight"].value + weight)
+        item["case_count"] += 1
+        kinds = sorted(set(item["failure_kinds"]) | set(row["failure_kinds"]))
+        item["failure_kinds"], item["kind"] = kinds, ", ".join(kinds) or "No failure"
+        typed = {_key(cause): cause for cause in (*item["causes"], *row["causes"])}
+        item["causes"] = [typed[key] for key in sorted(typed)]
+        current = (
+            item["loss_share"].value
+            if item["loss_share"].value is not None
+            else item["lost"].value
+        )
+        # All draws count, and the loss and linked Case refer to the same worst draw.
+        if loss.value is not None and (current is None or loss.value > current):
+            for field in (
+                "case_ref",
+                "case",
+                "row",
+                "seed",
+                "coordinates",
+                "offered",
+                "lost",
+                "path",
+                "path_share",
+                "loss_share",
+            ):
+                item[field] = row[field]
 
     for item in groups.values():
         weight = item["weight"]

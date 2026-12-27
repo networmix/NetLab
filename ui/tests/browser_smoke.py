@@ -1424,10 +1424,12 @@ def link(page: Page | Locator, name: str | re.Pattern[str]) -> Locator:
 
 def open_study_view(page: Page, name: str) -> None:
     study = page.locator(".page.study:not([hidden])")
-    views = study.locator("details.study-other-pages")
-    view = link(views, name)
+    view = link(study.locator(".study-detail-links"), name)
     if not view.is_visible():
-        views.locator("summary").click()
+        overview = link(study.locator(".study-navigation"), "Overview")
+        if overview.get_attribute("aria-current") != "true":
+            overview.click()
+        button(study, "More metrics").click()
     view.click()
 
 
@@ -1454,9 +1456,16 @@ def answers(page: Page) -> Locator:
 
 
 def progress(page: Page, value: str) -> None:
-    expect(page.get_by_role("status", name="Study progress")).to_have_text(
-        value, timeout=JOB_WAIT
-    )
+    status = page.get_by_role("status", name="Study progress")
+    completed = re.fullmatch(r"(\d+) of \1 runs finished", value)
+    if completed:
+        study = page.locator(".page.study:not([hidden])")
+        expect(study.locator('nav[data-running="false"]')).to_have_attribute(
+            "data-completed", completed[1], timeout=JOB_WAIT
+        )
+        expect(status).to_have_count(0)
+    else:
+        expect(status).to_have_text(value, timeout=JOB_WAIT)
 
 
 def publish_study(entrypoint: Path, project: Path, source_text: str) -> Path:
@@ -1848,6 +1857,7 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             )
             link(page.get_by_role("main"), "Study").click()
             progress(page, "2 of 2 runs finished")
+            button(page, "More metrics").click()
             baseline = page.get_by_role("combobox", name="Baseline", exact=True)
             baseline.select_option(label="large")
             expect(baseline.locator("option:checked")).to_have_text("large")

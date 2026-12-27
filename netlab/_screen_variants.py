@@ -10,7 +10,7 @@ from itertools import pairwise
 from json import dumps
 from typing import TYPE_CHECKING, Any
 
-from ._comparison import ScalarReading, compared_metrics
+from ._comparison import ScalarReading, _effect, compared_metrics
 from ._losses import Participation, WeightedLoss
 from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view
 from ._screen_groups import (
@@ -345,7 +345,7 @@ def _metrics(
     axis: str | None,
     baseline: _Key | None,
 ) -> list[Object]:
-    from ._view_summary import _value_texts, is_share, metric_view
+    from ._view_summary import _paired_amount, _value_texts, is_share, metric_view
     from .study import _levels, _scalar_metrics
     from .views import _horizon_text, _unit_text
 
@@ -391,6 +391,9 @@ def _metrics(
         declared,
         formal=formal,
     )
+    by_variant = defaultdict(list)
+    for before, after in pairs:
+        by_variant[keys[after][0]].append((before, after))
     views = []
     for metric in found:
         view = {
@@ -411,10 +414,30 @@ def _metrics(
         for point in points:
             if not point["included"]:
                 point.setdefault("reason", _NO_PAIR)
-        for item in view["variants"]:
+        by_row = {
+            row.row: readings[row.row][view["metric"]].paired(row) for row in plan
+        }
+        for item, original in zip(view["variants"], metric["variants"], strict=True):
             used = sum(point["included"] for point in item["points"])
             item["runs"] = runs_view(used, item["planned"])
             effect = item.get("effect")
+            if effect is not None and effect["normalization"] == "difference":
+                ratio = _effect(
+                    view["metric"],
+                    by_variant[_typed(original["variant"])],
+                    by_row,
+                    "ratio",
+                    None,
+                    declared=False,
+                )
+                estimate = (
+                    ratio["exact_estimate"]
+                    if ratio["exact_estimate"] is not None
+                    else ratio["estimate"]
+                )
+                item["baseline_ratio"] = (
+                    None if estimate is None else _paired_amount(estimate, None)
+                )
             if effect is not None and effect["estimate"] is not None:
                 interval = effect["interval"]
                 effect.update(
@@ -1380,6 +1403,15 @@ def variants_view(
         for metric in ("capex", "power")
     }
     if cost_normalization == "total":
+        totals = prices["capex"]["variants"]
+        baseline_total = next(
+            (one["total"] for one in totals if _typed(one["variant"]) == base), None
+        )
+        if baseline_total is not None and (divisor := Fraction(baseline_total["exact"])):
+            for one in totals:
+                amount = one["total"]
+                if _typed(one["variant"]) != base and amount["unit"] == baseline_total["unit"]:
+                    one["baseline_ratio"] = Reading(Fraction(amount["exact"]) / divisor).view()
         for metric, price in prices.items():
             price["per_rate"] = cost_view(
                 study,

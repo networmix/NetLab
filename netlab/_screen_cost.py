@@ -224,6 +224,7 @@ def _component_rows(parts: Iterable[Object], metric: str) -> list[Object]:
     counts: dict[str, Fraction] = defaultdict(Fraction)
     prices: dict[str, Fraction] = defaultdict(Fraction)
     shared = set()
+    kinds: dict[str, set[str]] = defaultdict(set)
     unit = None
     for part in parts:
         value = part[metric]
@@ -231,6 +232,7 @@ def _component_rows(parts: Iterable[Object], metric: str) -> list[Object]:
         components = part["components"]
         for name, count in components.items():
             counts[name] += count
+            kinds[name].add(part["item"][0])
             if len(components) == 1 and value.value is not None:
                 prices[name] += value.value
             else:
@@ -238,6 +240,7 @@ def _component_rows(parts: Iterable[Object], metric: str) -> list[Object]:
     return [
         {
             "name": name,
+            "kind": next(iter(kinds[name])) if len(kinds[name]) == 1 else None,
             "count": Reading(counts[name]),
             "value": Reading(None, reason="shared-component-price")
             if name in shared

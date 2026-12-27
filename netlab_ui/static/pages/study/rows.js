@@ -2,8 +2,9 @@
 import { dataTable } from "../../data-table.js";
 import { exactText } from "../../dom.js";
 import { button, element, input } from "../../frame/controls.js";
-import { absent, quantityText, readableQuantities } from "../../quantity.js";
-import { over } from "./names.js";
+import { percent } from "../../metrics/values.js";
+import { absent, unitText } from "../../quantity.js";
+import { number, over } from "./names.js";
 import { text } from "./text.js";
 
 const pageSize = 50;
@@ -28,7 +29,7 @@ export function rowsQuery(state, answer, chosen) {
   const filters = direct ? [filter("demand", "eq", state.demand)]
     : !find ? [] : panel === "cases"
       ? [{ any: ["name", "kind"].map(key => filter(key, "contains", find)) }]
-      : [filter("demand", "contains", find)];
+      : [{ any: ["demand", "from", "to"].map(key => filter(key, "contains", find)) }];
   return {
     selection, table: direct ? "demands" : names[panel], filters, include_axes: true,
     sort: state.sort ? [{ key: state.sort, order: state.order ?? "asc" }]
@@ -42,8 +43,8 @@ function shownColumns(found, { timed, narrow, allVariants, sort }) {
   const has = key => found.rows.some(row => !absent(row[key]));
   const variant = allVariants ? ["variant"] : [];
   const keys = found.table === names.cases
-    ? ["name", ...timed ? ["lost", "loss_share"] : ["loss_share", ...has("path_share") ? ["path_share"] : []],
-      ...narrow ? [] : ["kind"], ...variant, ...has("occurrences") ? ["occurrences"] : [], ...has("chance") ? ["chance"] : []]
+    ? ["name", ...narrow ? [] : ["kind"], ...variant, ...has("occurrences") ? ["occurrences"] : [],
+      ...has("chance") ? ["chance"] : [], ...timed ? ["lost"] : has("path_share") ? ["path_share"] : [], "loss_share"]
     : found.table === names.demands ? ["demand", ...variant, "offered", "loss_probability", "most", "loss"]
       : ["case", "offered", "delivered", "loss"];
   const active = sort ?? found.sort[0]?.key;
@@ -53,35 +54,25 @@ function shownColumns(found, { timed, narrow, allVariants, sort }) {
 }
 
 /** The query and its snapshot are also the address of the neighbouring cases. */
-export function rowsPanel(found, state, { timed, narrow, chooseDesign, open, move, save, href, table }) {
+export function rowsPanel(found, state, { timed, narrow, find, open, move, save, href, table }) {
   const words = text.studyRows;
-  if (!found) return [chooseDesign, element("p", { class: "note", role: "status" }, text.readingTab)];
-  const columns = shownColumns(found, { timed, narrow, allVariants: state.variant === "all", sort: state.sort });
-  const direct = found.table === "demands", cases = found.table === names.cases;
-  const formatted = new Map(), metrics = columns.filter(col => col.kind === "metric" && col.display !== "percent");
-  const together = keys => {
-    const readings = readableQuantities(found.rows.flatMap(row => keys.map(key => row[key])));
-    keys.forEach((key, index) => formatted.set(key,
-      new Map(found.rows.map((row, i) => [row, readings[i * keys.length + index]]))));
-  };
-  const rates = metrics.map(col => col.key).filter(key => ["offered", "most", "delivered", "loss"].includes(key));
-  if (rates.length) together(rates);
-  for (const { key } of metrics) if (!formatted.has(key)) together([key]);
+  const direct = Boolean(state.demand), cases = state.tab === "cases";
   const search = input({ type: "search", value: state.find ?? "", "aria-label": cases ? words.findCase : words.findDemand,
     placeholder: cases ? words.findCase : words.findDemand, "data-action": "study-find" });
-  const form = element("form", { class: "study-find" }, search, element("button", { type: "submit" }, words.search));
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    move({ find: search.value.trim() || null, cursor: null, snapshot: null });
-  });
+  search.addEventListener("input", () => find(search.value));
+  const waiting = !found || found.progress?.running;
+  const toolbar = element("div", { class: "study-toolbar" }, direct ? element("a", {
+    href: href({ ...state, demand: null, demand_variant: null, cursor: null, snapshot: null, sort: null, order: null }),
+  }, words.allDemands) : search,
+  button(words.csv, save, { disabled: waiting || !save ? "" : null }));
+  const reading = () => element("p", { class: "note", role: "status" }, text.readingTab);
+  if (!found) return [toolbar, reading()];
+  const columns = shownColumns(found, { timed, narrow, allVariants: state.variant === "all", sort: state.sort });
   const changePage = cursor => move({ cursor, snapshot: found.snapshot });
   const line = found.rows.length ? words.page(found.offset + 1, found.offset + found.rows.length, found.total) : words.noRows;
-  const waiting = found.progress?.running;
-  const toolbar = element("div", { class: "study-toolbar" }, chooseDesign, direct ? element("a", {
-    href: href({ ...state, demand: null, demand_variant: null, cursor: null, snapshot: null, sort: null, order: null }),
-  }, words.allDemands) : form,
-  button(words.csv, save, { disabled: waiting || !save ? "" : null }));
 
+  const labels = cases ? words.caseColumns : words.demandColumns;
+  const maxima = Object.fromEntries(["loss_share", "loss"].map(key => [key, Math.max(0, ...found.rows.map(row => row[key]?.approx ?? 0))]));
   function cell(row, column) {
     const key = column.key, value = row[key];
     if (cases && key === "name") return { href: open(row.case_ref, row), note: narrow && row.kind !== row.name ? row.kind : null, title: row.affected?.join(", ") };
@@ -92,17 +83,20 @@ export function rowsPanel(found, state, { timed, narrow, chooseDesign, open, mov
     };
     if (key === "demand") return {
       href: href({ ...state, demand: row.demand, demand_variant: row.variant_key, cursor: null, snapshot: found.snapshot, sort: null, order: null }),
+      text: row.from && row.to ? `${row.from} → ${row.to}` : row.demand,
+      title: row.demand,
     };
     if (key === "variant") return { text: row.variant_label };
     if (absent(value)) return {};
     if (key === "occurrences" && !absent(row.total_occurrences)) return {
-      text: words.occurrences(quantityText(value), quantityText(row.total_occurrences)),
-      title: `${exactText(value)} / ${exactText(row.total_occurrences)}`,
+      text: number(value.approx, 12),
+      title: words.occurrences(exactText(value), exactText(row.total_occurrences)),
     };
+    const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
     return {
-      text: formatted.get(key)?.get(row),
-      title: key === "path_share" && !absent(row.path) ? exactText(row.path) : value.exact ? exactText(value) : undefined,
-      bar: cases && key === "loss_share" && value.approx > 0 ? value.approx : undefined,
+      text: column.kind === "metric" ? column.display === "percent" ? percent(value.approx) : number(value.approx) + units : undefined,
+      title: key === "path_share" && !absent(row.path) ? `${exactText(value)} · ${exactText(row.path)}` : value.exact ? exactText(value) : undefined,
+      bar: (cases ? key === "loss_share" : key === "loss") && value.approx > 0 ? value.approx / maxima[key] : undefined,
       href: key === "most" && row.most_case_ref && value.approx > 0 ? open(row.most_case_ref, row) : null,
     };
   }
@@ -111,9 +105,10 @@ export function rowsPanel(found, state, { timed, narrow, chooseDesign, open, mov
     over(found.runs),
     direct ? element("h2", {}, state.demand) : "",
     table ? element("p", {}, element("a", { href: table }, text.tables)) : "",
-    waiting ? element("p", { class: "note", role: "status" }, text.readingTab) : "",
+    waiting ? reading() : "",
     found.rows.length ? dataTable({
-      label: text.tabs[state.tab], columns: columns.map(col => ({ ...col, unit: formatted.has(col.key) ? null : col.unit })),
+      label: text.tabs[state.tab], columns: columns.map(col => ({ ...col, label: labels[col.key] ?? col.label,
+        note: col.display === "percent" ? "%" : col.note })),
       rows: found.rows, sort: found.sort[0], cell, className: "study-rows",
       onSort: ({ key, order }) => move({ sort: key, order, cursor: null, snapshot: null }),
     }) : found.message ? element("p", { class: "note", role: "status" }, found.message) : "",

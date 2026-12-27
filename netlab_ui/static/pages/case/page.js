@@ -545,7 +545,10 @@ export function mount(host, app) {
     draw(state, now);
     if (readWalk) {
       try {
-        known.walk = await visit(studyWalk(state, visit, (page, values) => app.href(page, values)));
+        known.walk = await visit(studyWalk(state, visit, {
+          href: (page, values) => app.href(page, values),
+          find: name => app.files.find(name, visit),
+        }));
         known.walkKey = walkKey;
         if (known.walk) draw(state, now);
       } catch (error) {
