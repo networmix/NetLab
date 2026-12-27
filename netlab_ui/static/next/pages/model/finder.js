@@ -2,6 +2,7 @@
 // diagram, it adds a node.
 import { button, element, input } from "../../frame/controls.js";
 import { findPlaces } from "../../map/cities.js";
+import { matching, objectsOf } from "./lists.js";
 import { text } from "./text.js";
 
 const plain = name => name.toLowerCase().replace(/-/g, " ");
@@ -20,7 +21,8 @@ export function createFinder(desk) {
   function found(typed) {
     const query = plain(typed.trim()), fits = name => plain(name).startsWith(query), { view, map } = desk;
     if (!query) return [];
-    return [
+    const other = what => query.length > 1 ? matching(objectsOf(view, what), typed).slice(0, 3).map(one => [one.label, one.note, () => desk.find(one.object)]) : [];
+    const near = [
       ...view.places.filter(one => fits(one.label ?? one.id)).slice(0, 5).map(one => [one.label ?? one.id, text.find.show, () => desk.find({ kind: "physical", address: one.id })]),
       ...map.index.nodes.filter(one => fits(one.id)).slice(0, 5).map(one => [one.id, [one.place, text.find.show].filter(Boolean).join(", "), () => desk.find({ kind: "node", address: one.id })]),
       ...desk.cities ? findPlaces(desk.cities, typed).map(one => [one.code ? text.find.airport(one.code, one.city, one.area) : text.find.city(one.name, one.area), text.add, () => {
@@ -28,7 +30,8 @@ export function createFinder(desk) {
         map.look(spot);
         desk.forms.newPlace(spot, one);
       }]) : [],
-    ].slice(0, 9);
+    ].slice(0, 9), sets = [...new Set(view.demands.map(one => one.name.split("/")[0]))];
+    return [...near, ...other("links"), ...sets.flatMap(set => other(`demands/${set}`).filter(([label]) => label)).slice(0, 3)];
   }
 
   function suggest() {
