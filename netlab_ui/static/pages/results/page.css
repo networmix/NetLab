@@ -55,6 +55,11 @@
 .key span { display: inline-flex; gap: var(--space-2); align-items: center; }
 .key i { width: 12px; height: 12px; border-radius: var(--round-mark); }
 .key .dot { width: 20px; height: 8px; border-radius: 0; background: radial-gradient(circle at 16px 4px, var(--lost-line) 4px, transparent 4.5px), linear-gradient(var(--lost-line), var(--lost-line)) 0 3px / 14px 2px no-repeat; }
+.run-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-4); margin-block-end: var(--space-4); }
+.run-comparison > p { grid-column: 1 / -1; }
+.run-curve { display: block; width: 100%; height: 8rem; border-bottom: 1px solid var(--line); }
+.run-curve polyline { fill: none; stroke: var(--lost); stroke-width: 2; vector-effect: non-scaling-stroke; }
 
 @media (max-width: 599px) {
   .results { padding: var(--space-4); }

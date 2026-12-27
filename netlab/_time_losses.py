@@ -200,6 +200,14 @@ class _Failures:
                 del self.active[key]
             self.joined.add(key)
 
+    def down_elements(self) -> tuple[object, ...]:
+        """Physical outages, even during a period attributed to other events."""
+        return tuple(
+            cause["element"]
+            for key in self.active
+            if (cause := self.values[key]) is not None and cause["effect"] == "down"
+        )
+
     def participants(
         self, *, rebuilding: bool, lost_before: bool | None, unknown_period: bool
     ) -> tuple[tuple[Mapping[str, object], ...], bool]:
@@ -244,6 +252,7 @@ def time_losses(
     within: Sequence[_Offset] | None,
     *,
     reading: _TimeReading | None = None,
+    only_down: bool = False,
 ) -> LossBreakdown:
     if reading is not None and by != "reason":
         raise ValueError("Time readings must be grouped by reason")
@@ -301,7 +310,7 @@ def time_losses(
         *unknown_bgp,
     }
     boundaries.update(window[1] for window in windows)
-    no_failure = unknown = Fraction(0)
+    no_failure = unknown = bgp_unknown = Fraction(0)
     causes_known = True
     prior_loss: bool | None = False
     lost_before: bool | None = False
@@ -347,6 +356,8 @@ def time_losses(
         if unresolved:
             causes_known = False
             unknown += duration * lost
+            if undecided > 0:
+                bgp_unknown += duration * lost
         elif not causes:
             no_failure += duration * lost
         if len(found) != len(failed_with):
@@ -366,9 +377,14 @@ def time_losses(
             Quantity(min(end, stop), unit),
         )
         if by in _CAUSES:
+            keys = (
+                failures.down_elements()
+                if only_down
+                else tuple(cause[by] for cause in causes)
+            )
             rows.add_causes(
                 case,
-                [(tuple(cause[by] for cause in causes), duration)],
+                [(keys, duration)],
                 rates.offered,
                 lost,
                 alone_known=not unresolved,
@@ -429,4 +445,5 @@ def time_losses(
             )
         ),
         attribution="whole_network",
+        unknown_bgp=volume(bgp_unknown) if bgp_unknown else None,
     )

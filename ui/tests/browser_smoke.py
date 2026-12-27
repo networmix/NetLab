@@ -1202,45 +1202,56 @@ def model_actions(page: Page, project: Path) -> None:
 def run_map_participant(page: Page, width: int, record: str) -> None:
     page.set_viewport_size({"width": width, "height": 844})
     page.goto(urljoin(page.url, f"/#/run?record={record}&question=time&by=element"))
-    breakdown = page.get_by_role("table", name="Loss by participant")
-    breakdown.get_by_role("link", name="link a", exact=True).click()
+    breakdown = page.get_by_role("region", name="Lost volume by")
+    breakdown.get_by_role("link", name="A – X", exact=True).click()
     all_traffic = page.get_by_role("link", name="All traffic", exact=True)
     expect(all_traffic).to_be_visible()
-    pinned = page.url
     loss = page.get_by_role("group", name="Lost volume", exact=True).get_by_role(
         "status"
     )
     expect(loss).to_have_text("32 Gb")
-    wire = page.locator('.wire[aria-label*="Lost volume · 16 Gb"]')
+    wire = page.locator('.wire[aria-label*="Lost while down · 16 Gb"]')
     label = wire.get_attribute("aria-label")
     key = wire.get_attribute("data-key")
     assert label is not None and key is not None
-    expect(wire.locator("title")).to_contain_text("Lost volume · 16 Gb")
+    expect(wire.locator("title")).to_contain_text("Lost while down · 16 Gb")
     chosen = page.locator(".wire.chosen")
     original = chosen.get_attribute("data-key")
     assert original is not None and key != original
 
     def choose(mark: Locator) -> None:
         if width == 390:
-            mark.tap()
+            page.locator(".run-map").scroll_into_view_if_needed()
+            point = mark.locator("path.reach").evaluate("""
+                path => {
+                    const midpoint = path.getPointAtLength(path.getTotalLength() / 2);
+                    const { x, y } = midpoint.matrixTransform(path.getScreenCTM());
+                    return { x, y };
+                }
+            """)
+            page.touchscreen.tap(point["x"], point["y"])
         else:
             mark.press("Enter")
 
-    choose(wire)
-    expect(page).to_have_url(pinned)
-    expect(chosen).to_have_attribute("data-key", original)
-    expect(wire).to_have_attribute("aria-label", label)
+    with page.expect_response("**/screens/run") as reply:
+        choose(wire)
+    assert reply.value.json()["breakdown"]["participant"] == {"link": "b"}
     expect(loss).to_have_text("32 Gb")
+    expect(chosen).to_have_attribute("data-key", key)
+    expect(breakdown.get_by_role("link", name="T – X", exact=True)).to_have_attribute(
+        "aria-current", "true"
+    )
+    button(page, "Demands").click()
+    expect(breakdown.get_by_role("link", name="A → T", exact=True)).to_be_visible()
+    expect(loss).to_have_text("32 Gb")
+    expect(chosen).to_have_attribute("data-key", key)
+    expect(page.locator(".run-map-legend")).to_contain_text("Lost while down")
 
     all_traffic.click()
     expect(loss).to_have_text("48 Gb")
     escaped_key = page.evaluate("key => CSS.escape(key)", key)
     other = page.locator(f".wire[data-key={escaped_key}]")
-    expect(other.locator("title")).to_contain_text("Lost volume · 32 Gb")
-    with page.expect_response("**/screens/run") as reply:
-        choose(other)
-    assert reply.value.json()["breakdown"]["participant"] == {"link": "b"}
-    expect(loss).to_have_text("32 Gb")
+    expect(other.locator("title")).to_contain_text("Lost while down · 32 Gb")
 
 
 def run_map_without_loss(page: Page, record: str) -> None:
@@ -1254,6 +1265,9 @@ def run_map_without_loss(page: Page, record: str) -> None:
             route.continue_()
         else:
             reply = route.fetch()
+            if reply.status != 200:
+                route.fulfill(response=reply)
+                return
             data = reply.json()
             assert data["chart"]["volume"]["approx"] == 0
             data["chart"]["volume"]["exact"] = "0"
@@ -1261,7 +1275,11 @@ def run_map_without_loss(page: Page, record: str) -> None:
 
     page.route("**/api/v1/screens/run", alternative_zero)
     page.goto(urljoin(page.url, f"/#/run?record={record}&question=quiet&run=0"))
-    expect(page.locator(".run-map .wire").first).to_be_visible()
+    expect(page.locator(".run-map svg.drawing")).to_be_visible()
+    expect(page.locator(".run-map .wire").first).to_be_attached()
+    breakdown = page.get_by_role("region", name="Lost volume by")
+    spare = breakdown.get_by_role("link", name="spare", exact=True)
+    expect(spare.locator(".run-participant-lost")).to_have_text("0")
     page.wait_for_load_state("networkidle")
     assert asked and not any(asked), asked
 
@@ -1325,7 +1343,7 @@ questions:
             run_map_participant(page, width, record.name)
             run_map_without_loss(page, record.name)
     print(
-        "PASS Run map keeps its measured labels and selection until All traffic",
+        "PASS Run map and rows change the shared loss scope",
         flush=True,
     )
 
@@ -2404,8 +2422,13 @@ def check_failure_weights(
 
 
 def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
-    plan = publish_study(entrypoint, root / "outages", OUTAGE_STUDY)
+    month = OUTAGE_STUDY.replace("horizon: 4", "horizon: 2592000").replace(
+        "time_outputs: {delivery: true}",
+        "time_outputs: {delivery: true, recovery: true}",
+    )
+    plan = publish_study(entrypoint, root / "outages", month)
     with workspace(browser, entrypoint, root / "outages-ui", plan.parent) as page:
+        page.set_viewport_size({"width": 1280, "height": 844})
         record = min(plan.parent.glob("*.run.json"))
         screen(page, f"results?record={record.name}")
         # The only run of a record opens at once, and the way up leads to its list.
@@ -2414,8 +2437,62 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         link(page, "Run 0").click()
         loss = page.get_by_role("group", name="Lost volume", exact=True)
         expect(loss.get_by_role("status")).to_have_text("2 Gb")
+        expect(page).to_have_url(re.compile(r"#/run\?"))
+        chart = page.get_by_role("slider", name="Lost traffic over time")
+        map_plot = page.locator(".run-map svg").first
+        expect(map_plot).to_be_visible()
+        expect(
+            page.get_by_role("heading", name="Traffic loss over time")
+        ).to_have_count(0)
+        expect(page.get_by_role("link", name="Peak period")).to_have_count(0)
+        breakdown = page.get_by_role("region", name="Lost volume by")
+        expect(breakdown).to_contain_text("A – B · wire")
         interval = table(page, "Events over time")
-        link(interval, re.compile(r"^1 s – 3 s$")).click()
+        named = link(interval, "A – B · wire down")
+        expect(named).to_have_attribute("href", re.compile(r"^#/case\?.*event=1/1"))
+        expect(chart.locator("title")).to_have_text(
+            "Drag over the graph or enter a time range."
+        )
+        expect(
+            interval.get_by_role("columnheader", name="Lost volume")
+        ).to_have_attribute("aria-sort", "descending")
+        button(interval, "Convergence time").click()
+        expect(page).to_have_url(re.compile(r"order=convergence"))
+        expect(
+            interval.get_by_role("columnheader", name="Convergence time")
+        ).to_have_attribute("aria-sort", "descending")
+        time_order = button(interval, "Time")
+        time_order.press("Enter")
+        expect(
+            interval.get_by_role("columnheader", name="Time", exact=True)
+        ).to_have_attribute("aria-sort", "ascending")
+        expect(time_order).to_be_focused()
+        lane = breakdown.locator(".run-participants .run-lane").first
+        assert (plot := chart.bounding_box())
+        assert (bar := lane.bounding_box())
+        assert plot["width"] > 140
+        assert abs(plot["x"] - bar["x"]) < 1 and abs(plot["width"] - bar["width"]) < 1
+        assert (
+            reading := breakdown.locator(".run-participant-lost").first.bounding_box()
+        )
+        assert reading["x"] >= bar["x"] + bar["width"] - 1
+        assert (map_box := map_plot.bounding_box())
+        assert (events_box := page.locator(".run-events").bounding_box())
+        assert map_box["x"] >= events_box["x"] + events_box["width"]
+        assert map_box["y"] < events_box["y"] + events_box["height"]
+        assert map_box["y"] < 844
+        assert interval.locator("..").evaluate(
+            "node => node.scrollWidth <= node.clientWidth"
+        )
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert (plot := chart.bounding_box())
+        assert (bar := lane.bounding_box())
+        assert plot["width"] > 140
+        assert abs(plot["x"] - bar["x"]) < 1 and abs(plot["width"] - bar["width"]) < 1
+        window = link(interval, "00:00:01")
+        expect(window).to_have_attribute("title", "1 s – 3 s")
+        window.click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         expect(loss.get_by_role("status")).to_have_text("2 Gb")
     print(
@@ -2878,11 +2955,11 @@ def check_single_results(
         model_address = "/#" + urlsplit(page.url).fragment
         link(page, "Results").click()
         expect(events).to_be_visible()
-        link(events, re.compile(r"^1 s – 3 s$")).click()
+        link(events, "1 s").click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         expect(page.get_by_role("group", name="Lost volume")).to_contain_text("2 Gb")
-        link(events, re.compile(r"^1 s ·")).click()
-        expect(page).to_have_url(re.compile(r"#/case\?.*at=1/1"))
+        link(events, "A – B · wire down").click()
+        expect(page).to_have_url(re.compile(r"#/case\?.*event=1/1"))
         # A level line has a box without a height, which counts as hidden.
         expect(page.locator(".map-room .many")).to_have_text(
             re.compile("1 of 2 failed")
@@ -2891,6 +2968,10 @@ def check_single_results(
         page.go_back()
         expect(events).to_be_visible()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
+        page.go_back()
+        expect(events).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page).to_have_url(re.compile(r"#/results\?"))
         page.go_back()
         expect(events).to_be_visible()
         link(page, "‹ All runs").click()
