@@ -25,7 +25,7 @@ from ._screen_data import (
 from ._screen_groups import (
     caption,
     cause_label,
-    combination_groups,
+    combinations,
 )
 from ._screen_study import (
     OPERATORS,
@@ -484,12 +484,10 @@ def _base_rows(
         if not weights:
             yield {**base, "failure_kinds": []}
             continue
-        for indices, weight in weights:
+        for indices, kinds, combination, weight in combinations(observation):
             causes = [observation.causes[index] for index in indices]
-            kinds = sorted({cause["failure"] for cause in causes})
             group_fields: Object = {}
             if grouped_failures:
-                combination = combination_groups(observation, indices)
                 group_fields = {
                     "_failure_groups": {
                         key: cause_label(cause) for key, cause in combination.items()

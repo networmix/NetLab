@@ -170,9 +170,12 @@ edits, each run is saved to a new directory, and time questions with
 - **Demand that changes with time**: time runs follow it, and a `gate` checks each
   moment with its own demand, so work that would lose traffic by day waits for the
   night. `netlab run` leaves out the questions that only a gate can ask, and says so.
-- **Loss by kind of failure**: `Case.cause_weights` gives the exact weight of each
-  combination of causes behind a case. See
-  [Count the loss of each kind of failure](docs/python.md#count-the-loss-of-each-kind-of-failure).
+- **Where the traffic is lost**: `losses` in Python divides the loss of a placement
+  study among the failed elements, the failure rules, the demands, the reasons, the ends
+  of the traffic or their AS numbers. Everything that takes part has the whole loss, with
+  the part that it has alone beside it. `Case.cause_weights` gives the exact weight of
+  each combination of causes behind a case. See [Divide the loss among failures and
+  traffic](docs/python.md#divide-the-loss-among-failures-and-traffic).
 - **Capacity left in Python**: `case.capacities` gives it for each link direction,
   under the keys of `case.loads`.
 - **Recipe step `augment`**: raises the capacity of chosen links. The run keeps their
