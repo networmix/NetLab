@@ -949,11 +949,10 @@ def check_model_immediate_edit(
                     page.get_by_role(
                         "menuitem", name=re.compile("^Delete question")
                     ).click()
-                    sheet = page.get_by_role(
-                        "dialog", name=re.compile("^Delete question")
-                    )
-                    if sheet.is_visible():
-                        button(sheet, "Delete").click()
+                    expect(
+                        page.get_by_role("dialog", name=re.compile("^Delete question"))
+                    ).to_be_hidden()
+                    expect(page.locator(".notice")).to_contain_text("delivery deleted.")
                 else:
                     duplicate()
             first = source()
@@ -964,6 +963,7 @@ def check_model_immediate_edit(
                 editor.press("ControlOrMeta+End")
                 page.keyboard.insert_text("\n# temporary comment")
                 assert "# temporary comment" in source()
+                expect(page.locator(".notice")).to_be_hidden()
                 undo.click()
                 assert source() == first
                 expect(page.locator("[data-action=run]")).to_be_disabled()
@@ -1530,6 +1530,72 @@ def model_history(page: Page, file: Path) -> None:
     page.get_by_role("menuitem", name="steps.yaml", exact=True).click()
     expect(page.get_by_text("What you typed in")).to_be_visible()
     expect(marked).to_have_count(0)
+
+
+def check_recipe_card(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "recipe-card"
+    project.mkdir()
+    model = """\
+units: {rate: Gb/s}
+components: {Basic: {capex: 10}}
+physical: {West: {attrs.lat: 40, attrs.lon: -75}, East: {attrs.lat: 41, attrs.lon: -74}}
+network:
+  nodes: {A: {location: West}, B: {location: East}}
+  links: {ab: {ends: [A, B], capacity: 100}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+recipe:
+  - ports: {ports_per_card: {}}
+  - equipment: {}
+  - add: {demands: {flow: {source: A, destination: B, rate: $rate}}, questions: {delivery: {type: placement, demands: flow}}}
+study:
+  vars: {design: {Small: {rate: 10}, Large: {rate: 20}}}
+  baseline: {design: Small}
+  shared_through: equipment
+  placement: delivery
+  metrics: [delivered]
+"""
+
+    def edit(page: Page, action: str, shared: str) -> str:
+        button(page.locator(".model .side"), "Actions").click()
+        with page.expect_request("**/api/v1/preview/metrics") as asked:
+            page.get_by_role("menuitem", name=action, exact=True).click()
+        sent = asked.value.post_data_json["text"]
+        assert f"shared_through: {shared}\n" in sent
+        expect(page.locator("[data-action=run]")).to_be_enabled()
+        return sent
+
+    for width in WIDTHS:
+        (project / "model.yaml").write_text(model, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"recipe-card-{width}",
+            project,
+            address="/#/model?file=model.yaml&left=none&select=record:recipe/1",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            card = page.locator(".model .side")
+            chip = page.locator(".model .map-step")
+            notice = page.locator(".notice")
+            run = page.locator("[data-action=run]")
+            expect(chip).to_contain_text("After: Platforms and optics")
+            expect(run).to_be_enabled()
+
+            edit(page, "Earlier", "equipment")
+            edit(page, "Later", "equipment")
+            sent = edit(page, "Delete", "ports")
+            assert "equipment:" not in sent
+            expect(card).to_be_hidden()
+            expect(chip).to_contain_text("After: Ports and line cards")
+            expect(notice).to_contain_text("Platforms and optics deleted.")
+            button(notice, "Undo deletion").click()
+            expect(notice).to_be_hidden()
+            expect(chip).to_contain_text("After: Platforms and optics")
+            expect(run).to_be_enabled()
+            print(f"PASS recipe boundary and card Undo at {width} px", flush=True)
 
 
 def model_actions(page: Page, project: Path) -> None:
@@ -5253,6 +5319,7 @@ SECTIONS = {
     "model-immediate-save": lambda *args: check_model_immediate_edit(*args, "save"),
     "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
+    "recipe-card": check_recipe_card,
     "model-frame": check_model_frame,
     "census-choice": check_census_choice,
     "study-growth": check_study_growth,

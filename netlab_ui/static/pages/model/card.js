@@ -84,11 +84,11 @@ export function createCard(desk) {
   }
 
   /** The button that deletes records with everything that cannot be without them. */
-  function remove(kind, paths, count, carried = []) {
+  function remove(kind, name, paths, count, carried = []) {
     const found = removal(read(), desk.view, paths);
     const keep = carried.filter(link => !found.links.includes(link.key)).length;
     const label = deleteLabel(kind, found, count, keep);
-    return button(label, () => forms.remove(label, paths), { class: "danger" });
+    return button(label, () => forms.remove(name, paths), { class: "danger" });
   }
   const unique = paths => [...new Map(paths.map(path => [tupleKey(path), path])).values()];
 
@@ -101,16 +101,16 @@ export function createCard(desk) {
       const ids = new Set(item.nodes.map(node => node.id)), copies = new Map(item.nodes.map(node => { const copy = inCopy(node.id); return [copy?.holder.id ?? node.id, copy?.alone ? copy.holder.path : node.path]; }));
       const paths = unique([...copies.values()].filter(Boolean));
       const whole = [...copies.values()].every(path => path?.[0] === "network" && described(desk.view, path).nodes.every(id => ids.has(id)));
-      return whole ? remove("places", [own.path, ...paths], 1) : lineButton(own);
+      return whole ? remove("places", item.name, [own.path, ...paths], 1) : lineButton(own);
     }
-    if (holder?.own) return remove("nodes", [holder.path], item.nodes.length);
+    if (holder?.own) return remove("nodes", item.name, [holder.path], item.nodes.length);
     const paths = unique(item.nodes.map(node => node.path).filter(Boolean));
     if (!paths.length) return "";
     const names = new Set(item.nodes.map(node => node.id)), whole = paths.every(path => described(desk.view, path).nodes.every(id => names.has(id)));
-    if (paths[0][0] === "network" && whole) return remove("nodes", paths, item.nodes.length);
+    if (paths[0][0] === "network" && whole) return remove("nodes", item.name, paths, item.nodes.length);
     const copy = paths[0][0] === "blueprints" && inCopy(item.nodes[0].id);
     if (!copy || !paths.every(path => path[1] === copy.template)) return lineButton(item.nodes[0]);
-    if (copy.all.length < 2) return remove("nodes", paths, item.nodes.length);
+    if (copy.all.length < 2) return remove("nodes", item.name, paths, item.nodes.length);
     const found = removal(read(), desk.view, paths), label = deleteLabel("nodes", found, found.nodes.length);
     return button(label, current(() => {
       if (!desk.checked) { desk.app.say(text.wait); return; }
@@ -132,7 +132,7 @@ export function createCard(desk) {
         title: text.copy.delete(drawingAddress(item.path, "node")), submit: text.record.remove,
         all: draft => { removal(draft, view, paths).remove(); },
         only: draft => { only(draft).remove(); },
-        apart: true, deleting: { all: found.namedLines, only: rows },
+        apart: true, deleting: { name: item.name, all: found.namedLines, only: rows },
       });
     }), { class: "danger" });
   }
@@ -208,7 +208,7 @@ export function createCard(desk) {
         element("div", { class: "pair" },
           variedField(text.link.capacity, path, "capacity", numberField(text.link.capacity, single("capacity", link.capacity), value => value > 0, value => change("capacity", value), { unit: view.units.rate, locked: !canState(path, "capacity", copy, link.capacity) }), view.units.rate),
           variedField(text.link.delay, path, "delay", numberField(text.link.delay, single("delay", link.delay), value => value >= 0, value => change("delay", value), { unit: view.units.time, locked: !canState(path, "delay", copy, link.delay), bad: text.needZero }), view.units.time)),
-        route(path, mine), whole ? remove("links", [path], mine.length) : lineButton(link));
+        route(path, mine), whole ? remove("links", link.id, [path], mine.length) : lineButton(link));
     }), records.length > 12 ? element("p", {}, text.more(records.length - 12)) : ""];
   }
 
@@ -223,7 +223,7 @@ export function createCard(desk) {
         numberField(text.cable.length, cable.length, value => value > 0, value => desk.edit(draft => { if (!view.stated.length) changes.measure(draft, "length", unit); draft.set([...cable.path, "length"], number(value)); }), { unit, locked: !cable.own }),
         element("p", {}, `${text.status.links(carried.length)}${carried.length ? `: ${some(carried.map(link => text.link.between(link.a, link.b)))}` : ""}`),
         total === null ? "" : element("p", {}, `${text.link.total}: ${total.approx.toLocaleString("en-US")} ${total.unit}`),
-        cable.own ? remove("cables", [cable.path], 1, carried) : lineButton(cable));
+        cable.own ? remove("cables", cableName(cable.id), [cable.path], 1, carried) : lineButton(cable));
     }), shown.length > 12 ? element("p", {}, text.more(shown.length - 12)) : ""];
   }
 

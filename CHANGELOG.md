@@ -145,6 +145,16 @@ and with `random_failures` over time.
   [guide](ui/README.md) and **Help** in the header explain them. The attributes
   `data-preview-state`, `data-source-id` and the others that 0.11.0 described for browser
   automation are gone.
+- **Model editor**. Drawing, pasting and generated sites declare routing with
+  `admission: none`. Card deletions show an Undo notice. Recipe edits keep a chosen
+  shared boundary while its step is unique and still common to the compared
+  variants. After deleting a step, the map returns to the preceding step. On
+  phones, the card scrolls below the map. The equipment
+  step shows the optics installed by the site design and can copy their definitions
+  for editing. Record edits and their cards appear while study metric bindings are
+  checked in the background. Save writes the visible draft during the check. Undo
+  takes back the edit and its resulting bindings together. Returning to a draft
+  through Undo or Redo resumes any pending check for that text.
 - **Run and edit status**: **Run** and **Stop** share a place in the header across the
   workspace. The status line shows preparation, elapsed time and how many runs have
   finished. After accepting an edit, NetLab shows which network totals changed.
@@ -306,8 +316,9 @@ and with `random_failures` over time.
 - **Model**: draw a network on a map or as a diagram, paste a list of links in CSV, text or
   GML, or generate one in steps. Every part of a model can be edited from its outline, the
   drawing, one page with all settings or the text, and each change keeps the comments and
-  the order of the file. Before a deletion, the page shows the lines of demands and failures
-  that name what is deleted. Beside a selection stands the number of elements that it takes.
+  the order of the file. The form for deleting from several copies shows the lines of
+  demands and failures affected by the selected scope. Beside a selection stands the
+  number of elements that it takes.
   After a change NetLab builds the first 40 rows of a study and the one that you look at,
   and marks those that it refuses. See [Make a model of your
   own](ui/README.md#make-a-model-of-your-own).

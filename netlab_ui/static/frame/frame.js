@@ -132,12 +132,14 @@ export async function openFrame(root, { transport, files, pages }) {
     return follow({ again, discard });
   }
 
-  /** Tells something until it is closed or something else is told. Buttons can stand beside it. */
+  /** Tells something and returns a way to close that notice. Buttons can stand beside it. */
   function say(message, ...buttons) {
     refusal = null;
     const close = button("×", clearNotice, { class: "close", "aria-label": text.close });
-    notice.replaceChildren(element("span", {}, message), ...buttons, close);
+    const words = element("span", {}, message);
+    notice.replaceChildren(words, ...buttons, close);
     notice.hidden = false;
+    return () => { if (words.parentNode === notice) clearNotice(); };
   }
 
   function clearNotice() { refusal = null; notice.hidden = true; notice.replaceChildren(); }

@@ -73,23 +73,11 @@ export function createForms(desk) {
       ...numbers.map(line => element("li", {}, `${text.status.line(line)} `, element("code", {}, lines[line - 1].trim()))))];
   }
 
-  /** Shows the named references that will change, before applying the same deletion in one edit. */
-  function remove(label, paths, after = () => {}) {
-    const before = desk.source.draft, view = desk.view;
+  /** Deletes the records and their references together. */
+  function remove(name, paths, after) {
+    const view = desk.view;
     if (!desk.checked) { desk.app.say(text.wait); return; }
-    const { namedLines } = removal(before, view, paths);
-    const apply = () => {
-      if (before !== desk.source.draft || view !== desk.view || !desk.checked) {
-        desk.app.say(text.moved);
-        return;
-      }
-      desk.edit(draft => { removal(draft, view, paths).remove(); }, { apart: true, after });
-    };
-    if (!namedLines.length) { apply(); return; }
-    const sheet = dialog(label, element("div", {}, ...referenceLines(before, namedLines),
-      element("div", { class: "buttons" },
-        button(text.cancel, () => sheet.close()),
-        button(text.record.remove, () => { sheet.close(); apply(); }, { class: "danger" }))));
+    desk.edit(draft => { removal(draft, view, paths).remove(); }, { apart: true, after, deleted: name });
   }
 
   /**
@@ -97,7 +85,7 @@ export function createForms(desk) {
    * Resolves with why it is not possible, with false when the person has gone back, and with null when it is made.
    */
   function scope(copy, { title, submit = text.change, all, only, keeps = [], apart = false, renamed = null, deleting = null }) {
-    if (copy.all.length < 2) return desk.change(all, { renamed });
+    if (copy.all.length < 2) return desk.change(all, { renamed, deleted: deleting?.name });
     const words = text.copy, choice = (value, label, help) => element("label", { class: "choice" }, element("input", { type: "radio", name: "scope", value, checked: value === "all" ? "" : null }),
       element("span", {}, label, help ? element("small", {}, help) : ""));
     const before = desk.source.draft, view = desk.view, references = element("div");
@@ -106,7 +94,7 @@ export function createForms(desk) {
     const every = () => node.querySelector("[name=scope]:checked").value === "all";
     const node = form("model", [...flags, references], submit, [cancel()], () => {
       if (deleting && (before !== desk.source.draft || view !== desk.view || !desk.checked)) return text.moved;
-      return desk.change(every() ? all : only, { renamed, apart: apart && (!every() || Boolean(deleting)) });
+      return desk.change(every() ? all : only, { renamed, apart: apart && (!every() || Boolean(deleting)), deleted: deleting?.name });
     });
     if (deleting) {
       node.querySelector("button[type=submit]").className = "danger";
@@ -119,7 +107,7 @@ export function createForms(desk) {
   /** The same for a button, which has no place for a refusal. */
   async function ask(copy, change) {
     if (copy.all.length > 1) { scope(copy, change); return; }
-    const said = await desk.change(change.all);
+    const said = await desk.change(change.all, { deleted: change.deleting?.name });
     if (said) refused(said);
   }
 

@@ -146,13 +146,14 @@ export function mix(path, { modes }, { put, desk, names, own }) {
       // The numbers are those of the variant on the page.
       const each = desk.compare.varied(failures, (now, set, option) => orNothing(now, set, { ...more, own: own(`${i}/${option}`), ...desk.compare.shows(failures, option) ? {} : { here: false, count: undefined } }, option)), items = desk.compare.items(what, failures, words.what);
       const share = line(weight, next => next === undefined ? words.needShare : put([...at, "weight"], next), { read: said => { const n = amount(said); return n >= 0 ? n : undefined; }, bad: words.needShare, inputmode: "decimal" });
-      return element("fieldset", {}, element("legend", {}, nameIn(desk.source.draft, failures)),
+      const label = nameIn(desk.source.draft, failures);
+      return element("fieldset", {}, element("legend", {}, label),
         row(words.share, words.tips.share, labelled(share, words.share), shares?.length === modes.length ? element("span", {}, new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 }).format(shares[i].approx)) : ""),
         ...each ? [each] : choices(failures, next => put(what, next), more),
         element("div", { class: "buttons" }, items.length ? button(items[0][0], items[0][1], { class: "quiet" }) : "",
           modes.length > 1 ? button(words.remove, event => {
             const gone = event.currentTarget.closest("fieldset");
-            desk.edit(draft => draft.remove(at), { after: () => desk.follow({ kind: "record", address: path.join("/") }, gone) });
+            desk.edit(draft => draft.remove(at), { deleted: label, after: () => desk.follow({ kind: "record", address: path.join("/") }, gone) });
           }, { class: "danger" }) : ""));
     }),
     button(words.add, () => desk.edit(draft => draft.insert([...path, "modes"], modes.length, { weight: 10, failures: [{ links: "**", any: 1 }] }))),

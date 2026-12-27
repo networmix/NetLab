@@ -131,10 +131,15 @@ export function settle(draft) {
   const metrics = study.metrics ?? [];
   const [axis] = Object.keys(draft.value(["study", "baseline"]) ?? {}), recipe = draft.value(["recipe"]);
   if (!axis || !metrics.length || !Array.isArray(recipe) || !recipe.length) { draft.remove(["study", "shared_through"]); return; }
+  const stated = study.shared_through;
+  if (stated === "start") return;
   const vars = axesOf(draft).find(one => one.name === axis)?.vars ?? [], names = recipe.map(one => stepOf(one).name);
   const first = Math.min(names.length, ...vars.flatMap(name => placesOf(draft, name)).map(path => path[0] === "recipe" ? path[1] : 0));
+  const boundary = isMap(stated) && Object.keys(stated).length === 1 ? stated.step : stated;
+  // Keep the boundary the author chose while its step is unique and still in the common prefix.
+  const at = typeof boundary === "string" ? names.indexOf(boundary) : -1;
+  if (at >= 0 && at < first && names.lastIndexOf(boundary) === at) return;
   let last = first - 1;
   while (last >= 0 && names.indexOf(names[last]) !== names.lastIndexOf(names[last])) last -= 1;
-  const through = last < 0 ? "start" : names[last];
-  if (draft.value(["study", "shared_through"]) !== through) draft.put(["study", "shared_through"], through);
+  draft.put(["study", "shared_through"], last < 0 ? "start" : names[last]);
 }

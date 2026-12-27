@@ -127,10 +127,10 @@
   .model .work:is(.with-text, .with-outline) { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
   .model :is(.with-text, .with-outline) > :is(.bar, .middle, .side) { display: none; }
   .model :is(.text, .outline) { border-right: 0; border-bottom: 1px solid var(--line); }
-  .model .side { grid-area: -2 / 1; width: auto; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
-  /* A long step inspector shares the space left below the toolbars with the map. */
-  .model .work:not(.with-text, .with-outline):has(> .side:not([hidden])):has(.drawing-host:not([hidden]) .map-step:not([hidden])) {
-    grid-template-rows: auto minmax(0, 3fr) minmax(0, 2fr);
+  .model .side { grid-area: -2 / 1; width: auto; min-height: 0; border-left: 0; border-top: 1px solid var(--line); }
+  /* Leave room for the map legend and controls above a card that scrolls independently. */
+  .model .work:not(.with-text, .with-outline):has(> .side:not([hidden])) {
+    grid-template-rows: auto minmax(0, 2fr) minmax(0, 1fr);
   }
   .popup.new-place { position: fixed; top: 50% !important; left: 50% !important; transform: translate(-50%, -50%); max-height: calc(100dvh - var(--header) - var(--space-6)); }
   .model .prop { grid-template-columns: minmax(0, 1fr) var(--control-small); }
