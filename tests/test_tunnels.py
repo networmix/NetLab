@@ -512,14 +512,26 @@ def test_the_summary_names_the_largest_gap_of_a_plan(tmp_path):
     for result in (live, read_run(output)):
         assert answer_text(result, "fit") == [
             "healthy 20 of 22 Gb/s",
-            "plan below demand: one, S1 to T, 13 of 14 Gb/s, 7 of 8 LSPs up "
+            "plan below demand: one, S1 to T, 13 of 14 Gb/s for the pair, 7 of 8 LSPs up "
             "(largest gap of 2)",
         ]
         (study,) = result["fit"].static_studies
         assert [
-            (p.demand, p.sources, p.destination, p.requested.amount, p.planned.amount)
+            (
+                p.demand,
+                p.sources,
+                p.destination,
+                p.pair_requested.amount,
+                p.pair_planned.amount,
+            )
             for p in study.judged_cases[0].lsp_plans
         ] == [("one", ("S1",), "T", 14, 13), ("two", ("S2",), "T", 8, 7)]
+        (question,) = summary_view(result)["questions"]
+        (summary,) = question["studies"]
+        assert [
+            (row["pair_requested"]["exact"], row["pair_planned"]["exact"])
+            for row in summary["short_plans"]["largest"]
+        ] == [("14/1", "13/1"), ("8/1", "7/1")]
     plain = run(nm.read_model(path), names="fit")
     record = tmp_path / "plain.run.json"
     run_jobs([ModelJob("plain", path, record, names="fit")])

@@ -1431,15 +1431,6 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     affect multiple objects. ``sites`` of a location are the sites of its
     object on the map.
     """
-    return _preview_view(model, focus, drawing=True)
-
-
-def _preview_screen_view(model: Model, *, focus: dict | None = None) -> dict:
-    """Project the existing editor screen and its authorized location readings."""
-    return _preview_view(model, focus, drawing=False)
-
-
-def _preview_view(model: Model, focus: dict | None, *, drawing: bool) -> dict:
     from ._view_topology import describe_drawing
     from .topology import topology
 
@@ -1450,8 +1441,7 @@ def _preview_view(model: Model, focus: dict | None, *, drawing: bool) -> dict:
 
     def project(frame: Frame) -> dict:
         view = _frame_view(graph, graph.base, frame, None, None)
-        if drawing:
-            describe_drawing(view["topology"], graph.base, graph.attributes)
+        describe_drawing(view["topology"], graph.base, graph.attributes)
         return {
             **view,
             "sites": site_view,
@@ -1460,11 +1450,7 @@ def _preview_view(model: Model, focus: dict | None, *, drawing: bool) -> dict:
 
     frame = _preview_frame(graph, selected)
     response = project(frame)
-    if (
-        drawing
-        and frame.visible is None
-        and _encoded_size(response, _FRAME_BYTES) is None
-    ):
+    if frame.visible is None and _encoded_size(response, _FRAME_BYTES) is None:
         response = project(graph.frame(selected, full=False, state=None))
     return _bounded(response)
 

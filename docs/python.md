@@ -145,7 +145,7 @@ the link and the sender already identify the direction. For a `max_scale` questi
 if no scale fits. A saved search keeps them only for the reference and the worst cases
 unless you ask for more. Check `case.has_loads` before you read them.
 
-`case.capacities` has, under the same wire keys, the capacity that the case leaves in
+`case.open_capacities` has, under the same wire keys, the capacity that the case leaves in
 each direction. This is the number by which `max_utilization` is judged. Circuits that
 work keep their share, rounded down to whole units of `q`, and a direction that failed,
 drops its traffic or is hard-drained has zero. The bound is about the whole placement,
@@ -627,8 +627,9 @@ to five demands with the largest gaps in `largest` and their number in `count`.
 `case_count` is the number of cases with such a demand. A run keeps the plans of meshes
 only with `outputs=StaticSelection(plan=True)`. Without them `recorded` is false, and
 the summary says so. `case.lsp_plans` has an `LspPlan` for each
-demand, head and tail: `requested` and `planned`, for all demands on these LSPs, and
-`lsps` and `lsps_up`, the number of LSPs and how many are up. See [how a controller lays
+demand, head and tail. The plan and the summary both use `pair_requested` and
+`pair_planned` for the totals of all demands on these LSPs. `lsps` and `lsps_up`
+give the number of LSPs and how many are up. See [how a controller lays
 LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
 
 A maximum scale states `fit`: `largest`, `at_least`, `none` or `every_multiple`. Its
@@ -1095,7 +1096,7 @@ all.
 
 The rows cover the directions of the wires in the frame. `direction` is `[link, sender,
 receiver]`, and `wire` the ID of its wire. `capacity` is what the case leaves of the
-`configured` capacity, as in `case.capacities`, and `utilization` divides the `amount`
+`configured` capacity, as in `case.open_capacities`, and `utilization` divides the `amount`
 by it, which `basis: "in_force"` says. A link of 41 Gb/s that loses one of two circuits
 has 20 Gb/s left at a quantum of 1 Gb/s, so 20 Gb/s fill it. If no capacity is left, the
 utilization is `unavailable` with the reason `zero_capacity`. `coverage` counts the
