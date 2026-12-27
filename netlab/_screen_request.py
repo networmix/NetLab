@@ -96,6 +96,7 @@ _SELECTION = _object(
         variants=_list(),
         variant_keys=_list(_TEXT),
         seeds=_list(),
+        seed_keys=_list(_TEXT),
         coordinates=_map_of(_list()),
         axis=_optional(_TEXT),
         cost_metric=_choice("capex", "power"),
@@ -202,6 +203,9 @@ _REQUESTS = {
             axis=_optional(_TEXT),
             baseline=_optional(_COORDINATE),
             coordinates=_optional(_map_of(_list())),
+            seed_keys=_list(_TEXT),
+            question=_optional(_TEXT),
+            failures=_optional(_TEXT),
             pair=_optional(
                 _object(dict(before=_COORDINATE, after=_COORDINATE), {"after"})
             ),

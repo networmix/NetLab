@@ -168,6 +168,11 @@ edits, each run is saved to a new directory, and time questions with
   to date, so a cancelled, interrupted or killed study opens with the runs that it has.
   Before, only the records were left. In Python pass `plan_path` to `run_jobs`. See
   [finish an interrupted study](docs/study_plan.md#finish-an-interrupted-study).
+- **One seed and one question of a study**: Study can show the runs of one seed on every
+  tab, and Distribution draws the single seeds as thin lines. If a study or a single
+  record answers several questions, Distribution and Loss show the chosen one. Before, a
+  record with two placement questions showed neither. In Python these are `seed_keys`,
+  `question` and `failures` of `variants_view`.
 - **`overwrite` in Python**: **BREAKING** `run_jobs` and `write_plan` no longer
   replace existing files. Pass `overwrite=True` to replace them.
 - **Settings of a run in Python**: **BREAKING** `run` and `ModelJob` take

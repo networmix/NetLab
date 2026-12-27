@@ -573,7 +573,11 @@ def _incomparable(
 
 
 def _other_run(
-    other: ScreenStudy, metrics: Sequence[Object], variants: Any, steps: int
+    other: ScreenStudy,
+    metrics: Sequence[Object],
+    variants: Any,
+    steps: int,
+    seed_keys: Sequence[str],
 ) -> Object:
     """What another run says about the variants of this one, matched by value.
 
@@ -583,7 +587,7 @@ def _other_run(
     from .views import _coordinate
 
     axis = other.axis(None)
-    groups, keys, _ = _planned(other, {"coordinates": {}}, axis)
+    groups, keys, _ = _planned(other, {"coordinates": {}, "seed_keys": seed_keys}, axis)
     names = {_cell_key(_coordinate(value)) for _, value in groups}
     pairs = {
         key: key if key in names else next(iter(names)) if len(names) == 1 else None
@@ -611,19 +615,22 @@ def _other_run(
     }
 
 
-def _only_question(study: ScreenStudy) -> Object:
-    """The question of a study that declares no metrics, if its records leave no choice."""
-    asked = {
+def _questions(study: ScreenStudy) -> list[Object]:
+    """The questions whose cases can be read together, with the failures they are asked under.
+
+    Questions without failures count only if no other has any.
+    """
+    asked = dict.fromkeys(
         (entry.ref.question, entry.study)
         for row in study.rows
         for entry in row.observations
         if not entry.ref.timed
-    }
-    under_failures = {pair for pair in asked if pair[1] is not None}
-    if len(found := under_failures or asked) != 1:
-        return {}
-    ((question, failures),) = found
-    return {"question": question, **({"study": failures} if failures else {})}
+    )
+    under_failures = [pair for pair in asked if pair[1] is not None]
+    return [
+        {"question": question, "study": failures}
+        for question, failures in under_failures or asked
+    ]
 
 
 def variants_view(
@@ -634,6 +641,9 @@ def variants_view(
     axis: str | None = None,
     baseline: Mapping[str, Any] | None = None,
     coordinates: Mapping[str, Sequence[Any]] | None = None,
+    seed_keys: Sequence[str] = (),
+    question: str | None = None,
+    failures: str | None = None,
     pair: Object | None = None,
     steps: int = _STEPS,
     sources: int = _SOURCES,
@@ -649,6 +659,12 @@ def variants_view(
     of the cases delivers, in up to about ``steps`` steps. ``sources`` divides the
     lost traffic of each variant among the failed elements, and names the ``sources``
     elements with the largest shares.
+
+    ``question`` with its ``failures`` is one of the ``questions`` of the answer, whose
+    cases the losses are read from. Left out, it is that of the plan, or else the first.
+    ``metrics`` stay those of the plan. ``seed_keys`` keeps the rows with one of these
+    seeds, by the ``key`` in ``seeds`` of the answer, in every part of the answer and also in
+    ``other``.
 
     ``pair`` names the variants ``before`` and ``after`` that ``extra_capacity``
     compares, in the same form as ``baseline``. Left out, ``before`` is the baseline and
@@ -678,8 +694,20 @@ def variants_view(
         raise ValueError(f"Choose from 1 to {_MOST_SOURCES} failed elements")
     report = study.report
     axis = study.axis(axis)
-    selection: Object = {"coordinates": dict(coordinates or {})}
+    rows_asked: Object = {
+        "coordinates": dict(coordinates or {}),
+        "seed_keys": list(seed_keys),
+    }
+    selection = dict(rows_asked)
     groups, keys, addresses = _planned(study, selection, axis)
+    # The seeds of the plan, also of the rows that have no record yet.
+    planned_seeds = {
+        _key(coordinates["seed"]): coordinates["seed"]
+        for _, _, coordinates, _, _ in study.selected_rows({}, axis)
+        if "seed" in coordinates
+    }
+    if seed_keys and not groups:
+        raise ValueError("The study has no row with these seeds")
     base: _Key | None = None
     if axis is not None and baseline is not None:
         base = _typed(decode_coordinate(baseline))
@@ -709,12 +737,17 @@ def variants_view(
         if before is None or after is None
         else {"before": addresses[before], "after": addresses[after]}
     )
+    questions = _questions(study)
+    chosen = questions[0] if questions and "metrics" not in report else {}
     if "placement" in report:
-        selection["question"] = report["placement"]
-        if "failure_study" in report:
-            selection["study"] = report["failure_study"]
-    elif "metrics" not in report:
-        selection.update(_only_question(study))
+        chosen = {"question": report["placement"], "study": report.get("failure_study")}
+    # The offers and the added capacity stand beside the metrics, which are the plan's.
+    planned = {**selection, **{k: v for k, v in chosen.items() if v is not None}}
+    if question is not None:
+        chosen = {"question": question, "study": failures}
+        if chosen not in questions:
+            raise ValueError("The study has no such question under these failures")
+    selection.update({k: v for k, v in chosen.items() if v is not None})
     ready = {row.row: row for row in study.rows}
     points = StudyPoints(
         {
@@ -728,7 +761,7 @@ def variants_view(
         _key(address): {"key": address, "baseline": key == base}
         for key, address in addresses.items()
     }
-    load_comparison = apply_offers(study, offered, selection, axis, ())
+    load_comparison = apply_offers(study, offered, planned, axis, ())
     names = study.variant_names(axis)
     variants, divided = [], []
     for key, rows in groups.items():
@@ -792,7 +825,7 @@ def variants_view(
     run_status = Counter(row.status for row in study.rows)
     return {
         "snapshot": study.snapshot,
-        "title": screen_title(report, selection.get("question"), study.expected),
+        "title": screen_title(report, planned.get("question"), study.expected),
         "source": study.source,
         "progress": study.progress,
         "run_status": {name: run_status[name] for name in ("completed", "refused")},
@@ -800,11 +833,15 @@ def variants_view(
             {**item, "values": [_coordinate(value) for value in item["values"]]}
             for item in study.axes
         ],
+        "seeds": [
+            {**_coordinate(seed), "key": key} for key, seed in planned_seeds.items()
+        ],
         "axis": axis,
         "point_label": points.label,
         "point_count": points.total,
         "question": selection.get("question", report.get("loss_over_time")),
         "study": selection.get("study"),
+        "questions": questions,
         "variants": variants,
         "metrics": metrics,
         "bw_levels": list(report.get("bw_levels", ())),
@@ -815,10 +852,12 @@ def variants_view(
         if "question" in selection
         else None,
         "load_comparison": load_comparison,
-        "bottleneck": bottleneck_view(study, {}, axis),
-        "extra_capacity": capacity_view(study, selection, axis, pair),
+        "bottleneck": bottleneck_view(study, rows_asked, axis),
+        "extra_capacity": capacity_view(study, planned, axis, pair),
         "cost": prices if prices["capex"]["status"] == "ready" else None,
         "other": None
         if other is None
-        else _other_run(other, metrics, [item["variant"] for item in variants], steps),
+        else _other_run(
+            other, metrics, [item["variant"] for item in variants], steps, seed_keys
+        ),
     }

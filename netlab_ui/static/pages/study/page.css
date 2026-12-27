@@ -61,6 +61,7 @@
 .curves .axis, .curves .last { text-anchor: end; }
 .curves .first { text-anchor: start; }
 .curves .curve { fill: none; stroke-linejoin: round; }
+.curves .thin { opacity: .4; }
 .curves .other { stroke-width: 2; stroke-dasharray: 5 4; }
 .curves .band { opacity: .16; }
 .curves .limit { stroke: var(--danger); stroke-dasharray: 2 3; }

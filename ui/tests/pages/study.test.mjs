@@ -6,7 +6,7 @@ import { stepAt } from "../../../netlab_ui/static/pages/study/curve.js";
 import { apart, least, leftOut } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
-import { parts } from "../../../netlab_ui/static/pages/study/page.js";
+import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
 import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
 import { caseOf, csvName } from "../../../netlab_ui/static/pages/tables/page.js";
@@ -130,6 +130,14 @@ test("two variants with one label keep their own shares and links", () => {
   assert.deepEqual(links.map(one => [one.textContent, one.attributes.href]), [["25.00%", "rows of 20"], ["75.00%", 'rows of "20"']]);
 });
 
+test("the curves of single seeds are thin, and one seed is only the curve of its variant", () => {
+  const share = approx => ({ exact: String(approx), approx, unit: null }), points = [{ curve_share: share(0), value: share(0.5) }, { curve_share: share(1), value: share(0.25) }];
+  const one = seed => ({ variant: "a", variant_key: "a", seed, weight_kind: "chance", runs: { used: 1, planned: 1 }, points, measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.5), unmeasured_weight: share(0), table_query: "all" } });
+  const found = seeds => ({ distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series: [one(null), ...seeds.map(one)] }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }], failure_kinds: [] });
+  const thin = seeds => distribution(found(seeds), [{ label: "a", variant_key: "a", rows: [] }], { width: 800, move() {}, table: query => query }).find("path").filter(path => path.attributes.class === "curve thin").length;
+  assert.deepEqual([thin([1, 2, 3]), thin([1])], [3, 0]);
+});
+
 test("growth names the way of the traffic and the scale that does not fit, and opens the largest one", () => {
   const ratio = (exact, approx) => ({ exact, approx, unit: null, text: String(approx) }), rate = (exact, approx) => ({ exact, approx, unit: "Gb/s" }), ref = { record_revision: "r", question: "growth", study_index: 0, case_index: 0 };
   const row = direction => ({ variant_key: "a", coordinates: {}, status: "established", text: [""], scale: ratio("127/100", 1.27), next_scale: ratio("32/25", 1.28), ref,
@@ -147,6 +155,11 @@ test("shares of draws say that they take the seeds together, and the other numbe
   const heads = point_count => often({ point_count, point_label: "seeds", draw_losses: { priorities: [null], columns, notes: [], limits: [], rows } }).find("th").slice(1, 3).map(one => one.textContent);
   assert.deepEqual(heads(2), ["Draws losing traffic seeds together", "Volume lost median of seeds"]);
   assert.deepEqual(heads(1), ["Draws losing traffic", "Volume lost"]);
+});
+
+test("the link to the tables keeps the question and the seed", () => {
+  assert.deepEqual(tableOf({}), {});
+  assert.deepEqual(JSON.parse(tableOf({ question: "q", failures: "f", seed: "9007199254740993" }).selection), { question: "q", study: "f", seed_keys: ["9007199254740993"] });
 });
 
 test("the name of a saved table says that runs are missing", () => {

@@ -34,9 +34,9 @@ const focusOf = ([variant_key, weight_kind, kinds]) => ({ variant_key, weight_ki
  * What the page asks for. The address keeps a limit as [operator, exact value, unit], or as "none", and a kind of failure
  * as [key of the variant, kind of weight, its rules].
  */
-export const asked = ({ metric, limit, kind }, { question, study }) => ({
+export const asked = ({ metric, limit, kind, seed }, { question, study }) => ({
   ...kind ? { focus: focusOf(JSON.parse(kind)) } : {},
-  selection: { question, ...study ? { study } : {} }, ...metric ? { metric } : {},
+  selection: { question, ...study ? { study } : {}, ...seed ? { seed_keys: [seed] } : {} }, ...metric ? { metric } : {},
   ...limit ? { limits: limit === "none" ? [] : [limit].map(one => JSON.parse(one)).map(([op, exact, unit]) => ({ metric, op, exact, unit })) } : {},
 });
 
@@ -70,9 +70,11 @@ export function distribution(found, variants, { width, move, table, every, point
   // Counts of draws and chances do not add up, so each has its own curves and its own table.
   const part = kind => {
     const series = pooled.filter(one => one.weight_kind === kind), lines = series.map(one => ({ at: at(one), name: variants[at(one)].label, steps: stepsOf(one, shown.curve) }));
+    // One seed is the whole curve already.
+    const seeds = shown.series.filter(one => one.seed !== null && one.weight_kind === kind), thin = seeds.filter(one => seeds.some(each => each.variant_key === one.variant_key && each.seed !== one.seed)).map(one => ({ at: at(one), steps: stepsOf(one, shown.curve) }));
     const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, words.missing(variants[at(one)].label, quantityText(one.unmeasured_share, "percent"))));
     return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "keys" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs)))), points ? element("p", { class: "note" }, text.taken.together(points)) : "",
-      lines.some(one => one.steps.length) ? curves(lines, [], width, { title: shown.label, number, tick, limit: limit?.approx }) : "", ...missing, shown.past.label ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
+      lines.some(one => one.steps.length) ? curves(lines, [], width, { title: shown.label, number, tick, limit: limit?.approx, thin }) : "", ...missing, shown.past.label ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
   };
 
   const linked = (share, query, more = "") => element("a", { href: table(query) }, more + quantityText(share, "percent"));

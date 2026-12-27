@@ -1336,6 +1336,13 @@ baseline. `other` takes a second study: its medians stand beside those of the va
 with the same name, with a difference where unit, horizon and points are the same and
 the reason where they are not.
 
+The losses, `availability` and `sources` are of one question. `questions` lists those
+that the study can show, and `question` with its `failures` chooses one of them. Without
+them it is the placement of the plan, or the first of the list if the study names no
+metrics. The metrics, the offered loads and the added capacity stay those of the plan.
+`seeds` lists the seeds of the plan, each with a `key`, and `seed_keys` keeps the rows
+with these seeds in every part of the answer, also in `other`.
+
 `table_view` answers a table request and `case_screen_view` a case request, and an
 answer of Study has ready requests for both. The two functions take a `load` function
 that opens a run by the digest of its record. `ScreenConflict` means that the snapshot

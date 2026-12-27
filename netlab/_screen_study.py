@@ -545,7 +545,10 @@ class ScreenStudy:
             *map(_key, selection.get("variants", ())),
             *selection.get("variant_keys", ()),
         }
-        seeds = set(map(_key, selection.get("seeds", ())))
+        seeds = {
+            *map(_key, selection.get("seeds", ())),
+            *selection.get("seed_keys", ()),
+        }
         choices = {
             key: set(map(_key, values))
             for key, values in selection.get("coordinates", {}).items()

@@ -378,6 +378,65 @@ def test_a_study_without_metrics_shows_what_its_records_have(solved):
     assert parts[3] == parts[0] and len(parts[0]) == len(whole.rows)
 
 
+def test_a_choice_of_the_seed_holds_in_every_part(solved):
+    jobs, _, whole = solved
+    big = 2**60 + 1
+    coordinates = {
+        name: {"seed": seed, "design": given["design"]}
+        for (name, given), seed in zip(
+            whole.report["coordinates"].items(), (1, 1, big, big), strict=True
+        )
+    }
+    report = {**whole.report, "coordinates": coordinates}
+    study = ScreenStudy.from_summaries(
+        [screen_summary(read_run(job.output), report=report) for job in jobs],
+        expected=whole.expected,
+        report=report,
+    )
+    every = variants_view(study)
+    assert [one["key"] for one in every["seeds"]] == ["1", str(big)]
+    view = variants_view(study, other=study, seed_keys=[str(big)])
+    rows = [name for name, given in coordinates.items() if given["seed"] == big]
+    assert [row["row"] for one in view["variants"] for row in one["rows"]] == rows
+    for metric in view["metrics"]:
+        assert {len(one["points"]) for one in metric["variants"]} == {1}
+    for metric in view["other"]["metrics"]:
+        assert {one["runs"]["planned"] for one in metric["variants"]} == {1}
+    held = view["bottleneck"]
+    entries = [r for group in held["boundaries"] for r in group["rows"]]
+    assert {one["row"] for one in (*entries, *held["unnamed"])} == set(rows)
+    for one in view["sources"]:
+        assert one["runs"] == {"used": 1, "planned": 1}
+    # The links to the tables keep the choice.
+    query = view["sources"][0]["table_query"]
+    assert {row["row"] for row in table_view(study, **query)["rows"]} == {rows[0]}
+    with pytest.raises(ValueError, match="no row with these seeds"):
+        variants_view(study, seed_keys=["2"])
+
+
+def test_one_record_offers_its_questions(tmp_path):
+    jobs, _ = linked_study(tmp_path / "study", rates=(10,))
+    model = json.loads(json.dumps(jobs[0].model))
+    model["failures"]["none"] = {"links": "x", "any": 1}
+    model["questions"]["other"] = {**model["questions"]["placed"], "failures": "none"}
+    job = ModelJob("row", model, tmp_path / "row.run.json", workers=1)
+    run_jobs([job])
+    study = ScreenStudy.from_summaries([screen_summary(read_run(job.output))])
+    view = variants_view(study)
+    placed = {"question": "placed", "study": "f"}
+    other = {"question": "other", "study": "none"}
+    assert view["questions"] == [placed, other] or view["questions"] == [other, placed]
+    first = view["questions"][0]
+    assert {key: view[key] for key in first} == first and view["sources"]
+    for asked in (placed, other):
+        view = variants_view(study, question=asked["question"], failures=asked["study"])
+        assert {key: view[key] for key in asked} == asked
+        query = view["sources"][0]["table_query"]["selection"]
+        assert {key: query[key] for key in asked} == asked
+    with pytest.raises(ValueError, match="no such question"):
+        variants_view(study, question="placed", failures="none")
+
+
 def _recalled(solved, variants, axis=None):
     """The four rows of the solved study as if their plan had these coordinates."""
     jobs, _, whole = solved

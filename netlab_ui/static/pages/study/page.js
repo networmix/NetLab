@@ -1,4 +1,5 @@
 // A study: its variants side by side. Address: record (without it, the study that the server computes), tab, variant (the one that the curve and the losses show),
+// question and failures (whose losses are shown, instead of those of the plan), seed (the only one that is shown),
 // baseline (instead of the one of the plan), versus (the record beside it), metrics and failed ("all" of them), shows
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
@@ -25,6 +26,10 @@ const pause = [700, 5000];  // Least and most, between two questions about a stu
 export const up = state => state.variant ? { page: "study", state: without(state, "variant") }
   : { page: "results", state: { record: state.record } };
 
+/** What Tables shows for the same choice of the question and the seed. */
+export const tableOf = ({ question, failures, seed }) => question || seed
+  ? { selection: JSON.stringify({ ...question ? { question, ...failures ? { study: failures } : {} } : {}, ...seed ? { seed_keys: [seed] } : {} }) } : {};
+
 /** A tab stands only where the answer has something for it. */
 export const parts = answer => Object.entries(text.tabs).map(([id, label]) => ({ id, label })).filter(({ id }) =>
   ({ overview: true, distribution: answer.question, loss: answer.sources.length || answer.draw_losses, growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost })[id]);
@@ -32,8 +37,8 @@ export const parts = answer => Object.entries(text.tabs).map(([id, label]) => ({
 export function mount(host, app) {
   let drawn = null, followed = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
   const after = ({ tab, variant }) => tab === "growth" && variant ? variant : null;  // What the growth is compared with.
-  const keyOf = state => JSON.stringify([state.record, state.revision, state.baseline, state.versus, state.versus_revision, state.failed, after(state)]);
-  const asked = state => ({ ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
+  const keyOf = state => JSON.stringify([state.record, state.revision, state.question, state.failures, state.seed, state.baseline, state.versus, state.versus_revision, state.failed, after(state)]);
+  const asked = state => ({ ...state.question ? { question: state.question, failures: state.failures ?? null } : {}, ...state.seed ? { seed_keys: [state.seed] } : {}, ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
 
   const follow = record => { followed = record; app.move({ record }, { replace: true }); };
 
@@ -114,7 +119,7 @@ export function mount(host, app) {
   function drawnPage({ state, title, files, answer, waiting, cases }) {
     const { variants, progress, run_status: runStatus } = answer, chosen = variants.find(one => written(one.variant) === state.variant) ?? variants.find(one => one.baseline) ?? variants[0];
     const list = parts(answer), tab = chosenTab(list, state), nav = tabs(app, "study", list, { label: text.parts });
-    nav.append(element("a", { href: app.href("tables", { record: state.record }) }, text.tables));
+    nav.append(element("a", { href: app.href("tables", { record: state.record, ...tableOf(state) }) }, text.tables));
     const runs = variants.flatMap(one => one.rows);
     const said = progress.running ? text.reading(progress.ready, progress.total) : [text.finished(runStatus.completed, progress.total), ...runStatus.refused ? [text.refused(runStatus.refused)] : []].join(" · ");
     const view = { overview, loss, growth, distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
@@ -131,7 +136,12 @@ export function mount(host, app) {
       const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
       // A choice stands only on the tabs whose numbers it changes.
       const compares = tab === "overview" && answer.metrics.length;
-      return [variants.length > 1 && (compares || tab === "growth") ? picker(text.baseline, baseline) : "", others.length && compares ? picker(text.versus, versus, text.versusTip) : ""];
+      const { seeds } = answer, seed = select([["", text.everySeed], ...seeds.map(one => [one.key, String(one.value)])], state.seed ?? "");
+      seed.addEventListener("change", () => app.move({ seed: seed.value || null }));
+      const idOf = one => JSON.stringify([one.question, one.study]), several = one => answer.questions.filter(each => each.question === one.question).length > 1;
+      const question = select(answer.questions.map(one => [idOf(one), several(one) ? `${one.question}, ${one.study}` : one.question]), idOf(answer));
+      question.addEventListener("change", () => { const [name, failures] = JSON.parse(question.value); app.move({ question: name, failures, kind: null }); });
+      return [answer.questions.length > 1 && ["distribution", "loss"].includes(tab) ? picker(text.question, question) : "", seeds.length > 1 ? picker(text.seed, seed) : "", variants.length > 1 && (compares || tab === "growth") ? picker(text.baseline, baseline) : "", others.length && compares ? picker(text.versus, versus, text.versusTip) : ""];
     }
 
     function roomOf() {
