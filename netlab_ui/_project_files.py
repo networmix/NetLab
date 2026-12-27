@@ -279,13 +279,17 @@ class ProjectFiles:
             return _read_at(folder, relative[-1], limit)
 
     @contextmanager
-    def opened(self, relative: Relative) -> Iterator[BinaryIO]:
-        """Open a file to read a part of it."""
-        with (
-            _walk(self._fd, relative[:-1]) as folder,
-            _open_at(folder, relative[-1], None) as file,
-        ):
-            yield file
+    def opened(self, artifact: Artifact) -> Iterator[BinaryIO]:
+        """Read part of the checked file through this project's directory anchor."""
+        relative = artifact.relative
+        with _walk(self._fd, relative[:-1]) as folder:
+            parent = os.fstat(folder)
+            if (parent.st_dev, parent.st_ino) != artifact.parent:
+                raise _unavailable()
+            with _open_at(folder, relative[-1], None, verify_name=True) as file:
+                if _stamp(os.fstat(file.fileno())) != artifact.stamp:
+                    raise _unavailable()
+                yield file
 
     def duplicate(self) -> ProjectFiles:
         return ProjectFiles(self.path, directory=self._fd)

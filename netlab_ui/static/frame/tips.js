@@ -6,7 +6,7 @@ import { text } from "./text.js";
 const notes = new WeakMap(), own = "button, a, input, select, textarea, summary";
 /** The tooltip that the mouse has opened, and that of the node with the focus: { node, box, closed }. */
 let pointed = null, focused = null;
-let timer = null, openTopic = () => {};
+let timer = null, frame = null, openTopic = () => {};
 /** Help calls this to open its topics from tooltips. */
 export const onHelp = action => { openTopic = action; };
 
@@ -95,12 +95,16 @@ function follow() {
   if (seen) place(node, box);
 }
 
-/** Goes with the node that has the focus. A scroll moves it, and so does what is drawn above it. */
-function watch(tooltip, was = null) {
-  if (focused !== tooltip) return;
-  const { left, top } = tooltip.node.getBoundingClientRect(), at = `${left} ${top}`;
+/**
+ * Goes with the node that has the focus, until Escape closes its tooltip. A scroll moves the node, and so does what is
+ * drawn above it.
+ */
+function watch(was = null) {
+  cancelAnimationFrame(frame);
+  if (!focused || focused.closed) return;
+  const { left, top } = focused.node.getBoundingClientRect(), at = `${left} ${top}`;
   if (at !== was) follow();
-  requestAnimationFrame(() => watch(tooltip, at));
+  frame = requestAnimationFrame(() => watch(at));
 }
 
 /** Closes the tooltip of the mouse. */
@@ -113,7 +117,10 @@ function leave() {
 function point(node) {
   if (pointed?.node === node || !node.isConnected) return;
   leave();
-  if (focused?.node === node) focused.closed = false; else pointed = open(node, "tip");
+  if (focused?.node === node) {
+    focused.closed = false;
+    watch();
+  } else pointed = open(node, "tip");
   follow();
 }
 
@@ -146,7 +153,7 @@ export function watchTips() {
     if (pointed || focused) hideTip();
     if (node !== event.target || !node?.matches(":focus-visible")) return;
     focused = open(node, "tip-focus");
-    watch(focused);
+    watch();
   });
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape" || !pointed && (!focused || focused.box.style.visibility === "hidden")) return;

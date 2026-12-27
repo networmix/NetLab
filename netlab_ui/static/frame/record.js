@@ -82,12 +82,24 @@ export function launchInputVersions(changes) {
         change.fields ? modelDetails(change.fields) : ""))));
 }
 
+/** A record that is replaced while the server reads it is a conflict. Asked again, the server says what became of it. */
 async function askInputs(visit, file, more) {
+  const ask = () => visit.request("/screens/inputs", { id: file.id, revision: file.revision, ...more });
   try {
-    return await visit.request("/screens/inputs", { id: file.id, revision: file.revision, ...more });
+    return await ask().catch(error => {
+      if (error.code !== "conflict") throw error;
+      return ask();
+    });
   } catch (error) {
     if (file === visit.compared && error.code === "record_changed") error.code = "comparison_changed";
     throw error;
+  }
+}
+
+/** Waits for as long as the server reads something else. */
+async function whenFree(ask) {
+  while (true) {
+    try { return await ask(); } catch (error) { if (error.code !== "busy") throw error; }
   }
 }
 
@@ -162,7 +174,7 @@ export function createInputVersions(replaced, { open, again }) {
     reading = mine;
     const paired = files.length > 1;
     try {
-      const replies = await Promise.all(files.map(file => askInputs(visit, file)));
+      const replies = await Promise.all(files.map(file => whenFree(() => askInputs(visit, file))));
       if (reading !== mine) return;
       const changes = replies.flatMap(({ changes }, at) => changes.map(change => ({ file: files[at], change, paired })));
       const key = JSON.stringify(changes);

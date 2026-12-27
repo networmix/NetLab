@@ -2114,6 +2114,57 @@ def test_refreshing_the_files_lists_the_shown_folder_again(tmp_path):
         workspace.close()
 
 
+def test_saved_result_labels_read_each_unchanged_header_once(tmp_path, monkeypatch):
+    from netlab.run_record import RUN_SCHEMA
+
+    def record(model):
+        return dumps(
+            {
+                "schema": RUN_SCHEMA,
+                "row": "one",
+                "coordinates": {},
+                "status": "completed",
+                "source": {"name": model},
+                "answer": None,
+            }
+        )
+
+    saved = tmp_path / "saved.run.json"
+    saved.write_text(record("before.yaml"), encoding="utf-8")
+    folder = tmp_path / "results-1234567890abcdef"
+    folder.mkdir()
+    plan, first = folder / "plan.json", folder / "1.run.json"
+    plan.write_text("{}", encoding="utf-8")
+    first.write_text(record("study.yaml"), encoding="utf-8")
+    read = Mock(wraps=netlab.read_header)
+    monkeypatch.setattr(netlab, "read_header", read)
+
+    with closing(open_workspace(tmp_path)) as workspace:
+        initial = workspace.project_view()["files"]
+        assert [file["model"] for file in initial] == ["study.yaml", "before.yaml"]
+        assert read.call_count == 2
+        assert workspace.refresh_files({})["files"] == initial
+        assert len(workspace.result_files({"model": None})["files"]) == 2
+        assert read.call_count == 2
+
+        stamp = saved.stat()
+        newer = tmp_path / "next.run.json"
+        newer.write_text(record("edited.yaml"), encoding="utf-8")
+        assert newer.stat().st_size == stamp.st_size
+        utime(newer, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        newer.replace(saved)
+        changed = workspace.refresh_files({})["files"]
+        assert changed[1]["model"] == "edited.yaml"
+        assert changed[1]["changed"] == initial[1]["changed"]
+        assert read.call_count == 3
+
+        stamp = plan.stat()
+        utime(plan, ns=(stamp.st_atime_ns, (stamp.st_mtime_ns + 1_000_000_000)))
+        listed = workspace.refresh_files({})["files"]
+        assert listed[0]["changed"] == initial[0]["changed"] + 1000
+        assert read.call_count == 3
+
+
 def test_a_project_of_one_file_keeps_its_file(tmp_path):
     (tmp_path / "model.yaml").write_text("network: {}\n", encoding="utf-8")
     workspace = open_workspace(tmp_path / "model.yaml")

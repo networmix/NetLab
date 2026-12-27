@@ -500,6 +500,8 @@ def _base_rows(
     grouped_failures: bool,
     case_readings: set[str] | None,
 ) -> Iterable[Object]:
+    from netlab_model import fraction_text, read_fraction
+
     for row, variant, seed, observation in study.select(
         selection, study.axis(selection.get("axis"))
     ):
@@ -567,6 +569,18 @@ def _base_rows(
                 if delivery.value is not None
                 else delivery
             )
+            if ref.timed:
+                base.update(
+                    (key, observation.readings[key])
+                    for key in ("loss_during", "loss_after", "loss_at_end")
+                    if key in observation.readings
+                )
+                if (stop := observation.time_stop) is not None:
+                    base["time_status"] = stop["reason"]
+                    base["time_coverage"] = " / ".join(
+                        f"{fraction_text(read_fraction(stop[key]['exact']))} {stop[key]['unit']}"
+                        for key in ("start", "end", "horizon")
+                    )
         if table == "demands" and not grouped_failures:
             groups = combination_groups(
                 observation, tuple(range(len(observation.causes)))

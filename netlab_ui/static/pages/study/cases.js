@@ -6,6 +6,7 @@ import { absent, numberFormat, quantityText, unitText } from "../../quantity.js"
 import { curves } from "./curve.js";
 import { swatch } from "./marks.js";
 import { elementName, over, placeOf } from "./names.js";
+import { axisSelection } from "./selection.js";
 import { text } from "./text.js";
 
 const words = text.cases;
@@ -35,11 +36,14 @@ const focusOf = ([variant_key, weight_kind, kinds]) => ({ variant_key, weight_ki
  * What the page asks for. The address keeps a limit as [operator, exact value, unit], or as "none", and a kind of failure
  * as [key of the variant, kind of weight, its rules].
  */
-export const asked = ({ metric, limit, kind, seed }, { question, study }) => ({
-  ...kind ? { focus: focusOf(JSON.parse(kind)) } : {},
-  selection: { question, ...study ? { study } : {}, ...seed ? { seed_keys: [seed] } : {} }, ...metric ? { metric } : {},
-  ...limit ? { limits: limit === "none" ? [] : [limit].map(one => JSON.parse(one)).map(([op, exact, unit]) => ({ metric, op, exact, unit })) } : {},
-});
+export const asked = (state, { question, study }) => {
+  const { metric, limit, kind, seed } = state;
+  return {
+    ...kind ? { focus: focusOf(JSON.parse(kind)) } : {},
+    selection: { question, ...axisSelection(state), ...study ? { study } : {}, ...seed ? { seed_keys: [seed] } : {} }, ...metric ? { metric } : {},
+    ...limit ? { limits: limit === "none" ? [] : [limit].map(one => JSON.parse(one)).map(([op, exact, unit]) => ({ metric, op, exact, unit })) } : {},
+  };
+};
 
 /** The points of a series as steps [cases, value, value, value], from the best value to the worst. */
 export function stepsOf({ points }, curve) {

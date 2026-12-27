@@ -1,0 +1,132 @@
+import { exactText, svgElement as svg } from "../../dom.js";
+import { button, element } from "../../frame/controls.js";
+import { quantityText } from "../../quantity.js";
+import { swatch } from "./marks.js";
+import { over } from "./names.js";
+import { text } from "./text.js";
+
+const phases = ["loss_after", "loss_during"];
+const metrics = [...phases, "convergence", "loss"];
+
+function rankedLoss(series, width) {
+  const words = text.timed, after = series.loss_after, during = series.loss_during;
+  if (!after.length && !during.length) return "";
+  const peak = Math.max(after[0]?.[1] ?? 0, during[0]?.[1] ?? 0);
+  const step = peak <= 0.1 ? 0.025 : peak <= 0.5 ? 0.1 : 0.25;
+  const marks = Math.max(1, Math.ceil(peak / step));
+  const left = 46, right = width - 12, top = 12, base = 276;
+  const x = rank => left + rank * (right - left);
+  const y = share => base - share / (marks * step) * (base - top);
+  const graph = svg("svg", { class: "curves", width, height: base + 26, viewBox: `0 0 ${width} ${base + 26}`, role: "img", "aria-label": words.chart });
+  for (let i = 0; i <= marks; i += 1) {
+    const at = y(i * step);
+    graph.append(svg("line", { class: "grid", x1: left, x2: right, y1: at, y2: at }),
+      svg("text", { class: "axis", x: left - 8, y: at + 4 }, `${+(100 * i * step).toFixed(2)}%`));
+  }
+  for (const rank of [0, 0.25, 0.5, 0.75, 1]) {
+    const align = rank === 0 ? "first" : rank === 1 ? "last" : "";
+    graph.append(svg("text", { class: align, x: x(rank), y: base + 20 }, rank === 1 ? words.allCases : `${100 * rank}%`));
+  }
+  for (const phase of phases) {
+    const points = series[phase];
+    if (!points.length) continue;
+    const rows = points.map(([end, share], i) => `V${y(share)}H${x(end)}`);
+    const shape = `M${left},${y(points[0][1])}${rows.join("")}`;
+    graph.append(svg("path", phase === "loss_after"
+      ? { class: "after", d: `${shape}V${base}H${left}Z` }
+      : { class: "during", d: shape }));
+  }
+  return element("div", { class: "timed-loss" }, element("h3", {}, words.chart), graph,
+    element("p", { class: "keys" }, ...phases.filter(phase => series[phase].length)
+      .map(phase => element("span", {}, element("i", { class: phase === "loss_after" ? "after" : "during" }), words.phase[phase]))));
+}
+
+const caseLink = (ref, link) => {
+  const name = text.timed.case(ref.run_index), href = link(ref);
+  return href ? element("a", { href }, name) : name;
+};
+
+function stoppedRuns(rows, variants, link) {
+  const words = text.timed;
+  const show = value => quantityText(value, "number", true);
+  return rows.flatMap(row => {
+    if (!row.stopped.length) return [];
+    const variant = variants.find(one => one.variant_key === row.variant_key);
+    const total = row.stopped.reduce((count, group) => count + group.count, 0);
+    return [element("section", { class: "timed-stops", "aria-label": words.stopped(variant.label, total) },
+      element("h3", {}, words.stopped(variant.label, total)),
+      element("ul", {}, ...row.stopped.map(({ count, reason, start, end, horizon, case_ref }) =>
+        element("li", {}, words.stopReason(count, reason),
+          start ? ` · ${words.covered(show(start), show(end), show(horizon))}` : "",
+          " · ", caseLink(case_ref, link)))))];
+  });
+}
+
+function reading(key, row, link) {
+  const words = text.timed, measured = row?.metrics[key];
+  if (!row) return ["–"];
+  const { maximum, positive, recorded, reasons } = measured;
+  const phase = phases.includes(key) || key === "loss_at_end";
+  const notes = Object.entries(reasons).map(([reason, count]) => element("small", {},
+    recorded || Object.keys(reasons).length > 1 ? `${words.reasons[reason]} (${count})` : words.reasons[reason]));
+  if (!maximum) return notes.length ? notes : [row.stopped.length ? words.stoppedReading : "–"];
+  return [element("strong", { title: exactText(maximum) },
+    words.upTo(quantityText(maximum, phase ? "percent" : "number", !phase))),
+    phase ? element("small", {}, words.failures(positive, row.failures)) : "",
+    recorded < row.failures ? element("small", {}, words.recorded(recorded, row.failures)) : "",
+    ...notes,
+    element("small", {}, caseLink(measured.case_ref, link))];
+}
+
+function worstCases(rows, variants, link) {
+  const words = text.timed;
+  return rows.flatMap(row => {
+    const variant = variants.find(one => one.variant_key === row.variant_key);
+    if (!row.worst) return [];
+    const keys = ["peak_loss", "time_with_loss"];
+    const different = keys.filter(key => {
+      const ref = row.metrics[key].case_ref;
+      return ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
+    });
+    return [element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
+      element("p", {}, words.worst, " · ", caseLink(row.worst.case_ref, link)),
+      element("dl", { class: "facts" }, ...keys.flatMap(key => [
+        element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ?? quantityText(row.worst.readings[key], "number", true)),
+      ]), ...different.flatMap(key => [
+        element("dt", {}, words.maximum(words[key])), element("dd", {}, ...reading(key, row, link)),
+      ])))];
+  });
+}
+
+export function timedComparison(rows, variants, chosen, choose, axis, width, link, more) {
+  const words = text.timed, byVariant = new Map(rows.map(row => [row.variant_key, row]));
+  const table = element("table", { class: "compare", "aria-label": words.title });
+  const minimum = 128 + 112 * variants.length;
+  table.style.minInlineSize = `${minimum}px`;
+  const column = variant => variant === chosen ? "number chosen" : "number";
+  const headings = variants.map((variant, i) => {
+    const runs = byVariant.get(variant.variant_key)?.runs;
+    const pick = button(variant.label, () => choose(variant),
+      { class: "quiet", "aria-pressed": String(variant === chosen) });
+    return element("th", { scope: "col", class: column(variant) },
+      element("span", { class: "variant" }, swatch(i), pick), runs ? over(runs) : "");
+  });
+  const untilEnd = rows.some(({ metrics }) => Object.keys(metrics.loss_after.reasons)
+    .some(reason => reason === "did-not-converge" || reason === "no-time-after-convergence"));
+  const keys = untilEnd ? [...phases, "loss_at_end", ...metrics.slice(phases.length)] : metrics;
+  table.append(element("thead", {}, element("tr", {},
+    element("th", { scope: "col" }, axis ?? text.variant), ...headings)));
+  const body = keys.map(key => {
+    const cells = variants.map(variant =>
+      element("td", { class: column(variant) }, ...reading(key, byVariant.get(variant.variant_key), link)));
+    return element("tr", {}, element("th", { scope: "row" }, words[key]), ...cells);
+  });
+  table.append(element("tbody", {}, ...body));
+  const current = byVariant.get(chosen?.variant_key);
+  const chart = current && rankedLoss(current.series, Math.max(280, Math.floor(width)));
+  return [element("div", { class: "scroll study-overview-table", role: "region", "aria-label": words.title,
+    tabindex: minimum > width ? 0 : null }, table),
+    ...stoppedRuns(rows, variants, link),
+    chart ? element("section", {}, element("h2", {}, axis ? `${axis} ${chosen.label}` : chosen.label), chart) : "",
+    ...more ? worstCases(rows, variants, link) : []];
+}

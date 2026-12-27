@@ -20,7 +20,9 @@
 .study-questions a[aria-current] { color: var(--accent); background: var(--accent-light); }
 .study-navigation > .study-design { margin-inline-start: auto; }
 .study-runs { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); min-width: 0; }
-.study .study-runs select { inline-size: min(20vw, 19rem); }
+.study .study-runs select { inline-size: min(23vw, 19rem); }
+.study-versus { align-items: baseline; margin-inline-start: auto; }
+.study-versus .note { margin-block: 0; }
 .study .study-list, .study .study-equipment { margin-top: 0; }
 .study .study-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-block: var(--space-3); }
 .study .study-toolbar input[type=search] { width: min(18rem, 72%); min-width: 0; }
@@ -58,6 +60,10 @@
 .study .overview > section { margin-top: 0; }
 .study .study-map-room .viewport { height: min(390px, 60vh); }
 .study-growth-detail { display: grid; gap: var(--space-6); }
+.study-growth-detail > section { min-width: 0; }
+.study .tightest table { width: 100%; }
+.study .tightest th small { display: block; color: var(--muted); }
+.study .tightest-scales { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .loss-profile svg { max-width: 100%; }
 .loss-profile svg text { fill: var(--muted); font-size: var(--text-small); }
 .loss-profile svg line { stroke: var(--line); }
@@ -123,6 +129,11 @@
 .curves .thin { opacity: .4; }
 .curves .other { stroke-width: 2; stroke-dasharray: 5 4; }
 .curves .band { opacity: .16; }
+.timed-loss .after { fill: var(--lost-line); background: var(--lost-line); }
+.timed-loss svg .after { opacity: .8; }
+.timed-loss .during { fill: none; stroke: var(--lost); stroke-width: 2; }
+.timed-loss .keys i { display: inline-block; width: 12px; height: 8px; margin-inline-end: var(--space-1); }
+.timed-loss .keys .during { border-bottom: 2px solid var(--lost); }
 .curves .limit { stroke: var(--danger); stroke-dasharray: 2 3; }
 .study caption { padding: var(--space-4) var(--space-3) var(--space-1); font-weight: 600; text-align: start; }
 .study caption.note { padding-top: 0; font-weight: 400; }

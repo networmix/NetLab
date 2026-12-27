@@ -121,10 +121,10 @@ def clean_error(error: Exception, token: str = "") -> str:
     return re.sub(r"https?://[^\s]+", "[URL]", message)[:3500]
 
 
-def cancelled_reading(response: Response) -> bool:
+def cancelled_reading(path: str, body: str) -> bool:
     """The page left what it was reading, or foreground work stopped a background row."""
     return (
-        urlsplit(response.url).path
+        path
         in {
             "/api/v1/preview/drawing",
             "/api/v1/preview/file",
@@ -133,8 +133,7 @@ def cancelled_reading(response: Response) -> bool:
             "/api/v1/preview/over-time/check",
             "/api/v1/source",
         }
-        and response.status == 409
-        and response.json()["error"]["code"] == "cancelled"
+        and error_code(body) == "cancelled"
     )
 
 
@@ -242,24 +241,28 @@ def workspace(
                 def response_seen(response: Response) -> None:
                     path = urlsplit(response.url).path
                     status = response.status
-                    if (
-                        status < 400
-                        or (path, status) == ("/favicon.ico", 404)
-                        or cancelled_reading(response)
-                    ):
+                    if status < 400 or (path, status) == ("/favicon.ico", 404):
                         return
                     detail = ""
                     if status < 500:
                         try:
                             body = response.text()
                         except Exception as error:
+                            # The browser drops the body with the page that asked,
+                            # when that is loaded again. The new page asks anew.
+                            if (
+                                status == 409
+                                and path not in refusals
+                                and "No resource with given identifier" in str(error)
+                            ):
+                                return
                             detail = f"\nCould not read the response body: {error}"
                         else:
                             # The page asks again by itself. If it does not, the
                             # section misses what it expects to see.
-                            if status == 409 and error_code(body) in (
-                                "busy",
-                                "record-reading",
+                            if status == 409 and (
+                                error_code(body) in ("busy", "record-reading")
+                                or cancelled_reading(path, body)
                             ):
                                 return
                             if allow_refusal and allow_refusal(path, status, body):
@@ -2449,6 +2452,32 @@ def check_results_words(
     print("PASS Results capitals and exact deadline names at both widths", flush=True)
 
 
+def before_inputs_of_the_second(page: Page, work: Callable[[], None]) -> None:
+    """Loads a comparison again, and does the work between it and the question about the inputs of its second run."""
+    expect(page).to_have_url(re.compile("versus_revision=[0-9a-f]{64}"))
+    match = re.search("versus_revision=([0-9a-f]{64})", page.url)
+    assert match
+    second, inputs = match[1], "**/api/v1/screens/inputs"
+    page.reload(wait_until="commit")
+    held: list[Route] | None = []
+
+    def hold(route: Route) -> None:
+        if held is None or route.request.post_data_json["revision"] != second:
+            route.continue_()
+        else:
+            held.append(route)
+
+    page.route(inputs, hold)
+    deadline = monotonic() + WAIT / 1000
+    while not held:
+        assert monotonic() < deadline, "Nothing asks about the inputs of the second run"
+        page.wait_for_timeout(20)
+    work()
+    stopped, held = held, None
+    for route in stopped:
+        route.continue_()
+
+
 def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     """The first screen of the results, and the results of a folder after a restart."""
     project = root / "results"
@@ -2628,7 +2657,10 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             entrypoint,
             root / f"results-beside-{width}",
             beside,
-            allow_refusal=lambda path, status, body: '"comparison_changed"' in body,
+            # The page offers the current records for both, and the section opens them.
+            allow_refusal=lambda path, status, body: (
+                error_code(body) in ("comparison_changed", "record_changed")
+            ),
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             page.evaluate("location.hash = '#/results?record=new.run.json'")
@@ -2676,6 +2708,14 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(column).to_have_text(shown)
             publish("more", "more.run.json", 5, 1600)
             page.reload()
+            button(page, "Show current records").click()
+            expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
+            expect(column).not_to_have_text(shown)
+            # The same when it is published after the answer and before the question about its inputs.
+            shown = column.all_inner_texts()
+            before_inputs_of_the_second(
+                page, lambda: publish("more", "more.run.json", 6, 1700)
+            )
             button(page, "Show current records").click()
             expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
             expect(column).not_to_have_text(shown)
@@ -4588,7 +4628,7 @@ def check_workbench(
         button(page, "Run options").click()
         options = page.get_by_role("dialog", name="Run options")
         build = options.get_by_role("textbox", name="Time limit to build the network")
-        expect(build).to_have_attribute("placeholder", "At most 30")
+        expect(build).to_have_attribute("placeholder", "At most 60")
         timeout = options.get_by_role("textbox", name="Time limit of one run")
         limit = int((timeout.get_attribute("placeholder") or "").split()[-1])
         timeout.fill(str(limit + 1))
@@ -4882,6 +4922,23 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     )
     beside()
     page.locator("section.page > .more").evaluate("node => node.remove()")
+    # Escape closes it, and then nothing goes on in the background until it is shown again.
+    frames = """() => new Promise(done => {
+      const real = window.requestAnimationFrame;
+      let asked = 0;
+      window.requestAnimationFrame = call => { asked += 1; return real.call(window, call); };
+      setTimeout(() => { window.requestAnimationFrame = real; done(asked); }, 200);
+    })"""
+    assert page.evaluate(frames) > 0
+    page.keyboard.press("Escape")
+    expect(tooltip).to_have_count(0)
+    page.wait_for_timeout(50)
+    assert page.evaluate(frames) == 0
+    expect(number).to_have_accessible_description(" ".join(words))
+    number.hover()
+    expect(tooltip).to_be_visible()
+    assert page.evaluate(frames) > 0
+    beside()
     # One that the mouse has opened closes, and gives way to that of the focus.
     other.hover()
     expect(page.locator("#tip")).to_be_visible()

@@ -27,6 +27,8 @@ from .results import Run, _cause_weights, _causes_known, _takes_nothing
 if TYPE_CHECKING:
     from netlab_model import FlagColumn, Model
 
+    from .results import TimeRun
+
 Object = dict[str, Any]
 Unit = str | tuple[str, str] | None
 
@@ -60,6 +62,8 @@ _READING_MESSAGES = {
     "no-delivered-paths": "No traffic reached a destination.",
     "no-offered-traffic": "No traffic was offered.",
     "incomplete-horizon": "The run does not cover the full horizon.",
+    "did-not-converge": "Did not converge",
+    "no-time-after-convergence": "No interval after convergence",
     "different-case-readings": "This reading differs among the cases in this row.",
     "different-horizons": "The runs cover different horizons.",
     "no-common-points": "No point has a reading for every measured variant.",
@@ -208,6 +212,7 @@ class Observation:
     group_keys: tuple[str, ...] = ()
     # Whether a run of the same study follows several events in place of one failure.
     several_events: bool = False
+    time_stop: Object | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -457,22 +462,44 @@ def _time_loss_share(row: Object, loss: Fraction | None) -> Reading:
 
 
 def _timed(
-    ref: CaseRef, study: Object, model: Model, maintenance_plan: str | None
+    ref: CaseRef,
+    study: Object,
+    model: Model,
+    timed: TimeRun,
+    maintenance_plan: str | None,
 ) -> Observation:
     from netlab_model import read_fraction
+
+    from ._failure_list import Followed
 
     row = study["runs"][ref.index]
     run, case, context = row["run"], row["case"], row["context"]
     kind = "chance" if "chance" in case else "occurrences"
     weight = read_fraction(case["chance"] if kind == "chance" else case["count"])
-    full = run.get("covered") == [0, run["horizon"]]
+    first, end = timed.covered
+    horizon = timed.horizon
+    full = first.amount == 0 and end.amount == horizon.amount
+    time_stop = (
+        None
+        if full
+        else {
+            "reason": timed.status,
+            "start": Reading(first.amount, first.unit).view(),
+            "end": Reading(end.amount, end.unit).view(),
+            "horizon": Reading(horizon.amount, horizon.unit).view(),
+        }
+    )
     reported_loss = _covered_loss(row)
     amount = reported_loss if full else None
     observed = {
         "loss": Reading(
             amount,
             (run["rate_unit"], run["time_unit"]),
-            "incomplete-horizon" if amount is None else None,
+            None
+            if amount is not None
+            else "not-recorded"
+            if full
+            else "incomplete-horizon",
             f"{run['horizon']} {run['time_unit']}",
         ),
         "loss_share": _time_loss_share(row, amount),
@@ -501,6 +528,78 @@ def _timed(
             else Reading(None, reason="incomplete-horizon")
         )
     causes = time_causes(row)
+    if weight:
+        if not full:
+            observed.update(
+                dict.fromkeys(
+                    (
+                        "loss_during",
+                        "loss_after",
+                        "loss_at_end",
+                        "convergence",
+                        "peak_loss",
+                        "time_with_loss",
+                    ),
+                    Reading(None, reason="incomplete-horizon"),
+                )
+            )
+        else:
+            course = Followed(ref.question, ref.study_index, ref.index, timed)
+            missing = Reading(None, reason="not-recorded")
+            unsettled = Reading(None, reason="did-not-converge")
+            after = (
+                unsettled
+                if course.settled is None
+                else Reading(None, reason="no-time-after-convergence")
+                if course.settled >= end.amount
+                else missing
+            )
+            observed.update(
+                loss_during=missing,
+                loss_after=after,
+                loss_at_end=missing,
+                convergence=unsettled
+                if course.settled is None
+                else Reading(course.settled, run["time_unit"]),
+                peak_loss=missing,
+                time_with_loss=missing,
+            )
+            if course.recorded:
+                if (during := course.during) is not None:
+                    observed["loss_during"] = Reading(during.share)
+                elif course.settled == course.start and course.traffic:
+                    observed["loss_during"] = Reading(Fraction())
+                if (after := course.after) is not None and after.start != after.end:
+                    observed["loss_after"] = Reading(after.share)
+                if course.traffic and course.traffic[-1][1] == end.amount:
+                    observed["loss_at_end"] = Reading(course.traffic[-1][2].share)
+                if course.traffic:
+                    observed["peak_loss"] = Reading(
+                        max(loss.lost for _, _, loss, _ in course.traffic),
+                        run["rate_unit"],
+                    )
+                    observed["time_with_loss"] = Reading(
+                        sum(
+                            (
+                                stop - start
+                                for start, stop, loss, _ in course.traffic
+                                if loss.lost
+                            ),
+                            Fraction(),
+                        ),
+                        run["time_unit"],
+                    )
+            elif amount == 0:
+                observed["peak_loss"] = Reading(Fraction(0), run["rate_unit"])
+                observed["time_with_loss"] = Reading(Fraction(0), run["time_unit"])
+            else:
+                from ._view_summary import loss_time
+
+                measured = loss_time(timed)
+                if measured and measured["kind"] == "all":
+                    observed["time_with_loss"] = Reading(
+                        read_fraction(measured["time"]["exact"]), run["time_unit"]
+                    )
     groups = ((tuple(range(len(causes))), weight),) if weight else ()
     control = context.get("control", False)
     return Observation(
@@ -514,6 +613,7 @@ def _timed(
         causes,
         groups,
         "control" if control else "run",
+        time_stop=time_stop,
     )
 
 
@@ -560,16 +660,18 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         (answer,) = observation["document"]["answers"]
         for index, study in enumerate(answer["result"]["studies"]):
             timed = "runs" in study
-            several = timed and any(
-                len(steps(each)) > 1
-                for each in run[question["name"]].time_studies[index].runs
-            )
+            time_runs = run[question["name"]].time_studies[index].runs if timed else ()
+            several = any(len(steps(each)) > 1 for each in time_runs)
             for i in range(len(study["runs" if timed else "cases"])):
                 ref = CaseRef(revision, question["name"], index, i, timed)
                 if timed:
                     assert model is not None
                     entry = _timed(
-                        ref, study, model, (report or {}).get("maintenance_plan")
+                        ref,
+                        study,
+                        model,
+                        time_runs[i],
+                        (report or {}).get("maintenance_plan"),
                     )
                 else:
                     entry = _static(answer, observation, ref, study)
@@ -713,6 +815,7 @@ def pack_summary(row: ScreenRow) -> Object:
                 has_loads=entry.has_loads,
                 **({"several_events": True} if entry.several_events else {}),
                 **({"group_keys": list(entry.group_keys)} if entry.group_keys else {}),
+                time_stop=entry.time_stop,
                 cause_weights=None
                 if entry.cause_weights is None
                 else [
@@ -873,6 +976,7 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
                 item["has_loads"],
                 tuple(item.get("group_keys", ())),
                 item.get("several_events", False),
+                item.get("time_stop"),
             )
             for item in row["observations"]
         ),

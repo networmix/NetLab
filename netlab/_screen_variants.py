@@ -309,6 +309,91 @@ def _sources(
     }
 
 
+_TIME_METRICS = (
+    "loss_after",
+    "loss_during",
+    "loss_at_end",
+    "convergence",
+    "loss",
+    "peak_loss",
+    "time_with_loss",
+)
+
+
+def _time_overview(rows: Sequence[Observation], planned: int) -> Object:
+    """Compare full horizons and describe excluded cases separately."""
+    complete = []
+    stopped: Object = {}
+    for row in rows:
+        stop = row.time_stop
+        if stop is None:
+            complete.append(row)
+        else:
+            key = dumps(stop, sort_keys=True)
+            group = stopped.setdefault(
+                key,
+                {
+                    **stop,
+                    "count": 0,
+                    "case_ref": row.ref.view(),
+                },
+            )
+            group["count"] += 1
+
+    total = len(complete)
+    series = {}
+    metrics = {}
+    worst = None
+    for key in _TIME_METRICS:
+        recorded = []
+        reasons: Counter[str] = Counter()
+        for row in complete:
+            item = row.readings.get(key)
+            if item is not None and item.value is not None:
+                recorded.append((item.value, item, row))
+            else:
+                reasons[item.reason if item and item.reason else "not-recorded"] += 1
+        if len({item.unit for _, item, _ in recorded}) > 1:
+            reasons["mixed-units"] = len(recorded)
+            recorded = []
+        metrics[key] = {"recorded": len(recorded), "reasons": dict(reasons)}
+        if recorded:
+            _, greatest, found = max(recorded, key=lambda one: one[0])
+            metrics[key].update(
+                maximum=greatest.view(),
+                positive=sum(value > 0 for value, _, _ in recorded),
+                case_ref=found.ref.view(),
+            )
+            if key == "loss":
+                worst = found
+        if key in ("loss_after", "loss_during"):
+            ordered = sorted((value for value, _, _ in recorded), reverse=True)
+            # Keep the largest value in each group of adjacent ranks for the plot.
+            stride = max(1, (len(ordered) + 511) // 512)
+            series[key] = [
+                [min(i + stride, len(ordered)) / total, float(ordered[i])]
+                for i in range(0, len(ordered), stride)
+            ]
+    return {
+        "failures": total,
+        "stopped": list(stopped.values()),
+        "metrics": metrics,
+        "worst": None
+        if worst is None
+        else {
+            "case_ref": worst.ref.view(),
+            "readings": {
+                key: worst.readings.get(
+                    key, Reading(None, reason="not-recorded")
+                ).view()
+                for key in ("peak_loss", "time_with_loss")
+            },
+        },
+        "series": series,
+        "runs": runs_view(len({row.ref.record_revision for row in complete}), planned),
+    }
+
+
 def _lost_share(row: Observation) -> Object:
     lost, offered = row.readings["loss"].value, row.readings["offered_rate"].value
     assert lost is not None and offered is not None
@@ -1368,6 +1453,7 @@ def variants_view(
     axis: str | None = None,
     baseline: Mapping[str, Any] | None = None,
     coordinates: Mapping[str, Sequence[Any]] | None = None,
+    coordinate_values: Object | None = None,
     seed_keys: Sequence[str] = (),
     question: str | None = None,
     failures: str | None = None,
@@ -1439,6 +1525,8 @@ def variants_view(
         "coordinates": dict(coordinates or {}),
         "seed_keys": list(seed_keys),
     }
+    if coordinate_values:
+        rows_asked["coordinate_values"] = dict(coordinate_values)
     selection = dict(rows_asked)
     groups, keys, addresses = _planned(study, selection, axis)
     if seed_keys and not groups:
@@ -1535,19 +1623,26 @@ def variants_view(
         fallback_to_plan=not use_study_question,
     )
     names = study.variant_names(axis)
-    variants, divided = [], []
+    variants, divided, timed_overview = [], [], []
     for key, rows in groups.items():
         value, address = key[1], addresses[key]
         records = [ready.get(row.row) for row in rows]
         observed: dict[str, list[Observation]] = defaultdict(list)
+        timed = []
         for record in records:
             for entry in () if record is None else record.observations:
-                if (
-                    not entry.ref.timed
-                    and entry.ref.question == selection.get("question")
-                    and entry.study == selection.get("study", entry.study)
-                ):
+                if entry.ref.question != selection.get(
+                    "question"
+                ) or entry.study != selection.get("study", entry.study):
+                    continue
+                if not entry.ref.timed:
                     observed[entry.weight_kind].append(entry)
+                elif not entry.healthy and entry.weight and entry.basis == "run":
+                    timed.append(entry)
+        if timed:
+            timed_overview.append(
+                {"variant_key": _key(address), **_time_overview(timed, len(rows))}
+            )
         narrowed = only_variant(selection, address)
         found = (
             _sources(study, narrowed, next(iter(observed.values())), len(rows), sources)
@@ -1733,6 +1828,7 @@ def variants_view(
             "scopes": [candidate.view() for candidate in choices],
         },
         "sources": divided,
+        "timed_overview": timed_overview,
         "draw_losses": losses_block(study, selection, axis, points)
         if "question" in selection
         else None,
@@ -1740,7 +1836,9 @@ def variants_view(
         "bottleneck": bottleneck_view(
             study, rows_asked, axis, question=growth_question
         ),
-        "extra_capacity": capacity_view(study, planned, axis, pair)
+        "extra_capacity": capacity_view(
+            study, planned, axis, pair, all_variants=growth_question is not None
+        )
         if growth_question is None
         or report.get("max_scale", growth_question) == growth_question
         else None,

@@ -5,6 +5,7 @@ import { tip, tipRow } from "../../frame/tips.js";
 import { exactText } from "../../dom.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { quantityText } from "../../quantity.js";
+import { noteOf } from "./growth.js";
 import { dots, swatch } from "./marks.js";
 import { described, effectText, medianOf, nameOf, number, over, same, written } from "./names.js";
 import { text } from "./text.js";
@@ -91,7 +92,7 @@ function offeredOf(load) {
 }
 
 /** The comparison of `answer`. `choose` gets the variant whose name was pressed. */
-export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false }) {
+export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false, axisLabel = text.variant }) {
   const { variants } = answer, at = one => variants.findIndex(each => same(each.variant, one)), baseline = variants.find(one => one.baseline)?.label;
   const others = new Map((answer.other?.metrics ?? []).map(one => [one.metric, one]));
   const nameButton = (one, i) => element("span", { class: "variant" }, swatch(i),
@@ -154,6 +155,27 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     }
     return [...groups];
   });
+  const growth = overview && answer.extra_capacity?.comparisons;
+  if (growth) {
+    const labels = text.growth.gain;
+    const fields = variants.map(one => new Map(growth[one.variant_key]?.map(field => [field.key, field])));
+    const rates = new Set(fields.flatMap(one => one.get("added_limit")?.value?.unit ?? []));
+    const rate = rates.size === 1 ? [...rates][0] : null;
+    const finance = Object.keys(labels).flatMap(key => {
+      if (!fields.some(one => one.has(key))) return [];
+      return [{ key, name: () => labels[key](rate), cells: variants.map((of, i) => {
+        const field = fields[i].get(key), reading = field?.value;
+        const unit = key === "capex_per_added_limit" && !rate ? fields[i].get("added_limit")?.value?.unit : null;
+        const value = field?.text ?? quantityText(reading, "number", !rate);
+        return { of, i, value: element("strong", { title: reading ? exactText(reading) : null }, value,
+          unit && reading ? ` per ${unit}` : ""),
+          partial: field ? over({ used: field.pairs.usable, planned: field.pairs.planned }, text.effect.few) : "",
+          effect: "", dots: "",
+          beside: field?.notes.length ? tip(element("span", { class: "note" }, text.growth.details), field.notes.map(noteOf).join(" · ")) : "" };
+      }) }];
+    });
+    if (finance.length) groups.push([null, finance]);
+  }
   const offered = !equipmentOnly && (!summary || every) && variants.some(one => one.healthy_load);
   const offeredName = () => tip(element("span", { class: "metric-label" }, text.offered), text.offeredTip);
   const sharedLoad = variants[0]?.healthy_load;
@@ -168,7 +190,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   const table = element("table", { class: `compare ${wide ? "columns" : "stacked"}`, "aria-label": text.comparison });
   if (!equipmentOnly && answer.metrics.length && answer.point_count > 1 && (!overview || every)) table.append(element("caption", { class: overview ? "note study-caption" : "note" }, text.taken.median(answer.point_label)));
   if (wide) {
-    table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.variant), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
+    table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, axisLabel), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
       ...offered ? [element("tbody", {}, tipRow(element("tr", {}, element("th", { scope: "row" }, offeredName()),
         ...shared ? [element("td", { colspan: variants.length }, offeredOf(sharedLoad))] :
           variants.map(one => element("td", { class: mark(one) }, offeredOf(one.healthy_load))))))] : [],

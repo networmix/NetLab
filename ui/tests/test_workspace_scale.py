@@ -105,7 +105,7 @@ def test_drawing_reply_limit_includes_the_whole_draft_answer(tmp_path, monkeypat
         def inspect(operation, *values, **options):
             if operation != "drawing":
                 return real_inspect(operation, *values, **options)
-            assert options["seconds"] == 15
+            assert options["seconds"] == service.BUILD_SECONDS + 5
             send = Mock()
             _inspection._send_result(
                 send, lambda: _inspection._render(operation, values), limit

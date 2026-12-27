@@ -91,6 +91,8 @@ def capacity_view(
     selection: Mapping[str, Any],
     axis: str | None,
     pair: Mapping[str, Any] | None,
+    *,
+    all_variants: bool = False,
 ) -> Object | None:
     """Compare two variants, or the baseline and the first other one.
 
@@ -153,20 +155,37 @@ def capacity_view(
         and not any(answered(*compare(*other)) for other in permutations(variants, 2))
     ):
         return None
-    return {
+
+    def fields(first: str, second: str, values: Sequence[Object]) -> list[Object]:
+        return (
+            _fields(
+                json_value(summarize_pairs(values)),
+                sum(first in point and second in point for _, point in points.values()),
+            )
+            if values
+            else []
+        )
+
+    selected = fields(before, after, found)
+    view: Object = {
         "label": "What does the extra capacity buy?",
         "before": variants[before],
         "after": variants[after],
         "before_key": before,
         "after_key": after,
-        "fields": _fields(
-            json_value(summarize_pairs(found)),
-            sum(before in point and after in point for _, point in points.values()),
-        )
-        if found
-        else [],
+        "fields": selected,
         "rows": rows,
     }
+    if all_variants:
+        base, _ = _choose(study, variants, None, _key)
+        view["comparisons"] = {
+            key: selected
+            if (base, key) == (before, after)
+            else fields(base, key, compare(base, key)[1])
+            for key in variants
+            if key != base
+        }
+    return view
 
 
 def _choose(

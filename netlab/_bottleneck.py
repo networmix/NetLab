@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
     from ._view_map import Position
     from ._view_sites import Site
-    from .results import Case, Outcome, Quantity
+    from .results import Case, Outcome
 
 _MAX_NAMED = 64
 """The most places and corridors that one answer lists."""
@@ -590,44 +590,55 @@ class _Search:
 # The answer
 
 
-def _links(
+def _wire_directions(
     case: Case, places: Mapping[int, int], q: Fraction
-) -> tuple[list[_Crossing], bool]:
-    """What the links between two places carry together, and if their load is known.
-
-    There is one crossing for each direction, with its capacity and its load.
-    """
+) -> Iterator[tuple[str, str, str, int, int, int, Fraction | None]]:
+    """The capacity in units of q, and the measured load, of each direction."""
     from netlab_model import resolved_network
 
     loads = case.loads if case.has_loads else {}
     # Scopes are never added together, so only a single one gives what crosses.
-    carried = next(iter(loads.values())) if len(loads) == 1 else None
-    known = carried is not None
+    carried = next(iter(loads.values())) if len(loads) == 1 else {}
     model = case.model
     network = resolved_network(model)
     links, node = model.links.addresses, cache(model.nodes.addresses.__getitem__)
-    corridors: dict[tuple[int, int], list] = defaultdict(lambda: [0, Fraction(0)])
     for index, row in enumerate(map(int, network.link_rows)):
         a, b = int(network.a[index]), int(network.b[index])
         left, right = places[a], places[b]
         if left == right:
             continue
-        found: tuple[Quantity | None, ...] = (None, None)
-        if carried is not None:
-            link, one, other = links[row], node(a), node(b)
-            found = tuple(
-                carried.get((link, start, None)) or carried.get((link, start, end))
-                for start, end in ((one, other), (other, one))
-            )
-            known = known and None not in found
-        for column, start, end, reading in (
-            (network.capacity.from_a, left, right, found[0]),
-            (network.capacity.from_b, right, left, found[1]),
+        link, one, other = links[row], node(a), node(b)
+        for column, start, end, origin, destination in (
+            (network.capacity.from_a, one, other, left, right),
+            (network.capacity.from_b, other, one, right, left),
         ):
-            corridor = corridors[start, end]
-            corridor[0] += floor(Fraction(column.value_at(index)) / q)
-            if reading is not None:
-                corridor[1] += reading.amount / q
+            reading = carried.get((link, start, None)) or carried.get(
+                (link, start, end)
+            )
+            yield (
+                link,
+                start,
+                end,
+                origin,
+                destination,
+                floor(Fraction(column.value_at(index)) / q),
+                None if reading is None else reading.amount,
+            )
+
+
+def _links(
+    case: Case, places: Mapping[int, int], q: Fraction
+) -> tuple[list[_Crossing], bool]:
+    """What the links between two places carry together, and if their load is known."""
+    known = case.has_loads and len(case.loads) == 1
+    corridors: dict[tuple[int, int], list] = defaultdict(lambda: [0, Fraction(0)])
+    for _, _, _, start, end, units, reading in _wire_directions(case, places, q):
+        corridor = corridors[start, end]
+        corridor[0] += units
+        if reading is None:
+            known = False
+        else:
+            corridor[1] += reading / q
     return [
         _Crossing((start,), (end,), tuple(amounts))
         for (start, end), amounts in corridors.items()
@@ -637,8 +648,9 @@ def _links(
 def corridor_wires(
     case: Case, boundary: Mapping[str, Any], wires: Iterable[tuple[str, str, str]]
 ) -> list[dict[str, Any]]:
-    """The corridors of a boundary, each ``from`` a place ``to`` another over its wires."""
+    """The corridors of a boundary, and the wires and readings of each direction."""
     from ._view_graph import ref_json
+    from .views import _exact
 
     model = case.model
     places, sites, _ = _places(model)
@@ -648,14 +660,32 @@ def corridor_wires(
         pair = frozenset((places[at[a]], places[at[b]]))
         held[pair].append([link, a, b])
     known = [ref_json(site) for site in sites]
-    found = []
+    q, unit = case._rate(1).amount, case.rate_unit
+    found: dict[tuple[int, int], dict[str, Any]] = {}
     for corridor in boundary["corridors"]:
         start, end = corridor["ends"]
+        a, b = map(known.index, corridor["refs"])
         if boundary["direction"] == "in":
-            start, end = end, start
-        pair = frozenset(map(known.index, corridor["refs"]))
-        found.append({**corridor, "from": start, "to": end, "wires": held[pair]})
-    return found
+            start, end, a, b = end, start, b, a
+        found[a, b] = {
+            **corridor,
+            "from": start,
+            "to": end,
+            "wires": held[frozenset((a, b))],
+            "links": [],
+        }
+    for wire, start, end, a, b, units, load in _wire_directions(case, places, q):
+        if (corridor := found.get((a, b))) is not None:
+            corridor["links"].append(
+                {
+                    "wire": wire,
+                    "from": start,
+                    "to": end,
+                    "capacity": _exact(units * q, unit),
+                    "load": None if load is None else _exact(load, unit),
+                }
+            )
+    return list(found.values())
 
 
 def _next_scale(case: Case, scale: Fraction) -> Fraction:
