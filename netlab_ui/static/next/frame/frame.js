@@ -148,7 +148,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   function fileButton() {
     const name = state.record ?? state.file ?? draft.file ?? text.file.none;
-    const node = button(name, () => fileMenu(node), { class: "file", "data-action": "file", "aria-haspopup": "menu", title: name });
+    const node = button(name, fileMenu, { class: "file", "data-action": "file", "aria-haspopup": "menu", title: name });
     node.append(element("span", { class: "caret", "aria-hidden": "true" }, "▾"));
     return node;
   }
@@ -175,7 +175,9 @@ export async function openFrame(root, { transport, files, pages }) {
     try { await step(); } catch (error) { if (error.name !== "AbortError") say(error.message); }
   }
 
-  function fileMenu(anchor) {
+  /** The header may have been drawn again since the menu was opened, so the button is looked up each time. */
+  function fileMenu() {
+    const anchor = header.querySelector("[data-action=file]");
     const { files: list, examples } = files.project, open = createVisit(request);  // Until the menu closes.
     const item = (label, run) => button(label, run, { role: "menuitem" });
     const heading = label => element("p", { class: "note" }, label);
@@ -184,12 +186,12 @@ export async function openFrame(root, { transport, files, pages }) {
       ...(current?.menu?.() ?? []).map(({ label, run }) => item(label, () => { close(); attempt(() => run(visit)); })),
       element("hr"),
       ...list.filter(one => one.kind !== "input").map(one => item(one.kind === "folder" ? `${one.name}/` : one.name, () => {
-        if (one.kind === "folder") attempt(async () => { await files.open(one.id, open); fileMenu(anchor); });
+        if (one.kind === "folder") attempt(async () => { await files.open(one.id, open); fileMenu(); });
         else { close(); openFile(one); }
       })),
       ...list.length ? [] : [heading(text.file.empty)],
       element("hr"),
-      item(text.file.refresh, () => attempt(async () => { await files.refresh(open); fileMenu(anchor); })),
+      item(text.file.refresh, () => attempt(async () => { await files.refresh(open); fileMenu(); })),
       element("hr"), heading(text.file.examples),
       ...examples.map(one => item(one.name, () => { close(); leaving(() => attempt(() => openExample(one.id))); })),
     ], { onClose: open.end });
