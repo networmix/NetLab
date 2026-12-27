@@ -24,6 +24,20 @@ The check sees only what changes between the first import and the publication, i
 process that produces the row. It does not see what happened before the import, or a
 file that was replaced and restored between two reads.
 
+## Reuse answers after changing prices
+
+Pass `previous={row: path}` to `run_jobs` to offer a saved run for each named row.
+NetLab prepares the model with the current inputs and runs the recipe again.
+It can then reuse a complete, checked answer if the originating study, row,
+coordinates, question settings and inputs to the answers match. NetLab compares the effective model
+with component prices and power omitted only where the model does not read
+those fields. Both the build and solve package identities must match. A record
+that fails a check is ignored and the row is solved. Custom recipe steps lack
+this package evidence, so their runs cannot supply or take earlier answers.
+
+The published row records the new inputs and equipment totals. Its
+`provenance.answers_from` identifies the earlier record by `content_sha256`.
+
 ## Bytecode
 
 Python usually runs a cached `.pyc` file instead of the source, so NetLab also checks

@@ -258,9 +258,19 @@ def test_both_forms_give_the_same_groups_and_frame(clos):
     previews = [
         preview_topology_view(published["probe"].cases[1].model) for published in clos
     ]
-    assert [{name: view[name] for name in drawn} for view in previews[1:]] == [
-        {name: previews[0][name] for name in drawn}
-    ]
+    for kind in ("physical", "nodes", "wires"):
+        first, second = (view["topology"][kind] for view in previews)
+        assert [
+            {name: value for name, value in row.items() if name != "fields"}
+            for row in first
+        ] == [
+            {name: value for name, value in row.items() if name != "fields"}
+            for row in second
+        ]
+    for name in ("demands", "domains", "effects", "units", "omitted"):
+        assert previews[0]["topology"][name] == previews[1]["topology"][name]
+    for name in ("groups", "parallels", "navigation"):
+        assert previews[0][name] == previews[1][name]
 
     view = reopened[0]
     assert view["navigation"]["mode"] == "full"

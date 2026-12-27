@@ -22,6 +22,12 @@ edits, each run is saved to a new directory, and time questions with
 - Results opens timed runs on a loss chart with exact lost volumes for each
   period. The event links open Case at the recorded instant. Maintenance shows
   simultaneous work, rollout stages and what work waited for.
+- **Maps**. Geographic views and their JSON use spherical Mercator. Routes
+  follow great-circle arcs, split at the map seam, and the scale bar follows
+  the latitude at the center of the visible map.
+- **Study workspace**: opening plans and reading study views reuses a bounded
+  pool of local readers. A reader that fails or exceeds a limit is discarded.
+
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
@@ -85,6 +91,13 @@ edits, each run is saved to a new directory, and time questions with
   one. Build such policies again. Their draws can differ for the same `seed`.
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
+- **Workspace editing**: Save keeps a draft with model errors and shows its
+  check. The local API accepts bounded CSV, JSON, ZIP and GML uploads into the
+  open project folder.
+- **Workspace calculations**: startup options set solve and build deadlines
+  and how many rows may run at once. Each row has a memory budget of 3 GiB.
+  A calculation can run selected questions of one saved model and publish a
+  record that opens with `netlab inspect`.
 - **Limits by class in Python**: **BREAKING** `Outcome.violations`, `Delay` and
   `targets` of a case view give the place of a limit in its list as `key`, and what it
   selects as `demands`. Write `Delay(key=0, demands="gold", limit=limit)` for
@@ -104,6 +117,9 @@ edits, each run is saved to a new directory, and time questions with
   a link that broke the limit at 100% could read 50%. Rows give both capacities.
 - **Load of several domains and meshes**: the color and share of a link on the Case
   screen count all traffic on it. Before, only the largest part counted.
+- **Path stretch on the Study screen**: the p99 of a variant is the median over the cases
+  that deliver traffic, by weight, and then over the points, as `latency_stretch` and
+  `netlab compare` have it. Before, the screen showed a mean, which could differ.
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
 - **Units and times in text**: a lost volume reads `24 Gb` everywhere, not
@@ -119,11 +135,29 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Added
 
+- Draw a model, topology or case through `topology_view`, with domain membership,
+  effective units and source places.
+
+- **Assumption of `sizing`**: the run record keeps `assumptions` of the step, which says
+  how the traffic of a city was divided over its PoPs. If a later step of the recipe
+  adds a controller and the division is not stated, `check`, `preview` and `run` refuse
+  the row and name the values to choose from.
+- **Names that match nothing**: with `unused: allow`, the steps `equipment` and `ports`
+  leave out names that a row does not have. The run record lists them in `unused_names`
+  of the step, and `netlab check` warns about a name that was left out in every row. See
+  [Check a source before running](docs/cli.md#check-a-source-before-running).
+- **Recipe preview**: `preview` can build through a selected step, reuse
+  verified completed steps, report progress and cancel a running build.
+  An explicit bounded preview can prepare Census geography for later checks.
+  See [Build a recipe prefix and resume it](docs/python.md#build-a-recipe-prefix-and-resume-it).
 - **Plans below the demand**: if a run keeps the plans of meshes with
   `StaticSelection(plan=True)`, its summary names the case and the demand whose LSPs miss
   the most bandwidth, and `case.lsp_plans` has all of them. Without the plans, the
   summary of a question with meshes says that they were not recorded. See [the summary of a
   run](docs/python.md#read-the-summary-of-a-run).
+- `run_jobs(previous=…)` reuses checked answers after component price and
+  power changes when the prepared model and installed producers give the same
+  inputs to the questions. Saved studies open using the records beside their plan.
 - **Risk of a wrong forecast**: a placement with uncertain demand says in what share
   of the draws the network loses traffic, how much it loses, for each `priority` too if
   there are several, and how often each limit is broken. The same numbers are in
@@ -132,6 +166,12 @@ edits, each run is saved to a new directory, and time questions with
   `significance` adds confidence intervals. Such questions have no `BAC` and `BW@`, and
   `cost_power` prices only the delivery of the healthy network. See
   [Plan for a forecast that can be wrong](docs/uncertain_demand.md).
+- **Losses of listed failures**: `draw_losses` and `placement_losses` also read a
+  question without `iterations`, such as one that fails each link in turn, and count its
+  cases by their exact chances. In Python such a chance is a `CaseShare`, which has no
+  number of draws, and `run` and `inspect` print it. `worst_lost_ratio` is the greatest share of the demand
+  that is lost in one case or draw. See [Verdicts in a model
+  study](metrics.md#verdicts-in-a-model-study).
 - **`netlab diff`**: compares two result directories or two run records after an edit.
   It says which inputs changed, matches the rows and gives the change in each answer,
   or the reason why two answers cannot be subtracted. In Python it is `diff`. See
@@ -161,6 +201,15 @@ edits, each run is saved to a new directory, and time questions with
 - **Demand that changes with time**: time runs follow it, and a `gate` checks each
   moment with its own demand, so work that would lose traffic by day waits for the
   night. `netlab run` leaves out the questions that only a gate can ask, and says so.
+- **Variants side by side in Python**: `compare` returns `metrics` with the median, all
+  points and the paired effect of each variant, and says which points are left out and
+  why. It also compares the rows of a study plan under another report, for example with
+  another baseline, and marks the result `post_hoc`. `netlab.metrics.catalog` lists the
+  readings with their labels and the direction that is better. See [Read the
+  result](docs/studies.md#read-the-result).
+- **Tests only for declared effects**: **BREAKING** an effect or a claim that no plan
+  declared before the run has its estimate, without an interval or a `p`. A ratio in the
+  table of **Study** has no interval either. The claims below the table keep theirs.
 - **Where the traffic is lost**: `losses` in Python divides the loss of a placement
   study among the failed elements, the failure rules, the demands, the reasons, the ends
   of the traffic or their AS numbers. Everything that takes part has the whole loss, with

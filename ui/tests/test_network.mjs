@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadText, routeText } from "../../netlab_ui/static/network-drawing.js";
 import { distinctTexts, quantityText } from "../../netlab_ui/static/quantity.js";
-import { insetSize, joint, layoutNetwork, placeInsets, placeLabels, planes, scaleBar, standInRows } from "../../netlab_ui/static/network-layout.js";
+import { insetSize, joint, layoutNetwork, placeInsets, placeLabels, planes, scaleBar, standInRows, stretch } from "../../netlab_ui/static/network-layout.js";
 
 const still = { x: 0, y: 0, scale: 1 };
 
@@ -68,7 +68,19 @@ test("small things have words of their own", () => {
   assert.deepEqual([joint(["up"]), joint(["up", "down"]), joint(["down", "down"])], ["up", "reduced", "down"]);
   assert.equal(scaleBar(1, 120).text, "100 km");
   assert.equal(scaleBar(200, 120).text, "500 m");
+  assert.equal(scaleBar(2_060_000, 110).text, "5 cm");
+  assert.equal(scaleBar(206_000_000, 110).text, "0.5 mm");
   assert.equal(insetSize({ parts: [{ network: 0, row: 0 }] }).round, true);
+});
+
+test("a km looks longer nearer to a pole", () => {
+  const radius_km = 6371.0088, equator_y = 5000;
+  const projection = { radius_km, equator_y };
+  assert.equal(stretch(projection, equator_y), 1);
+  // At 60° north or south the scale doubles.
+  const offset = radius_km * Math.asinh(Math.sqrt(3));
+  assert.ok(Math.abs(stretch(projection, equator_y - offset) - 2) < 1e-9);
+  assert.ok(Math.abs(stretch(projection, equator_y + offset) - 2) < 1e-9);
 });
 
 test("a route says what it carries and what of it is down", () => {

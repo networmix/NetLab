@@ -115,10 +115,14 @@ rerouted
   records/rerouted.run.json
 shared
   duct-cut     violated in 1 of 2 cases · healthy 80 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
+               traffic lost with chance 100%, 100% of the offered volume · cases with positive demand deliver at least 0% of it with chance 90%
+               max_loss 0 Gb/s broken with chance 100%
   single-link  held in 2 of 2 cases · healthy 80 Gb/s · no case loses traffic · BW@90 1.000 · BAC 1.000
   records/shared.run.json
 upgraded
   duct-cut     violated in 1 of 2 cases · healthy 80 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
+               traffic lost with chance 100%, 100% of the offered volume · cases with positive demand deliver at least 0% of it with chance 90%
+               max_loss 0 Gb/s broken with chance 100%
   single-link  held in 2 of 2 cases · healthy 80 Gb/s · no case loses traffic · BW@90 1.000 · BAC 1.000
   records/upgraded.run.json
 ```
@@ -130,9 +134,10 @@ upgraded design the duct cut leaves nothing, so `duct-cut` is violated, with
 case 1 as the worst. `BW@90` is the share of the healthy delivery that arrives
 in at least 90% of the cases, by weight, and `BAC` is the weighted
 [average share](https://github.com/networmix/NetLab/blob/v0.12.0/metrics.md#capacity-and-delivered-bandwidth)
-over the cases. These questions treat the failure as certain, so both numbers
-describe case 1 alone and do not say how much of the time the network is up. A violated bound is an answer like any other, and the
-command still exits with code 0.
+over the cases. The lines below give the chances of a loss and of a broken bound.
+These questions treat the failure as certain, so the numbers describe case 1 alone
+and do not say how much of the time the network is up. A violated bound is an answer
+like any other, and the command still exits with code 0.
 
 The last line of each block names the run record, a file with the model, its
 cases and their deliveries. A run never replaces an existing record: if

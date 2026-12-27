@@ -152,7 +152,7 @@ test("on a map the edge follows the routes of the corridor and the amount stands
   const line = (a, b, ...routes) => ({ ends: [a, b], state: "up", capacity: null, text: [], routes });
   const view = { text: [], unit: "Gb/s", cities: [city("Denver", 100, 100), city("Omaha", 500, 100), city("Boise", 100, 300)],
     sites: [site("d", 0), site("o", 1), site("b", 2)], lines: [line(0, 1, 0), line(0, 2, 1)], routes: [], breaks: [], insets: [], losses: null, demand: null,
-    map: { layout: "map", extent: [0, 0, 800, 500], outline: null, routes: [route(100, 100, 300, 250, 500, 100), route(100, 100, 100, 300)] } };
+    map: { layout: "map", extent: [0, 0, 800, 500], projection: { equator_y: 250, radius_km: 6371 }, outline: null, routes: [route(100, 100, 300, 250, 500, 100), route(100, 100, 100, 300)] } };
   for (const layered of [false, true]) {
     drawing.show(view, { layered, boundary: { ...west, lines: [] } }, true);
     const ground = canvas.querySelector(".net-ground");
@@ -176,7 +176,7 @@ test("an amount never stands where another corridor runs", () => {
   const view = { text: [], unit: "Gb/s", cities: names.map((label, i) => ({ name: label, label, site: node(label), x: place[i][0], y: place[i][1], text: [], delivery: null })),
     sites: names.map((name, city) => ({ name, ref: { kind: "node", id: name }, city, state: "up", text: [], source: "stated" })), routes: [], breaks: [], insets: [], losses: null, demand: null,
     lines: [[0, 1, 0], [0, 2, 1]].map(([a, b, route]) => ({ ends: [a, b], state: "up", capacity: null, text: [], routes: [route] })),
-    map: { layout: "map", extent: [0, 0, 800, 500], outline: null, routes: [path(700, 250, 500, 250), path(700, 250, 500, 250, 100, 250)] } };
+    map: { layout: "map", extent: [0, 0, 800, 500], projection: { equator_y: 250, radius_km: 6371 }, outline: null, routes: [path(700, 250, 500, 250), path(700, 250, 500, 250, 100, 250)] } };
   const boundary = { places: ["Boston"], refs: refs("Boston"), place_count: 1, direction: "out", capacity: quantity(30), load: quantity(30), corridor_count: 2,
     corridors: [{ ends: ["Boston", "York"], refs: refs("Boston", "York"), capacity: quantity(10), load: quantity(10) }, { ends: ["Boston", "Erie"], refs: refs("Boston", "Erie"), capacity: quantity(20), load: quantity(20) }] };
   drawing.show(view, { boundary: { ...boundary, lines: [] } }, true);

@@ -26,6 +26,13 @@ def _geo(latitude, longitude, inherited_from=None):
     }
 
 
+def _node_geo(latitude, longitude, inherited_from=None):
+    return {
+        **_geo(latitude, longitude, inherited_from),
+        "source": "own" if inherited_from is None else "place",
+    }
+
+
 def _declarations():
     """Places and nodes with valid, boundary, zero and invalid declarations."""
     return {
@@ -116,10 +123,10 @@ def test_declared_role_tier_and_location_in_the_full_frame():
     }
     assert {name: node["geo_location"] for name, node in nodes.items()} == {
         # Two levels up from the node's site.
-        "leaf": _geo(39.5, -105.25, "metro"),
+        "leaf": _node_geo(39.5, -105.25, "metro"),
         # A nested place's own pair takes precedence over its holder's.
-        "spine": _geo(40, -104, "metro/rack"),
-        "own": _geo(1, 2),
+        "spine": _node_geo(40, -104, "metro/rack"),
+        "own": _node_geo(1, 2),
         # An incomplete own pair is refused, not replaced by the site's pair.
         "partial": None,
         # A refused place gives its contents no location.
@@ -172,7 +179,7 @@ def test_coverage_and_refusals_cover_the_model_in_a_neighborhood(monkeypatch):
     nodes = _by_address(near, "nodes")
     # The source of an inherited pair is named even when it is outside the frame.
     assert "metro" not in shown and "beyond" not in shown
-    assert nodes["leaf"]["geo_location"] == _geo(39.5, -105.25, "metro")
+    assert nodes["leaf"]["geo_location"] == _node_geo(39.5, -105.25, "metro")
     assert shown["metro/pop/hall"]["geo_location"] == _geo(39.5, -105.25, "metro")
     # A response can be changed without changing a later one.
     near["navigation"]["attributes"]["rejected"][0]["ref"]["id"] = "changed"
@@ -239,7 +246,18 @@ def test_both_written_forms_give_the_same_nonzero_coverage():
         preview_topology_view(build_model(_pod(form))) for form in ("blueprint", "flat")
     ]
     blueprint, flat = views_by_form
-    assert blueprint["topology"]["nodes"] == flat["topology"]["nodes"]
+
+    def effective_nodes(view):
+        return [
+            {name: value for name, value in node.items() if name != "fields"}
+            for node in view["topology"]["nodes"]
+        ]
+
+    assert effective_nodes(blueprint) == effective_nodes(flat)
+    assert (
+        blueprint["topology"]["nodes"][1]["fields"]
+        != flat["topology"]["nodes"][1]["fields"]
+    )
     assert blueprint["topology"]["physical"] == flat["topology"]["physical"]
     assert blueprint["navigation"]["attributes"] == flat["navigation"]["attributes"]
     assert blueprint["navigation"]["attributes"] == {
@@ -255,7 +273,7 @@ def test_both_written_forms_give_the_same_nonzero_coverage():
         "pod/leaf[2]": ("leaf", 2),
         "pod/spine": ("spine", 1),
     }
-    assert nodes["pod/leaf[1]"]["geo_location"] == _geo(39.5, -105.25, "metro")
+    assert nodes["pod/leaf[1]"]["geo_location"] == _node_geo(39.5, -105.25, "metro")
 
 
 def _placement(demand):
@@ -305,7 +323,7 @@ def _readings(view):
 
 _CASE_READINGS = {
     "nodes": {
-        "edge": ("leaf", 3, _geo(47.6, -122.3, "west")),
+        "edge": ("leaf", 3, _node_geo(47.6, -122.3, "west")),
         "core[1]": ("spine", 1, None),
         "core[2]": ("spine", 1, None),
     },
@@ -355,11 +373,33 @@ def test_tier_does_not_follow_demands():
 def test_the_explicit_full_form_keeps_its_contract():
     model = build_model(_declarations())
     full = topology_view(topology(model))
-    assert set(full) == {"physical", "nodes", "wires", "demands", "effects"}
+    assert set(full) == {
+        "physical",
+        "nodes",
+        "wires",
+        "demands",
+        "domains",
+        "effects",
+        "units",
+        "omitted",
+    }
     for node in full["nodes"]:
-        assert set(node) == {"address", "site", "holder", "is_leaf", "wires", "demands"}
+        assert set(node) == {
+            "address",
+            "site",
+            "holder",
+            "is_leaf",
+            "wires",
+            "demands",
+            "label",
+            "asn",
+            "role",
+            "family",
+            "geo_location",
+            "fields",
+        }
     for item in full["physical"]:
-        assert "geo_location" not in item
+        assert {"geo_location", "fields"} <= item.keys()
 
 
 @pytest.mark.parametrize(
@@ -423,7 +463,9 @@ def test_origin_does_not_follow_shared_names(site, own):
         )
     )
     (located,) = view["topology"]["nodes"]
-    assert located["geo_location"] == (_geo(3, 4) if own else _geo(1, 2, "same"))
+    assert located["geo_location"] == (
+        _node_geo(3, 4) if own else _node_geo(1, 2, "same")
+    )
     places = _by_address(view, "physical")
     assert places["same"]["geo_location"] == _geo(1, 2)
     assert places["same/hall"]["geo_location"] == _geo(1, 2, "same")

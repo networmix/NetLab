@@ -399,6 +399,7 @@ returns as usual.
 `preview(job, inputs=files)` checks a job and returns the finished model. It runs the
 recipe but solves nothing and saves nothing. If the job is refused, it raises
 `InputError`, whose `issues` have the places in the source where they are known.
+It can keep completed recipe steps in a local cache as described below.
 
 `inputs` limits the files that a job may read, for `preview` and `run_jobs` alike. It is
 a collection of `Path` values, or a mapping from each `Path` to the SHA-256 that its
@@ -409,6 +410,33 @@ To check text that is not saved yet, pass `source=draft_bytes`. The bytes stand 
 the model or the recipe that the job names, and relative paths in them start from its
 directory. The original file and its dependencies still need permission, and if you gave
 a digest for the original, it must match.
+
+### Build a recipe prefix and resume it
+
+Pass `upto` to build through that one-based recipe step, or `upto=0` to check
+the starting model. `reuse` is a directory of completed checkpoints for the
+built-in TopoGen steps. Preview verifies the start, step names and parameters,
+input bytes, package versions and the saved model before resuming the longest
+matching prefix. Editing a step or its file invalidates it and later steps.
+
+With a cache, an uncached `geography_from_census` step requires an explicit
+`upto` and `build_timeout` of at most 600 seconds. If Census is step 2, the
+explicit build and a later check can use the same directory:
+
+```python
+from pathlib import Path
+from netlab import preview
+
+cache = Path("preview-cache")
+model_through_census = preview(job, upto=2, reuse=cache, build_timeout=600)
+checked_model = preview(job, reuse=cache, build_timeout=30)
+```
+
+`on_step` receives a `PreviewStep` in the calling process with its index,
+name and status (`started`, `finished` or `reused`). Set the `threading.Event`
+passed as `cancel` to stop the build with `concurrent.futures.CancelledError`.
+Completed checkpoints survive cancellation or a build timeout. A timeout
+reports the active step when known.
 
 ### Inspect a prepared topology
 
@@ -743,8 +771,18 @@ most that one city, or a site outside a city, loses in any case of the run, so t
 drawings of different cases can share a scale.
 
 `with_map=True` adds `map`, which is the same for every case of the run. Its `layout` is
-`plain` if no place states coordinates. Otherwise it is `map`, on an equal-area plane in
-km to the east and south of its center:
+`plain` if no place states coordinates. Otherwise it is `map`, on a spherical Mercator plane
+in projected km east and south of its center. The scale is true at the equator.
+The `projection` includes the sphere's `radius_km` and the equator's vertical
+coordinate `equator_y`. At vertical coordinate `y`, a local km spans
+`cosh((equator_y - y) / radius_km)` projected km. Latitudes above 85°
+remain distinct. The poles themselves are drawn at finite endpoints.
+
+The map ends at the sides of the largest gap in longitudes between its places.
+Each route follows great-circle arcs between its waypoints. A route going
+through the seam has separate paths ending and resuming on opposite edges.
+At a pole the two meridians of an arc are drawn separately. Land rings and
+inner borders are clipped to the same map sheet.
 
 - `routes` are the courses of the links. A part that several links share is one route,
   with their number in `links` and the sum of their `capacity` in the `unit` of the
@@ -1233,3 +1271,26 @@ if __name__ == "__main__":
     delivery = healthy.delivered["d"]
     print(f"{delivery.amount} {delivery.unit}")  # 10 Gb/s
 ```
+
+
+### Read a topology for drawing
+
+Use `netlab.views.topology_view(model)` with a prepared model, a `Topology` or
+a static `Case`. The view gives resolved objects and relations, the effective
+and stated units, and source places for editable fields. Each field lists how
+many other objects share its source. When a value reads `vars`, `values_from`
+gives the definition separately and counts the other visible kinds of objects that
+read the same definition in the model. A wire direction gives its rated capacity
+and propagation delay. The status `stated` identifies a value written on the
+wire, `default` a value obtained through a model rule, and `unknown` a missing
+reading. A node's geographic position gives its origin when known.
+Each domain lists its resolved member nodes in `domains[].nodes`. A sliced
+view reports how many members of each domain are outside the view.
+`preview_topology_view(model)` returns the same drawing fields under
+`topology`, alongside preview navigation, groups and locations. A neighborhood
+preview can defer wire delay readings.
+
+Use `within=(west, south, east, north)` for a geographic slice, or `focus` with
+a topology object reference for a neighborhood. The view reports omitted
+object counts. An east boundary west of the west boundary crosses the
+antimeridian.

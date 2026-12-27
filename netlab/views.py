@@ -1387,13 +1387,39 @@ def world_outline() -> dict:
     }
 
 
-def topology_view(topology: Topology) -> dict:
-    """Serialize an ordered public topology with resolved wire and direction IDs."""
-    return _topology_view(topology)
+def topology_view(
+    source: Model | Topology | Case,
+    *,
+    within: tuple[float, float, float, float] | None = None,
+    focus: dict | None = None,
+) -> dict:
+    """Describe physical objects, nodes, forwarding wires and demands.
+
+    ``within`` is a west, south, east, north box in degrees. Wires and
+    demands that touch its nodes are included, with their visible relations.
+    ``focus`` selects a bounded neighborhood by an object reference.
+    """
+    from netlab_model import Model
+
+    from ._view_topology import drawing
+    from .results import Case
+    from .topology import Topology, topology
+
+    if within is not None and focus is not None:
+        raise ValueError("Choose either within or focus")
+    if isinstance(source, Model):
+        selected = topology(source)
+    elif isinstance(source, Case):
+        selected = topology(source.model, case=source)
+    elif isinstance(source, Topology):
+        selected = source
+    else:
+        raise TypeError("topology_view needs a Model, Topology or Case")
+    return drawing(selected, within, focus)
 
 
 def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
-    """Project a prepared model, with full counts and written places for visible objects.
+    """Project a prepared model with a topology drawing and preview navigation.
 
     A neighborhood shows a bounded selection around the focus. Its relations
     can be incomplete and its wire delays are deferred. Wire states and the
@@ -1404,20 +1430,42 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     affect multiple objects. ``sites`` of a location are the sites of its
     object on the map.
     """
+    return _preview_view(model, focus, drawing=True)
+
+
+def _preview_screen_view(model: Model, *, focus: dict | None = None) -> dict:
+    """Project the existing editor screen and its authorized location readings."""
+    return _preview_view(model, focus, drawing=False)
+
+
+def _preview_view(model: Model, focus: dict | None, *, drawing: bool) -> dict:
+    from ._view_topology import describe_drawing
     from .topology import topology
 
     graph = Graph(topology(model))
-    view = _frame_view(
-        graph, graph.base, _preview_frame(graph, graph.focus(focus)), None, None
-    )
+    selected = graph.focus(focus)
     sites = graph.sites if focus is None else None
-    return _bounded(
-        {
+    site_view = sites and {**sites.plain_view(), "map": sites.map_view()}
+
+    def project(frame: Frame) -> dict:
+        view = _frame_view(graph, graph.base, frame, None, None)
+        if drawing:
+            describe_drawing(view["topology"], graph.base, graph.attributes)
+        return {
             **view,
-            "sites": sites and {**sites.plain_view(), "map": sites.map_view()},
+            "sites": site_view,
             "locations": _preview_locations(model, view["topology"], graph.sites),
         }
-    )
+
+    frame = _preview_frame(graph, selected)
+    response = project(frame)
+    if (
+        drawing
+        and frame.visible is None
+        and _encoded_size(response, _FRAME_BYTES) is None
+    ):
+        response = project(graph.frame(selected, full=False, state=None))
+    return _bounded(response)
 
 
 def preview_sites(
@@ -1590,15 +1638,35 @@ def _wire_view(
     *,
     framed: bool = False,
     state: CaseState | None = None,
+    quantities: dict | None = None,
 ) -> dict:
     """Serialize a wire, with its case state in a frame; null without a case."""
     key = cast(WireKey, wire.identity)
     sides = None if state is None else state.directions.get(key, ((), ()))
+
+    def read(value):
+        if value is None:
+            return None
+        if quantities is None:
+            return json_value(value)
+        exact = (
+            (value.amount.numerator, value.amount.denominator, value.unit)
+            if isinstance(value, Quantity)
+            else (value.numerator, value.denominator)
+        )
+        if exact not in quantities:
+            quantities[exact] = json_value(value)
+        return quantities[exact].copy()
+
     directions = []
     for position, direction in enumerate(wire.directions):
-        item = _fields(direction, "identity", "metric", "capacity")
         delay = None if delays is False else direction.delay
-        item["delay"] = json_value(delay)
+        item = {
+            "identity": list(direction.identity),
+            "metric": read(direction.metric),
+            "capacity": read(direction.capacity),
+            "delay": read(delay),
+        }
         if delays is not None:
             item["delay_status"] = (
                 "deferred"
@@ -1627,7 +1695,7 @@ def _wire_view(
             if selected is not None:
                 carriers = (*carriers[:15], selected)
     view = {
-        "identity": json_value(wire.identity),
+        "identity": list(key),
         "carriers": [_fields(carrier, "address", "circuits") for carrier in carriers],
         "directions": directions,
     }
@@ -1651,6 +1719,8 @@ def _topology_view(
     frame: Frame | None = None,
     state: CaseState | None = None,
     resolved: WireKey | None = None,
+    all_delays: bool = False,
+    without_delays: bool = False,
 ) -> dict:
     """Serialize the documented full form, or a frame with its added fields."""
     visible = focus = None
@@ -1672,11 +1742,12 @@ def _topology_view(
         attributes, groups = cast(Graph, graph).attributes, cast(Graph, graph).groups
 
     def relation(values: Iterable, kind: str) -> list:
-        return [
-            json_value(value)
-            for value in values
-            if visible is None or value in visible[kind]
-        ]
+        shown = (
+            values
+            if visible is None
+            else (value for value in values if value in visible[kind])
+        )
+        return [list(value) for value in shown] if kind == "wire" else list(shown)
 
     physical = []
     for address in keys("physical", topology.physical):
@@ -1721,16 +1792,24 @@ def _topology_view(
                 group=group_json(cast("Groups", groups).key.get(address)),
                 role=attributes.role.get(address),
                 tier=json_value(attributes.tier.get(address)),
-                geo_location=geo_location(attributes.nodes, address),
+                geo_location=geo_location(attributes.nodes, address, node=True),
             )
         nodes.append(entry)
     wires = []
+    quantities: dict = {}
     for key in keys("wire", topology.wires):
-        delays = None if visible is None else key == resolved
+        delays = None if visible is None else all_delays or key == resolved
+        if without_delays:
+            delays = False
         wire = topology.wire_summary(key) if delays is False else topology.wires[key]
         wires.append(
             _wire_view(
-                wire, delays, focused_carrier, framed=frame is not None, state=state
+                wire,
+                delays,
+                focused_carrier,
+                framed=frame is not None,
+                state=state,
+                quantities=quantities,
             )
         )
     demands = []
@@ -2448,7 +2527,7 @@ class RunExplorer:
 
         ``with_map`` adds ``map``, which is the same for every case. Its
         ``layout`` is ``map`` when a place states coordinates. Then ``routes``
-        are the courses of the links on an equal-area plane in km, each part
+        are the courses of the links on a Mercator plane in projected km, each part
         that links share drawn once, and ``points`` counts the places by source:
         ``stated``, ``inherited`` from the place around them, ``estimated`` from
         the lengths of the elements that lead to them, or ``unplaced``.

@@ -8,6 +8,7 @@ import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from fcntl import LOCK_EX, flock
 from pathlib import Path
 from secrets import token_hex
 from typing import BinaryIO
@@ -44,7 +45,7 @@ def file_kind(name: str) -> str | None:
         return "recipe"
     if name.endswith((".yaml", ".yml", ".json")):
         return "model"
-    if name.endswith((".csv", ".tsv")):
+    if name.endswith((".csv", ".tsv", ".zip", ".gml")):
         return "input"
     return None
 
@@ -88,6 +89,17 @@ def _walk(start: int, names: Relative, *, allow_parent: bool = False) -> Iterato
 
 def _regular(mode: os.stat_result) -> bool:
     return stat.S_ISREG(mode.st_mode) and mode.st_nlink == 1
+
+
+@contextmanager
+def _lock_directory(folder: int) -> Iterator[int]:
+    # Open a separate description so even callers sharing an anchor contend.
+    fd = os.open(".", _directory_flags(), dir_fd=folder)
+    try:
+        flock(fd, LOCK_EX)
+        yield fd
+    finally:
+        os.close(fd)
 
 
 @contextmanager
@@ -349,7 +361,10 @@ class ProjectFiles:
         name = relative[-1]
         if not simple_name(name):
             raise _unavailable()
-        with _walk(self._fd, relative[:-1]) as folder:
+        with (
+            _walk(self._fd, relative[:-1]) as anchor,
+            _lock_directory(anchor) as folder,
+        ):
             info = os.fstat(folder)
             if (info.st_dev, info.st_ino) != parent:
                 raise WorkspaceError(

@@ -351,9 +351,10 @@ The workspace recognizes files by their names, and case matters:
 A record therefore needs a name such as `row.run.json`; `row.json` would open as
 a model.
 
-To resume a study, open its original project folder and choose the plan, which
-has to stay in the folder with its records. The workspace checks each record
-against the plan and shows the SHA-256 of the plan under **Details**. It does
+To resume a study, open the folder containing its plan and records, and choose
+the plan. You can move the folder with its contents. The workspace checks each
+record beside the plan against its publication receipt and shows the SHA-256 of
+the plan under **Details**. It does
 not check the original inputs. Use `netlab compare` for that, with a SHA-256 of
 the plan that you have kept separately, and always do so for a plan received
 from someone else. See [Save and reopen a study](../docs/study_plan.md).
@@ -388,15 +389,19 @@ cannot take over the machine. Use the command line for work that needs more.
 
 | Work | Limit |
 | --- | --- |
-| Batch | One at a time, up to 32 rows, 180 seconds in total |
+| Batch | One row at a time by default, up to 32 rows per batch |
 | Solve | 60 seconds for each row, on one thread |
 | Recipe build | 30 seconds for each build |
-| Checking a draft, also before **Save** | 15 seconds, of which 10 for building its recipe |
+| Checking a draft, also before **Save** | 15 seconds by default, of which 10 for building its recipe |
 | Source in the text editor | 2 MiB; a larger file opens as a read-only overview |
 | Opening a record | 60 seconds and 3 GiB of memory |
 | Showing a case | 15 seconds, or 90 seconds to recompute link loads |
 
-You can set shorter deadlines for solves and builds in **Batch settings**. When
+Use `netlab ui --solve-seconds 3600 --build-seconds 600 --rows-at-once 6`
+to start with the highest solve, build and concurrency limits. A solve deadline
+applies to one row, and a build deadline applies to one recipe. The workspace
+allocates up to 3 GiB per running row. You can set shorter deadlines for solves
+and builds in **Batch settings**. When
 the batch reaches its limit, rows that are not yet published are marked as
 unfinished and the published ones stay. **Cancel opening** stops the reading of
 a large file. On macOS the memory use is sampled, so a short peak above the

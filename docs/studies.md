@@ -146,7 +146,7 @@ You can also measure a live `run` before publishing it. It gives every metric ex
 | `delivered` | `placement` question | Healthy delivered quantity and its rate unit |
 | `alpha_star` | `max_scale` question, and `max_scale_study` when the question has several studies | Scale of the healthy case where its search stopped at the question's `resolution`; not established when no scale fits, when every multiple fits (stop `unbounded`), or when the search stopped at `up_to` or at the offer range, where the scale is only a lower bound |
 | `bac` | `placement` question, `failure_study`, and `bw_levels` | Bandwidth availability curve over the [events of the study, not over time](../metrics.md#shares-of-events-and-shares-of-time), exact area and bandwidth shares, with the healthy delivery and unit. Traffic of a [failed site](../metrics.md#loss-of-a-failed-site) counts as missing. Not established for [drawn demand](uncertain_demand.md#what-the-lines-say). |
-| `draw_losses` | `placement` question with `iterations`, `failure_study` when it has several studies, and `bw_levels` for the demand satisfied at these levels | [How often and how much the draws lose](uncertain_demand.md): `loss_probability`, `lost_volume_ratio`, `violation_rate` and `satisfied_at_…`, with all of them by `priority` and by limit in the value |
+| `draw_losses` | `placement` question with failures or `iterations`, `failure_study` when it has several studies, and `bw_levels` for the demand satisfied at these levels | [How often and how much the draws lose](uncertain_demand.md), or the cases if the question lists its failures: `loss_probability`, `lost_volume_ratio`, `worst_lost_ratio`, `violation_rate` and `satisfied_at_…`, with all of them by `priority` and by limit in the value |
 | `cost_power` | `placement` question, `failure_study`, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
 | `time_metrics` | `loss_over_time` question, and `time_study` when the question has several studies | Worst and weighted loss and the largest certified stability start. See the [time readings](time_runs.md). |
@@ -175,7 +175,7 @@ numbers, and the others have these parts:
 | Metric | Names for a claim |
 |---|---|
 | `bac` | `bac.area`, and one share for each of the `bw_levels`: with `[0.99, 0.999]` these are `bac.bw_at_99` and `bac.bw_at_99_9` |
-| `draw_losses` | `draw_losses.loss_probability`, `.lost_volume_ratio`, `.violation_rate`, and `.satisfied_at_99` for a level of 0.99 |
+| `draw_losses` | `draw_losses.loss_probability`, `.lost_volume_ratio`, `.worst_lost_ratio`, `.violation_rate`, and `.satisfied_at_99` for a level of 0.99 |
 | `cost_power` | `cost_power.cost_per_healthy_delivery`, `.power_per_healthy_delivery`, `.cost_per_reliable_delivery`, `.power_per_reliable_delivery` |
 | `latency_stretch` | `latency_stretch.healthy_<s>` and `latency_stretch.failure_<s>`, where `<s>` is `p50`, `p95`, `p99`, `WES`, `SLO_1_2`, `SLO_1_5` or `best_path_share` |
 | `time_metrics` | `time_metrics.worst_loss`, `.weighted_loss`, `.largest_convergence` |
@@ -257,11 +257,17 @@ plan declares, and the result can draw a conclusion.
 
 If the jobs ran without a report, use `compare(batch.plan, batch, report=report)` with
 all rows of the plan, including refused ones. This comparison is descriptive. It
-computes the claims, but nothing shows that they were chosen before the run, so each has
-`post_hoc: True` and a tested claim has the conclusion `descriptive`. The records are
-checked against the jobs, but not against a receipt of their publication, so use this
-form only for records whose origin you trust. For records from someone else use a [study
-plan](study_plan.md) and a digest of it that you kept separately.
+computes the claims, but nothing shows that they were chosen before the run. Each has
+`post_hoc: True`, the conclusion `descriptive` and an estimate without an interval or a
+`p`. The records are checked against the jobs, but not against a receipt of their
+publication, so use this form only for records whose origin you trust. For records from
+someone else use a [study plan](study_plan.md) and a digest of it that you kept
+separately.
+
+The rows of a study plan can also be compared in a way that it did not declare, for
+example with another baseline:
+`compare(plan, paths, report={**plan.report, "baseline": 40, "claims": {}, "family": ()})`.
+The records are still checked against the plan, and every effect is `post_hoc`.
 
 `check_row(job, result)` makes the check of one row on its own. It compares the row name
 and coordinates, the model, the selected questions, the settings and metric versions,
@@ -327,6 +333,27 @@ Recipes that use `gravity` or `random_hose` traffic need `netlab-topogen[geograp
 `compare` returns the measurements of each row as `measure` gives them, the job names of
 each pair, and the claims. A metric can be established in part. A time metric can then
 have its loss and not its stable start, and `reasons` explains each part that is `None`.
+
+`metrics` sets the variants side by side. It has an entry for each scalar reading, such
+as `delivered` or `bac.bw_at_90`, with a list of `variants`, the baseline first:
+
+- `median` is the median over the points that every variant measured. A point is one
+  combination of the other coordinates, such as a seed. `points` lists all rows of the
+  variant with their coordinates and values, whether each is `included` in the median,
+  and the `reason` if one has no value.
+- `effect` compares the variant with the baseline pair by pair. With the
+  `normalization` `difference` its `estimate` is the mean difference, and with
+  `log_ratio` the geometric mean of the ratios. This is not the difference of the
+  medians. If one variant gives 1, 1 and 7 and the baseline 2, 2 and 2, the medians
+  differ by -1 and the pairs by +1 on average.
+- An effect has the limits `ci_low` and `ci_high` and a `p` only if a claim of the plan
+  names it and every planned pair is usable. `pairs` counts the usable ones, and
+  `unusable` says why the others are not. An effect without a claim is `post_hoc`: it was
+  chosen among many after the run, and a test of it would not hold.
+
+`catalog(metrics, bw_levels=...)` in `netlab.metrics.catalog` lists the scalar readings
+with their labels, which direction is `better`, the `normalization` of an effect without
+a claim, and the report fields that each reading `needs`.
 
 `summary_view(result, rows=jobs, report=report)` in `netlab.views` reduces a comparison
 to the median of each metric by variant and the claims, and `summary_text` prints it as

@@ -401,6 +401,40 @@ def three_records(tmp_path):
         workspace.close()
 
 
+@pytest.mark.parametrize("damaged", [False, True])
+def test_opening_a_moved_plan_checks_its_own_records(three_records, damaged):
+    workspace, paths, _ = three_records
+    root = paths["a"].parent
+    moved = root / "moved"
+    moved.mkdir()
+    plan = "study.plan.json"
+    copyfile(root / plan, moved / plan)
+    for path in paths.values():
+        copyfile(path, moved / path.name)
+    # The original path still exists but now points to a different checked row.
+    copyfile(paths["b"], paths["a"])
+    if damaged:
+        (moved / paths["a"].name).write_text("{")
+        # A foreign but valid sibling also fails the receipt check.
+        copyfile(paths["b"], moved / paths["c"].name)
+    files = workspace.refresh_files({})["files"]
+    folder = next(item for item in files if item["name"] == moved.name)
+    files = workspace.open_file({"id": folder["id"]})["files"]
+    selected = next(item for item in files if item["name"] == plan)
+    workspace.open_file({"id": selected["id"]})
+    request = {"selection": {"question": "placed", "study": "cable"}}
+    study = workspace.screen_study(request)
+    if study["progress"]["running"]:
+        workspace._screen_reader.join(timeout=30)
+        study = workspace.screen_study(request)
+    assert study["progress"] == {"total": 3, "ready": 3, "running": False}
+    checked = {
+        artifact.path for artifact, _ in workspace._screen_current.artifacts.values()
+    }
+    names = ("b",) if damaged else ("a", "b", "c")
+    assert checked == {moved / paths[name].name for name in names}
+
+
 def test_two_tabs_reuse_readers_and_evict_the_least_recent(three_records):
     workspace, paths, requests = three_records
     # Interleave the requests from both Case pages before either gets its map.

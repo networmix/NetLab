@@ -9,6 +9,7 @@ from numbers import Integral
 from typing import Any
 
 from .bandwidth import draw_count, nonnegative
+from .distributions import weighted_median
 
 # The one reference of a stretch: each pair's least path cost in the healthy
 # network under the placement's transit rules, whatever path carried traffic.
@@ -135,18 +136,6 @@ def _tails(
     return out
 
 
-def _draw_median(values: Iterable[tuple[float, int]]) -> float:
-    ordered = sorted(values)
-    count = sum(n for _, n in ordered)
-    lower, upper = (count - 1) // 2, count // 2
-    seen = 0
-    endpoints = []
-    for value, n in ordered:
-        endpoints.extend(value for rank in (lower, upper) if seen <= rank < seen + n)
-        seen += n
-    return endpoints[0] / 2 + endpoints[1] / 2
-
-
 def latency_stretch(
     healthy: Iterable[PathObservation] | None,
     draws: Iterable[PathDraw],
@@ -180,7 +169,7 @@ def latency_stretch(
     failures = None
     if healthy_stats is not None and not paths_unknown and measured:
         failures = {
-            key: _draw_median((stats[key], count) for stats, count in measured)
+            key: weighted_median((stats[key], count) for stats, count in measured)
             for key in healthy_stats
         }
     return PathStretch(healthy_stats, tuple(draw_stats), failures)

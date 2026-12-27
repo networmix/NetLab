@@ -40,7 +40,7 @@ from ._screen_groups import (
     population_stats,
     size_note,
 )
-from .metrics.distributions import common_points, middle_value
+from .metrics.distributions import common_points, middle_value, weighted_median
 from .results import Run
 
 OPERATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
@@ -899,6 +899,20 @@ _METRIC_NOTES = {
 }
 
 
+def _median_p99(observations: list[Observation]) -> Object:
+    """The median over the cases that deliver traffic, as ``latency_stretch`` has it."""
+    measured = []
+    for row in observations:
+        reading = row.readings.get("p99")
+        if not row.weight or reading is None:
+            continue
+        if reading.value is not None:
+            measured.append((reading.value, row.weight))
+        elif reading.reason != "no-delivered-paths":
+            return Reading(None, reason=reading.reason).view()
+    return _quantity(weighted_median(measured))
+
+
 def _variant_values(
     snapshot: str, selected: Object, observations: list[Observation]
 ) -> Object:
@@ -920,9 +934,14 @@ def _variant_values(
         elif any(reading.horizon != first.horizon for reading, _, _ in measured):
             value = Reading(None, reason="different-horizons").view()
         else:
-            total = sum((amount * weight for _, amount, weight in measured), Fraction())
-            weight = sum((weight for _, _, weight in measured), Fraction())
-            value = _quantity(total / weight, first.unit)
+            if key == "p99":
+                value = _median_p99(observations)
+            else:
+                total = sum(
+                    (amount * weight for _, amount, weight in measured), Fraction()
+                )
+                weight = sum((weight for _, _, weight in measured), Fraction())
+                value = _quantity(total / weight, first.unit)
             if first.horizon is not None:
                 value["horizon"] = first.horizon
         values[key] = dict(value=value, table_query=query)
@@ -972,7 +991,11 @@ def point_medians(
     return result
 
 
-def _scale_note(observations: list[Observation], median: str) -> str:
+_WEIGHED = {"occurrences": "by draws", "chance": "by probability"}
+"""How the cases of a study count in a mean or a median."""
+
+
+def _scale_note(observations: list[Observation], median: str, weighed: str) -> str:
     """How the scale combines cases within a point and points within a variant."""
     cases = Counter(
         row.ref.record_revision
@@ -982,7 +1005,7 @@ def _scale_note(observations: list[Observation], median: str) -> str:
     several = max(cases.values(), default=0) > 1
     if median:
         return f"mean, {median}" if several else median
-    return "mean of draws" if several else _METRIC_NOTES["scale"]
+    return f"mean {weighed}".strip() if several else _METRIC_NOTES["scale"]
 
 
 def _same_scale(values: Object) -> bool:
@@ -1379,7 +1402,7 @@ def study_view(
     )
     for (kind, tag, point), rows in by_point.items():
         for name, cell in _variant_values(study.snapshot, {}, rows).items():
-            if name in {"delivery", "scale"} and "exact" in cell["value"]:
+            if name in {"delivery", "scale", "p99"} and "exact" in cell["value"]:
                 readings_by_point[kind, name][tag][point] = Fraction(
                     cell["value"]["exact"]
                 )
@@ -1450,7 +1473,7 @@ def study_view(
                 continue
             values = _variant_values(study.snapshot, narrowed, group)
             by_kind[kind] = values
-            for name in values.keys() & {"delivery", "scale"}:
+            for name in values.keys() & {"delivery", "scale", "p99"}:
                 if cell := medians.get((kind, name), {}).get(tag):
                     values[name].update(cell)
             if "delivery" in values:
@@ -1562,12 +1585,35 @@ def study_view(
         delivered += " and uncertain demand"
         if not failing:
             delivered = "Delivered under uncertain demand"
+
+    def note(key: str, rows: list[Observation], weighed: str) -> str:
+        """How a metric combines the cases and the points of these rows."""
+        match key:
+            case "delivery" if pooled or drawn:
+                mean = f"mean {weighed}".strip() if drawn else "mean"
+                return f"{mean}, {points.median}" if pooled else mean
+            case "loss" if timed:
+                return "mean of runs"
+            case "loss" | "p99":
+                middle = f"{'median' if key == 'p99' else 'mean'} {weighed}".strip()
+                return f"{middle}, {pooled}" if pooled else middle
+            case "scale":
+                return _scale_note(rows, points.median, weighed)
+        return _METRIC_NOTES[key]
+
+    kinds = sorted({kind for _, kind in per_variant})
+    weighed = _WEIGHED[kinds[0]] if len(kinds) == 1 else ""
     metrics = []
     for key in ("delivery", "p99", "loss", "scale"):
         if key not in available:
             continue
         units = {row.readings[key].unit for row in observations if key in row.readings}
         unit = next(iter(units)) if len(units) == 1 else None
+        notes = {}
+        for kind in kinds:
+            rows = [row for row in observations if row.weight_kind == kind]
+            text, by = note(key, rows, _WEIGHED[kind]), _WEIGHED[kind]
+            notes[kind] = text if by in text else f"{text}, {by}"
         metrics.append(
             dict(
                 key="area" if key == "delivery" else key,
@@ -1575,20 +1621,8 @@ def study_view(
                 unit=list(unit) if isinstance(unit, tuple) else unit,
                 distribution=key,
                 display=DISPLAY.get(key, "number"),
-                note=(
-                    ("mean of draws" if drawn else "mean")
-                    + (f", {points.median}" if pooled else "")
-                    if key == "delivery" and (pooled or drawn)
-                    else "mean of runs"
-                    if key == "loss" and timed
-                    else f"mean of draws, {pooled}"
-                    if key in {"loss", "p99"} and pooled
-                    else "mean of draws"
-                    if key in {"loss", "p99"}
-                    else _scale_note(observations, points.median)
-                    if key == "scale"
-                    else _METRIC_NOTES[key]
-                ),
+                note=note(key, observations, weighed),
+                notes_by_weight_kind=notes,
             )
         )
     chosen = next((item for item in metrics if item["distribution"] == metric), None)

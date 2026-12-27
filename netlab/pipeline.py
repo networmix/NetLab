@@ -6,14 +6,17 @@ import json
 import pickle
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import CancelledError
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from functools import wraps
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from time import perf_counter
 from typing import TYPE_CHECKING, cast
 
+from ._preview import PreviewStep, _Checkpoints, _Options, _Progress
 from .artifacts import run_packages
 from .inputs import (
     _AccessError,
@@ -57,7 +60,7 @@ if TYPE_CHECKING:
     from .jobs import _OutputCheck
     from .results import Issue
     from .results import Place as IssuePlace
-    from .study import _Trace
+    from .study import _Trace, _Unused
     from .study_file import _StudyOrigins
 
 # Model places a mapping at its first record source. A recipe can then
@@ -77,7 +80,11 @@ class InputError(ValueError):
 
 
 def _apply_time_seed(
-    model: Model, names: tuple[str, ...], time_seed: int | None
+    model: Model,
+    names: tuple[str, ...],
+    time_seed: int | None,
+    *,
+    partial: bool = False,
 ) -> Model:
     if time_seed is None:
         return model
@@ -85,11 +92,15 @@ def _apply_time_seed(
 
     from .results import _resolve
 
-    selected = (
-        {_resolve(model, name) for name in names}
-        if names
-        else set(question_order(model))
-    )
+    selected = set(question_order(model)) if not names else set()
+    for selector in names:
+        try:
+            selected.add(_resolve(model, selector))
+        except Refused as error:
+            if not partial or any(
+                issue.rule != "invalid-question" for issue in error.refusals
+            ):
+                raise
     questions = model.questions
     kinds = questions.column("type")
     iterations = questions.get_column("iterations")
@@ -101,7 +112,7 @@ def _apply_time_seed(
         and iterations is not None
         and iterations.state[row] == State.STATED
     )
-    if not drawn:
+    if not drawn and not partial:
         raise Refused(
             (Refusal("time-seed", "Select at least one drawn time question"),)
         )
@@ -350,9 +361,13 @@ def _build_document(
     *,
     preview_model: bool = False,
     source_override: bytes | None = None,
+    preview_steps: _Options | None = None,
 ):
     from netlab_model import (
+        Index,
         Model,
+        Place,
+        Refusal,
         Refused,
         build_model,
         model_document,
@@ -368,11 +383,27 @@ def _build_document(
     timings: list[dict] = []
     # TopoGen calls one step function per entry, in recipe order.
     returned = 0
+    saved: _Checkpoints | None = None
 
     def track(name: str, function: Callable) -> Callable:
         @wraps(function)
         def execute(model: Model, /, **parameters) -> Model:
             nonlocal places, previous, returned
+            if preview_steps is not None:
+                if (
+                    name == "geography_from_census"
+                    and preview_steps.cache is not None
+                    and not preview_steps.build_census
+                ):
+                    raise Refused(
+                        (
+                            Refusal(
+                                "explicit-build",
+                                "Build Census with an explicit upto and a build_timeout of at most 600 s",
+                            ),
+                        )
+                    )
+                preview_steps.emit(returned + 1, name, "started")
             started = perf_counter()
             try:
                 outcome = function(model, **parameters)
@@ -445,6 +476,10 @@ def _build_document(
                 _recipe_prefixes.pop((package_key, key))
 
     def checkpoint(model: Model, trace: list[StepRecord]) -> None:
+        if saved is not None:
+            saved.save(model, trace)
+        if preview_steps is not None:
+            preview_steps.emit(len(trace), trace[-1]["name"], "finished")
         slot = checkpoints.get(len(trace))
         if slot is not None and not slot[1]:
             _recipe_prefixes[package_key, slot[0]] = _RecipePrefix(
@@ -491,13 +526,55 @@ def _build_document(
                     # Another file may have supplied this common prefix.
                     origins.doc = recipe_document
             staged_recipe = prepare_recipe(staging)
+            if preview_steps is not None and preview_steps.cache is not None:
+                saved = _Checkpoints(
+                    preview_steps.cache,
+                    preview_steps.work,
+                    start_model[0],
+                    [fact for fact in inputs if fact["kind"] == "model"],
+                    recipe,
+                    staged_recipe,
+                    steps,
+                    job.max_rows,
+                )
+                for index, entry in enumerate(staged_recipe):
+                    cached = saved.read(index, prefix)
+                    if cached is None:
+                        break
+                    cached_model, prefix = cached
+                    ((name, arguments),) = entry.items()
+                    if places or origins is not None:
+                        after = model_document(cached_model)
+                        if places:
+                            places = _unchanged(places, previous, after)
+                            previous = after if places else None
+                        if origins is not None:
+                            file = arguments.get("file") if name == "add" else None
+                            document = (
+                                read_document(Path(file).read_bytes(), name=file)
+                                if isinstance(file, str)
+                                else None
+                            )
+                            origins.remember(
+                                model_document(start_model[0]),
+                                after,
+                                Place(
+                                    "<recipe>", key_path=("recipe", Index(index), name)
+                                ),
+                                document,
+                            )
+                    start_model[0] = cached_model
+                    returned = index + 1
+                    preview_steps.emit(returned, name, "reused")
             model, build = run(
                 staged_recipe[len(prefix) :],
                 steps=tracked,
                 start=start_model.pop(),
                 prefix=prefix,
                 origins=origins,
-                checkpoint=checkpoint if checkpoints else None,
+                checkpoint=checkpoint
+                if checkpoints or preview_steps is not None
+                else None,
             )
             if job._study is not None and not preview_model:
                 from .study_file import _model_report
@@ -553,9 +630,10 @@ def _build_document(
                 replace(declared, source=source)
             )
     if preview_model:
-        from .study import _trace_from_steps
+        from .study import _trace_from_steps, _unused_names
 
-        return model, None, None, authored_places, {"trace": _trace_from_steps(build)}
+        evidence = {"trace": _trace_from_steps(build), "unused": _unused_names(build)}
+        return model, None, None, authored_places, evidence
     assert start_digest is not None and packages is not None
     step_paths = {} if binding is None else dict(binding._step_paths)
     written_paths = _written_step_paths(binding)
@@ -577,7 +655,13 @@ def _build_document(
             for parameter, digest in trace["input_digests"].items()
         )
     written = write_model(model, compact=True)
+    standard = builtin_steps()
     evidence = {
+        **(
+            {"custom_steps": True}
+            if any(standard.get(name) != step for name, step in steps.items())
+            else {}
+        ),
         "start_digest": start_digest,
         "model_digest": _digest(written.encode("utf-8")),
         "prepared_model": (written, view_digest(model)),
@@ -708,9 +792,11 @@ def _build_request(
     facts: list[_Fact],
     *,
     source: bytes | None = None,
-) -> tuple[ModelJob, _Build | None]:
+    upto: int | None = None,
+) -> tuple[ModelJob, _Build | None, bool]:
     recipe = job.recipe
     recipe_file: _Fact | None = None
+    partial = False
     if isinstance(recipe, Path):
         from .study_file import _fail, read_study_file
 
@@ -722,6 +808,7 @@ def _build_request(
             max_rows=job.max_rows,
             _binding=binding,
             _facts=facts,
+            _recipe_upto=upto,
         )
         rows = file.jobs
         row = next(rows)
@@ -731,7 +818,8 @@ def _build_request(
                 "Use read_study_file to expand multiple rows",
                 ("study", "vars"),
             )
-        if not row.recipe:
+        partial = file._recipe_partial
+        if not row.recipe and not partial:
             _fail(file.document, "Expected a nonempty recipe list", ("recipe",))
         if job.model == {} and job._inputs is not None and job._inputs.recipe_source:
             raise ValueError(
@@ -776,6 +864,7 @@ def _build_request(
                     )
             facts[:] = _declared_files(job)
         recipe = job.recipe
+        upto = None  # The draft reader already kept only the requested steps.
     if not isinstance(recipe, Sequence) or isinstance(recipe, (str, bytes, bytearray)):
         raise ValueError(
             f"Row {job.row!r} recipe must be a sequence of steps or a path"
@@ -788,8 +877,13 @@ def _build_request(
             or _expansion(job.model, recipe) != job._study["expansion"]
         ):
             raise ValueError(f"Row {job.row!r} differs from its study expansion")
+    if upto is not None:
+        if upto > len(recipe):
+            raise ValueError(f"Step {upto} is beyond this {len(recipe)}-step recipe")
+        partial = upto < len(recipe)
+        recipe = recipe[:upto]
     if not recipe:
-        return job, None
+        return (replace(job, recipe=()) if partial else job), None, partial
     steps = builtin_steps() if defined is None else defined
     document = job._document
     written_paths = job._written_step_paths or _written_step_paths(job._inputs)
@@ -834,16 +928,20 @@ def _build_request(
                 f"Recipe step {name!r} must be sendable to a worker"
             ) from error
     effective = replace(job, recipe=normalized)
-    return effective, _Build(
-        _build_document,
-        (
-            normalized,
-            definitions,
-            tuple(_fact_path(fact) for fact in references),
-            document,
-            recipe_file,
+    return (
+        effective,
+        _Build(
+            _build_document,
+            (
+                normalized,
+                definitions,
+                tuple(_fact_path(fact) for fact in references),
+                document,
+                recipe_file,
+            ),
+            limit,
         ),
-        limit,
+        partial,
     )
 
 
@@ -894,7 +992,7 @@ def _prepare_jobs(
         try:
             if job._read_refusal:
                 raise Refused(job._read_refusal)
-            effective, build = _build_request(
+            effective, build, _ = _build_request(
                 job, steps, limit, binding, inventory[job.row]
             )
         except _AccessError:
@@ -1048,7 +1146,9 @@ def _preview_job(
     build: _Build | None,
     source: bytes | None,
     archive: Path | None = None,
-) -> tuple[Model | None, _JobRecord | None, _Trace | None, list[dict]]:
+    options: _Options | None = None,
+    partial: bool = False,
+) -> tuple[Model | None, _JobRecord | None, _Trace | None, _Unused | None, list[dict]]:
     from netlab_model import (
         Model,
         Refused,
@@ -1058,18 +1158,23 @@ def _preview_job(
         save_model,
     )
 
-    trace = None
+    trace = unused = None
     places = {}
     names: dict[str, str] = {}
     try:
         if build is not None:
             model, failed, _, places, evidence = _build_document(
-                job, *build.arguments, preview_model=True, source_override=source
+                job,
+                *build.arguments,
+                preview_model=True,
+                source_override=source,
+                preview_steps=options,
             )
             if failed is not None:
-                return None, failed, None, []
+                return None, failed, None, None, []
             assert isinstance(model, Model)
             trace = cast("_Trace", evidence["trace"])
+            unused = cast("_Unused", evidence["unused"])
             if job.max_rows is not None:
                 # Steps build with the default limit. The run rebuilds with the job's.
                 model = build_model(model_document(model), **_row_limit(job.max_rows))
@@ -1083,14 +1188,15 @@ def _preview_job(
                 max_rows=job.max_rows,
             )
             names = _source_names(model.sources, files)
-            model = _apply_time_seed(
-                model, cast(tuple[str, ...], job.names), job.time_seed
-            )
         else:
-            model, _, files = _prepare_model(job)
+            model, _, files = _prepare_model(replace(job, time_seed=None))
             names = _source_names(model.sources, files)
+        model = _apply_time_seed(
+            model, cast(tuple[str, ...], job.names), job.time_seed, partial=partial
+        )
         _table_inputs(model, job)
-        question_order(model, job.names)
+        if not partial:
+            question_order(model, job.names)
         warnings = _model_warnings(model, names)
         placed: list[Issue] = [
             {"rule": warning["code"], "message": "", "places": [warning["place"]]}
@@ -1103,27 +1209,32 @@ def _preview_job(
             _locate(job._document, job, placed)
         if archive is not None:
             save_model(model, archive)
-            return None, None, trace, warnings
+            return None, None, trace, unused, warnings
     except _AccessError as error:
         failed = _error(job, _located(error.path, "input-access", str(error)))
-        return None, failed, None, []
+        return None, failed, None, None, []
     except Refused as error:
         record = _error(job, error)
         record["issues"] = _located_issues(record["issues"], names)
         _restore_places(record["issues"], places)
-        return None, record, None, []
-    return model, None, trace, warnings
+        return None, record, None, None, []
+    return model, None, trace, unused, warnings
 
 
 def preview(
     job: ModelJob,
     *,
     steps: Mapping[str, Step] | None = None,
+    upto: int | None = None,
+    reuse: Path | None = None,
+    on_step: Callable[[PreviewStep], None] | None = None,
+    cancel: Event | None = None,
     build_timeout: float | None = None,
     inputs: _Grant | None = None,
     input_max_bytes: int | None = None,
     source: bytes | None = None,
     _traces: dict[str, _Trace] | None = None,
+    _unused: list[_Unused] | None = None,
     _warnings: list[dict] | None = None,
 ) -> Model:
     """Build and check the effective model of a job, without solving or publishing.
@@ -1132,6 +1243,12 @@ def preview(
     with the unsaved text of an editor. With ``inputs``, only the listed files can
     be read, and the replaced file has to be among them. ``input_max_bytes`` limits
     the size of each file and of ``source``.
+
+    ``upto`` builds through a one-based recipe step, with zero for the start.
+    ``reuse`` is a directory of completed built-in step checkpoints. With reuse
+    enabled, a Census cache miss requires ``upto`` and a deadline of at most
+    600 seconds. Progress callbacks run in the calling process. Setting
+    ``cancel`` stops a running build and raises ``concurrent.futures.CancelledError``.
     """
     from netlab_model import Refused, load_model
 
@@ -1142,6 +1259,10 @@ def preview(
     _reject_imported(job)
     _validate_steps(steps)
     limit = _limit(build_timeout, "Build timeout")
+    if upto is not None and (type(upto) is not int or upto < 0):
+        raise ValueError("upto requires a nonnegative step number")
+    if cancel is not None and cancel.is_set():
+        raise CancelledError("Preview cancelled")
     binding = _Inputs.from_paths(inputs, max_bytes=input_max_bytes)
     recipe_overlay = isinstance(job.recipe, Path)
     if source is not None and (
@@ -1153,8 +1274,14 @@ def preview(
     try:
         for fact in facts:
             binding.require(_fact_path(fact))
-        prepared, build = _build_request(
-            job, steps, limit, binding, facts, source=source if recipe_overlay else None
+        prepared, build, partial = _build_request(
+            job,
+            steps,
+            limit,
+            binding,
+            facts,
+            source=source if recipe_overlay else None,
+            upto=upto,
         )
     except _AccessError as error:
         refusal = _located(error.path, "input-access", str(error))
@@ -1164,40 +1291,71 @@ def preview(
     except ValueError as error:
         raise InputError(({"rule": "process-input", "message": str(error)},)) from error
 
+    if reuse is not None and build is not None and steps is not None:
+        known = builtin_steps()
+        if any(
+            known.get(name) is not step for name, step in build.arguments[1].items()
+        ):
+            raise ValueError("reuse requires built-in topology steps")
     prepared, failed = _normalize_job(prepared, default_workers=1)
     if failed is not None:
         raise InputError(failed["issues"])
     prepared = replace(prepared, _inputs=binding)
     model_overlay = None if recipe_overlay else source
-    if limit is None:
-        model, failed, trace, warnings = _preview_job(prepared, build, model_overlay)
+    background = limit is not None or on_step is not None or cancel is not None
+    if not background and reuse is None:
+        model, failed, trace, unused, warnings = _preview_job(
+            prepared, build, model_overlay, partial=partial
+        )
     else:
         from .tasks import TaskQueue
 
-        with TemporaryDirectory(prefix="netlab-preview-") as directory:
-            archive = Path(directory) / "prepared.model"
-            with TaskQueue(1) as queue:
-                future = queue.submit(
-                    _preview_job, prepared, build, model_overlay, archive, timeout=limit
+        cache = Path(reuse).absolute() if reuse is not None else None
+        if cache is not None:
+            cache.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix="netlab-preview-", dir=cache) as directory:
+            work = Path(directory)
+            archive = work / "prepared.model"
+            progress = work / "progress.jsonl" if background else None
+            options = _Options(
+                cache,
+                work,
+                progress,
+                upto is not None and limit is not None and limit <= 600,
+            )
+            if background:
+                assert progress is not None
+                watch = _Progress(progress, on_step, cancel)
+                with TaskQueue(1) as queue:
+                    future = queue.submit(
+                        _preview_job,
+                        prepared,
+                        build,
+                        model_overlay,
+                        archive,
+                        options,
+                        partial,
+                        timeout=limit,
+                    )
+                    watch.wait(future)
+                    try:
+                        model, failed, trace, unused, warnings = future.result()
+                    except TimeoutError:
+                        assert limit is not None
+                        where = (
+                            ""
+                            if watch.active is None
+                            else f" at step {watch.active.index} ({watch.active.name})"
+                        )
+                        issue: Issue = {
+                            "rule": "timeout",
+                            "message": f"Preview exceeded its {limit:g} s limit{where}",
+                            "args": {"step": "Preview", "seconds": limit},
+                        }
+                        raise InputError((issue,)) from None
+                if failed is None:
+                    model = load_model(archive)
+            else:
+                model, failed, trace, unused, warnings = _preview_job(
+                    prepared, build, model_overlay, options=options, partial=partial
                 )
-                try:
-                    model, failed, trace, warnings = future.result()
-                except TimeoutError:
-                    issue: Issue = {
-                        "rule": "timeout",
-                        "message": f"Preview exceeded its {limit:g} s limit",
-                        "args": {"step": "Preview", "seconds": limit},
-                    }
-                    raise InputError((issue,)) from None
-            if failed is None:
-                model = load_model(archive)
-    if failed is not None:
-        if failed["status"] == "failed":
-            raise RuntimeError(failed["issues"][0]["message"])
-        raise InputError(failed["issues"])
-    assert model is not None
-    if _traces is not None and trace is not None:
-        _traces[job.row] = trace
-    if _warnings is not None:
-        _warnings.extend(warnings)
-    return model

@@ -9,10 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from netlab import ModelJob, readings, run_jobs
+from netlab import ModelJob, read_run, readings, run_jobs
 from netlab.cli import main
 from netlab.pipeline import InputError
 from netlab.plan import write_plan
+from netlab.views import run_view
 
 MODELS = Path(__file__).parent / "data/models"
 DIAMOND = MODELS / "placement_diamond.yaml"
@@ -149,6 +150,89 @@ questions:
         "alpha: placement",
         "zeta: max_flow",
     ]
+
+
+def test_check_warns_about_a_name_that_no_row_has(tmp_path, capsys):
+    source = tmp_path / "designs.yaml"
+    source.write_text(
+        """
+components: {Router: {capex: 10}}
+network:
+  nodes: {A: {attrs.role: pop}, B: {attrs.role: pop}}
+  links: {ab: {ends: [A, B], capacity: 1, attrs.kind: inter_metro_corridor}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+recipe:
+  - wiring: {pop: $pop}
+  - equipment:
+      platforms: {cor: Router, core: Router, leaf: Router, spine: Router}
+      unused: allow
+study: {vars: {pop: [single_router, clos_l16_s4]}}
+""",
+        encoding="utf-8",
+    )
+    # A single router has no leaves and spines. The Clos has no cores.
+    message = (
+        "recipe[1] equipment: platforms names 'cor', which matches nothing in any row"
+    )
+    main(["check", str(source)])
+    assert capsys.readouterr().err == f"Warning: {message}\n"
+    main(["check", str(source), "--json"])
+    entry = {"step": 1, "option": "platforms", "name": "cor", "message": message}
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["unused_names"] == [entry]
+
+    source.write_text(source.read_text().replace("cor: Router, ", ""))
+    main(["check", str(source), "--json"])
+    assert "unused_names" not in json.loads(capsys.readouterr().out)["data"]
+
+    source.write_text(
+        source.read_text().replace("[single_router, clos_l16_s4]", "[clos_l16_s4]")
+    )
+    main(["check", str(source)])
+    assert capsys.readouterr().err == (
+        "Warning: recipe[1] equipment: platforms names 'core', which matches nothing "
+        "in the model\n"
+    )
+
+
+def test_a_controller_after_sizing_needs_a_stated_division(tmp_path, capsys):
+    source = tmp_path / "controller.yaml"
+    source.write_text(
+        """
+physical: {A: {attrs.kind: metro}, B: {attrs.kind: metro}}
+network:
+  nodes:
+    A: {location: A, attrs.role: pop}
+    B: {location: B, attrs.role: pop}
+  links:
+    ab: {ends: [A, B], metric: 1, capacity: 1, attrs.kind: inter_metro_corridor}
+demands: {default: {demands: {d: {source: A, destination: B, rate: 1}}}}
+recipe:
+  - sizing: {}
+  - add:
+      domains:
+        net:
+          nodes: '**'
+          forwarding: {routing: centralized_te, admission: controlled}
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit):
+        main(["check", str(source), "--json"])
+    (issue,) = json.loads(capsys.readouterr().out)["issues"]
+    assert "domain 'net' has routing 'centralized_te'" in issue["message"]
+    assert "split_over_pops: even" in issue["message"]
+
+    source.write_text(
+        source.read_text().replace("sizing: {}", "sizing: {split_over_pops: $split}")
+        + "study: {vars: {split: [even, by_metric]}}\n"
+    )
+    main(["run", str(source), "--output-dir", str(tmp_path / "out")])
+    found = {}
+    for run in map(read_run, (tmp_path / "out").rglob("*.run.json")):
+        steps = run_view(run, detail=True)["provenance"]["build"]["steps"]
+        found[run.coordinates["split"]] = steps[0]["assumptions"]
+    assert found == {s: {"split_over_pops": s} for s in ("even", "by_metric")}
 
 
 def test_preview_build_and_case_inspection_share_checked_values(tmp_path):

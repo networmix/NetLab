@@ -686,7 +686,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .pipeline import InputError, preview
     from .results import _warning_message
     from .run_record import _digest
-    from .study import _same_model_rows
+    from .study import _same_model_rows, _unused_in_all
     from .study_file import _FilePairs, coordinates_label, read_study_file
     from .topology import topology
     from .views import questions_view, topology_view
@@ -695,6 +695,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     grants = (source, *args.input)
     rows = []
     traces = {}
+    unused = []
     digests = {}
     lines = []
     messages = []
@@ -714,6 +715,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
                 build_timeout=args.deadline,
                 inputs=grants,
                 _traces=traces,
+                _unused=unused,
                 _warnings=warnings,
             )
             warnings = [{**row, "message": _warning_message(row)} for row in warnings]
@@ -752,6 +754,9 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     except RuntimeError as error:
         return _problem(1, "execution", str(error))
     data = rows[0] if len(rows) == 1 else {"rows": rows, **_same_model_rows(digests)}
+    if ignored := _unused_in_all(unused):
+        data["unused_names"] = ignored
+        messages.extend(entry["message"] for entry in ignored)
     lines.extend(_same_model_lines(data))
     return _Reply(data=data, text="\n".join(lines), warnings=messages)
 
@@ -927,7 +932,15 @@ def _cmd_ui(args: argparse.Namespace, machine: bool) -> _Reply:
 
     from netlab_ui._launch import launch
 
-    return _Reply(code=launch(args.project, no_browser=args.no_browser))
+    return _Reply(
+        code=launch(
+            args.project,
+            no_browser=args.no_browser,
+            solve_seconds=args.solve_seconds,
+            build_seconds=args.build_seconds,
+            rows_at_once=args.rows_at_once,
+        )
+    )
 
 
 def _parser() -> _Parser:
@@ -1152,6 +1165,26 @@ def _parser() -> _Parser:
     )
     ui.add_argument(
         "--no-browser", action="store_true", help="Print the URL without opening it"
+    )
+    ui.add_argument(
+        "--solve-seconds",
+        type=int,
+        default=60,
+        metavar="SECONDS",
+        help="Solve time per row (1–3600 s, default: 60)",
+    )
+    ui.add_argument(
+        "--build-seconds",
+        type=int,
+        metavar="SECONDS",
+        help="Recipe build time (1–600 s, default: 30 for a run, 10 for a draft)",
+    )
+    ui.add_argument(
+        "--rows-at-once",
+        type=int,
+        default=1,
+        metavar="COUNT",
+        help="Rows to run at once (1–6, default: 1, 3 GiB per row)",
     )
     return parser
 

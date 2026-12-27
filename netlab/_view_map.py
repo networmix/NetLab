@@ -9,9 +9,9 @@ from functools import cached_property
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
-from ._geography import Point, distance_km, estimate, leading, vector
+from ._geography import EARTH_KM, Point, distance_km, estimate, leading, vector
 from ._lengths import Chain, Known, lengths
-from ._map import Plane, bend, outline, simplified
+from ._map import Plane, outline, significance
 from ._view_graph import ref_json
 
 if TYPE_CHECKING:
@@ -510,7 +510,11 @@ class NetworkMap:
         import numpy as np
 
         self._lines = [
-            [self.plane.project(bend(geography.line(line))) for line in route.lines]
+            [
+                part
+                for line in route.lines
+                for part in self.plane.lines(geography.line(line))
+            ]
             for route in self.routes
         ]
         drawn = np.concatenate(
@@ -588,9 +592,11 @@ class NetworkMap:
     def _flat(self, line: np.ndarray) -> list[float]:
         """Write a line as x, y, x, y in km, to the detail that a screen shows."""
         digits = 1 if self.width > 1000 else 3
-        return (
-            simplified(line, self.width * _LINE_DETAIL).round(digits).ravel().tolist()
-        )
+        detail = self.width * _LINE_DETAIL
+        kept = significance(line, detail) >= detail
+        height = line[:, 1]
+        kept[[height.argmin(), height.argmax()]] = True
+        return line[kept].round(digits).ravel().tolist()
 
     def capacity(
         self,
@@ -624,7 +630,9 @@ class NetworkMap:
             steps = self.geography.course(address)
             places = [steps[0][1], *(step[2] for step in steps)]
         line = self.geography.line(places)
-        return [self._flat(self.plane.project(bend(line)))] if len(line) else []
+        if not len(line):
+            return []
+        return [self._flat(part) for part in self.plane.lines(line)]
 
     def wire_paths(self, key: WireID) -> list[list[float]]:
         """The whole course of a wire between cities."""
@@ -655,10 +663,12 @@ class NetworkMap:
         conflicts = self.geography.conflicts
         return {
             "projection": {
-                "name": "Lambert azimuthal equal-area",
+                "name": "Mercator",
                 "latitude": latitude,
                 "longitude": longitude,
                 "unit": "km",
+                "radius_km": EARTH_KM,
+                "equator_y": self.plane.equator_y,
             },
             "extent": self._extent,
             "outline": self._outline,

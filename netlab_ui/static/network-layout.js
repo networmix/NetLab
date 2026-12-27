@@ -15,7 +15,16 @@ export function scaleBar(perKm, width) {
   const most = width / perKm;
   const power = 10 ** Math.floor(Math.log10(most));
   const km = [5, 2, 1].find(step => step * power <= most) * power;
-  return { km, width: km * perKm, text: km < 1 ? `${Math.round(km * 1000)} m` : `${km.toLocaleString("en-US")} km` };
+  const [factor, unit] = km >= 1 ? [1, "km"] : km >= 0.001 ? [1000, "m"]
+    : km >= 0.00001 ? [100_000, "cm"] : [1_000_000, "mm"];
+  const amount = Number((km * factor).toPrecision(2));
+  const text = `${amount >= 1 ? amount.toLocaleString("en-US") : amount} ${unit}`;
+  return { km, width: km * perKm, text };
+}
+
+// Mercator's local length scale at a vertical map coordinate.
+export function stretch({ equator_y, radius_km }, y) {
+  return Math.cosh((equator_y - y) / radius_km);
 }
 
 // Chooses which names fit: the first ones win, and each takes the first side of its mark that is free.

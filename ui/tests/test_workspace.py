@@ -27,6 +27,63 @@ from netlab_ui.examples import make_example
 from netlab_ui.workspace import WorkspaceError, open_workspace
 
 
+def test_workspaces_serialize_saves_of_the_same_revision(tmp_path, monkeypatch):
+    path = tmp_path / "model.yaml"
+    path.write_text("network: {}\n", encoding="utf-8")
+    path.chmod(0o640)
+    confirmed, draft = open_workspace(path), open_workspace(path)
+    first_replacing, second_saving, second_replacing = Event(), Event(), Event()
+    allow_first = Event()
+    replace_file = _project_files.os.replace
+    save_file = ProjectFiles.save
+    valid_text = "network: {}\n# confirmed\n"
+    invalid_text = "network: [\n"
+
+    def save(project, relative, data, revision, **kwargs):
+        if data == invalid_text.encode():
+            second_saving.set()
+        return save_file(project, relative, data, revision, **kwargs)
+
+    def replace(src, dst, **kwargs):
+        if dst == path.name and not first_replacing.is_set():
+            first_replacing.set()
+            assert allow_first.wait(10)
+        elif dst == path.name:
+            second_replacing.set()
+        return replace_file(src, dst, **kwargs)
+
+    def request(workspace, text):
+        (entry,) = workspace.project_view()["files"]
+        source = workspace.source({"id": entry["id"]})
+        return {"id": source["id"], "revision": source["revision"], "text": text}
+
+    try:
+        first = request(confirmed, valid_text)
+        second = request(draft, invalid_text)
+        monkeypatch.setattr(ProjectFiles, "save", save)
+        monkeypatch.setattr(_project_files.os, "replace", replace)
+        with ThreadPoolExecutor(2) as writers:
+            accepted = writers.submit(confirmed.save, first)
+            try:
+                assert first_replacing.wait(10)
+                stale = writers.submit(draft.save, second)
+                assert second_saving.wait(10)
+                simultaneous = second_replacing.wait(0.5)
+            finally:
+                allow_first.set()
+            assert accepted.result(timeout=10)["text"] == valid_text
+            with pytest.raises(WorkspaceError) as error:
+                stale.result(timeout=10)
+            assert (error.value.code, error.value.status) == ("conflict", 409)
+            assert not simultaneous
+        assert path.read_text(encoding="utf-8") == valid_text
+        assert path.stat().st_mode & 0o777 == 0o640
+        assert list(tmp_path.iterdir()) == [path]
+    finally:
+        confirmed.close()
+        draft.close()
+
+
 def test_folder_listing_reports_its_entry_limit(tmp_path, monkeypatch):
     folder = tmp_path / "models"
     folder.mkdir()
@@ -286,20 +343,28 @@ def test_saves_valid_model_and_locates_refused_draft(tmp_path):
         )
         assert path.read_text(encoding="utf-8") == saved["text"] == valid
         assert original["revision"] != saved["revision"]
-        with pytest.raises(WorkspaceError) as error:
-            workspace.save(
-                {
-                    "id": entry["id"],
-                    "revision": saved["revision"],
-                    "text": "network: [\n",
-                }
-            )
-        issue = error.value.issues[0]
+        draft = "network: [\n"
+        refused = workspace.save(
+            {"id": entry["id"], "revision": saved["revision"], "text": draft}
+        )
+        assert refused["text"] == draft
+        assert refused["revision"] != saved["revision"]
+        assert (refused["validation"]["code"]) == "invalid"
+        issue = refused["validation"]["issues"][0]
         assert isinstance(issue, dict)
         place = issue["places"][0]
         assert place["source"] == str(path)
         assert place["line"] > 0
-        assert path.read_text(encoding="utf-8") == valid
+        assert path.read_text(encoding="utf-8") == draft
+        reopened = workspace.source({"id": entry["id"]})
+        assert reopened["text"] == draft
+        assert reopened["revision"] == refused["revision"]
+        assert (
+            workspace.save(
+                {"id": reopened["id"], "revision": reopened["revision"], "text": valid}
+            )["text"]
+            == valid
+        )
     finally:
         workspace.close()
 
@@ -341,18 +406,18 @@ def test_new_model_prefix_identifies_the_actual_creation_directory(tmp_path):
             project["can_create_model"]
             and project["new_model_prefix"] == str(nested) + sep
         )
-        with pytest.raises(WorkspaceError) as error:
-            workspace.save(
-                {
-                    "name": "new.yaml",
-                    "text": "invalid: [}\n",
-                    "new_model_prefix": project["new_model_prefix"],
-                }
-            )
-        (issue,) = error.value.issues
+        draft = "invalid: [}\n"
+        saved = workspace.save(
+            {
+                "name": "new.yaml",
+                "text": draft,
+                "new_model_prefix": project["new_model_prefix"],
+            }
+        )
+        (issue,) = saved["validation"]["issues"]
         (place,) = issue["places"]
         assert place["source"] == project["new_model_prefix"] + "new.yaml"
-        assert not (nested / "new.yaml").exists()
+        assert (nested / "new.yaml").read_text() == draft
     finally:
         workspace.close()
 
@@ -555,52 +620,34 @@ def cases_of(workspace, question):
     }
 
 
-def test_batch_deadline_preserves_published_rows(tmp_path, monkeypatch):
-    make_example("shared", tmp_path)
-    events = [
-        ("ready", None, "published", "completed", "sha256:" + "cd" * 32, "ab" * 32),
-        ("solving", "solve", "started", None, None, None),
-        ("built", "build", "finished", "completed", None, None),
-        ("waiting", None, "queued", None, None, None),
-    ]
+def test_batch_keeps_receiving_after_the_old_deadline(monkeypatch, tmp_path):
     context = MagicMock()
     receive = MagicMock()
     context.Pipe.return_value = receive, MagicMock()
     context.Process.return_value.is_alive.return_value = False
     context.Process.return_value.pid = None
     receive.poll.return_value = True
-    receive.recv.side_effect = [("event", event) for event in events]
+    events = [
+        ("event", ("first", None, "published", "completed", "sha256", "file-sha256")),
+        ("event", ("second", None, "published", "completed", "sha256", "file-sha256")),
+        ("completed", None),
+    ]
+    receive.recv.side_effect = events
     monkeypatch.setattr(controller, "get_context", lambda start: context)
-    clock = Mock(side_effect=[0] * (len(events) + 1) + [180])
-    monkeypatch.setattr(controller, "monotonic", clock)
-
-    workspace = open_workspace(tmp_path)
-    try:
-        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        source = workspace.source({"id": files["shared.yaml"]})
-        names = [event[0] for event in events] + ["pending"]
-        rows = [
-            {"id": source["id"], "name": name, "revision": source["revision"]}
-            for name in names
-        ]
-        finished = _finished(workspace, workspace.start({"rows": rows}))
-        assert finished["status"] == "failed"
-        assert "deadline" in finished["reason"]
-        published, *unfinished = finished["rows"]
-        assert published["stage"] is None
-        assert published["state"] == "published"
-        assert published["status"] == "completed"
-        assert [row["name"] for row in unfinished] == names[1:]
-        for row in unfinished:
-            assert row["stage"] is None
-            assert row["state"] == "unfinished"
-            assert row["status"] == "timeout"
-        (result,) = workspace.project_view()["rows"]
-        assert result["id"] == published["id"]
-        assert result["name"] == "ready"
-        assert result["status"] == "completed"
-    finally:
-        workspace.close()
+    monkeypatch.setattr(controller, "monotonic", Mock(side_effect=[0, 0, 181, 200]))
+    with controller.run_batch(
+        (Mock(), Mock()),
+        {},
+        None,
+        30,
+        tmp_path / "plan.json",
+        (1, 2),
+        None,
+        Event(),
+        rows_at_once=6,
+    ) as updates:
+        assert list(updates) == events
+    assert context.Process.call_args.kwargs["args"][-1] == 6
 
 
 class _RecordedSpawn:
@@ -1399,6 +1446,8 @@ def test_invalid_request_does_not_dispatch_mixed_batch(tmp_path, invalid):
         assert view["limits"] == {
             "solve_seconds": 60,
             "build_seconds": 30,
+            "rows_at_once": 1,
+            "row_memory_bytes": 3 * 1024**3,
             "folder_depth": _project_files.MAX_DEPTH,
         }
         (entry,) = view["files"]
@@ -1599,6 +1648,8 @@ def test_worker_limits_small_and_oversized_memory(tmp_path):
                 assert worker.stdout.readline() == b"resident\n"
                 with pytest.raises(WorkspaceError, match="memory budget"):
                     check_worker(worker.pid, limit)
+                with pytest.raises(WorkspaceError, match="A local process exceeded"):
+                    check_worker(worker.pid, limit * 2, process_memory=limit)
             else:
                 assert worker.stdout.readline() == b"limited\n"
         finally:
@@ -1782,15 +1833,24 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
         saved = workspace.save({**draft, "text": STUDY + "# Reviewed\n"})
         assert saved["study"]
         broken = STUDY.replace("metrics: [delivered]", "metrics: [speed]")
-        with pytest.raises(WorkspaceError) as error:
-            workspace.save({**selected, "revision": saved["revision"], "text": broken})
+        refused = workspace.save(
+            {**selected, "revision": saved["revision"], "text": broken}
+        )
+        assert refused["text"] == broken
+        assert (tmp_path / "inline.yaml").read_text() == broken
+        assert refused["validation"]["code"] == "invalid"
         assert any(
-            issue["places"][0]["key_path"][0] == "study" for issue in error.value.issues
+            issue["places"][0]["key_path"][0] == "study"
+            for issue in refused["validation"]["issues"]
         )
 
         with pytest.raises(WorkspaceError) as error:
             workspace.start({"study": selected})
         assert error.value.code == "conflict"
+        saved = workspace.save(
+            {**selected, "revision": refused["revision"], "text": saved["text"]}
+        )
+        assert "validation" not in saved
         current = {**selected, "revision": saved["revision"]}
         finished = _finished(workspace, workspace.start({"study": current}))
         assert finished["status"] == "completed"
@@ -1823,15 +1883,19 @@ def test_run_refuses_a_plain_model_as_a_study_and_too_many_rows(tmp_path):
         workspace.close()
 
 
-def test_new_study_file_is_checked_before_it_is_created(tmp_path):
+def test_new_study_with_errors_can_be_repaired_after_saving(tmp_path):
     workspace = open_workspace(tmp_path)
     try:
         prefix = workspace.project_view()["new_model_prefix"]
-        draft = {"name": "new.yaml", "new_model_prefix": prefix}
-        with pytest.raises(WorkspaceError):
-            workspace.save({**draft, "text": STUDY.replace("$rate", "$speed")})
-        assert not (tmp_path / "new.yaml").exists()
-        assert workspace.save({**draft, "text": STUDY})["study"]
+        draft = STUDY.replace("$rate", "$speed")
+        saved = workspace.save(
+            {"name": "new.yaml", "new_model_prefix": prefix, "text": draft}
+        )
+        assert saved["validation"]["issues"]
+        assert (tmp_path / "new.yaml").read_text() == draft
+        assert workspace.save(
+            {"id": saved["id"], "revision": saved["revision"], "text": STUDY}
+        )["study"]
         assert (tmp_path / "new.yaml").read_text() == STUDY
     finally:
         workspace.close()

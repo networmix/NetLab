@@ -150,6 +150,72 @@ def post(service, path, body=b"{}", origin=ORIGIN, content_type="application/jso
     )
 
 
+def test_saved_unicode_draft_with_yaml_error_can_be_reopened(service, tmp_path):
+    from netlab_ui.workspace import open_workspace
+
+    path = tmp_path / "model.yaml"
+    path.write_text("network: {}\n", encoding="utf-8")
+    text = ('# "\\\t' + "я" * 100 + "\n") * 7000 + "network: [\n"
+    service.workspace = workspace = open_workspace(path)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        selection = {"id": entry["id"]}
+        source = workspace.source(selection)
+        body = json.dumps(
+            {**selection, "revision": source["revision"], "text": text},
+            ensure_ascii=False,
+        ).encode()
+        status, _, saved = post(service, "/api/v1/save", body)
+        assert status == 200
+        saved = json.loads(saved)
+        assert saved["validation"]["code"] == "invalid"
+        assert saved["text"] == path.read_text(encoding="utf-8") == text
+
+        status, _, reopened = post(
+            service, "/api/v1/source", json.dumps(selection).encode()
+        )
+        assert status == 200
+        assert json.loads(reopened) == {
+            key: value for key, value in saved.items() if key != "validation"
+        }
+    finally:
+        workspace.close()
+
+
+def test_save_reply_limit_includes_escaped_text_and_diagnostics(
+    service, tmp_path, monkeypatch
+):
+    from netlab_ui import workspace as host
+
+    path = tmp_path / "model.yaml"
+    original = "network: {}\n"
+    path.write_text(original, encoding="utf-8")
+    service.workspace = workspace = host.open_workspace(path)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        source = workspace.source({"id": entry["id"]})
+
+        inspect = host.inspect
+
+        def invalid(operation, *args, **kwargs):
+            if operation == "validate":
+                raise WorkspaceError("Invalid draft. " * 100)
+            return inspect(operation, *args, **kwargs)
+
+        monkeypatch.setattr(host, "inspect", invalid)
+        text = "\x01" * ((server.MAX_VIEW_BYTES - 512) // 6)
+        body = json.dumps(
+            {"id": source["id"], "revision": source["revision"], "text": text}
+        ).encode()
+        assert len(body) < server.MAX_VIEW_BYTES
+        status, _, rejected = post(service, "/api/v1/save", body)
+        assert status == 413
+        assert json.loads(rejected)["error"]["code"] == "too_large"
+        assert path.read_text(encoding="utf-8") == original
+    finally:
+        workspace.close()
+
+
 @pytest.mark.parametrize(
     ("route", "cancelled"), [("case", False), ("case", True), ("prepare-case", False)]
 )
@@ -656,7 +722,8 @@ def test_launch_uses_selected_path_and_browser_option(
     opened = []
     browser_urls = []
 
-    def open_workspace(path):
+    def open_workspace(path, *, solve_seconds, build_seconds, rows_at_once):
+        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, 1)
         opened.append(path)
         return service.workspace
 
@@ -682,7 +749,8 @@ def test_launch_uses_selected_path_and_browser_option(
 
 
 def test_invalid_project_does_not_report_readiness(service, monkeypatch, capsys):
-    def open_workspace(path):
+    def open_workspace(path, *, solve_seconds, build_seconds, rows_at_once):
+        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, 1)
         raise WorkspaceError("Project cannot be opened")
 
     monkeypatch.setitem(
@@ -705,7 +773,8 @@ def test_cold_record_check_reports_progress_without_the_path(
     record = tmp_path / "private.run.json"
     record.touch()
 
-    def open_workspace(path):
+    def open_workspace(path, *, solve_seconds, build_seconds, rows_at_once):
+        assert (solve_seconds, build_seconds, rows_at_once) == (60, None, 1)
         assert path == record
         assert capsys.readouterr() == ("", "netlab ui: Checking the run record…\n")
         raise WorkspaceError("The record could not be opened.")
