@@ -269,7 +269,8 @@ and with `random_failures` over time.
 - **Failure of a static answer over time**: **Simulate** in Case follows one failure of a
   placement through detection, new routes and their installation. In Python
   `failure_over_time` prepares the question, for one failure or for all of the placement,
-  and `check_failure_over_time` checks it in NetLab-Sim before the model is saved. See
+  and `check_failure_over_time` checks it in NetLab-Sim before the model is saved and
+  counts the failures that it has passed. A refusal names the failure that led to it. See
   [follow a static failure over time](docs/time_runs.md#follow-a-static-failure-over-time).
 - **Steps of the recovery**: with `TimeSelection(recovery=True)` a record keeps the changes
   to forwarding tables and the steps that led to them. Python reads from it the table of a

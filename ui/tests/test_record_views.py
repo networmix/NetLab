@@ -1,9 +1,11 @@
 """The workspace answers the pages of one record by the id of its file."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from copy import deepcopy
 from pathlib import Path
+from threading import Event
 
 import pytest
 import yaml
@@ -470,6 +472,47 @@ def test_a_draft_can_follow_every_failure_of_a_question_over_time(tmp_path):
         (added,) = found["changes"]
         assert added["value"]["failures"] == model["questions"]["q"]["failures"]
         assert workspace.check_over_time(request)["missing"] is None
+        # Only a check that goes on has something to count.
+        assert workspace.checked_over_time({}) == {"checked": None, "runs": None}
+
+
+def test_a_check_that_finds_the_reader_busy_leaves_the_count_of_the_other(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "model.yaml"
+    path.write_text(yaml.safe_dump(_time_model()))
+    counted, release = Event(), Event()
+
+    read = workspace_module.inspect
+
+    def inspect(operation, *arguments, **limits):
+        if operation != "check_over_time":
+            return read(operation, *arguments, **limits)
+        Path(arguments[-1]["progress"]).write_text("15 68")
+        counted.set()
+        assert release.wait(20)
+        return {"missing": None}
+
+    with (
+        closing(open_workspace(path)) as workspace,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        (file,) = workspace.project_view()["files"]
+        source = workspace.source({"id": file["id"]})
+        request = {name: source[name] for name in ("id", "revision", "text")}
+        request |= {"question": "q", "name": "model"}
+        monkeypatch.setattr("netlab_ui.workspace.inspect", inspect)
+        first = pool.submit(workspace.check_over_time, request, inspection="first")
+        try:
+            assert counted.wait(20)
+            with pytest.raises(WorkspaceError) as refused:
+                workspace.check_over_time(request, inspection="second")
+            assert refused.value.code == "busy"
+            assert workspace.checked_over_time({}) == {"checked": 15, "runs": 68}
+        finally:
+            release.set()
+        assert first.result(20)["missing"] is None
+        assert workspace.checked_over_time({}) == {"checked": None, "runs": None}
 
 
 def test_time_proposal_compares_the_effective_yaml_model_with_the_record(tmp_path):
@@ -772,6 +815,7 @@ def test_a_model_without_times_names_what_it_lacks(tmp_path):
         cause = {"failure": "any", "effect": "down", "element": {"link": "one"}}
         options = {"question": "q", "causes": [cause], "name": "model"}
         options |= {"build_timeout": None, "built": None}
+        options["progress"] = str(tmp_path / "checked")
         return _render(operation, (text, job, inputs, options))
 
     spf = {"study": False, "row": 0, "missing": "Write spf_delay on 'group/all'"}

@@ -8,6 +8,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, TypeAlias, cast
 
 from .results import (
+    Issue,
     Outcome,
     Run,
     StaticSelection,
@@ -15,6 +16,7 @@ from .results import (
     _issue,
     _normalize_static_outputs,
     _normalize_time_outputs,
+    _refusal_issues,
 )
 
 if TYPE_CHECKING:
@@ -27,7 +29,6 @@ if TYPE_CHECKING:
         GateResult,
         GateViolations,
         Model,
-        Refusal,
         Request,
         Results,
         Study,
@@ -346,7 +347,7 @@ def _run_questions(
         question_start = perf_counter()
         answer = None
         failure_seeds: tuple[int | None, ...] = ()
-        refusals: tuple[Refusal, ...] = ()
+        issues: tuple[Issue, ...] = ()
         missing_inputs: tuple[str, ...] = ()
         try:
             request = ask(model, name, answers=answers, results=recorded)
@@ -410,7 +411,7 @@ def _run_questions(
                     ) from error
                 answer = attach(model, request, static)
         except Refused as exc:
-            status, refusals = "refused", exc.refusals
+            status, issues = "refused", _refusal_issues(exc)
         except MissingInput as exc:
             status, missing_inputs = "not_answered", exc.names
         else:
@@ -424,7 +425,7 @@ def _run_questions(
             answer=answer,
             missing_inputs=missing_inputs,
             failure_seeds=failure_seeds,
-            _issues=tuple(map(_issue, refusals)),
+            _issues=issues,
             _has_loads=readings.loads
             or (readings.edge_flows and question_types[name] == "placement"),
         )
