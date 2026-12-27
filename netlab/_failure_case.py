@@ -970,25 +970,29 @@ class Failures:
             ),
             "places": None,
         }
-        loads = None
-        if case.has_loads or recompute:
-            if self._loads is None or self._loads[0] is not case:
-                self._loads = case, self.run.loads_of(case)
-            capacities = case.open_capacities
-            total: defaultdict[tuple, Fraction] = defaultdict(Fraction)
-            for scope in self._loads[1].values():
-                for direction, amount in scope.items():
-                    total[self._key(direction)] += amount.amount
-            loads = {
-                self._key(direction): (total[self._key(direction)], amount.amount)
-                for direction, amount in capacities.items()
-            }
+        loads = self._case_loads(case) if case.has_loads or recompute else None
         return view | {
-            "loads": self._loads_view(loads),
+            "loads": loads,
             "loads_recorded": case.has_loads,
             "can_compute_loads": loads is None,
+            "placement_loads": None,
             "down": self._down(self.topology.with_case(case), case.causes),
         }
+
+    def _case_loads(self, case: Case) -> list[dict] | None:
+        """The loads of a placement, computed again if the record has none."""
+        if self._loads is None or self._loads[0] is not case:
+            self._loads = case, self.run.loads_of(case)
+        total: defaultdict[tuple, Fraction] = defaultdict(Fraction)
+        for scope in self._loads[1].values():
+            for direction, amount in scope.items():
+                total[self._key(direction)] += amount.amount
+        return self._loads_view(
+            {
+                self._key(direction): (total[self._key(direction)], amount.amount)
+                for direction, amount in case.open_capacities.items()
+            }
+        )
 
     def _key(self, direction: tuple) -> tuple[str, str, str]:
         found = direction_view(direction, self.topology)
@@ -1119,6 +1123,7 @@ class Failures:
 
         ``event`` is any time of the event that ``before`` and ``after`` mean, in a run
         with several. ``loads`` recomputes the loads that a static case did not record.
+        After the convergence of a run without loads it gives those of the placement.
         ``query`` keeps the losing demands with all its words, and ``limit`` cuts them.
         """
         _check_page(query, limit)
@@ -1132,7 +1137,9 @@ class Failures:
                 raise ValueError("This failure has no answer over time")
             when = course.state(_exact(at))
         elif at == "after":
-            if course is not None and course.followed.settled is not None:
+            if course is not None:
+                if course.followed.settled is None:
+                    raise ValueError("Routes were still changing when the run ended")
                 when = course.instants[-1]
         elif course is not None and course.before is not None:
             when = course.before
@@ -1148,10 +1155,22 @@ class Failures:
         if when is not None:
             assert shown is not None
             view = self._followed(shown, when, demands)
-        elif static is not None:
-            view = self._static(static, loads, demands)
+            settled = shown.followed.settled
+            if (
+                view["loads"] is None
+                and shown is course
+                and one.case is not None
+                and settled is not None
+                and (at == "after" or (chosen and _exact(at) >= settled))
+            ):
+                # The same network by another answer, which the view names.
+                view["placement_loads"] = {
+                    "question": listed.question,
+                    "loads": self._case_loads(one.case) if loads else None,
+                }
         else:
-            raise ValueError("Routes were still changing when the run ended")
+            assert static is not None
+            view = self._static(static, loads, demands)
         view |= {"at": at, "path": None, "paths": None, "fib": None, "updates": None}
         if shown is None or shown.recovery is None:
             return view
@@ -1199,6 +1218,7 @@ class Failures:
             "loads": loads,
             "loads_recorded": loads is not None,
             "can_compute_loads": False,
+            "placement_loads": None,
             "down": self._down(moment.overlay(self.topology), moment.causes),
         }
 

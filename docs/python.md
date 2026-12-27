@@ -757,7 +757,9 @@ start until the next one begins. Paths and FIBs need `recovery`, and the places 
 traffic is lost need `loads`. What was not recorded is `None`, and never taken from
 another answer: without `delivery`, `row["during"]` and `view["demands"]` are `None` and
 `row["loss_recorded"]` is `False`. It is `None` if nobody simulated the failure. A path of a
-demand is known only over time.
+demand is known only over time. If a run kept no `loads`, a moment after its convergence
+has `placement_loads`: the `question` with the same failure and, if asked with
+`loads=True`, the `loads` of its placement.
 
 ### Read a case
 

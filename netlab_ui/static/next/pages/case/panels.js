@@ -135,13 +135,15 @@ const loadsTable = (label, rows, units, link, chosen) => table(label, heads(text
   element("td", {}, element("a", { href: link({ tab: "links", node: null, link: one.name === chosen ? null : one.name }), title: one.name }, text.flow(one.from, one.to))), number("td", amount(one.load)), number("td", amount(one.capacity)), number("td", one.share === null ? "" : percent(one.share)))));
 
 export function linksPanel({ moment, units, link, chosen, compute, find, words }) {
-  const { wires } = moment.down, failed = wires.filter(one => has(words, ...one)), all = loadsOf(moment), known = all.filter(one => has(words, one.name, one.from, one.to));
+  const { wires } = moment.down, failed = wires.filter(one => has(words, ...one)), { placement_loads: placed } = moment, all = loadsOf(placed ?? moment), known = all.filter(one => has(words, one.name, one.from, one.to));
   const rows = [...known.filter(one => one.name === chosen), ...known.filter(one => one.name !== chosen)];
+  const loads = label => [loadsTable(label, rows.slice(0, most), units, link, chosen), rows.length > most ? note(text.links.more(rows.length - most)) : ""];
   return [
     find(failed.length + rows.length, wires.length + all.length),
     ...failed.length ? [element("h3", {}, text.links.failed(failed.length)), table(text.links.failed(failed.length), "", failed.slice(0, most).map(([name, a, b]) => opens(name === chosen,
       element("td", {}, element("a", { href: link({ link: name === chosen ? null : name }) }, text.between(a, b))), element("td", {}, name)))), failed.length > most ? note(text.links.others(failed.length - most)) : "", element("h3", {}, text.links.load)] : [],
-    ...moment.loads ? [loadsTable(text.tabs.links, rows.slice(0, most), units, link, chosen), rows.length > most ? note(text.links.more(rows.length - most)) : ""]
-      : [note(text.links.unknown), ...moment.can_compute_loads ? [button(text.links.compute, compute)] : []],
+    ...moment.loads ? loads(text.tabs.links)
+      : [note(text.links.unknown), ...moment.can_compute_loads ? [button(text.links.compute, compute)] : [],
+        ...placed ? [element("h3", {}, text.links.settled), note(text.links.source(placed.question)), ...placed.loads ? loads(text.links.settled) : [button(text.links.show, compute)]] : []],
   ];
 }

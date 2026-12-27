@@ -66,6 +66,8 @@ export function mount(host, app) {
   function usual() {
     const { row, time: course, is_healthy: healthy } = known.failure;
     if (healthy) return "before";
+    // A run that ended before convergence has nothing after it.
+    if (course && course.settled === null) return row.during?.lost > 0 ? worst() : instants().at(-1).exact;
     if (!course || row.after?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
   }

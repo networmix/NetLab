@@ -2384,6 +2384,8 @@ class RunExplorer:
         has what is ``down``, the ``loads`` of each wire in both directions, what
         each node receives, the demands that lose traffic and the ``places`` where
         it is lost. ``loads`` solves a static case again if they are not recorded.
+        A run that kept no loads has ``placement_loads`` after convergence: the
+        ``question`` with the same failure and, with ``loads``, what it places.
         ``leaf`` adds the path of a demand with its changes, and ``node`` its FIB.
         ``demands`` has at most ``limit`` rows, those with all the words of
         ``query`` in the name or the ends of the demand. ``healthy`` of a row is

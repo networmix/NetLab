@@ -588,3 +588,36 @@ def test_a_run_that_begins_with_its_event_has_nothing_before_it(tmp_path, start,
             explorer.failure_moment("timed", run=0, at="before")
     # The later event of the same run has the time after the first one before it.
     assert explorer.failure("timed", run=0, at="15")["has_before"]
+
+
+def test_loads_of_the_placement_stand_beside_a_run_that_kept_none(tmp_path):
+    kept_none = TimeSelection(delivery=True, recovery=True)
+    explorer = _publish(tmp_path, yaml.safe_load(_MODEL), time_outputs=kept_none)
+    (tmp_path / "all").mkdir()
+    full = _publish(tmp_path / "all", yaml.safe_load(_MODEL), **_ALL)
+    for row in explorer.failures(question="static")["list"]["rows"]:
+        ask = {"case": row["case"], "at": "after"}
+        offered = explorer.failure_moment("static", **ask)
+        assert offered["placement_loads"] == {"question": "static", "loads": None}
+        shown = explorer.failure_moment("static", **ask, loads=True)
+        assert (shown["loads"], shown["loads_recorded"]) == (None, False)
+        settled = full.failure_moment("static", **ask)
+        assert settled["placement_loads"] is None
+        assert shown["placement_loads"]["loads"] == settled["loads"]
+        for at in ("before", "0"):
+            moment = explorer.failure_moment("static", case=row["case"], at=at)
+            assert moment["placement_loads"] is None
+
+
+def test_a_run_that_ended_early_has_no_network_after_convergence(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["questions"]["timed"]["horizon"] = 2
+    selection = TimeSelection(delivery=True, recovery=True)
+    explorer = _publish(tmp_path, model, time_outputs=selection)
+    view = explorer.failure("static")
+    assert view["time"]["settled"] is None
+    with pytest.raises(ValueError, match="still changing when the run ended"):
+        explorer.failure_moment("static", case=view["case"], at="after")
+    last = view["time"]["instants"][-1]["exact"]
+    moment = explorer.failure_moment("static", case=view["case"], at=last, loads=True)
+    assert (moment["loads"], moment["placement_loads"]) == (None, None)
