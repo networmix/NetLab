@@ -458,22 +458,6 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
 
     page.on("request", observe_start)
     line = len(MODEL.splitlines()) + 1
-    replace_source(editor, MODEL + "invalid: [}\n")
-    with page.expect_response(
-        lambda response: inspection_reply(response, "save", name=source.name)
-    ) as refused:
-        save.click()
-    assert refused.value.status == 400
-    assert refused.value.request.post_data_json["new_model_prefix"] == prefix
-    alert = panel.get_by_role("alert").filter(has_text="Save failed")
-    alert.get_by_role("button", name=f"Line {line}, column 11", exact=True).press(
-        "Enter"
-    )
-    expect(editor).to_be_focused()
-    assert not source.exists()
-    name.fill("renamed.yaml")
-    expect(alert).to_have_count(0)
-    name.fill(source.name)
     replace_source(editor, MODEL)
 
     attempts: list[dict] = []
@@ -530,7 +514,21 @@ def edit_run_reopen(page: Page, project: Path) -> Path:
     page.keyboard.press("Escape")
     expect(files).to_be_hidden()
 
-    replace_source(editor, MODEL + "invalid: [}\n")
+    invalid = MODEL + "invalid: [}\n"
+    replace_source(editor, invalid)
+    with page.expect_response(
+        lambda response: inspection_reply(response, "save", text=invalid)
+    ) as saved_draft:
+        save.click()
+    assert saved_draft.value.status == 200
+    assert saved_draft.value.json()["text"] == invalid
+    assert source.read_text(encoding="utf-8") == invalid
+    expect(validation).to_have_text("Draft saved with source errors.")
+    panel.get_by_role("alert").filter(has_text="Check failed").get_by_role(
+        "button", name=f"Line {line}, column 11", exact=True
+    ).press("Enter")
+    expect(editor).to_be_focused()
+
     preview.click()
     alert = panel.get_by_role("alert").filter(has_text="Preview failed")
     alert.get_by_role("button", name=f"Line {line}, column 11", exact=True).click()
@@ -2521,7 +2519,7 @@ def check_workbench(
         entrypoint,
         root / "editor",
         fresh,
-        refusals=("/api/v1/save", "/api/v1/save", "/api/v1/preview"),
+        refusals=("/api/v1/save", "/api/v1/preview"),
     ) as page:
         replacement = edit_run_reopen(page, fresh)
     print("PASS source edit, publication and reopening", flush=True)

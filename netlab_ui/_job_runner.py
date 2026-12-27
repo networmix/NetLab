@@ -16,13 +16,11 @@ from typing import TYPE_CHECKING, Any
 
 from ._inspection import local_steps, study_rows
 from ._project_files import ProjectFiles
-from ._worker_limits import check_worker, enter_worker, stop_worker
+from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
 
 if TYPE_CHECKING:
     from netlab import ModelJob
-
-MAX_BATCH_SECONDS = 180
 
 
 def _execute(
@@ -36,6 +34,7 @@ def _execute(
     output_parent: tuple[int, int],
     submitted_settings: dict[str, frozenset[str]] | None,
     study: ModelJob | None,
+    rows_at_once: int,
 ) -> None:
     directory = None
     try:
@@ -99,7 +98,7 @@ def _execute(
 
         batch = netlab.run_jobs(
             jobs,
-            processes=1,
+            processes=rows_at_once,
             build_timeout=build_timeout,
             steps=local_steps(netlab),
             inputs=inputs,
@@ -140,6 +139,8 @@ def run_batch(
     submitted_settings: dict[str, frozenset[str]] | None,
     cancel: Event,
     study: ModelJob | None = None,
+    *,
+    rows_at_once: int = 1,
 ) -> Iterator[Iterator[tuple[str, Any]]]:
     context = get_context("spawn")
     receive, send = context.Pipe(duplex=False)
@@ -159,21 +160,22 @@ def run_batch(
             output_parent,
             submitted_settings,
             study,
+            rows_at_once,
         ),
     )
-    deadline = monotonic() + MAX_BATCH_SECONDS
+    memory = PROCESS_MEMORY * min(rows_at_once, len(jobs))
 
     def updates() -> Iterator[tuple[str, Any]]:
-        until = deadline
-        while monotonic() < until:
+        until = None
+        while until is None or monotonic() < until:
             try:
-                check_worker(process.pid)
+                check_worker(process.pid, memory, process_memory=PROCESS_MEMORY)
             except WorkspaceError:
                 stop_worker(process)
                 raise
             if cancel.is_set() and not stop.closed:
                 stop.close()
-                until = min(until, monotonic() + 3)
+                until = monotonic() + 3
             if receive.poll(0.1):
                 try:
                     kind, data = receive.recv()
@@ -184,12 +186,7 @@ def run_batch(
                 yield kind, data
                 if kind in {"completed", "cancelled", "failed"}:
                     return
-        if cancel.is_set():
-            yield "cancelled", None
-        else:
-            raise WorkspaceError(
-                "The local batch exceeded its deadline.", code="timeout", status=503
-            )
+        yield "cancelled", None
 
     with receive, send, stopped, stop:
         process.start()

@@ -44,7 +44,7 @@ def file_kind(name: str) -> str | None:
         return "recipe"
     if name.endswith((".yaml", ".yml", ".json")):
         return "model"
-    if name.endswith((".csv", ".tsv")):
+    if name.endswith((".csv", ".tsv", ".zip", ".gml")):
         return "input"
     return None
 

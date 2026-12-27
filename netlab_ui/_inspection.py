@@ -160,7 +160,9 @@ def study_rows(job: Any, inputs: dict, text: bytes | None = None) -> tuple:
     )
 
 
-def _draft(job: Any, inputs: dict, text: bytes | None, row: int) -> tuple[Any, dict]:
+def _draft(
+    job: Any, inputs: dict, text: bytes | None, row: int, *, build_timeout: int = 10
+) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
     if rows is not None and row >= len(rows):
@@ -171,7 +173,7 @@ def _draft(job: Any, inputs: dict, text: bytes | None, row: int) -> tuple[Any, d
         source=text if rows is None else None,
         inputs=inputs,
         steps=local_steps(netlab),
-        build_timeout=10,
+        build_timeout=build_timeout,
     )
     declared = prepared["rows"]
     return model, {
@@ -195,7 +197,18 @@ def _declares_study(text: bytes, name: str) -> bool:
     )
 
 
+def _read_topology_list(text: bytes) -> dict:
+    """Call the NetLab topology-list reader when it becomes public."""
+    raise WorkspaceError(
+        "Topology list parsing is unavailable.",
+        code="unavailable",
+        status=501,
+    )
+
+
 def _render(operation: str, values: tuple) -> dict:
+    if operation == "import_list":
+        return _read_topology_list(*values)
     if operation == "study_rows":
         _, prepared = study_rows(*values)
         rows = prepared["rows"]
@@ -211,7 +224,9 @@ def _render(operation: str, values: tuple) -> dict:
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}
         row = options.pop("row", 0)
-        model, rows = _draft(job, inputs, text, row)
+        model, rows = _draft(
+            job, inputs, text, row, build_timeout=options.pop("build_timeout")
+        )
         if operation == "validate":
             return {"study": _declares_study(text, job.model.name)}
         if operation == "preview":

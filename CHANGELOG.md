@@ -11,6 +11,12 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Changed
 
+- **Workspace editing**: Save keeps a draft with model errors and shows its
+  check. The local API accepts bounded CSV, JSON, ZIP and GML uploads into the
+  open project folder.
+- **Workspace calculations**: startup options set solve and build deadlines
+  and how many rows may run at once. Each row has a memory budget of 3 GiB.
+
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and

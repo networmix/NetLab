@@ -20,6 +20,7 @@ from secrets import token_bytes, token_urlsafe
 from threading import BoundedSemaphore, Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
+from ._imports import upload_bytes
 from ._inspection import SCREEN_MEMORY, SCREEN_SECONDS, inspect
 from ._job_runner import run_batch
 from ._project_files import (
@@ -32,6 +33,7 @@ from ._project_files import (
     file_kind,
     simple_name,
 )
+from ._worker_limits import PROCESS_MEMORY
 from .errors import WorkspaceError
 
 if TYPE_CHECKING:
@@ -45,6 +47,9 @@ MAX_ROWS = 32
 MAX_INPUTS = 64
 BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
+MAX_SOLVE_SECONDS = 3600
+MAX_BUILD_SECONDS = 600
+MAX_CONCURRENT_ROWS = 6
 _SCREEN_READERS = 3
 # Keep a second tab's record without retaining a model for every visited row.
 _OPEN_RUNS = 2
@@ -175,20 +180,6 @@ def _deadline(value: object, maximum: int) -> float:
             f"Choose a deadline above zero and at most {maximum} seconds."
         )
     return float(value)
-
-
-def _solve_deadline(value: object) -> int | float:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or (isinstance(value, float) and not isfinite(value))
-    ):
-        raise WorkspaceError("Choose a finite numeric row deadline.")
-    if value > SOLVE_SECONDS:
-        raise WorkspaceError(
-            f"The workspace allows at most {SOLVE_SECONDS} seconds per solve."
-        )
-    return value
 
 
 def _row_settings(value: object, views: Any) -> dict:
@@ -377,7 +368,27 @@ def _project_selection(path: Path):
 
 
 class Workspace:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        solve_seconds: int = SOLVE_SECONDS,
+        build_seconds: int | None = None,
+        rows_at_once: int = 1,
+    ) -> None:
+        _deadline(solve_seconds, MAX_SOLVE_SECONDS)
+        if build_seconds is not None:
+            _deadline(build_seconds, MAX_BUILD_SECONDS)
+        if (
+            type(rows_at_once) is not int
+            or not 1 <= rows_at_once <= MAX_CONCURRENT_ROWS
+        ):
+            raise WorkspaceError(
+                f"Choose between 1 and {MAX_CONCURRENT_ROWS} rows at once."
+            )
+        self._solve_seconds = solve_seconds
+        self._build_seconds = BUILD_SECONDS if build_seconds is None else build_seconds
+        self._draft_seconds = 10 if build_seconds is None else build_seconds
+        self._rows_at_once = rows_at_once
         self._changed = RLock()
         self._progress = Condition()
         self._reader = Lock()
@@ -527,8 +538,10 @@ class Workspace:
                 "can_create_model": new_model_prefix is not None,
                 "new_model_prefix": new_model_prefix,
                 "limits": {
-                    "solve_seconds": SOLVE_SECONDS,
-                    "build_seconds": BUILD_SECONDS,
+                    "solve_seconds": self._solve_seconds,
+                    "build_seconds": self._build_seconds,
+                    "rows_at_once": self._rows_at_once,
+                    "row_memory_bytes": PROCESS_MEMORY,
                     "folder_depth": MAX_DEPTH,
                 },
                 "files": deepcopy(self._visible),
@@ -935,8 +948,6 @@ class Workspace:
         entry: _ScreenRecord,
         report: dict,
     ) -> None:
-        from ._inspection import PROCESS_MEMORY
-
         with self._changed:
             if (
                 self._closing.is_set()
@@ -1670,7 +1681,7 @@ class Workspace:
         choices = _options(request, required | options)
         if "row" in choices:
             _index(choices["row"])
-        values: tuple = (choices,)
+        values: tuple = ({**choices, "build_timeout": self._draft_seconds},)
         with self._reading(inspection) as stop:
             with self._changed:
                 project = self._project
@@ -1721,6 +1732,7 @@ class Workspace:
                 source=project.path.joinpath(*entry.relative),
                 closing=self._closing,
                 cancel=stop,
+                seconds=self._draft_seconds + 5,
             )
             with self._changed:
                 _check_cancelled(stop)
@@ -1750,6 +1762,85 @@ class Workspace:
             body, "preview_facts", _FACT_OPTIONS | {"row"}, _SECTION
         )
 
+    def _creation_entry(self, request: dict, kind: str) -> _Entry:
+        name = _text(request["name"], limit=255)
+        if self._single is not None or not simple_name(name):
+            raise WorkspaceError("Choose a file name in an open project folder.")
+        expected = request["new_model_prefix"]
+        if not isinstance(expected, str):
+            raise WorkspaceError("Expected a destination folder prefix.")
+        if expected != self._new_model_prefix():
+            raise WorkspaceError(
+                "The destination folder changed. Return to the intended folder and try again.",
+                code="conflict",
+                status=409,
+            )
+        return _Entry((*self._folder, name), kind)
+
+    def _write_project_file(
+        self,
+        project: ProjectFiles,
+        entry: _Entry,
+        data: bytes,
+        revision: str | None,
+        parent: tuple[int, int],
+    ) -> dict:
+        self._require_idle()
+        if self._project is not project:
+            raise _unknown("file")
+        if entry not in self._entry_ids and len(self._entries) >= MAX_FILES:
+            raise WorkspaceError("Too many files have been opened in this workspace.")
+        try:
+            current = ProjectFiles(project.path)
+        except WorkspaceError as error:
+            raise WorkspaceError(
+                f"The project folder {project.path} is unavailable.",
+                code="conflict",
+                status=409,
+            ) from error
+        try:
+            if current.identity != project.identity:
+                raise WorkspaceError(
+                    f"The project folder {project.path} changed.",
+                    code="conflict",
+                    status=409,
+                )
+        finally:
+            current.close()
+        project.save(entry.relative, data, revision, parent=parent)
+        item = self._entry_view(entry)
+        if revision is None and self._folder == entry.relative[:-1]:
+            self._visible.append(item)
+            self._visible.sort(
+                key=lambda file: (file["kind"] != "folder", file["name"])
+            )
+        return item
+
+    def upload(self, body: object) -> dict:
+        request = _body(body, {"name", "data", "new_model_prefix"})
+        with self._changed:
+            self._require_idle()
+            project = self._project
+            name = _text(request["name"], limit=255)
+            kind = file_kind(name)
+            if kind not in {"input", "model"}:
+                raise WorkspaceError(
+                    "Choose a CSV, JSON, ZIP or GML file.",
+                    code="media_type",
+                    status=415,
+                )
+            entry = self._creation_entry(request, kind)
+            parent = project.parent_identity(entry.relative)
+        data = upload_bytes(Path(name).suffix, request["data"])
+        with self._changed:
+            return self._write_project_file(project, entry, data, None, parent)
+
+    def import_list(self, body: object) -> dict:
+        request = _body(body, {"text"})
+        return inspect(
+            "import_list", _source_bytes(request["text"]), closing=self._closing
+        )
+
     def save(self, body: object) -> dict:
         from netlab import ModelJob
 
@@ -1766,25 +1857,11 @@ class Workspace:
             self._require_idle()
             project = self._project
             if creating:
-                name = _text(request["name"], limit=255)
-                if (
-                    self._single is not None
-                    or not simple_name(name)
-                    or file_kind(name) != "model"
-                ):
+                entry = self._creation_entry(request, "model")
+                if file_kind(entry.relative[-1]) != "model":
                     raise WorkspaceError(
                         "Choose a new model name in an open project folder."
                     )
-                expected_prefix = request["new_model_prefix"]
-                if not isinstance(expected_prefix, str):
-                    raise WorkspaceError("Expected a new model destination prefix.")
-                if expected_prefix != self._new_model_prefix():
-                    raise WorkspaceError(
-                        "The destination folder changed. Return to the intended folder and try again.",
-                        code="conflict",
-                        status=409,
-                    )
-                entry = _Entry((*self._folder, name), "model")
                 primary = project.path.joinpath(*entry.relative)
                 job = ModelJob("preview", primary, primary)
                 inputs = (primary,)
@@ -1799,47 +1876,30 @@ class Workspace:
             raise _busy()
         try:
             self._close_run_reader()
-            study = inspect(
-                "validate",
-                data,
-                job,
-                inputs,
-                source=Path(name),
-                closing=self._closing,
-            )["study"]
+            validation = None
+            try:
+                study = inspect(
+                    "validate",
+                    data,
+                    job,
+                    inputs,
+                    {"build_timeout": self._draft_seconds},
+                    source=Path(name),
+                    closing=self._closing,
+                    seconds=self._draft_seconds + 5,
+                )["study"]
+            except WorkspaceError as error:
+                if error.code != "invalid" or error.status != 400:
+                    raise
+                validation = dict(
+                    message=error.message, code=error.code, issues=error.issues
+                )
+                study = False
             with self._changed:
-                self._require_idle()
-                if self._project is not project:
-                    raise _unknown("file")
-                if entry not in self._entry_ids and len(self._entries) >= MAX_FILES:
-                    raise WorkspaceError(
-                        "Too many files have been opened in this workspace."
-                    )
-                try:
-                    current_project = ProjectFiles(project.path)
-                except WorkspaceError as error:
-                    raise WorkspaceError(
-                        f"The project folder {project.path} is unavailable.",
-                        code="conflict",
-                        status=409,
-                    ) from error
-                try:
-                    if current_project.identity != project.identity:
-                        raise WorkspaceError(
-                            f"The project folder {project.path} changed.",
-                            code="conflict",
-                            status=409,
-                        )
-                finally:
-                    current_project.close()
-                project.save(entry.relative, data, revision, parent=parent)
-                item = self._entry_view(entry)
-                if creating and self._folder == entry.relative[:-1]:
-                    self._visible.append(item)
-                    self._visible.sort(
-                        key=lambda file: (file["kind"] != "folder", file["name"])
-                    )
+                item = self._write_project_file(project, entry, data, revision, parent)
                 view = self._source_view(item["id"], entry, data, digest(data))
+                if validation is not None:
+                    view["validation"] = validation
                 return {**view, "study": study}
         finally:
             self._release_reader()
@@ -1886,9 +1946,10 @@ class Workspace:
                     ]
                 )
                 jobs = tuple(
-                    replace(job, workers=1, timeout=SOLVE_SECONDS) for job in demo.jobs
+                    replace(job, workers=1, timeout=self._solve_seconds)
+                    for job in demo.jobs
                 )
-                self._launch(jobs, authorized, demo.report, BUILD_SECONDS, None)
+                self._launch(jobs, authorized, demo.report, self._build_seconds, None)
         finally:
             self._release_reader()
 
@@ -1901,9 +1962,11 @@ class Workspace:
             {"id", "revision"},
             _AUXILIARY | frozenset({"timeout", "build_timeout"}),
         )
-        timeout = _solve_deadline(request.get("timeout", SOLVE_SECONDS))
+        timeout = _deadline(
+            request.get("timeout", self._solve_seconds), self._solve_seconds
+        )
         build_timeout = _deadline(
-            request.get("build_timeout", BUILD_SECONDS), BUILD_SECONDS
+            request.get("build_timeout", self._build_seconds), self._build_seconds
         )
         with self._changed:
             self._require_idle()
@@ -2012,13 +2075,18 @@ class Workspace:
                             views.decode_coordinates, row.get("coordinates", {})
                         ),
                         workers=1,
-                        timeout=_solve_deadline(row.get("timeout", SOLVE_SECONDS)),
+                        timeout=_deadline(
+                            row.get("timeout", self._solve_seconds), self._solve_seconds
+                        ),
                         recipe=primary if recipe else (),
                         **settings,
                     )
                 )
                 build_limits.add(
-                    _deadline(row.get("build_timeout", BUILD_SECONDS), BUILD_SECONDS)
+                    _deadline(
+                        row.get("build_timeout", self._build_seconds),
+                        self._build_seconds,
+                    )
                 )
             if len(build_limits) != 1:
                 raise WorkspaceError("Use the same build deadline for all rows.")
@@ -2121,7 +2189,6 @@ class Workspace:
         study: ModelJob | None,
     ) -> None:
         status, reason = "failed", "The local batch stopped before completion."
-        timed_out = False
         try:
             output_parent = folder.identity
             pending = tuple(
@@ -2139,6 +2206,7 @@ class Workspace:
                 submitted_settings=submitted_settings,
                 study=study,
                 cancel=job.stop,
+                rows_at_once=self._rows_at_once,
             ) as updates:
                 for kind, data in updates:
                     if kind == "event":
@@ -2153,16 +2221,11 @@ class Workspace:
                         status, reason = kind, data
         except (ValueError, OSError) as error:
             status, reason = "failed", str(error)
-            timed_out = isinstance(error, WorkspaceError) and error.code == "timeout"
         except Exception:
             status, reason = "failed", "The local batch could not be completed."
         finally:
             folder.close()
             with self._changed, self._progress:
-                if timed_out:
-                    for row in job.rows.values():
-                        if row["state"] not in {"published", "cancelled"}:
-                            row.update(stage=None, state="unfinished", status="timeout")
                 job.status, job.reason = status, reason
                 job.revision += 1
                 self._progress.notify_all()
@@ -2310,8 +2373,18 @@ class Workspace:
                 project.close()
 
 
-def open_workspace(project: Path | None) -> Workspace:
-    workspace = Workspace()
+def open_workspace(
+    project: Path | None,
+    *,
+    solve_seconds: int = SOLVE_SECONDS,
+    build_seconds: int | None = None,
+    rows_at_once: int = 1,
+) -> Workspace:
+    workspace = Workspace(
+        solve_seconds=solve_seconds,
+        build_seconds=build_seconds,
+        rows_at_once=rows_at_once,
+    )
     try:
         if project is None:
             workspace._open_example("shared")
