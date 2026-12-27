@@ -213,7 +213,7 @@ def _draft(
     text: bytes | None,
     row: int,
     *,
-    build_timeout: int | None = 10,
+    build_timeout: int | None,
     upto: int | None = None,
     built: str | None = None,
 ) -> tuple[Any, dict]:

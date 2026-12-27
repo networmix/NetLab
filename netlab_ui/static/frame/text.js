@@ -27,6 +27,7 @@ export const text = {
     historicalLine: " (line at the time of the run)", fullReason: "Show full reason", missingInputs: "Missing inputs",
     line: (file, line) => `${file}, line ${line}`, more: (shown, total) => `${shown} of ${total} runs shown`,
   },
+  skip: "Skip to the map",
   help: {
     title: "Help", more: "More", find: "Search Help", nothing: "Nothing found", back: "All topics", guides: "Guides", metrics: "Metrics",
   },

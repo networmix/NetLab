@@ -34,10 +34,13 @@ export function limits({ bottleneck, axis, variants }, link) {
       element("td", {}, unknown(row), tight(row)), element("td", { class: "number" }, times(row.boundary?.limit)), element("td", { class: "number" }, amount(row.boundary?.capacity)), element("td", { class: "number" }, lacks(row))))))));
 }
 
+/** A reason of NetLab with the name that Model gives to the field of the file in it. */
+export const noteOf = note => note.replace("units.resolution", words.step);
+
 /** What the capacity of one variant adds to the baseline, and at what cost. `choice` has the other variants. */
 export function added({ extra_capacity: found, variants }, choice) {
   if (!found) return "";
   const [before, after] = [found.before_key, found.after_key].map(key => variants[placeOf(variants, key)].label);
   return element("section", {}, element("h2", {}, words.added(after, before)), choice, element("dl", { class: "facts" }, ...found.fields.flatMap(one =>
-    [element("dt", {}, one.label), element("dd", {}, tip(element("span", {}, one.text ?? amount(one.value)), one.notes.join(" · ")), one.value ? over({ used: one.pairs.usable, planned: one.pairs.planned }, text.effect.few) : "")])));
+    [element("dt", {}, one.label), element("dd", {}, tip(element("span", {}, one.text ?? amount(one.value)), one.notes.map(noteOf).join(" · ")), one.value ? over({ used: one.pairs.usable, planned: one.pairs.planned }, text.effect.few) : "")])));
 }

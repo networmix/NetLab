@@ -566,7 +566,7 @@ import netlab
 
 assert Path(netlab.__file__).resolve() == source
 execution = {"ngraph", "netgraph_core", "netlab_sim", "netlab_topogen", "pebble", "networkx", "cairosvg"}
-loaded = (execution | {"netlab_model"}) & sys.modules.keys()
+loaded = (execution | {"netlab_model", "netlab.jobs"}) & sys.modules.keys()
 assert not loaded, loaded
 
 from netlab import read_run, topology

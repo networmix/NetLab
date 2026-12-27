@@ -52,6 +52,7 @@ export class Draft {
     for (const { from, to, insert = "" } of spots.toReversed()) {
       this.text = this.text.slice(0, from) + insert + this.text.slice(to);
     }
+    return next;
   }
 
   get tree() {
@@ -424,7 +425,7 @@ export class Draft {
       const node = inside(path), entries = names(node), out = entries.map(name => gone.has(id([...path, name])));
       spots.push(...node.flow ? this.flowSpots(node, out) : this.lineSpots(node, out, entries.map(name => moved.has(id([...path, name])))));
     }
-    this.applyAll(spots);
+    return this.applyAll(spots);
   }
 
   emptied({ key, value }) {

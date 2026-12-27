@@ -1,7 +1,7 @@
 // The variants side by side in columns or as rows where columns do not fit.
 import { button, element } from "../../frame/controls.js";
 import { recordReason } from "../../frame/record.js";
-import { tip } from "../../frame/tips.js";
+import { tip, tipRow } from "../../frame/tips.js";
 import { exactText } from "../../dom.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { quantityText } from "../../quantity.js";
@@ -160,13 +160,13 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   const table = element("table", { class: `compare ${wide ? "columns" : "stacked"}`, "aria-label": text.comparison });
   if (!equipmentOnly && answer.metrics.length && answer.point_count > 1 && (!overview || every)) table.append(element("caption", { class: overview ? "note study-caption" : "note" }, text.taken.median(answer.point_label)));
   if (wide) {
-    table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.studyRows.design), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
-      ...offered ? [element("tbody", {}, element("tr", {}, element("th", { scope: "row" }, offeredName()),
+    table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.variant), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
+      ...offered ? [element("tbody", {}, tipRow(element("tr", {}, element("th", { scope: "row" }, offeredName()),
         ...shared ? [element("td", { colspan: variants.length }, offeredOf(sharedLoad))] :
-          variants.map(one => element("td", { class: mark(one) }, offeredOf(one.healthy_load)))))] : [],
+          variants.map(one => element("td", { class: mark(one) }, offeredOf(one.healthy_load))))))] : [],
       ...groups.map(([label, list]) => element("tbody", {}, label ? element("tr", { class: "group" }, element("th", { scope: "rowgroup", colspan: span }, label)) : "",
-        ...list.map(({ key, name, cells }) => element("tr", { "data-metric": key }, element("th", { scope: "row" }, name()),
-          ...cells.map(one => element("td", { class: mark(one.of) }, element("div", {}, one.value, " ", one.effect), one.limit ?? "", one.beside, one.partial, one.dots)))))));
+        ...list.map(({ key, name, cells }) => tipRow(element("tr", { "data-metric": key }, element("th", { scope: "row" }, name()),
+          ...cells.map(one => element("td", { class: mark(one.of) }, element("div", {}, one.value, " ", one.effect), one.limit ?? "", one.beside, one.partial, one.dots))))))));
     return table;
   }
   if (shared) table.append(element("tbody", {}, element("tr", {}, element("th", { scope: "row" }, offeredName()),
@@ -176,8 +176,8 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
       const readings = list.flatMap(({ key, name, cells }) => {
         const cell = cells.find(value => value.i === i);
         if (!cell) return [];
-        return [element("div", { "data-metric": key }, element("dt", {}, name()),
-          element("dd", {}, element("div", {}, cell.value, " ", cell.effect), cell.limit ?? "", cell.beside, cell.partial, cell.dots))];
+        return [tipRow(element("div", { "data-metric": key }, element("dt", {}, name()),
+          element("dd", {}, element("div", {}, cell.value, " ", cell.effect), cell.limit ?? "", cell.beside, cell.partial, cell.dots)))];
       });
       return element("div", { class: "compact-group" },
         label ? element("h3", {}, label) : "", element("dl", { class: "compact-metrics" }, ...readings));
@@ -225,7 +225,7 @@ export function leftOut(answer) {
 
 // The quantities of a question, with the run and coverage they refer to.
 const quantities = {
-  offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Demand multiplier",
+  offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Largest scale",
   lost_volume: "Lost volume", worst_loss: "Worst loss rate", time_with_loss: "Time with loss", convergence: "End of convergence",
 };
 const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };

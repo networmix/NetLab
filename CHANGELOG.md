@@ -145,13 +145,25 @@ and with `random_failures` over time.
   [guide](ui/README.md) and **Help** in the header explain them. The attributes
   `data-preview-state`, `data-source-id` and the others that 0.11.0 described for browser
   automation are gone.
+- **Model editor**. Drawing, pasting and generated sites declare routing with
+  `admission: none`. Card deletions show an Undo notice. Recipe edits keep a chosen
+  shared boundary while its step is unique and still common to the compared
+  variants. After deleting a step, the map returns to the preceding step. On
+  phones, the card scrolls below the map. The equipment
+  step shows the optics installed by the site design and can copy their definitions
+  for editing. Record edits and their cards appear while study metric bindings are
+  checked in the background. Save writes the visible draft during the check. Undo
+  takes back the edit and its resulting bindings together. Returning to a draft
+  through Undo or Redo resumes any pending check for that text.
 - **Run and edit status**: **Run** and **Stop** share a place in the header across the
   workspace. The status line shows preparation, elapsed time and how many runs have
   finished. After accepting an edit, NetLab shows which network totals changed.
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
 - **Limits of a calculation**: a study can have more than 32 rows, and the deadline of 180
-  seconds for all of them is gone. A row still has 60 seconds to solve and 30 to build.
+  seconds for all of them is gone. Each row has 60 seconds to solve and 60 seconds to
+  build in a draft or a run. In 0.11.0, the build limits were 10 seconds in a draft
+  and 30 seconds in a run.
   `--solve-seconds` raises the first up to 3600 and `--build-seconds` the second up to 600.
   Rows run one at a time, or up to six together with `--rows-at-once`, each with a memory
   budget of 3 GiB.
@@ -306,8 +318,9 @@ and with `random_failures` over time.
 - **Model**: draw a network on a map or as a diagram, paste a list of links in CSV, text or
   GML, or generate one in steps. Every part of a model can be edited from its outline, the
   drawing, one page with all settings or the text, and each change keeps the comments and
-  the order of the file. Before a deletion, the page shows the lines of demands and failures
-  that name what is deleted. Beside a selection stands the number of elements that it takes.
+  the order of the file. The form for deleting from several copies shows the lines of
+  demands and failures affected by the selected scope. Beside a selection stands the
+  number of elements that it takes.
   After a change NetLab builds the first 40 rows of a study and the one that you look at,
   and marks those that it refuses. See [Make a model of your
   own](ui/README.md#make-a-model-of-your-own).
@@ -333,7 +346,9 @@ and with `random_failures` over time.
 - **Simulate** follows one failure over time from its page, or all failures of a question
   from Results. It asks for the times that the model lacks, says of each value whether it
   is an example, from the model or entered, and lists the lines of the file that will
-  change before it saves them. Undo restores the text.
+  change before it saves them. When all the shortest-path timings are known,
+  it shows a convergence upper bound even if the timings differ by router.
+  Undo restores the text.
 - **Run** shows the lost traffic of a run over time above the times when each element was
   down, and divides it by failed element, work, node, AS or demand for the chosen interval,
   also as CSV. The events can be sorted by their loss during and after convergence, their
@@ -357,6 +372,11 @@ and with `random_failures` over time.
   the traffic and the open capacity of each direction in each case.
 - **Large networks**: Case and Run show their numbers before the drawing. A network that is
   too large to draw has a table in its place, and **Draw anyway** draws it.
+- **Keyboard**: Model, Results, Case, Run and Study can be used without a mouse. **Skip to the map**
+  is the first control of a page with a map, and an enlarged map moves to the mark that Tab
+  reaches. A card opened with Enter gets the focus, and Escape gives it back to the row or
+  the line that opened it. In a table of Study `Tab` goes from row to row, and `←` and `→`
+  go through the values of a row.
 - **Changed inputs**: Results, Study and Case show which input files have changed since the
   calculation, with a comparison if the record has the text of the source.
 
@@ -427,6 +447,11 @@ and with `random_failures` over time.
 
 ### Fixed
 
+- **Saved results in Files**: the file menu shows the source file and save time for
+  saved results and their workspace output folders when the record names a source.
+- **Available bandwidth**: the Study axis makes room for all digits of nearby values.
+- **Python imports**: `import netlab` loads the job runner and model code only when
+  a caller uses features that need them.
 - **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
   Python and the screens with an error. Text now rounds them, and `--json` has the whole
   fraction.

@@ -949,21 +949,24 @@ def check_model_immediate_edit(
                     page.get_by_role(
                         "menuitem", name=re.compile("^Delete question")
                     ).click()
-                    sheet = page.get_by_role(
-                        "dialog", name=re.compile("^Delete question")
-                    )
-                    if sheet.is_visible():
-                        button(sheet, "Delete").click()
+                    expect(
+                        page.get_by_role("dialog", name=re.compile("^Delete question"))
+                    ).to_be_hidden()
+                    expect(page.locator(".notice")).to_contain_text("delivery deleted.")
                 else:
                     duplicate()
             first = source()
             if action == "undo-typing":
                 assert "delivery:" not in first and "placement: delivery" not in first
-                open_yaml(page)
+                page.locator(".notice").get_by_role(
+                    "link", name="study: placement"
+                ).click()
+                expect(page.locator(".cm-activeLine")).to_contain_text("study:")
                 editor = page.locator(".cm-content")
                 editor.press("ControlOrMeta+End")
                 page.keyboard.insert_text("\n# temporary comment")
                 assert "# temporary comment" in source()
+                expect(page.locator(".notice")).to_be_hidden()
                 undo.click()
                 assert source() == first
                 expect(page.locator("[data-action=run]")).to_be_disabled()
@@ -1532,6 +1535,181 @@ def model_history(page: Page, file: Path) -> None:
     expect(marked).to_have_count(0)
 
 
+def check_deletion_notice(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "deletion-notice"
+    project.mkdir()
+    original = """\
+units: {rate: Gb/s}
+physical:
+  West: {attrs.lat: 40, attrs.lon: -75}
+  East: {attrs.lat: 41, attrs.lon: -74}
+network:
+  nodes: {A: {location: West}, B: {location: East}, C: {location: East}}
+  links: {ab: {ends: [A, B], capacity: 100}, bc: {ends: [B, C], capacity: 100}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands:
+  one: {source: A, destination: C, rate: 1}
+  many: {source: [A, B], destination: C, rate: 4, mode: combine}
+failures:
+  mix:
+    modes:
+      - {weight: 1, failures: [{nodes: A}]}
+      - {weight: 2, failures: [{links: bc}]}
+  pair: {nodes: [A, B], any: 1}
+questions:
+  delivery: {type: placement, demands: many}
+rules:
+  - {nodes: [A, B], set: {attrs.core: true}}
+"""
+    (project / "model.yaml").write_text(original)
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"deletion-notice-{width}",
+            project,
+            address="/#/model?file=model.yaml&left=none&select=physical:West",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            card = page.locator(".model .side")
+            notice = page.locator(".notice")
+            expect(page.locator("[data-action=run]")).to_be_enabled()
+            button(card, "Delete place, 1 node, 1 link, 1 demand").click()
+            expect(notice).to_contain_text(
+                "West deleted. Also changed: many, mix, pair and 1 more"
+            )
+            expect(notice.get_by_role("link")).to_have_count(3)
+            expect(notice.get_by_text("and 1 more")).to_have_attribute(
+                "title", "Rule 1"
+            )
+            link(notice, "many").click()
+            expect(page.locator(".cm-activeLine")).to_contain_text("many: {source: [B]")
+            link(notice, "mix").click()
+            expect(page.locator(".cm-activeLine")).to_have_text("  mix:")
+            link(page, "Results").click()
+            expect(page.locator(".page.results")).to_be_visible()
+            expect(notice).to_be_hidden()
+            link(page, "Model").click()
+            expect(button(page, "Undo")).to_be_enabled()
+            button(page, "Undo").click()
+            expect(button(page, "Redo")).to_be_enabled()
+            expect(page.locator("footer.status")).to_contain_text("Saved")
+            expect(notice).to_be_hidden()
+            print(
+                f"PASS deletion consequences, YAML links and Undo after Results at {width} px",
+                flush=True,
+            )
+
+
+def check_recipe_card(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "recipe-card"
+    project.mkdir()
+    model = """\
+units: {rate: Gb/s}
+components: {Basic: {capex: 10}}
+physical: {West: {attrs.lat: 40, attrs.lon: -75}, East: {attrs.lat: 41, attrs.lon: -74}}
+network:
+  nodes: {A: {location: West}, B: {location: East}}
+  links: {ab: {ends: [A, B], capacity: 100}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+recipe:
+  - ports: {ports_per_card: {}}
+  - equipment: {}
+  - add: {demands: {flow: {source: A, destination: B, rate: $rate}}, questions: {delivery: {type: placement, demands: flow}}}
+study:
+  vars: {design: {Small: {rate: 10}, Large: {rate: 20}}}
+  baseline: {design: Small}
+  shared_through: equipment
+  placement: delivery
+  metrics: [delivered]
+"""
+
+    def edit(page: Page, action: str, shared: str) -> str:
+        button(page.locator(".model .side"), "Actions").click()
+        with page.expect_request("**/api/v1/preview/metrics") as asked:
+            page.get_by_role("menuitem", name=action, exact=True).click()
+        sent = asked.value.post_data_json["text"]
+        assert f"shared_through: {shared}\n" in sent
+        expect(page.locator("[data-action=run]")).to_be_enabled()
+        return sent
+
+    for width in WIDTHS:
+        (project / "model.yaml").write_text(model, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"recipe-card-{width}",
+            project,
+            address="/#/model?file=model.yaml&left=none&select=record:recipe/1",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            card = page.locator(".model .side")
+            chip = page.locator(".model .map-step")
+            notice = page.locator(".notice")
+            run = page.locator("[data-action=run]")
+            expect(chip).to_contain_text("After: Platforms and optics")
+            expect(run).to_be_enabled()
+
+            edit(page, "Earlier", "equipment")
+            edit(page, "Later", "equipment")
+            sent = edit(page, "Delete", "ports")
+            assert "equipment:" not in sent
+            expect(card).to_be_hidden()
+            expect(chip).to_contain_text("After: Ports and line cards")
+            expect(notice).to_contain_text("Platforms and optics deleted.")
+            button(notice, "Undo deletion").click()
+            expect(notice).to_be_hidden()
+            expect(chip).to_contain_text("After: Platforms and optics")
+            expect(run).to_be_enabled()
+            print(f"PASS recipe boundary and card Undo at {width} px", flush=True)
+
+        file = project / "model.yaml"
+        without_metrics = (
+            model.replace(
+                "vars: {design: {Small: {rate: 10}, Large: {rate: 20}}}",
+                "vars: {rate: [10, 20]}",
+            )
+            .replace("baseline: {design: Small}", "baseline: {rate: 10}")
+            .replace(
+                "shared_through: equipment",
+                "shared_through: {step: ports} # chosen by hand",
+            )
+            .replace("  metrics: [delivered]\n", "")
+        )
+        file.write_text(without_metrics, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"recipe-card-without-metrics-{width}",
+            project,
+            address="/#/model?file=model.yaml&left=none&select=record:recipe/1",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            chip = page.locator(".model .map-step")
+            expect(chip).to_contain_text("After: Platforms and optics")
+            expect(page.locator("[data-action=run]")).to_be_enabled()
+            button(page.locator(".model .side"), "Actions").click()
+            page.get_by_role("menuitem", name="Delete", exact=True).click()
+            expect(chip).to_contain_text("After: Ports and line cards")
+            with page.expect_response("**/api/v1/save") as saved:
+                button(page, "Save").click()
+            assert saved.value.ok
+            assert file.read_text(encoding="utf-8") == without_metrics.replace(
+                "  - equipment: {}\n", ""
+            )
+            print(
+                f"PASS authored recipe boundary without metrics at {width} px",
+                flush=True,
+            )
+
+
 def model_actions(page: Page, project: Path) -> None:
     held: list[Route] = []
     holding: set[str] = set()
@@ -2045,7 +2223,9 @@ def open_study_view(page: Page, name: str) -> None:
 def open_file(page: Page, name: str) -> None:
     page.locator("button[data-action=file]").click()
     menu = page.get_by_role("menu", name="Files")
-    menu.get_by_role("menuitem", name=name, exact=True).click()
+    menu.get_by_title(name, exact=True).or_(
+        menu.get_by_role("menuitem", name=name, exact=True)
+    ).click()
 
 
 def model_file(page: Page, name: str) -> None:
@@ -2572,6 +2752,19 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             )
             link(page.get_by_role("main"), "Study").click()
             progress(page, "2 of 2 runs finished")
+            # Keep the close percentages independent of solver and model changes.
+            axis = page.evaluate("""async () => {
+              const { curves } = await import('/static/pages/study/curve.js');
+              const steps = [[0.9, 0.66676, 0.66676, 0.66676], [1, 0.66674, 0.66674, 0.66674]];
+              const chart = curves([{ name: 'close marks', at: 0, steps }], [], 300);
+              document.querySelector('main').append(chart);
+              const svg = chart.querySelector('svg'), left = svg.getBoundingClientRect().left;
+              const labels = [...svg.querySelectorAll('.axis')].map(one => [one.textContent, one.getBoundingClientRect().left - left]);
+              chart.remove();
+              return labels;
+            }""")
+            assert "66.675%" in dict(axis), axis
+            assert all(offset >= 0 for _, offset in axis), (width, axis)
             button(page, "More metrics").click()
             baseline = page.get_by_role("combobox", name="Baseline", exact=True)
             baseline.select_option(label="large")
@@ -3384,7 +3577,7 @@ def check_study_tables_question(
         screen(page, f"study?record={plan.name}&question=west&failures=mix")
         progress(page, "9 of 9 runs finished")
         link(page, "Demands").click()
-        page.get_by_role("combobox", name="Design", exact=True).select_option(
+        page.get_by_role("combobox", name="Variant", exact=True).select_option(
             label="Cedar"
         )
         page.get_by_role("combobox", name="Seed", exact=True).select_option(label="12")
@@ -3482,7 +3675,7 @@ def check_study_seed_picker(
         progress(page, "9 of 9 runs finished")
         study = page.locator(".page.study:not([hidden])")
         link(study, "Cases").click()
-        study.get_by_role("combobox", name="Design", exact=True).select_option(
+        study.get_by_role("combobox", name="Variant", exact=True).select_option(
             label="Cedar"
         )
         seed = study.get_by_role("combobox", name="Seed", exact=True)
@@ -3808,8 +4001,10 @@ def check_record_header(
                 fits(page)
             file.click()
             expect(
-                page.get_by_role("menuitem", name=record.name, exact=True)
-            ).to_be_visible()
+                page.get_by_role("menu", name="Files").get_by_title(
+                    record.name, exact=True
+                )
+            ).to_have_text(re.compile(r"^network\.yaml, "))
             page.keyboard.press("Escape")
             with page.expect_response("**/api/v1/jobs") as started:
                 run.click()
@@ -4357,6 +4552,354 @@ def check_workbench(
     )
 
 
+KEYBOARD_MODEL = """\
+units: {rate: Gb/s, time: s, resolution: 0.0009765625}
+physical:
+  Paris: {attrs.lat: 48.86, attrs.lon: 2.35}
+  Madrid: {attrs.lat: 40.42, attrs.lon: -3.70}
+  Berlin: {attrs.lat: 52.52, attrs.lon: 13.40}
+network:
+  nodes: {P: {location: Paris}, M: {location: Madrid}, B: {location: Berlin}}
+  links:
+    pm: {ends: [P, M], capacity: 10}
+    pb: {ends: [P, B], capacity: 10}
+    mb: {ends: [M, B], capacity: 4}
+rules:
+  - {nodes: '**', set: {detection_time: 1, fib_update_time: 1, local_repair: false}}
+domains:
+  net: {nodes: '**', spf_delay: 10, forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  west: {source: P, destination: M, rate: 6}
+  east: {source: P, destination: B, rate: 5}
+failures:
+  one: {links: pm}
+  any: {links: '**', any: 1}
+questions:
+  placed: {type: placement, demands: '**', failures: any}
+  timed: {type: loss_over_time, demands: '**', failures: one, horizon: 60}
+"""
+
+
+def tab_to(page: Page, control: Locator, key: str = "Tab") -> None:
+    """Walk to a control as a person does. The focus is somewhere at every step."""
+    for _ in range(150):
+        page.keyboard.press(key)
+        if control.evaluate("node => node === document.activeElement"):
+            return
+    raise AssertionError(f"{key} does not reach {control}")
+
+
+def expect_focus_kept(page: Page) -> None:
+    expect(page.locator(":focus")).to_have_count(1)
+
+
+def copy_text(page: Page, card: Locator, field: Locator) -> None:
+    """Text chosen with the mouse and copied gives no focus back to the last field."""
+    held: list[Route] = []
+    holding = True
+
+    def keep(route: Route) -> None:
+        if holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/api/v1/preview/drawing", keep)
+    field.fill("8")
+    page.keyboard.press("Enter")
+    title = card.get_by_role("heading").bounding_box()
+    assert title is not None
+    middle = title["y"] + title["height"] / 2
+    page.mouse.move(title["x"] + 2, middle)
+    page.mouse.down()
+    page.mouse.move(title["x"] + 80, middle)
+    page.mouse.up()
+    expect(page.locator(":focus")).to_have_count(0)
+    page.keyboard.press("ControlOrMeta+c")
+    for _ in range(WAIT // 50):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    assert held, "The check of the drawing did not wait"
+    holding = False
+    for route in held:
+        route.continue_()
+    # The answer of the check is drawn before the model can run.
+    expect(button(page, "Run")).to_be_enabled()
+    expect(page.locator("footer.status")).not_to_contain_text("Checking")
+    expect(page.locator(":focus")).to_have_count(0)
+    page.unroute("**/api/v1/preview/drawing", keep)
+    field.focus()
+    page.keyboard.press("Control+s")
+    expect(button(page, "Save")).to_be_disabled()
+
+
+def walk_model(page: Page) -> None:
+    drawing = page.locator("svg.drawing:visible")
+    line = drawing.get_by_role("button", name="Madrid – Paris", exact=True)
+    card = page.locator("aside.side")
+    page.keyboard.press("Tab")
+    expect(button(page, "Skip to the map")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(drawing.locator("[data-key]:focus")).to_have_count(1)
+    line.focus()
+    page.keyboard.press("Enter")
+    expect(card).to_be_focused()
+    expect(card).to_have_role("group")
+    expect(card).to_have_accessible_name("Madrid – Paris")
+    capacity = card.get_by_role("textbox", name="Capacity")
+    tab_to(page, capacity)
+    capacity.fill("9")
+    page.keyboard.press("Control+s")
+    expect(button(page, "Save")).to_be_disabled()
+    expect(capacity).to_be_focused()
+    copy_text(page, card, capacity)
+    # The card has been drawn again, with another heading.
+    expect(card).to_have_accessible_name("Madrid – Paris")
+    tab_to(page, button(card, "Close"), "Shift+Tab")
+    page.keyboard.press("Escape")
+    expect(card).to_be_hidden()
+    expect(line).to_be_focused()
+
+    links = page.locator("[data-address='list/links']")
+    press(links)
+    expect(card).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(links).to_be_focused()
+
+    place = drawing.get_by_role("button", name=re.compile("^Berlin, "))
+    press(place)
+    expect(card).to_be_focused()
+    expect(button(page, "Run")).to_be_enabled()
+    press(button(card, re.compile("^Delete place")))
+    expect(place).to_have_count(0)
+    expect_focus_kept(page)
+    press(button(page, "Undo"))
+    expect(place).to_be_visible()
+    press(button(page, "Undo"))
+    press(button(page, "Undo"))
+    # Another press must not reach the next button.
+    expect(button(page, "Undo")).to_be_disabled()
+    expect_focus_kept(page)
+    page.keyboard.press("Enter")
+    expect(button(page, "Undo")).to_be_disabled()
+    press(button(page, "Redo"))
+    press(button(page, "Redo"))
+    expect(button(page, "Save")).to_be_disabled()
+
+    finder = page.get_by_placeholder(re.compile("^Find a city"))
+    finder.focus()
+    page.keyboard.type("Denver")
+    expect(page.get_by_role("button", name=re.compile("^Denver.*Add"))).to_be_visible()
+    page.keyboard.press("Enter")
+    expect(page.locator("form.new-place :focus")).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(finder).to_be_focused()
+
+    layers = button(page, "Layers")
+    press(layers)
+    menu = page.get_by_role("menu", name="Layers")
+    page.keyboard.press("ArrowDown")
+    expect(menu.get_by_role("radio", name="Link capacity")).to_be_checked()
+    expect(menu).to_be_visible()
+    page.keyboard.press("Tab")
+    expect(menu).to_be_hidden()
+    zoom = button(page, "Zoom in")
+    expect(zoom).to_be_focused()
+    for _ in range(6):
+        page.keyboard.press("Enter")
+    tab_to(page, place, "Shift+Tab")
+    outside = "node => node.closest('.viewport').getBoundingClientRect()"
+    frame, mark = place.evaluate(outside), place.bounding_box()
+    assert mark is not None
+    assert frame["left"] < mark["x"] < frame["right"], (frame, mark)
+    assert frame["top"] < mark["y"] < frame["bottom"], (frame, mark)
+
+
+def walk_results(page: Page) -> None:
+    title = page.get_by_role("heading", level=1)
+    row = page.get_by_role("main").get_by_role("link", name="M – P", exact=True)
+    expect(row).to_be_visible(timeout=JOB_WAIT)
+    expect_focus_kept(page)
+    # Tab goes on from the end of the page to its beginning.
+    tab_to(page, page.get_by_text("All answers", exact=True))
+    tab_to(page, page.locator("button[data-action=file]"))
+    tab_to(page, row)
+    page.keyboard.press("Enter")
+    expect(title).to_have_text("M – P fails")
+    expect(title).to_be_focused()
+    mark = page.locator(".case svg.drawing:visible g.mark").first
+    tab_to(page, mark)
+    page.keyboard.press("Enter")
+    expect(page.locator(".case .side :focus")).to_have_count(1)
+    panel = page.locator(".case .side-body:focus")
+    expect(panel).to_have_role("group")
+    expect(panel).to_have_accessible_name(re.compile("^[^\n]{3,60}$"))
+    page.keyboard.press("Escape")
+    expect(mark).to_be_focused()
+    expect(title).to_have_text("M – P fails")
+    part = button(page, "After convergence")
+    press(part)
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowLeft")
+    expect(title).to_have_text("M – P fails")
+    tab_to(page, link(page, "Next failure"), "Shift+Tab")
+    page.keyboard.press("Enter")
+    expect(title).not_to_have_text("M – P fails")
+    # The last failure has no next one, and the focus goes to what is beside.
+    expect(link(page, "Previous failure")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(row).to_be_focused()
+
+    tab_to(page, link(page, "Tables"), "Shift+Tab")
+    page.keyboard.press("Enter")
+    expect(title).to_have_text("Tables")
+    expect(title).to_be_focused()
+    value = page.get_by_role("textbox", name="Filter value")
+    tab_to(page, value)
+    page.keyboard.type("1")
+    page.keyboard.press("Enter")
+    press(button(page, re.compile("^Remove filter")))
+    expect_focus_kept(page)
+    export = button(page, "CSV")
+    with page.expect_download():
+        press(export)
+    expect(export).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(link(page, "Tables")).to_be_focused()
+
+
+def scroll_number(page: Page, number: Locator, other: Locator) -> None:
+    """The explanation of the number with the focus stays when the page scrolls."""
+    window = page.viewport_size
+    assert window is not None
+    page.locator("table.compare").evaluate("node => { node.dataset.wide = ''; }")
+    page.set_viewport_size({"width": 390, "height": 450})
+    # The page is drawn again for its width, and the focus then brings the number into sight.
+    expect(page.locator("[data-wide]")).to_have_count(0)
+    other.focus()
+    number.focus()
+    tooltip = page.get_by_role("tooltip")
+    words = tooltip.inner_text().split()
+    assert words
+
+    def scroll(by: int) -> None:
+        number.evaluate(
+            """(node, by) => new Promise(done => {
+              let host = node.parentElement;
+              while (host.scrollHeight <= host.clientHeight + 200) host = host.parentElement;
+              host.addEventListener("scroll", () => requestAnimationFrame(done), { once: true });
+              host.scrollTop += by;
+            })""",
+            by,
+        )
+
+    def beside() -> None:
+        mark, box = number.bounding_box(), tooltip.bounding_box()
+        assert mark is not None and box is not None
+        below = box["y"] - mark["y"] - mark["height"]
+        above = mark["y"] - box["y"] - box["height"]
+        assert min(abs(below - 6), abs(above - 6)) < 2, (mark, box)
+
+    beside()
+    scroll(20)
+    expect(tooltip).to_be_visible()
+    beside()
+    scroll(1000)
+    expect(tooltip).to_have_count(0)
+    expect(number).to_have_accessible_description(" ".join(words))
+    scroll(-1000)
+    expect(tooltip).to_be_visible()
+    # More can be drawn above the number without a scroll.
+    number.evaluate(
+        """node => new Promise(done => {
+          const more = document.createElement("div");
+          more.style.blockSize = "24px";
+          more.className = "more";
+          node.closest("section.page").prepend(more);
+          requestAnimationFrame(() => requestAnimationFrame(done));
+        })"""
+    )
+    beside()
+    page.locator("section.page > .more").evaluate("node => node.remove()")
+    # One that the mouse has opened closes, and gives way to that of the focus.
+    other.hover()
+    expect(page.locator("#tip")).to_be_visible()
+    expect(page.locator("#tip-focus")).to_be_hidden()
+    scroll(20)
+    expect(page.locator("#tip")).to_have_count(0)
+    expect(number).to_have_accessible_description(" ".join(words))
+    page.mouse.move(1, 1)
+    page.set_viewport_size(window)
+
+
+def walk_study(page: Page) -> None:
+    room = page.locator(".study-map-room")
+    expect(room.locator("[data-key]").first).to_be_visible()
+    design = button(page.locator("table.compare"), "large")
+    press(design)
+    expect(design).to_be_focused()
+    chosen = page.url
+
+    row = page.locator("tr[data-metric]").first
+    stops = row.locator("[data-tip]")
+    assert stops.count() > 2
+    expect(row.locator("[data-tip][tabindex='0']")).to_have_count(1)
+    stops.first.focus()
+    page.keyboard.press("ArrowRight")
+    expect(stops.nth(1)).to_be_focused()
+    expect(page.get_by_role("tooltip")).to_be_visible()
+    scroll_number(page, stops.nth(1), stops.first)
+
+    press(button(page, "More metrics"))
+    fewer = button(page, "Fewer metrics")
+    expect(fewer).to_be_focused()
+    expect(fewer).to_be_in_viewport(ratio=1)
+    page.keyboard.press("Enter")
+    expect(button(page, "More metrics")).to_be_focused()
+
+    # The map is drawn again when the page has been read.
+    expect(page.locator("footer.status")).not_to_contain_text("Loading")
+    expect(room.locator("[data-key]").first).to_be_visible()
+    page.locator("header.top button.file").focus()
+    page.keyboard.press("Shift+Tab")
+    expect(button(page, "Skip to the map")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(room.locator("[data-key]:focus")).to_have_count(1)
+    page.keyboard.press("Enter")
+    expect(room.locator(".chosen")).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(room.locator(".chosen")).to_have_count(0)
+    expect(page).to_have_url(chosen)
+
+    press(link(page, "Demands"))
+    offered = page.get_by_role("columnheader", name="Offered")
+    for order in ("descending", "ascending"):
+        press(offered.get_by_role("button"))
+        expect(offered).to_have_attribute("aria-sort", order)
+        expect(offered.get_by_role("button")).to_be_focused()
+    demand = page.locator(".study-rows tbody th a").nth(1)
+    name = demand.inner_text()
+    press(demand)
+    expect(link(page, "All demands")).to_be_visible()
+    expect(page.locator(".study-rows")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(link(page, name)).to_be_focused()
+    expect(offered).to_have_attribute("aria-sort", "ascending")
+
+
+def walk_narrow(page: Page) -> None:
+    """On a narrow page a card covers the outline that it was opened from."""
+    page.set_viewport_size({"width": 390, "height": 844})
+    press(model_outline(page))
+    links = page.locator("[data-address='list/links']")
+    press(links)
+    expect(page.locator("aside.side")).to_be_focused()
+    expect(links).to_be_hidden()
+    page.keyboard.press("Escape")
+    expect(links).to_be_focused()
+
+
 def check_keyboard(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -4418,6 +4961,49 @@ def check_keyboard(
             press(button(page, "Undo"))
             expect(button(page, "Save")).to_be_disabled()
     print("PASS Files, Help and a structural edit work from the keyboard", flush=True)
+
+    walked = root / "keyboard-walk"
+    walked.mkdir()
+    source = walked / "walk.yaml"
+    source.write_text(KEYBOARD_MODEL, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "keyboard-walk-ui", source) as page:
+        expect(page.locator("svg.drawing:visible [data-key]").first).to_be_visible()
+        walk_model(page)
+        press(button(page, "Run"))
+        walk_results(page)
+        # The mouse opens the same card and moves no focus.
+        page.get_by_role("link", name="Model", exact=True).click()
+        page.locator("[data-address='failures/one']").click()
+        expect(page.locator("aside.side")).to_be_visible()
+        expect(page.locator("aside.side")).not_to_be_focused()
+        page.go_back()
+        title = page.get_by_role("heading", level=1)
+        page.get_by_role("main").get_by_role("link", name="M – P", exact=True).click()
+        expect(title).to_have_text("M – P fails")
+        # A card that the mouse has opened leads nowhere back, and a link pressed with it leaves the arrow keys alone.
+        tab_to(page, page.locator(".case svg.drawing:visible g.mark").first)
+        links = page.get_by_role("navigation", name="Parts of the case")
+        link(links, "Links").click()
+        page.keyboard.press("ArrowRight")
+        expect(title).not_to_have_text("M – P fails")
+        expect(link(links, "Links")).to_be_focused()
+        page.mouse.click(700, 100)
+        page.keyboard.press("ArrowLeft")
+        expect(title).to_have_text("M – P fails")
+        page.get_by_role("link", name="Model", exact=True).click()
+        page.locator("aside.side").get_by_role("button", name="Close").click()
+        walk_narrow(page)
+    plan = publish_study(entrypoint, root / "keyboard-study", GROUPED_STUDY)
+    with workspace(
+        browser,
+        entrypoint,
+        root / "keyboard-study-ui",
+        plan.parent,
+        address=f"/#/study?record={plan.name}",
+    ) as page:
+        progress(page, "2 of 2 runs finished")
+        walk_study(page)
+    print("PASS the focus stays with a person who has no mouse", flush=True)
 
 
 def check_draft_recovery(
@@ -5218,20 +5804,54 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     project.mkdir()
     source = project / "one.yaml"
     source.write_text(MODEL, encoding="utf-8")
-    with workspace(browser, entrypoint, root / "refresh-ui", project) as page:
-        model_file(page, source.name)
-        page.locator("button[data-action=file]").click()
-        menu = page.get_by_role("menu", name="Files")
-        fresh = menu.get_by_role("menuitem", name="new.run.json", exact=True)
-        expect(fresh).to_have_count(0)
-        answer = run_jobs(
-            [ModelJob("new", source, project / "new.run.json", workers=1)]
-        )
-        assert answer["new"].status == "completed", answer["new"].reason
-        menu.get_by_role("menuitem", name="Read the folder again", exact=True).click()
-        expect(fresh).to_be_visible()
-        fresh.click()
-        expect(answers(page)).to_be_visible()
+    folder = project / "results-0976440000000000"
+    folder.mkdir()
+    record = folder / "1.run.json"
+    ready = run_jobs([ModelJob("saved", source, record, workers=1)])
+    assert ready["saved"].status == "completed", ready["saved"].reason
+    saved_at = 1798398120  # 27 December 2026 at 19:02 UTC
+    os.utime(record, (saved_at, saved_at))
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"refresh-ui-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, source.name)
+            page.locator("button[data-action=file]").click()
+            menu = page.get_by_role("menu", name="Files")
+            label = page.evaluate(
+                """ms => `one.yaml, ${new Date(ms).toLocaleString('en-GB', {
+              day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+            })}`""",
+                saved_at * 1000,
+            )
+            saved = menu.get_by_title(folder.name, exact=True)
+            expect(saved).to_have_text(label)
+            saved.click()
+            child = menu.get_by_title(f"{folder.name}/{record.name}", exact=True)
+            expect(child).to_have_text(label)
+            child.click()
+            expect(page).to_have_url(
+                re.compile(r"record=results-0976440000000000(?:/|%2F)1\.run\.json")
+            )
+            expect(answers(page)).to_be_visible()
+            page.locator("button[data-action=file]").click()
+            menu.get_by_role("menuitem", name="../", exact=True).click()
+            menu.get_by_role("menuitem", name=source.name, exact=True).click()
+            page.locator("button[data-action=file]").click()
+            fresh = menu.get_by_title("new.run.json", exact=True)
+            expect(fresh).to_have_count(0)
+            answer = run_jobs(
+                [ModelJob("new", source, project / "new.run.json", workers=1)]
+            )
+            assert answer["new"].status == "completed", answer["new"].reason
+            menu.get_by_role(
+                "menuitem", name="Read the folder again", exact=True
+            ).click()
+            expect(fresh).to_have_text(re.compile(r"^one\.yaml, "))
+            fresh.click()
+            expect(answers(page)).to_be_visible()
+            (project / "new.run.json").unlink()
     print(
         "PASS the file menu refresh finds and opens a new external answer", flush=True
     )
@@ -5253,6 +5873,8 @@ SECTIONS = {
     "model-immediate-save": lambda *args: check_model_immediate_edit(*args, "save"),
     "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
+    "recipe-card": check_recipe_card,
+    "deletion-notice": check_deletion_notice,
     "model-frame": check_model_frame,
     "census-choice": check_census_choice,
     "study-growth": check_study_growth,

@@ -17,6 +17,7 @@ class Node {
   addEventListener() {}
   contains() { return false; }
   matches() { return false; }
+  querySelectorAll() { return []; }
   get list() { return (this.attributes.class ?? "").split(" "); }
   find(wanted) { return this.children.flatMap(one => one instanceof Node ? [...wanted(one) ? [one] : [], ...one.find(wanted)] : []); }
   up(wanted) { return !this.parent || wanted(this.parent) ? this.parent : this.parent.up(wanted); }

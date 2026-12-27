@@ -8,12 +8,6 @@ from dataclasses import dataclass
 from json import dumps
 from typing import TYPE_CHECKING
 
-from ._draws import demand_difference as draw_difference
-from ._failure_laws import _digest
-from ._planned import _UnavailableDemand
-from ._question_definition import definition, demand_facts, same_definition
-from ._traffic import rounding, rounding_view
-
 if TYPE_CHECKING:
     from ._screen_data import Object, ScreenRow
     from ._screen_study import ScreenStudy
@@ -41,6 +35,9 @@ def question_facts(
     from netlab_model import question_dependencies
 
     from ._comparison import curve_facts
+    from ._failure_laws import _digest
+    from ._planned import _UnavailableDemand
+    from ._question_definition import definition, demand_facts
     from ._view_summary import answer_readings, limit_text, limit_view
     from .metrics.model import (
         _placement_availability,
@@ -221,6 +218,8 @@ def same_question(
     other: ScreenRow | None,
     chosen: QuestionScope,
 ) -> bool:
+    from ._question_definition import same_definition
+
     if own is None or other is None or scope.study != chosen.study:
         return False
     a = scope_facts(own, scope).get("definition")
@@ -244,6 +243,9 @@ def same_point(
 
 
 def demand_difference(own: Object, other: Object) -> str | None:
+    from ._draws import demand_difference as draw_difference
+    from ._traffic import rounding
+
     if reason := own.get("demand_reason") or other.get("demand_reason"):
         return f"The offered demand is unknown: {reason}"
     a, b = own.get("demand"), other.get("demand")
@@ -265,6 +267,8 @@ def demand_difference(own: Object, other: Object) -> str | None:
 
 def demand_rounding(own: Object, other: Object) -> Object | None:
     """How two rows rounded one demand, if they differ in nothing else."""
+    from ._traffic import rounding, rounding_view
+
     if own.get("demand") is None or other.get("demand") is None:
         return None
     if demand_difference(own, other):
