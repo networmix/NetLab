@@ -161,7 +161,9 @@ and with `random_failures` over time.
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
 - **Limits of a calculation**: a study can have more than 32 rows, and the deadline of 180
-  seconds for all of them is gone. A row still has 60 seconds to solve and 30 to build.
+  seconds for all of them is gone. Each row has 60 seconds to solve and 60 seconds to
+  build in a draft or a run. In 0.11.0, the build limits were 10 seconds in a draft
+  and 30 seconds in a run.
   `--solve-seconds` raises the first up to 3600 and `--build-seconds` the second up to 600.
   Rows run one at a time, or up to six together with `--rows-at-once`, each with a memory
   budget of 3 GiB.

@@ -1229,7 +1229,7 @@ def _parser() -> _Parser:
         "--build-seconds",
         type=int,
         metavar="SECONDS",
-        help="Recipe build time (1–600 s, default: 30 for a run, 10 for a draft, "
+        help="Recipe build time (1–600 s, default: 60 for a row in a draft or a run, "
         "600 for a map from Census data)",
     )
     ui.add_argument(
