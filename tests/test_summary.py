@@ -782,6 +782,13 @@ def test_a_worst_case_among_answered_cases_only_says_so(tmp_path, monkeypatch):
     for name in ("worst.lost", "largest.lost_share"):
         reading = answer["metrics"][name]
         assert reading["before"]["bound"] == "at_least" and reading["delta"] is None
+    # What else the worst answered case delivered would pass for that of the worst one.
+    assert {name for name in answer["metrics"] if name[:6] == "worst."} == {
+        "worst.lost"
+    }
+    # The case without an answer has only its weight on both sides.
+    total = len(answer["cases"])
+    assert answer["compared_cases"] == {"known": total - 1, "total": total}
 
 
 def test_each_statement_of_a_scale_line_has_a_field():

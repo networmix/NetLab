@@ -15,7 +15,17 @@ MODEL = Path(__file__).parent / "data/models/timed_loads.yaml"
 EVERY = {"links": "**", "any": "all"}
 
 
-def publish(folder, name, monkeypatch, *, budget=None, horizon=100, rate=10):
+def publish(
+    folder,
+    name,
+    monkeypatch,
+    *,
+    budget=None,
+    horizon=100,
+    rate=10,
+    delivery=True,
+    outages=(),
+):
     """Run one failure that is over at once and one that takes longer."""
     from netlab_sim import frontend
 
@@ -28,6 +38,8 @@ def publish(folder, name, monkeypatch, *, budget=None, horizon=100, rate=10):
     document["questions"]["timed"].update(
         failures=["all", "node", "each"], horizon=horizon
     )
+    if outages:
+        document["questions"]["timed"]["outages"] = [*outages]
     source = folder / f"{name}.yaml"
     source.write_text(yaml.safe_dump(document))
     job = ModelJob(
@@ -35,7 +47,7 @@ def publish(folder, name, monkeypatch, *, budget=None, horizon=100, rate=10):
         source,
         folder / f"{name}.run.json",
         workers=1,
-        time_outputs=TimeSelection(delivery=True),
+        time_outputs=TimeSelection(delivery=delivery),
     )
     with monkeypatch.context() as patch:
         if budget is not None:
@@ -122,3 +134,42 @@ def test_a_stopped_run_does_not_hide_the_others(tmp_path, monkeypatch):
     assert "1 of 2 cases compared: incomplete time window" in text
     # Nothing is left to compare where the only run stopped.
     assert "No comparison: incomplete time window" in text
+
+
+def test_a_case_without_a_difference_is_not_counted(tmp_path, monkeypatch):
+    # Without delivery and before the routes settle no reading is left but the weight.
+    short = publish(tmp_path, "short", monkeypatch, horizon=40, delivery=False)
+    answers, _ = compared(short, short)
+    given = {
+        study: [
+            any(
+                one["delta"] is not None
+                for name, one in case["metrics"].items()
+                if name != "weight"
+            )
+            for case in answer["cases"]
+        ]
+        for study, answer in answers.items()
+    }
+    # Only the failure of the node without links is over at once.
+    assert (given["all"], given["node"], sum(given["each"])) == ([False], [False], 1)
+    for study, answer in answers.items():
+        counts = {"known": sum(given[study]), "total": len(given[study])}
+        assert answer["compared_cases"] == counts
+
+
+def test_the_schedule_is_the_declared_one(tmp_path, monkeypatch):
+    outages = [{"failures": "node", "start": 60, "end": 80}]
+    # The run of all links stops before the outage starts.
+    whole = publish(tmp_path, "whole", monkeypatch, outages=outages)
+    stopped = publish(tmp_path, "stopped", monkeypatch, budget=6, outages=outages)
+    other = [{"failures": "node", "start": 61, "end": 80}]
+    moved = publish(tmp_path, "moved", monkeypatch, outages=other)
+    answers, _ = compared(whole, stopped)
+    assert not netlab.read_run(stopped)["timed"].time_studies[0].runs[-1].complete
+    for answer in answers.values():
+        assert answer["before"]["outages"] == answer["after"]["outages"] != []
+        assert answer["reason"] == "incomplete time window"
+    answers, _ = compared(whole, moved)
+    reasons = {answer["reason"] for answer in answers.values()}
+    assert reasons == {"different outage schedules"}
