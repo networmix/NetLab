@@ -712,6 +712,16 @@ def _check_time_answer(
                 "observation.document recovery",
                 "does not match settings.time_outputs or baseline status",
             )
+        if recovery and any(
+            "controller" not in change
+            and "event" in change
+            and row["events"][change["event"]]["kind"] == "tunnels_installed"
+            for change in row["recovery"]["changes"]
+        ):
+            raise RecordError(
+                "The tunnel recovery trace was made by an earlier build. Rerun the job.",
+                "record-version",
+            )
         if ("tables_at" in row) != bool(offsets) or [
             read_fraction(at["instant"]) for at in row.get("tables_at", ())
         ] != offsets:

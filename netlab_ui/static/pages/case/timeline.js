@@ -7,7 +7,7 @@ import { text } from "./text.js";
 const causes = ["down", "loop", "no_route", "capacity"];
 /** The color of a kind of step. */
 export const lookOf = { detection: "detection", hold: "detection", link_down: "detection", member_up: "detection", flooding: "propagation", bgp_update: "propagation", hello: "propagation",
-  discovery: "session", adjacency: "session", session: "session", spf: "computation", bgp_decision: "computation", route_delete: "deletion", controller_read: "controller", controller: "controller", fib_update: "install" };
+  discovery: "session", adjacency: "session", session: "session", spf: "computation", bgp_decision: "computation", route_delete: "deletion", controller_read: "controller", controller: "controller", tunnel_installation: "install", fib_update: "install" };
 export const causeName = cause => text.causes[cause] ?? cause;
 /** The class of a cause. A cause that this page does not know has a color of its own. */
 export const causeLook = cause => causes.includes(cause) ? `cause-${cause}` : "cause-other";
@@ -61,7 +61,7 @@ export function createTimeline({ course, down = [], origin = 0, healthy, drawn, 
         svg("title", {}, overlap ? `${said}. ${overlap}` : said),
         svg("rect", { class: "row", x: 0, y: from, width, height: row }),
         ...update.steps.map(step => svg("rect", { class: `step ${lookOf[step.kind]}`, x: x(step.start), y: from + drop, width: Math.max(1.5, x(step.end) - x(step.start) - 1), height: 12 },
-          svg("title", {}, `${text.steps[step.kind] ?? step.kind}, ${[step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")}: ${time(step.duration, unit)}`))),
+          svg("title", {}, [`${text.steps[step.kind] ?? step.kind}, ${[step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")}: ${time(step.duration, unit)}`, text.stepHelp[step.kind]?.join(" ")].filter(Boolean).join("\n")))),
         ...small ? [svg("text", { class: "tail", x: 0, y: base }, short(said, 44))]
           : [svg("text", { class: "tail", x: 0, y: base }, short(update.node, 15)), svg("text", { class: "tail", x: width - right + 8, y: base }, after)]);
       line.addEventListener("click", () => onPick(update));

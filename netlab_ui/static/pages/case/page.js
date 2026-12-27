@@ -155,12 +155,12 @@ export function mount(host, app) {
   function usual() {
     const { row, time: course, is_healthy: healthy } = known.failure;
     if (healthy) return "before";
-    // A run that ended before convergence has nothing after it.
-    if (course && course.settled === null) return row.during?.lost > 0 ? worst() : instants().at(-1).exact;
+    if (course && !hasAfter(course)) return row.during?.lost > 0 ? worst() : instants().at(-1).exact;
     const last = row.simulated ?? row.after;
     if (!course || last?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
   }
+  const hasAfter = course => !course || (course.settled !== null && course.settled < course.end);
   const worst = () => known.failure.time.worst_at ?? instants()[0].exact;
   /** The last instant at which something changed, up to a time. The network stays as it was then. */
   const before = when => (instants().findLast(one => one.at <= when) ?? instants()[0]).exact;
@@ -184,7 +184,7 @@ export function mount(host, app) {
     if (healthy) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? crowded() ? text.when.beforePeriod : text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
+    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? crowded() ? text.when.beforePeriod : text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...hasAfter(course) ? [["after", stands() ? text.when.draw : text.when.after]] : []];
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.settled_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now) - origin(), units.time)), walk(1, "›", text.later)) : "");
@@ -277,10 +277,12 @@ export function mount(host, app) {
     if (whole) return element("div", { class: "figures" }, metric(least, after ? percent(after.share) : text.notRecorded), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
     const lost = course?.volume > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(course.volume, units.rate, units.time) }, volume(course.volume, units.rate, units.time))) : "";
-    return element("div", { class: "figures" }, course?.whole_run ? lost : "", metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
+    const unfinished = course?.whole_run && course.end < course.whole_run.end ? text.interrupted : text.unfinished;
+    const afterLabel = course && course.settled === course.end ? text.periodEndedAtConvergence : unfinished;
+    return element("div", { class: "figures" }, course?.whole_run ? lost : "", metric("loss_after", after ? percent(after.share) : recorded ? afterLabel : text.notRecorded),
       stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded),
       differs(row) ? metric("loss_simulated", percent(simulated.share)) : "",
-      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time)) : "", placed, base > 0 ? metric(least, percent(base)) : "",
+      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? unfinished : time(settled, units.time)) : "", placed, base > 0 ? metric(least, percent(base)) : "",
       course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "");
   }
   /** Whether the simulation ended with another loss than the placement has. */

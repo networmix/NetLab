@@ -15,6 +15,7 @@ from ._failure_over_time import (
 from ._losses import LossBreakdown, LossRow, losses
 from ._preview import PreviewStep
 from ._recovery import (
+    ControllerInstallation,
     NextHop,
     Recovery,
     RecoveryPath,
@@ -132,6 +133,7 @@ __all__ = [
     "Route",
     "RouteTunnel",
     "RoutingChange",
+    "ControllerInstallation",
     "Run",
     "RunHeader",
     "StaticSelection",

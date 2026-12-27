@@ -42,6 +42,7 @@ from ._losses import _identity, losses
 from ._place_names import PlaceNames
 from ._question_traffic import stated, traffic_share
 from ._recovery import _Walks
+from ._run_course import controller_events
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import operation_label, phase_reader, timeline_facts
 from ._time_losses import operation_events
@@ -318,7 +319,7 @@ class Course:
                 for change in needed:
                     key = last, change.node
                     groups[key].append(leaf)
-                    caused.setdefault(key, change.step)
+                    caused.setdefault(key, change)
         ordered = sorted(groups, key=lambda key: (-key[0], -len(groups[key]), key[1]))
         return [
             {
@@ -331,9 +332,39 @@ class Course:
             for key in ordered
         ], overlap
 
-    def steps(self, step: int | None) -> list[dict]:
+    def steps(self, change: RoutingChange) -> list[dict]:
         assert self.recovery is not None
-        return [self._step(one) for one in self.recovery.chain(step)]
+        if change.controller is not None:
+            return self._controller_steps(change)
+        return [self._step(one) for one in self.recovery.chain(change.step)]
+
+    def _controller_steps(self, change: RoutingChange) -> list[dict]:
+        controller = change.controller
+        assert controller is not None
+        read, ready = controller.read.amount, controller.ready.amount
+        stages: list[tuple[str, str | None, Fraction, Fraction]] = []
+        if (events := controller_events(self.timed, controller)) is not None:
+            stages.append(("controller_read", None, events[1], read))
+        stages.extend(
+            (
+                ("controller", None, read, ready),
+                ("tunnel_installation", change.node, ready, change.instant.amount),
+            )
+        )
+
+        return [
+            {
+                "kind": kind,
+                "node": node,
+                "to": None,
+                "link": None,
+                "start": _number(start),
+                "end": _number(end),
+                "duration": _number(end - start),
+            }
+            for kind, node, begin, finish in stages
+            if (start := max(self.start, begin)) < (end := min(self.end, finish))
+        ]
 
     @staticmethod
     def _step(step: RecoveryStep) -> dict:
@@ -585,7 +616,11 @@ class Course:
     def fullest(self, topology: Topology) -> dict | None:
         """The fullest link direction once routes have stopped changing, as of a case."""
         settled = self.followed.settled
-        rows = None if settled is None else self.loads(settled)
+        rows = (
+            None
+            if settled is None or not self.followed.has_after
+            else self.loads(settled)
+        )
         if not rows:
             return None
         direction = min(
@@ -1803,7 +1838,7 @@ class Failures:
             ],
             "settled": None if part.settled is None else _number(part.settled),
             "settled_at": None
-            if part.settled is None or not course.instants
+            if part.settled is None or not part.has_after or not course.instants
             else instant(
                 course.instants[max(0, bisect_right(course.instants, part.settled) - 1)]
             ),
@@ -2279,7 +2314,13 @@ class Failures:
         elif at == "after":
             if course is not None:
                 if course.followed.settled is None:
+                    if course.end < course.timed.covered[1].amount:
+                        raise ValueError(
+                            "Routes were still changing when the next event began"
+                        )
                     raise ValueError("Routes were still changing when the run ended")
+                if not course.followed.has_after:
+                    raise ValueError("The period ended at convergence")
                 when = course.instants[-1]
         elif course is not None and course.before is not None:
             when = course.before

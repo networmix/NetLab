@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from .results import Quantity, _LossByReason
 
 if TYPE_CHECKING:
-    from ._recovery import Recovery
+    from ._recovery import ControllerInstallation, Recovery
     from .results import TimeRun
 
 
@@ -36,7 +36,7 @@ class ConvergencePeriod:
 
     start: Quantity
     settled: Quantity | None
-    """The last route change (the start if none changed), or None if cut by the run."""
+    """The last route change (the start if none changed), or None if interrupted."""
     end: Quantity
     events: tuple[int, ...]
     """Places in ``TimeRun.events`` of the events that changed the network."""
@@ -165,10 +165,49 @@ def _peaks(run: TimeRun, cuts: list[Fraction]) -> dict[int, DirectionPeak]:
     return peaks
 
 
+def _changes_network(event: Mapping[str, object]) -> bool:
+    # Redundant actions can change the network together without an individual effect.
+    return ("change" in event or "batch" in event) and (
+        event.get("work_effect") != "none" or bool(event.get("change"))
+    )
+
+
+def _controller_moments(run: TimeRun) -> tuple[Fraction, ...]:
+    from netlab_model import read_fraction
+
+    return tuple(
+        sorted(
+            {
+                read_fraction(event["instant"])
+                for event in run._row["events"]
+                if _changes_network(event)
+            }
+        )
+    )
+
+
+def controller_events(
+    run: TimeRun, installation: ControllerInstallation
+) -> tuple[Fraction, Fraction] | None:
+    """First and last recorded network events between consecutive reads."""
+    from netlab_model import read_fraction
+
+    read = installation.read.amount
+    moments = run._keep("controller_moments", _controller_moments)
+    first = 0
+    if installation.cycle > 1:
+        period = read_fraction(run._row["run"]["controller"]["period"])
+        first = bisect_right(moments, read - period)
+    stop = bisect_right(moments, read)
+    if first < stop:
+        return moments[first], moments[stop - 1]
+    return None
+
+
 def routing_periods(
     run: TimeRun,
     recovery: Recovery | None,
-) -> tuple[tuple[Fraction, Fraction, Fraction, tuple[int, ...]], ...] | None:
+) -> tuple[tuple[Fraction, Fraction | None, Fraction, tuple[int, ...]], ...] | None:
     """Cuts and settling instants without reading traffic or loads."""
     from netlab_model import read_fraction
 
@@ -179,13 +218,10 @@ def routing_periods(
         return ()
     raw_events = run._row["events"]
     instants = [read_fraction(event["instant"]) for event in raw_events]
-    # Redundant actions can change the network together without an individual effect.
     triggers = [
         index
         for index, event in enumerate(raw_events)
-        if instants[index] < finish
-        and (event.get("work_effect") != "none" or event.get("change"))
-        and ("change" in event or "batch" in event)
+        if instants[index] < finish and _changes_network(event)
     ]
 
     # Use the cause of each change to assign it to a period. A change at the
@@ -203,15 +239,18 @@ def routing_periods(
         origins.append(origin)
         windows[origin] = max(windows.get(origin, origin), step.end.amount)
     changes: list[tuple[Fraction, Fraction]] = []
+    reads: dict[int, tuple[Fraction, Fraction] | None] = {}
     for change in recovery.changes:
-        origin = (
-            instants[change.event]
-            if change.event is not None
-            else change.instant.amount
-            if change.step is None
-            else origins[change.step]
-        )
         at = change.instant.amount
+        if (controller := change.controller) is not None:
+            if controller.cycle not in reads:
+                reads[controller.cycle] = controller_events(run, controller)
+            events = reads[controller.cycle]
+            origin = at if events is None else events[1]
+        elif change.event is not None:
+            origin = instants[change.event]
+        else:
+            origin = at if change.step is None else origins[change.step]
         changes.append((origin, at))
         windows[origin] = max(windows.get(origin, origin), at)
 
@@ -243,8 +282,22 @@ def routing_periods(
         index = bisect_right(cuts, origin) - 1
         latest[index] = max(latest.get(index, at), at)
 
+    # Earlier periods still waiting for a read end when a new event takes over.
+    interrupted: set[int] = set()
+    for events in reads.values():
+        if events is not None:
+            first, last = events
+            interrupted.update(
+                range(bisect_right(cuts, first) - 1, bisect_right(cuts, last) - 1)
+            )
+
     return tuple(
-        (start, min(end, latest.get(index, start)), end, tuple(event_groups[index]))
+        (
+            start,
+            None if index in interrupted else min(end, latest.get(index, start)),
+            end,
+            tuple(event_groups[index]),
+        )
         for index, (start, end) in enumerate(pairwise(cuts))
     )
 
@@ -262,12 +315,13 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
     unit = run.rate_unit, run.time_unit
     found = []
     for index, (start, settled, end, events) in enumerate(windows):
-        reached = index < len(windows) - 1 or run.convergence is not None
+        if index == len(windows) - 1 and run.convergence is None:
+            settled = None
         lost_before = lost_after = excused = None
         if integral is not None:
             left, excused_left = integral(start)
             right, excused_right = integral(end)
-            if reached:
+            if settled is not None:
                 middle, _ = integral(settled)
                 lost_before = Quantity(middle - left, unit)
                 lost_after = Quantity(right - middle, unit)
@@ -277,7 +331,7 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
         found.append(
             ConvergencePeriod(
                 Quantity(start, run.time_unit),
-                Quantity(settled, run.time_unit) if reached else None,
+                None if settled is None else Quantity(settled, run.time_unit),
                 Quantity(end, run.time_unit),
                 events,
                 lost_before,

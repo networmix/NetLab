@@ -507,7 +507,7 @@ def time_losses(
         *unknown_routes,
         *operations.entries,
     }
-    boundaries.update(window[1] for window in windows)
+    boundaries.update(settled for _, settled, _, _ in windows if settled is not None)
     no_failure = operation = unknown = bgp_unknown = Fraction(0)
     causes_known = True
     prior_loss: bool | None = False
@@ -538,7 +538,7 @@ def time_losses(
         period = _window_key(start, end)
         if period_filter is not None and period != period_filter:
             continue
-        rebuilding = instant < settled
+        rebuilding = settled is None or instant < settled
         unknown_period = periods is None and uncertain_since <= instant < certain_again
         failed, unresolved = failures.participants(
             rebuilding=rebuilding,

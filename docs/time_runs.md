@@ -171,10 +171,16 @@ routing recovered:
   in each interval.
 - `convergence_periods` divides the run into half-open intervals, each with the events
   that started it and the loss before and after forwarding settled. A change at the
-  right end belongs to the period of its cause. The losses of all periods add up to
-  `TimeRun.lost` and need the delivery. If the run ends while forwarding is still
-  converging, the last period puts all its loss in `lost_before` and has no
-  `settled` or `lost_after` value. With recorded loads, `peak` has the most
+  right end belongs to the period of its cause. When a controller cycle changes
+  forwarding, its wait and convergence begin at the last network event after the
+  preceding read and no later than its own read. An event during computation or
+  installation joins that period. Earlier events in the same read window keep
+  their periods. If a new event ends one of those periods before the read, the
+  period is interrupted while waiting for the controller. An interrupted period,
+  including one cut short by the end of the run, puts all its loss in `lost_before`
+  and has no `settled` or `lost_after` value. If the cycle changes no routes, the
+  periods settle with the IGP. The losses of all periods add up to `TimeRun.lost`
+  and need the delivery. With recorded loads, `peak` has the most
   utilized direction with its load, capacity and instant.
 
 A static case or time run of a saved record has a `ref`, and `Run.case(ref)` finds it

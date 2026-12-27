@@ -22,7 +22,7 @@ from netlab._screen_data import pack_summary, summarize, unpack_summary
 from netlab._screen_groups import FailureGroups
 from netlab._view_moment import steps
 from netlab.artifacts import fingerprint
-from netlab.run_record import _content_digest
+from netlab.run_record import RecordError, _content_digest
 from netlab.views import RunExplorer
 
 pytest.importorskip("netlab_sim")
@@ -162,6 +162,222 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
     assert run["row"] == view["row"]
     with pytest.raises(ValueError, match="either a case or a run"):
         small.failure("static", case=1, run=1)
+
+
+@pytest.mark.parametrize(
+    ("phase", "delay", "fib", "recovery", "steps"),
+    [
+        (
+            5,
+            0.5,
+            1,
+            6.5,
+            [
+                ("controller_read", 0, 5),
+                ("controller", 5, 5.5),
+                ("tunnel_installation", 5.5, 6.5),
+            ],
+        ),
+        (
+            0.5,
+            0.5,
+            1,
+            7,
+            [
+                # This failure was before the preceding read.
+                ("controller", 5.5, 6),
+                ("tunnel_installation", 6, 7),
+            ],
+        ),
+        (
+            5,
+            0.5,
+            10,
+            12,
+            [
+                ("controller_read", 0, 5),
+                ("controller", 5, 5.5),
+                ("tunnel_installation", 5.5, 12),
+            ],
+        ),
+        (
+            5,
+            6,
+            1,
+            12,
+            [
+                ("controller_read", 0, 5),
+                ("controller", 5, 11),
+                ("tunnel_installation", 11, 12),
+            ],
+        ),
+    ],
+)
+def test_tunnel_steps_follow_the_installed_cycle(
+    tmp_path, phase, delay, fib, recovery, steps
+):
+    model = _tunnel_model(phase, delay, fib)
+    view = _publish(tmp_path, model, **_ALL).failure("timed", run=1)["time"]
+    (flow,) = view["flows"]["rows"]
+    assert flow["recovery_time"] == recovery
+    (update,) = view["last_updates"]
+    assert (update["node"], update["leaf"]) == ("A", ["big", 0])
+    assert [
+        (step["kind"], step["start"], step["end"]) for step in update["steps"]
+    ] == steps
+
+
+def _tunnel_model(phase, delay, fib):
+    model = yaml.safe_load(_MODEL)
+    model["domains"]["all"].update(
+        controller_period=5,
+        controller_delay=delay,
+        decision_delay=0,
+        meshes={
+            "gold": {
+                "demands": "big",
+                "count": 1,
+                "routing": "centralized_te",
+                "admission": "none",
+            }
+        },
+    )
+    model["rules"][0]["set"]["fib_update_time"] = fib
+    model["network"]["links"]["ac"]["capacity"] = model["network"]["links"]["cd"][
+        "capacity"
+    ] = 10
+    model["failures"]["one-link"] = {"links": "ab"}
+    model["questions"]["timed"].update(controller_phase=phase, horizon=40)
+    return model
+
+
+@pytest.mark.parametrize(
+    ("at", "start", "end"), [(0, 0, 40), (3, 3, 40), (8, 0, 40), (12, 0, 12)]
+)
+def test_controller_convergence_follows_the_last_event_before_read(
+    tmp_path, at, start, end
+):
+    model = _tunnel_model(5, 6, 1)
+    model["network"]["nodes"].update(U={}, V={})
+    model["network"]["links"]["uv"] = {"ends": ["U", "V"], "capacity": 10, "delay": 0}
+    model["failures"]["other"] = {"links": "uv"}
+    timed = model["questions"]["timed"]
+    del timed["failures"]
+    timed["outages"] = [
+        {"failures": "one-link", "start": 0},
+        {"failures": "other", "start": at},
+    ]
+
+    explorer = _publish(tmp_path, model, **_ALL)
+    run = read_run(tmp_path / "failures.run.json")["timed"].time_studies[0].runs[0]
+    periods = run.convergence_periods
+    assert periods is not None
+    if start:
+        interrupted = periods[0]
+        assert (interrupted.start.amount, interrupted.end.amount) == (0, start)
+        assert interrupted.settled is None and interrupted.lost_after is None
+        assert interrupted.lost_before.amount == 24
+        assert explorer.failure("timed", run=0, at="0")["time"]["settled"] is None
+        with pytest.raises(ValueError, match="when the next event began"):
+            explorer.failure_moment("timed", run=0, at="after", event="0")
+    period = periods[bool(start)]
+    assert (period.start.amount, period.settled.amount, period.end.amount) == (
+        start,
+        12,
+        end,
+    )
+    assert (period.lost_before.amount, period.lost_after.amount) == (
+        8 * (12 - start),
+        0,
+    )
+    assert sum(period.lost_before.amount for period in periods) == run.lost.amount == 96
+    view = explorer.failure("timed", run=0, at=str(start))["time"]
+    assert view["settled"] == 12
+    if end == 12:
+        assert view["settled_at"] is None
+    (update,) = view["last_updates"]
+    assert [(step["kind"], step["start"], step["end"]) for step in update["steps"]] == [
+        ("controller_read", start, 5),
+        ("controller", 5, 11),
+        ("tunnel_installation", 11, 12),
+    ]
+
+
+def test_a_record_from_before_per_router_installation_requires_a_rerun(tmp_path):
+    _publish(tmp_path, _tunnel_model(5, 0.5, 1), **_ALL)
+    path = tmp_path / "failures.run.json"
+    record = json.loads(path.read_text())
+    question = next(row for row in record["questions"] if row["name"] == "timed")
+    document = question["observation"]["document"]
+    run = document["answers"][0]["result"]["studies"][0]["runs"][-1]
+    event = next(
+        i for i, row in enumerate(run["events"]) if row["kind"] == "tunnels_installed"
+    )
+    (change,) = (row for row in run["recovery"]["changes"] if "controller" in row)
+    del change["controller"]
+    change["event"] = event
+    assert change["instant"] == run["events"][event]["instant"]
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    record["content_sha256"] = _content_digest(record)
+    path.write_text(json.dumps(record))
+
+    with pytest.raises(RecordError, match="earlier build.*Rerun the job") as error:
+        read_run(path)
+    assert error.value.issue["rule"] == "record-version"
+
+
+def test_a_controller_read_without_a_route_change_does_not_extend_convergence(tmp_path):
+    model = _tunnel_model(5, 6, 1)
+    model["failures"] = {"one-link": {"links": "ac"}, "other": {"links": "cd"}}
+    timed = model["questions"]["timed"]
+    del timed["failures"]
+    timed["outages"] = [
+        {"failures": "one-link", "start": 0},
+        {"failures": "other", "start": 4},
+    ]
+    _publish(tmp_path, model, **_ALL)
+    run = read_run(tmp_path / "failures.run.json")["timed"].time_studies[0].runs[-1]
+    assert run.recovery is not None
+    assert all(change.controller is None for change in run.recovery.changes)
+    assert all(event["kind"] != "tunnels_installed" for event in run.events)
+    first, second = run.convergence_periods
+    assert first.settled is not None and first.settled.amount < 4
+    assert first.end.amount == second.start.amount == 4
+    assert first.lost_after.amount == second.lost_after.amount == 0
+
+
+def test_work_keeps_its_own_loss_when_it_starts_before_the_controller_reads(tmp_path):
+    model = _tunnel_model(5, 6, 1)
+    model["domains"]["all"]["forwarding"]["routing"] = "open_r"
+    model["rules"][0]["set"]["switchover"] = False
+    model["network"]["nodes"]["U"] = {}
+    model["network"]["links"]["au"] = {"ends": ["A", "U"], "capacity": 10}
+    for link in model["network"]["links"].values():
+        link["delay"] = 1
+    model["failures"]["one-link"] = {"links": "au"}
+    model["maintenance"] = {
+        "job": {
+            "select": {"links": "ab"},
+            "duration": 20,
+            "phases": [{"effect": "down"}],
+            "windows": [{"start": 3, "end": 30}],
+        },
+    }
+    timed = model["questions"]["timed"]
+    del timed["failures"]
+    timed["outages"] = [{"failures": "one-link", "start": 0}]
+    timed["maintenance"] = ["job"]
+
+    _publish(tmp_path, model, **_ALL)
+    run = read_run(tmp_path / "failures.run.json")["timed"].time_studies[0].runs[-1]
+    outage, work, *_ = run.convergence_periods
+    assert outage.end.amount == work.start.amount == 3
+    assert outage.settled is None and outage.lost_before.amount == 0
+    assert work.settled is not None and work.lost_after.amount == 0
+    by_work = netlab.losses(run, by="operation")
+    (row,) = by_work.rows
+    assert row.lost.amount == row.alone.amount == work.lost_before.amount > 0
+    assert by_work.operation.amount == by_work.lost.amount == run.lost.amount
 
 
 def _load(view, wire):

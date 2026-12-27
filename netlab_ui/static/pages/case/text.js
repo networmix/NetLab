@@ -31,7 +31,7 @@ export const text = {
   rank: (at, all) => `${at} of ${all}`, previous: one => `Previous ${one}`, next: one => `Next ${one}`,
   studyList: "Study cases", readingList: "Reading the list of cases…", seed: value => `seed ${value}`,
   when: { title: "Time", before: "Before failure", beforeEvent: "Before the event", beforePeriod: "Before this period", mean: "Mean demand", draw: "This draw", during: "During convergence", now: time => `At ${time}`, after: "After convergence" },
-  earlier: "Earlier", later: "Later", unfinished: "Not reached before the end of the run", notTimed: "Not simulated", notRecorded: "Not recorded", unmoved: "–", span: (from, to) => `${from} to ${to}`,
+  earlier: "Earlier", later: "Later", unfinished: "Not reached before the end of the run", interrupted: "Interrupted by the next event", periodEndedAtConvergence: "Period ended at convergence", notTimed: "Not simulated", notRecorded: "Not recorded", unmoved: "–", span: (from, to) => `${from} to ${to}`,
   times: value => `${Number(Number(value).toPrecision(3))}×`, at: (name, when) => `${name}, ${when}`,
   find: "Find", found: n => many(n, "row"), nothing: "Nothing found", all: "Show all",
   history: { title: n => `Events (${n})`, name: "Events", first: n => `First ${n}` },
@@ -47,12 +47,16 @@ export const text = {
   steps: {
     detection: "Failure detection", link_down: "Link-down delay", member_up: "LAG member recovery", hold: "Hold timer", discovery: "Neighbor discovery", hello: "Hello propagation", adjacency: "Adjacency announcement",
     session: "BGP session establishment", flooding: "IGP flooding", spf: "SPF delay", route_delete: "Route delete delay", bgp_decision: "BGP decision process", bgp_update: "BGP UPDATE propagation",
-    controller_read: "Controller period", controller: "Controller delay", fib_update: "FIB update",
+    controller_read: "Wait for the controller", controller: "Controller computation", tunnel_installation: "Tunnel installation", fib_update: "FIB update",
   },
+  stepHelp: { tunnel_installation: [
+    "Can include waiting for a node further along the tunnel.",
+    "Can be shorter than fib_update_time when tunnels enter a table already being written.",
+  ] },
   // The settings of the model that these times come from.
   parameters: {
     detection: "detection_time", flooding: "delay", bgp_update: "delay", spf: "spf_delay", bgp_decision: "decision_delay", route_delete: "route_delete_delay",
-    controller_read: "controller_period", controller: "controller_delay", fib_update: "fib_update_time",
+    controller: "controller_delay", fib_update: "fib_update_time",
   },
   looks: { detection: "Detection", session: "Session setup", propagation: "Propagation", computation: "Route computation", deletion: "Delete delay", controller: "Controller", install: "FIB update" },
   finder: { label: "Find a link, node or demand", node: "Node", place: "Place", cable: "Cable", demand: name => `Demand ${name}`, asking: "Looking for demands…", more: n => `+ ${many(n, "demand")}` },

@@ -343,6 +343,13 @@ and with `random_failures` over time.
   largest scale of a `max_scale` question, with the links that hold it.
   When a demand needs several simultaneous forwarding updates to recover,
   each of those routers counts it.
+  For a tunnel, Last FIB update and Path show the wait for the controller,
+  its computation and installation from the cycle recorded at that router.
+  The steps show the part of each interval that falls within the selected period.
+  Loss during a controller cycle counts before convergence. The period starts
+  at the last network event before the cycle's read. Earlier periods cut short
+  by another event also count their loss before convergence. Records from early
+  builds that kept only the installation of the whole cycle require a rerun.
 - **Simulate** follows one failure over time from its page, or all failures of a question
   from Results. It asks for the times that the model lacks, says of each value whether it
   is an example, from the model or entered, and lists the lines of the file that will

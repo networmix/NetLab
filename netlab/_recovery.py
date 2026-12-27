@@ -45,6 +45,15 @@ class Route:
 
 
 @dataclass(frozen=True, slots=True)
+class ControllerInstallation:
+    """The controller cycle that supplied an installed tunnel change."""
+
+    cycle: int
+    read: Quantity
+    ready: Quantity
+
+
+@dataclass(frozen=True, slots=True)
 class RoutingChange:
     instant: Quantity
     node: str
@@ -53,6 +62,7 @@ class RoutingChange:
     step: int | None
     event: int | None
     cause: Literal["unknown"] | None
+    controller: ControllerInstallation | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,6 +434,14 @@ def recovery(run: TimeRun) -> Recovery | None:
 
         return Quantity(read_fraction(value), run.time_unit)
 
+    def installation(row: Mapping[str, Any]) -> ControllerInstallation | None:
+        controller = row.get("controller")
+        if controller is None:
+            return None
+        return ControllerInstallation(
+            controller["cycle"], time(controller["read"]), time(controller["ready"])
+        )
+
     initial: defaultdict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for row in raw["initial"]:
         initial[row["node"]].extend(row["routes"])
@@ -441,6 +459,7 @@ def recovery(run: TimeRun) -> Recovery | None:
                 row.get("step"),
                 row.get("event"),
                 row.get("cause"),
+                installation(row),
             )
             for row in raw["changes"]
         ),
