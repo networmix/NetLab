@@ -587,15 +587,16 @@ export function createWork(host, app) {
     status() {
       const { totals } = reading ?? {}, counts = totals?.nodes ? [["nodes", text.status.nodes(totals.nodes)], ["links", text.status.links(totals.links)]] : [];
       const edits = valid && desk.checked ? changes : [];
-      // A bulk capacity edit gets its three directions before the scalar totals.
       const scalar = ([name]) => ["nodes", "links", "traffic"].includes(name);
-      const summary = [...edits.filter(one => !scalar(one)), ...edits.filter(scalar)];
-      const openTotals = event => showEditTotals(summary, event.currentTarget), shown = summary.slice(0, 3), more = summary.length - shown.length;
+      const capacities = edits.filter(one => !scalar(one)), otherTotals = edits.filter(scalar);
+      const readings = new Map([...counts, ...otherTotals]);
+      const shown = capacities.slice(0, 3), more = capacities.length - shown.length;
+      const openTotals = event => showEditTotals([...capacities, ...otherTotals], event.currentTarget);
       const good = valid && !check.waiting && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const needsMap = unbuilt(refusals), before = needsMap ? text.census.before : text.status.before;
       const error = needsMap ? text.census.unbuilt : left() === "yaml" ? "" : text.status.errors(refusals.length);
-      const said = valid ? counts.map(([, value]) => value) : [error, counts.length ? before : ""].filter(Boolean);
+      const said = valid ? [...readings.values()] : [error, counts.length ? before : ""].filter(Boolean);
       const besides = Object.values(chosenFiles(state())).flat();
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
       if (check.waiting || valid && desk.partial && !built.has(row)) said.push(text.status.check);
