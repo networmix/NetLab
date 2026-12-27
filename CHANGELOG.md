@@ -353,10 +353,11 @@ and with `random_failures` over time.
   the traffic and the open capacity of each direction in each case.
 - **Large networks**: Case and Run show their numbers before the drawing. A network that is
   too large to draw has a table in its place, and **Draw anyway** draws it.
-- **Keyboard**: Model, Results, Case and Run can be used without a mouse. **Skip to the map**
+- **Keyboard**: Model, Results, Case, Run and Study can be used without a mouse. **Skip to the map**
   is the first control of a page with a map, and an enlarged map moves to the mark that Tab
   reaches. A card opened with Enter gets the focus, and Escape gives it back to the row or
-  the line that opened it.
+  the line that opened it. In a table of Study `Tab` goes from row to row, and `←` and `→`
+  go through the values of a row.
 - **Changed inputs**: Results, Study and Case show which input files have changed since the
   calculation, with a comparison if the record has the text of the source.
 

@@ -17,6 +17,23 @@ export function tip(node, said, { lines = [], topic } = {}) {
   return node;
 }
 
+/** Makes the explanations of the values in a row one Tab stop. The arrows go from one to the next. */
+export function tipRow(row) {
+  const stops = [...row.querySelectorAll("[data-tip]")].filter(node => !node.matches(own));
+  for (const node of stops.slice(1)) node.tabIndex = -1;
+  row.addEventListener("keydown", event => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key], at = stops.indexOf(event.target);
+    if (!step || at < 0) return;
+    event.preventDefault();
+    const next = stops[at + step];
+    if (!next) return;
+    stops[at].tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus();
+  });
+  return row;
+}
+
 /** Shows `code` between backticks as code. */
 export const rich = said => String(said).split(/(`[^`]+`)/).map(part => part[0] === "`" ? element("code", {}, part.slice(1, -1)) : part);
 

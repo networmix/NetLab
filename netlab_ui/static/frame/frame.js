@@ -4,7 +4,7 @@ import { tupleKey } from "../identity.js";
 import { button, dialog, element, focusOn, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
-import { acts, leaveCard, watchFocus } from "./focus.js";
+import { acts, leaveLevel, watchFocus } from "./focus.js";
 import { createHelp } from "./help.js";
 import { active, createJobs, jobMessage, outcome, tellsHowMuch } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
@@ -556,10 +556,9 @@ export async function openFrame(root, { transport, files, pages }) {
     else if (key === "escape" && !writes(event.target)) {
       const up = stage.usable && current?.up?.(stage.state);
       if (up) {
-        const card = event.target.closest?.(".side");
+        const back = leaveLevel(event.target);
         event.preventDefault();
-        const gone = go(up.page ?? stage.page, up.state);
-        if (card) gone?.then(() => leaveCard(card));
+        go(up.page ?? stage.page, up.state)?.then(back);
       }
     } else if ((key === "arrowleft" || key === "arrowright") && !command && !event.altKey && !event.shiftKey && !acts(event.target)) {
       const beside = stage.usable && current?.beside?.(key === "arrowleft" ? -1 : 1);

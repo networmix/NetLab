@@ -18,11 +18,19 @@ export function focusOn(old, host = document) {
   return node;
 }
 
-/** Changes a part of the page without taking the focus away from the control that a person just used. */
+const inSight = node => { const { top, bottom } = node.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight; };
+
+/**
+ * Changes a part of the page without taking the focus away from the control that a person just used. With the keyboard
+ * the control also stays in sight when more is drawn above it.
+ */
 export function keepFocus(host, change) {
   const old = host.contains(document.activeElement) ? document.activeElement : null;
+  const shown = old?.matches(":focus-visible") && inSight(old);
   change();
-  if (old && !old.isConnected) focusOn(old, host);
+  if (!old || old.isConnected) return;
+  const node = focusOn(old, host);
+  if (node && shown) node.scrollIntoView({ block: "nearest" });
 }
 
 export function field(label, control, help, after) {

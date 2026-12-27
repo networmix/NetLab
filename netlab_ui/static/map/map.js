@@ -600,6 +600,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     /** What the drawing shows now: { at, items, bundles, cables, out, mappable }. */
     get level() { return now; },
     get index() { return index; },
+    get chosen() { return chosen; },
     get canvas() { return canvas; },
     destroy() { observer.disconnect(); cancelAnimationFrame(frame); node.remove(); },
   };

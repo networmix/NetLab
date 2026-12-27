@@ -1,5 +1,5 @@
 # Comparing results {study}
-- Every row is a metric and every column a variant. On a narrow screen the variants stand in rows below each metric. Point at a value to see it in every run.
+- Every row is a metric and every column a variant. On a narrow screen the variants stand in rows below each metric. Point at a value to see it in every run. With the keyboard, Tab goes from row to row, and `←` and `→` go through the values of a row.
 - A value is the median of the runs that every variant has. The dots under it are the single runs. Loss and Distribution can take the cases of all runs together, which gives another number for the same variant. The table says beside each number which of the two it is.
 - The ratio against the baseline is the mean of the ratios of paired runs with the same seed. The runs of a pair can still differ in more than the design, for example if the variants offer different traffic. The effect has a color when its interval leaves out no difference, and only an effect that the study declared before the run has an interval.
 - Runs that are left out of the comparison are named with the reason. A number that does not stand on all runs or pairs says on how many it stands.

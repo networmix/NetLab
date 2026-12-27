@@ -18,6 +18,7 @@ class Node {
   append(...nodes) { this.children.push(...nodes); }
   addEventListener() {}
   matches() { return false; }
+  querySelectorAll() { return []; }
   find(tag) { return this.children.flatMap(one => one instanceof Node ? [...one.tag === tag ? [one] : [], ...one.find(tag)] : []); }
   get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
 }

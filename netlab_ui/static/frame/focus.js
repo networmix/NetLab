@@ -13,12 +13,13 @@ let byKeys = false;  // Whether a person works with the keyboard: a key of `move
 let mark = null, page = () => null, ready = () => true, keeping = false;
 let tabbed = false;  // Tab was pressed and nothing has got the focus since: the person has left the page at its end.
 const left = new WeakMap();  // The mark of each page when a person went on to another one.
+let led = null;  // The mark of the link that a person followed to a deeper level of the same page. The way back leads to it.
 let titles = 0;  // How many cards are named by a heading.
 const origins = new WeakMap();  // What each card beside the page was opened from with the keyboard.
 
 const seen = node => node.isConnected && node.checkVisibility() && !node.closest("[inert]");
 const usable = node => seen(node) && !node.disabled;
-const said = node => node.dataset.key ?? node.dataset.action ?? node.dataset.address ?? node.getAttribute("aria-label") ?? node.textContent;
+const said = node => node.dataset.key ?? node.dataset.focus ?? node.dataset.action ?? node.dataset.address ?? node.getAttribute("aria-label") ?? node.textContent;
 const twinOf = (node, host) => node.isConnected ? node : [...host.querySelectorAll(node.tagName)].find(one => one.className === node.className && one.getAttribute("aria-label") === node.getAttribute("aria-label"));
 
 function remember(node) {
@@ -63,6 +64,9 @@ function nearest(old) {
   return old.from ? nearest(old.from) : null;
 }
 
+/** The link that led to the level below, once its own level is shown again. */
+const wayBack = () => led && led.page === page() ? same(led, led.page) : null;
+
 const heading = () => { const now = page(); return now && stand([...now.querySelectorAll("h1, h2")].find(seen) ?? now); };
 
 function settle() {
@@ -70,13 +74,24 @@ function settle() {
   if (!byKeys || !mark || active && active !== document.body && usable(active)) return;
   if (tabbed && usable(mark.node) || document.querySelector("dialog[open]")) return;
   const now = page();
-  if (!now || !ready()) return;
+  if (!now) return;
+  const back = wayBack();
+  if (back) { led = null; back.focus(); return; }
+  if (!ready()) {
+    // A control that is there already does not wait for the rest of the page.
+    const found = mark.page === now && !mark.heading ? same(mark, now) : null;
+    if (found?.tabIndex === 0) found.focus();
+    return;
+  }
   let target;
   if (mark.page !== now) {
     const { href, node, page: before } = mark, onward = href === location.hash && !node.matches(".up"), back = onward ? null : left.get(now);
     if (before) left.set(before, mark);
     target = nearest(mark) ?? (back?.href && [...now.querySelectorAll("a[href]")].find(one => one.getAttribute("href") === back.href && usable(one)));
-  } else if (!mark.heading) target = nearest(mark);
+  } else if (!mark.heading) {
+    if (mark.href === location.hash && !mark.node.matches(".up") && !same(mark, now)) led = mark;
+    target = nearest(mark);
+  }
   const kept = target?.tabIndex === -1 ? { ...mark, page: now } : null;
   if (!target) { target = heading(); mark = { heading: true, node: target, href: null, page: now, above: [], from: null }; } else if (kept) mark = kept;
   keeping = target.tabIndex === -1;
@@ -98,12 +113,14 @@ export function watchFocus(root, { shown, whole }) {
   // A press of the mouse ends what the keyboard did: a control that loses the focus to it does not get it back.
   document.addEventListener("pointerdown", () => {
     byKeys = tabbed = false;
-    mark = null;
+    mark = led = null;
   }, true);
   document.addEventListener("focusin", event => {
     if (tabbed) byKeys = true;
     tabbed = false;
-    if (!keeping) mark = remember(event.target);
+    if (keeping) return;
+    mark = remember(event.target);
+    if (wayBack()) led = null;
   });
   new MutationObserver(settle).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "hidden", "inert", "open"] });
   return settle;
@@ -133,6 +150,15 @@ export function leaveCard(card) {
   const target = nearest(mark.from);
   target?.focus();
   return Boolean(target);
+}
+
+/** Before Escape goes one level up from a node: what then gives the focus to the place that led there. */
+export function leaveLevel(node) {
+  const card = node.closest?.(".side"), link = led;
+  return () => {
+    if (card && leaveCard(card) || !byKeys || link?.page !== page()) return;
+    same(link, link.page)?.focus();
+  };
 }
 
 /**

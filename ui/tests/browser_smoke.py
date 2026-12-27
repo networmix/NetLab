@@ -4485,6 +4485,60 @@ def walk_results(page: Page) -> None:
     expect(link(page, "Tables")).to_be_focused()
 
 
+def walk_study(page: Page) -> None:
+    room = page.locator(".study-map-room")
+    expect(room.locator("[data-key]").first).to_be_visible()
+    design = button(page.locator("table.compare"), "large")
+    press(design)
+    expect(design).to_be_focused()
+    chosen = page.url
+
+    row = page.locator("tr[data-metric]").first
+    stops = row.locator("[data-tip]")
+    assert stops.count() > 2
+    expect(row.locator("[data-tip][tabindex='0']")).to_have_count(1)
+    stops.first.focus()
+    page.keyboard.press("ArrowRight")
+    expect(stops.nth(1)).to_be_focused()
+    expect(page.get_by_role("tooltip")).to_be_visible()
+
+    press(button(page, "More metrics"))
+    fewer = button(page, "Fewer metrics")
+    expect(fewer).to_be_focused()
+    expect(fewer).to_be_in_viewport(ratio=1)
+    page.keyboard.press("Enter")
+    expect(button(page, "More metrics")).to_be_focused()
+
+    # The map is drawn again when the page has been read.
+    expect(page.locator("footer.status")).not_to_contain_text("Loading")
+    expect(room.locator("[data-key]").first).to_be_visible()
+    page.locator("header.top button.file").focus()
+    page.keyboard.press("Shift+Tab")
+    expect(button(page, "Skip to the map")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(room.locator("[data-key]:focus")).to_have_count(1)
+    page.keyboard.press("Enter")
+    expect(room.locator(".chosen")).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(room.locator(".chosen")).to_have_count(0)
+    expect(page).to_have_url(chosen)
+
+    press(link(page, "Demands"))
+    offered = page.get_by_role("columnheader", name="Offered")
+    for order in ("descending", "ascending"):
+        press(offered.get_by_role("button"))
+        expect(offered).to_have_attribute("aria-sort", order)
+        expect(offered.get_by_role("button")).to_be_focused()
+    demand = page.locator(".study-rows tbody th a").nth(1)
+    name = demand.inner_text()
+    press(demand)
+    expect(link(page, "All demands")).to_be_visible()
+    expect(page.locator(".study-rows")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(link(page, name)).to_be_focused()
+    expect(offered).to_have_attribute("aria-sort", "ascending")
+
+
 def walk_narrow(page: Page) -> None:
     """On a narrow page a card covers the outline that it was opened from."""
     page.set_viewport_size({"width": 390, "height": 844})
@@ -4590,6 +4644,16 @@ def check_keyboard(
         page.get_by_role("link", name="Model", exact=True).click()
         page.locator("aside.side").get_by_role("button", name="Close").click()
         walk_narrow(page)
+    plan = publish_study(entrypoint, root / "keyboard-study", GROUPED_STUDY)
+    with workspace(
+        browser,
+        entrypoint,
+        root / "keyboard-study-ui",
+        plan.parent,
+        address=f"/#/study?record={plan.name}",
+    ) as page:
+        progress(page, "2 of 2 runs finished")
+        walk_study(page)
     print("PASS the focus stays with a person who has no mouse", flush=True)
 
 
