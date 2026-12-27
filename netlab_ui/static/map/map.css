@@ -3,6 +3,10 @@
 .network .canvas { position: relative; grid-row: 2; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--surface); }
 .network .canvas > [data-map-overlay] { position: absolute; inset: var(--space-2) auto auto var(--space-2); }
 .network .canvas:has(.crumbs:not([hidden]), .tray:not([hidden])) > [data-map-overlay] { inset: auto var(--space-2) calc(var(--control) + 2 * var(--space-2)) auto; }
+/* A diagram scrolls below the step chip, so no node or line label can pass under it. */
+.network:not(.drawing-blocked) .canvas:not(.map):has(> [data-map-overlay]:not([hidden])) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+.network:not(.drawing-blocked) .canvas:not(.map) > [data-map-overlay] { position: static; grid-row: 1; justify-self: start; margin: var(--space-2); }
+.network:not(.drawing-blocked) .canvas:not(.map):has(> [data-map-overlay]:not([hidden])) > .viewport { grid-row: 2; height: auto; }
 .network .viewport { height: 100%; overflow: auto; }
 .network .map .viewport { overflow: hidden; }
 .network .canvas.pale .drawing { opacity: .4; }

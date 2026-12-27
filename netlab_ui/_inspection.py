@@ -11,7 +11,7 @@ from base64 import b64decode, b64encode
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from importlib import import_module
 from multiprocessing import get_context, parent_process
@@ -21,7 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Lock, Thread
 from time import monotonic
-from typing import Any
+from typing import Any, cast
 from zlib import compress, decompress
 
 from ._editor_reply import MAX_VIEW_BYTES, editor_json
@@ -195,19 +195,11 @@ def _draft(
         row = 0
     elif row >= len(rows):
         raise WorkspaceError("The study has no such row.", code="row_not_found")
-    netlab = import_module("netlab")
     selected = job if rows is None else rows[row]
     census = _uses_census(selected.recipe)
-    with _built_steps(census, built) as reuse:
-        model = netlab.preview(
-            selected,
-            source=text if rows is None else None,
-            inputs=inputs,
-            steps=netlab.builtin_steps(),
-            build_timeout=build_timeout,
-            upto=upto,
-            reuse=reuse,
-        )
+    model = _draft_model(
+        selected, inputs, text if rows is None else None, build_timeout, upto, built
+    )
     declared = prepared["rows"]
     return model, {
         "census": census,
@@ -218,6 +210,67 @@ def _draft(
         if declared is not None
         else None,
     }
+
+
+def _draft_model(
+    job: Any,
+    inputs: Any,
+    text: bytes | None,
+    build_timeout: int | None,
+    upto: int | None,
+    built: str | None,
+) -> Any:
+    netlab = import_module("netlab")
+    with _built_steps(_uses_census(job.recipe), built) as reuse:
+        return netlab.preview(
+            job,
+            source=text,
+            inputs=inputs,
+            steps=netlab.builtin_steps(),
+            build_timeout=build_timeout,
+            upto=upto,
+            reuse=reuse,
+        )
+
+
+def _study_metrics(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
+    """Keep only report bindings that NetLab accepts in every expanded variant."""
+    from netlab import builtin_steps
+    from netlab.study_file import _metric_choices, read_study_file
+
+    study = read_study_file(
+        job.model,
+        output_dir=job.output.parent,
+        inputs=inputs,
+        steps=builtin_steps(),
+        source=text,
+        _without_report=True,
+    )
+    root = cast(Mapping, study.document.data())
+    report = cast(Mapping, root.get("study", {}))
+    found = None
+    for row in study.jobs:
+        plain = isinstance(row.model, Path)
+        selected = (
+            job if plain else replace(row, libraries=job.libraries, results=job.results)
+        )
+        model = _draft_model(
+            selected,
+            inputs,
+            text if plain else None,
+            options["build_timeout"],
+            None,
+            options["built"],
+        )
+        choices = _metric_choices(study.document, model, report)
+        if found is None:
+            found = choices
+            continue
+        for metric, what in found.items():
+            for key in ("choices", "defaults"):
+                allowed = set(choices[metric][key])
+                what[key] = [choice for choice in what[key] if choice in allowed]
+    return {"metrics": found or {}}
 
 
 def _build(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
@@ -493,6 +546,8 @@ def _render(operation: str, values: tuple) -> dict:
         return _check_over_time(*values)
     if operation == "build":
         return _build(*values)
+    if operation == "study_metrics":
+        return _study_metrics(*values)
     if operation == "check_file":
         job, inputs, options = values
         model, declared = _draft(job, inputs, None, 0, **options)
@@ -503,7 +558,7 @@ def _render(operation: str, values: tuple) -> dict:
             "rows": len(rows or ()),
             "questions": import_module("netlab.views").questions_view(model),
         }
-    if operation in {"validate", "drawing", "preview_cable_routes"}:
+    if operation in {"validate", "validate_row", "drawing", "preview_cable_routes"}:
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}
         row = options.pop("row", 0)
@@ -522,12 +577,18 @@ def _render(operation: str, values: tuple) -> dict:
                     _model_root(text, job.model.name), job.model.name
                 )
             }
-        if operation == "drawing":
-            from ._drawing import drawing
+        if operation in {"drawing", "validate_row"}:
+            from ._drawing import drawing, editor_warnings
 
             files = [str(path) for path in (job.model, *job.libraries)]
+            names = _source_names(model, files)
+            if operation == "validate_row":
+                return {
+                    "study": rows["rows"] is not None,
+                    "warnings": editor_warnings(model, names),
+                }
             return {
-                **drawing(model, _source_names(model, files)),
+                **drawing(model, names),
                 **rows,
                 "row": row if rows["rows"] is not None else 0,
             }
@@ -996,7 +1057,9 @@ def _answer(
             lambda: _render(operation, values),
             limit=limit,
             memory=memory,
-            encode=editor_json if operation in {"source", "validate"} else _encode,
+            encode=editor_json
+            if operation in {"source", "validate", "validate_row"}
+            else _encode,
         )
     finally:
         tempfile.tempdir = previous

@@ -8,7 +8,7 @@ const items = names => names.map(name => ({ key: name, name, label: name })), be
 const names = ["a", "b", "c", "d", "e", "f", "g", "h"], star = names.slice(1).map(name => ["a", name]);
 
 test("the nodes of a diagram never lie on each other", () => {
-  for (const [width, height] of [[356, 202], [356, 120], [800, 393], [200, 100]]) {
+  for (const [width, height] of [[356, 202], [356, 120], [800, 393], [200, 100], [200, 0], [200, 1], [200, 2]]) {
     const { spots, height: whole } = arrange(items(names), between(star), [], width, height), all = [...spots.values()];
     assert.ok(whole >= height);
     all.forEach((a, i) => {

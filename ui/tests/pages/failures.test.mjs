@@ -54,14 +54,22 @@ vars: {who: '**'}
   assert.deepEqual(view.attributes, { nodes: { role: [["leaf", 2]] }, links: {}, physical: { kind: [["metro", 2], ["fibre", 1]] } });
 });
 
-test("the optics that a design brings are known for the roles at both ends, and not between sites", async () => {
-  const { refused, fabricOptics } = await check(`components: {Box: {capex: 1}, Near: {capex: 1}, Far: {capex: 1}}
+test("the drawing gives the installed optics of each directed fabric role pair", async () => {
+  const { refused, fabric } = await check(`components: {Box: {capex: 1}, Near: {capex: 1}, Far: {capex: 1}}
 network:
   nodes:
-    P: {nodes: {l: {attrs.role: leaf, hardware: {component: Box, default_optic: Near}}, s: {attrs.role: spine, hardware: {component: Box, default_optic: Far}}}}
+    P:
+      nodes:
+        l: {attrs.role: leaf, hardware: {component: Box, default_optic: Near}}
+        s: {attrs.role: spine, hardware: {component: Box, default_optic: Far}}
+        c: {attrs.role: core, hardware: {component: Box, default_optic: Near}}
     Q: {nodes: {l: {attrs.role: leaf, hardware: {component: Box, default_optic: Far}}}}
-  links: {inside: {ends: [P/l, P/s], capacity: 1}, between: {ends: [P/l, Q/l], capacity: 1}}
+  links:
+    inside: {ends: [P/l, P/s], capacity: 1, attrs.kind: fabric}
+    other: {ends: [P/c, P/s], capacity: 1}
+    between: {ends: [P/l, Q/l], capacity: 1}
 `);
   assert.equal(refused, undefined);
-  assert.deepEqual(fabricOptics, { "leaf->spine": ["Near"], "spine->leaf": ["Far"] });
+  assert.deepEqual(fabric.pairs, { "leaf->spine": ["Near"], "spine->leaf": ["Far"] });
+  assert.deepEqual(Object.keys(fabric.components).sort(), ["Far", "Near"]);
 });

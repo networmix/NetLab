@@ -17,9 +17,10 @@ import netlab_model
 from netlab_model import build_model, changes, read_document
 from netlab_topogen import builtin_steps, run
 
-from netlab import cable_routes
+from netlab import ModelJob, cable_routes
 from netlab.study_file import read_study_file
 from netlab_ui._drawing import drawing
+from netlab_ui._inspection import _study_metrics
 
 
 def built(text):
@@ -53,6 +54,18 @@ def studied(text):
     return {"rows": rows}
 
 
+def report_choices(text):
+    with TemporaryDirectory() as folder:
+        path = Path(folder, "study.yaml")
+        path.touch()
+        return _study_metrics(
+            text.encode(),
+            ModelJob("study", path, Path(folder, "study.run.json")),
+            None,
+            {"build_timeout": None, "built": None},
+        )
+
+
 def routes(question):
     model = built(question["text"])
     found = cable_routes(model, question["source"], question["destination"])
@@ -78,6 +91,8 @@ def answer(question):
         return census()
     if "study" in question:
         return studied(question["study"])
+    if "reportChoices" in question:
+        return report_choices(question["reportChoices"])
     if "recipe" in question:
         return generated(question["recipe"])
     return changed(*question)

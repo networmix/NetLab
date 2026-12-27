@@ -62,6 +62,10 @@ class Workspace:
         self.calls.append(("preview_drawing", body, inspection))
         return {}
 
+    def preview_metrics(self, body, *, inspection):
+        self.calls.append(("preview_metrics", body, inspection))
+        return {}
+
     def preview_cable_routes(self, body, *, inspection):
         self.calls.append(("preview_cable_routes", body, inspection))
         return {}
@@ -695,7 +699,9 @@ def test_an_operation_is_cancelled_by_its_own_name(service):
     assert service.workspace.calls == [("cancel_inspection", stop)]
 
 
-@pytest.mark.parametrize("action", ["preview_drawing", "preview_cable_routes"])
+@pytest.mark.parametrize(
+    "action", ["preview_drawing", "preview_cable_routes", "preview_metrics"]
+)
 def test_preview_operation_header_does_not_change_draft(service, action):
     path = "/api/v1/preview/" + action.removeprefix("preview_").replace(
         "_", "-"

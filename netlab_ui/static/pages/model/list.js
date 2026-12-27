@@ -66,7 +66,7 @@ export function pasteList(desk) {
     desk.write(modelText(found, { ...options(), capacity: rate, unit: without.capacity === links ? chosenUnit(unit) : undefined }));
     sheet.close();
     return null;
-  }, () => seen.ready || !box.value.trim() || !(within() >= 0));  // An empty field gets its answer without NetLab.
+  }, () => Boolean(box.value.trim()) && (seen.ready || !(within() >= 0)));
   for (const one of [box, near]) one.addEventListener("input", () => { clearTimeout(timer); turn += 1; timer = setTimeout(readList, 250); });
   capacityField.hidden = nearField.hidden = true;
   const sheet = dialog(words.title, body, { onClose: () => { turn += 1; clearTimeout(timer); } });

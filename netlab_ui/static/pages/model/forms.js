@@ -1,9 +1,10 @@
 // The forms that open on the map: a new place, link or cable, a copy of a place, and what a change of a part that
 // repeats should reach. `desk` is the page: see page.js.
-import { button, element, field, form, input, select } from "../../frame/controls.js";
+import { button, dialog, element, field, form, input, select } from "../../frame/controls.js";
 import { changes } from "../../editing/changes.js";
 import { addCopy, copyOf, keepers, obstacle, patterns, separate, setInCopy, share } from "../../editing/copies.js";
 import { kilometres } from "../../editing/levels.js";
+import { removal } from "../../editing/removal.js";
 import { addCable, cableName, setRoute } from "../../editing/routes.js";
 import { number } from "../../editing/yaml.js";
 import { findPlaces } from "../../map/cities.js";
@@ -28,9 +29,10 @@ export function createForms(desk) {
   const cancel = () => button(text.cancel, leave);
   /** Ends the open form: with null when its change is made, with false when the person has gone back, else with the reason. */
   function close(said = text.moved) {
-    const end = settle;
-    open?.remove();
+    const node = open, end = settle;
     open = settle = null;
+    if (node?.tagName === "DIALOG") node.close();
+    else node?.remove();
     end?.(said);
     desk.app.refresh();
   }
@@ -49,6 +51,13 @@ export function createForms(desk) {
     (node.querySelector("[data-first]") ?? node.querySelector("input, select, button"))?.focus();
     return new Promise(done => { settle = done; });
   }
+  /** Opens a form that needs room even when a card leaves little space for the drawing. */
+  function showDialog(title, body) {
+    close();
+    const sheet = dialog(title, body, { onClose: () => { if (open === sheet) leave(); } });
+    open = sheet;
+    return new Promise(done => { settle = done; });
+  }
   const popup = (title, children, submit, action, className = "popup", ready = undefined) => form(className, [title ? element("h3", {}, title) : "", ...children], submit, [cancel()], action, ready);
   const note = said => element("p", { class: "note" }, said);
 
@@ -57,18 +66,56 @@ export function createForms(desk) {
     show(element("div", { class: "popup", role: "alert" }, element("p", {}, said), element("div", { class: "buttons" }, button(text.close, leave))));
   }
 
+  function referenceLines(draft, numbers) {
+    if (!numbers.length) return [];
+    const lines = draft.text.split("\n");
+    return [element("p", {}, text.remove.references), element("ul", { class: "change-list" },
+      ...numbers.map(line => element("li", {}, `${text.status.line(line)} `, element("code", {}, lines[line - 1].trim()))))];
+  }
+
+  /** Shows the named references that will change, before applying the same deletion in one edit. */
+  function remove(label, paths, after = () => {}) {
+    const before = desk.source.draft, view = desk.view;
+    if (!desk.checked) { desk.app.say(text.wait); return; }
+    const { namedLines } = removal(before, view, paths);
+    const apply = () => {
+      if (before !== desk.source.draft || view !== desk.view || !desk.checked) {
+        desk.app.say(text.moved);
+        return;
+      }
+      desk.edit(draft => { removal(draft, view, paths).remove(); }, { apart: true });
+      after();
+    };
+    if (!namedLines.length) { apply(); return; }
+    const sheet = dialog(label, element("div", {}, ...referenceLines(before, namedLines),
+      element("div", { class: "buttons" },
+        button(text.cancel, () => sheet.close()),
+        button(text.record.remove, () => { sheet.close(); apply(); }, { class: "danger" }))));
+  }
+
   /**
    * Asks whether a change goes to one copy of a blueprint or to all, and makes it. A single copy needs no question.
    * Resolves with why it is not possible, with false when the person has gone back, and with null when it is made.
    */
-  function scope(copy, { all, only, keeps = [], apart = false, renamed = null }) {
+  function scope(copy, { title, submit = text.change, all, only, keeps = [], apart = false, renamed = null, deleting = null }) {
     if (copy.all.length < 2) return desk.change(all, { renamed });
     const words = text.copy, choice = (value, label, help) => element("label", { class: "choice" }, element("input", { type: "radio", name: "scope", value, checked: value === "all" ? "" : null }),
       element("span", {}, label, help ? element("small", {}, help) : ""));
-    const node = popup(words.scope, [choice("all", words.all(copy.all.length), keeps.length ? words.keeps(text.list(keeps)) : null),
-      copy.alone ? choice("only", words.only(copy.holder.id), apart ? words.apart(copy.holder.id) : null) : ""], text.change,
-    () => { const every = node.querySelector("[name=scope]:checked").value === "all"; return desk.change(every ? all : only, { renamed, apart: apart && !every }); });
-    return show(node);
+    const before = desk.source.draft, view = desk.view, references = element("div");
+    const flags = [choice("all", words.all(copy.all.length), keeps.length ? words.keeps(text.list(keeps)) : null),
+      copy.alone ? choice("only", words.only(copy.holder.id), apart ? words.apart(copy.holder.id) : null) : ""];
+    const every = () => node.querySelector("[name=scope]:checked").value === "all";
+    const node = form("model", [...flags, references], submit, [cancel()], () => {
+      if (deleting && (before !== desk.source.draft || view !== desk.view || !desk.checked)) return text.moved;
+      return desk.change(every() ? all : only, { renamed, apart: apart && (!every() || Boolean(deleting)) });
+    });
+    if (deleting) {
+      node.querySelector("button[type=submit]").className = "danger";
+      const reveal = () => references.replaceChildren(...referenceLines(before, every() ? deleting.all : deleting.only));
+      node.addEventListener("change", reveal);
+      reveal();
+    }
+    return showDialog(title, node);
   }
   /** The same for a button, which has no place for a refusal. */
   async function ask(copy, change) {
@@ -78,7 +125,7 @@ export function createForms(desk) {
   }
 
   /** Changes a number of a record, after a question when the record stands in a blueprint. Says the same as `scope`. */
-  function changeNumber(id, path, name, value) {
+  function changeNumber(id, path, name, value, title) {
     const copy = path[0] === "blueprints" ? copyOf(desk.view, desk.source.draft, id) : null;
     if (!copy) { desk.edit(draft => draft.set([...path, name], number(value))); return null; }
     const direct = path.length === 4;  // A record inside a holder of the blueprint cannot be a parameter of the copy.
@@ -86,7 +133,7 @@ export function createForms(desk) {
       if (direct) setInCopy(draft, { copy, path, field: name, value, only: true });
       else draft.set([...separate(draft, copy).inside, ...path.slice(2), name], number(value));
     };
-    return scope(copy, { all: draft => { setInCopy(draft, { copy, path, field: name, value, only: false }); }, only: inOne, keeps: direct ? keepers(desk.view, desk.source.draft, copy, path, name) : [], apart: !direct });
+    return scope(copy, { title, all: draft => { setInCopy(draft, { copy, path, field: name, value, only: false }); }, only: inOne, keeps: direct ? keepers(desk.view, desk.source.draft, copy, path, name) : [], apart: !direct });
   }
 
   function newPlace(spot, city) {
@@ -116,7 +163,8 @@ export function createForms(desk) {
     if ([...view.nodes, ...view.holders].some(one => one.id === (parent ? `${parent}/${name}` : name))) return text.taken(name);
     const holder = view.holders.find(one => one.id === parent), copy = holder && copyOf(view, draft, holder.id);
     if (copy?.holder === holder && holder) {
-      ask(copy, { all: one => one.add([...copy.inside, "nodes"], name, "{}"), only: one => one.add([...separate(one, copy).inside, "nodes"], name, "{}"), apart: true });
+      ask(copy, { title: text.copy.addNode(name), submit: text.node.add,
+        all: one => one.add([...copy.inside, "nodes"], name, "{}"), only: one => one.add([...separate(one, copy).inside, "nodes"], name, "{}"), apart: true });
     } else if (holder?.own) desk.edit(one => one.add([...holder.path, "nodes"], name, "{}"));
     else desk.edit(one => changes.node(one, { name, place: drawingAddress(at, "place") || null, asn: onlySystem(view) }));
     return null;
@@ -181,7 +229,8 @@ export function createForms(desk) {
       if (inside) {
         const add = own => draft => { make(draft, { ...link, a: copy.inner(link.a), b: copy.inner(link.b), inside: own(draft).inside }); };
         close();
-        await ask(copy, { all: add(() => copy), only: add(draft => separate(draft, copy)), apart: true });
+        await ask(copy, { title: text.copy.addLink(words.between(link.a, link.b)), submit: words.go,
+          all: add(() => copy), only: add(draft => separate(draft, copy)), apart: true });
         return null;
       }
       return desk.change(draft => {
@@ -244,9 +293,9 @@ export function createForms(desk) {
   function copyPlace(item) {
     const words = text.copy, { view } = desk, draft = desk.source.draft, sample = item.nodes[0].id, copy = copyOf(view, draft, sample);
     const whole = copy?.alone && copy.holder.path.length === 3 && item.nodes.every(node => node.id.startsWith(`${copy.holder.id}/`));
-    if (!whole && obstacle(view, item.placeId, item.nodes)) { refused(words.obstacle); return; }
+    if (obstacle(view, item.placeId, item.nodes, whole ? copy : null)) { refused(words.obstacle); return; }
     const empty = view.places.filter(place => !view.nodes.some(node => node.place === place.id || node.place?.startsWith(`${place.id}/`)));
-    const options = element("datalist", { id: "copy-to" }), to = input({ placeholder: words.hint, list: "copy-to", "data-first": "" }), said = city => text.find.city(city.name, city.area);
+    const options = element("datalist", { id: "copy-to" }), to = input({ placeholder: words.hint, list: "copy-to", autofocus: "" }), said = city => text.find.city(city.name, city.area);
     const suggest = () => {
       const query = to.value.trim().toLowerCase();
       options.replaceChildren(...[...empty.map(one => one.id).filter(id => id.toLowerCase().includes(query)), ...desk.cities ? findPlaces(desk.cities, to.value, 12).filter(one => one.name).map(said) : []].map(value => element("option", { value })));
@@ -254,8 +303,8 @@ export function createForms(desk) {
     to.addEventListener("input", suggest);
     suggest();
     const template = input({ value: "Site" in draft.section("blueprints") ? "" : "Site" }), lines = whole ? [] : patterns(draft);
-    show(popup(words.title(item.name), [field(words.where, to), options, note(words.help),
-      ...whole ? [] : [field(words.template, template), note(words.renamed(sample, `${item.name}/${sample}`))], lines.length ? element("p", { class: "warn" }, words.stars(text.list(lines.map(String)))) : ""], words.go, () => {
+    const body = form("model", [field(words.where, to), options, note(words.help),
+      ...whole ? [] : [field(words.template, template), note(words.renamed(sample, `${item.name}/${sample}`))], lines.length ? element("p", { class: "warn" }, words.stars(text.list(lines.map(String)))) : ""], words.go, [cancel()], () => {
       const wanted = to.value.trim().toLowerCase(), old = view.places.find(one => one.id.toLowerCase() === wanted);
       const city = old ? null : desk.cities?.cities.find(one => said(one).toLowerCase() === wanted) ?? desk.cities?.cities.find(one => one.name.toLowerCase() === wanted);
       if (old && !empty.includes(old)) return words.occupied(old.id);
@@ -270,7 +319,8 @@ export function createForms(desk) {
         if (city) changes.place(one, { name, lat: city.lat, lon: city.lon, nodes: [] });
         addCopy(one, { path, place: name, taken: new Set(Object.keys(one.value(["network", "nodes"]))) });
       });
-    }, "popup wide"));
+    });
+    showDialog(words.title(item.name), body);
   }
 
   const setSystem = (nodes, asn) => desk.change(draft => { changes.asn(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), asn }); });
@@ -286,5 +336,5 @@ export function createForms(desk) {
     }));
   }
 
-  return { close, leave, get open() { return open !== null; }, refused, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
+  return { close, leave, get open() { return open !== null; }, refused, remove, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
 }

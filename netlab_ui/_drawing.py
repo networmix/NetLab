@@ -100,49 +100,24 @@ def name_sources(topology: dict, names: Mapping[str, str]) -> None:
                 item["fields"][field] = bound
 
 
-def _warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
+def editor_warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
     """The warnings of a model, each with its place apart from its words."""
     from netlab import warnings
+    from netlab.views import platform_advice_view
 
     found = []
-    for row in warnings(model, include_place=False):
+    for row in (*warnings(model, include_place=False), *platform_advice_view(model)):
         place = row["place"]
-        source = names.get(place["source"], place["source"])
+        if place is not None:
+            place = {**place, "source": names.get(place["source"], place["source"])}
         found.append(
             {
                 "code": row["code"],
                 "message": row["message"],
-                "place": {**place, "source": source},
+                "place": place,
             }
         )
     return found
-
-
-def _fabric_optics(model: Model, roles: Mapping[str, str | None]) -> dict:
-    """The optics on links inside a site, by the roles at this end and the other."""
-    from netlab_model import ReferenceColumn, installed_equipment
-
-    nodes, links = model.nodes.addresses, model.links
-    ends = [
-        column.targets
-        for side in "ab"
-        if isinstance(column := links.column(f"end_{side}"), ReferenceColumn)
-    ]
-    found: dict[str, set[str]] = {}
-    for part in installed_equipment(model):
-        if part.link is None or part.node is None:
-            continue
-        a, b = (nodes[int(side[part.link])] for side in ends)
-        here = nodes[part.node]
-        there = b if here == a else a
-        if a.rpartition("/")[0] != b.rpartition("/")[0]:
-            continue
-        if roles.get(here) and roles.get(there):
-            pair = f"{roles[here]}->{roles[there]}"
-            found.setdefault(pair, set()).add(
-                model.components.addresses[part.component]
-            )
-    return {pair: sorted(parts) for pair, parts in found.items()}
 
 
 def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
@@ -153,8 +128,10 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     from netlab_model import failure_policy
 
     from netlab import topology
+    from netlab.study import _REQUIRED, _metric_question
     from netlab.views import (
         attribute_value_counts,
+        fabric_optics_view,
         json_value,
         questions_view,
         selection_counts,
@@ -230,6 +207,8 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
             mode_shares[name] = [
                 json_value(Fraction(weight) / total) for weight in weights
             ]
+    questions = questions_view(model)
+    question_types = {question["type"] for question in questions}
     return {
         **view,
         "totals": totals,
@@ -238,11 +217,12 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         "mode_shares": mode_shares,
         "selections": selection_counts(model),
         "attributes": attribute_value_counts(model),
-        "fabric_optics": _fabric_optics(
-            model, {node["address"]: node.get("role") for node in view["nodes"]}
-        ),
-        "questions": questions_view(model),
-        "warnings": [*_warnings(model, names), *short],
+        "questions": questions,
+        "study_metrics": [
+            metric for metric in _REQUIRED if _metric_question(metric) in question_types
+        ],
+        "warnings": [*editor_warnings(model, names), *short],
+        "fabric_optics": fabric_optics_view(model),
         "times": {
             **{
                 one: _stated(model, names, model.nodes, leaves, one)

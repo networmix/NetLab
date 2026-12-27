@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Draft } from "../../../netlab_ui/static/editing/draft.js";
-import { addOption, addSeeds, axesOf, choose, compareWith, fix, metricsFor, removeAxis, removeOption, renameAxis, renameOption, rowLike, vary } from "../../../netlab_ui/static/editing/vary.js";
+import { addOption, addSeeds, axesOf, compareWith, fix, removeAxis, removeOption, renameAxis, renameOption, rowLike, vary } from "../../../netlab_ui/static/editing/vary.js";
 import { listed, typed } from "../../../netlab_ui/static/pages/model/values.js";
-import { studied } from "./netlab.mjs";
+import { bindMetric, chosenMetrics, dropUnusedBindings, metricChoices, setMetrics, suggestMetrics } from "../../../netlab_ui/static/editing/metrics.js";
+import { reportChoices, studied } from "./netlab.mjs";
 
 const plain = `# two nodes
 network:
@@ -61,16 +62,21 @@ test("variants and seeds are combined, and every part with a seed takes the list
 test("the metrics bring the settings that NetLab needs, and take them away again", async () => {
   const draft = new Draft(plain);
   vary(draft, capacity, 10, { options: ["a", "b"] });
-  assert.deepEqual(metricsFor(draft), ["bac", "draw_losses", "cost_power", "latency_stretch", "delivered"]);
-  choose(draft, ["bac", "delivered"]);
+  const first = (await reportChoices(draft.file)).metrics;
+  bindMetric(draft, first.bac, metricChoices(draft, first, "bac").fit[0]);
+  setMetrics(draft, ["bac", "delivered"]);
   await rows(draft);
   assert.deepEqual(draft.value(["study", "bw_levels"]), [0.9, 0.95, 0.99, 0.999]);
-  assert.equal(draft.pair(["study", "placement"]), null, "one question fits, and NetLab finds it");
   draft.put(["questions", "random"], { type: "placement", demands: "d", failures: ["cut", "mix"], iterations: 10, seed: 1 });
-  choose(draft, ["bac", "delivered", "cost_power"]);
+  const available = (await reportChoices(draft.file)).metrics;
+  const { alternatives } = metricChoices(draft, available, "cost_power");
+  bindMetric(draft, available.cost_power, alternatives.find(([name, part]) => name === "random" && part === "mix"));
+  setMetrics(draft, ["bac", "delivered", "cost_power"]);
   await rows(draft);
-  assert.equal(draft.value(["study", "placement"]), "lost");
-  choose(draft, []);
+  assert.equal(draft.value(["study", "placement"]), "random");
+  assert.equal(draft.value(["study", "failure_study"]), "mix");
+  dropUnusedBindings(draft, available, chosenMetrics(draft), []);
+  setMetrics(draft, []);
   await rows(draft);
   assert.deepEqual(Object.keys(draft.value(["study"])), ["vars", "baseline"]);
 });
@@ -79,7 +85,7 @@ test("a recipe says up to which step its variants are the same", async () => {
   const start = plain.replace(/domains:[^]*/, "");
   const draft = new Draft(`${start}recipe:\n  - augment: {links: [{match: {capacity: 10}, factor: 2}]}\n  - add:\n      ${plain.match(/domains:[^]*/)[0].trim().replaceAll("\n", "\n      ")}\n`);
   vary(draft, ["demands", "d", "rate"], 12, { options: ["small", "large"] });
-  choose(draft, ["delivered"]);
+  setMetrics(draft, ["delivered"]);
   assert.equal(draft.value(["study", "shared_through"]), "augment");
   await rows(draft);
   vary(draft, capacity, 10, { axis: axesOf(draft)[0].name });
@@ -123,4 +129,75 @@ test("a list of values that a person sees is read again as the same values", () 
   for (const values of [["a\\b, c", "d"], ['"r', '"a, b"', "'s"], ["# z", "[1", "{a", "- b"]]) assert.deepEqual(listed(typed(values)), values);
   assert.deepEqual(listed("'10', 20,new,"), ["10", 20, "new"]);
   assert.deepEqual([listed("5"), listed("5, 5"), listed("")], [null, null, null]);
+});
+
+const sample = { type: "placement", demands: "d", failures: "mix", iterations: 3, seed: 1 };
+const suggest = async (draft, off = new Set()) => {
+  const { metrics, refused } = await reportChoices(draft.file);
+  assert.equal(refused, undefined, `${refused}\n${draft.file}`);
+  suggestMetrics(draft, metrics, off);
+  await rows(draft);
+};
+
+test("adding sampled metrics offers a different question without changing the existing choice", async () => {
+  const draft = new Draft(plain.replace("demands: d, failures: cut", "demands: d"));
+  vary(draft, capacity, 10, { options: ["Now", "Later"] });
+  draft.put(["study", "placement"], "lost");
+  setMetrics(draft, ["delivered"]);
+  draft.put(["questions", "sample"], sample);
+  await suggest(draft);
+  assert.deepEqual(chosenMetrics(draft), ["delivered"]);
+  assert.equal(draft.value(["study", "placement"]), "lost");
+  const { metrics } = await reportChoices(draft.file);
+  const { fit, alternatives } = metricChoices(draft, metrics, "bac");
+  assert.deepEqual(fit, []);
+  assert.deepEqual(alternatives, [["sample", "mix"]]);
+  bindMetric(draft, metrics.bac, alternatives[0]);
+  setMetrics(draft, [...chosenMetrics(draft), "bac"]);
+  await rows(draft);
+  assert.equal(draft.value(["study", "placement"]), "sample");
+});
+
+test("a metric taken off stays off when sampling disappears and comes back", async () => {
+  const draft = new Draft(plain), off = new Set(["bac"]);
+  vary(draft, capacity, 10, { options: ["Now", "Later"] });
+  draft.put(["questions", "sample"], { ...sample, failures: "cut" });
+  await suggest(draft);
+  assert.deepEqual(chosenMetrics(draft), ["bac", "draw_losses"]);
+  setMetrics(draft, ["draw_losses"]);
+  draft.clear(["questions", "sample", "iterations"]);
+  draft.clear(["questions", "sample", "seed"]);
+  await suggest(draft, off);
+  draft.put(["questions", "sample", "iterations"], 5);
+  draft.put(["questions", "sample", "seed"], 1);
+  await suggest(draft, off);
+  assert.deepEqual(chosenMetrics(draft), ["draw_losses"]);
+  draft.remove(["questions", "sample"]);
+  await suggest(draft, off);
+  draft.put(["questions", "sample"], { ...sample, failures: "cut" });
+  await suggest(draft, off);
+  assert.deepEqual(chosenMetrics(draft), ["draw_losses"]);
+});
+
+test("defaults use the effective question and failure bindings of every variant", async () => {
+  const draft = new Draft(plain);
+  const design = vary(draft, capacity, 10, { options: ["Now", "Later"] });
+  draft.put(["questions", "sample"], { ...sample, iterations: "$n", failures: "$events" });
+  draft.put(["vars", "events"], "mix");
+  draft.put(["vars", "n"], 4);
+  draft.put(["study", "vars", design, "Later", "n"], 7);
+  draft.put(["study", "vars", design, "Later", "events"], "cut");
+  await suggest(draft);
+  assert.deepEqual(chosenMetrics(draft), ["bac", "draw_losses"]);
+  assert.equal(draft.value(["study", "placement"]), "sample");
+  assert.equal(draft.pair(["study", "failure_study"]), null, "NetLab infers each row's one failure study");
+});
+
+test("a sampled first row alone does not suggest metrics", async () => {
+  const draft = new Draft(plain), design = vary(draft, capacity, 10, { options: ["Now", "Later"] });
+  draft.put(["questions", "sample"], "$question_input");
+  draft.put(["vars", "question_input"], sample);
+  draft.put(["study", "vars", design, "Later", "question_input"], { type: "placement", demands: "d", failures: "cut" });
+  await suggest(draft);
+  assert.deepEqual(chosenMetrics(draft), []);
 });

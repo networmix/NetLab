@@ -121,49 +121,16 @@ export function addSeeds(draft, seeds) {
   return placesOf(draft, "seed").length > 0;
 }
 
-const asks = { delivered: "placement", bac: "placement", draw_losses: "placement", cost_power: "placement", latency_stretch: "placement", alpha_star: "max_scale", time_metrics: "loss_over_time", campaigns: "loss_over_time", maintenance: "loss_over_time", health: "loss_over_time", finish_by: "loss_over_time" };
-/** The metrics that a study can have, in the order of the page. */
-export const studyMetrics = ["bac", "draw_losses", "alpha_star", "cost_power", "latency_stretch", "delivered", "time_metrics", "finish_by", "campaigns", "maintenance", "health"];
-/** The metrics that the questions of a file can give, with those that it names already. */
-export function metricsFor(draft) {
-  const types = new Set(Object.values(draft.section("questions")).map(one => one?.type)), chosen = draft.value(["study", "metrics"]) ?? [];
-  return studyMetrics.filter(one => types.has(asks[one]) || chosen.includes(one));
-}
-export function choose(draft, metrics) {
-  if (metrics.length) draft.put(["study", "metrics"], studyMetrics.filter(one => metrics.includes(one)));
-  else draft.remove(["study", "metrics"]);
-  settle(draft);
-}
-
-/**
- * Writes the settings that follow from the others, where NetLab cannot work them out: the questions if several fit, the
- * levels of the metrics, and the last step of a recipe that all variants have in common.
- */
+/** Keeps the comparison coordinates and the shared prefix of the recipe current. */
 export function settle(draft) {
   const study = draft.value(["study"]);
   if (!study) return;
   if (study.vars && !Object.keys(study.vars).length) draft.remove(["study", "vars"]);
   const [[compared, base] = []] = Object.entries(study.baseline ?? {}), of = axesOf(draft).find(one => one.name === compared);
   if (of?.list && !of.list.includes(base)) draft.remove(["study", "baseline"]);
-  const metrics = new Set(study.metrics ?? []), has = name => draft.pair(["study", name]) !== null, set = (name, value) => { if (!has(name)) draft.put(["study", name], value); };
-  const only = (name, needed) => { if (!needed && has(name)) draft.remove(["study", name]); };
-  if (metrics.has("bac")) set("bw_levels", [0.9, 0.95, 0.99, 0.999]);
-  only("bw_levels", metrics.has("bac") || metrics.has("draw_losses"));
-  if (metrics.has("cost_power")) set("reliable_bw_level", 0.999);
-  only("reliable_bw_level", metrics.has("cost_power"));
-
-  const questions = Object.entries(draft.section("questions"));
-  for (const [type, part] of [["placement", "failure_study"], ["max_scale", "max_scale_study"], ["loss_over_time", "time_study"]]) {
-    const wanted = [...metrics].some(one => asks[one] === type), fit = questions.filter(([, one]) => one?.type === type);
-    only(type, wanted);
-    only(part, wanted);
-    if (wanted && fit.length > 1) set(type, (fit.find(([, one]) => one.failures) ?? fit[0])[0]);
-    const failures = (questions.find(([name]) => name === draft.value(["study", type])) ?? fit[0])?.[1]?.failures;
-    if (wanted && Array.isArray(failures) && failures.length > 1) set(part, failures[0]);
-  }
-
+  const metrics = study.metrics ?? [];
   const [axis] = Object.keys(draft.value(["study", "baseline"]) ?? {}), recipe = draft.value(["recipe"]);
-  if (!axis || !metrics.size || !Array.isArray(recipe) || !recipe.length) { only("shared_through", false); return; }
+  if (!axis || !metrics.length || !Array.isArray(recipe) || !recipe.length) { draft.remove(["study", "shared_through"]); return; }
   const vars = axesOf(draft).find(one => one.name === axis)?.vars ?? [], names = recipe.map(one => stepOf(one).name);
   const first = Math.min(names.length, ...vars.flatMap(name => placesOf(draft, name)).map(path => path[0] === "recipe" ? path[1] : 0));
   let last = first - 1;

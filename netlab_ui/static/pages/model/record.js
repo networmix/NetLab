@@ -10,6 +10,7 @@ import { kindOf } from "../../editing/schema.js";
 import { designs, fieldsFor, sitesOf, stepOf } from "../../editing/steps.js";
 import { deleteLabel } from "../../editing/text.js";
 import { studyFields } from "./compare.js";
+import { reportBindings } from "../../editing/metrics.js";
 import { createLists } from "./lists.js";
 import { mix, whatFails } from "./failures.js";
 import { entry } from "./entry.js";
@@ -48,12 +49,19 @@ export function createRecord(desk) {
     }[name];
     const { metros, dcs, ...rest } = sitesOf(view);
     const made = { file: () => desk.files().map(one => one.name), metros: () => view.places.filter(one => metros.includes(one.id)).map(one => [one.id, one.label ?? one.id]), power: () => dcs, matrix: () => [...new Set(["default", ...view.demands.map(one => one.name.split("/")[0])])], design: () => [...designs, ...section("blueprints")], cards: () => section("components") }[type];
-    if (rest[type]) return { rows: rest[type], choices: section("components"), brought: type === "inside" ? view.fabricOptics : {} };
+    if (rest[type]) {
+      const equipment = Object.entries(draft.section("components")).filter(([, one]) => {
+        const ports = one?.["attrs.ports"] ?? one?.attrs?.ports;
+        return typeof ports !== "number" || (type === "roles" ? ports > 1 : ports <= 1);
+      }).map(([name]) => name);
+      return { rows: rest[type], choices: equipment, installed: type === "inside" ? view.fabric.pairs : null };
+    }
     return (made ?? all)?.() ?? [];
   }
 
   function put(path, value) {
-    desk.edit(draft => {
+    if (path[0] === "study" && reportBindings.includes(path[1])) return desk.changeBinding(path, value);
+    return desk.edit(draft => {
       if (path[0] === "domains" && path.slice(2).join() === "forwarding,routing" && value !== undefined) changes.routing(draft, { view: desk.view, name: path[1], routing: value });
       else if (value === undefined) draft.clear(path); else draft.put(path, value);
     });
@@ -119,14 +127,14 @@ export function createRecord(desk) {
   }
 
   /** The fields of a record, with the records inside it as groups that open. */
-  function fields(specs, path, value, { hide = [] } = {}) {
+  function fields(specs, path, value, { hide = [], after = {} } = {}) {
     const has = isMap(value) ? value : {}, known = new Set(specs.map(one => one.name)), open = wanted(path);
     const usable = specs.filter(one => !hide.includes(one.name)), shown = usable.filter(one => has[one.name] !== undefined || one.common || open.has(one.name));
     return [
-      ...shown.map(one => {
+      ...shown.flatMap(one => {
         const at = [...path, one.name], now = has[one.name], { inside } = desk.schema;
         const inner = one.inner ?? inside(one);
-        if (!one.types.includes("record") || !inner.length || now !== undefined && !isMap(now) || now === undefined && one.types.length > 1) return row(one, at, now);
+        if (!one.types.includes("record") || !inner.length || now !== undefined && !isMap(now) || now === undefined && one.types.length > 1) return [row(one, at, now), ...(after[one.name] ? [after[one.name]] : [])];
         return element("details", { class: "group", open: now !== undefined || open.has(one.name) ? "" : null, "data-field": at.join("/") }, element("summary", {}, one.label), ...fields(inner, at, now));
       }),
       // What the description does not know, such as a dotted path to an attribute.
@@ -152,6 +160,20 @@ export function createRecord(desk) {
   /** A record as one text, when it has no fields of its own. */
   const whole = (value, set) => { const node = raw(value, set); node.setAttribute("aria-label", words.value); return node; };
 
+  function prices() {
+    const own = read().section("components"), { fabric } = desk.view, optics = text.optics;
+    const available = Object.entries(fabric.components).filter(([name]) => !Object.hasOwn(own, name));
+    if (!available.length) return null;
+    return element("section", { class: "optic-prices" }, tip(element("strong", {}, optics.prices), optics.hint),
+      ...available.map(([name, part]) => element("div", {},
+        element("span", {}, [name, part.capex, part.power === undefined ? undefined : `${part.power} W`].filter(one => one !== undefined).join(" · ")),
+        button(optics.change, () => {
+          if (!desk.checked || !desk.editable || Object.hasOwn(read().section("components"), name)) return;
+          desk.edit(draft => draft.add(["components"], name, part.definition));
+          desk.open(`components/${name}`, "capex");
+        }, { class: "quiet", "aria-label": optics.changePart(name) }))));
+  }
+
   /** What can be done with a record as a whole, in a menu beside its name. */
   const actions = (label, items) => items.length ? button("⋯", event => choose(event.currentTarget, label, items), { class: "actions", "aria-label": words.actions, "aria-haspopup": "menu" }) : "";
 
@@ -161,12 +183,14 @@ export function createRecord(desk) {
     if (!entry) return null;
     const spec = stepOf(entry), inner = [...path, spec.name], value = entry[spec.name] ?? {};
     const move = to => { desk.edit(draft => draft.shift(["recipe"], at, to)); desk.follow({ kind: "record", address: `recipe/${to}` }); };
+    const equipment = spec.name === "equipment", hasFabric = equipment && Object.keys(desk.view.fabric.pairs).length > 0;
+    const specs = fieldsFor(spec, value).map(one => hasFabric && one.name === "fabric_optics" ? { ...one, common: true } : one);
     return [actions(spec.label, [
       [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))],
       ...at > 0 ? [[words.earlier, () => move(at - 1)]] : [], ...at < recipe.length - 1 ? [[words.later, () => move(at + 1)]] : [],
       [words.remove, () => { desk.edit(draft => draft.remove(path)); desk.select(null); }],
     ]), element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
-      ...spec.fields.length && isMap(value) ? fields(fieldsFor(spec, value), inner, value) : [whole(value, next => put(inner, next ?? {}))]];
+      ...spec.fields.length && isMap(value) ? fields(specs, inner, value, { after: equipment ? { fabric_optics: prices() } : {} }) : [whole(value, next => put(inner, next ?? {}))]];
   }
 
   /** The field at a path of the file, in the panel of a comparison. */
@@ -191,7 +215,8 @@ export function createRecord(desk) {
   function menu(path, value) {
     const [section, name] = path, draft = read(), pair = draft.pair(path), counted = !["components", "blueprints", "vars", "rules", "units"].includes(section);
     const found = counted && path.length > 1 && !desk.partial ? removal(draft, desk.view, [path]) : null;
-    const drop = () => { desk.edit(one => { if (counted) removal(one, desk.view, [path]).remove(); else one.remove(path); }); desk.select(null); };
+    const label = found ? deleteLabel(section, found) : words.remove, close = () => desk.select(null);
+    const drop = found ? () => desk.forms.remove(label, [path], close) : () => { desk.edit(one => one.remove(path)); close(); };
     return actions(String(path.at(-1)), [
       ...pair ? [[words.yaml, () => desk.reveal(draft.lineOf(pair.key?.range[0] ?? pair.value.range[0]))]] : [],
       ...path.length > 1 && section !== "rules" ? [[words.duplicate, () => {
@@ -199,7 +224,7 @@ export function createRecord(desk) {
         desk.edit(one => one.put([section, next], value));
         desk.select({ kind: "record", address: `${section}/${next}` });
       }]] : [],
-      ...path.length > 1 && (found || !counted) ? [[found ? deleteLabel(section, found) : words.remove, drop]] : [],
+      ...path.length > 1 && (found || !counted) ? [[label, drop]] : [],
     ]);
   }
 
