@@ -5,6 +5,7 @@ import { tip } from "../../frame/tips.js";
 import { flow } from "../../editing/yaml.js";
 import * as study from "../../editing/vary.js";
 import { line, loose } from "./values.js";
+import { entry } from "./entry.js";
 import { text } from "./text.js";
 
 const words = text.vary, scalar = value => value !== null && typeof value !== "object";
@@ -25,7 +26,7 @@ export function createCompare(desk) {
 
   /** The field for all values of a list. */
   function values(axis) {
-    const node = line(axis.list, next => { if (next) desk.edit(draft => { draft.put(["study", "vars", axis.name], next); study.settle(draft); }); else desk.repaint(); }, { read: said => listed(said) ?? undefined, write: typed, bad: words.needTwo });
+    const node = line(axis.list, next => next ? desk.edit(draft => { draft.put(["study", "vars", axis.name], next); study.settle(draft); }) : words.needTwo, { read: said => listed(said) ?? undefined, write: typed, bad: words.needTwo });
     node.setAttribute("aria-label", words.values);
     return node;
   }
@@ -121,13 +122,12 @@ export function createCompare(desk) {
   /** A field with the name of a comparison or of a variant. */
   function title(old, taken, change, options) {
     const node = input({ value: old, ...options });
-    node.addEventListener("input", () => node.setCustomValidity(""));
-    node.addEventListener("change", () => {
+    return entry(node, () => {
       const next = node.value.trim();
-      if (next === old) return;
-      if (!next || taken.includes(next)) { node.setCustomValidity(next ? text.taken(next) : text.needName); node.reportValidity(); } else change(next);
+      if (next === old) return null;
+      if (!next) return text.needName;
+      return taken.includes(next) ? text.taken(next) : change(next);
     });
-    return node;
   }
 
   function variants(axis, base) {

@@ -1,8 +1,9 @@
 // One control for each kind of value of a model. A control shows a value and gives the new one to `set`, which gets
-// undefined when a person has emptied the field.
+// undefined when a person has emptied the field, and says with a text why it cannot use what it got.
 import { parseDocument } from "../../../editor-deps.js";
 import { element, input, select } from "../../frame/controls.js";
 import { flow } from "../../editing/yaml.js";
+import { entry } from "./entry.js";
 import { amount } from "./parts.js";
 import { text } from "./text.js";
 
@@ -18,10 +19,9 @@ export function loose(said) {
 /** A field of one line. `read` gives undefined for what cannot be used, and then `bad` says why. */
 export function line(value, set, { read = said => said.trim(), write = String, bad = words.needNumber, options = [], ...more } = {}) {
   const node = input({ value: value == null ? "" : write(value), ...more });
-  node.addEventListener("input", () => node.setCustomValidity(""));
-  node.addEventListener("change", () => {
+  entry(node, () => {
     const next = node.value.trim() ? read(node.value) : undefined;
-    if (next === undefined && node.value.trim()) { node.setCustomValidity(bad); node.reportValidity(); } else set(next);
+    return next === undefined && node.value.trim() ? bad : set(next);
   });
   if (!options.length) return node;
   const id = `options-${lists += 1}`;
@@ -33,19 +33,16 @@ export function line(value, set, { read = said => said.trim(), write = String, b
 export function choice(value, set, options, empty) {
   const known = options.findIndex(([one]) => one === value), other = value !== undefined && known < 0;
   const node = select([...empty === undefined ? [] : [["", empty]], ...other ? [["other", flow(value)]] : [], ...options.map(([, label], i) => [String(i), label])], other ? "other" : known < 0 ? "" : String(known));
-  node.addEventListener("change", () => { if (node.value !== "other") set(node.value === "" ? undefined : options[Number(node.value)][0]); });
-  return node;
+  return entry(node, () => node.value === "other" ? null : set(node.value === "" ? undefined : options[Number(node.value)][0]));
 }
 
 /** Any value as YAML. */
 export function raw(value, set) {
   const shown = value === undefined ? "" : pretty(value), node = element("textarea", { rows: String(Math.min(14, shown.split("\n").length)), spellcheck: "false" }, shown);
-  node.addEventListener("input", () => node.setCustomValidity(""));
-  node.addEventListener("change", () => {
+  return entry(node, () => {
     const tree = parseDocument(node.value);
-    if (tree.errors.length) { node.setCustomValidity(tree.errors[0].message.split("\n")[0]); node.reportValidity(); } else set(node.value.trim() ? tree.toJS() : undefined);
+    return tree.errors.length ? tree.errors[0].message.split("\n")[0] : set(node.value.trim() ? tree.toJS() : undefined);
   });
-  return node;
 }
 function pretty(value, depth = 0) {
   const pad = "  ".repeat(depth), short = flow(value);
@@ -72,7 +69,7 @@ function table(value, set, rows, cell) {
   return element("table", { class: "pairs" }, ...all.map(name => {
     const node = cell(value?.[name], next => {
       const result = Object.fromEntries(all.map(one => [one, one === name ? next : value?.[one]]).filter(([, one]) => one !== undefined));
-      set(Object.keys(result).length ? result : undefined);
+      return set(Object.keys(result).length ? result : undefined);
     });
     node.setAttribute("aria-label", name.replace("->", " → "));
     return element("tr", {}, element("th", { scope: "row" }, name.replace("->", " → ")), element("td", {}, node));
@@ -84,7 +81,7 @@ const scaled = factor => ({ read: said => { const number = amount(said); return 
 /** One power for all data centres, and below it the power of each. */
 function power(value, set, names) {
   const now = value ?? {}, all = names.length ? names : Object.keys(now), known = Object.values(now), same = all.every(one => now[one] === known[0]) ? known[0] : undefined;
-  const each = line(same, one => set(Object.fromEntries(all.map(name => [name, one ?? 0]))), { ...scaled(1e6), placeholder: known.length && same === undefined ? words.mixed : null });
+  const each = line(same, one => one === undefined ? words.needNumber : set(Object.fromEntries(all.map(name => [name, one]))), { ...scaled(1e6), placeholder: known.length && same === undefined ? words.mixed : null });
   each.setAttribute("aria-label", words.everyDc);
   return element("div", { class: "stack" }, element("span", { class: "with-unit" }, each, element("span", {}, "MW")), all.length ? element("details", { class: "several" }, element("summary", {}, words.eachDc), table(value, set, all, (one, change) => line(one, change, scaled(1e6)))) : "");
 }

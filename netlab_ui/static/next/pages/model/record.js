@@ -12,6 +12,7 @@ import { deleteLabel } from "../../editing/text.js";
 import { studyFields } from "./compare.js";
 import { createLists } from "./lists.js";
 import { mix, whatFails } from "./failures.js";
+import { entry } from "./entry.js";
 import { clean, unitChoices, unused } from "./parts.js";
 import { askTimes } from "./times.js";
 import { choice, control, raw } from "./values.js";
@@ -69,7 +70,7 @@ export function createRecord(desk) {
 
   /** The name of a field, its control, and what else can be done with it. */
   function row(spec, path, value, set = next => put(path, next)) {
-    const one = (now, change) => control(spec, now, change, namesFor(spec)), node = desk.compare.varied(value, (now, change) => one(now, next => { if (next === undefined) desk.repaint(); else change(next); })) ?? one(value, set), unit = unitFor(spec, path), problems = desk.problems(path);
+    const one = (now, change) => control(spec, now, change, namesFor(spec)), node = desk.compare.varied(value, (now, change) => one(now, next => next === undefined ? words.needValue : change(next))) ?? one(value, set), unit = unitFor(spec, path), problems = desk.problems(path);
     const name = tip(element("span", { class: "name" }, spec.label), spec.about ?? "", { lines: spec.standard == null ? [] : [[words.default, String(spec.standard)]] });
     const more = value === undefined ? "" : button("⋯", event => choose(event.currentTarget, spec.label, [
       ...spec.needed ? [] : [[words.reset, () => set(undefined)]], [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).key.range[0]))], ...desk.compare.items(path, value, spec.label, spec.types),
@@ -123,17 +124,17 @@ export function createRecord(desk) {
   }
 
   function title(path, taken) {
-    const [section, name] = path, node = input({ value: name, class: "title", "aria-label": text.place.name }), say = said => { node.setCustomValidity(said); node.reportValidity(); };
-    node.addEventListener("input", () => node.setCustomValidity(""));
-    node.addEventListener("change", () => {
+    const [section, name] = path, node = input({ value: name, class: "title", "aria-label": text.place.name });
+    return entry(node, () => {
       const next = clean(node.value);
-      if (next === name) { node.value = name; return; }
-      if (!next || taken.includes(next)) { say(next ? text.taken(next) : text.needName); return; }
+      if (next === name) { node.value = name; return null; }
+      if (!next || taken.includes(next)) return next ? text.taken(next) : text.needName;
       let lines = [];
       desk.edit(draft => { lines = renameRecord(draft, path, next); });
-      if (lines.length) say(text.mixed(name, text.list(lines.map(String)))); else desk.select({ kind: "record", address: `${section}/${next}` });
+      if (lines.length) return text.mixed(name, text.list(lines.map(String)));
+      desk.select({ kind: "record", address: `${section}/${next}` });
+      return null;
     });
-    return node;
   }
 
   /** The panel of a step. The drawing shows the network right after it. */

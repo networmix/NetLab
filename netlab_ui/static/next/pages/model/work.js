@@ -27,6 +27,7 @@ import { createCheck, subjectOf } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
 import { chooseFiles, chosenFiles } from "./inputs.js";
+import { asking, keepEntries } from "./entry.js";
 import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
 import { createOutline } from "./outline.js";
@@ -100,7 +101,7 @@ export function createWork(host, app) {
       }
       if (problem) return problem;
       if (source.text !== before || draft.opening !== mine) return text.moved;
-      forms.close();
+      forms.close(null);
       wanted = then;
       source.apply(change);
       return null;
@@ -122,7 +123,8 @@ export function createWork(host, app) {
     },
     /** Closes the panel. On a narrow page this leads back to the outline that it was opened from. */
     close() { app.move({ select: null, ...back && !wide.matches ? { left: "outline" } : {} }, { replace: true }); back = false; },
-    repaint() { drawnFor = null; paint(); },
+    /** Draws the panel with a field that a person has just chosen by typing its name. */
+    repaint() { typing = null; paint(); },
     go(at) { app.move({ at: at.join("/"), select: null }); },
     /** Shows an object at the level where it stands by itself. */
     find(object) {
@@ -161,7 +163,7 @@ export function createWork(host, app) {
   /** The routes over cables between two places. `known` gives those that need no waiting. */
   desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [] };
   /** Whether a field of the panel has a value that is not in the text. */
-  const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || forms.asking || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
+  const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
   const place = () => app.place, seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || unfinished(), changed: () => app.refresh(), place });
   // A save needs only the whole text and its file, so that a person can always keep their work.
   const written = () => ({ text: draft.text, id: draft.id, opening: draft.opening }), kept = createSeen({ holds: written, unfinished: () => seen.acting || halfway(), changed: () => app.refresh(), place, itself: () => ({ text: draft.text, read: null }) });
@@ -210,6 +212,7 @@ export function createWork(host, app) {
   const taken = () => { if (typing) { typing = null; app.refresh(); } };
   side.addEventListener("change", taken, true);
   side.addEventListener("focusout", () => { taken(); if (late) queueMicrotask(paint); });
+  side.addEventListener("entry", () => { if (late && !asking(side)) queueMicrotask(paint); app.refresh(); });
 
   /** What a person can open in the panel: [its name there, its node]. */
   const groups = () => [...side.querySelectorAll("details")].map(node => [node.closest("[data-field]")?.dataset.field ?? node.querySelector("summary").textContent, node]);
@@ -220,16 +223,18 @@ export function createWork(host, app) {
     button(text.paste.title, () => pasteList(desk)), button(text.start.steps, event => outline.addStep(event.currentTarget), { title: text.outline.tips.recipe }),
     button(text.start.draw, () => finder.focus(), { title: text.start.drawTip }), button(text.start.help, () => app.help("model"), { class: "quiet" }))];
 
-  function paintSide(key, make) {
-    late = Boolean(typing?.isConnected) && key === drawnFor;
+  function paintSide(key, holds, make) {
+    const same = key === drawnFor;
+    late = same && (typed() || asking(side) || holds);
     if (late) return;
-    const top = side.scrollTop, open = key === drawnFor ? new Map(groups().map(([name, node]) => [name, node.open])) : new Map();
+    const top = side.scrollTop, open = same ? new Map(groups().map(([name, node]) => [name, node.open])) : new Map();
     drawnFor = key;
     typing = null;
-    keepFocus(side, () => {
+    const draw = () => {
       side.replaceChildren(...make());
       for (const [name, node] of groups()) if (open.has(name)) node.open = open.get(name);
-    });
+    };
+    keepFocus(side, () => { if (same) keepEntries(side, draw); else draw(); });
     side.scrollTop = top;
     if (focus) { record.focusField(focus); focus = null; }
   }
@@ -273,10 +278,12 @@ export function createWork(host, app) {
     map.mark([...over, ...held]);
     const start = !drawn && !panel && valid && !readOnly() && !source.text.trim();
     const leaves = !side.hidden && side.contains(document.activeElement);
-    side.hidden = !drawn && !panel && !start;
+    // The object of a card is not known while NetLab refuses the text. What a person has typed there stays until then.
+    const holds = !valid && !drawn && !panel && chosen !== null && (typed() || side.querySelector(":invalid") !== null) && state().select === drawnFor;
+    side.hidden = !drawn && !panel && !start && !holds;
     paste.hidden ||= start;  // The start has this button too.
     const close = button("×", () => desk.close(), { class: "close", title: text.close, "aria-label": text.close });
-    paintSide(state().select, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
+    paintSide(state().select, holds, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
     if (left() === "outline") outline.paint();
     if (!sheet.hidden && desk.schema && !source.draft.tree.errors.length) paintSettings(sheet, settingsOf(source.draft, desk.view, desk.schema), desk.open);
     if (leaves && side.hidden) focusOrigin(readObject(before));
@@ -298,6 +305,7 @@ export function createWork(host, app) {
       refusals = [];
       held = null;
       options = standard;
+      drawnFor = null;
       forms.close();
     }
     shownFile = file;
@@ -338,7 +346,7 @@ export function createWork(host, app) {
   const keep = run => visit => {
     typing?.blur();
     if (kept.ready) return saving = kept.act(run)(visit);
-    if (!kept.acting && !seen.acting) app.say(text.held.field);
+    if (!kept.acting && !seen.acting) { side.querySelector(":invalid")?.focus(); app.say(text.held.field); }
     return undefined;
   };
   const onSave = keep((mine, visit) => save(app, mine, visit)), onCopy = keep((mine, visit) => saveCopy(app, mine, visit));

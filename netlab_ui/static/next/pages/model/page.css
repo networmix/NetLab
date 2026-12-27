@@ -25,6 +25,10 @@
 .model .kind { display: inline-block; margin-bottom: var(--space-1); }
 .model .prop { display: grid; grid-template-columns: minmax(0, 1fr) var(--control-small); gap: var(--space-1); margin-bottom: var(--space-3); }
 .model .prop :is(.name, .problem) { grid-column: 1 / -1; }
+.model .side .entry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.model :is(.prop, .variant, .variant-row, .pairs) .entry { margin: 0; }
+.model :is(.may-vary, .pair) > .entry { grid-column: 1 / -1; margin-top: calc(-1 * var(--space-2)); }
+.model .side [aria-invalid] { border-color: var(--danger); }
 .model .prop .name { justify-self: start; font-weight: 600; }
 .model .prop :is(input, select, textarea, .with-list) { flex: 1; width: 100%; }
 .model .prop .with-unit select:not(:first-child) { flex: none; width: auto; }

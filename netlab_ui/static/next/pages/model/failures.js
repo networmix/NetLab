@@ -43,7 +43,7 @@ export function mix(path, { modes }, { put, desk, names }) {
   return [
     ...modes.map(({ weight, failures }, i) => {
       const at = [...path, "modes", i], what = [...at, "failures"], each = desk.compare.varied(failures, (now, set, option) => orNothing(now, set, names, option)), items = desk.compare.items(what, failures, words.what);
-      const share = line(weight, next => put([...at, "weight"], next ?? 0), { read: said => { const n = amount(said); return n >= 0 ? n : undefined; }, bad: words.needShare, inputmode: "decimal" });
+      const share = line(weight, next => next === undefined ? words.needShare : put([...at, "weight"], next), { read: said => { const n = amount(said); return n >= 0 ? n : undefined; }, bad: words.needShare, inputmode: "decimal" });
       return element("fieldset", {}, element("legend", {}, words.mode(i + 1)),
         row(words.share, words.tips.share, labelled(share, words.share), element("span", {}, total && Number(weight) >= 0 ? `${Math.round(weight / total * 1000) / 10}%` : "")),
         ...each ? [each] : choices(failures, next => put(what, next), names),
