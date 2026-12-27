@@ -14,7 +14,7 @@ import yaml
 from netlab import ModelJob, TimeSelection, read_run, readings, run_jobs
 from netlab._screen_case import _cause_statement
 from netlab._screen_claims import _ratio_texts
-from netlab._screen_data import pack_summary, unpack_summary
+from netlab._screen_data import Reading, pack_summary, unpack_summary
 from netlab._screen_study import ScreenConflict, ScreenRecordConflict, ScreenStudy
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
@@ -352,15 +352,21 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
     _, _, study, selection = checked
     page = table_view(study, selection=selection, limit=1)
     lost = next(column for column in page["columns"] if column["key"] == "lost")
-    assert (lost["label"], lost["summary_label"]) == ("Lost", "mean")
+    assert (lost["label"], lost["summary_label"]) == (
+        "Lost",
+        "weighted mean by case probabilities",
+    )
     assert (
         next(column for column in page["columns"] if column["key"] == "weight")[
             "summary_label"
         ]
-        is None
+        == "sum of case probabilities"
     )
     pivot = table_view(study, selection=selection, pivot="kind", value="lost")
-    assert all(column["summary_label"] == "mean" for column in pivot["columns"])
+    assert all(
+        column["summary_label"] == "weighted mean by case probabilities"
+        for column in pivot["columns"]
+    )
     assert {column["pivot"]["value"] for column in pivot["columns"]} == {
         "No failure",
         "cable",
@@ -400,6 +406,158 @@ def test_csv_exports_decimal_half_with_units_and_json_preserves_the_fraction(tmp
     (healthy_csv,) = (row for row in rows if row["case"] == str(healthy["case"]))
     assert healthy_csv["delivery"] == "0.5"
     assert healthy_csv["lost (Gb/s)"] == "5"
+
+
+def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+    row = replace(
+        row,
+        observations=tuple(
+            replace(
+                item, readings={**item.readings, "p99": Reading(Fraction(case + 2))}
+            )
+            for case, item in enumerate(row.observations)
+        ),
+    )
+    point = {"loss": "east", "seed": 11}
+    other = {"loss": "west", "seed": "11"}
+    study = ScreenStudy.from_rows(
+        [replace(row, coordinates=point), replace(row, row="other", coordinates=other)],
+        expected=[row.row, "other", "missing"],
+        report={"coordinates": {row.row: point, "other": other, "missing": point}},
+    )
+    options = dict(include_axes=True, selection=selection, table="cases")
+    filters = [{"key": "coordinate:seed", "text": "=11"}]
+    sort = [{"key": "loss", "order": "desc"}]
+    page = table_view(study, **options, filters=filters, sort=sort, limit=1)
+    assert page["columns"][0]["key"] == "case"
+    fields = {column["key"]: column for column in page["available_columns"]}
+    assert not fields.keys() & {"seed", "variant", "lost"}
+    assert fields["coordinate:seed"]["choices"] == [
+        {"value": 11, "rows": 2},
+        {"value": "11", "rows": 2},
+    ]
+    assert fields["coordinate:loss"]["label"] == "loss (axis)"
+    assert not fields["scale"]["available"]
+    assert "scale" not in {column["key"] for column in page["columns"]}
+    assert (page["matched"], page["available"], page["missing_count"]) == (2, 4, 1)
+    second = table_view(
+        study, **options, filters=filters, sort=sort, limit=1, cursor=page["next"]
+    )
+    assert page["offset"] == 0 and second["offset"] == 1 and second["previous"]
+    exported = list(
+        csv.DictReader(
+            StringIO(
+                table_view(study, **options, filters=filters, sort=sort, format="csv")
+            )
+        )
+    )
+    for data, exported_row in zip(
+        [*page["rows"], *second["rows"]], exported, strict=True
+    ):
+        assert data["coordinate:loss"] == exported_row["coordinate:loss"] == "east"
+        assert data["coordinate:seed"] == 11
+        assert data["loss"]["approx"] == float(exported_row["loss (Gb/s)"])
+    grouped = table_view(
+        study,
+        **options,
+        group_by=["coordinate:loss"],
+        pivot="coordinate:seed",
+        value="p99",
+    )
+    measures = [column for column in grouped["columns"] if column["kind"] == "metric"]
+    assert {column["summary_label"] for column in measures} == {"maximum across cases"}
+    assert {type(column["pivot"]["value"]) for column in measures} == {int, str}
+    assert {
+        row[column["key"]]["exact"]
+        for row in grouped["rows"]
+        for column in measures
+        if row.get(column["key"], {}).get("exact")
+    } == {"3/1"}
+
+
+def test_table_cells_keep_their_reducers_when_opened(checked):
+    _, run, checked_study, selection = checked
+    original = checked_study.rows[0]
+    with_extra = {
+        case: (unit, quantum, (*demands, ("extra", "A", "B", 6, 0)))
+        for case, (unit, quantum, demands) in original.demand_readings.items()
+    }
+    coordinates = [(7, 11), (7, 12), (10, 11), (10, 12), (10, 13)]
+    study = ScreenStudy.from_rows(
+        [
+            replace(
+                original,
+                row=f"c{capacity}s{seed}",
+                coordinates={"capacity": capacity, "seed": seed},
+                demand_readings=with_extra
+                if (capacity, seed) == (7, 11)
+                else original.demand_readings,
+                cost={
+                    "totals": {"capex": Fraction(capacity), "power": Fraction(seed)},
+                    "parts": [
+                        {
+                            "item": ["platforms", None],
+                            "label": "Router platforms",
+                            "capex": Fraction(capacity),
+                            "power": Fraction(seed),
+                        }
+                    ],
+                },
+            )
+            for capacity, seed in coordinates
+        ]
+    )
+    options = dict(include_axes=True, selection=selection, load=lambda _: run)
+    group = ["coordinate:capacity"]
+
+    def cells(answer, pivot_metric=None):
+        compared = set()
+        for row in answer["rows"]:
+            for column in answer["columns"]:
+                key = column["key"]
+                if column["kind"] != "metric" or not row.get(key, {}).get("exact"):
+                    continue
+                query = row["table_query"]
+                filters = [*query["filters"], *column.get("filters", [])]
+                opened = table_view(
+                    study, **{**query, "filters": filters}, load=lambda _: run
+                )
+                metric = pivot_metric or key
+                assert row[key] == opened["summary"][metric], (
+                    answer["table"],
+                    filters,
+                    key,
+                )
+                compared.add(metric)
+        return compared
+
+    for tab in ("cases", "runs", "demands", "link_loads", "cost"):
+        metrics = cells(table_view(study, **options, table=tab, group_by=group))
+        assert metrics, tab
+        for metric in sorted(metrics):
+            assert cells(
+                table_view(
+                    study,
+                    **options,
+                    table=tab,
+                    group_by=group,
+                    pivot="coordinate:seed",
+                    value=metric,
+                ),
+                pivot_metric=metric,
+            ) == {metric}, (tab, metric)
+
+    grouped = table_view(study, **options, table="demands", group_by=[*group, "demand"])
+    (extra,) = [row for row in grouped["rows"] if row["demand"] == "extra"]
+    assert extra["offered"]["exact"] == "3/1"
+    opened = table_view(study, **extra["table_query"], load=lambda _: run)
+    assert opened["summary"]["offered"] == extra["offered"]
+    assert (opened["summary"]["present_runs"], opened["summary"]["selected_runs"]) == (
+        1,
+        2,
+    )
 
 
 def test_case_sentence_rounds_without_changing_loss_amounts():

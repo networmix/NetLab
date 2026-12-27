@@ -11,6 +11,11 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Changed
 
+- **Tables**. The Results workspace opens paged study tables with sorting,
+  grouping and pivots by every study axis. The CSV follows the same selection.
+  A grouped value and the total in its source rows use the same runs. Links from
+  Demands preserve the selected demand and failure group in Case.
+  Totals state how their values are combined and which weights they use.
 - **Maps**. Geographic views and their JSON use spherical Mercator. Routes
   follow great-circle arcs, split at the map seam, and the scale bar follows
   the latitude at the center of the visible map.

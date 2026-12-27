@@ -427,6 +427,44 @@ class ScreenStudy:
     def axis(self, axis: str | None) -> str | None:
         return axis if axis is not None else self.report.get("axis")
 
+    def observation_selection(self, selection: Object) -> tuple[Object, list[Object]]:
+        """List available questions and choose the report's question by default."""
+        choices = {}
+        for row in self.rows:
+            for observation in row.observations:
+                question = observation.ref.question
+                key = _key([question, observation.study, observation.state])
+                choices.setdefault(
+                    key,
+                    dict(
+                        question=question,
+                        study=observation.study,
+                        state=observation.state,
+                        label=f"{question} · {observation.study}"
+                        if observation.study
+                        else question,
+                    ),
+                )
+        options = list(choices.values())
+        if not options or "question" in selection:
+            return selection, options
+        default = next(
+            (
+                choice
+                for choice in options
+                if choice["question"] == self.report.get("placement")
+                and choice["study"] == self.report.get("failure_study")
+            ),
+            options[0],
+        )
+        return (
+            {
+                **{key: default[key] for key in ("question", "study", "state")},
+                **selection,
+            },
+            options,
+        )
+
     def variant(self, row: ScreenRow, axis: str | None) -> Any:
         return screen_variant(row.row, row.coordinates, axis)
 
@@ -1265,37 +1303,10 @@ def study_view(
             load=load,
             populations=populations,
         )
-    choices = {}
-    for row in study.rows:
-        for observation in row.observations:
-            question = observation.ref.question
-            key = _key([question, observation.study, observation.state])
-            choices.setdefault(
-                key,
-                dict(
-                    question=question,
-                    study=observation.study,
-                    state=observation.state,
-                    label=f"{question} · {observation.study}"
-                    if observation.study
-                    else question,
-                ),
-            )
     selection = dict(selection)
     if axis is not None:
         selection["axis"] = axis
-    if choices and "question" not in selection:
-        default = next(
-            (
-                choice
-                for choice in choices.values()
-                if choice["question"] == study.report.get("placement")
-                and choice["study"] == study.report.get("failure_study")
-            ),
-            next(iter(choices.values())),
-        )
-        for field in ("question", "study", "state"):
-            selection.setdefault(field, default[field])
+    selection, choices = study.observation_selection(selection)
     selection = {"variants": [], "seeds": [], **selection}
 
     selected = list(study.select(selection, axis, baseline=True))
@@ -1722,7 +1733,7 @@ def study_view(
         source=study.source,
         title=screen_title(study.report, selection.get("question"), study.expected),
         selection=selection,
-        choices=list(choices.values()),
+        choices=choices,
         open_case=open_case,
         progress=study.progress,
         axes=study.axes,
