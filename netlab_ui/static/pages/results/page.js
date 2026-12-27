@@ -480,7 +480,7 @@ export function mount(host, app) {
         const ready = job.rows.filter(row => row.record).map(({ name, status, record }) => ({
           name, status, record: record.path, content_sha256: record.content_sha256, time_record: courses.get(record.path),
         }));
-        host.replaceChildren(...nav, ready.length ? runs(ready) : element("p", { role: "status" }, studyText.reading(0, job.rows.length)));
+        if (ready.length) host.replaceChildren(...nav, runs(ready)); else app.open("study", { file: model }, { replace: true });
         return;
       }
       // The rows of the plan, whatever else is open. They are read one after the other.
