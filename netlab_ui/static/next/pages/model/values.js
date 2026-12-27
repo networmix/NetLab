@@ -89,7 +89,10 @@ function power(value, set, names) {
   return element("div", { class: "stack" }, element("span", { class: "with-unit" }, each, element("span", {}, "MW")), all.length ? element("details", { class: "several" }, element("summary", {}, words.eachDc), table(value, set, all, (one, change) => line(one, change, scaled(1e6)))) : "");
 }
 
+const percents = { read: said => { const all = said.split(",").map(one => amount(one) / 100); return all.some(Number.isNaN) ? undefined : all.map(one => Number(one.toPrecision(12))); }, write: all => all.map(one => Number((one * 100).toPrecision(12))).join(", ") };
+
 const special = {
+  shares: (value, set) => line(value, set, percents), level: (value, set) => line(value, set, { ...scaled(0.01), inputmode: "decimal" }),
   metros: (value, set, names) => several(value, set, names), power, per_mega: (value, set) => line(value, set, scaled(1e-6)),
   file: (value, set, names) => choice(value, set, names.map(one => [one, one]), value === undefined ? words.choose : undefined),
   matrix: (value, set, names, spec) => choice(value, set, names.map(one => [one, one]), standard(spec)), design: (value, set, names, spec) => choice(value, set, names.map(one => [one, words.choices[one] ?? one]), standard(spec)),

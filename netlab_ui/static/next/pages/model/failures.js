@@ -28,17 +28,27 @@ export function whatFails(value, set, { names }) {
   ];
 }
 
+/** What fails in one variant, which can be nothing. */
+function orNothing(failures, set, names, option) {
+  const some = Array.isArray(failures) && failures.length > 0, box = element("input", { type: "checkbox", checked: some ? null : "", "aria-label": `${words.nothing}, ${option}` });
+  box.addEventListener("change", () => set(box.checked ? [] : [{ links: "**", any: 1 }]));
+  return element("div", {}, element("label", { class: "mark-one" }, box, words.nothing), ...some ? choices(failures, set, names) : []);
+}
+/** The controls for a list of choices: those of its only one, or its text. */
+const choices = (failures, set, names) => Array.isArray(failures) && failures.length === 1 && typeof failures[0] === "object" ? whatFails(failures[0], next => set([next]), { names }) : [labelled(raw(failures, next => set(next ?? [])), words.what)];
+
 /** The controls for a mix: each kind of failure has a share and its own elements. */
 export function mix(path, { modes }, { put, desk, names }) {
   const total = modes.reduce((sum, one) => sum + (Number(one.weight) || 0), 0);
   return [
     ...modes.map(({ weight, failures }, i) => {
-      const at = [...path, "modes", i], one = Array.isArray(failures) && failures.length === 1 && typeof failures[0] === "object" ? failures[0] : null;
+      const at = [...path, "modes", i], what = [...at, "failures"], each = desk.compare.varied(failures, (now, set, option) => orNothing(now, set, names, option)), items = desk.compare.items(what, failures, words.what);
       const share = line(weight, next => put([...at, "weight"], next ?? 0), { read: said => { const n = amount(said); return n >= 0 ? n : undefined; }, bad: words.needShare, inputmode: "decimal" });
       return element("fieldset", {}, element("legend", {}, words.mode(i + 1)),
         row(words.share, words.tips.share, labelled(share, words.share), element("span", {}, total && Number(weight) >= 0 ? `${Math.round(weight / total * 1000) / 10}%` : "")),
-        ...one ? whatFails(one, next => put([...at, "failures"], [next]), { names }) : [labelled(raw(failures, next => put([...at, "failures"], next ?? [])), words.what)],
-        modes.length > 1 ? button(words.remove, () => desk.edit(draft => draft.remove(at)), { class: "danger" }) : "");
+        ...each ? [each] : choices(failures, next => put(what, next), names),
+        element("div", { class: "buttons" }, items.length ? button(items[0][0], items[0][1], { class: "quiet" }) : "",
+          modes.length > 1 ? button(words.remove, () => desk.edit(draft => draft.remove(at)), { class: "danger" }) : ""));
     }),
     button(words.add, () => desk.edit(draft => draft.insert([...path, "modes"], modes.length, { weight: 10, failures: [{ links: "**", any: 1 }] }))),
   ];

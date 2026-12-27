@@ -48,6 +48,9 @@ export async function generated(text) {
   return answer.refused ? answer : modelView(answer, new Draft(text));
 }
 
+/** The rows of a study file as { rows }, or { refused }. */
+export const studied = text => ask({ study: text });
+
 /** What differs between the models of two texts, as netlab_model.changes tells it, or { refused }. */
 export const compare = (before, after) => ask([before, after]);
 /** The network of a text that NetLab has to accept. */

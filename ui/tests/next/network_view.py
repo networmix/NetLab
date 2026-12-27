@@ -9,11 +9,14 @@ import json
 import sys
 from collections.abc import Mapping
 from dataclasses import asdict, fields
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import netlab_model
 from netlab_model import build_model, changes, read_document
 from netlab_topogen import builtin_steps, run
 
+from netlab.study_file import read_study_file
 from netlab_ui._drawing import drawing
 
 
@@ -36,11 +39,25 @@ def generated(text):
     return drawing(model)
 
 
+def studied(text):
+    """The coordinates of the rows that a study file declares."""
+    with TemporaryDirectory() as folder:
+        path = Path(folder, "study.yaml")
+        path.write_text(text, encoding="utf-8")
+        study = read_study_file(path, output_dir=Path(folder))
+        rows = [dict(job.coordinates) for job in study.jobs]
+        for job in study.jobs:
+            study.report_for(study.preview(job))
+    return {"rows": rows}
+
+
 def answer(question):
     if isinstance(question, str):
         return drawing(built(question))
     if question == {"fields": True}:
         return [asdict(one) for one in netlab_model.fields()]
+    if "study" in question:
+        return studied(question["study"])
     if "recipe" in question:
         return generated(question["recipe"])
     return changed(*question)

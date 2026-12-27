@@ -1,5 +1,5 @@
 // The panel of what is selected on the drawing: a place, a node, a family, links or cables.
-import { button, element, field, input, select } from "../../frame/controls.js";
+import { button, choose, element, field, input, select } from "../../frame/controls.js";
 import { copyOf, separate } from "../../editing/copies.js";
 import { changes } from "../../editing/changes.js";
 import { opened } from "../../editing/levels.js";
@@ -26,6 +26,21 @@ export function createCard(desk) {
     const node = input({ value: shown(value), inputmode: "decimal", "aria-label": label, readonly: locked ? "" : null });
     node.addEventListener("change", () => { const typed = amount(node.value); if (accepts(typed)) change(typed); else node.value = shown(value); });
     return field(label, node, null, unit ? element("span", {}, unit) : undefined);
+  }
+
+  /** A number of a link that can differ between runs: with its value for each variant, or with a menu that starts it. */
+  function variedField(label, path, name, node, unit) {
+    const value = path ? read().value([...path, name]) : null;
+    if (value === null || !desk.editable) return node;
+    const each = desk.compare.varied(value, (now, set) => {
+      const box = input({ value: shown(now), inputmode: "decimal", "aria-label": label });
+      box.addEventListener("change", () => { const typed = amount(box.value); if (typed >= 0) set(typed); else box.value = shown(now); });
+      return box;
+    });
+    const items = desk.compare.items([...path, name], value, label);
+    if (!items.length) return node;
+    const more = button("⋯", event => choose(event.currentTarget, label, items), { class: "more", "aria-label": text.record.more(label), "aria-haspopup": "menu" });
+    return element("div", { class: "may-vary" }, each ? element("div", { class: "field" }, element("span", {}, `${label}, ${unit}`), each) : node, more);
   }
 
   /** The record that a mark stands for, or null: a member of a family has none of its own, nor has what a step made. */
@@ -158,8 +173,8 @@ export function createCard(desk) {
       return element("fieldset", {}, element("legend", {}, mine.length > 1 ? `${link.id}, ${text.status.links(mine.length)}` : text.link.between(link.a, link.b)),
         all.length > mine.length && !copy ? element("p", { class: "note" }, changeLabel({ links: all })) : "",
         element("div", { class: "pair" },
-          numberField(text.link.capacity, single("capacity", link.capacity), value => value > 0, value => change("capacity", value), { unit: view.units.rate, locked: !canState(path, "capacity", copy, link.capacity) }),
-          numberField(text.link.delay, single("delay", link.delay), value => value >= 0, value => change("delay", value), { unit: view.units.time, locked: !canState(path, "delay", copy, link.delay) })),
+          variedField(text.link.capacity, path, "capacity", numberField(text.link.capacity, single("capacity", link.capacity), value => value > 0, value => change("capacity", value), { unit: view.units.rate, locked: !canState(path, "capacity", copy, link.capacity) }), view.units.rate),
+          variedField(text.link.delay, path, "delay", numberField(text.link.delay, single("delay", link.delay), value => value >= 0, value => change("delay", value), { unit: view.units.time, locked: !canState(path, "delay", copy, link.delay) }), view.units.time)),
         route(path, mine), whole ? remove("links", [path], mine.length) : lineButton(link));
     }), records.length > 12 ? element("p", {}, text.more(records.length - 12)) : ""];
   }
