@@ -27,17 +27,23 @@ edits, each run is saved to a new directory, and time questions with
 - **Saved records and plans**: **BREAKING** Records, plans and answers of 0.11.0 do not
   open. Only the new formats do: `netlab-run/8`, `netlab-plan/4` and
   `netlab-answers/8`. Run the models and studies again.
-- **Tunnels in a temporary loop**: **BREAKING** Loss and downtime of time questions with a
-  mesh could be too low, down to zero, or too high in 0.11.0 if traffic turned back while
-  routers installed new tables. Run such questions again.
 - **Meshes in time questions**: **BREAKING** Before and after a failure, a run now settles
   at the rates that a placement question gives. In 0.11.0 the two could differ, mostly
   by a unit of `resolution` for a demand and by more in two cases: demands of a mesh with
   the same ends all began with its first LSP, and the controller did not see traffic
-  beside the meshes and placed LSPs on links that older traffic had filled. Run such
-  questions again. Records and answers name the LSPs of a tunnel in `lsps`, in place of
-  `weight`. In placements, how much each demand loses can change by a unit. See
+  beside the meshes and placed LSPs on links that older traffic had filled. Records and
+  answers name the LSPs of a tunnel in `lsps`, in place of `weight`.
+- **Links that lose traffic for each other**: if demands cross full links in opposite
+  orders, a time question now settles at the rates of a placement question or is refused
+  as well. In 0.11.0 the two could differ. A refusal names the priority, the links and,
+  in a time question, the moment. See [sharing within a
+  priority](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#sharing-within-a-priority).
+- **Meshes in placements**: what a demand loses after a failure can change by a unit of
+  `resolution` for each LSP, also with `admission: controlled`, and so can a verdict. See
   [how demands share the LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps).
+- **Tunnels in a temporary loop**: **BREAKING** Loss and downtime of time questions with a
+  mesh could be too low, down to zero, or too high in 0.11.0 if traffic turned back while
+  routers installed new tables. Run such questions again.
 - **LSP meshes under failures**: **BREAKING** `centralized_te` with a fixed number of
   tunnels can put other links into each tunnel, so delivery after a failure can change,
   and sometimes delivery without one. Run such questions again.
