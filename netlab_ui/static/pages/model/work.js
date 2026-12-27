@@ -18,7 +18,7 @@ import { emptyAnswer, modelView } from "../../editing/view.js";
 import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
 import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
-import { wireKey } from "../../map/network.js";
+import { readWireKey, wireKey } from "../../map/network.js";
 import { rowLike } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
 import { createCard } from "./card.js";
@@ -48,7 +48,11 @@ export function writeObject(object) {
 export function readObject(said) {
   const [, kind, one] = /^(nodes?|wires?|physical|record):(.+)$/s.exec(said ?? "") ?? [];
   if (!kind) return null;
-  const address = kind.startsWith("wire") ? one.split("|") : one;
+  let address = one;
+  if (kind.startsWith("wire")) {
+    address = one.startsWith("[") ? readWireKey(one) : one.split("|");
+    if (address?.length !== 3) return null;
+  }
   return { kind, address: /^(nodes|wires)$/.test(kind) ? [address] : address };
 }
 

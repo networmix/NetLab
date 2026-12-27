@@ -1,5 +1,6 @@
 // The frame around the pages: the header with the file, the sections and the actions of the page, the notice and the
 // status line. It turns an address into a page and its state. See dev/ARCHITECTURE.md for what a page gives back.
+import { tupleKey } from "../identity.js";
 import { button, dialog, element, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
@@ -348,7 +349,7 @@ export async function openFrame(root, { transport, files, pages }) {
   window.addEventListener("beforeunload", event => { if (draft.changed) event.preventDefault(); });
   let was = "";
   draft.on(() => {
-    const now = `${draft.file}|${draft.changed}`;
+    const now = tupleKey([draft.file, draft.changed]);
     if (now !== was) refresh();
     was = now;
   });

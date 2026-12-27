@@ -1,11 +1,12 @@
 // The parts beside the map: where traffic is lost, the demands, the path of one, the nodes with their FIBs, the links.
+import { tupleKey } from "../../identity.js";
 import { button, element } from "../../frame/controls.js";
 import { metricName } from "../../metrics/metric.js";
 import { quantityText } from "../../quantity.js";
 import { amount, exactNumber, percent, time } from "../../metrics/values.js";
 import { demandAddress, sameDemand } from "./demand.js";
 import { causeLook, causeName, lookOf, swatch } from "./timeline.js";
-import { cableCard, groupOf, linkCard, placeHead } from "./objects.js";
+import { cableCard, groupOf, linkCard, placeHead, wireAddress } from "./objects.js";
 import { text } from "./text.js";
 
 const most = 300;
@@ -56,12 +57,12 @@ export function lossPanel({ moment, units, course, link, chosen, find, drawn }) 
 
 const sentence = said => said[0].toUpperCase() + said.slice(1);
 /** What keeps the traffic from growing further, in the words of NetLab, and the links between places that it names. */
-export function limitPanel({ scale, moment, units, link, chosen }) {
+export function limitPanel({ scale, moment, units, link, chosen = () => false }) {
   const { bottleneck } = scale, boundary = bottleneck?.boundary;
   if (!bottleneck) return [...chosenDemand(moment, units), note(sentence(scale.text))];
   const row = one => {
-    const [wire] = one.wires, on = one.wires.some(([name]) => name === chosen), name = text.flow(one.from, one.to);
-    return opens(on, element("td", {}, wire ? element("a", { href: link({ link: on ? null : wire[0] }), title: list(one.wires.map(([id]) => id)) }, name) : name),
+    const [wire] = one.wires, on = one.wires.some(chosen), name = text.flow(one.from, one.to);
+    return opens(on, element("td", {}, wire ? element("a", { href: link(wireAddress(on ? null : wire)), title: list(one.wires.map(([id]) => id)) }, name) : name),
       number("td", quantityText(one.load)), number("td", quantityText(one.capacity)));
   };
   return [
@@ -80,7 +81,7 @@ export function demandsPanel({ course, units, link, chosen, find, words }) {
   const said = one => one.lasting ? text.demands.lasting : one.recovery_time === null ? one.volume > 0 ? text.demands.full : text.demands.none : time(one.recovery_time, units.time);
   const look = one => one.lasting ? "lasting" : one.recovery_time === null ? one.volume > 0 ? "full" : "" : `late-${Math.max(1, Math.ceil(one.recovery_time / late * shades))}`;
   const cell = one => element("a", { class: `cell ${look(one)}`, href: link({ tab: "path", ...demandAddress(one.leaf) }), "aria-current": sameDemand(one.leaf, chosen) ? "true" : null, title: `${flowName(one)}: ${said(one)}`, "aria-label": `${flowName(one)}: ${said(one)}` });
-  const single = rows.every(one => one.from.length === 1 && one.to.length === 1), pairs = new Map(rows.map(one => [`${one.from[0]}|${one.to[0]}`, one]));
+  const single = rows.every(one => one.from.length === 1 && one.to.length === 1), pairs = new Map(rows.map(one => [tupleKey([one.from[0], one.to[0]]), one]));
   const sorted = key => [...new Set(rows.map(one => one[key][0]))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   const head = element("h3", {}, metricName("recovery"), units.time ? `, ${units.time}` : "");
   const legend = element("p", { class: "key" }, element("span", {}, swatch("cell"), text.demands.none), late ? element("span", {}, swatch(`late-${shades}`), text.demands.upTo(time(late, units.time))) : "", rows.some(one => one.lasting) ? element("span", {}, swatch("lasting"), text.demands.lasting) : "", rows.some(one => look(one) === "full") ? element("span", {}, swatch("full"), text.demands.full) : "",
@@ -89,7 +90,7 @@ export function demandsPanel({ course, units, link, chosen, find, words }) {
   if (!words.length && single && pairs.size === rows.length && total === rows.length && sorted("to").length <= 40 && rows.length > 3) {
     const to = sorted("to");
     return [head, find(rows.length, rows.length), element("div", { class: "matrix-room" }, element("table", { class: "matrix" }, element("thead", {}, element("tr", {}, element("th", {}, text.demands.corner), ...to.map(name => element("th", { scope: "col" }, element("span", {}, name))))),
-      element("tbody", {}, ...sorted("from").map(from => element("tr", {}, element("th", { scope: "row" }, from), ...to.map(name => { const one = pairs.get(`${from}|${name}`); return element("td", {}, one ? cell(one) : ""); })))))), legend];
+      element("tbody", {}, ...sorted("from").map(from => element("tr", {}, element("th", { scope: "row" }, from), ...to.map(name => { const one = pairs.get(tupleKey([from, name])); return element("td", {}, one ? cell(one) : ""); })))))), legend];
   }
   const ordered = rows.filter(one => has(words, one.leaf[0], ...one.from, ...one.to));
   return [head, find(ordered.length, rows.length), table(text.tabs.demands, heads(text.demands.from, text.demands.to, number("th", metricName("recovery"))), ordered.slice(0, most).map(one => opens(sameDemand(one.leaf, chosen),
@@ -152,21 +153,26 @@ function updated(updates, link, all) {
 }
 
 /** The directions of the links that carry traffic or could, the fullest first. */
-const loadsOf = moment => (moment.loads ?? []).flatMap(({ wire: [name, a, b], directions, utilization }) => directions.flatMap((one, i) => one && one[0] !== null ? [{ name, from: i ? b : a, to: i ? a : b, load: one[0], capacity: one[1], ...utilization[i] }] : []))
+const loadsOf = moment => (moment.loads ?? []).flatMap(({ wire, directions, utilization }) => {
+  const [name, a, b] = wire;
+  return directions.flatMap((one, i) => one && one[0] !== null ? [{ name, wire, from: i ? b : a, to: i ? a : b, load: one[0], capacity: one[1], ...utilization[i] }] : []);
+})
   .filter(one => one.capacity > 0 || one.load > 0).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
-const loadsTable = (label, rows, units, link, chosen) => table(label, heads(text.links.link, number("th", `${text.links.load}, ${units.rate ?? ""}`), number("th", text.links.capacity), number("th", text.links.utilization)), rows.map(one => opens(one.name === chosen,
-  element("td", {}, element("a", { href: link({ tab: "links", node: null, link: one.name === chosen ? null : one.name }), title: one.name }, text.flow(one.from, one.to))), number("td", amount(one.load)), number("td", amount(one.capacity)), number("td", one.share === null ? "" : percent(one.share)))));
+const loadsTable = (label, rows, units, link, chosen = () => false) => table(label, heads(text.links.link, number("th", `${text.links.load}, ${units.rate ?? ""}`), number("th", text.links.capacity), number("th", text.links.utilization)), rows.map(one => opens(chosen(one.wire),
+  element("td", {}, element("a", { href: link({ tab: "links", ...wireAddress(chosen(one.wire) ? null : one.wire) }), title: one.name }, text.flow(one.from, one.to))), number("td", amount(one.load)), number("td", amount(one.capacity)), number("td", one.share === null ? "" : percent(one.share)))));
 
-export function linksPanel({ moment, network, units, link, chosen, cable, either, compute, find, words }) {
+export function linksPanel({ moment, network, units, link, chosen, wire, cable, either, compute, find, words }) {
   if (cable) return cableCard({ network, down: moment.down, either, link, name: cable });
   const { wires } = moment.down, failed = wires.filter(one => has(words, ...one)), { placement_loads: placed } = moment, all = loadsOf(placed ?? moment), known = all.filter(one => has(words, one.name, one.from, one.to));
-  const rows = [...known.filter(one => one.name === chosen), ...known.filter(one => one.name !== chosen)];
+  const rows = [...known.filter(one => chosen(one.wire)), ...known.filter(one => !chosen(one.wire))];
   const loads = label => [loadsTable(label, rows.slice(0, most), units, link, chosen), rows.length > most ? note(text.links.more(rows.length - most)) : ""];
   return [
-    ...chosen ? linkCard({ network, down: moment.down, link, name: chosen }) : [],
+    ...wire ? linkCard({ network, down: moment.down, link, wire }) : [],
     find(failed.length + rows.length, wires.length + all.length),
-    ...failed.length ? [element("h3", {}, text.links.failed(failed.length)), table(text.links.failed(failed.length), "", failed.slice(0, most).map(([name, a, b]) => opens(name === chosen,
-      element("td", {}, element("a", { href: link({ link: name === chosen ? null : name }) }, text.between(a, b))), element("td", {}, name)))), failed.length > most ? note(text.links.others(failed.length - most)) : "", element("h3", {}, text.links.load)] : [],
+    ...failed.length ? [element("h3", {}, text.links.failed(failed.length)), table(text.links.failed(failed.length), "", failed.slice(0, most).map(wire => {
+      const [name, a, b] = wire;
+      return opens(chosen(wire), element("td", {}, element("a", { href: link({ tab: "links", ...wireAddress(chosen(wire) ? null : wire) }) }, text.between(a, b))), element("td", {}, name));
+    })), failed.length > most ? note(text.links.others(failed.length - most)) : "", element("h3", {}, text.links.load)] : [],
     ...moment.loads ? loads(text.tabs.links)
       : [note(text.links.unknown), ...moment.can_compute_loads ? [button(text.links.compute, compute)] : [],
         ...placed ? [element("h3", {}, text.links.settled), note(text.links.source(placed.question)), ...placed.loads ? loads(text.links.settled) : [button(text.links.show, compute)]] : []],

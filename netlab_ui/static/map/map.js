@@ -1,6 +1,7 @@
 // The map or the diagram of a network, for every page. `view` is the answer of `netlab.views.topology_view`. The
 // network stays while its state changes: `show` neither places nor zooms anything again. What a person selects, opens or
 // colors is told to the page, which keeps it in its address.
+import { tupleKey } from "../identity.js";
 import { button, element, keepFocus, openMenu } from "../frame/controls.js";
 import { svgElement as svg } from "../dom.js";
 import { placeLabels, planes, shortName } from "../network-layout.js";
@@ -72,7 +73,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
   /** The line between two marks, in the direction from the first to the second. */
   function lineOf(a, b, plane = stack().links) {
     if (flat()) { const [p, q] = [spots.get(a.key), spots.get(b.key)]; return [[[p.x, p.y], [q.x, q.y]]]; }
-    const turned = a.key > b.key, key = turned ? `${b.key}|${a.key}` : `${a.key}|${b.key}`;
+    const turned = a.key > b.key, key = tupleKey(turned ? [b.key, a.key] : [a.key, b.key]);
     if (!arcs.has(key)) arcs.set(key, partsOf(turned ? arcOf(b.spot, a.spot) : arcOf(a.spot, b.spot), side));
     const parts = arcs.get(key).map(points => points.map(point => onPlane(plane, pixel(point))));
     return turned ? parts.reverse().map(points => points.reverse()) : parts;

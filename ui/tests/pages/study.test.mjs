@@ -46,7 +46,8 @@ test("a metric takes its share from its name or from the report", () => {
 });
 
 test("a value of a variable comes back from the address with its type", () => {
-  for (const key of [{ type: "int", value: "1" }, { type: "str", value: "a:b" }]) assert.deepEqual(readKey(written(key)), key);
+  for (const key of [{ type: "int", value: "1" }, { type: "str", value: "a:b|c/d" }]) assert.deepEqual(readKey(written(key)), key);
+  assert.deepEqual(readKey("str:a:b|c/d"), { type: "str", value: "a:b|c/d" });
 });
 
 test("four variants have columns beside each other at 1280 pixels, and rows on a phone", () => {
@@ -161,7 +162,7 @@ test("a row of a table opens the case that the page of a case can show", () => {
 });
 
 test("a value of every type comes back from the address", () => {
-  for (const one of [{ type: "bool", value: true }, { type: "bool", value: false }, { type: "null", value: null }, { type: "str", value: "a:b" }]) assert.deepEqual(readKey(written(one)), one);
+  for (const one of [{ type: "bool", value: true }, { type: "bool", value: false }, { type: "null", value: null }, { type: "str", value: "a:b|c/d" }]) assert.deepEqual(readKey(written(one)), one);
 });
 
 test("cases without a failure say that nothing failed, not that they keep the limit", () => {

@@ -1,4 +1,5 @@
 // The panel of what is selected on the drawing: a place, a node, a family, links or cables.
+import { tupleKey } from "../../identity.js";
 import { button, choose, element, field, input, keepFocus, select } from "../../frame/controls.js";
 import { copyOf, separate } from "../../editing/copies.js";
 import { changes } from "../../editing/changes.js";
@@ -54,7 +55,7 @@ export function createCard(desk) {
   function recordOf(item) {
     if (item.kind === "place") { const one = desk.view.places.find(({ id }) => id === item.placeId); return one?.own && !one.label ? one.path : null; }
     if (/\]$/.test(item.path.at(-1))) return null;
-    const id = item.path.filter(step => step[0] !== ">").join("/"), paths = new Set(item.nodes.map(node => node.path?.join("|")));
+    const id = item.path.filter(step => step[0] !== ">").join("/"), paths = new Set(item.nodes.map(node => tupleKey(node.path)));
     const path = desk.view.holders.find(one => one.id === id)?.path ?? (paths.size === 1 && !item.nodes.some(node => node.id.startsWith(`${id}/`)) ? item.nodes[0].path : null);
     return path && ["network", "blueprints"].includes(path[0]) && path.at(-2) === "nodes" ? path : null;
   }
@@ -84,7 +85,7 @@ export function createCard(desk) {
     const found = removal(read(), desk.view, paths);
     return button(deleteLabel(kind, found, count), () => desk.edit(draft => { removal(draft, desk.view, paths).remove(); }, { apart: true }), { class: "danger" });
   }
-  const unique = paths => [...new Map(paths.map(path => [path.join("|"), path])).values()];
+  const unique = paths => [...new Map(paths.map(path => [tupleKey(path), path])).values()];
 
   function removeItem(item) {
     const own = item.kind === "place" ? desk.view.places.find(({ id }) => id === item.placeId) : null;
@@ -133,7 +134,7 @@ export function createCard(desk) {
       entry(choice, current(() => choice.value === "new" ? forms.newSystem(item.nodes) : forms.setSystem(item.nodes, Number(choice.value))));
       made.push(field(text.as.title, choice));
     }
-    const path = item.kind !== "place" && new Set(item.nodes.map(one => one.path?.join("|"))).size === 1 ? node.path : null;
+    const path = item.kind !== "place" && new Set(item.nodes.map(one => tupleKey(one.path))).size === 1 ? node.path : null;
     if (path?.length >= 3 && path.at(-2) === "nodes" && (item.copies > 1 || item.kind === "node" && !/\]$/.test(node.id)) && !String(path.at(-1)).includes("[")) {
       made.push(numberField(text.copies, item.nodes.length, value => Number.isInteger(value) && value > 0, value => forms.changeNumber(node.id, path, "count", value), { bad: text.needCount }));
     }
@@ -162,7 +163,7 @@ export function createCard(desk) {
 
   /** What links run through, as a list to choose from. Nothing when no cable leads between their places. */
   function route(path, links) {
-    const { view } = desk, [from, to] = [links[0].a, links[0].b].map(place), pairs = new Set(links.map(link => [link.a, link.b].map(place).sort().join("|"))), over = links[0].over;
+    const { view } = desk, [from, to] = [links[0].a, links[0].b].map(place), pairs = new Set(links.map(link => tupleKey([link.a, link.b].map(place).sort()))), over = links[0].over;
     if (path?.[0] !== "network" || pairs.size > 1 || !from || !to || from === to) return "";
     if (over.length > 1) return element("p", { class: "note" }, text.cable.several);
     const host = element("div"), now = over.length ? parts(view, over[0]) : [], held = desk.ways.known(from, to);

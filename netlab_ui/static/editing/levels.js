@@ -1,5 +1,6 @@
 // What a drawing shows at once. The path of a node is its place, then its name, and a level of the drawing groups
 // nodes by the next step of their paths. A step that starts with ">" is a place.
+import { tupleKey } from "../identity.js";
 import { groupPoint, neighbouringParts } from "../map/geo.js";
 
 const family = name => name.replace(/\[.*?\]/g, "");
@@ -110,7 +111,7 @@ export function level(index, at) {
   const home = new Map(items.flatMap(item => item.nodes.map(node => [node.id, item])));
   const bundles = new Map(), out = new Map(), cables = new Map();
   const join = (map, prefix, a, b, field, one) => {
-    const [x, y] = a.key < b.key ? [a, b] : [b, a], key = `${prefix}${x.key}|${y.key}`;
+    const [x, y] = a.key < b.key ? [a, b] : [b, a], key = tupleKey([prefix, x.key, y.key]);
     if (!map.has(key)) map.set(key, { key, a: x, b: y, [field]: [] });
     map.get(key)[field].push(one);
   };
@@ -119,9 +120,9 @@ export function level(index, at) {
     const a = home.get(link.a), b = home.get(link.b);
     if (a && b) {
       inside += 1;
-      if (a !== b) join(bundles, "", a, b, "links", link);
+      if (a !== b) join(bundles, "bundle", a, b, "links", link);
     } else if (a || b) {
-      const item = a ?? b, far = index.byName.get(a ? link.b : link.a), key = `${item.key}|out|${far.id}`;
+      const item = a ?? b, far = index.byName.get(a ? link.b : link.a), key = tupleKey(["out", item.key, far.id]);
       if (!out.has(key)) out.set(key, { key, item, far, name: far.place ? split(far.place)[0] : far.id, links: [] });
       out.get(key).links.push(link);
     }
@@ -131,7 +132,7 @@ export function level(index, at) {
     if (cable.ends.length !== 2) continue;
     if (!cable.segments.length) {
       const [a, b] = cable.ends.map(standing);
-      if (a && b && a !== b) join(cables, "cable|", a, b, "cables", cable);
+      if (a && b && a !== b) join(cables, "cable", a, b, "cables", cable);
       continue;
     }
     const path = [cable.ends[0]];
@@ -143,7 +144,7 @@ export function level(index, at) {
       if (!place.mapPoint) { missing.push(place.label ?? place.id); continue; }
       const to = standing(name);
       if (from?.spot && to?.spot && from !== to && missing.length) {
-        join(cables, "gap|", from, to, "cables", { ...cable, missing });
+        join(cables, "gap", from, to, "cables", { ...cable, missing });
       }
       from = to;
       missing = [];

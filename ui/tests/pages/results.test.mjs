@@ -4,6 +4,8 @@ import { test } from "node:test";
 
 import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/address.js";
 import { recordNotice, recordStatus } from "../../../netlab_ui/static/frame/record.js";
+import { readWireKey, wireKey } from "../../../netlab_ui/static/map/network.js";
+import { readState } from "../../../netlab_ui/static/map/state.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
@@ -98,6 +100,7 @@ test("up leaves the link or the node first, and then the case", () => {
   const state = { record: "a.run.json", question: "loss", case: "3", at: "1/3", tab: "nodes", failure_group: "g" };
   assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
   assert.deepEqual(up({ ...state, link: "a-b" }), { page: "case", state });
+  assert.deepEqual(up({ ...state, wire: wireKey(["w|a", "s/b:c", "z:q"]) }), { page: "case", state });
   assert.deepEqual(up(state), { page: "results", state: { record: "a.run.json", question: "loss" } });
 });
 
@@ -164,7 +167,7 @@ test("the links of a case start with all that failed", () => {
     { wire: ["ab", "A", "B"], directions: [[5, 10], [0, 10]], utilization: [{ share: 0.5, rank: 1 }, { share: 0, rank: 2 }] },
     { wire: ["bd", "B", "D"], directions: [[0, 0], [0, 0]], utilization: [{ share: null, rank: 0 }, { share: null, rank: 0 }] },
   ] };
-  const said = shown(linksPanel({ ...parts, moment }));
+  const said = shown(linksPanel({ ...parts, moment, chosen: () => false }));
   assert.match(said, /^\|Failed links \(2\)\|B – DbdU – Vuv/);
   assert.match(said, /A → B51050.0%/);
 });
@@ -210,7 +213,7 @@ const net = {
 };
 
 test("the field of a case finds nodes, places, links and cables of the whole network", () => {
-  const found = typed => objectsWith(typed, net).map(([label, , { node, place, link, cable }]) => [label, node ?? place ?? link ?? cable]);
+  const found = typed => objectsWith(typed, net).map(([label, , { node, place, wire, cable }]) => [label, node ?? place ?? readWireKey(wire)?.[0] ?? cable]);
   assert.deepEqual(found("chi"), [["chi1", "chi1"], ["chi2", "chi2"], ["Chicago", "Chicago"], ["chi1 – den", "up-1"], ["chi2 – den", "up-2"], ["east", "east"], ["route", "route"]]);
   assert.deepEqual(found("den chi2"), [["chi2 – den", "up-2"]]);
   // A place without nodes is a point of a cable.
@@ -231,7 +234,37 @@ test("a cable lists the links that it carries, and a link its cables and the lin
   assert.match(card("east"), /StateEither east or west failed/);
   assert.match(card("route"), /StateCut at east or westSections/);
   assert.ok(!shown(cableCard({ network: net, down: { ...one, either: [["north"], ["south"]] }, either: "north or south", link, name: "east" })).includes("State"));
-  assert.match(shown(linkCard({ network: net, down, link, name: "up-1" })), /^chi1 – den\|Nameup-1StateFailedCapacity60 Gb\/sCablesrouteBeside itchi2 – den$/);
+  assert.match(shown(linkCard({ network: net, down, link, wire: net.wires[0] })), /^chi1 – den\|Nameup-1StateFailedCapacity60 Gb\/sCablesrouteBeside itchi2 – den$/);
+});
+
+test("wire identities with punctuation give the same numbers in Links and on the map", () => {
+  const failed = ["w|a", "s/b:c", "z:q"], healthy = ["w", "a|s/b:c", "z:q"];
+  const entry = (wire, load, capacity) => ({
+    wire, directions: [[load, capacity], null], utilization: [{ share: capacity ? load / capacity : null, rank: 1 }],
+  });
+  const bundleOf = wire => ({
+    a: { name: wire[1] }, b: { name: wire[2] },
+    links: [{ key: wireKey(wire), a: wire[1], b: wire[2] }],
+  });
+  const failure = { down: { wires: [failed] }, loads: [entry(healthy, 15, 20), entry(failed, 0, 0)] };
+  const before = { down: { wires: [] }, loads: [entry(healthy, 15, 20), entry(failed, 2, 10)] };
+  for (const [moment, hasFailure] of [[failure, true], [before, false]]) {
+    const { bundle } = readState(moment, parts);
+    const tables = linksPanel({ ...parts, moment, chosen: wire => wireKey(wire) === wireKey(healthy) }).filter(one => one.tag === "table");
+    const rows = tables.at(-1).children.at(-1).children;
+    const healthyRow = rows[0], healthyTip = bundle(bundleOf(healthy)), failedTip = bundle(bundleOf(failed));
+    assert.deepEqual(healthyRow.children.map(cell => cell.textContent), ["a|s/b:c → z:q", "15", "20", "75.0%"]);
+    assert.ok(healthyTip.said.includes("a|s/b:c → z:q: 15 of 20 Gb/s"));
+    assert.deepEqual([healthyTip.failed, failedTip.failed], [false, hasFailure]);
+    if (hasFailure) {
+      assert.match(tables[0].textContent, /s\/b:c – z:qw\|a/);
+      assert.ok(failedTip.said.includes("s/b:c → z:q: 0 of 0 Gb/s"));
+      assert.equal(rows.length, 1);
+    } else {
+      assert.deepEqual(rows[1].children.map(cell => cell.textContent), ["s/b:c → z:q", "2", "10", "20.0%"]);
+      assert.ok(failedTip.said.includes("s/b:c → z:q: 2 of 10 Gb/s"));
+    }
+  }
 });
 
 const file = `failures:

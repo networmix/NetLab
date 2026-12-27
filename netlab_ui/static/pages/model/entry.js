@@ -1,5 +1,6 @@
 // What a person types into a field of the panel. It stays on the screen until the model has it: a value that cannot be
 // used is marked with its reason, and only the person takes it back. While such a field is there, the text is not whole.
+import { tupleKey } from "../../identity.js";
 import { button, element } from "../../frame/controls.js";
 import { text } from "./text.js";
 
@@ -105,9 +106,9 @@ export function keepEntries(host, draw, { moved = false, gone = null } = {}) {
   const named = () => {
     const counts = new Map();
     return new Map(all().map((node, i) => {
-      const name = [node.closest("[data-record]")?.dataset.record ?? node.closest("fieldset")?.querySelector("legend")?.textContent, node.closest("[data-field]")?.dataset.field, node.getAttribute("aria-label")].join("|"), n = counts.get(name) ?? 0;
+      const name = tupleKey([node.closest("[data-record]")?.dataset.record ?? node.closest("fieldset")?.querySelector("legend")?.textContent, node.closest("[data-field]")?.dataset.field, node.getAttribute("aria-label")]), n = counts.get(name) ?? 0;
       counts.set(name, n + 1);
-      return [moved ? i : `${name}|${n}`, node];
+      return [moved ? i : tupleKey([name, n]), node];
     }));
   };
   const kept = [...named()].filter(([, node]) => node.getAttribute("aria-invalid")).map(([name, node]) => [name, nameOf(node), { value: node.value, said: undone.get(node).said }]);

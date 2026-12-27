@@ -1,5 +1,6 @@
 // The network that `netlab.views.topology_view` gives, in the shape that levels, colors and edits read: one entry for
 // each place, cable, node and link, with the key path of its record in the file.
+import { readTupleKey, tupleKey } from "../identity.js";
 const step = one => one !== null && typeof one === "object" ? String(one.position ?? one.value) : one;
 const written = (item, field = "address") => item.fields[field]?.places[0] ?? null;
 const record = item => {
@@ -17,7 +18,11 @@ function both(directions, field) {
   return a === null || b === null ? null : a.exact === b.exact ? a.approx : [a.approx, b.approx];
 }
 
-export const wireKey = identity => identity.join("|");
+export const wireKey = tupleKey;
+export function readWireKey(key) {
+  const identity = readTupleKey(key);
+  return identity?.length === 3 && identity.every(part => typeof part === "string") ? identity : null;
+}
 
 /** Reads a view. Objects that it left out for their number are counted in `omitted`. */
 export function networkOf(view) {

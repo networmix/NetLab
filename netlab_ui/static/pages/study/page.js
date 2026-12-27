@@ -112,7 +112,8 @@ export function mount(host, app) {
   }
 
   function drawnPage({ state, title, files, answer, waiting, cases }) {
-    const { variants, progress, run_status: runStatus } = answer, chosen = variants.find(one => written(one.variant) === state.variant) ?? variants.find(one => one.baseline) ?? variants[0];
+    const { variants, progress, run_status: runStatus } = answer, variant = state.variant ? readKey(state.variant) : null;
+    const chosen = variants.find(one => variant && same(one.variant, variant)) ?? variants.find(one => one.baseline) ?? variants[0];
     const list = parts(answer), tab = chosenTab(list, state), nav = tabs(app, "study", list, { label: text.parts });
     nav.append(element("a", { href: app.href("tables", { record: state.record }) }, text.tables));
     const runs = variants.flatMap(one => one.rows);

@@ -2,8 +2,9 @@
 // scale names without a case or a run. A failure is shown before it, during convergence and after it. The map, the course
 // of the loss over time and the parts beside them all show the same time. Address: record, question, study, case or run (the failure), at (before,
 // after or an exact time of the run), event (a time of the event that before and after mean, in a run with several),
-// tab, node (its forwarding table), place (its nodes, or those of a group), cable (its links), demand and demand_part (the name and expansion of its path), failure_group (its elements are
-// marked), link, layer (the color of the map), hide and stacked (what lies over the map, as on the page of a model),
+// tab, node (its forwarding table), place (its nodes), cable (its links), demand and demand_part (its path),
+// failure_group (its elements are marked), wire (the selected link identity), link (a link by name),
+// layer (the color of the map), hide and stacked (what lies over the map),
 // loads (compute them), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
@@ -13,14 +14,14 @@ import { tip } from "../../frame/tips.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { placeOf } from "../../map/objects.js";
-import { wireKey } from "../../map/network.js";
+import { readWireKey, wireKey } from "../../map/network.js";
 import { metric } from "../../metrics/metric.js";
 import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
 import { quantityText } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
 import { demandsPanel, limitPanel, linksPanel, lossPanel, nodesPanel, pathPanel } from "./panels.js";
 import { createFinder } from "./finder.js";
-import { groupOf, isCable, sharedName } from "./objects.js";
+import { groupOf, isCable, sharedName, wireAddress } from "./objects.js";
 import { caseName, caseWord, causeName, failureName } from "../results/page.js";
 import { text as resultsText } from "../results/text.js";
 import { simulate } from "./simulate.js";
@@ -29,7 +30,7 @@ import { createTimeline } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
 const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
-const own = ["at", "event", "tab", "node", "demand", "demand_part", "failure_group", "link", "place", "cable", "layer", "hide", "stacked", "loads", "find", "all", "above"];
+const own = ["at", "event", "tab", "node", "demand", "demand_part", "failure_group", "link", "wire", "place", "cable", "layer", "hide", "stacked", "loads", "find", "all", "above"];
 
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
@@ -38,7 +39,7 @@ const runOf = state => {
   return { page: "run", state: at ? { ...run, at } : run };
 };
 /** One level up: from a node or a link to all of them, from a moment of a run to the run, and from another case to the results. */
-const object = ["node", "link", "place", "cable"], holds = state => object.some(name => state[name]);
+const object = ["node", "link", "wire", "place", "cable"], holds = state => object.some(name => state[name]);
 export const up = state => holds(state) ? { page: "case", state: without(state, ...object) }
   : back(state) ? back(state)
   : state.run !== undefined && state.at ? runOf(state)
@@ -48,7 +49,7 @@ export const up = state => holds(state) ? { page: "case", state: without(state, 
 const back = state => state.above ? readAddress(state.above) : null;
 
 /** What stays chosen on the way to the next failure. */
-const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "place", "cable", "demand", "demand_part", "find", "all"];
+const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "wire", "place", "cable", "demand", "demand_part", "find", "all"];
 const nameOf = causes => causes.map(causeName).join(" + ");
 /** The name of an event in a draw of the demand has the number of the draw. */
 const inDraw = ({ draw }, name) => draw && draw.number !== null ? resultsText.draw.both(draw.number, name) : name;
@@ -216,6 +217,7 @@ export function mount(host, app) {
   function link(change) {
     const next = { ...app.state, ...change };
     if ("at" in change) next.event = null;
+    if ("link" in change) next.wire = change.wire;
     // A path that is asked for is shown, whatever color the map had.
     if (Object.hasOwn(change, "demand")) {
       next.demand_part = change.demand_part;
@@ -226,9 +228,11 @@ export function mount(host, app) {
 
   function panel(state, now) {
     const { failure, moment, network } = known, tab = chosenTab(partsOf(failure), state), enter = () => map.open(placeOf(map.index, { kind: "nodes", address: groupOf(network, state.place) })), all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, leaves, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
+    const wire = selectedWire(state), key = wire && wireKey(wire.identity);
+    const chosen = identity => key === wireKey(identity);
     const panels = {
-      limit: () => limitPanel({ ...all, scale: failure.scale, chosen: state.link }), loss: () => lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) }), demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, place: state.place, enter }),
-      links: () => linksPanel({ ...all, chosen: state.link, cable: state.cable, either: failure.row.cause_sets && failureName(failure.row), compute: () => app.move({ loads: 1 }) }),
+      limit: () => limitPanel({ ...all, scale: failure.scale, chosen }), loss: () => lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) }), demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, place: state.place, enter }),
+      links: () => linksPanel({ ...all, chosen, wire, cable: state.cable, either: failure.row.cause_sets && failureName(failure.row), compute: () => app.move({ loads: 1 }) }),
     };
     return panels[tab]();
   }
@@ -288,16 +292,22 @@ export function mount(host, app) {
     map.layer(state.layer === "none" ? null : state.layer);
     map.select(chosenObject(state));
   }
-  function wireOf(name) {
-    const wire = known.network.wires.find(one => one.identity[0] === name);
-    return wire ? { kind: "wire", address: wire.identity } : null;
+  function selectedWire({ wire, link }) {
+    if (wire) {
+      const identity = readWireKey(wire);
+      return identity && known.network.wires.find(one => wireKey(one.identity) === wire);
+    }
+    return link && known.network.wires.find(one => one.identity[0] === link);
   }
 
   /** What the address has chosen, as an object of the map. */
-  function chosenObject({ node, link, place, cable }) {
+  function chosenObject({ node, link, wire, place, cable }) {
     const { network } = known, isStone = name => network.physical.some(one => one.address === name);
     if (node) return { kind: "node", address: node };
-    if (link) return wireOf(link);
+    if (link || wire) {
+      const chosen = selectedWire({ link, wire });
+      return chosen ? { kind: "wire", address: chosen.identity } : null;
+    }
     if (cable) return isStone(cable) ? { kind: "physical", address: cable } : null;
     if (!place) return null;
     const nodes = groupOf(network, place);
@@ -310,7 +320,7 @@ export function mount(host, app) {
     const { kind, address } = found;
     if (kind === "node") move({ tab: "nodes", node: address });
     else if (kind === "nodes") move({ tab: "nodes", place: sharedName(address) });
-    else if (kind.startsWith("wire")) move({ tab: "links", link: kind === "wire" ? address[0] : address[0][0] });
+    else if (kind.startsWith("wire")) move({ tab: "links", ...wireAddress(kind === "wire" ? address : address[0]) });
     else move(isCable(known.network.physical.find(one => one.address === address)) ? { tab: "links", cable: address } : { tab: "nodes", place: address });
   }
 
