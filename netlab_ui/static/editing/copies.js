@@ -82,9 +82,10 @@ export function patterns(draft) {
 }
 
 /** Why the nodes of a place cannot become a blueprint by drawing: "rooms", "nested" or "cables". Or null. */
-export function obstacle(view, place, nodes) {
+export function obstacle(view, place, nodes, copy = null) {
   const names = new Set(nodes.map(node => node.id)), isInner = link => names.has(link.a) && names.has(link.b);
-  const plain = one => one.path?.length === 3 && one.path[0] === "network";
+  const plain = one => copy ? one.path?.length === 4 && one.path[0] === "blueprints" && one.path[1] === copy.template
+    : one.path?.length === 3 && one.path[0] === "network";
   if (nodes.some(node => node.place !== place)) return "rooms";
   const inner = view.links.filter(isInner);
   const outside = new Set(view.links.filter(link => !isInner(link)).map(link => link.id));
@@ -95,7 +96,8 @@ export function obstacle(view, place, nodes) {
 /** Turns the nodes of a place, and the links between them, into a blueprint that copies can share. */
 export function share(draft, view, { place, nodes, template }) {
   const names = new Set(nodes.map(node => node.id));
-  const unique = paths => [...new Map(paths.map(path => [path[2], path])).values()];
+  const position = path => draft.pair(path).key.range[0];
+  const unique = paths => [...new Map(paths.map(path => [path[2], path])).values()].sort((a, b) => position(a) - position(b));
   const records = unique(nodes.map(node => node.path));
   const links = unique(view.links.filter(link => names.has(link.a) && names.has(link.b)).map(link => link.path));
   const own = new Set(records.map(path => path[2]));
@@ -113,25 +115,32 @@ export function share(draft, view, { place, nodes, template }) {
 
   // A record moves with its comments and with its values as they are written, and leaves its location behind.
   const kept = path => {
-    const pair = draft.pair(path), map = pair.value, isLocation = one => String(one.key.value) === "location";
-    if (!isMap(map) || map.flow || !map.items.some(one => !isLocation(one))) {
-      const rest = isMap(map) && map.flow ? draft.text.slice(map.range[1], draft.lineEnd(map.range[1])) : "";
-      const facts = isMap(map) ? map.items.filter(one => !isLocation(one)) : [];
-      return `${draft.source(pair.key)}: {${facts.map(one => `${draft.source(one.key)}: ${draft.inline(one.value)}`).join(", ")}}${/^[ \t]*#.*/.exec(rest)?.[0] ?? ""}`;
+    const pair = draft.pair(path), map = pair.value, key = pair.key.range[0];
+    const flowParent = draft.pair(path.slice(0, -1)).value.flow;
+    const column = key - draft.lineStart(key), from = flowParent ? key : draft.entryStart(pair.key);
+    const end = flowParent ? (map?.range[1] ?? pair.key.range[1] + 1) : draft.pairEnd(pair);
+    const at = isMap(map) ? map.items.findIndex(one => String(one.key.value) === "location") : -1;
+    let start = from, body = "";
+    if (!map || (at >= 0 && !map.flow && map.items.length === 1)) {
+      const colon = pair.key.range[1] + 1;
+      body = draft.text.slice(from, colon) + " {}" + draft.text.slice(colon, draft.lineEnd(colon));
+      start = end;
+    } else if (at >= 0) {
+      const field = map.items[at];
+      const cut = map.flow ? draft.flowSpots(map, map.items.map((_, i) => i === at))[0]
+        : { from: draft.lineStart(field.key.range[0]), to: Math.min(end, draft.pairEnd(field) + 1) };
+      body = draft.text.slice(from, cut.from);
+      start = cut.to;
     }
-    const start = draft.lineStart(pair.key.range[0]), column = pair.key.range[0] - start, away = map.items.find(isLocation);
-    const text = away ? draft.text.slice(start, draft.lineStart(away.key.range[0]))
-      + draft.text.slice(draft.pairEnd(away) + 1, Math.max(draft.pairEnd(away) + 1, draft.pairEnd(pair)))
-      : draft.text.slice(start, draft.pairEnd(pair));
-    const lines = text.replace(/\n$/, "").split("\n").map(line => /^ *$/.test(line.slice(0, column)) ? line.slice(column) : line.trimStart());
-    return lines.join("\n      ");
+    return (body + draft.text.slice(start, end)).replace(/\n$/, "").split("\n").map((line, i) =>
+      flowParent && i === 0 || !line.startsWith(" ".repeat(column)) ? line : line.slice(column)).join("\n      ");
   };
   const list = (name, all) => all.length ? [`    ${name}:`, ...all.map(path => `      ${kept(path)}`)] : [];
   const body = `\n${[`  ${written(template)}:`, ...list("nodes", records), ...list("links", links)].join("\n")}`;
-  draft.takeOut([...links, ...records], [["network", "nodes"]]);
+  draft.takeOut([...links, ...records], [["network", "nodes"], ["network", "links"]], { withComments: true });
   if (draft.pair(["blueprints"])) {
     const last = draft.pairEnd(draft.pair(["blueprints"]).value.items.at(-1));
-    draft.apply(last, last, body);
+    draft.afterLine(last, body.slice(1));
   } else draft.addSection("blueprints", body);
   draft.add(["network", "nodes"], holder, flow({ blueprint: template, location: place }));
   return { path: ["network", "nodes", holder], id: holder };

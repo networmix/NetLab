@@ -29,6 +29,7 @@ async function study() {
   let view = modelView(emptyAnswer(), draft);
   add(draft, view, "sites");
   draft.put(["recipe", 0, "sites", "dc_at"], ["A", "B", "C"]);
+  assert.equal(draft.section("domains").net.forwarding.admission, "none");
   for (const name of ["site_links", "traffic", "sizing", "wiring"]) { view = await made(draft.text); add(draft, view, name); }
   return { draft, view: await made(draft.text) };
 }
@@ -107,4 +108,26 @@ test("equipment for several designs may name roles that one of them does not hav
   const added = draft.value(["recipe", 1, "equipment"]), known = steps.find(one => one.name === "equipment").fields.map(one => one.name);
   assert.deepEqual(added, { unused_names: "allow" });
   assert.ok(Object.keys(added).every(name => known.includes(name)));
+});
+
+test("a wiring design reports each fabric optic and the exact part to copy", async () => {
+  const draft = new Draft(`units: {rate: Gb/s}
+components:
+  Wide: {attrs: {capacity: 1600, ports: 1}, capex: 7, power: 3, power_max: 4}
+network:
+  nodes: {A: {attrs.role: pop}, B: {attrs.role: pop}}
+  links: {ab: {ends: [A, B], capacity: 3200, attrs.kind: inter_metro_corridor}}
+recipe:
+  - wiring: {pop: clos_l16_s4}
+  - equipment: {}
+`);
+  const { fabric } = await made(draft.text);
+  assert.deepEqual(fabric.pairs, { "leaf->spine": ["800G-DR4"], "spine->leaf": ["1600G-2xDR4"] });
+  draft.add(["components"], "1600G-2xDR4", fabric.components["1600G-2xDR4"].definition);
+  assert.deepEqual(draft.value(["components", "1600G-2xDR4"]), { capex: 5500, power: 25, power_max: 28, attrs: { capacity: 1600 } });
+  draft.put(["components", "1600G-2xDR4", "capex"], 5600);
+  draft.put(["recipe", 1, "equipment", "fabric_optics"], { "leaf->spine": "Wide" });
+  const changed = (await made(draft.text)).fabric;
+  assert.deepEqual(changed.pairs, { "leaf->spine": ["Wide"], "spine->leaf": ["1600G-2xDR4"] });
+  assert.equal(changed.components["1600G-2xDR4"].capex, "5600");
 });

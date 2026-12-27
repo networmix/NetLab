@@ -21,10 +21,28 @@ export function showEditTotals(readings, trigger) {
   { onClose: () => focusOn(trigger) });
 }
 
+/** One line per message, with every affected variant and each distinct link into this file. */
+export function warningLines(warnings, own) {
+  return [...Map.groupBy(warnings, one => one.message)].map(([message, same]) => {
+    const variants = [...new Set(same.map(one => one.variant).filter(Boolean))];
+    const places = new Map();
+    for (const { place } of same) {
+      if (place?.line > 0 && place.source === own) places.set(`${place.line}:${place.column}`, place);
+    }
+    return { message, variants, places: [...places.values()] };
+  });
+}
+
 /** Shows the settings that NetLab takes but that look like a slip. `reveal` leads to a line of the text. */
-export function showWarnings(warnings, own, reveal) {
+export function showWarnings(lines, reveal) {
+  const entries = lines.map(({ message, variants, places }) => element("li", {},
+    variants.length ? element("strong", {}, `${variants.join(", ")} · `) : "", message,
+    ...places.flatMap(({ line, column }) => [" ", button(text.status.line(line), () => {
+      sheet.close();
+      reveal(line, column);
+    }, { class: "quiet" })])));
   const sheet = dialog(text.warnings.title, element("div", {},
-    element("ul", { class: "change-list" }, ...warnings.map(({ message, place }) => element("li", {}, message, " ", place?.source === own && place.line > 0 ? button(text.status.line(place.line), () => { sheet.close(); reveal(place.line, place.column); }, { class: "quiet" }) : ""))),
+    element("ul", { class: "change-list" }, ...entries),
     element("div", { class: "buttons" }, button(text.close, () => sheet.close()))));
 }
 

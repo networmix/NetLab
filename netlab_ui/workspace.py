@@ -3288,12 +3288,18 @@ class Workspace:
         """Draw a draft, or a new model that has no file yet, in a reader that stays."""
         return self._read_draft(body, "drawing", {"row", "upto"}, inspection)
 
+    def preview_metrics(self, body: object, *, inspection: object = None) -> dict:
+        """Find the report questions and failures that fit every variant of a draft."""
+        return self._read_draft(body, "study_metrics", set(), inspection)
+
     def preview_row(self, body: object, *, inspection: object = None) -> dict:
         """Build one row of a draft while nobody asks for anything else.
 
         A row that cannot be built refuses the draft.
         """
-        return self._read_draft(body, "validate", {"row"}, inspection, background=True)
+        return self._read_draft(
+            body, "validate_row", {"row"}, inspection, background=True
+        )
 
     def preview_file(self, body: object, *, inspection: object = None) -> dict:
         """Check a saved file as it is, also one that is too large for the editor."""

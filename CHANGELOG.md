@@ -414,6 +414,10 @@ and with `random_failures` over time.
 
 ### Fixed
 
+- **Model editor**. Drawing, pasting and generated sites declare routing with
+  `admission: none`. Before deleting a node named in a demand or failure, the
+  editor shows the affected lines. The equipment step shows the optics installed
+  by the site design and can copy their definitions for editing.
 - **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
   Python and the screens with an error. Text now rounds them, and `--json` has the whole
   fraction.

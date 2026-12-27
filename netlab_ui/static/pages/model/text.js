@@ -17,6 +17,7 @@ export const text = {
   taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", needZero: "Enter zero or a larger number.", needCount: "Enter a whole number above zero.", wait: "Wait until the network is checked.",
   held: { check: "Possible when the network on the page is checked.", field: "Possible when the open field is finished." }, copies: "Copies",
   actions: { undo: "Undo", redo: "Redo", save: "Save" },
+  remove: { references: "These lines name what you are deleting and will change along with it." },
   save: { title: "Save the model", copy: "Save a copy", name: "File name", first: "model.yaml", form: "Enter a file name without folder separators.", folder: "Open a project folder to save the model." },
   bar: { source: "YAML", map: "Map", diagram: "Diagram", settings: "Settings", variant: "Variant" },
   census: {
@@ -41,8 +42,8 @@ export const text = {
     need: "Paste a list of links.", needCapacity: "Enter a capacity above zero.", needNear: "Enter a distance in km.",
   },
   start: { title: "New model", open: "Open a file", steps: "Generate in steps", draw: "Draw on the map", drawTip: "Find a city or click the map, and drag between two places to connect them.", help: "How to make a model" },
-  place: { title: "New place", name: "Name", nodes: "Nodes, separated by commas", go: "Add place", open: "Open" },
-  node: { place: "Place", none: "No place" },
+  place: { title: "New place", name: "Name", rename: "Rename", nodes: "Nodes, separated by commas", go: "Add place", open: "Open" },
+  node: { place: "Place", none: "No place", add: "Add node" },
   link: { title: "New link", from: "From", to: "To", capacity: "Capacity", delay: "Delay", go: "Add link", needNodes: name => `${name} has no nodes.`, to_: "Add a link to", choose: "Choose a node", between: (a, b) => `${a} – ${b}`, total: "Total capacity" },
   cable: {
     link: "Link", cable: "Cable", go: "Add cable", length: "Length", straight: "Length, straight line", route: "Route", none: "No cable", several: "Several cables",
@@ -51,7 +52,9 @@ export const text = {
     move: (node, place) => `Move ${node} to ${place}`, routes: "New routes", moveGo: "Move",
   },
   copy: {
-    scope: "Change", all: n => `All ${n} copies`, only: name => `Only ${name}`, keeps: names => `Not changed: ${names}, set separately`,
+    delete: name => `Delete ${name}`, rename: (from, to) => `Rename ${from} to ${to}`, changeField: (field, name) => `Change ${field.toLowerCase()} for ${name}`,
+    addNode: name => `Add node ${name}`, addLink: ends => `Add link ${ends}`,
+    all: n => `All ${n} copies`, only: name => `Only ${name}`, keeps: names => `Not changed: ${names}, set separately`,
     apart: name => `Later changes to the other copies will not reach ${name}.`, separate: "Make separate", every: (name, n) => `every ${name} (${n})`,
     pattern: "Connect", each: n => `Each with each (${count(n, "link")})`, pairs: n => `Same numbers (${count(n, "link")})`,
     title: name => `Copy ${name}`, go: "Copy", where: "To", hint: "City or empty place", template: "Blueprint name", help: "Links to other places are not copied.",
@@ -96,6 +99,10 @@ export const text = {
     said: { added: "added", removed: "deleted" }, from: (before, after) => `${before} → ${after}`,
     kinds: { units: "Units", physical: "Cable or place", nodes: "Node", links: "Link", components: "Equipment", domains: "Routing", demands: "Traffic", failures: "Failure", questions: "Question", campaigns: "Campaign", maintenance: "Planned work", health: "Health policy" },
   },
+  optics: {
+    prices: "Price and power", hint: "Change copies the optics to Equipment, where you can edit their price and power.",
+    change: "Change", changePart: name => `Change ${name}`,
+  },
   record: {
     unset: "Not set", yes: "Yes", no: "No", standard: value => `Default: ${value}`, default: "Default", add: "+ Add a field", find: "Find a field", reset: "Remove this value", yaml: "Show in YAML", duplicate: "Duplicate", remove: "Delete",
     more: name => `More for ${name}`, actions: "Actions", value: "Value", unit: "Unit", step: n => `Step ${n}`, earlier: "Earlier", later: "Later", choose: "Choose a file", perMega: rate => `${rate} per MW`, mixed: "Different", all: "All", some: (n, all) => `${n} of ${all}`, role: "Role", platform: "Platform", optic: "Optic", designed: names => names.length ? `${names.join?.(", ") ?? names} (design)` : "As designed", noneHere: "None in this run", everyDc: "Power of every data centre", eachDc: "One by one", rule: n => `Rule ${n}`, needNumber: "Enter a number.", needValue: "Enter a value.", needWhole: "Enter a whole number.", units: { W: "W", percent: "%" },
@@ -109,6 +116,10 @@ export const text = {
     vary: "Vary between runs", stop: "Stop varying", end: "Stop comparing", title: name => `Vary: ${name}`, between: "Between", named: "New named variants", list: "New list of values", options: "Names of the variants, separated by commas", values: "Values, separated by commas", go: "Vary",
     needTwo: "Enter at least two different ones, separated by commas.", seeds: "Random seeds", noSeed: "Nothing in this model takes a random seed.", field: "Vary a field", add: "Add a variant", name: "Name of the variant", like: "Start with the values of",
     baseline: "Baseline", baselineTip: "The other variants are compared with this one.", none: "None", show: "Show this variant", variants: n => count(n, "variant"),
+  },
+  metricChoice: {
+    title: metric => `Choose a question for ${metric}`, question: "Study question", change: "Change question and add metric",
+    unavailable: "No study question fits this metric and the selected metrics in every variant.",
   },
   metrics: {
     bac: ["Availability of bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],

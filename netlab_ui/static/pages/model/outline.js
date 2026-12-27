@@ -117,7 +117,7 @@ export function createOutline(host, desk) {
       section("network", counts.map(([name, n, more, about]) => count(words.counted[name], n, name, more, about))),
       ...["domains", "demands", "failures", "questions"].map(name => section(name, [...named(name), ...name === "demands" ? madeSets() : []])),
       section("compare", axes.map(([name, note]) => part(name, note, `compare/${name}`)), rows.length > 1 ? words.runs(rows.length) : ""),
-      chosen.length || axes.length ? section("metrics", [part(chosen[0] ?? text.record.unset, chosen.length > 1 ? `+${chosen.length - 1}` : "", "metrics")]) : "",
+      view.study && view.questions.length || chosen.length || axes.length ? section("metrics", [part(chosen[0] ?? text.record.unset, chosen.length > 1 ? `+${chosen.length - 1}` : "", "metrics")]) : "",
       section("components", named("components")),
       ...others.filter(([name, rows]) => more || (name === "units" ? units : rows.length)).map(([name, rows]) => section(name, rows)),
       button(more ? words.less : words.more, () => { more = !more; paint(); }, { class: "quiet" })));

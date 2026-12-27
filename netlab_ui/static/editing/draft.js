@@ -80,6 +80,25 @@ export class Draft {
     return this.lineEnd(at > 0 && this.text[at - 1] === "\n" ? at - 1 : at);
   }
 
+  /** Adds lines after an entry and keeps the line break that already ends it. */
+  afterLine(end, lines) {
+    if (this.text[end] === "\n") this.apply(end + 1, end + 1, `${lines}\n`);
+    else this.apply(end, end, `\n${lines}`);
+  }
+
+  /** The lines directly above a block entry that are indented like its key. */
+  entryStart(key) {
+    const at = key.range[0], start = this.lineStart(at), indent = this.text.slice(start, at);
+    if (indent.trim()) return start;
+    let first = start;
+    while (first > 0) {
+      const previous = this.lineStart(first - 1);
+      if (!this.text.startsWith(indent + "#", previous)) break;
+      first = previous;
+    }
+    return first;
+  }
+
   // Finding a value ------------------------------------------------------------------------------------------
 
   /** The steps of the recipe that hold sections of the model. A step that adds a file holds none. */
@@ -204,7 +223,7 @@ export class Draft {
         return;
       }
       const first = map.items[0].key.range[0], last = this.pairEnd(map.items.at(-1));
-      this.apply(last, last, `\n${" ".repeat(first - this.lineStart(first))}${entry}`);
+      this.afterLine(last, `${" ".repeat(first - this.lineStart(first))}${entry}`);
       return;
     }
     if (pair && isMap(map)) {  // {}
@@ -236,7 +255,7 @@ export class Draft {
     const before = sections.filter(one => order.indexOf(named(one)) < order.indexOf(name)).at(-1);
     if (before) {
       const at = this.pairEnd(before);
-      this.apply(at, at, `\n${name}:${body}`);
+      this.afterLine(at, `${name}:${body}`);
       return;
     }
     const at = sections.length ? this.lineStart(sections[0].key.range[0]) : this.text.length;
@@ -375,11 +394,12 @@ export class Draft {
    * Removes many entries as one change. The maps and lists that they leave empty go too, except those at the
    * paths in `kept`, which become {}.
    */
-  takeOut(paths, kept = []) {
+  takeOut(paths, kept = [], { withComments = false } = {}) {
     const at = path => this.home(path) ?? path, keeps = new Set(kept.map(path => id(at(path))));
     const inside = path => path.length ? this.exact(path)?.value : this.tree.contents;
     const names = node => isSeq(node) ? node.items.map((_, i) => String(i)) : node.items.map(named);
     const gone = new Map(), emptied = new Map(), left = paths.map(at).filter(path => this.exact(path));
+    const moved = new Set(withComments ? left.map(id) : []);
     while (left.length) {
       const path = left.pop(), up = path.slice(0, -1);
       if (gone.has(id(path))) continue;
@@ -393,10 +413,16 @@ export class Draft {
     });
     const holders = new Map(), spots = [];
     for (const path of gone.values()) if (!covered(path)) holders.set(id(path.slice(0, -1)), path.slice(0, -1));
-    for (const path of emptied.values()) if (!covered(path)) spots.push(this.emptied(this.exact(path)));
+    for (const path of emptied.values()) if (!covered(path)) {
+      const pair = this.exact(path), node = pair.value, entries = names(node), comments = entries.map(name => moved.has(id([...path, name])));
+      if (!node.flow && comments.every(Boolean)) {
+        const afterColon = pair.key.range[1] + 1;
+        spots.push({ from: afterColon, to: afterColon, insert: " {}" }, ...this.lineSpots(node, comments, comments));
+      } else spots.push(this.emptied(pair));
+    }
     for (const path of holders.values()) {
-      const node = inside(path), out = names(node).map(name => gone.has(id([...path, name])));
-      spots.push(...node.flow ? this.flowSpots(node, out) : this.lineSpots(node, out));
+      const node = inside(path), entries = names(node), out = entries.map(name => gone.has(id([...path, name])));
+      spots.push(...node.flow ? this.flowSpots(node, out) : this.lineSpots(node, out, entries.map(name => moved.has(id([...path, name])))));
     }
     this.applyAll(spots);
   }
@@ -423,7 +449,7 @@ export class Draft {
     return spots;
   }
 
-  lineSpots(node, out) {
+  lineSpots(node, out, comments) {
     const { items } = node, from = i => (items[i].key ?? items[i]).range[0], spots = [];
     const lead = this.text.slice(this.lineStart(from(0)), from(0));
     let i = 0;
@@ -435,7 +461,8 @@ export class Draft {
     for (; i < items.length; i += 1) {
       if (!out[i]) continue;
       const end = items[i].key ? this.pairEnd(items[i]) : this.lineEnd(this.trimmed(items[i].range[1]));
-      spots.push({ from: this.lineStart(from(i)), to: Math.min(this.text.length, end + 1) });
+      const start = comments[i] && items[i].key ? this.entryStart(items[i].key) : this.lineStart(from(i));
+      spots.push({ from: start, to: Math.min(this.text.length, end + 1) });
     }
     return spots;
   }

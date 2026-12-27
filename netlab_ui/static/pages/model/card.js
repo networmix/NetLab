@@ -4,6 +4,7 @@ import { drawingAddress } from "../../map/path.js";
 import { button, choose, element, field, input, keepFocus, select } from "../../frame/controls.js";
 import { copyOf, separate } from "../../editing/copies.js";
 import { changes } from "../../editing/changes.js";
+import { Draft } from "../../editing/draft.js";
 import { opened } from "../../editing/levels.js";
 import { removal } from "../../editing/removal.js";
 import { renameRecord } from "../../editing/rename.js";
@@ -70,7 +71,8 @@ export function createCard(desk) {
     function rename(name) {
       const make = (draft, own) => { const lines = renameRecord(draft, own, name); return lines.length ? { problem: text.mixed(old, text.list(lines.map(String))) } : null; };
       const copy = path[0] === "blueprints" ? inCopy(item.nodes[0].id) : null, to = renamed(item, name), all = draft => make(draft, path);
-      return copy ? forms.scope(copy, { all, only: draft => make(draft, [...separate(draft, copy).inside, ...path.slice(2)]), apart: true, renamed: to }) : desk.change(all, { renamed: to });
+      return copy ? forms.scope(copy, { title: text.copy.rename(drawingAddress(item.path, "node"), name), submit: text.place.rename,
+        all, only: draft => make(draft, [...separate(draft, copy).inside, ...path.slice(2)]), apart: true, renamed: to }) : desk.change(all, { renamed: to });
     }
     return entry(node, () => {
       const name = clean(node.value), others = Object.keys(read().value(path.slice(0, -1)) ?? {}).map(one => one.replace(/\[.*$/, ""));
@@ -82,9 +84,11 @@ export function createCard(desk) {
   }
 
   /** The button that deletes records with everything that cannot be without them. */
-  function remove(kind, paths, count) {
+  function remove(kind, paths, count, carried = []) {
     const found = removal(read(), desk.view, paths);
-    return button(deleteLabel(kind, found, count), () => desk.edit(draft => { removal(draft, desk.view, paths).remove(); }, { apart: true }), { class: "danger" });
+    const keep = carried.filter(link => !found.links.includes(link.key)).length;
+    const label = deleteLabel(kind, found, count, keep);
+    return button(label, () => forms.remove(label, paths), { class: "danger" });
   }
   const unique = paths => [...new Map(paths.map(path => [tupleKey(path), path])).values()];
 
@@ -106,18 +110,31 @@ export function createCard(desk) {
     if (paths[0][0] === "network" && whole) return remove("nodes", paths, item.nodes.length);
     const copy = paths[0][0] === "blueprints" && inCopy(item.nodes[0].id);
     if (!copy || !paths.every(path => path[1] === copy.template)) return lineButton(item.nodes[0]);
-    const found = removal(read(), desk.view, paths);
-    return button(deleteLabel("nodes", found, found.nodes.length), () => forms.ask(copy, {
-      all: draft => { removal(draft, desk.view, paths).remove(); },
-      only: draft => { const apart = separate(draft, copy); draft.takeOut(removedInside(draft, apart, paths)); },
-      apart: true,
+    if (copy.all.length < 2) return remove("nodes", paths, item.nodes.length);
+    const found = removal(read(), desk.view, paths), label = deleteLabel("nodes", found, found.nodes.length);
+    return button(label, current(() => {
+      if (!desk.checked) { desk.app.say(text.wait); return; }
+      const view = desk.view, before = read(), next = new Draft(before.text);
+      const only = draft => {
+        const apart = separate(draft, copy), inside = id => id.startsWith(`${copy.holder.id}/`);
+        const move = one => one.path?.[0] === "blueprints" && one.path[1] === copy.template
+          ? { ...one, path: [...apart.inside, ...one.path.slice(2)] } : one;
+        const placed = all => all.map(one => inside(one.id) ? move(one) : one);
+        return removal(draft, {
+          ...view, nodes: placed(view.nodes), holders: placed(view.holders),
+          links: view.links.map(one => inside(one.a) && inside(one.b) ? move(one) : one),
+        }, paths.map(path => [...apart.inside, ...path.slice(2)]));
+      };
+      const separated = copy.alone ? only(next).namedLines : [], offsets = [0];
+      next.text.split("\n").forEach(line => offsets.push(offsets.at(-1) + line.length + 1));
+      const rows = [...new Set(separated.map(line => before.lineOf(next.changes.invertedDesc.mapPos(offsets[line - 1], 1))))];
+      forms.ask(copy, {
+        title: text.copy.delete(drawingAddress(item.path, "node")), submit: text.record.remove,
+        all: draft => { removal(draft, view, paths).remove(); },
+        only: draft => { only(draft).remove(); },
+        apart: true, deleting: { all: found.namedLines, only: rows },
+      });
     }), { class: "danger" });
-  }
-  /** The records of a separate blueprint that go: the nodes, and the links that end at them. */
-  function removedInside(draft, copy, paths) {
-    const moved = paths.map(path => [...copy.inside, ...path.slice(2)]), names = new Set(moved.map(path => path.slice(3).filter((_, i) => i % 2 === 0).join("/").replace(/\[.*?\]/g, "")));
-    const links = Object.entries(draft.value([...copy.inside, "links"]) ?? {}).filter(([, link]) => (Array.isArray(link?.ends) ? link.ends : []).some(end => names.has(String(end).replace(/\[.*?\]/g, ""))));
-    return [...moved, ...links.map(([name]) => [...copy.inside, "links", name])];
   }
 
   function itemCard(item) {
@@ -137,7 +154,8 @@ export function createCard(desk) {
     }
     const path = item.kind !== "place" && new Set(item.nodes.map(one => tupleKey(one.path))).size === 1 ? node.path : null;
     if (path?.length >= 3 && path.at(-2) === "nodes" && (item.copies > 1 || item.kind === "node" && !/\]$/.test(node.id)) && !String(path.at(-1)).includes("[")) {
-      made.push(numberField(text.copies, item.nodes.length, value => Number.isInteger(value) && value > 0, value => forms.changeNumber(node.id, path, "count", value), { bad: text.needCount }));
+      made.push(numberField(text.copies, item.nodes.length, value => Number.isInteger(value) && value > 0,
+        value => forms.changeNumber(node.id, path, "count", value, text.copy.changeField(text.copies, drawingAddress(item.path, "node"))), { bad: text.needCount }));
     }
     const others = desk.map.level.items.filter(other => other !== item && other.nodes.length);
     if (item.nodes.length && others.length && others.length <= 300) {
@@ -183,7 +201,8 @@ export function createCard(desk) {
     const { view } = desk, records = recordsOf(links);
     return [element("h3", {}, text.link.between(a.name, b.name)), ...records.slice(0, 12).map(({ path, links: mine }) => {
       const [link] = mine, copy = path?.[0] === "blueprints" ? inCopy(link.a) : null, all = path ? described(view, path).links : [], whole = path?.[0] === "network" && all.length === mine.length;
-      const change = (name, value) => forms.changeNumber(link.a, path, name, value), single = (name, value) => { const values = new Set(mine.map(one => shown(one[name]))); return values.size === 1 ? value : null; };
+      const change = (name, value) => forms.changeNumber(link.a, path, name, value, text.copy.changeField(text.link[name], text.link.between(link.a, link.b)));
+      const single = (name, value) => { const values = new Set(mine.map(one => shown(one[name]))); return values.size === 1 ? value : null; };
       return element("fieldset", { "data-record": path?.slice(2).join("/") }, element("legend", {}, mine.length > 1 ? `${link.id}, ${text.status.links(mine.length)}` : text.link.between(link.a, link.b)),
         all.length > mine.length && !copy ? element("p", { class: "note" }, changeLabel({ links: all })) : "",
         element("div", { class: "pair" },
@@ -204,7 +223,7 @@ export function createCard(desk) {
         numberField(text.cable.length, cable.length, value => value > 0, value => desk.edit(draft => { if (!view.stated.length) changes.measure(draft, "length", unit); draft.set([...cable.path, "length"], number(value)); }), { unit, locked: !cable.own }),
         element("p", {}, `${text.status.links(carried.length)}${carried.length ? `: ${some(carried.map(link => text.link.between(link.a, link.b)))}` : ""}`),
         total === null ? "" : element("p", {}, `${text.link.total}: ${total.approx.toLocaleString("en-US")} ${total.unit}`),
-        cable.own ? remove("cables", [cable.path], 1) : lineButton(cable));
+        cable.own ? remove("cables", [cable.path], 1, carried) : lineButton(cable));
     }), shown.length > 12 ? element("p", {}, text.more(shown.length - 12)) : ""];
   }
 

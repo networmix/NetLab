@@ -60,6 +60,12 @@ test("a node goes with its links, and what names only them goes too", async () =
   assert.equal(draft.text, small, "asking changes nothing");
   assert.deepEqual([found.nodes, found.links.map(readWireKey)], [["A"], [["ab", "A", "B"]]]);
   assert.deepEqual([found.demands, found.failures], [["ab"], ["cut"]]);
+  assert.deepEqual(found.namedLines.map(line => small.split("\n")[line - 1].trim()), [
+    "ab: {source: A, destination: B, rate: 1}  # to B",
+    "all: {source: [A, B], destination: C, rate: 1, mode: combine}",
+    "cut: {links: ab}",
+    "- {weight: 1, failures: [{nodes: A}]}",
+  ]);
   assert.deepEqual([found.questions.sort(), found.rules], [["after-cut", "one"], 2]);
   assert.equal(deleteLabel("nodes", found), "Delete node, 1 link, 1 demand, 1 failure, 2 questions, 2 rules");
   found.remove();

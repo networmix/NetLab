@@ -43,7 +43,8 @@ export function arrange(items, bundles, out, width, height) {
     return (from + to) / 2 + ((value - low) / (high - low) - 0.5) * span;
   };
   const drawn = (high, spots) => ({ grid: false, height: high, spots: new Map(items.map((item, i) => [item.key, spots[i]])) });
-  for (let high = height, list = 2 * top + (n - 1) * pitch; high <= Math.max(height, list); high = Math.round(high * 1.25)) {
+  // The pane can briefly have zero height while the surrounding controls are being laid out.
+  for (let high = height, list = 2 * top + (n - 1) * pitch; high <= Math.max(height, list); high = Math.max(high + 1, Math.round(high * 1.25))) {
     const spots = spread(high);
     if (!crowded(spots)) return drawn(high, spots);
   }

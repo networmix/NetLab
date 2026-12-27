@@ -32,10 +32,10 @@ export function modelView(answer, draft) {
     ...network, ...kinds,
     demands: answer.demands.map(one => ({ name: one.address, from: one.sources, to: one.destinations, rate: one.rate })),
     domains: answer.domains.map(({ address, ...one }) => ({ name: address, ...one })),
-    questions: answer.questions, failures: answer.failures, modeShares: new Map(Object.entries(answer.mode_shares ?? {})),
-    /** How many elements each selection of the file takes, what the attributes of the elements are, and the optics that a design brings. */
-    selections: answer.selections ?? {}, attributes: answer.attributes ?? {}, fabricOptics: answer.fabric_optics ?? {},
-    warnings: answer.warnings,
+    questions: answer.questions, failures: answer.failures, modeShares: new Map(Object.entries(answer.mode_shares ?? {})), warnings: answer.warnings,
+    studyMetrics: answer.study_metrics ?? [],
+    selections: answer.selections ?? {}, attributes: answer.attributes ?? {},
+    fabric: answer.fabric_optics,
     times: Object.fromEntries(Object.entries(answer.times).map(([field, one]) => [field, ours(one)])),
     source: answer.source, study: Boolean(answer.rows), rows: answer.rows ?? [], row: answer.row ?? 0,
     /** The units that the file states. Those of the network, in `units`, include what NetLab takes without them. */
@@ -47,6 +47,7 @@ export function modelView(answer, draft) {
 export const emptyAnswer = () => ({
   physical: [], nodes: [], wires: [], demands: [], domains: [], questions: [], failures: [], warnings: [], times: {}, rows: null, row: 0, source: null,
   totals: { nodes: 0, links: 0, capacity: 0, traffic: 0 },
+  fabric_optics: { pairs: {}, components: {} },
   units: { rate: { effective: "Gb/s", stated: null }, time: { effective: "s", stated: null }, length: { effective: "km", stated: null } },
   omitted: { nodes: 0, wires: 0, physical: 0, demands: 0, domains: 0 },
 });

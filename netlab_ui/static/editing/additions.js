@@ -101,5 +101,7 @@ export function addStep(draft, view, { spec, steps, files = [], sites = {}, own 
   const order = steps.map(one => one.name), rank = order.indexOf(spec.name);
   const next = recipe.findIndex(one => order.indexOf(Object.keys(one)[0]) > rank), at = next < 0 ? recipe.length : next;
   draft.insert(["recipe"], at, { [spec.name]: values });
+  // A geography step has places and no routers. Add routing only once the recipe creates sites.
+  if (spec.name === "sites" && !draft.value(["network"]) && !recipe.some(one => one?.sites)) needDomain(draft);
   return at;
 }

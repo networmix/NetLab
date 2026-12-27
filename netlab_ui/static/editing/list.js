@@ -1,6 +1,6 @@
 // A model made of what NetLab has read in a list of links: { document, places }. The document has the units, nodes and
 // links, and a place has nodes that stand near each other, which the map shows as one mark.
-import { linkName } from "./changes.js";
+import { linkName, newDomain } from "./changes.js";
 import { free } from "./draft.js";
 import { kilometres } from "./levels.js";
 import { flow, written } from "./yaml.js";
@@ -43,5 +43,6 @@ export function modelText(answer, { cities, capacity, unit }) {
     ...places.length ? ["physical:", ...places.map(({ name, lat, lon }) => `  ${written(name)}: ${flow(lat === undefined ? {} : { "attrs.lat": lat, "attrs.lon": lon })}`)] : [],
     "network:", "  nodes:", ...lines(Object.entries(nodes), name => home.has(name) ? { location: home.get(name) } : {}),
     "  links:", ...lines(rows, (name, one) => one),
+    "domains:", `  net: ${flow(newDomain)}`,
   ].join("\n") + "\n";
 }

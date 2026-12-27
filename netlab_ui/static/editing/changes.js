@@ -138,11 +138,13 @@ export function anyOne(kind, { cables, places } = {}) {
 
 export const changes = {
   place(draft, { name, lat, lon, nodes, asn }) {
+    if (!draft.value([])) needDomain(draft);
     draft.add(["physical"], name, `{attrs.lat: ${spot(lat)}, attrs.lon: ${spot(lon)}}`);
     for (const node of nodes) changes.node(draft, { name: node, place: name, asn });
   },
 
   node(draft, { name, place, asn }) {
+    if (!draft.value([])) needDomain(draft);
     const facts = { ...asn == null ? {} : { asn }, ...place ? { location: place } : {} };
     draft.add(["network", "nodes"], name, flow(facts));
   },
