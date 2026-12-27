@@ -1570,7 +1570,10 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             entrypoint,
             root / f"results-several-{width}",
             several,
-            allow_refusal=lambda path, status, body: '"cancelled"' in body,
+            # The page asks a busy server again.
+            allow_refusal=lambda path, status, body: (
+                '"cancelled"' in body or '"busy"' in body
+            ),
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
 
