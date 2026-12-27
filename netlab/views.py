@@ -327,6 +327,7 @@ def issues_view(issues: Iterable[Mapping]) -> list[dict]:
             issue,
             "rule",
             "message",
+            "args",
             "elements",
             "missing_rule",
             "names",

@@ -42,7 +42,7 @@ from .results import (
     TimeSelection,
     TimeStudy,
 )
-from .run_record import PublicationError, read_run
+from .run_record import PublicationError, RecordError, RunHeader, read_header, read_run
 from .simulation import run
 from .study import (
     StudyClaim,
@@ -86,12 +86,14 @@ __all__ = [
     "PreviewStep",
     "PublicationError",
     "Quantity",
+    "RecordError",
     "Recovery",
     "RecoveryStep",
     "Route",
     "RouteTunnel",
     "RoutingChange",
     "Run",
+    "RunHeader",
     "StaticSelection",
     "StaticStudy",
     "StudyClaim",
@@ -114,6 +116,7 @@ __all__ = [
     "losses",
     "measure",
     "preview",
+    "read_header",
     "read_plan",
     "read_run",
     "readings",
