@@ -218,8 +218,11 @@ def test_run_screen_uses_exact_loss_and_expands_a_selection_to_periods(tmp_path)
     ]
     work = explorer.time_screen(by="operation")["breakdown"]["rows"][0]["key"]
     participant = json.dumps(work)
-    shown = explorer.time_screen(by="operation", participant=participant)
-    assert [row["key"] for row in shown["breakdown"]["rows"]] == [work]
+    (shown,) = explorer.time_screen(by="operation", participant=participant)[
+        "breakdown"
+    ]["rows"]
+    assert shown["key"] == work
+    assert (shown["lost"]["exact"], shown["alone"]["exact"]) == ("2880/1", "0/1")
     export = explorer.time_screen(by="operation", participant=participant, format="csv")
     assert export["csv"].splitlines()[1:] == ["os,work,node S[2],,2880,0"]
     assert expected["events"]["convergence"]

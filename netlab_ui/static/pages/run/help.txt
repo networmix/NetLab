@@ -7,7 +7,7 @@ A run follows failures, repairs and planned work as they come one after another.
 - The graph has one value for each column of the screen, the highest loss within it. The volumes include every change of the loss. Point at one for its exact value.
 ## Lost volume by
 - Lost volume by divides the loss by failed element, work, AS, node or demand. Download CSV saves the rows of the current breakdown for the interval on the page, including its other pages.
-- Choosing a row narrows the breakdown and its CSV to that row. Changing the grouping divides the selected traffic again. All traffic clears the selection.
+- Choosing a row limits the table and CSV to the loss it took part in. Both include the other rows that took part in those losses. Changing the grouping divides the selected traffic again. All traffic clears the selection.
 - If several failures or works take part in a loss, each has the whole of it. Sole cause is the part attributed to that one participant alone. After routes settle, a work in force can share the loss with a failure.
 - Works has a line for each work, drain, undrain and health-policy action that lost traffic. The work on one element can therefore have several lines, for example one for its drain.
 - Failures counts how often an element failed, and Down time is the time for which it was down.

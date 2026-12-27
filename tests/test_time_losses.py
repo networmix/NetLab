@@ -326,15 +326,17 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
     assert {
         row["key"]["link"]: (row["lost"]["exact"], row["alone"]["exact"])
         for row in selected["breakdown"]["rows"]
-    } == {"a": ("32/1", "16/1")}
+    } == {"a": ("32/1", "16/1"), "b": ("16/1", "0/1")}
     assert {
         row["key"]["link"]: row["volume"]["exact"]
         for row in selected["map_losses"]["element"]
     } == {"a": "32/1", "b": "16/1"}
     participant = dumps({"link": "a"})
     export = explorer.time_screen(participant=participant, format="csv")
-    (row,) = DictReader(StringIO(export["csv"]))
-    assert (row["Lost volume (Gb)"], row["Sole cause (Gb)"]) == ("32", "16")
+    assert [
+        (row["Failure"], row["Lost volume (Gb)"], row["Sole cause (Gb)"])
+        for row in DictReader(StringIO(export["csv"]))
+    ] == [("A – X", "32", "16"), ("T – X", "16", "0")]
     numbers = explorer.time_screen(participant=participant)
     assert numbers["network"] is None and numbers["map_losses"] is None
     for key in ("lost", "chart", "events", "breakdown"):
@@ -466,19 +468,32 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     whole = explorer.time_screen()
     assert whole["events"]["count"] == 2
     assert whole["convergence_time"]["exact"] == "3/1"
-    for by, selected in (
-        ("element", {"link": "b"}),
-        ("as", doc["network"]["nodes"]["Y"]["asn"]),
-        ("node", "Y"),
-        ("pair", ["Y", "T"]),
+    for by, selected, column in (
+        ("element", {"link": "b"}, "Failure"),
+        ("as", doc["network"]["nodes"]["Y"]["asn"], "AS"),
+        ("node", "Y", "Node"),
+        ("pair", ["Y", "T"], "Demand"),
     ):
         participant = dumps(selected)
         scoped = explorer.time_screen(by=by, participant=participant)
-        (shown,) = scoped["breakdown"]["rows"]
-        assert shown["key"] == selected
+        shown = scoped["breakdown"]["rows"]
+        assert any(row["key"] == selected for row in shown)
         export = explorer.time_screen(by=by, participant=participant, format="csv")
-        (line,) = DictReader(StringIO(export["csv"]))
-        assert Fraction(line["Lost volume (Gb)"]) == Fraction(shown["lost"]["exact"])
+        assert [
+            (
+                line[column],
+                Fraction(line["Lost volume (Gb)"]),
+                Fraction(line["Sole cause (Gb)"]),
+            )
+            for line in DictReader(StringIO(export["csv"]))
+        ] == [
+            (
+                row["label"] or str(row["key"]),
+                Fraction(row["lost"]["exact"]),
+                Fraction(row["alone"]["exact"]),
+            )
+            for row in shown
+        ]
         assert scoped["events"]["count"] == scoped["events"]["convergence_periods"] == 1
         (row,) = scoped["events"]["rows"]
         assert row["start"]["exact"] == "9/1"
