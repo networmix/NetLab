@@ -2495,6 +2495,7 @@ ACTIONS_MODEL = """\
 network: {nodes: {pod: {blueprint: Pod}}}
 domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
 demands: {d: {source: pod/leaf, destination: pod/spine, rate: 3, mode: combine}}
+failures: {cut: {links: pod/up, any: 1}}
 questions: {q: {type: placement, demands: d}}
 """
 ACTIONS_LIBRARY = """\
@@ -2654,6 +2655,13 @@ def model_actions(page: Page, project: Path) -> None:
     file.write_text(ACTIONS_MODEL, encoding="utf-8")
 
     base = page.url.split("#", 1)[0]
+    page.evaluate(
+        "address => { location.hash = address; }",
+        "#/model?file=m.yaml&libraries=lib.yaml&left=none&select=record:failures/cut",
+    )
+    expect(page.locator(".side").get_by_label("Names", exact=True)).to_have_value(
+        "pod/up"
+    )
     page.evaluate(
         "address => { location.hash = address; }",
         "#/model?file=m.yaml&libraries=lib.yaml&left=none&select=record:demands/d",

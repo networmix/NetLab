@@ -17,6 +17,12 @@ import { text } from "./text.js";
 const some = (all, most = 8) => `${all.slice(0, most).join(", ")}${all.length > most ? ` ${text.more(all.length - most)}` : ""}`;
 const shown = value => value == null ? "" : Array.isArray(value) ? value.join(" / ") : String(value);
 
+/** What a place or a node is once it has another name. The place that a node stands in is no part of its name. */
+export function renamed({ kind, path }, name) {
+  const above = path.slice(0, -1);
+  return kind === "place" ? { kind: "physical", address: [...above.map(step => step.replace(/^>/, "")), name].join("/") } : { kind: "node", address: [...above.filter(step => step[0] !== ">"), name].join("/") };
+}
+
 export function createCard(desk) {
   const { forms } = desk, read = () => desk.source.draft, inCopy = id => copyOf(desk.view, read(), id);
   const place = id => desk.map.index.byName.get(id).place;
@@ -64,7 +70,7 @@ export function createCard(desk) {
       const rename = (draft, own) => { const lines = renameRecord(draft, own, name); return lines.length ? { problem: text.mixed(old, text.list(lines.map(String))) } : null; };
       const copy = path[0] === "blueprints" ? inCopy(item.nodes[0].id) : null;
       if (copy) return forms.scope(copy, { all: draft => rename(draft, path), only: draft => rename(draft, [...separate(draft, copy).inside, ...path.slice(2)]), apart: true });
-      return desk.change(draft => rename(draft, path), { kind: item.kind === "place" ? "physical" : "node", address: [...item.path.slice(0, -1), name].map(step => step.replace(/^>/, "")).join("/") });
+      return desk.change(draft => rename(draft, path), renamed(item, name));
     });
   }
 

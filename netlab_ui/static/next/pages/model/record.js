@@ -32,7 +32,7 @@ export function createRecord(desk) {
   const wanted = path => { const key = path.join("/"); if (!asked.has(key)) asked.set(key, new Set()); return asked.get(key); };
 
   /** What a field can name, by the name of the field. */
-  function namesFor(spec) {
+  function namesFor({ name, types: [type] = [] }) {
     const { view } = desk, draft = read(), section = one => Object.keys(draft.section(one)), nodes = () => view.nodes.map(one => one.id);
     const all = {
       location: () => view.places.map(one => one.id), nodes, source: nodes, destination: nodes, links: () => [...new Set(view.links.map(one => one.id))],
@@ -41,8 +41,8 @@ export function createRecord(desk) {
       ...Object.fromEntries(["failure_study", "max_scale_study", "time_study"].map(one => [one, () => section("failures")])), shared_through: () => ["start", ...(draft.value(["recipe"]) ?? []).map(one => stepOf(one).name)],
       campaign: () => section("campaigns"), maintenance_plan: () => section("maintenance"), health_policy: () => section("health"), component: () => section("components"), blueprint: () => section("blueprints"), campaigns: () => section("campaigns"), maintenance: () => section("maintenance"),
       scale: () => view.questions.filter(one => one.type === "max_scale").map(one => one.name),
-    }[spec.name];
-    const { metros, dcs, ...rest } = sitesOf(view), [type] = spec.types;
+    }[name];
+    const { metros, dcs, ...rest } = sitesOf(view);
     const made = { file: () => desk.files().map(one => one.name), metros: () => view.places.filter(one => metros.includes(one.id)).map(one => [one.id, one.label ?? one.id]), power: () => dcs, matrix: () => [...new Set(["default", ...view.demands.map(one => one.name.split("/")[0])])], design: () => [...designs, ...section("blueprints")], cards: () => section("components") }[type];
     if (rest[type]) return { rows: rest[type], choices: section("components") };
     return (made ?? all)?.() ?? [];
