@@ -891,6 +891,7 @@ def write_plan(
 class _PlanFile:
     """The plan of a batch on the disk, replaced as a whole while rows are published.
 
+    It is there before the first record, so no record is ever without its study.
     A plan has all rows, so its size grows with the study and so does the time to
     write it. Writes take at most about a twentieth of the time of the batch.
     """
@@ -903,6 +904,11 @@ class _PlanFile:
             path, output_parent=output_parent, overwrite=overwrite
         )
         self.sha256: str | None = None
+        self._next = 0.0
+
+    def declare(self, plan: StudyPlan) -> None:
+        """Save the plan before its first record, and the first receipt without a wait."""
+        self.write(plan)
         self._next = 0.0
 
     @property

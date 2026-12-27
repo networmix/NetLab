@@ -119,6 +119,26 @@ def printed(answer):
     return json.dumps(answer, indent=2, allow_nan=False) + "\n"
 
 
+def test_a_table_of_a_part_of_the_runs_says_so_beside_the_csv(
+    published, folder, tmp_path, capsys
+):
+    plan, paths = published
+    request = tmp_path / "request.json"
+    request.write_text(json.dumps({**SELECTION, "table": "runs", "format": "csv"}))
+    planned = len(paths)
+    for given in (paths, paths[:1]):
+        command = ["screens", "table", *map(str, given), "--plan", str(plan)]
+        command += ["--request", str(request)]
+        main(command)
+        shown = capsys.readouterr()
+        main(["--json", *command])
+        data = json.loads(capsys.readouterr().out)["data"]
+        assert data["runs"] == {"used": len(given), "planned": planned}
+        assert data["csv"].rstrip("\n") == shown.out.rstrip("\n")
+        part = f"Warning: The table has {len(given)} of {planned} runs\n"
+        assert shown.err == ("" if len(given) == planned else part)
+
+
 def test_a_repeated_question_reads_no_record_again(published, folder, reads, ask):
     plan, paths = published
     study, names = direct(plan, paths), [read_run(path).row for path in paths]

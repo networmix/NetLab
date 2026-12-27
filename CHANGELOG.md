@@ -135,7 +135,7 @@ edits, each run is saved to a new directory, and time questions with
   command line, Python and the workspace. Before, a study without metrics left only its
   records. Its folder now opens as a study, `compare` says that it needs a report with
   metrics, and `netlab diff` says if the plan of such a study is missing.
-- **Interrupted studies**: the plan of a study is saved with its first record and kept up
+- **Interrupted studies**: the plan of a study is saved before its first record and kept up
   to date, so a cancelled, interrupted or killed study opens with the runs that it has.
   Before, only the records were left. In Python pass `plan_path` to `run_jobs`. See
   [finish an interrupted study](docs/study_plan.md#finish-an-interrupted-study).

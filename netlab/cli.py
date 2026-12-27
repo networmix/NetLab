@@ -856,6 +856,7 @@ def _cmd_compare(args: argparse.Namespace, _machine: bool) -> _Reply:
 
 
 def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
+    from ._screen_table import table_runs
     from .plan import read_plan
     from .run_record import read_run
     from .views import (
@@ -927,7 +928,16 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         loads = partial(parts, "loads")
         answer = table_view(study, load=load, loads=loads, **request)
     if isinstance(answer, str):
-        return _Reply(data={"csv": answer}, text=answer.rstrip("\n"))
+        # The table has no place for it, so whoever saves the file learns it here.
+        runs = table_runs(study, request["selection"])
+        partial_table = runs["used"] < runs["planned"]
+        return _Reply(
+            data={"csv": answer, "runs": runs},
+            text=answer.rstrip("\n"),
+            warnings=[f"The table has {runs['used']} of {runs['planned']} runs"]
+            if partial_table
+            else [],
+        )
     return _Reply(data=answer, text=json.dumps(answer, indent=2, allow_nan=False))
 
 

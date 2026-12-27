@@ -41,6 +41,9 @@ export function tableAddress(record, query) {
   };
 }
 
+/** The name of a saved table. That of a part of the runs says so, because the table itself does not. */
+export const csvName = (name, { used, planned }) => used < planned ? name.replace(/(\.csv)?$/, `-${used}-of-${planned}-runs.csv`) : name;
+
 export function mount(host, app) {
   let current, timer;
   const active = scope => current === scope && !scope.visit.signal.aborted;
@@ -114,7 +117,7 @@ export function mount(host, app) {
       const { name, content } = await visit(app.download(endpoint, {
         ...body, snapshot: answer.snapshot, cursor: undefined, format: "csv",
       }, { signal }));
-      const file = element("a", { href: URL.createObjectURL(content), download: name ?? "" });
+      const file = element("a", { href: URL.createObjectURL(content), download: csvName(name ?? "", answer.runs) });
       file.click();
       setTimeout(() => URL.revokeObjectURL(file.href), 60_000);
     } catch (error) {

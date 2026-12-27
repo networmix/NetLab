@@ -1152,6 +1152,19 @@ from netlab.study_file import read_study_file
 
 if __name__ == "__main__":
     how, stop = sys.argv[1], Event()
+    if how == "between":
+        # The first record is there, and its receipt is not.
+        from netlab import plan
+
+        write, plans = plan._save_plan, []
+
+        def killed(*args):
+            if plans:
+                os.kill(os.getpid(), signal.SIGKILL)
+            plans.append(write(*args))
+            return plans[0]
+
+        plan._save_plan = killed
 
     def on_event(event):
         if event.kind == "published":
@@ -1169,8 +1182,40 @@ if __name__ == "__main__":
         cancel=stop,
         on_event=on_event,
         plan_path="out/study.plan.json",
+        overwrite=len(sys.argv) > 3,
     )
 """
+
+
+@pytest.mark.parametrize("sizes", ["[8]", "[8, 10, 16]"])
+@pytest.mark.parametrize("before", [False, True])
+def test_a_kill_after_a_record_leaves_its_study(tmp_path, monkeypatch, sizes, before):
+    monkeypatch.chdir(tmp_path)
+    source, script = tmp_path / "capacity.yaml", tmp_path / "script.py"
+    text = (EXAMPLES / "capacity.yaml").read_text()
+    text = text.replace("[8, 10, 16]", sizes).replace("  baseline: {cap: 8}\n", "")
+    source.write_text(text)
+    script.write_text(INTERRUPTED)
+    path, old = Path("out/study.plan.json"), {}
+    if before:
+        study = read_study_file(source, output_dir=Path("out"))
+        run_jobs(study.jobs, plan_path=path)
+        old = {job.output: job.output.read_bytes() for job in study.jobs}
+        source.write_text(text.replace("rate: 12", "rate: 9"))
+    command = [sys.executable, script, "between", source, *["overwrite"] * before]
+    assert subprocess.run(command, capture_output=True).returncode < 0
+    plan = read_plan(path)
+    found = read_study("out")
+    assert (
+        not plan.receipts and len(plan.rows) == len(found.rows) == sizes.count(",") + 1
+    )
+    first, *rest = found.rows
+    # Neither the new record nor one of the old study is taken for a row of this one.
+    assert first.path.read_bytes() != old.get(first.path)
+    for row in found.rows if before else [first]:
+        assert row.status != "ready"
+        assert "no publication receipt" in str(row.reason)
+    assert before or all(row.status == "missing" for row in rest)
 
 
 @pytest.mark.parametrize("how", ["cancel", "interrupt", "kill"])
@@ -1232,7 +1277,7 @@ def test_a_plan_is_not_written_more_often_than_it_is_worth(tmp_path, monkeypatch
     study = read_study_file(source, output_dir=tmp_path)
     path = tmp_path / "study.plan.json"
     run_jobs(study.jobs, plan_path=path)
-    assert written == [1, 10]
+    assert written == [0, 1, 10]
     assert len(read_plan(path).receipts) == 10
 
 

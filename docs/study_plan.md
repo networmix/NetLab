@@ -28,12 +28,11 @@ batch.study)` saves the plan afterwards and returns its digest.
 
 ## Finish an interrupted study
 
-The plan is on the disk from the first published row on, and NetLab replaces it as a
-whole while more rows follow. It has all rows of the study, and the digests of the
-records so far. If you cancel the batch or press Ctrl+C, the last write has every record.
-If the process is killed, the plan can lack the records of the last moments: NetLab
-spends at most about a twentieth of the time on these writes, which matters only for
-studies with hundreds of short rows.
+NetLab saves the plan with all rows of the study before the first record, and replaces it
+as a whole with the digests of the records while they are published. If you cancel the
+batch or press Ctrl+C, the last write has every record. If the process is killed, the plan
+can lack the digests of the last records, because NetLab spends at most about a twentieth
+of the time on these writes. Such records read as not published.
 
 The folder opens as a study, for example with 1 of 2 runs, and `compare` refuses the plan
 as unfinished. To finish the study, run the same jobs again with the same `plan_path`,
@@ -45,7 +44,10 @@ are the same.
 
 Neither function replaces an existing file by default. With `overwrite=True`, a new
 record can take the place of one that an earlier plan refers to, and that plan can no
-longer be compared.
+longer be compared. If `run_jobs` also has the `plan_path` of the old study, the new plan
+replaces the old one before the first record. The old study is then gone, also if the new
+one is interrupted, and records that are left of it read as not published. To keep it,
+choose another folder.
 
 The [NetLab skill](../skills/netlab/SKILL.md) has a complete script for the three
 [models of the README](../README.md#run-and-build-models-from-the-command-line). It

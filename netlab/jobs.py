@@ -2084,6 +2084,8 @@ def _run_jobs(
         if cancel is not None and cancel.is_set() and len(records) < len(jobs):
             raise _BatchCancelled
 
+    # A plan that cannot be written is an error of the finished study.
+    kept = preparation is not None and not preparation.unrepresentable
     receipts: dict[str, str] = {}
     unsaved = False
 
@@ -2098,8 +2100,7 @@ def _run_jobs(
 
     def save_plan() -> None:
         nonlocal unsaved
-        # A plan that cannot be written is an error of the finished study.
-        if plan_file and unsaved and preparation and not preparation.unrepresentable:
+        if plan_file and kept and unsaved:
             plan_file.write(study_so_far())
             unsaved = False
 
@@ -2113,6 +2114,8 @@ def _run_jobs(
                 job.row,
                 record.record if isinstance(record, _SealedJob) else record,
             )
+        if plan_file and kept and not records:
+            plan_file.declare(study_so_far())
         run = _publish(
             job,
             record,
@@ -2227,10 +2230,11 @@ def run_jobs(
     the work that is left and keeps the published records. If any row is then
     unpublished, ``concurrent.futures.CancelledError`` is raised.
 
-    With ``plan_path`` the plan of a declared study is saved there from the first
-    published row on, and replaced as a whole while more rows follow. An interrupted
-    batch so leaves a plan with the receipts of the rows that it published. The batch
-    has the digest of the finished plan as ``plan_sha256``.
+    With ``plan_path`` the plan of a declared study is saved there before the first
+    record, and replaced as a whole while rows are published. An interrupted batch so
+    leaves a plan with the receipts of the rows that it published. The batch has the
+    digest of the finished plan as ``plan_sha256``. With ``overwrite=True`` the new plan
+    replaces the old one first, and the records of the old study no longer count.
 
     ``on_event`` is called on the thread of the caller. ``project_run`` can take a
     few values from each checked ``Run``; it has to be picklable. The ``published``

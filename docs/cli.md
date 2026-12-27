@@ -568,7 +568,9 @@ An answer also has a `snapshot` of its records. If you put it in the next reques
 command refuses records that have changed since then, with exit code 2.
 
 With `--json` the answer is in `data` of the [reply](#published-records-and-exit-codes),
-and CSV text in `data.csv`.
+and CSV text in `data.csv`, beside `data.runs` with the numbers of runs `used` and
+`planned`. A CSV table has no place to say that runs are missing. Without `--json` the
+command warns of it on stderr.
 
 The first request reads and checks each record in full and stores a summary of it in the
 [user's cache](../ui/README.md#open-your-files-and-resume-a-study). Later requests take

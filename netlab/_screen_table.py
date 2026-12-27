@@ -22,6 +22,7 @@ from ._screen_data import (
     Unit,
     demand_address,
     demand_units,
+    runs_view,
 )
 from ._screen_groups import (
     caption,
@@ -1187,6 +1188,18 @@ def _sort_value(value: object) -> tuple[bool, Any]:
     return value is None, ("other", _key(value))
 
 
+def table_runs(study: ScreenStudy, selection: Object) -> Object:
+    """How many of the runs that a selection plans have a completed record."""
+    rows = [
+        row
+        for _, row, *_ in study.selected_rows(
+            selection, study.axis(selection.get("axis"))
+        )
+    ]
+    ready = sum(row is not None and row.status == "completed" for row in rows)
+    return runs_view(ready, len(rows))
+
+
 def _missing_readings(
     study: ScreenStudy, selection: Object, axis: str | None, bases: list[Object]
 ) -> list[Object]:
@@ -1711,6 +1724,7 @@ def table_view(
         available_columns=available_columns,
         filters=filters,
         matched=matched_count,
+        runs=table_runs(study, selection),
         missing=missing[:25] if include_axes else missing,
         **(
             dict(

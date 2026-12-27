@@ -9,7 +9,7 @@ import { described, effectText, medianOf, over, readKey, written } from "../../.
 import { parts } from "../../../netlab_ui/static/next/pages/study/page.js";
 import { often } from "../../../netlab_ui/static/next/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/next/pages/study/running.js";
-import { caseOf } from "../../../netlab_ui/static/next/pages/tables/page.js";
+import { caseOf, csvName } from "../../../netlab_ui/static/next/pages/tables/page.js";
 
 class Node {
   constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, style: {} }); }
@@ -137,6 +137,10 @@ test("growth names the way of the traffic and the scale that does not fit, and o
   assert.ok(drawn(row("in")).textContent.includes("160.001 Gb/s at 1.280×"));
   assert.deepEqual(drawn(row("in")).find("a").map(one => one.attributes.href), ["case of growth"]);
   assert.ok(!drawn({ ...row("in"), scale: null }).find("a").length && !drawn(row("in"), () => null).find("a").length);
+});
+
+test("the name of a saved table says that runs are missing", () => {
+  assert.deepEqual([{ used: 6, planned: 6 }, { used: 1, planned: 6 }].map(runs => csvName("cases.csv", runs)), ["cases.csv", "cases-1-of-6-runs.csv"]);
 });
 
 test("a row of a table opens the case that the page of a case can show", () => {

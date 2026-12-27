@@ -3,7 +3,7 @@ Open a study plan and choose Tables in Results. Choose a question and a table, t
 
 Filter a column by text or by an operator and a value, for example `>= 23`, `= 7` or `< 15%`. A coordinate can also be matched by its typed value. Use `="7"` for the text 7 and `=7` for the number.
 
-The counts give the source rows that matched, the displayed range after grouping and the missing results. CSV includes every matching row in the same order as the table. Follow a case number to open its published case. For a question for the largest scale it opens the network without failures at that scale, and its other cases have no page. Follow a grouped value to see the contributing rows.
+The counts give the source rows that matched, the displayed range after grouping and the missing results. CSV includes every matching row in the same order as the table. If runs are missing, the name of the file says so, as in `cases-1-of-6-runs.csv`. Follow a case number to open its published case. For a question for the largest scale it opens the network without failures at that scale, and its other cases have no page. Follow a grouped value to see the contributing rows.
 
 The table names the calculation under a grouped heading or an All value. A partial result gives the number recorded, including in a pivot and in the CSV for grouped rows. Numeric filters require one unit per column. A CSV with mixed units gives the unit beside each value. In Demands, Cases with lost traffic sums the weights of demand rows with a loss. A case that loses traffic for two demands contributes its weight twice. The weights are case probabilities or counts from repeated draws. Runs counts the runs that contain a demand in the selected rows.
 
