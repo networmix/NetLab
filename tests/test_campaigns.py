@@ -10,6 +10,7 @@ installed. After an hour of that the campaign is closed, and an hour of work put
 """
 
 import json
+from dataclasses import replace
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
@@ -460,7 +461,9 @@ def test_a_short_interval_keeps_the_digits_that_tell_its_ends_apart():
 @pytest.mark.parametrize(
     ("start", "stop", "unit", "text"),
     [
-        (0, 599, "s", "[0, 599) s"),
+        (0, 59, "s", "[0, 59) s"),
+        (0, 60, "s", "[0 s, 1 min)"),
+        (0, 599, "s", "[0 s, 9 min 59 s)"),
         (0, 600, "s", "[0 s, 10 min)"),
         (270000, Fraction(2700003, 10), "s", "[3 d 3 h, 3 d 3 h 0.3 s)"),
         (5400000, 5400250, "ms", "[1 h 30 min, 1 h 30 min 0.25 s)"),
@@ -502,8 +505,10 @@ def test_an_announced_outage_says_when_it_starts_and_ends(closed, end, until):
             **end,
         }
     ]
-    ((event,), _) = timeline_facts(closed, lambda *_: "")
-    assert event["text"] == f"Outage announced for node A: from 5 s {until}"
+    model = nm.build_model(yaml.safe_load(RELEASE.read_text()))
+    run = replace(closed, _owner_model=model)
+    ((event,), _) = timeline_facts(run, lambda *_: "")
+    assert event["text"] == f"Outage announced for A: from 5 s {until}"
 
 
 def test_the_events_of_a_campaign_read_as_sentences(closed):
@@ -865,9 +870,9 @@ def test_a_campaign_over_links_names_them_by_their_ends():
     (row,) = time_tracks(run, phase_reader(model), ())["campaigns"][0]["rows"]
     assert row["name"] == "up between A and R[1]"
     assert [(bar["kind"], bar["period"]) for bar in row["bars"]] == [
-        ("unhealthy", "[20, 70) s"),
+        ("unhealthy", "[20 s, 1 min 10 s)"),
         ("down", "[0, 20) s"),
-        ("down", "[60, 70) s"),
+        ("down", "[1 min, 1 min 10 s)"),
     ]
     facts = campaigns_view(run)["campaigns"][0]
     assert json.loads(json.dumps(facts)) == facts
@@ -897,8 +902,16 @@ def test_work_without_phases_is_shown_in_service():
         for bar in affected["bars"]
         if bar["kind"] != "unhealthy"
     ] == [
-        ("service", "[80, 100) s", "install on R[2], attrs.version 41, no phases"),
-        ("down", "[140, 150) s", "undo on R[2], attrs.version 40, effect: down"),
+        (
+            "service",
+            "[1 min 20 s, 1 min 40 s)",
+            "install on R[2], attrs.version 41, no phases",
+        ),
+        (
+            "down",
+            "[2 min 20 s, 2 min 30 s)",
+            "undo on R[2], attrs.version 40, effect: down",
+        ),
     ]
     install, undo = tracks["groups"]
     assert install["steps"][0]["counts"]["service"] == 1

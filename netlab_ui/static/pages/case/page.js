@@ -13,7 +13,7 @@ import { button, element, input, keepFocus, segmented } from "../../frame/contro
 import { readAddress } from "../../frame/address.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tupleKey } from "../../identity.js";
-import { svgElement } from "../../dom.js";
+import { exactText, svgElement } from "../../dom.js";
 import { tip } from "../../frame/tips.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
@@ -21,7 +21,7 @@ import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { amount, exactNumber, percent, ticks, time, volume, volumeExactly } from "../../metrics/values.js";
-import { isLong, quantityText, timeText } from "../../quantity.js";
+import { isLong, quantityText, readableQuantityFormatter, timeText } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
@@ -29,6 +29,7 @@ import { addresses, namesOf, tipOf } from "./names.js";
 import { isCable, nodesAt, readNodeGroup, readWireGroup, sharedName, wireAddress } from "./objects.js";
 import { caseName, caseWord, causeName, failureName } from "../results/page.js";
 import { text as resultsText } from "../results/text.js";
+import { text as runText } from "../run/text.js";
 import { simulate } from "./simulate.js";
 import { studyWalk } from "./study-walk.js";
 import { text } from "./text.js";
@@ -214,6 +215,25 @@ export function mount(host, app) {
   const eventList = ({ events }, units, names) => element("ul", { class: "events", "aria-label": text.history.name }, ...events.map(one =>
     element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, longTime(one.at, units.time), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));
 
+  function workReadings(works, unknown, unit) {
+    if (!works.length && !(unknown?.approx > 0)) return "";
+    const show = readableQuantityFormatter([...works.flatMap(row => [row.lost, row.alone]), unknown]);
+    const amount = item => element("td", { class: "number", title: item && exactText(item) },
+      item == null ? runText.notRecorded : item.approx === 0 ? "0" : show(item));
+    return element("section", { class: "event-works" },
+      works.length ? element("h3", {}, text.workReadings) : "",
+      works.length ? element("table", { class: "facts", "aria-label": text.workReadings },
+        element("thead", {}, element("tr", {}, ...[runText.plan, runText.lost, runText.alone].map((label, index) =>
+          element("th", { scope: "col", class: index ? "number" : null }, label)))),
+        element("tbody", {}, ...works.map(row => element("tr", {},
+          element("td", {}, row.label, row.events.length ? element("div", {},
+            element("small", {}, row.events.map(({ at, kind }) =>
+              [longTime(at, unit), text.changes[kind]].filter(Boolean).join(" ")).join(", "))) : ""),
+          amount(row.lost), amount(row.alone))))) : "",
+      unknown?.approx > 0 ? element("p", { class: "note" }, `${runText.unknown} `,
+        element("span", { title: exactText(unknown) }, show(unknown))) : "");
+  }
+
   /** The loss of the whole run in small, with the part that the page shows. A click opens the part at that time. */
   function strip({ start, end, peaks }, course) {
     const most = Math.max(0, ...peaks ?? []), count = peaks?.length ?? 1, height = 26, x = at => (at - start) / (end - start) * count;
@@ -336,7 +356,13 @@ export function mount(host, app) {
     const chosen = identity => key === wireKey(identity);
     const details = known.details, wire = address && details?.wires.find(one => chosen(one.identity));
     const panels = {
-      limit: () => limitPanel({ ...all, scale: failure.scale, chosen }), loss: () => [...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }), ...lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) })], demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel({ ...all, update: known.update }),
+      limit: () => limitPanel({ ...all, scale: failure.scale, chosen }),
+      loss: () => [
+        ...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }),
+        ...lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) }),
+        workReadings(failure.time?.works ?? [], failure.time?.work_unknown, failure.units.time),
+      ],
+      demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel({ ...all, update: known.update }),
       nodes: () => [
         ...!state.node && state.place && !collection ? [element("p", { class: "note", role: "status" }, text.placeNeedsMap(state.place))] : [],
         ...nodesPanel({ ...all, collection }),

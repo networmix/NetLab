@@ -228,6 +228,14 @@ def element_labels(model: Model) -> Callable[[object], str | None]:
     return label
 
 
+def operation_label(key: Mapping[str, Any]) -> str:
+    target = key["target"]
+    subject = f"{key['name']} on {target.get('node') or _element_text(target)}"
+    kind = {"drain": "Drain", "undrain": "Undrain", "health": "Health"}.get(key["kind"])
+    campaigns = key.get("campaigns", (key["campaign"],) if "campaign" in key else ())
+    return " · ".join(filter(None, (subject, kind, ", ".join(campaigns))))
+
+
 def _event_text(
     event: Mapping[str, Any],
     action: _Phase,
@@ -483,7 +491,8 @@ def _failures(run: TimeRun) -> tuple[Object | None, list[Object]]:
     """Sum up when each element was failed. A later line has every one of them."""
     covered, unit = run.covered[1], run.time_unit
     found: dict[str, list[Object]] = {}
-    for cause, start, stop in failure_spans(run._row):
+    for span in failure_spans(run._row):
+        cause, start, stop = span.cause, span.start, span.stop
         if cause is None:
             continue
         name = _element_text(cause["element"])

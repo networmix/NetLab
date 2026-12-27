@@ -95,7 +95,7 @@ export const text = {
     follow: "Simulated time", repair: "Local repair", missing: n => `Link delay, ${count(n, "link")} without it`, own: (n, one) => `${count(n, one)} with another value`, go: "Use",
     admission: "Traffic that does not fit is dropped at the full link, so answers without time can change.", need: (label, above) => `${label}: enter a number${above ? " above zero" : " of zero or more"}.`,
   },
-  warnings: { title: "To check", count: n => `To check: ${n}`, tip: "Settings that NetLab takes but that look like a slip." },
+  warnings: { title: "To check", count: n => `To check: ${n}`, tip: "Settings that NetLab takes but that look like a slip.", position: (line, column) => `Line ${line}, column ${column}` },
   changes: {
     title: "Changes", tip: "What differs from the saved file.", none: "The model is the same.", fresh: "The saved file does not have this variant.", more: n => `and ${n.toLocaleString("en-US")} more`, unset: "not set",
     said: { added: "added", removed: "deleted" }, from: (before, after) => `${before} → ${after}`,
@@ -124,7 +124,7 @@ export const text = {
     unavailable: "No study question fits this metric and the selected metrics in every variant.",
   },
   metrics: {
-    bac: ["Availability of bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],
+    bac: ["Available bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],
     cost_power: ["Cost and power", "Price and power of the equipment for each unit of delivered traffic."], latency_stretch: ["Path stretch", "Length of the paths compared with the shortest ones."], delivered: ["Delivered traffic", "Traffic that is delivered without failures."], time_metrics: ["Loss over time", "Largest and average loss during recovery."],
     campaigns: ["Software campaigns", "How the campaigns end."], maintenance: ["Planned work", "How long planned work takes and waits."], health: ["Health of groups", "How often groups break their policy."], finish_by: ["Work done in time", "The part of the runs in which the work ends before the deadline."],
   },

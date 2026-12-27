@@ -1,10 +1,17 @@
 """Loss attribution with observed time, exact boundaries and scoped traffic."""
 
+from csv import DictReader
 from dataclasses import replace
 from fractions import Fraction
+from io import StringIO
+from itertools import pairwise
 from json import dumps
+from pathlib import Path
+from random import Random
 
+import netlab_model as nm
 import pytest
+import yaml
 
 import netlab
 from netlab._time_losses import time_losses
@@ -75,6 +82,90 @@ def _run(tmp_path, doc, *, recovery=True):
 
 def _amounts(breakdown):
     return {row.key: (row.lost.amount, row.alone.amount) for row in breakdown.rows}
+
+
+def test_operation_overlap_counts_full_loss_and_only_one_total(tmp_path):
+    doc = _document()
+    doc["maintenance"] = {
+        "reboot": {
+            "select": {"nodes": "X"},
+            "duration": 3,
+            "phases": [{"effect": "down"}],
+            "windows": [{"start": 2, "end": 8}],
+        }
+    }
+    doc["questions"]["time"].update(
+        maintenance=["reboot"], outages=[{"failures": "b", "start": 3, "end": 7}]
+    )
+    run = _run(tmp_path, doc)
+    key = {"kind": "work", "name": "reboot", "target": {"node": "X"}}
+    operations = netlab.losses(run, by="operation")
+    (work,) = operations.rows
+    assert work.key == key
+    assert (work.lost.amount, work.alone.amount, operations.lost.amount) == (24, 8, 40)
+    failure = netlab.losses(run, by="failure")
+    assert _amounts(failure) == {"b": (32, 16)}
+    assert (
+        failure.operation.amount,
+        failure.unknown.amount,
+        failure.no_failure.amount,
+    ) == (24, 0, 0)
+    assert netlab.losses(run, by="failure", where={"operation": key}).lost.amount == 24
+
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    screen = explorer.time_screen(by="operation", participant=dumps(key))
+    assert "operation" in screen["breakdown"]["options"]
+    assert screen["breakdown"]["rows"][0]["key"] == key
+    assert screen["breakdown"]["operation"]["exact"] == "24/1"
+
+    (task,) = screen["work"]["tasks"]
+    assert (task["lost"]["exact"], task["alone"]["exact"]) == ("24/1", "8/1")
+    export = explorer.time_screen(by="operation", format="csv")
+    assert export["filename"] == "run-works.csv"
+    assert list(DictReader(StringIO(export["csv"]))) == [
+        {
+            "Work": "reboot",
+            "Action": "work",
+            "Target": "node X",
+            "Campaigns": "",
+            "Lost volume (Gb)": "24",
+            "Sole cause (Gb)": "8",
+        }
+    ]
+    event = explorer.failure("time", run=screen["run"], at="3")["time"]
+    assert [row["event"] for row in event["events"]] == ["outage_start"]
+    (ongoing,) = event["works"]
+    assert ongoing["key"] == key
+    assert ongoing["events"] == []
+    assert (ongoing["lost"]["exact"], ongoing["alone"]["exact"]) == ("16/1", "0/1")
+
+
+def test_loss_through_undrain_is_named_until_routes_return(tmp_path):
+    doc = _document()
+    doc["domains"]["net"].update(spf_delay=1, drain={"hard": "exclude"})
+    doc["maintenance"] = {
+        "check": {
+            "select": {"nodes": "X"},
+            "duration": 3,
+            "phases": [{"drain": "hard"}],
+            "windows": [{"start": 2, "end": 8}],
+        }
+    }
+    doc["questions"]["time"].update(maintenance=["check"], outages=[])
+    run = _run(tmp_path, doc)
+    report = netlab.losses(run, by="operation")
+    assert {
+        row.key["kind"]: (row.lost.amount, row.alone.amount) for row in report.rows
+    } == {
+        "drain": (24, 24),
+        "undrain": (8, 8),
+    }
+    assert (report.lost.amount, report.operation.amount, report.unknown.amount) == (
+        32,
+        32,
+        0,
+    )
+    assert netlab.losses(run, by="operation", within=(6, 8)).operation.amount == 0
 
 
 def test_destination_restart_loss_belongs_to_the_repair_period(tmp_path):
@@ -241,6 +332,11 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
         for row in selected["map_losses"]["element"]
     } == {"a": "32/1", "b": "16/1"}
     participant = dumps({"link": "a"})
+    export = explorer.time_screen(participant=participant, format="csv")
+    assert [
+        (row["Failure"], row["Lost volume (Gb)"], row["Sole cause (Gb)"])
+        for row in DictReader(StringIO(export["csv"]))
+    ] == [("A – X", "32", "16"), ("T – X", "16", "0")]
     numbers = explorer.time_screen(participant=participant)
     assert numbers["network"] is None and numbers["map_losses"] is None
     for key in ("lost", "chart", "events", "breakdown"):
@@ -359,8 +455,8 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     tmp_path,
 ):
     doc = _document(independent=True)
-    for node in doc["network"]["nodes"].values():
-        node["fib_update_time"] = 2
+    for index, node in enumerate(doc["network"]["nodes"].values()):
+        node.update(fib_update_time=2, asn=65000 + index)
     for node in ("Y", "T"):
         doc["network"]["nodes"][node]["fib_update_time"] = 0
     doc["questions"]["time"].update(
@@ -372,12 +468,32 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     whole = explorer.time_screen()
     assert whole["events"]["count"] == 2
     assert whole["convergence_time"]["exact"] == "3/1"
-    for by, selected in (
-        ("element", {"link": "b"}),
-        ("node", "Y"),
-        ("pair", ["Y", "T"]),
+    for by, selected, column in (
+        ("element", {"link": "b"}, "Failure"),
+        ("as", doc["network"]["nodes"]["Y"]["asn"], "AS"),
+        ("node", "Y", "Node"),
+        ("pair", ["Y", "T"], "Demand"),
     ):
-        scoped = explorer.time_screen(by=by, participant=dumps(selected))
+        participant = dumps(selected)
+        scoped = explorer.time_screen(by=by, participant=participant)
+        shown = scoped["breakdown"]["rows"]
+        assert any(row["key"] == selected for row in shown)
+        export = explorer.time_screen(by=by, participant=participant, format="csv")
+        assert [
+            (
+                line[column],
+                Fraction(line["Lost volume (Gb)"]),
+                Fraction(line["Sole cause (Gb)"]),
+            )
+            for line in DictReader(StringIO(export["csv"]))
+        ] == [
+            (
+                row["label"] or str(row["key"]),
+                Fraction(row["lost"]["exact"]),
+                Fraction(row["alone"]["exact"]),
+            )
+            for row in shown
+        ]
         assert scoped["events"]["count"] == scoped["events"]["convergence_periods"] == 1
         (row,) = scoped["events"]["rows"]
         assert row["start"]["exact"] == "9/1"
@@ -394,6 +510,17 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     assert pairs["breakdown"]["participant_by"] == "element"
     assert pairs["lost"] == selected["lost"]
     assert {row["label"] for row in pairs["breakdown"]["rows"]} >= {"Y → T"}
+    scope = {"by": "node", "participant_by": "element", "participant": participant}
+    regrouped = explorer.time_screen(**scope)["breakdown"]["rows"]
+    csv = explorer.time_screen(**scope, format="csv")["csv"]
+    # Both outages stay in force after b starts, keeping losses at all four ends.
+    assert {row["key"]: Fraction(row["lost"]["exact"]) for row in regrouped} == {
+        node: 40 for node in ("A", "T", "X", "Y")
+    }
+    assert [
+        (row["Node"], Fraction(row["Lost volume (Gb)"]))
+        for row in DictReader(StringIO(csv))
+    ] == [(row["key"], Fraction(row["lost"]["exact"])) for row in regrouped]
     assert netlab.losses(run, by="pair", where={"pair": ["Y", "T"]}).rows[0].key == (
         "Y",
         "T",
@@ -490,3 +617,319 @@ def test_splitting_delivery_does_not_change_rows_or_the_worst_period(tmp_path):
     split_run = replace(run, _row={**row, "delivery": split})
     for by in ("failure", "period", "reason", "priority", "destination"):
         assert netlab.losses(split_run, by=by) == netlab.losses(run, by=by)
+
+
+def _maintenance_document(*, phase, target="X", start=5, stop=20):
+    doc = _document()
+    doc["network"]["nodes"].update(Y={}, Q={})
+    doc["network"]["links"].update(
+        ay={"ends": ["A", "Y"], "metric": 2, "capacity": 10},
+        yt={"ends": ["Y", "T"], "metric": 2, "capacity": 10},
+    )
+    for node in doc["network"]["nodes"].values():
+        node.update(detection_time=2, fib_update_time=1, local_repair=False)
+    doc["domains"]["net"].update(
+        spf_delay=1, drain={"soft": {"metric": 100}, "hard": "exclude"}
+    )
+    doc["maintenance"] = {
+        "m": {
+            "select": {"nodes": target},
+            "duration": stop - start,
+            "phases": phase,
+            "windows": [{"start": start, "end": stop}],
+        }
+    }
+    doc["questions"]["time"].update(horizon=30, maintenance=["m"], outages=[])
+    return doc
+
+
+def test_quiet_drain_is_absent_during_later_failure_convergence(tmp_path):
+    doc = _maintenance_document(phase=[{"drain": "soft"}])
+    doc["failures"]["ay"] = {"links": "ay"}
+    doc["network"]["links"]["a"]["capacity"] = 4
+    # Keep the low-capacity path quiet until traffic needs it after the break.
+    doc["network"]["links"]["a"]["metric"] = 3
+    doc["questions"]["time"]["outages"] = [{"failures": "ay", "start": 10, "end": 17}]
+    run = _run(tmp_path, doc)
+    convergence = netlab.losses(run, by="failure", within=(10, 14))
+    operations = netlab.losses(run, by="operation", within=(10, 14))
+    assert convergence.lost.amount > 0
+    assert _amounts(convergence) == {"ay": (convergence.lost.amount,) * 2}
+    assert operations.rows == ()
+    settled = netlab.losses(run, by="operation", within=(14, 17))
+    assert {row.key["kind"] for row in settled.rows} == {"drain"}
+
+
+@pytest.mark.parametrize("phase", [[], [{"effect": "down"}]], ids=["empty", "masked"])
+def test_quiet_work_does_not_enter_unrelated_convergence(tmp_path, phase):
+    doc = _maintenance_document(phase=phase, target="Q")
+    doc["failures"]["Q"] = {"nodes": "Q"}
+    doc["questions"]["time"]["outages"] = [
+        {"failures": "Q", "start": 3, "end": 23},
+        {"failures": "a", "start": 10, "end": 17},
+    ]
+    run = _run(tmp_path, doc)
+    result = netlab.losses(run, by="failure", within=(10, 14))
+    assert _amounts(result) == {"a": (32, 32)}
+    assert netlab.losses(run, by="operation", within=(10, 14)).rows == ()
+    if not phase:
+        assert netlab.losses(run, by="operation").rows == ()
+
+
+def _limited_spare():
+    doc = _maintenance_document(phase=[{"effect": "down"}], start=10, stop=30)
+    doc["network"]["links"]["ay"]["capacity"] = 5
+    doc["failures"]["X"] = {"nodes": "X"}
+    doc["failures"]["Y"] = {"nodes": "Y"}
+    doc["questions"]["time"]["horizon"] = 60
+    return doc
+
+
+def test_masked_work_end_at_start_of_work_on_another_node(tmp_path):
+    doc = _maintenance_document(phase=[{"effect": "down"}], start=15, stop=25)
+    work = doc["maintenance"]["m"]
+    work.update(
+        select={"nodes": ["Q", "X"]},
+        order=["name"],
+        max_parallel=1,
+        windows=[{"start": 15, "end": 50}],
+    )
+    doc["failures"]["Q"] = {"nodes": "Q"}
+    doc["questions"]["time"].update(
+        horizon=60, outages=[{"failures": "Q", "start": 5, "end": 55}]
+    )
+    run = _run(tmp_path, doc)
+    result = netlab.losses(run, by="operation", within=(25, 29))
+    (row,) = result.rows
+    assert row.key == {"kind": "work", "name": "m", "target": {"node": "X"}}
+    assert (result.lost.amount, row.lost.amount, row.alone.amount) == (32, 32, 32)
+
+
+def test_masked_work_end_does_not_join_running_failure_convergence(tmp_path):
+    doc = _maintenance_document(
+        phase=[{"effect": "down"}], target="Q", start=5, stop=26
+    )
+    doc["maintenance"]["m2"] = {
+        **doc["maintenance"]["m"],
+        "duration": 40,
+        "windows": [{"start": 10, "end": 50}],
+    }
+    doc["questions"]["time"].update(
+        horizon=60,
+        maintenance=["m", "m2"],
+        outages=[{"failures": "a", "start": 25, "end": 40}],
+    )
+    run = _run(tmp_path, doc)
+    result = netlab.losses(run, by="failure", within=(25, 29))
+    assert result.lost.amount == 32
+    assert _amounts(result) == {"a": (32, 32)}
+    assert netlab.losses(run, by="operation", within=(25, 29)).rows == ()
+
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    screen = explorer.time_screen(by="operation", start="25", end="29")
+    assert screen["lost"]["exact"] == "32/1"
+    assert not screen["breakdown"]["rows"]
+    ended = next(row for row in screen["work"]["tasks"] if row["plan"] == "m")
+    assert (ended["lost"]["exact"], ended["alone"]["exact"]) == ("0/1", "0/1")
+    event = explorer.failure("time", run=screen["run"], at="26")["time"]
+    (work,) = event["works"]
+    assert event["volume"] == 32
+    assert work["key"] == {"kind": "work", "name": "m", "target": {"node": "Q"}}
+    assert work["events"] == [{"at": "26", "kind": "task_end"}]
+    assert (work["lost"]["exact"], work["alone"]["exact"]) == (
+        "0/1",
+        "0/1",
+    )
+
+
+def test_masked_repair_does_not_join_running_failure_convergence(tmp_path):
+    doc = _maintenance_document(phase=[])
+    doc.pop("maintenance")
+    doc["failures"].update(Q={"nodes": "Q"}, Q2={"nodes": "Q"})
+    question = doc["questions"]["time"]
+    question.pop("maintenance")
+    question.update(
+        horizon=60,
+        outages=[
+            {"failures": "Q", "start": 5, "end": 26},
+            {"failures": "Q2", "start": 10, "end": 50},
+            {"failures": "a", "start": 25, "end": 40},
+        ],
+    )
+    run = _run(tmp_path, doc)
+    result = netlab.losses(run, by="failure", within=(25, 29))
+    assert result.lost.amount == 32
+    assert _amounts(result) == {"a": (32, 32)}
+
+
+@pytest.mark.parametrize("first", ["work", "outage", "same_batch"])
+def test_overlapping_work_keeps_its_phase_in_force(tmp_path, first):
+    doc = _limited_spare()
+    work = doc["maintenance"]["m"]
+    question = doc["questions"]["time"]
+    if first == "same_batch":
+        doc["maintenance"]["m2"] = work.copy()
+    else:
+        doc["maintenance"]["m2"] = {
+            **work,
+            "duration": 30,
+            "windows": [{"start": 20, "end": 50}],
+        }
+    if first == "outage":
+        del doc["maintenance"]["m"]
+        question["outages"] = [{"failures": "X", "start": 10, "end": 30}]
+    question["maintenance"] = list(doc["maintenance"])
+    run = _run(tmp_path, doc)
+    result = netlab.losses(run, by="operation")
+    assert result.lost.amount == (86 if first == "same_batch" else 146)
+    assert result.no_failure.amount == 0
+    assert {row.key["name"]: row.lost.amount for row in result.rows}["m2"] == (
+        86 if first == "same_batch" else 96
+    )
+    (period,) = [p for p in run.convergence_periods if p.start.amount == 10]
+    assert period.settled.amount > 10
+
+
+def test_no_failure_excludes_loss_with_a_phase_or_outage_in_force():
+    losses_with_cause = 0
+    for seed in range(80):
+        rng = Random(seed)
+        doc = _limited_spare()
+        targets = ("X", "Y", "a", "b", "ay")
+        works = {}
+        for index in range(rng.randint(1, 3)):
+            start = rng.choice((5, 10, 20))
+            duration = rng.choice((10, 15, 25))
+            target = rng.choice(targets)
+            works[f"m{index}"] = {
+                "select": {"nodes" if target in ("X", "Y") else "links": target},
+                "duration": duration,
+                "phases": [rng.choice(({"effect": "down"}, {"drain": "hard"}))],
+                "windows": [{"start": start, "end": start + duration}],
+            }
+        doc["maintenance"] = works
+        question = doc["questions"]["time"]
+        question["maintenance"] = list(works)
+        if rng.choice((False, True)):
+            start = rng.choice((5, 12, 20))
+            question["outages"] = [
+                {
+                    "failures": rng.choice(("X", "Y", "a", "b")),
+                    "start": start,
+                    "end": start + rng.choice((10, 15, 25)),
+                }
+            ]
+        outcome = netlab.run(
+            nm.build_model(doc),
+            workers=1,
+            time_outputs=netlab.TimeSelection(delivery=True, recovery=True),
+        )["time"]
+        assert outcome.status == "answered", (seed, outcome.issues)
+        (study,) = outcome.time_studies
+        (run,) = [row for row in study.runs if row.events]
+
+        # All generated tasks have one phase. Their recorded starts and ends
+        # determine the union of active windows independently of attribution.
+        changes = {}
+        signs = {
+            "task_start": 1,
+            "task_end": -1,
+            "outage_start": 1,
+            "outage_end": -1,
+        }
+        for event in run.events:
+            if event["kind"] in signs:
+                at = event["instant"].amount
+                changes[at] = changes.get(at, 0) + signs[event["kind"]]
+        assert changes and sum(changes.values()) == 0, seed
+        active = 0
+        for start, stop in pairwise(sorted(changes)):
+            active += changes[start]
+            assert active >= 0, (seed, start)
+            if active:
+                result = netlab.losses(run, by="operation", within=(start, stop))
+                assert result.no_failure.amount == 0, (seed, start, stop)
+                losses_with_cause += bool(result.lost.amount)
+    assert losses_with_cause >= 80
+
+
+def test_lost_tail_without_operation_trace_is_unknown(tmp_path):
+    doc = _maintenance_document(phase=[{"drain": "hard"}], start=10)
+    doc["demands"]["new"]["destination"] = "X"
+    run = _run(tmp_path, doc, recovery=False)
+    result = netlab.losses(run, by="operation", within=(20, 22))
+    assert (result.lost.amount, result.unknown.amount, result.no_failure.amount) == (
+        16,
+        16,
+        0,
+    )
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    assert explorer.failure("time", at="20")["time"]["work_unknown"]["exact"] == "16/1"
+
+
+def test_ambiguous_simultaneous_return_has_no_sole_participant(tmp_path):
+    doc = _maintenance_document(phase=[{"effect": "down"}], start=10)
+    doc["demands"]["new"]["destination"] = "X"
+    doc["network"]["links"].pop("b")
+    doc["failures"].pop("b")
+    doc["questions"]["time"]["outages"] = [{"failures": "a", "start": 15, "end": 20}]
+    run = _run(tmp_path, doc)
+    operations = netlab.losses(run, by="operation", within=(20, 22))
+    failures = netlab.losses(run, by="failure", within=(20, 22))
+    assert failures.lost.amount == failures.unknown.amount == 16
+    assert failures.no_failure.amount == 0
+    assert all(row.alone.amount == 0 for row in failures.rows)
+    (work,) = operations.rows
+    assert (work.key["name"], work.lost.amount, work.alone.amount) == ("m", 16, 0)
+
+
+def test_unknown_routes_in_a_legacy_operation_trace(tmp_path):
+    doc = _maintenance_document(phase=[{"drain": "hard"}], start=10)
+    doc["demands"]["new"]["destination"] = "X"
+    run = _run(tmp_path, doc)
+    row = run._row
+    recovery = row["recovery"]
+    legacy = replace(
+        run,
+        _row={
+            **row,
+            "events": [
+                {
+                    field: value
+                    for field, value in event.items()
+                    if field != "work_effect"
+                }
+                for event in row["events"]
+            ],
+            "recovery": {
+                **recovery,
+                "changes": [
+                    {
+                        **{k: v for k, v in change.items() if k != "event"},
+                        "cause": "unknown",
+                    }
+                    if Fraction(change["instant"]) >= 20
+                    else change
+                    for change in recovery["changes"]
+                ],
+            },
+        },
+    )
+    tail = netlab.losses(legacy, by="operation", within=(20, 22))
+    assert tail.lost.amount == tail.unknown.amount == 16
+    assert tail.no_failure.amount == 0
+    assert all(row.alone.amount == 0 for row in tail.rows)
+
+
+def test_campaign_is_a_field_on_the_operation_row(tmp_path):
+    source = Path(__file__).parent / "data/models/release.yaml"
+    doc = yaml.safe_load(source.read_text())
+    doc["questions"]["time"] = doc["questions"].pop("timed")
+    run = _run(tmp_path, doc)
+    rows = netlab.losses(run, by="operation").rows
+    assert rows
+    assert {row.key["campaign"] for row in rows} == {"release"}
+    assert "undo" in {row.key["name"] for row in rows}
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    screen = explorer.time_screen(by="operation", participant=dumps(dict(rows[0].key)))
+    assert screen["breakdown"]["rows"][0]["key"]["campaign"] == "release"

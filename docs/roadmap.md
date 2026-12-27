@@ -62,6 +62,13 @@ available until its row says so.
 
 These items are not scheduled. Each entry says what the item is and why it waits, or what would make it worth doing.
 
+- **Trace the routes behind earlier participation in time loss.** Determine whether a
+  previous failure or operation changed a later-lost demand's path. For example, a drain
+  can move traffic to the only remaining path without causing any immediate loss.
+  Apply the same rule to failures and operations, with evidence from the demand's
+  forwarding history. This needs a way to follow that history through convergence
+  and to report where the trace leaves causation unresolved.
+
 - **Reuse resolved models in Study network comparisons.** Comparing a pair with 4,000 nodes
   and 8,000 links took 1.05 s to build each recorded model (1.05 s for the first and 1.05 s
   for the second) and 0.65 s for `model_changes`. Study can show the readings while this work
@@ -117,3 +124,10 @@ These items are not scheduled. Each entry says what the item is and why it waits
   (`_Search.find` in `netlab/_bottleneck.py`). In 4 of 2,000 random networks of 4 to 8 places with demands between
   groups, another side had a smaller share. The proof holds in all of them. Worth doing if users act on which boundary
   is named: the integer program would have to minimize a share, not a difference, for every answer.
+- **Exact fractions in the pages of a large time run**. For a record of 9,900 demands and 100 failures, with delivery
+  and recovery, `read_run` takes 3.3 s of processor time and the first page of its run 1.7 s more. Most of the 1.7 s is
+  about a million `Fraction` objects, and the same page costs 1 s again, since a run keeps its rows but not what
+  follows from them. The work is in `traffic`, `routing_periods` and `convergence_periods` of `netlab/_run_course.py`,
+  in `_delivery_changes` of `netlab/_time_losses.py` and in `loss_time` of `netlab/_view_summary.py`. Whole numbers of
+  the time and rate quanta of the run could replace the fractions, if every sum stays exact. Worth doing if users open
+  such records often, or if records become several times larger.

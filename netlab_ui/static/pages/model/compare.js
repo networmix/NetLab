@@ -67,15 +67,14 @@ export function createCompare(desk) {
 
   function askSeeds() {
     const list = input({ value: "1, 2, 3, 4, 5", inputmode: "numeric" });
-    const sheet = dialog(words.seeds, form("", [field(words.values, list)], words.go, [button(text.cancel, () => sheet.close())], () => {
+    const sheet = dialog(words.seeds, form("", [field(words.values, list)], words.go, [button(text.cancel, () => sheet.close())], async () => {
       const seeds = listed(list.value);
       if (!seeds?.every(Number.isInteger)) return words.needTwo;
-      let used = false;
-      desk.edit(draft => { used = study.addSeeds(draft, seeds); if (!used) draft.remove(["study", "vars", "seed"]); study.settle(draft); });
-      if (!used) return words.noSeed;
-      sheet.close();
-      desk.open("compare/seed");
-      return null;
+      const result = await desk.edit(draft => {
+        if (!study.addSeeds(draft, seeds)) return { problem: words.noSeed };
+        study.settle(draft);
+      }, { after: () => { sheet.close(); desk.open("compare/seed"); } });
+      return result?.problem ?? null;
     }));
     list.focus();
   }
@@ -132,7 +131,7 @@ export function createCompare(desk) {
     const refused = option => { const said = desk.refusedIn(axis.name, option); return said ? element("p", { class: "problem" }, said) : ""; };
     return element("div", { class: "variants" }, ...axis.options.map(option => element("div", { class: "variant-row", "data-record": option },
       button(option === base ? "★" : "☆", () => desk.edit(draft => study.compareWith(draft, axis.name, option)), { class: "star", "aria-label": `${words.baseline}: ${option}`, "aria-pressed": String(option === base), title: words.baselineTip }),
-      title(option, axis.options, next => { desk.edit(draft => study.renameOption(draft, axis, option, next)); desk.follow({ kind: "record", address: `compare/${axis.name}` }); }, { "aria-label": words.name }),
+      title(option, axis.options, next => desk.edit(draft => study.renameOption(draft, axis, option, next), { after: () => desk.follow({ kind: "record", address: `compare/${axis.name}` }) }), { "aria-label": words.name }),
       button("⋯", event => choose(event.currentTarget, option, [
         [words.show, () => desk.showVariant(axis.name, option)], [text.record.duplicate, () => askOption(axis, option)],
         ...axis.options.length > 1 ? [[text.record.remove, () => desk.edit(draft => study.removeOption(draft, axis, option))]] : [],
@@ -154,12 +153,12 @@ export function createCompare(desk) {
     const draft = read(), base = draft.value(["study", "baseline", name]), taken = [...study.axesOf(draft).flatMap(one => [one.name, ...one.vars]), ...Object.keys(draft.value(["vars"]) ?? {})];
     return [
       tip(element("small", { class: "kind" }, text.outline.compare), text.outline.tips.compare),
-      title(name, taken, next => { desk.edit(one => study.renameAxis(one, axis, next)); desk.follow({ kind: "record", address: `compare/${next}` }); }, { class: "title", "aria-label": text.place.name }),
+      title(name, taken, next => desk.edit(one => study.renameAxis(one, axis, next), { after: () => desk.follow({ kind: "record", address: `compare/${next}` }) }), { class: "title", "aria-label": text.place.name }),
       ...axis.list ? [field(words.values, values(axis)), baseline(axis, base)] : [variants(axis, base)],
       ...axis.vars.flatMap(one => study.placesOf(draft, one).map(path => axis.list ? element("p", {}, row.label(path)) : row(path))),
       element("div", { class: "buttons" },
         button(text.record.yaml, () => desk.reveal(draft.lineOf(draft.pair(["study", "vars", name]).key.range[0]))),
-        button(words.end, () => { desk.edit(one => study.removeAxis(one, name)); desk.select(null); }, { class: "danger" })),
+        button(words.end, () => desk.edit(one => study.removeAxis(one, name), { after: () => desk.select(null) }), { class: "danger" })),
     ];
   }
 

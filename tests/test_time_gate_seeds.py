@@ -558,7 +558,7 @@ def test_case_screen_shows_the_maintenance_gate_without_delivery_series(tmp_path
     assert [
         (wait["period"], wait["text"].partition(",")[0]) for wait in group["waits"]
     ] == [
-        ("[0, 120) s", "1 to 2 wait: gate operating/one-more"),
+        ("[0 s, 2 min)", "1 to 2 wait: gate operating/one-more"),
     ]
     assert any(item.startswith("Certified stable from ") for item in details)
     assert not any(item.startswith("Incomplete window.") for item in details)

@@ -1,16 +1,17 @@
 # Start {start}
 A model describes a network and the questions about it. It is one YAML file, and every change on the screen is a change of this file.
 ## The screen
-- The name of the file in the header opens the files of the project and the examples.
+- The name of the file in the header opens the file menu, with the files of the project and the examples.
 - Model has the network and everything that is asked about it. Results has what NetLab answered.
 - Point at a name to read what it means. On a touch screen, tap the name. With the keyboard, move to it with `Tab`.
+- Not recorded in place of a value means that the run did not keep it. The value can be more than zero.
 - The address in the browser names what is on the screen: the file, the tab, the case and the moment. Copy it to return to the same place, or to show it to somebody who works in the same session.
 ## The order of work
 1. Make the network: draw it, paste a list, or generate it in steps.
 2. Choose the routing and add traffic.
 3. Say what can fail.
 4. Ask questions about the network.
-5. Add seeds or variants when you compare designs.
+5. To compare designs, add variants, seeds and metrics.
 6. Press Run.
 
 # Keys {keys}

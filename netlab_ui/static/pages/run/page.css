@@ -54,6 +54,10 @@
 .run-participants .run-participant:is(:hover, [aria-current]) { background: var(--focus-light); }
 .run-participant-lost { font-weight: 600; }
 .run-participant-head { color: var(--muted); font-size: var(--text-small); }
+.works .run-participant { grid-template-columns: minmax(0, 1fr) repeat(2, minmax(5.5rem, max-content)); column-gap: var(--space-2); }
+.run-time:not(.run-history) .run-breakdown-choice { margin-block-start: var(--space-3); }
+.run-work .rows :is(th, td) { overflow-wrap: normal; }
+.run-work .rows :is(th, td):nth-last-child(-n+2) { min-inline-size: 11rem; }
 .run-roster .run-lane { margin: 0; overflow: clip; }
 .run-lane { position: relative; height: .55rem; margin-inline-start: var(--space-12); }
 .run-band { position: absolute; min-width: 2px;
@@ -138,6 +142,21 @@
 @media (max-width: 839px) {
   .run { padding: var(--space-4); }
   .run-chart svg { height: calc(var(--space-12) * 2); }
+  .run-work .rows :is(th, td) { padding-inline-end: var(--space-2); white-space: nowrap; }
+  .run-work .rows th.number { white-space: normal; }
+  .run-work .rows :is(th, td):first-child {
+    position: sticky; inset-inline-start: 0; z-index: 1; background: var(--paper);
+    min-inline-size: 4rem;
+  }
+  .run-work-name {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    overflow: hidden; overflow-wrap: anywhere; white-space: normal; max-inline-size: 8rem;
+  }
+  .run-work .run-scroll .run-items {
+    display: inline-grid; grid-template-rows: repeat(2, auto); grid-auto-flow: column;
+    grid-auto-columns: max-content; column-gap: var(--space-3);
+  }
+  .run-work .run-scroll .run-items li + li { margin-block-start: 0; }
   .run-events th:first-child { width: 28%; }
   .run-events th:nth-child(2) { width: 17%; }
   .run-events th.run-convergence { width: 24%; }

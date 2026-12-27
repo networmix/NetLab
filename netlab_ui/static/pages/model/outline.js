@@ -39,8 +39,7 @@ export function createOutline(host, desk) {
   /** Makes a part and opens it, with the focus in the field that a person fills first. */
   function add(section, change, field) {
     let name = null;
-    desk.edit(draft => { name = change(draft); });
-    desk.open(`${section}/${name}`, field);
+    desk.edit(draft => { name = change(draft); }, { after: () => desk.open(`${section}/${name}`, field) });
   }
   /** A question about time needs more than itself, so its form comes first. It is about the newest failures of the file. */
   function recovery() {

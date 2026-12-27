@@ -37,7 +37,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
   const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit);
   const viewport = element("div", { class: "viewport" }, root), fallback = element("div", { class: "map-unavailable", hidden: true });
-  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback, overlay), foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
+  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback, ...(overlay ? [overlay] : []));
+  const foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
   host.append(node);
 
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();

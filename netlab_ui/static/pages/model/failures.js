@@ -150,7 +150,10 @@ export function mix(path, { modes }, { put, desk, names, own }) {
         row(words.share, words.tips.share, labelled(share, words.share), shares?.length === modes.length ? element("span", {}, new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 }).format(shares[i].approx)) : ""),
         ...each ? [each] : choices(failures, next => put(what, next), more),
         element("div", { class: "buttons" }, items.length ? button(items[0][0], items[0][1], { class: "quiet" }) : "",
-          modes.length > 1 ? button(words.remove, event => { desk.edit(draft => draft.remove(at)); desk.follow({ kind: "record", address: path.join("/") }, event.currentTarget.closest("fieldset")); }, { class: "danger" }) : ""));
+          modes.length > 1 ? button(words.remove, event => {
+            const gone = event.currentTarget.closest("fieldset");
+            desk.edit(draft => draft.remove(at), { after: () => desk.follow({ kind: "record", address: path.join("/") }, gone) });
+          }, { class: "danger" }) : ""));
     }),
     button(words.add, () => desk.edit(draft => draft.insert([...path, "modes"], modes.length, { weight: 10, failures: [{ links: "**", any: 1 }] }))),
   ];

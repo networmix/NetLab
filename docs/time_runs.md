@@ -342,25 +342,42 @@ that nothing was lost, and `None` that the places are unknown, which the record 
 as `"loss": null`. If `loads` names a few links, the `out` and `in` rows cover only
 those, so their sum can be less than `run.lost`.
 
-### Divide the loss among failures
+### Divide the loss among failures and work
 
 `netlab.losses(run, by="failure", within=(1, 5))` divides the loss of a `TimeRun` with
 recorded delivery. `within` limits it to a window that includes its start and not its
 end, in the time unit of the run. The result has volumes and durations, and `unanswered`
 is the time for which no delivery is recorded.
 
-Every failure that takes part in a loss has the whole of it. After forwarding has
-settled, these are all failures that are active. Before that, an earlier failure takes
-part if traffic was already lost immediately before the period began, and a finished
-outage can take part while routes are still being rebuilt. This is judged by the whole
-network, also by traffic that `where` leaves out. `no_failure` has the loss for which
-nothing was down and no failure is recovering. `unknown` has the loss that the record
-cannot attribute, for example while a BGP decision without a known cause changes a
-route.
+`by="operation"` divides the loss among maintenance work, drains, their ends and the
+actions of health policies. The key of a row has the `kind` (`work`, `drain`, `undrain`
+or `health`), the `name` of the plan or policy, the `target` and, for work of a campaign,
+its name.
+
+Every failure or operation that takes part in a loss has the whole of it. `alone` is the
+part in which nothing else took part, neither a failure nor an operation. Who takes part
+depends on the moment:
+
+- After forwarding has settled, everything that is still in force takes part.
+- While routes are rebuilt after an event, only what changed the network in this period
+  takes part. This can be the end of an outage or of work. If one of two overlapping
+  outages of a router ends, the router stays down, so this end has no part in the loss.
+- If traffic was already lost immediately before the period began, everything still in
+  force takes part as well. This is judged by the whole network, also by traffic that
+  `where` leaves out.
+
+`operation` has the loss in which work or automation took part, also together with a
+failure. `no_failure` has the loss in which neither took part. `unknown` has the loss that
+the record cannot attribute, for example while a BGP decision without a known cause
+changes a route.
+
+To take part in a loss is not to have caused it. A drain that lost nothing can have moved
+traffic to the path that fails later. It then takes part in the loss after the routes have
+settled, and not in the loss before that.
 
 `by="period"` groups by the periods of convergence and needs `recovery`. `worst` of a
 row is the first period with its largest loss, cut to `within`. Without `recovery` the
-volumes are still exact, but the failures that take part can be unknown.
+volumes are still exact, but the failures and the work that take part can be unknown.
 
 ## Read the traffic on a link over time
 
@@ -530,6 +547,32 @@ for wait in night.tasks[3].waits:
 limits 0 5400
 windows 5400 86400
 ```
+
+The next script asks which work took part in the loss of 3600 Gb. The answer needs the
+steps of the recovery in the record:
+
+```python
+from netlab_model import read_model
+
+from netlab import TimeSelection, losses, run
+
+model = read_model("tests/data/models/rollout.yaml")
+kept = TimeSelection(delivery=True, recovery=True)
+(study,) = run(model, names="nights", time_outputs=kept)["nights"].time_studies
+(night,) = study.runs
+for row in losses(night, by="operation").rows:
+    key = row.key
+    print(key["kind"], key["name"], key["target"], row.lost.amount, row.alone.amount)
+```
+
+```text
+work os {'node': 'S[2]'} 2880 0
+drain os {'node': 'S[2]'} 720 0
+```
+
+In these 600 s `S[2]` was first down for 480 s and then drained for 120 s. `S[3]` dropped
+traffic all the time, so neither the work nor the drain has a loss of its own. See
+[Divide the loss among failures and work](#divide-the-loss-among-failures-and-work).
 
 ### Follow work on the Run screen
 

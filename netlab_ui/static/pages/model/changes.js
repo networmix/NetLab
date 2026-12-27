@@ -1,6 +1,7 @@
 // What the open text changes in the model of its saved file, as NetLab compares them.
 import { button, dialog, element, focusOn } from "../../frame/controls.js";
 import { flow } from "../../editing/yaml.js";
+import { tupleKey } from "../../identity.js";
 import { inputsOf } from "./inputs.js";
 import { text } from "./text.js";
 
@@ -21,26 +22,37 @@ export function showEditTotals(readings, trigger) {
   { onClose: () => focusOn(trigger) });
 }
 
-/** One line per message, with every affected variant and each distinct link into this file. */
+/** Warnings can share a line when they name the same place in the model. */
 export function warningLines(warnings, own) {
-  return [...Map.groupBy(warnings, one => one.message)].map(([message, same]) => {
-    const variants = [...new Set(same.map(one => one.variant).filter(Boolean))];
-    const places = new Map();
-    for (const { place } of same) {
-      if (place?.line > 0 && place.source === own) places.set(`${place.line}:${place.column}`, place);
-    }
-    return { message, variants, places: [...places.values()] };
+  return [...Map.groupBy(warnings, one => one.message)].flatMap(([message, same]) => {
+    const groups = Map.groupBy(same, ({ place }, index) => {
+      const { source, key_path: keys = [], line = 0, column = 0 } = place ?? {};
+      return keys.length || line > 0 ? tupleKey([source, keys, line, line > 0 ? column : 0]) : index;
+    });
+    const split = groups.size > 1;
+    const severalSources = new Set(same.map(one => one.place?.source)).size > 1;
+    return [...groups.values()].map(group => {
+      const { place } = group[0], { line, column, source, key_path: keys } = place ?? {};
+      const variants = [...new Set(group.map(one => one.variant).filter(Boolean))];
+      const position = line > 0 && (split && column > 0 ? text.warnings.position(line, column) : text.status.line(line));
+      const jump = position && source === own ? { line, column, label: position } : null;
+      const path = keys?.map(key => typeof key === "string" && /^[\p{L}_][\p{L}\p{N}_/-]*$/u.test(key)
+        ? key : JSON.stringify(key)).join(".");
+      const location = split ? [severalSources && source, path, !jump && position].filter(Boolean).join(" · ") : "";
+      return { message, variants, jump, location };
+    });
   });
 }
 
 /** Shows the settings that NetLab takes but that look like a slip. `reveal` leads to a line of the text. */
 export function showWarnings(lines, reveal) {
-  const entries = lines.map(({ message, variants, places }) => element("li", {},
-    variants.length ? element("strong", {}, `${variants.join(", ")} · `) : "", message,
-    ...places.flatMap(({ line, column }) => [" ", button(text.status.line(line), () => {
+  const entries = lines.map(({ message, variants, jump, location }) => element("li", {},
+    variants.length ? element("strong", {}, `${variants.join(", ")} · `) : "",
+    location ? `${location} · ` : "", message,
+    ...(jump ? [" ", button(jump.label, () => {
       sheet.close();
-      reveal(line, column);
-    }, { class: "quiet" })])));
+      reveal(jump.line, jump.column);
+    }, { class: "quiet" })] : [])));
   const sheet = dialog(text.warnings.title, element("div", {},
     element("ul", { class: "change-list" }, ...entries),
     element("div", { class: "buttons" }, button(text.close, () => sheet.close()))));

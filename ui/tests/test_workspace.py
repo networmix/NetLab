@@ -2,7 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from fractions import Fraction
 from hashlib import sha256
-from json import dumps
+from itertools import count
+from json import dumps, loads
 from multiprocessing import get_context
 from os import kill, sep, utime
 from pathlib import Path
@@ -16,9 +17,11 @@ from time import monotonic, sleep
 from unittest.mock import MagicMock, Mock
 
 import pytest
+import yaml
 from netlab_model import build_model, read_document, view_digest
 
 import netlab
+from netlab.jobs import _publish, _run_job
 from netlab_ui import _job_runner as controller
 from netlab_ui import _project_files
 from netlab_ui import workspace as service
@@ -2119,6 +2122,13 @@ def test_a_project_of_one_file_keeps_its_file(tmp_path):
 STUDY = (Path(__file__).parents[2] / "docs/examples/study/inline.yaml").read_text()
 
 
+def write_study_without_steps(path):
+    study = yaml.safe_load(STUDY)
+    (addition,) = study.pop("recipe")
+    study.update(addition["add"])
+    path.write_text(yaml.safe_dump(study))
+
+
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
@@ -2258,16 +2268,61 @@ def test_run_refuses_a_plain_model_as_a_study_and_runs_a_wide_study(
 def test_published_studies_do_not_exhaust_the_file_registry(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "MAX_FILES", 8)
     (tmp_path / "study.yaml").write_text(STUDY)
+    genuine_batch = service.run_batch
+    seed_plan = None
+    repetitions = count(1)
+
+    @contextmanager
+    def repeat_publication(jobs, *args, plan_path, **kwargs):
+        nonlocal seed_plan
+        if seed_plan is None:
+            with genuine_batch(jobs, *args, plan_path=plan_path, **kwargs) as updates:
+                yield updates
+            seed_plan = plan_path
+            return
+
+        # Reuse the four answers. Each publication still has its own files,
+        # revisions, plan, and workspace grants.
+        plan = loads(seed_plan.read_bytes())
+        repetition = next(repetitions)
+
+        def updates():
+            for planned, job in zip(plan["rows"], jobs, strict=True):
+                record = loads(seed_plan.with_name(job.output.name).read_bytes())
+                assert planned["job"]["row"] == record["row"] == job.row
+                record["duration"] += repetition
+                run = _publish(job, record)
+                planned["job"]["output"] = str(job.output)
+                plan["receipts"][job.row] = run.content_sha256
+                yield (
+                    "event",
+                    (
+                        job.row,
+                        None,
+                        "published",
+                        run.status,
+                        run.content_sha256,
+                        digest(job.output.read_bytes()),
+                    ),
+                )
+            data = dumps(plan).encode()
+            plan_path.write_bytes(data)
+            yield "plan", digest(data)
+            yield "completed", None
+
+        yield updates()
+
+    monkeypatch.setattr(service, "run_batch", repeat_publication)
     workspace = open_workspace(tmp_path, rows_at_once=2)
     try:
         (source,) = workspace.project_view()["files"]
         selected = workspace.input_revision({"id": source["id"]})
         previous = []
-        for count in range(1, 4):
+        for expected_plans in range(1, 4):
             job = _finished(workspace, workspace.start({"study": selected}))
             assert job["status"] == "completed", job
             files = workspace.result_files({})["files"]
-            assert len(files) == count
+            assert len(files) == expected_plans
             assert all(file["kind"] == "plan" for file in files)
             path = job["rows"][0]["record"]["path"]
             run = next(
@@ -2278,6 +2333,7 @@ def test_published_studies_do_not_exhaust_the_file_registry(tmp_path, monkeypatc
             opened = workspace.open_file({"id": run["id"]})
             assert any(row["record"] == path for row in opened["rows"])
             previous.append((run, opened["record_revision"]))
+        assert len({revision for _, revision in previous}) == 3
         for run, revision in previous:
             (found,) = workspace.result_files({"path": run["name"]})["files"]
             assert found == run
@@ -2370,11 +2426,12 @@ def test_the_results_of_a_model_are_listed_the_newest_first(tmp_path, monkeypatc
             "links: {ab: {ends: [A, B], capacity: 1}}}\n"
             "questions: {cut: {type: max_flow, source: A, destination: B}}\n"
         )
-    (tmp_path / "study.yaml").write_text(STUDY)
+    write_study_without_steps(tmp_path / "study.yaml")
 
     def publish(source, folder):
         output = tmp_path / folder / "1.run.json"
-        netlab.run_jobs((netlab.ModelJob("w", tmp_path / source, output, workers=1),))
+        job = netlab.ModelJob("w", tmp_path / source, output, workers=1)
+        assert _publish(job, _run_job(job)).status == "completed"
         return f"{folder}/1.run.json"
 
     first = publish("one.yaml", "results-b")

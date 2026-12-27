@@ -304,7 +304,8 @@ and with `random_failures` over time.
 - **Model**: draw a network on a map or as a diagram, paste a list of links in CSV, text or
   GML, or generate one in steps. Every part of a model can be edited from its outline, the
   drawing, one page with all settings or the text, and each change keeps the comments and
-  the order of the file. Beside a selection stands the number of elements that it takes.
+  the order of the file. Before a deletion, the page shows the lines of demands and failures
+  that name what is deleted. Beside a selection stands the number of elements that it takes.
   After a change NetLab builds the first 40 rows of a study and the one that you look at,
   and marks those that it refuses. See [Make a model of your
   own](ui/README.md#make-a-model-of-your-own).
@@ -330,11 +331,14 @@ and with `random_failures` over time.
   is an example, from the model or entered, and lists the lines of the file that will
   change before it saves them. Undo restores the text.
 - **Run** shows the lost traffic of a run over time above the times when each element was
-  down, and divides it by failed element, node, AS or demand for the chosen interval. The
-  events can be sorted by their loss during and after convergence, their convergence time
-  and their lost volume. A run with planned work shows the work on the same time axis, with
-  the traffic of each node at a chosen moment. Maintenance has the stages and what the work
-  waited for. Several runs are listed by the volume that they lost.
+  down, and divides it by failed element, work, node, AS or demand for the chosen interval.
+  Download the rows of the current breakdown as CSV. Maintenance gives the lost volume
+  and the share for which each work was the sole cause. In Case, Loss gives these readings
+  for works with events or attributed loss in the open period. Events can be sorted
+  by their loss during and after convergence,
+  their convergence time and their lost volume. A run with planned work shows the work
+  on the same time axis, with the traffic of each node at a chosen moment. Maintenance has
+  the stages and what the work waited for. Several runs are listed by the volume that they lost.
 - **Study** can show the runs of one seed on every tab, draw single seeds in Distribution
   and choose one of several questions. A plan without metrics shows what each run delivers
   and loses. Cases names parallel links separately and exports the exact failed
@@ -359,10 +363,15 @@ and with `random_failures` over time.
 - **Where the traffic is lost**: `losses` divides the loss of a placement among the failed
   elements, the failure rules, the demands, the reasons, the ends of the traffic or their AS
   numbers. Everything that takes part has the whole loss, with the part that it has alone
-  beside it. It also reads a run over time, for the whole of it or a window, by traffic,
-  failure or convergence period. `Case.cause_weights` gives the exact weight of each
-  combination of causes behind a case. See [Divide the loss among failures and
+  beside it. `Case.cause_weights` gives the exact weight of each combination of causes
+  behind a case. See [Divide the loss among failures and
   traffic](docs/python.md#divide-the-loss-among-failures-and-traffic).
+- **Loss of a run over time**: `losses` also divides the loss of a `TimeRun`, or of a window
+  in it, by traffic, failure, convergence period or operation. With `by="operation"` the
+  rows are maintenance work, drains, their ends and the actions of health policies. While
+  routes are rebuilt after an event, only what changed the network takes part, unless
+  traffic was already lost before the event. See [Divide the loss among failures and
+  work](docs/time_runs.md#divide-the-loss-among-failures-and-work).
 - **Failures of a run**: `RunExplorer.failures`, `failure` and `failure_moment` list the
   failures with the loss during and after convergence, and give the loads, the paths and the
   forwarding table of a node at any time of one failure. What a run did not record is
@@ -419,7 +428,11 @@ and with `random_failures` over time.
 - **Model editor**. Drawing, pasting and generated sites declare routing with
   `admission: none`. Before deleting a node named in a demand or failure, the
   editor shows the affected lines. The equipment step shows the optics installed
-  by the site design and can copy their definitions for editing.
+  by the site design and can copy their definitions for editing. Record edits
+  and their cards appear while study metric bindings are checked in the background.
+  Save writes the visible draft during the check. Undo takes back the edit and its
+  resulting bindings together. Returning to a draft through Undo or Redo resumes
+  any pending check for that text.
 - **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
   Python and the screens with an error. Text now rounds them, and `--json` has the whole
   fraction.

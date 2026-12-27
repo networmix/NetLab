@@ -3,7 +3,9 @@
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from csv import writer
 from fractions import Fraction
+from io import StringIO
 from itertools import chain, islice, pairwise
 from json import JSONDecodeError, loads
 from math import ceil, floor
@@ -17,22 +19,30 @@ from ._losses import LossKey, _identity, losses
 from ._run_course import TrafficPeriod, _loss_integral
 from ._screen_data import Object
 from ._screen_study import ScreenConflict
+from ._screen_table import _csv_number
 from ._screen_time import (
     _event_text,
     _Phase,
     _reason_text,
     element_labels,
+    operation_label,
     phase_reader,
     time_tracks,
 )
 from ._time_failures import failure_spans
-from ._time_losses import time_losses
-from ._time_work import work_concurrency
+from ._time_losses import (
+    has_operations,
+    operation_events,
+    operation_target,
+    time_losses,
+)
+from ._time_work import TaskWork, work_concurrency
+from ._view_summary import _element_text
 from .results import Quantity, Run, TimeRun
-from .views import json_value, topology_view
+from .views import _unit_text, json_value, topology_view
 
 _BREAKDOWNS: tuple[LossKey, ...] = ("element", "as", "node", "pair")
-_SELECTORS: tuple[LossKey, ...] = (*_BREAKDOWNS, "demand")
+_SELECTORS: tuple[LossKey, ...] = (*_BREAKDOWNS, "demand", "operation")
 
 
 def _index(value: int | None, size: int, name: str) -> int:
@@ -240,7 +250,8 @@ def _failure_bands(
     run: TimeRun, start: Fraction, end: Fraction
 ) -> dict[str, tuple[object, list[tuple[Fraction, Fraction]]]]:
     bands: dict[str, tuple[object, list[tuple[Fraction, Fraction]]]] = {}
-    for cause, began, stopped in failure_spans(run._row):
+    for span in failure_spans(run._row):
+        cause, began, stopped = span.cause, span.start, span.stop
         if cause is not None and began < end and (stopped is None or stopped > start):
             element = cause["element"]
             _, spans = bands.setdefault(_identity(element), (element, []))
@@ -445,9 +456,15 @@ def _period_readings(
 
 
 def _event_in_selection(
-    event: Mapping[str, object], where: Mapping[str, object]
+    event: Mapping[str, object],
+    where: Mapping[str, object],
+    operation: Mapping[str, object] | None,
 ) -> bool:
-    """Retain the selected physical element's own events even when they lose nothing."""
+    """Retain the selected participant's events even when they lose nothing."""
+    if "operation" in where:
+        return operation is not None and _identity(operation) == _identity(
+            where["operation"]
+        )
     element = event.get("element")
     if not isinstance(element, Mapping):
         return False
@@ -469,10 +486,15 @@ def _breakdown(
     limit: int,
     project: Callable[[Fraction], Fraction],
     label: Callable[[object], str | None],
+    *,
+    export: bool = False,
 ) -> Object:
     table = model.tables()["nodes"]
     asns = {table.value("asn", index) for index in range(len(table))} - {None}
     options = [key for key in _BREAKDOWNS if key != "as" or len(asns) > 1]
+    operated = has_operations(run)
+    if operated:
+        options.append("operation")
     if by not in (*options, "demand"):
         raise ValueError("Choose a loss breakdown available in this run")
     result = (
@@ -525,6 +547,42 @@ def _breakdown(
         ((row.key, row.lost, row.alone, row.worst, row.worst_lost) for row in rows),
         ((bands[key][0], zero, zero, None, None) for key in empty),
     )
+    if export:
+        name = "works" if by == "operation" else by
+        file = StringIO(newline="")
+        csv = writer(file)
+        unit = _unit_text((run.rate_unit, run.time_unit))
+        columns = (
+            ("Work", "Action", "Target", "Campaigns")
+            if by == "operation"
+            else ({"element": "Failure", "as": "AS", "node": "Node"}.get(by, "Demand"),)
+        )
+        csv.writerow((*columns, f"Lost volume ({unit})", f"Sole cause ({unit})"))
+        for key, lost, alone, _, _ in sources:
+            if by == "operation" and isinstance(key, Mapping):
+                names = key.get(
+                    "campaigns", (key["campaign"],) if "campaign" in key else ()
+                )
+                identity = (
+                    key["name"],
+                    key["kind"],
+                    _element_text(key["target"]),
+                    ", ".join(names),
+                )
+            else:
+                identity = (
+                    label(key)
+                    or (_element_text(key) if isinstance(key, Mapping) else str(key)),
+                )
+            csv.writerow(
+                (
+                    *identity,
+                    _csv_number(lost.amount) if lost else None,
+                    _csv_number(alone.amount) if alone else None,
+                )
+            )
+        return {"csv": file.getvalue(), "filename": f"run-{name}.csv"}
+
     total = len(rows) + len(empty)
     selection = next(iter(where.items()), None)
     return {
@@ -532,7 +590,7 @@ def _breakdown(
         "by": by,
         "recovery_saved": "recovery" in run._row,
         "unknown_bgp": result.unknown_bgp
-        if result is not None and by == "element"
+        if result is not None and by in {"element", "operation"}
         else None,
         **(
             {
@@ -543,10 +601,17 @@ def _breakdown(
             if selection is not None
             else {}
         ),
-        "unknown": result.unknown if result is not None and by == "element" else None,
+        "unknown": result.unknown
+        if result is not None and by in {"element", "operation"}
+        else None,
         "no_failure": result.no_failure
         if result is not None and by == "element"
         else None,
+        **(
+            {"operation": result.operation if result is not None else None}
+            if operated
+            else {}
+        ),
         "total": total,
         "previous": max(0, offset - limit) if offset else None,
         "next": offset + limit if offset + limit < total else None,
@@ -568,9 +633,45 @@ def _map_losses(
 
 
 def _work(
-    run: TimeRun, offset: int, limit: int, model: Model, action: _Phase
+    run: TimeRun,
+    offset: int,
+    limit: int,
+    model: Model,
+    action: _Phase,
+    *,
+    read_losses: bool,
 ) -> Object:
     tasks = run.tasks or ()
+    page = tasks[offset : offset + limit]
+    zero = None
+    by_task = {}
+    start, end = run.covered
+    if read_losses and page and start.amount < end.amount and "delivery" in run._row:
+        bounds = start.amount, end.amount
+        result = time_losses(
+            run, "operation", {}, Fraction(), bounds, merge_work_phases=True
+        )
+        if not result.unanswered:
+            zero = Quantity(Fraction(), (run.rate_unit, run.time_unit))
+        by_task = {
+            _identity((row.key["name"], row.key["target"])): row
+            for row in result.rows
+            if row.key["kind"] == "work"
+        }
+
+    def task_losses(task: TaskWork) -> Object:
+        found = by_task.get(
+            _identity((task.plan, operation_target(task.kind, task.target)))
+        )
+        return (
+            {"lost": zero, "alone": zero}
+            if found is None
+            else {
+                "lost": found.lost,
+                "alone": found.alone,
+            }
+        )
+
     finish = run.finish
     campaigns = []
     for item in run.campaigns or ():
@@ -640,6 +741,7 @@ def _work(
                 "element": task.target,
                 "kind": task.kind,
                 "status": task.status,
+                **task_losses(task),
                 "end": task.visits[-1].interval[1]
                 if task.status == "done" and task.visits and task.visits[-1].interval
                 else None,
@@ -661,7 +763,7 @@ def _work(
                     for wait in task.waits
                 ],
             }
-            for task in tasks[offset : offset + limit]
+            for task in page
         ],
     }
 
@@ -691,6 +793,8 @@ def time_run_view(
     participant_by: LossKey | None = None,
     network_revision: str | None = None,
     map_losses_only: bool = False,
+    work_losses: bool = True,
+    format: Literal["json", "csv"] = "json",
     limit: int = 50,
     pixels: int = 360,
 ) -> Object:
@@ -711,6 +815,8 @@ def time_run_view(
     work_offset, breakdown_offset = map(_offset, (work_offset, breakdown_offset))
     if by not in _SELECTORS or participant_by not in (None, *_SELECTORS):
         raise ValueError("Choose a loss breakdown available in this run")
+    if format not in ("json", "csv"):
+        raise ValueError("Choose JSON or CSV for the run")
     if event_order not in ("loss", "time", "during", "after", "convergence"):
         raise ValueError("Choose the order of the events")
     try:
@@ -760,6 +866,8 @@ def time_run_view(
     )
     run = ranked[0] if run is None else _index(run, len(runs), "run")
     chosen = runs[run]
+    if by == "operation" and not has_operations(chosen):
+        raise ValueError("Choose a loss breakdown available in this run")
     left, right = _window(chosen, start, end)
     begin, finish = (bound.amount for bound in chosen.covered)
     measurement = chosen.traffic
@@ -779,13 +887,18 @@ def time_run_view(
         traffic = _selected_traffic(chosen, where, left, right, measurement)
     if traffic_saved and (where or not whole_coverage):
         _scoped_periods(window, traffic, chosen)
+    operations = (
+        operation_events(chosen)
+        if format == "json" and "operation" in where and not map_losses_only
+        else {}
+    )
     if where:
         window = [
             row
             for row in window
             if (row["lost"] is not None and traffic_saved and row["lost"].amount)
             or any(
-                _event_in_selection(actual_events[index], where)
+                _event_in_selection(actual_events[index], where, operations.get(index))
                 for index in row["events"]
             )
         ]
@@ -872,7 +985,15 @@ def time_run_view(
             instant["span"] = [Quantity(bound, chosen.time_unit) for bound in interval]
             instant["span_positions"] = [project(bound) for bound in interval]
     volume = cast(Quantity, chart["volume"])
-    label = element_labels(record.model)
+    element_label = element_labels(record.model)
+
+    def label(key: object) -> str | None:
+        if isinstance(key, Mapping) and {"kind", "name", "target"} <= key.keys():
+            return operation_label(key)
+        return element_label(key)
+
+    if format == "csv" and not traffic_saved:
+        raise ValueError("Traffic over time was not saved")
 
     breakdown = (
         _breakdown(
@@ -888,10 +1009,14 @@ def time_run_view(
             limit,
             project,
             label,
+            export=format == "csv",
         )
         if traffic_saved or converged and by == "element" and left < right
         else None
     )
+    if format == "csv":
+        assert breakdown is not None
+        return breakdown
     network = None
     map_losses = None
     if network_revision is not None:
@@ -1087,6 +1212,13 @@ def time_run_view(
                 "previous": max(0, offset - limit) if offset else None,
                 "next": offset + limit if offset + limit < len(ordered) else None,
             },
-            "work": _work(chosen, work_offset, limit, record.model, action),
+            "work": _work(
+                chosen,
+                work_offset,
+                limit,
+                record.model,
+                action,
+                read_losses=work_losses,
+            ),
         }
     )

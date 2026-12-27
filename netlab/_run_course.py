@@ -10,7 +10,7 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from .results import Quantity
+from .results import Quantity, _LossByReason
 
 if TYPE_CHECKING:
     from ._recovery import Recovery
@@ -100,11 +100,11 @@ def traffic(run: TimeRun) -> tuple[TrafficPeriod, ...] | None:
             quantity(now.get("offered", Fraction(0))),
             quantity(now.get("delivered", Fraction(0))),
             quantity(now.get("excused", Fraction(0))),
-            {
-                name.removeprefix("loss "): quantity(value)
+            _LossByReason(
+                (name.removeprefix("loss "), quantity(value))
                 for name, value in sorted(now.items())
                 if name.startswith("loss ")
-            },
+            ),
         )
         for (at, now), end in zip(found, ends, strict=True)
     )
@@ -179,10 +179,13 @@ def routing_periods(
         return ()
     raw_events = run._row["events"]
     instants = [read_fraction(event["instant"]) for event in raw_events]
+    # Redundant actions can change the network together without an individual effect.
     triggers = [
         index
         for index, event in enumerate(raw_events)
-        if instants[index] < finish and ("change" in event or "batch" in event)
+        if instants[index] < finish
+        and (event.get("work_effect") != "none" or event.get("change"))
+        and ("change" in event or "batch" in event)
     ]
 
     # Use the cause of each change to assign it to a period. A change at the

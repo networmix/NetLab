@@ -1,22 +1,21 @@
 # Comparing results {study}
-- Every row is a metric and every column a variant. On a narrow screen the variants stand in rows below each metric. Point at the name of a metric to read what it means, and at a value to see it in every run.
+- Every row is a metric and every column a variant. On a narrow screen the variants stand in rows below each metric. Point at a value to see it in every run.
 - A value is the median of the runs that every variant has. The dots under it are the single runs. Loss and Distribution can take the cases of all runs together, which gives another number for the same variant. The table says beside each number which of the two it is.
 - The ratio against the baseline is the mean of the ratios of paired runs with the same seed. The runs of a pair can still differ in more than the design, for example if the variants offer different traffic. The effect has a color when its interval leaves out no difference, and only an effect that the study declared before the run has an interval.
 - Runs that are left out of the comparison are named with the reason. A number that does not stand on all runs or pairs says on how many it stands.
 - Seed keeps the runs of one seed on every tab, and the links to Tables keep it too. Question chooses which answer to show. Overview shows its measured metrics or its default readings, alongside study-wide cost and power.
 - While a study is being computed, the page shows the runs that are ready and adds the others as they finish.
-- Available bandwidth shows how much of the healthy delivery is left in at least a given share of the cases. The band is the range over the runs of the variant that you select in the head of the table.
+- Available bandwidth shows how much of the traffic delivered without failures is left in at least a given share of the cases. The band is the range over the runs of the variant that you select in the head of the table.
 ## Setting a limit
 - Distribution shows one value of every case: how large it is in each share of the cases, over all runs of a variant. Type a limit to see in which share of the cases it is broken, by the kind of failure. The thin lines are the single seeds.
 - Click a kind of failure to see which elements failed in its cases.
 - Click a share to open its cases in Tables. The metric and the limit stay in the address.
 ## From the summary to one failure
-1. Open Loss and select a variant. Each failed element has the whole loss of the cases in which it failed, so the shares can add up to more than 100%. Sole cause is the part in which nothing else had failed.
+1. Open Loss and select a variant. The table lists the failed elements with the loss of the cases in which they failed.
 2. Click the largest loss of an element to open that case.
 ## Growth and cost
-- Growth shows how far the traffic can grow and which links limit it, if the study has a question on the traffic growth limit. Not established beside such a limit means that NetLab found no links that explain it. Click the largest scale to open the network without failures at that scale, with its loads. A run keeps only the totals of the next scale, which no longer fits.
+- Growth shows how far the traffic can grow and which links limit it, if the study has a question Traffic growth limit. Click the largest scale to open the network at it. A run keeps only the totals of the next scale, which no longer fits.
 - Below the limits stands what the capacity of a variant adds to the baseline, and at what cost. The added limit needs the same question, and the cost needs equipment with prices.
-- Equipment divides the cost and the power among the parts.
 ## Comparing two runs
 - Compare with puts the numbers of another run under those of this run. Variants are matched by value and type.
 - A difference stands beside them only where both runs have the same unit, the same time horizon and the same points. Otherwise the reason is above the table.

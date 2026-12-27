@@ -1514,16 +1514,35 @@ def cable_routes_view(model: Model, *, source: str, destination: str) -> dict:
     }
 
 
-def short_elements(model: Model) -> list[dict]:
+def short_elements(model: Model, *, include_place: bool = False) -> list[dict]:
     """List physical elements shorter than the distance between their ends.
 
     Both ends need coordinates of their own or of the place around them. The
     greatest difference comes first. ``text`` says it in words, in km.
+    With ``include_place``, ``place`` points to the length or to the physical
+    declaration when the length is derived, when that declaration has a place.
     """
     from ._view_map import Geography
     from .topology import topology
 
-    return Geography(Graph(topology(model))).conflicts
+    conflicts = Geography(Graph(topology(model))).conflicts
+    if not include_place:
+        return conflicts
+
+    from ._view_topology import _source_place
+
+    physical = model.physical
+    result = []
+    for conflict in conflicts:
+        row = physical.row(conflict["name"])
+        place = None
+        for field in ("length", "address"):
+            found = physical.effective_at(field, row)
+            if found is not None and found[1]:
+                place = _source_place(model.place(found[1][0]))
+                break
+        result.append({**conflict, "place": place})
+    return result
 
 
 def questions_view(model: Model) -> list[dict]:
@@ -1536,6 +1555,14 @@ def questions_view(model: Model) -> list[dict]:
         {"name": name, "type": types.value_at(table.row(name))}
         for name in question_order(model)
     ]
+
+
+def study_metric_kinds(question_types: Iterable[str]) -> list[str]:
+    """List report metrics that use any of the given kinds of questions."""
+    from .study import _REQUIRED, _metric_question
+
+    kinds = set(question_types)
+    return [metric for metric in _REQUIRED if _metric_question(metric) in kinds]
 
 
 def _preview_frame(graph: Graph, focus: Ref | None) -> Frame:
@@ -2432,8 +2459,15 @@ class RunExplorer:
         study: int = 0,
         query: str = "",
         limit: int = 50,
+        open_run: bool = False,
     ) -> dict:
         """Return every question with its answer, and one list of failures.
+
+        With ``open_run``, a list that is one run over time is not read. The reply has
+        the ``question``, ``study`` and ``run`` to open in ``only_run`` and none of the
+        fields below but ``source``. It is the full reply if the record has a notice, a
+        warning, an issue, an unanswered question or a broken limit, which are to be
+        seen first.
 
         ``text`` of a question has its answer in the words of `summary_view`. Each
         study of a ``placement`` has its own in ``studies``, with a ``label`` if there
@@ -2484,6 +2518,15 @@ class RunExplorer:
                 "lists": [],
                 "list": None,
             }
+        if open_run and status["notice"] is None:
+            from ._failure_case import record_source
+
+            if (run := self._failure_reader().only_run(question, study)) is not None:
+                return {
+                    **status,
+                    "source": record_source(self._run),
+                    "only_run": run,
+                }
         return {
             **self._failure_reader().results(
                 question=question, study=study, query=query, limit=limit
@@ -3366,6 +3409,50 @@ def prepare_study_input(
         ],
         report=_report_record(cast("StudyReport", study.settings)),
     )
+
+
+def study_metric_choices_view(
+    job: ModelJob,
+    *,
+    inputs: Mapping[Path, str],
+    source: bytes,
+    prepare: Callable[[ModelJob, bytes | None], Model],
+) -> dict:
+    """Offer question and failure bindings accepted by every row of a draft.
+
+    Expand the variants independently of the current report bindings. Use
+    ``prepare`` to build each row with the caller's recipe budget and reuse.
+    """
+    from .study_file import _metric_choices, read_study_file
+
+    if not isinstance(job.model, Path):
+        raise ValueError("Choose a study input file")
+    study = read_study_file(
+        job.model,
+        output_dir=job.output.parent,
+        inputs=inputs,
+        source=source,
+        _without_report=True,
+    )
+    root = cast(Mapping, study.document.data())
+    report = cast(Mapping, root.get("study", {}))
+    found = None
+    for row in study.jobs:
+        plain = isinstance(row.model, Path)
+        selected = (
+            job if plain else replace(row, libraries=job.libraries, results=job.results)
+        )
+        choices = _metric_choices(
+            study.document, prepare(selected, source if plain else None), report
+        )
+        if found is None:
+            found = choices
+            continue
+        for metric, what in found.items():
+            for key in ("choices", "defaults"):
+                allowed = set(choices[metric][key])
+                what[key] = [choice for choice in what[key] if choice in allowed]
+    return {"metrics": found or {}}
 
 
 def check_screen_request(screen: str, request: object) -> dict:
