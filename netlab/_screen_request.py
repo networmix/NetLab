@@ -88,6 +88,8 @@ _OPERATORS = _choice("eq", "ne", "lt", "le", "gt", "ge")
 _WEIGHT_KIND = _choice("chance", "occurrences")
 _UNIT = _optional(_typed("text or a list", str, list))
 
+_COORDINATE = _object(dict(type=_TEXT, value=_ANY), {"type", "value"})
+
 _SELECTION = _object(
     dict(
         question=_optional(_TEXT),
@@ -98,6 +100,7 @@ _SELECTION = _object(
         seeds=_list(),
         seed_keys=_list(_TEXT),
         coordinates=_map_of(_list()),
+        coordinate_values=_map_of(_COORDINATE),
         axis=_optional(_TEXT),
         cost_metric=_choice("capex", "power"),
         cost_normalization=_choice("total", "healthy_delivery"),
@@ -153,7 +156,6 @@ def _filter(value: Any, path: str) -> None:
     (_ANY_FILTER if either else _ONE_FILTER)(value, path)
 
 
-_COORDINATE = _object(dict(type=_TEXT, value=_ANY), {"type", "value"})
 _PAIR = _object(dict(before=_ANY, after=_ANY), {"before", "after"})
 
 _FOCUS = _object(
@@ -203,6 +205,7 @@ _REQUESTS = {
             axis=_optional(_TEXT),
             baseline=_optional(_COORDINATE),
             coordinates=_optional(_map_of(_list())),
+            coordinate_values=_optional(_map_of(_COORDINATE)),
             seed_keys=_list(_TEXT),
             question=_optional(_TEXT),
             failures=_optional(_TEXT),

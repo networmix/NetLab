@@ -200,8 +200,8 @@ export function mount(host, app) {
   function head() {
     const { failure, names = addresses } = known, { row, is_healthy: healthy, time: course, units, scale, group, limits } = failure;
     const { rank, failures, previous, next } = app.state.case_walk ? known.walk ?? { rank: null } : failure;
-    const to = one => app.href("case", { record: app.state.record, ...place(one),
-      ...pick(app.state, kept), ...one.case_walk ? one : {} });
+    const to = one => one.page === "run" ? app.href("run", one.state)
+      : app.href("case", { record: app.state.record, ...place(one.state ?? one), ...pick(app.state, kept), ...one.state });
     const go = (href, sign, label) => href ? element("a", { class: "go", href, "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
     const walk = (label, before, said, after) => element("nav", { class: "walk", "aria-label": label }, go(...before), element("span", {}, said), go(...after));
     const said = names => course?.part ? inDraw(row, eventsOf(course, names)) : several() ? told(course) || text.runName(course.run) : scale ? resultsText.scale(quantityText(scale.factor, "ratio"), scale.fit) : healthy || !row.causes.length ? caseName(withNames(row, names)) : text.title(caseName(withNames(row, names)), row.cause_sets ? 1 : row.causes.length);
@@ -582,19 +582,6 @@ export function mount(host, app) {
     const readWalk = walkKey && known.walkKey !== walkKey;
     if (known.walkKey !== walkKey) known.walk = null;
     draw(state, now);
-    if (readWalk) {
-      try {
-        known.walk = await visit(studyWalk(state, visit, {
-          href: (page, values) => app.href(page, values),
-          find: name => app.files.find(name, visit),
-        }));
-        known.walkKey = walkKey;
-        if (known.walk) draw(state, now);
-      } catch (error) {
-        if (error.name === "AbortError") throw error;
-        app.say(error.message);
-      }
-    }
     if (!map && !known.mapError) {
       try {
         const network = recordNetworkOf(await visit(ask("record_map")));
@@ -635,7 +622,20 @@ export function mount(host, app) {
       }
       keepFocus(host, () => drawPanel(state, now));
     }
-
+    // The list comes last: the server may have to read every record of the study for it.
+    if (readWalk) {
+      try {
+        known.walk = await visit(studyWalk(state, visit, {
+          href: (page, values) => app.href(page, values),
+          find: name => app.files.find(name, visit),
+        }));
+        known.walkKey = walkKey;
+      } catch (error) {
+        if (error.name === "AbortError") throw error;
+        app.say(error.message);
+      }
+      draw(state, now);
+    }
   }
   /** The failure or the event before this one (-1) or after it (1), for the arrow keys. */
   const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href ? readAddress(new URL(link.href).hash) : null; };

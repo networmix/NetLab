@@ -5,9 +5,12 @@ import { metric } from "../../metrics/metric.js";
 import { percent } from "../../metrics/values.js";
 import { button, element, focusOn, input, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
+import { readAddress } from "../../frame/address.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf } from "../../map/network.js";
+import { savedFileLabels } from "../results/labels.js";
+import { comparePicker } from "../study/compare-picker.js";
 import { lossChart, lossLegend, timeOnAxis } from "./chart.js";
 import { text } from "./text.js";
 
@@ -33,10 +36,15 @@ const titleOf = ({ index, draw, control }) => control ? text.noFailureRun
   : draw ? text.drawn(index, draw.number === null ? text.mean : text.draw(draw.number)) : text.title(index);
 const serial = value => JSON.stringify(value);
 
-const results = state => ({ page: "results", state: { record: state.record, question: state.question, study: state.study, list: 1 } });
+/** The list that this run belongs to: that of the page that opened it, when the address says so, or else the results. */
+const list = state => (state.above && readAddress(state.above)) || { page: "results", state: { record: state.record, question: state.question, study: state.study, list: 1 } };
+function toList(app, state) {
+  const found = list(state);
+  return upLink(app, found, found.page === "study" && found.state.tab === "cases" ? text.cases : text.opener[found.page] ?? text.back);
+}
 export const up = state => state.from || state.to || state.at || state.participant || state.node
   ? { page: "run", state: without(state, "from", "to", "at", "participant", "participant_by", "offset", "breakdown_offset", "node") }
-  : results(state);
+  : list(state);
 
 function disclosure(label, content, closeLabel = label) {
   content.hidden = true;
@@ -303,7 +311,7 @@ export function mount(host, app) {
   async function show(state, visit) {
     const activeControl = host.querySelector(":is(.run-event-sort, .run-moment-nav button):focus");
     const detailsOpen = host.querySelector(".run-details details")?.open ?? (state.tab === "work");
-    const back = upLink(app, results(state), text.back);
+    const back = toList(app, state);
     host.replaceChildren(back);
     if (!state.record) {
       host.append(element("p", { class: "empty" }, text.none));
@@ -405,12 +413,13 @@ export function mount(host, app) {
     const share = data.chart.share;
     const zoomed = Boolean(state.from || state.to);
     const shareText = share?.approx > 0 && share.approx < 0.001 ? smallPercent(share.approx) : percent(share?.approx);
-    const lead = several ? upLink(app, results(address), text.back) : "";
+    const lead = several || state.above ? toList(app, pinned) : "";
     const chart = lossChart(data, zoom, choose, axis, visit.signal);
     const course = isSchedule ? schedule(data, choose) : null;
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
     const lossChoices = () => breakdownChoice(app, data.breakdown, data.traffic_saved ? exportLoss : null);
-    host.replaceChildren(lead, questions ? element("div", { class: "head" }, questions) : "",
+    const compare = file.kind === "run" && data.runs.length === 1 ? element("div", { class: "run-compare" }) : null;
+    host.replaceChildren(lead, questions ? element("div", { class: "head" }, questions) : "", compare ?? "",
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
       zoomed ? element("p", { class: "note" }, `${text.interval} · ${span([data.start, data.end])}`) : "",
@@ -444,9 +453,26 @@ export function mount(host, app) {
               precise(text.peak, data.chart.peak, recordedVolume(data.chart.peak)),
               data.stable == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable, timeText(data.stable))))) : ""),
         mapRoom, isSchedule ? annotations : "", detail),
-      several ? "" : upLink(app, results(address), text.back));
+      several || state.above ? "" : toList(app, pinned));
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });
     if (activeControl) focusOn(activeControl, host);
+    if (compare) {
+      try {
+        const { files } = await visit.request("/results", { model: null });
+        if (files.some(one => one.name === address.record)) {
+          const names = savedFileLabels(files, { stem: true });
+          const options = files.filter(one => one.name !== address.record)
+            .map(one => [one.name, names.get(one.name) ?? one.name]);
+          const failures = data.studies.find(item => item.index === data.study)?.name || null;
+          compare.replaceChildren(comparePicker(options, null, versus => {
+            if (versus) app.open("study", { record: address.record, revision: data.revision,
+              question: address.question, failures, versus });
+          }));
+        }
+      } catch (error) {
+        if (error.name === "AbortError" || error.code === "record_changed") throw error;
+      }
+    }
 
     const mapNotice = explanation => element("p", { class: "note", role: "status" }, explanation, " ",
       button(text.mapTable, () => {

@@ -29,6 +29,7 @@ from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
 from netlab.topology import topology
 from netlab.views import (
+    RunExplorer,
     case_screen_view,
     screen_summary,
     study_view,
@@ -488,6 +489,21 @@ def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
     ]
     (corridor,) = held["boundary"]["corridors"]
     assert (corridor["ends"], corridor["load"]["exact"]) == (["A", "B"], "15/1")
+    directions = RunExplorer(run).failure("most")["scale"]["bottleneck"]["boundary"][
+        "corridors"
+    ][0]["links"]
+    assert {
+        row["wire"]: (
+            row["from"],
+            row["to"],
+            row["capacity"]["exact"],
+            row["load"]["exact"],
+        )
+        for row in directions
+    } == {
+        "ab": ("A", "B", "10/1", "10/1"),
+        "ab2": ("A", "B", "5/1", "5/1"),
+    }
     assert case("most", 0, map=False)["bottleneck"] == held
     for other in (("most", 1), ("placed", 0)):
         assert "bottleneck" not in case(*other, map=False)
@@ -1497,9 +1513,67 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
         "name": MODEL.name,
         "sha256": f"sha256:{sha256(MODEL.read_bytes()).hexdigest()}",
     }
+    overview = variants_view(
+        study, question="timed", failures=failed.study, use_study_question=True
+    )
+    (variant,) = overview["timed_overview"]
+    assert variant["failures"] == 1
+    assert variant["metrics"]["loss"]["maximum"]["exact"] == "250/1"
+    assert variant["metrics"]["loss_during"]["positive"] == 1
+    assert variant["metrics"]["loss_after"]["positive"] == 0
+    assert variant["series"]["loss_after"] == [[1, 0]]
+    assert variant["metrics"]["loss"]["case_ref"] == failed.ref.view()
+    assert variant["worst"]["case_ref"] == failed.ref.view()
+    assert variant["worst"]["readings"]["time_with_loss"]["exact"] == "50/1"
     table = table_view(study, selection={"question": "timed"}, table="runs")
     tabs = {item["key"]: item for item in table["tables"]}
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
+
+
+def test_incomplete_timed_case_is_excluded_from_comparison_and_csv(
+    tmp_path, monkeypatch
+):
+    from netlab_sim import frontend
+
+    solve = frontend.run
+    monkeypatch.setattr(
+        frontend, "run", lambda *args, **kwargs: solve(*args, event_budget=6, **kwargs)
+    )
+    job = ModelJob(
+        "stopped",
+        MODEL,
+        tmp_path / "time.run.json",
+        workers=1,
+        time_outputs=TimeSelection(delivery=True, loads=True),
+    )
+    run = _publish(job, _run_job(job))
+    study = ScreenStudy.from_summaries([json.loads(json.dumps(screen_summary(run)))])
+    (failed,) = [
+        row for row in study.rows[0].observations if row.ref.timed and not row.healthy
+    ]
+    assert failed.time_stop is not None
+    overview = variants_view(
+        study, question="timed", failures=failed.study, use_study_question=True
+    )
+    (variant,) = overview["timed_overview"]
+    assert variant["failures"] == 0 and not any(variant["series"].values())
+    assert all("maximum" not in metric for metric in variant["metrics"].values())
+    (stopped,) = variant["stopped"]
+    assert stopped["reason"] == "budget_exceeded"
+    assert (
+        stopped["start"]["approx"],
+        stopped["end"]["approx"],
+        stopped["horizon"]["approx"],
+    ) == (0, 50, 100)
+    assert stopped["case_ref"] == failed.ref.view()
+    export = table_view(
+        study, selection={"question": "timed"}, table="case_summary", format="csv"
+    )
+    (case,) = [row for row in csv.DictReader(StringIO(export)) if row["time_status"]]
+    assert case["time_status"] == "budget_exceeded"
+    assert (
+        not case["loss_during"] and not case["loss_after"] and not case["loss_at_end"]
+    )
 
 
 def test_timed_runs_start_with_the_greatest_loss(tmp_path):
@@ -1526,8 +1600,6 @@ def test_timed_runs_start_with_the_greatest_loss(tmp_path):
     assert second["next"] is None
     # Each run follows one failure, so the page of a case shows it.
     assert not any("several_events" in row for row in first["rows"] + second["rows"])
-    asked = {one["question"]: one for one in variants_view(study)["study_questions"]}
-    assert "several_events" not in asked["timed"]
 
     exported = csv.DictReader(StringIO(table_view(study, **request, format="csv")))
     assert [row["loss (Gb)"] for row in exported] == ["8", "0"]
@@ -1535,6 +1607,39 @@ def test_timed_runs_start_with_the_greatest_loss(tmp_path):
         study, **request, table="runs", sort=[{"key": "loss", "order": "asc"}]
     )
     assert [row["case_ref"]["run_index"] for row in ascending["rows"]] == [1, 2]
+
+
+def test_each_row_says_whether_its_own_run_has_several_events(tmp_path):
+    source = tmp_path / "blend.yaml"
+    source.write_text("""
+units: {time: s, rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    A: {detection_time: 0, fib_update_time: 0, local_repair: false}
+    B: {detection_time: 0, fib_update_time: 0, local_repair: false}
+  links: {ab: {ends: [A, B], capacity: 10, delay: 0}}
+domains:
+  net: {nodes: '**', spf_delay: 0, forwarding: {routing: shortest_paths, admission: none}}
+demands: {d: {source: A, destination: B, rate: 8}}
+failures: {cut: {links: ab}}
+questions:
+  timed:
+    type: loss_over_time
+    demands: d
+    horizon: 30
+    outages: [{failures: cut, start: 0, end: $end}]
+study: {vars: {design: {lasting: {end: 100}, repaired: {end: 12}}}}
+""")
+    jobs = read_study_file(source, output_dir=tmp_path).jobs
+    runs = [
+        _publish(job, _run_job(job)) for job in (replace(j, workers=1) for j in jobs)
+    ]
+    study = ScreenStudy.from_runs(runs)
+    for table in ("runs", "case_summary"):
+        rows = table_view(study, selection={"question": "timed"}, table=table)["rows"]
+        assert {
+            (row["variant_label"], row.get("several_events", False)) for row in rows
+        } == {("design lasting", False), ("design repaired", True)}
 
 
 def test_failure_combination_is_distinct_from_participant_exposure(tmp_path):
@@ -2494,8 +2599,6 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
     assert all(row["several_events"] for row in table["rows"])
     kept = unpack_summary(json.loads(json.dumps(pack_summary(study.rows[0]))))
     assert kept.observations == study.rows[0].observations
-    asked = {one["question"]: one for one in variants_view(study)["study_questions"]}
-    assert asked["timed"]["several_events"]
     assert not {tab["key"]: tab["available"] for tab in table["tables"]}["demands"]
     (failure,) = answer["failure_kinds"]
     assert failure["kinds"] == ["cut"]

@@ -50,7 +50,7 @@ from ._worker_limits import CENSUS_MEMORY, PROCESS_MEMORY
 from .errors import LINK_LOADS_SIZE_HINT, WorkspaceError
 
 if TYPE_CHECKING:
-    from netlab import ModelJob
+    from netlab import ModelJob, RunHeader
 
     from ._inspection import RunReader
 
@@ -586,6 +586,9 @@ class Workspace:
         self._entries: dict[str, _Entry] = {}
         self._entry_ids: dict[_Entry, str] = {}
         self._visible: list[dict] = []
+        self._result_headers: OrderedDict[
+            Relative, tuple[Artifact, RunHeader | None]
+        ] = OrderedDict()
         self._folder_depth_limited = False
         self._rows: dict[str, _Row] = {}
         self._result_folders: dict[str, _ResultFolder] = {}
@@ -701,6 +704,7 @@ class Workspace:
             self._declared_dirty = False
             self._rows.clear()
             self._result_folders.clear()
+            self._result_headers.clear()
             self._screen_plan = None
             self._screen_opened = False
             self._screen_reads.clear()
@@ -1249,11 +1253,29 @@ class Workspace:
         from netlab import RecordError, read_header
 
         try:
-            with self._project.opened(record) as file:
-                header = read_header(self._project.path.joinpath(*record), file)
-            changed = self._project.artifact(entry.relative).stamp[3]
-        except (RecordError, WorkspaceError, OSError):
+            artifact = self._project.artifact(record)
+            cached = self._result_headers.pop(record, None)
+            if cached is not None and cached[0] == artifact:
+                header = cached[1]
+            else:
+                with self._project.opened(artifact) as file:
+                    try:
+                        header = read_header(artifact.path, file)
+                    except RecordError:
+                        header = None
+            self._result_headers[record] = artifact, header
+            if len(self._result_headers) > MAX_FILES:
+                self._result_headers.popitem(last=False)
+            if header is None:
+                return None
+            saved = (
+                artifact
+                if entry.relative == record
+                else self._project.artifact(entry.relative)
+            )
+        except (WorkspaceError, OSError):
             return None
+        changed = saved.stamp[3]
         path = Path(normpath(header.source or ""))
         if path.is_absolute() and path.is_relative_to(self._project.path):
             path = path.relative_to(self._project.path)

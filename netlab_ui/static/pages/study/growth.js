@@ -1,5 +1,5 @@
 // How far the traffic can grow, and which links hold it. Where NetLab did not establish them, the table says so.
-import { element } from "../../frame/controls.js";
+import { element, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
 import { distinctTexts, quantityText, unitText } from "../../quantity.js";
@@ -36,6 +36,38 @@ export function limits({ bottleneck, axis, variants }, link) {
 
 /** A reason of NetLab with the name that Model gives to the field of the file in it. */
 export const noteOf = note => note.replace("units.resolution", words.step);
+
+/** The measured directions of the links that limit the selected run. */
+export function tightest(rows, target, boundary, choose, link) {
+  if (!rows.length) return "";
+  const row = target ?? rows[0], scale = times(row.scale);
+  const point = one => Object.entries(one.coordinates).filter(([axis]) => axis !== row.axis)
+    .map(([name, value]) => `${name} ${value}`).join(" · ");
+  const options = rows.map(one => [one.row, [point(one), times(one.scale)].filter(Boolean).join(" · ")]);
+  const seed = select(options, row.row);
+  seed.addEventListener("change", () => choose(seed.value));
+  const directions = (boundary?.corridors ?? []).flatMap(corridor => corridor.links.map(one => ({
+    ...one, label: corridor.links.length > 1 ? `${one.from} → ${one.to}` : `${corridor.from} → ${corridor.to}`,
+    distinguish: corridor.links.length > 1,
+  })));
+  const lines = directions.map(one => element("tr", {},
+    element("th", { scope: "row" }, one.label, one.distinguish ? element("small", {}, one.wire) : ""),
+    element("td", { class: "number" }, quantityText(one.capacity)),
+    element("td", { class: "number" }, quantityText(one.load))));
+  const unit = boundary?.capacity?.unit;
+  const total = boundary && element("tr", { class: "sum" }, element("th", { scope: "row" }, words.total),
+    element("td", { class: "number" }, quantityText(boundary.capacity)), element("td", { class: "number" }, quantityText(boundary.load)));
+  const address = row.scale && link(row.ref);
+  const header = element("div", { class: "tightest-scales" }, rows.length > 1 ? element("label", { class: "picker" },
+    element("span", {}, text.run), seed) : "", address ? element("a", { href: address }, words.openScale(scale)) : "");
+  const table = lines.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.limits },
+    element("thead", {}, element("tr", {}, ...[words.corridors, words.amount(words.capacity, unit), words.amount(words.load(scale), unit)]
+      .map(name => element("th", { scope: "col" }, name)))),
+    element("tbody", {}, ...lines, ...(boundary.corridors.length === boundary.corridor_count ? [total] : [])))) : "";
+  return element("section", { class: "tightest" }, element("h2", {}, words.limits), header,
+    row.status !== "established" ? element("p", { class: "note" }, row.text.join(" · ")) : "", table,
+    boundary ? element("p", { class: "note" }, `${words.allow} ${times(boundary.limit)}`) : "");
+}
 
 /** What the capacity of one variant adds to the baseline, and at what cost. `choice` has the other variants. */
 export function added({ extra_capacity: found, variants }, choice) {

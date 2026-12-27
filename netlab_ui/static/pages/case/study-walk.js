@@ -3,7 +3,10 @@ import { rowsQuery } from "../study/rows.js";
 
 const numberOf = value => value === undefined || value === null ? undefined : Number(value);
 
-/** Read the same checked, sorted list that opened this case. */
+/**
+ * Read the same checked, sorted list that opened this case. A neighbour with several events has the page of a run, with
+ * the same way back.
+ */
 export async function studyWalk(state, visit, { href, find }) {
   const above = readAddress(state.above);
   if (above?.page !== "study" || above.state.tab !== "cases" ||
@@ -29,14 +32,15 @@ export async function studyWalk(state, visit, { href, find }) {
     const samePage = adjacent >= 0 && adjacent < page.rows.length;
     const list = samePage ? page : await read(cursor);
     const nextRank = rank + step;
-    const ref = list.rows[nextRank - list.offset]?.case_ref;
+    const row = list.rows[nextRank - list.offset], ref = row?.case_ref;
     const record = ref && list.case_records?.[ref.record_revision];
     if (!record) return null;
-    return {
-      record, revision: ref.record_revision, question: ref.question, study: ref.study_index || null,
-      case: ref.case_index, run: ref.run_index, case_walk: JSON.stringify([question, study, design, nextRank]),
+    const place = {
+      record, revision: ref.record_revision, question: ref.question, study: ref.study_index || null, run: ref.run_index,
       above: href("study", { ...from, cursor: samePage ? from.cursor : cursor }),
     };
+    return row.several_events ? { page: "run", state: place }
+      : { page: "case", state: { ...place, case: ref.case_index, case_walk: JSON.stringify([question, study, design, nextRank]) } };
   }
   const [previous, next] = await Promise.all([beside(-1, page.previous), beside(1, page.next)]);
   const { variant_label: variant, seed } = page.rows[index];

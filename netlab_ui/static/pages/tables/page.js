@@ -288,7 +288,7 @@ export function mount(host, app) {
           extra.href = !row.several_events
             ? app.href("case", { ...place, ...shown, run: ref.run_index, whole_demand: row.demand, failure_group: row.failure_group,
               above: app.href("tables", state) })
-            : app.href("run", { ...place, run: ref.run_index });
+            : app.href("run", { ...place, run: ref.run_index, above: app.href("tables", state) });
         }
         return extra;
       },
