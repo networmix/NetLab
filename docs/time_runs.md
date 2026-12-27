@@ -170,6 +170,9 @@ failure receives the full loss for its intervals. During reconvergence, an
 earlier failure participates if traffic was already lost immediately before
 the period started. That check uses the whole network, including traffic
 excluded by `where`. After convergence, every active failure participates.
+For time runs, `no_failure` means nothing was down at that moment and no
+failure participates in recovery. A finished outage can still receive a loss
+while routes are rebuilding.
 
 Use `by="period"` with recorded recovery to group by convergence period.
 The `worst` interval of a row is the first period with its largest loss

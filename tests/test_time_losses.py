@@ -74,6 +74,29 @@ def _amounts(breakdown):
     return {row.key: (row.lost.amount, row.alone.amount) for row in breakdown.rows}
 
 
+def test_destination_restart_loss_belongs_to_the_repair_period(tmp_path):
+    doc = _document()
+    network = doc["network"]
+    network["nodes"] = {
+        node: {"detection_time": 2, "fib_update_time": 0} for node in ("A", "B")
+    }
+    network["links"] = {"ab": {"ends": ["A", "B"], "capacity": 10}}
+    doc["domains"]["net"]["spf_delay"] = 30
+    doc["demands"] = {"to_b": {"source": "A", "destination": "B", "rate": 4}}
+    doc["failures"] = {"B": {"nodes": "B", "effect": "down"}}
+    doc["questions"]["time"].update(
+        horizon=60, outages=[{"failures": "B", "start": 0, "end": 5}]
+    )
+    run = _run(tmp_path, doc)
+    repaired = run.convergence_periods[-1]
+    assert (repaired.start.amount, repaired.settled.amount) == (5, 35)
+    assert (repaired.lost_before.amount, repaired.lost_after.amount) == (120, 0)
+    loss = netlab.losses(run, by="failure")
+    assert loss.lost.amount == 120
+    assert loss.no_failure.amount == loss.unknown.amount == 0
+    assert _amounts(loss) == {"B": (120, 120)}
+
+
 def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
     run = _run(tmp_path, _document())
     result = netlab.losses(run, by="failure")
