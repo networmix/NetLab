@@ -1628,7 +1628,8 @@ def study_view(
     chosen = next((item for item in metrics if item["distribution"] == metric), None)
     threshold = None if limit is None else requested[limit]
     if threshold is None:
-        past_label = "Draws losing traffic"
+        counted = "Draws" if kinds == ["occurrences"] else "Cases"
+        past_label = f"{counted} losing traffic"
     else:
         op = OPPOSITE[threshold.operator]
         past_label = Limit(threshold.metric, op, threshold.value, threshold.unit).label
