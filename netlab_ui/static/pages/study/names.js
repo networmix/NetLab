@@ -54,9 +54,13 @@ export const same = (a, b) => a.type === b.type && a.value === b.value;
 export const written = ({ type, value }) => tupleKey([type, value]);
 export function readKey(said) {
   const parts = readTupleKey(said);
-  if (parts?.length === 2) return { type: parts[0], value: parts[1] };
-  const at = said.indexOf(":"), type = said.slice(0, at), value = said.slice(at + 1);
-  return { type, value: type === "bool" ? value === "true" : type === "null" ? null : value };
+  if (parts?.length !== 2) return null;
+  const [type, value] = parts;
+  const valid = {
+    null: value === null, bool: typeof value === "boolean", str: typeof value === "string",
+    int: typeof value === "string" && /^(0|-?[1-9][0-9]*)$/.test(value), float: Number.isFinite(value),
+  };
+  return typeof type === "string" && Object.hasOwn(valid, type) && valid[type] ? { type, value } : null;
 }
 
 const hues = 8;

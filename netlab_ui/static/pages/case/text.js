@@ -2,6 +2,10 @@
 const many = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 
 export const text = {
+  address: {
+    demand: "A Case address must give the demand name and its expansion index.",
+    wire: "A Case address must identify a link by its name and both ends.",
+  },
   group: { title: "Failure group", clear: "Clear", members: n => many(n, "failure") },
   back: { failure: "All failures", draw: "All draws" }, none: "No case is chosen", healthy: "No failure", parts: "Parts of the case",
   event: time => `Events at ${time}`, changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers", task_start: "starts", task_end: "ends" },

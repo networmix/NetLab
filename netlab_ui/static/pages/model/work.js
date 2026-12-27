@@ -48,11 +48,8 @@ export function writeObject(object) {
 export function readObject(said) {
   const [, kind, one] = /^(nodes?|wires?|physical|record):(.+)$/s.exec(said ?? "") ?? [];
   if (!kind) return null;
-  let address = one;
-  if (kind.startsWith("wire")) {
-    address = one.startsWith("[") ? readWireKey(one) : one.split("|");
-    if (address?.length !== 3) return null;
-  }
+  const address = kind.startsWith("wire") ? readWireKey(one) : one;
+  if (!address) return null;
   return { kind, address: /^(nodes|wires)$/.test(kind) ? [address] : address };
 }
 

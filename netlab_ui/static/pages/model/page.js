@@ -2,7 +2,7 @@
 import { element } from "../../frame/controls.js";
 import { text as shared } from "../../frame/text.js";
 import { text } from "./text.js";
-import { createWork } from "./work.js";
+import { createWork, readObject } from "./work.js";
 
 /** Escape closes what is selected, and then goes one level up. */
 export function up(state) {
@@ -12,7 +12,7 @@ export function up(state) {
 }
 
 export function mount(host, app, { work: make = createWork } = {}) {
-  const { draft, files } = app, room = element("div", { class: "room" }), empty = element("p", { class: "empty" });
+  const { draft, files } = app, room = element("div", { class: "room" }), empty = element("p", { class: "empty", role: "alert" });
   const work = make(room, app);
   let problem = null, shown = null;
 
@@ -31,6 +31,7 @@ export function mount(host, app, { work: make = createWork } = {}) {
   }
 
   async function show(state, visit, { again = false } = {}) {
+    if (state.select !== undefined && !readObject(state.select)) return refuse(text.badSelectionAddress);
     if (!state.file && draft.file) { app.move({ file: draft.file }, { replace: true }); return null; }
     if (state.file && (again || state.file !== draft.file)) {
       const found = await visit(files.find(state.file, visit));

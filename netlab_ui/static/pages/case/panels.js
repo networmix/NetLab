@@ -34,18 +34,24 @@ function chosenDemand({ demands }, units) {
 /** Whether some texts together hold all the words that are looked for. */
 const has = (words, ...texts) => { const all = texts.join(" ").toLowerCase(); return words.every(one => all.includes(one)); };
 
-export function lossPanel({ moment, units, course, link, chosen, find, drawn }) {
+export function lossPanel({ moment, network, units, course, link, chosen, find, drawn }) {
   const { places, demands, reasons } = moment, name = one => one.node ?? text.flow(one.from, one.to);
   if (!demands) return [note(text.loss.notRecorded)];
   const own = chosenDemand(moment, units);
   if (!demands.total) return [...own, note(text.loss.none)];
   // An answer can be without the reasons, and a record without the network that has no failures.
   const { rows } = demands, known = rows.some(one => Object.keys(one.loss).length), whole = rows.some(one => one.healthy !== null), tab = course?.routes ? "path" : "loss";
+  function placeLink(one) {
+    if (one.node) return element("a", { href: link({ tab: "nodes", ...wireAddress(null), node: one.node }) }, name(one));
+    const found = network.wires.find(({ identity: [id, a, b] }) =>
+      id === one.link && ((a === one.from && b === one.to) || (a === one.to && b === one.from)));
+    return found ? element("a", { href: link({ tab: "links", ...wireAddress(found.identity) }) }, name(one)) : name(one);
+  }
   return [
     ...own, element("h3", {}, text.loss.places),
     ...reasons ? [element("p", {}, Object.entries(reasons).map(([why, rate]) => `${causeName(why)} ${amount(rate, units.rate)}`).join(", "))] : [],
     places === null ? note(text.loss.unknown) : table(text.loss.places, heads(text.loss.place, text.loss.cause, number("th", `${text.loss.lost}, ${units.rate ?? ""}`)), places.map(one =>
-      opens(false, element("td", {}, element("a", { href: link(one.node ? { tab: "nodes", node: one.node } : { tab: "links", link: one.link }) }, name(one))),
+      opens(false, element("td", {}, placeLink(one)),
         element("td", {}, swatch(causeLook(one.cause)), causeName(one.cause)), number("td", amount(one.lost))))),
     element("h3", {}, text.loss.demands, units.rate ? `, ${units.rate}` : ""), find(demands.found, demands.total),
     rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", drawn ? text.loss.mean : text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(sameDemand(chosen, one.leaf),

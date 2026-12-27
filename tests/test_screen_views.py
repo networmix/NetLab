@@ -693,15 +693,16 @@ def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
         json.loads(column["key"]) == ["p99", column["pivot"]["value"]]
         for column in measures
     )
-    sorted_table = table_view(
-        study,
-        **options,
+    pivot_options = dict(
+        options,
         group_by=["coordinate:loss"],
         pivot="coordinate:seed",
         value="p99",
-        sort=[{"key": 'p99:"11"', "order": "desc"}],
     )
-    assert sorted_table["sort"] == [{"key": '["p99","11"]', "order": "desc"}]
+    sort = [{"key": '["p99","11"]', "order": "desc"}]
+    assert table_view(study, **pivot_options, sort=sort)["sort"] == sort
+    with pytest.raises(ValueError, match="Choose a visible table column"):
+        table_view(study, **pivot_options, sort=[{"key": 'p99:"11"', "order": "desc"}])
     assert {
         row[column["key"]]["exact"]
         for row in grouped["rows"]

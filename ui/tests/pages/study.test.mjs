@@ -46,8 +46,12 @@ test("a metric takes its share from its name or from the report", () => {
 });
 
 test("a value of a variable comes back from the address with its type", () => {
-  for (const key of [{ type: "int", value: "1" }, { type: "str", value: "a:b|c/d" }]) assert.deepEqual(readKey(written(key)), key);
-  assert.deepEqual(readKey("str:a:b|c/d"), { type: "str", value: "a:b|c/d" });
+  for (const [type, value] of [["int", "1"], ["str", "a:b|c/d"], ["float", 1], ["bool", false], ["null", null]]) {
+    assert.deepEqual(readKey(written({ type, value })), { type, value });
+  }
+  for (const address of ["str:a:b|c/d", '["int",1]', '["float","1"]', '["bool","true"]', '["null",0]', '["str","x",1]']) {
+    assert.equal(readKey(address), null);
+  }
 });
 
 test("four variants have columns beside each other at 1280 pixels, and rows on a phone", () => {

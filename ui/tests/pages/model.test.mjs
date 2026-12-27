@@ -13,8 +13,8 @@ test("what is selected goes into the address and back", () => {
     { kind: "node", address: "Boston/core[1]" }, { kind: "physical", address: "Boston" }, { kind: "wire", address: ["w|a", "s/b:c", "z:q"] },
     { kind: "nodes", address: ["leaf[1]"] }, { kind: "wires", address: [["a", "A", "B"]] }, { kind: "record", address: "questions/lost" },
   ]) assert.deepEqual(readObject(writeObject(object)), object);
-  assert.deepEqual(readObject("wire:a|A|B"), { kind: "wire", address: ["a", "A", "B"] });
-  assert.equal(readObject("wire:w|a|b|z"), null);
+  assert.equal(readObject("wire:a|A|B"), null);
+  assert.equal(readObject('wire:["a","A",2]'), null);
   assert.equal(readObject("nothing"), null);
   assert.equal(readObject(undefined), null);
 });

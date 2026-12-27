@@ -60,6 +60,13 @@ export function mount(host, app) {
 
   async function show(state, visit) {
     const title = [upLink(app, up(without(state, "variant")), text.back), element("h1", {}, state.record ?? text.none)];
+    for (const field of ["variant", "baseline"]) {
+      if (state[field] === undefined || readKey(state[field])) continue;
+      const said = text.badAddress[field];
+      drawn = null;
+      host.replaceChildren(...title, element("p", { class: "empty", role: "alert" }, said));
+      return said;
+    }
     const key = keyOf(state), kept = drawn?.key === key && !drawn.answer.other_revision;
     if (kept) draw({ ...drawn, state, title });  // Another tab of the same answer is there at once.
     else if (drawn?.answer.other_revision || (drawn?.state.record === state.record ? drawn?.state.revision !== state.revision : state.record !== followed)) {

@@ -26,9 +26,9 @@ export function sharedName([first, ...rest]) {
 const list = parts => parts.flatMap((one, i) => i ? [", ", one] : [one]);
 const facts = rows => element("dl", { class: "object" }, ...rows.flatMap(([name, ...said]) => [element("dt", {}, name), element("dd", {}, ...said)]));
 const back = (link, change, label) => element("a", { class: "up", href: link(change) }, `‹ ${label}`);
-export const wireAddress = wire => ({ node: null, place: null, cable: null, link: null, wire: wire ? wireKey(wire) : null });
+export const wireAddress = wire => ({ node: null, place: null, cable: null, wire: wire ? wireKey(wire) : null });
 const linkTo = (link, wire) => element("a", { href: link({ tab: "links", ...wireAddress(wire) }), title: wire[0] }, linkName(wire));
-const cableTo = (link, name) => element("a", { href: link({ tab: "links", cable: name, link: null }) }, name);
+const cableTo = (link, name) => element("a", { href: link({ tab: "links", ...wireAddress(null), cable: name }) }, name);
 
 /** The head of the nodes of a place. `enter` shows them on the map by themselves. */
 export function placeHead({ link, name, nodes, enter }) {

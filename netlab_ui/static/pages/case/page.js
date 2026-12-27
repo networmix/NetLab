@@ -3,7 +3,7 @@
 // of the loss over time and the parts beside them all show the same time. Address: record, question, study, case or run (the failure), at (before,
 // after or an exact time of the run), event (a time of the event that before and after mean, in a run with several),
 // tab, node (its forwarding table), place (its nodes), cable (its links), demand and demand_part (its path),
-// failure_group (its elements are marked), wire (the selected link identity), link (a link by name),
+// failure_group (its elements are marked), wire (the selected link identity),
 // layer (the color of the map), hide and stacked (what lies over the map),
 // loads (compute them), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study).
@@ -30,7 +30,7 @@ import { createTimeline } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
 const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
-const own = ["at", "event", "tab", "node", "demand", "demand_part", "failure_group", "link", "wire", "place", "cable", "layer", "hide", "stacked", "loads", "find", "all", "above"];
+const own = ["at", "event", "tab", "node", "demand", "demand_part", "failure_group", "wire", "place", "cable", "layer", "hide", "stacked", "loads", "find", "all", "above"];
 
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
@@ -39,7 +39,7 @@ const runOf = state => {
   return { page: "run", state: at ? { ...run, at } : run };
 };
 /** One level up: from a node or a link to all of them, from a moment of a run to the run, and from another case to the results. */
-const object = ["node", "link", "wire", "place", "cable"], holds = state => object.some(name => state[name]);
+const object = ["node", "wire", "place", "cable"], holds = state => object.some(name => state[name]);
 export const up = state => holds(state) ? { page: "case", state: without(state, ...object) }
   : back(state) ? back(state)
   : state.run !== undefined && state.at ? runOf(state)
@@ -49,7 +49,7 @@ export const up = state => holds(state) ? { page: "case", state: without(state, 
 const back = state => state.above ? readAddress(state.above) : null;
 
 /** What stays chosen on the way to the next failure. */
-const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "wire", "place", "cable", "demand", "demand_part", "find", "all"];
+const kept = ["above", "tab", "layer", "hide", "stacked", "node", "wire", "place", "cable", "demand", "demand_part", "find", "all"];
 const nameOf = causes => causes.map(causeName).join(" + ");
 /** The name of an event in a draw of the demand has the number of the draw. */
 const inDraw = ({ draw }, name) => draw && draw.number !== null ? resultsText.draw.both(draw.number, name) : name;
@@ -217,7 +217,6 @@ export function mount(host, app) {
   function link(change) {
     const next = { ...app.state, ...change };
     if ("at" in change) next.event = null;
-    if ("link" in change) next.wire = change.wire;
     // A path that is asked for is shown, whatever color the map had.
     if (Object.hasOwn(change, "demand")) {
       next.demand_part = change.demand_part;
@@ -292,20 +291,19 @@ export function mount(host, app) {
     map.layer(state.layer === "none" ? null : state.layer);
     map.select(chosenObject(state));
   }
-  function selectedWire({ wire, link }) {
-    if (wire) {
-      const identity = readWireKey(wire);
-      return identity && known.network.wires.find(one => wireKey(one.identity) === wire);
-    }
-    return link && known.network.wires.find(one => one.identity[0] === link);
+  function selectedWire({ wire }) {
+    const identity = readWireKey(wire);
+    if (!identity) return null;
+    const key = wireKey(identity);
+    return known.network.wires.find(one => wireKey(one.identity) === key);
   }
 
   /** What the address has chosen, as an object of the map. */
-  function chosenObject({ node, link, wire, place, cable }) {
+  function chosenObject({ node, wire, place, cable }) {
     const { network } = known, isStone = name => network.physical.some(one => one.address === name);
     if (node) return { kind: "node", address: node };
-    if (link || wire) {
-      const chosen = selectedWire({ link, wire });
+    if (wire) {
+      const chosen = selectedWire({ wire });
       return chosen ? { kind: "wire", address: chosen.identity } : null;
     }
     if (cable) return isStone(cable) ? { kind: "physical", address: cable } : null;
@@ -327,8 +325,17 @@ export function mount(host, app) {
   // The answers -------------------------------------------------------------------------------------------------------
   const isIn = (at, course) => !course?.part || at === null || exactNumber(at) >= course.start && exactNumber(at) < course.end;
 
+  function refuse(said) {
+    clear();
+    host.replaceChildren(element("p", { class: "empty", role: "alert" }, said));
+    return said;
+  }
+
   async function show(state, visit) {
     shown = visit;
+    const demand = demandChoice(state);
+    if ((state.demand !== undefined || state.demand_part !== undefined) && !demand) return refuse(text.address.demand);
+    if (state.link !== undefined || (state.wire !== undefined && !readWireKey(state.wire))) return refuse(text.address.wire);
     const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state);
     // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
     waits(Boolean(known.key) && known.key !== key);
@@ -374,7 +381,7 @@ export function mount(host, app) {
       build();
     }
     const now = state.at ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
-    const leaf = demandChoice(state) ?? (!state.demand && routed && tab === "path" ? known.failure.time.last_updates[0]?.leaf : undefined);
+    const leaf = demand ?? (routed && tab === "path" ? known.failure.time.last_updates[0]?.leaf : undefined);
     try { known.moment = await visit(ask("failure_moment", {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && tab === "nodes" ? { node: state.node } : {},
     })); } catch (error) {

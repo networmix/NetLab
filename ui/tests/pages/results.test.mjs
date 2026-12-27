@@ -92,14 +92,16 @@ test("each demand name and expansion survives its own address", () => {
     const address = writeAddress("case", demandAddress(leaf));
     assert.deepEqual(demandChoice(readAddress(address).state), leaf);
   }
-  assert.deepEqual(demandChoice({ demand: "gold:0" }), ["gold:0", 0]);
-  assert.equal(demandChoice({ demand: "gold", demand_part: "-1" }), null);
+  assert.equal(demandChoice({ demand: "gold:0" }), null);
+  assert.equal(demandChoice({ demand_part: "0" }), null);
+  for (const demand_part of ["", "-1", "1.0", "0x1", "9007199254740992"]) {
+    assert.equal(demandChoice({ demand: "gold", demand_part }), null);
+  }
 });
 
 test("up leaves the link or the node first, and then the case", () => {
   const state = { record: "a.run.json", question: "loss", case: "3", at: "1/3", tab: "nodes", failure_group: "g" };
   assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
-  assert.deepEqual(up({ ...state, link: "a-b" }), { page: "case", state });
   assert.deepEqual(up({ ...state, wire: wireKey(["w|a", "s/b:c", "z:q"]) }), { page: "case", state });
   assert.deepEqual(up(state), { page: "results", state: { record: "a.run.json", question: "loss" } });
 });
@@ -147,6 +149,24 @@ test("a demand that only congestion cuts is not without loss", () => {
   const rows = [flow("A"), flow("B", { volume: 5 }), flow("C", { recovered: "3", recovery_time: 3, volume: 9 }), flow("D", { lasting: true, volume: 9, to: ["Y"] })];
   const said = shown(demandsPanel({ ...parts, words: ["x"], course: { start: 0, flows: { rows, total: 4, losing: 3 } } }));
   for (const one of [/AZNo loss/, /BZCongestion only/, /CZ3 s/, /DYNot recovered/]) assert.match(said, one);
+});
+
+test("a loss location opens the link by its full identity in either direction", () => {
+  const identity = ["w|a", "s/b:c", "z:q"], network = { wires: [{ identity: ["w|a", "x", "z:q"] }, { identity }] };
+  const moment = {
+    demands: { rows: [], found: 0, total: 1 },
+    places: [
+      { link: "w|a", from: identity[1], to: identity[2], cause: "congestion", lost: 1 },
+      { link: "w|a", from: identity[2], to: identity[1], cause: "congestion", lost: 1 },
+    ],
+  };
+  const table = lossPanel({ ...parts, network, moment }).find(one => one.tag === "table");
+  for (const row of table.children.at(-1).children) {
+    const change = JSON.parse(row.children[0].children[0].attributes.href);
+    assert.equal(change.tab, "links");
+    assert.deepEqual(readWireKey(change.wire), identity);
+    assert.equal(change.link, undefined);
+  }
 });
 
 test("the map shows the ends of a demand whose path is not recorded", () => {

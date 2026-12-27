@@ -1623,19 +1623,12 @@ def table_view(
         sort = ({"key": "loss", "order": "desc"},)
     rows.sort(key=lambda row: row["id"])
     by_key = {column.key: column for column in columns}
-    # Saved sort parameters can still name columns using the earlier pivot encoding.
-    earlier_keys = {
-        f"{column.source_metric}:{_key(column.pivot['value'])}": column.key
-        for column in columns
-        if column.pivot is not None
-    }
-    shown_sort = [
-        {**item, "key": earlier_keys.get(item["key"], item["key"])} for item in sort
-    ]
-    for item in reversed(shown_sort):
+    for item in reversed(sort):
         key, order = item["key"], item.get("order", "asc")
         if key not in by_key or order not in ("asc", "desc"):
-            raise ValueError("Choose a visible column and asc or desc sort")
+            raise ValueError(
+                "Choose a visible table column and an ascending or descending sort order."
+            )
         rows.sort(key=lambda row: _sort_value(row.get(key)), reverse=order == "desc")
         if key in _WEIGHT_COLUMNS:
             rows.sort(key=lambda row: row.get("weight_kind") or "")
@@ -1744,7 +1737,7 @@ def table_view(
         group_by=list(group_by),
         pivot=pivot,
         value=value,
-        sort=shown_sort,
+        sort=list(sort),
         table=table,
         tables=tables,
         available_columns=available_columns,
