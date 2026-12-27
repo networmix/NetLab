@@ -149,7 +149,8 @@
 
 @media (max-width: 599px) {
   .study .study-toolbar input[type=search] { width: min(14rem, 70%); }
-  .study .equipment-scale, .study .screen-bar-scale { inline-size: 20px; }
+  .study .equipment-scale { inline-size: 20px; }
+  .study .screen-bar-scale { inline-size: 14px; margin-inline-start: var(--space-1); }
   .study .equipment-reading { flex-wrap: wrap; }
   .study .study-rows td:has(.screen-bar-scale) { white-space: normal; }
   .study-runs { inline-size: 100%; }

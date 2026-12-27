@@ -108,7 +108,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
     waiting ? reading() : "",
     found.rows.length ? dataTable({
       label: text.tabs[state.tab], columns: columns.map(col => ({ ...col, label: labels[col.key] ?? col.label,
-        note: col.display === "percent" ? "%" : col.note })),
+        numeric: col.kind === "metric" || col.numeric, note: col.display === "percent" ? "%" : col.note })),
       rows: found.rows, sort: found.sort[0], cell, className: "study-rows",
       onSort: ({ key, order }) => move({ sort: key, order, cursor: null, snapshot: null }),
     }) : found.message ? element("p", { class: "note", role: "status" }, found.message) : "",
