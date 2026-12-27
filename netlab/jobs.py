@@ -116,6 +116,11 @@ class ModelJob:
         default=None, kw_only=True, repr=False, compare=False
     )
 
+    def _declares_study(self) -> bool:
+        """Whether the source states study settings or coordinate rows."""
+        study = self._study
+        return study is not None and bool(study["settings"] or study["coordinates"])
+
     def _study_fact(self) -> dict:
         assert self._study is not None
         return {
@@ -480,12 +485,11 @@ def _time_defaults(job: ModelJob, model: Model) -> ModelJob:
 
     from ._planned import run_order
     from .results import TimeSelection
-    from .study_file import declares_study
 
     if (
         job.time_outputs is not None
         or job.build_steps
-        or declares_study(job)
+        or job._declares_study()
         or (job._inputs is not None and job._inputs.declared_study)
     ):
         return job
@@ -2363,12 +2367,10 @@ def run_jobs(
         for job, effective in zip(normalized_rows, normalized, strict=True)
     ]
     if report is None and normalized_rows and not prior_submission:
-        from .study_file import declares_study
-
         first = normalized_rows[0]._study
         if (
             first is not None
-            and declares_study(normalized_rows[0])
+            and normalized_rows[0]._declares_study()
             and all(
                 j._study is not None
                 and _same_typed(j._study["settings"], first["settings"])
