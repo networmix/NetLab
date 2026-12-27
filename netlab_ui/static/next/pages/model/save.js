@@ -23,27 +23,40 @@ async function create(app, name, visit) {
   app.move({ file: app.draft.file }, { replace: true });
 }
 
-/** Saves the text, and resolves when it is saved or the person has gone back. `label` is on the button of a new file. */
-export async function save(app, visit, label = text.actions.save) {
-  const { draft, files } = app;
-  if (draft.id) {
-    await draft.save(async content => {
-      const inputs = await inputsOf(app, content, draft.id, visit), saved = await visit.request("/save", { id: draft.id, text: content, revision: draft.revision, inputs });
-      return { file: draft.file, id: draft.id, revision: saved.revision };
-    });
-    return;
-  }
+/** Asks for the name of a new file. Resolves when it is saved or the person has gone back. */
+function name(app, visit, { title, label, first }) {
+  const { files } = app;
   if (!files.project.can_create_model) throw new Error(text.save.folder);
-  await new Promise(done => {
-    const name = input({ value: text.save.first }), sheet = dialog(text.save.title, form("", [field(text.save.name, name)], label, [button(text.cancel, () => sheet.close())], async () => {
-      const wanted = name.value.trim();
+  return new Promise(done => {
+    const box = input({ value: first }), sheet = dialog(title, form("", [field(text.save.name, box)], label, [button(text.cancel, () => sheet.close())], async () => {
+      const wanted = box.value.trim();
       if (!/^[^/\\]+\.ya?ml$/.test(wanted)) return text.save.form;
       if (files.project.files.some(one => one.name === wanted)) return text.taken(wanted);
       try { await create(app, wanted, visit); } catch (error) { if (error.name === "AbortError") return null; return error.message; }
       sheet.close();
       return null;
     }), { onClose: done });
-    name.focus();
-    name.setSelectionRange(0, name.value.lastIndexOf("."));
+    box.focus();
+    box.setSelectionRange(0, box.value.lastIndexOf("."));
   });
+}
+
+/** Saves the text, and resolves when it is saved or the person has gone back. `label` is on the button of a new file. */
+export async function save(app, visit, label = text.actions.save) {
+  const { draft } = app;
+  if (!draft.id) { await name(app, visit, { title: text.save.title, label, first: text.save.first }); return; }
+  await draft.save(async content => {
+    const inputs = await inputsOf(app, content, draft.id, visit), saved = await visit.request("/save", { id: draft.id, text: content, revision: draft.revision, inputs });
+    return { file: draft.file, id: draft.id, revision: saved.revision };
+  });
+}
+
+/** Keeps the present file and goes on in a new one beside it, because the files that a model names are there. */
+export async function saveCopy(app, visit) {
+  const { draft, files } = app;
+  await files.openFolder(draft.file, visit);
+  const stem = draft.file.split("/").at(-1).replace(/\.[^.]+$/, ""), taken = new Set(files.project.files.map(one => one.name));
+  let n = 2;
+  while (taken.has(`${stem}-${n}.yaml`)) n += 1;
+  await name(app, visit, { title: text.save.copy, label: text.actions.save, first: `${stem}-${n}.yaml` });
 }

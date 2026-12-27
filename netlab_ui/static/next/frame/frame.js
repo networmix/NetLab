@@ -180,6 +180,9 @@ export async function openFrame(root, { transport, files, pages }) {
     const item = (label, run) => button(label, run, { role: "menuitem" });
     const heading = label => element("p", { class: "note" }, label);
     const close = openMenu(anchor, text.file.menu, [
+      item(text.file.fresh, () => { close(); leaving(() => { draft.start(); if (location.hash === writeAddress("model")) follow(); else go("model"); }); }),
+      ...(current?.menu?.() ?? []).map(({ label, run }) => item(label, () => { close(); attempt(() => run(visit)); })),
+      element("hr"),
       ...list.filter(one => one.kind !== "input").map(one => item(one.kind === "folder" ? `${one.name}/` : one.name, () => {
         if (one.kind === "folder") attempt(async () => { await files.open(one.id, open); fileMenu(anchor); });
         else { close(); openFile(one); }
