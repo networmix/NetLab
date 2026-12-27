@@ -209,6 +209,13 @@ def test_run_screen_uses_exact_loss_and_expands_a_selection_to_periods(tmp_path)
         == 3600
     )
     assert expected["work"]["max_concurrent"] == 1
+    task = next(one for one in expected["work"]["tasks"] if one["element"] == "S[2]")
+    assert (task["lost"]["exact"], task["alone"]["exact"]) == ("3600/1", "0/1")
+    export = explorer.time_screen(by="operation", limit=1, format="csv")
+    assert export["csv"].splitlines()[1:] == [
+        "os,work,node S[2],,2880,0",
+        "os,drain,node S[2],,720,0",
+    ]
     assert expected["events"]["convergence"]
     assert [row["start"]["exact"] for row in expected["events"]["rows"]] == sorted(
         (row["start"]["exact"] for row in expected["events"]["rows"]), key=Fraction

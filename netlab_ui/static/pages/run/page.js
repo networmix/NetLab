@@ -117,10 +117,11 @@ const bars = (bands, type, reason) => element("div", { class: "run-lane", "data-
     return item;
   }));
 
-function breakdownChoice(app, { by, options, participant_by }) {
+function breakdownChoice(app, { by, options, participant_by }, exportLoss) {
   return element("div", { class: "run-breakdown-choice" }, element("span", {}, text.groupLoss),
     segmented(text.groupLoss, options.map(key => ({ id: key, label: text.breakdown[key] })), by,
-      by => app.move({ by, participant_by, breakdown_offset: null, offset: null })));
+      by => app.move({ by, participant_by, breakdown_offset: null, offset: null })),
+    exportLoss ? button(text.exportLoss, exportLoss, { class: "quiet" }) : "");
 }
 
 function lossBreakdown(app, state, data, showVolume) {
@@ -128,7 +129,8 @@ function lossBreakdown(app, state, data, showVolume) {
   const unknownReason = unknownBgp?.exact === unknown?.exact ? text.unknownBgp
     : recoverySaved ? text.unknownRecovery : text.unknownUnrecorded;
   const groupName = text.breakdown[by];
-  const failures = by === "element";
+  const failures = by === "element", works = by === "operation";
+  const layout = failures ? "failures" : works ? "works" : "";
   const allTraffic = participant_by === undefined ? "" : `${text.wholeSelection} · `;
   const clear = without(state, "participant", "participant_by", "offset", "breakdown_offset");
   const durations = readableQuantities(rows.map(row => row.down_time));
@@ -146,16 +148,18 @@ function lossBreakdown(app, state, data, showVolume) {
         element("span", { class: "run-participant-name", title: nameText(row.key) }, name),
         ...failures ? [bars(row.bands, "failed"),
           reading(text.breakdown.element, null, row.failures, "run-extra-reading"),
-          reading(text.downTime, row.down_time, duration(row.down_time, durations[index]), "run-extra-reading"),
-          reading(text.alone, row.alone, row.alone == null ? text.notRecorded : showVolume(row.alone), "run-extra-reading")] : [],
+          reading(text.downTime, row.down_time, duration(row.down_time, durations[index]), "run-extra-reading")] : [],
+        failures || works ? reading(text.alone, row.alone, row.alone == null ? text.notRecorded : showVolume(row.alone),
+          failures ? "run-extra-reading" : "") : "",
         reading(text.lost, row.lost, row.lost == null ? text.notRecorded : showVolume(row.lost), "run-participant-lost")));
   });
-  const list = rows => element("ul", { class: `run-participants ${failures ? "failures" : ""}` }, ...rows);
+  const list = rows => element("ul", { class: `run-participants ${layout}` }, ...rows);
   return element("section", { class: "run-breakdown", "aria-label": text.groupLoss },
-    figures.length ? element("div", { class: `run-roster ${failures ? "failures" : ""}` },
+    figures.length ? element("div", { class: `run-roster ${layout}` },
       element("div", { class: "run-participant run-participant-head", "aria-hidden": "true" }, element("span", {}, groupName),
-        ...failures ? [element("span", { class: "run-lane" }), ...[text.breakdown.element, text.downTime, text.alone]
+        ...failures ? [element("span", { class: "run-lane" }), ...[text.breakdown.element, text.downTime]
           .map(label => element("span", { class: "run-extra-reading" }, label))] : [],
+        failures || works ? element("span", { class: failures ? "run-extra-reading" : "" }, text.alone) : "",
         element("span", {}, text.lost)),
       list(figures.slice(0, 6)),
       figures.length > 6 ? disclosure(text.more(figures.length - 6), list(figures.slice(6)), text.fewer) : "")
@@ -208,10 +212,13 @@ function schedule(data, choose) {
   };
 }
 
-function maintenance(app, state, work) {
+function maintenance(app, state, work, showVolume) {
   const { campaigns, tasks, finish } = work;
   const items = (entries, content) => element("ul", { class: "run-items" }, ...entries.map(entry =>
     element("li", {}, content(entry))));
+  const amount = item => element("td", { class: "number", title: item && exactText(item) },
+    item == null ? text.notRecorded : item.approx === 0 ? "0" : showVolume(item));
+  const amounts = [text.lost, text.alone].map(label => element("th", { scope: "col", class: "number" }, label));
   return element("section", { class: "run-work" },
     element("h2", {}, text.maintenanceForRun),
     element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent),
@@ -226,9 +233,10 @@ function maintenance(app, state, work) {
         element("strong", {}, `${text.stage(stage.index)} · ${stage.start ? timeText(stage.start) : text.pending}`),
         element("div", { class: "note" }, stage.gate ? text.stageGate(stage.gate.done, timeText(stage.gate.hold))
           : text.scheduled(timeText(stage.scheduled))))))),
-    tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.ended, text.phases, text.waits], tasks.map(task => [
+    tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.ended, ...amounts, text.phases, text.waits], tasks.map(task => [
       element("td", {}, task.plan), element("td", {}, nameText(task.element)),
       element("td", {}, text.workStatus[task.status]), element("td", {}, task.end ? timeText(task.end) : "–"),
+      amount(task.lost), amount(task.alone),
       element("td", {}, items(task.phases, phase => `${span([phase.start, phase.end], true)} · ${phase.label}`)),
       element("td", {}, items(task.waits, wait => `${span([wait.start, wait.end], true)} · ${wait.label}`)),
     ])) : "", pages(app, state, work, "work_offset"));
@@ -292,6 +300,7 @@ export function mount(host, app) {
 
   async function show(state, visit) {
     const activeControl = host.querySelector(":is(.run-event-sort, .run-moment-nav button):focus");
+    const detailsOpen = host.querySelector(".run-details details")?.open ?? (state.tab === "work");
     const back = upLink(app, results(state), text.back);
     host.replaceChildren(back);
     if (!state.record) {
@@ -318,6 +327,7 @@ export function mount(host, app) {
       start: state.from, end: state.to, at: state.at, revision: file.revision, offset: query(state.offset), work_offset: query(state.work_offset),
       by: state.by, participant: state.participant, participant_by: state.participant_by, breakdown_offset: query(state.breakdown_offset),
       event_order: state.order ?? "loss",
+      work_losses: state.tab === "work",
       pixels: width > 0 ? Math.min(width, 1200) : undefined,
     };
     const data = await visit.request("/screens/run", request);
@@ -363,14 +373,33 @@ export function mount(host, app) {
       }) : "";
     const annotations = element("div", { class: "run-moment" });
     const axis = timeOnAxis(data.chart, isSchedule);
+    const showBreakdown = data.breakdown && (!isSchedule || data.traffic_saved && data.breakdown.options.includes("operation"));
+    const exportLoss = async event => {
+      const control = event.currentTarget;
+      control.disabled = true;
+      try {
+        const { name, content } = await visit(app.download("/screens/run", {
+          ...request, question: data.question, study: data.study, run: data.run, by: data.breakdown.by,
+          format: "csv",
+        }, { signal: visit.signal }));
+        const url = URL.createObjectURL(content);
+        element("a", { href: url, download: name }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } catch (error) {
+        if (!visit.signal.aborted) app.say(error.message);
+      } finally {
+        control.disabled = false;
+      }
+    };
     const showVolume = readableQuantityFormatter([data.lost, ...data.chart.causes.map(row => row.volume),
       ...data.events.rows.map(row => row.lost), data.breakdown?.unknown, data.breakdown?.no_failure,
-      ...(data.breakdown?.rows.flatMap(row => [row.lost, row.alone]) ?? [])]);
+      ...(data.breakdown?.rows.flatMap(row => [row.lost, row.alone]) ?? []),
+      ...data.work.tasks.flatMap(task => [task.lost, task.alone])]);
     const table = () => eventTable(app, pinned, data.events, data.instant, data.traffic_saved, axis.clock, showVolume);
     const detail = element("div", { class: "run-details", tabindex: "-1" },
-      data.scheduled ? element("details", {}, element("summary", {}, text.parts),
+      data.scheduled ? element("details", { open: detailsOpen ? "" : null }, element("summary", {}, text.parts),
         work ? tabs(app, "run", sections, { label: text.parts }) : "",
-        shown ? maintenance(app, pinned, data.work) : table()) : table());
+        shown ? maintenance(app, pinned, data.work, showVolume) : table()) : table());
     const share = data.chart.share;
     const zoomed = Boolean(state.from || state.to);
     const smallShare = share?.approx > 0 && share.approx < 0.00005;
@@ -380,6 +409,7 @@ export function mount(host, app) {
     const chart = lossChart(data, zoom, choose, axis, visit.signal);
     const course = isSchedule ? schedule(data, choose) : null;
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
+    const lossChoices = () => breakdownChoice(app, data.breakdown, data.traffic_saved ? exportLoss : null);
     host.replaceChildren(lead, questions ? element("div", { class: "head" }, questions) : "",
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
@@ -398,12 +428,13 @@ export function mount(host, app) {
       element("div", { class: "run-choices" }, ...choices),
       element("div", { class: `run-layout ${isSchedule ? "run-schedule-layout" : ""}` },
         element("section", { class: `run-time ${isSchedule ? "" : "run-history"} ${data.breakdown?.by === "element" ? "run-failure-axis" : ""}` },
-          !isSchedule && data.breakdown ? breakdownChoice(app, data.breakdown) : "",
+          !isSchedule && showBreakdown ? lossChoices() : "",
           course ? element("div", { class: "run-course" }, course.band, chart, course.tracks) : chart,
           course?.navigation ?? "",
           course?.legend ?? "",
           course?.omitted ?? "",
-          !isSchedule && data.breakdown ? lossBreakdown(app, pinned, data.breakdown, showVolume) : "",
+          isSchedule && showBreakdown ? lossChoices() : "",
+          showBreakdown ? lossBreakdown(app, pinned, data.breakdown, showVolume) : "",
           lossLegend(data.chart, showVolume, !isSchedule && data.breakdown?.by === "element" && data.breakdown.rows.length > 0),
           data.work.finish && data.chart.deadline ? element("small", { class: "run-finish", title: exactText(data.work.finish.deadline) },
             `${text.by} ${timeText(data.work.finish.deadline)}`) : "",

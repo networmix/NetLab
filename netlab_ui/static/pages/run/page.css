@@ -54,6 +54,10 @@
 .run-participants .run-participant:is(:hover, [aria-current]) { background: var(--focus-light); }
 .run-participant-lost { font-weight: 600; }
 .run-participant-head { color: var(--muted); font-size: var(--text-small); }
+.works .run-participant { grid-template-columns: minmax(0, 1fr) repeat(2, minmax(5.5rem, max-content)); column-gap: var(--space-2); }
+.run-time:not(.run-history) .run-breakdown-choice { margin-block-start: var(--space-3); }
+.run-work .rows :is(th, td) { overflow-wrap: normal; }
+.run-work .rows :is(th, td):nth-last-child(-n+2) { min-inline-size: 11rem; }
 .run-roster .run-lane { margin: 0; overflow: clip; }
 .run-lane { position: relative; height: .55rem; margin-inline-start: var(--space-12); }
 .run-band { position: absolute; min-width: 2px;

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import fraction_text, number_display, read_fraction
 
+from ._losses import _identity, losses
 from ._screen_data import Object
 from ._screen_study import _quantity
 from ._time_failures import failure_spans
@@ -226,6 +227,44 @@ def element_labels(model: Model) -> Callable[[object], str | None]:
         return f"{name} · {key['link']}" if parallel[names] > 1 else name
 
     return label
+
+
+def operation_label(key: Mapping[str, Any]) -> str:
+    target = key["target"]
+    subject = f"{key['name']} on {target.get('node') or _element_text(target)}"
+    kind = {"drain": "Drain", "undrain": "Undrain", "health": "Health"}.get(key["kind"])
+    campaigns = key.get("campaigns", (key["campaign"],) if "campaign" in key else ())
+    return " · ".join(filter(None, (subject, kind, ", ".join(campaigns))))
+
+
+def operation_readings(
+    run: TimeRun,
+    keys: Iterable[Mapping[str, object]],
+    within: tuple[Fraction, Fraction],
+) -> dict[str, Object]:
+    """Read the recorded loss of the requested works in the given interval."""
+    requested = {_identity(key): key for key in keys}
+    if not requested:
+        return {}
+    measured = "delivery" in run._row and within[0] < within[1]
+    result = losses(run, by="operation", within=within) if measured else None
+    rows = (
+        {_identity(row.key): row for row in result.rows} if result is not None else {}
+    )
+    zero = (
+        Quantity(Fraction(), (run.rate_unit, run.time_unit))
+        if result is not None and not result.unanswered
+        else None
+    )
+    return {
+        name: {
+            "key": key,
+            "label": operation_label(key),
+            "lost": rows[name].lost if name in rows else zero,
+            "alone": rows[name].alone if name in rows else zero,
+        }
+        for name, key in requested.items()
+    }
 
 
 def _event_text(

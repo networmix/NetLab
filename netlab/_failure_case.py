@@ -38,11 +38,13 @@ from ._failure_list import (
     order,
     parallel_pairs,
 )
+from ._losses import _identity
 from ._place_names import PlaceNames
 from ._question_traffic import stated, traffic_share
 from ._recovery import _Walks
 from ._screen_groups import FailureGroups, caption
-from ._screen_time import phase_reader, timeline_facts
+from ._screen_time import operation_readings, phase_reader, timeline_facts
+from ._time_losses import operation_events
 from ._view_moment import Moments
 from ._view_summary import (
     _causes_text,
@@ -1448,7 +1450,7 @@ class Failures:
         if course is not None:
             if view["row"]["fullest"] is None:
                 view["row"]["fullest"] = course.fullest(self.topology)
-            view["time"] = self._time_view(course) | {
+            view["time"] = self._time_view(course, at) | {
                 "static": self._static_twin(one, course)
             }
             part = course.followed
@@ -1742,7 +1744,7 @@ class Failures:
             "run": timed.position,
         }
 
-    def _time_view(self, course: Course) -> dict:
+    def _time_view(self, course: Course, at: str | None) -> dict:
         part = course.followed
         updates, overlap = course.last_updates()
         volume = sum(
@@ -1770,6 +1772,7 @@ class Failures:
             "whole_run": self._whole_run(part),
             "several_events": not part.one_state,
             "events": self._events(part),
+            "works": self._works(part, at),
             "history": course.events(),
             "loss_recorded": part.recorded,
             "start": _number(course.start),
@@ -1871,6 +1874,42 @@ class Failures:
                     }
                 )
         return found
+
+    @staticmethod
+    def _works(part: Followed, at: str | None) -> list[dict]:
+        """The works in the period, including events that left the network as it was."""
+        from .views import json_value
+
+        operations = operation_events(part.run)
+        if not operations:
+            return []
+        events = part.run._row["events"]
+        start, end = part.start, part.end
+        if part.period is None:
+            if at in (None, "before", "after"):
+                return []
+            start = _exact(at)
+            end = min(
+                (
+                    following
+                    for event in events
+                    if (following := read_fraction(event["instant"])) > start
+                ),
+                default=end,
+            )
+        in_period: dict[str, list[dict]] = defaultdict(list)
+        keys = {}
+        for index, key in operations.items():
+            event = events[index]
+            moment = read_fraction(event["instant"])
+            if start <= moment < end:
+                name = _identity(key)
+                keys[name] = key
+                in_period[name].append({"at": instant(moment), "kind": event["kind"]})
+        readings = operation_readings(part.run, keys.values(), (start, end))
+        return json_value(
+            [{**row, "events": in_period[name]} for name, row in readings.items()]
+        )
 
     def _static(self, one: Failure, recompute: bool, demands: _Reader) -> dict:
         case = one.case

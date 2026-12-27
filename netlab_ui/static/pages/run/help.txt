@@ -6,7 +6,8 @@ A run follows failures, repairs and planned work as they come one after another.
 - An event opens the network at that moment. Its time limits the page to the interval that begins with it. When you come back from an event, the interval is still selected and the moment is marked.
 - The graph has one value for each column of the screen, the highest loss within it. The volumes include every change of the loss. Point at one for its exact value.
 ## Lost volume by
-- Lost volume by divides the loss by failed element, AS, node or demand. If several failures take part in a loss, each has the whole of it. Sole cause is the part in which only this element had failed.
+- Lost volume by divides the loss by failed element, work, AS, node or demand. Download CSV saves the selected breakdown for the interval on the page.
+- When several failures or works take part in a loss, each has the whole of it. Sole cause is the loss with that one known participant alone.
 - Failures counts how often an element failed, and Down time is the time for which it was down.
 - By node, the same loss counts at the source and at the destination.
 - Choose a line, or a mark on the map, to limit the graph, the events and the map to its traffic. All traffic goes back.
@@ -16,4 +17,4 @@ A run follows failures, repairs and planned work as they come one after another.
 - A run with planned work or automation opens as Network over time. Each element has bars for its failures, its work, what automation did, and the time for which it waited. Click its name to list these periods.
 - Click the graph, or press the left and right arrow keys on it, to choose a moment. The map and the table Traffic to each node belong to it.
 - `//` on the time axis marks a long time in which nothing happened. It is drawn shorter than it was.
-- Maintenance under Run details lists the planned work of the whole run, with its phases and what it waited for.
+- Maintenance under Run details lists the planned work of the whole run, with its phases, what it waited for, and its own lost volume and Sole cause. The reading of an event shows these volumes for the event's convergence period.

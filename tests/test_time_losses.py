@@ -1,7 +1,9 @@
 """Loss attribution with observed time, exact boundaries and scoped traffic."""
 
+from csv import DictReader
 from dataclasses import replace
 from fractions import Fraction
+from io import StringIO
 from itertools import pairwise
 from json import dumps
 from pathlib import Path
@@ -115,6 +117,21 @@ def test_operation_overlap_counts_full_loss_and_only_one_total(tmp_path):
     assert "operation" in screen["breakdown"]["options"]
     assert screen["breakdown"]["rows"][0]["key"] == key
     assert screen["breakdown"]["operation"]["exact"] == "24/1"
+
+    (task,) = screen["work"]["tasks"]
+    assert (task["lost"]["exact"], task["alone"]["exact"]) == ("24/1", "8/1")
+    export = explorer.time_screen(by="operation", format="csv")
+    assert export["filename"] == "run-works.csv"
+    assert list(DictReader(StringIO(export["csv"]))) == [
+        {
+            "Work": "reboot",
+            "Action": "work",
+            "Target": "node X",
+            "Campaigns": "",
+            "Lost volume (Gb)": "24",
+            "Sole cause (Gb)": "8",
+        }
+    ]
 
 
 def test_loss_through_undrain_is_named_until_routes_return(tmp_path):
@@ -665,6 +682,22 @@ def test_masked_work_end_does_not_join_running_failure_convergence(tmp_path):
     assert result.lost.amount == 32
     assert _amounts(result) == {"a": (32, 32)}
     assert netlab.losses(run, by="operation", within=(25, 29)).rows == ()
+
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    screen = explorer.time_screen(by="operation", start="25", end="29")
+    assert screen["lost"]["exact"] == "32/1"
+    assert not screen["breakdown"]["rows"]
+    ended = next(row for row in screen["work"]["tasks"] if row["plan"] == "m")
+    assert (ended["lost"]["exact"], ended["alone"]["exact"]) == ("0/1", "0/1")
+    event = explorer.failure("time", run=screen["run"], at="26")["time"]
+    (work,) = event["works"]
+    assert event["volume"] == 32
+    assert work["key"] == {"kind": "work", "name": "m", "target": {"node": "Q"}}
+    assert work["events"] == [{"at": "26", "kind": "task_end"}]
+    assert (work["lost"]["exact"], work["alone"]["exact"]) == (
+        "0/1",
+        "0/1",
+    )
 
 
 def test_masked_repair_does_not_join_running_failure_convergence(tmp_path):

@@ -496,7 +496,18 @@ class Handler(BaseHTTPRequestHandler):
                     workspace.screen_study(body, abandoned=self._client_left),
                     limit=MAX_STUDY_BYTES,
                 )
-            elif action in {"screen_record", "screen_run", "screen_variants"}:
+            elif action == "screen_run":
+                result = workspace.screen_run(body, abandoned=self._client_left)
+                if "csv" in result:
+                    self._send(
+                        200,
+                        "text/csv; charset=utf-8",
+                        result["csv"].encode("utf-8"),
+                        filename=result["filename"],
+                    )
+                else:
+                    self._json(200, result)
+            elif action in {"screen_record", "screen_variants"}:
                 inspect = getattr(workspace, action)
                 self._json(200, inspect(body, abandoned=self._client_left))
             elif action is not None:
