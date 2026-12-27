@@ -4,7 +4,7 @@ import { text as words } from "./text.js";
 export function createDraft() {
   const change = new EventTarget();
   let turn = 0;  // Which opening this is. An answer about another one changes nothing.
-  let state = { file: null, id: null, text: "", saved: "", revision: null };
+  let state = { file: null, id: null, text: "", saved: "", revision: null, size: null };
   const set = next => { state = { ...state, ...next }; change.dispatchEvent(new Event("change")); };
 
   return {
@@ -12,6 +12,8 @@ export function createDraft() {
     get id() { return state.id; },
     get text() { return state.text; },
     get revision() { return state.revision; },
+    /** The bytes of a file that is too large for the editor, or null. Its text is not here, so nothing can change it. */
+    get size() { return state.size; },
     /** The text of the file, as it was read or saved last. */
     get saved() { return state.saved; },
     get changed() { return state.text !== state.saved; },
@@ -30,13 +32,17 @@ export function createDraft() {
       const before = state.text, answer = await visit.request("/source", { id: file.id });
       if (state.text !== before) throw new Error(words.leave.meanwhile);
       turn += 1;
-      set({ file: path, id: file.id, text: answer.text ?? "", saved: answer.text ?? "", revision: answer.revision });
+      set({ file: path, id: file.id, text: answer.text ?? "", saved: answer.text ?? "", revision: answer.revision, size: answer.text === null ? answer.size : null });
       visit.opened();
       return answer;
     },
     /** A new model, which has no file yet. */
-    start(text = "") { turn += 1; set({ file: null, id: null, text, saved: "", revision: null }); },
-    edit(text) { if (text !== state.text) set({ text }); },
+    start(text = "") { turn += 1; set({ file: null, id: null, text, saved: "", revision: null, size: null }); },
+    edit(text) {
+      if (text === state.text) return;
+      if (state.size !== null) throw new TypeError("A file without its text cannot be edited.");
+      set({ text });
+    },
     /**
      * Saves the text with `send(text)`, which gives the file, id and revision that it has then. The person can go on
      * writing, or open another file, before the server has answered. When `place` has ended by then, the draft stays in

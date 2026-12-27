@@ -69,7 +69,11 @@ _POST_ROUTES = {
     "/api/v1/preview/over-time": "preview_over_time",
     "/api/v1/preview/over-time/check": "check_over_time",
     "/api/v1/preview/row": "preview_row",
+    "/api/v1/preview/file": "preview_file",
     "/api/v1/preview/routes": "preview_cable_routes",
+    "/api/v1/preview/build": "build_steps",
+    "/api/v1/preview/build/state": "step_build",
+    "/api/v1/preview/build/cancel": "cancel_step_build",
     "/api/v1/save": "save",
     "/api/v1/import-list": "import_list",
     "/api/v1/jobs": "start",
@@ -81,12 +85,14 @@ _EDITOR_ROUTES = {
     "/api/v1/preview/over-time/check",
     "/api/v1/preview/row",
     "/api/v1/preview/routes",
+    "/api/v1/preview/build",
     "/api/v1/save",
     "/api/v1/import-list",
 }
 _INSPECTIONS = {
     "preview_drawing",
     "preview_cable_routes",
+    "preview_file",
     "preview_over_time",
     "check_over_time",
 }

@@ -42,6 +42,9 @@ export async function check(text) {
 /** The fields of the model language, as the page gets them. */
 export const languageFields = () => ask({ fields: true });
 
+/** The parameters of the Census step: { files, options, settings }, the last as a JSON schema. */
+export const censusStep = () => ask({ census: true });
+
 /** The network that the steps of a recipe make, as NetLab-TopoGen runs them, or { refused }. */
 export async function generated(text) {
   const answer = await ask({ recipe: text });

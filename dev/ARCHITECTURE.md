@@ -366,7 +366,7 @@ cumulative share in the direction of the curve.
 | File | Content |
 | --- | --- |
 | `page.js` | exports `mount(host, app)` |
-| `page.css` | its style, with the sizes and colors of `style/base.css` |
+| `page.css` | its style, with the sizes and colors of `style/base.css`. It counts only while the page is shown |
 | `text.js` | its words: names, values and questions, one sentence at most |
 | `help.txt` | its topics of Help, one with the id of the page |
 
@@ -494,6 +494,10 @@ come from `/netlab/fields.json`, the catalog of `netlab_model.fields`, so a new 
 language appears without a change of the page. `editing/steps.js` has the fields of the
 recipe steps, and a test compares them with the parameters of NetLab-TopoGen.
 
+A file over 2 MiB comes from `/api/v1/source` with its size and without its text. The page
+then shows `large.js` in place of the editor. It checks the saved file through
+`/api/v1/preview/file` and runs it at that revision, and the draft refuses an edit.
+
 After each change `check.js` sends the text to `/api/v1/preview/drawing`, which builds one
 row, up to the step `upto` if it is given. The answer has the drawing, the rows of the study
 and the `warnings`, each with its place in the text. The last accepted drawing stays while a
@@ -502,6 +506,16 @@ says only whether each is accepted. It is a reading in the background: any other
 stops it, and the page asks again. `/api/v1/preview/changes` lists what the draft changes in
 its file. The libraries and results that a model is read with are chosen by the person, and
 the address keeps them as `libraries` and `results`.
+
+A step `geography_from_census` takes longer than a check may, so no check begins it. The
+checks get the folder of the steps that were built before as `reuse` of `netlab.preview`,
+which then refuses a map that is not there with the rule `explicit-build`. The page shows
+this as **Build the map** and not as an error, and `building.js` asks
+`/api/v1/preview/build` for it. `_step_build.py` runs one such build at a time, with its own
+limit of time and memory, and says at `/preview/build/state` which step it has reached.
+The folder is kept until the workspace is closed. A check links its files into a folder of
+its own, so that it adds nothing to them. A run does not use the folder: it builds the map
+again, so that its record shows all of its steps.
 
 ### Map
 

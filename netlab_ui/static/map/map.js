@@ -200,13 +200,14 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
     marks.replaceChildren(...apart ? [...drawnCables(), ...feet.flatMap(([top, [x, y]]) => [svg("line", { class: "upright", x1: top.x, y1: top.y, x2: x, y2: y }), svg("circle", { class: "foot", cx: x, cy: y, r: 3 })]),
       svg("rect", { class: "plane", width, height, transform: `matrix(${upper.matrix.join(" ")})` }), ...wires] : [...wires, ...drawnCables()],
       ...drawn.filter((_, i) => placed[i].way), ...ways(id), ...names, ...drawn.filter((_, i) => !placed[i].way));
-    const off = now.items.filter(item => !item.spot);
-    tray.hidden = !off.length;
+    // A generated map can have many places without nodes, and the outline lists them.
+    const away = now.items.filter(item => !item.spot), off = away.filter(item => item.nodes.length), bare = away.length - off.length;
+    tray.hidden = !away.length;
     tray.replaceChildren(element("strong", {}, text.noPlace), ...off.slice(0, 40).map(item => {
       const mark = button(item.nodes.length > 1 ? `${item.name} (${item.nodes.length})` : item.name, () => pick(item), { "data-key": item.key, class: isChosen(item) ? "chosen" : null });
       mark.addEventListener("dblclick", () => item.inner && open(item));
       return mark;
-    }), off.length > 40 ? text.more(off.length - 40) : "");
+    }), off.length > 40 ? text.more(off.length - 40) : "", ...[bare && text.bare(bare), now.unplaced && text.undrawn(now.unplaced)].filter(Boolean).map(one => element("span", { class: "note" }, one)));
   }
 
   function drawDiagram(paint, id) {

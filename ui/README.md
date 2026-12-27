@@ -170,9 +170,9 @@ The workspace and `netlab screens` cache checked summaries in
 | --- | --- |
 | Study | Up to 32 rows, one at a time by default |
 | Solve | 60 seconds by default per row, one worker and 3 GiB per row |
-| Recipe build for a run | 30 seconds by default per row |
+| Recipe build for a run | 30 seconds by default per row, 600 seconds with a map from Census data |
 | Draft build | 10 seconds by default |
-| Source in the editor | 2 MiB |
+| Source in the editor | 2 MiB; a larger file is checked and run as it is |
 | Open a run record | 60 seconds and 3 GiB |
 | Read a study or its tables | 300 seconds and 12 GiB |
 | Checked JSON response | 4 MiB for ordinary views, 32 MiB for Study |

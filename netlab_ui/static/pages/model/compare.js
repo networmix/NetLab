@@ -2,22 +2,15 @@
 // variants or values, and the metrics that the runs are compared by.
 import { button, choose, dialog, element, field, form, input, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
-import { flow } from "../../editing/yaml.js";
 import * as study from "../../editing/vary.js";
-import { line, loose } from "./values.js";
+import { line, listed, scalar, typed } from "./values.js";
 import { entry } from "./entry.js";
 import { text } from "./text.js";
 
-const words = text.vary, scalar = value => value !== null && typeof value !== "object";
+const words = text.vary;
 // These are entered in another unit than the file has, or are not one value.
 const special = ["power", "per_mega", "metros", "roles", "pairs", "inside", "cards"];
 
-/** The values of a list that a person typed, or null if fewer than two differ. */
-function listed(said) {
-  const all = said.split(",").map(one => one.trim()).filter(Boolean).map(loose);
-  return all.length > 1 && all.every(scalar) && new Set(all).size === all.length ? all : null;
-}
-const typed = values => values.map(one => typeof one === "string" ? one : flow(one)).join(", ");
 const names = said => [...new Set(said.split(",").map(one => one.trim()).filter(Boolean))];
 
 export function createCompare(desk) {

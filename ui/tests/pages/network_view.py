@@ -9,6 +9,7 @@ import json
 import sys
 from collections.abc import Mapping
 from dataclasses import asdict, fields
+from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -58,6 +59,14 @@ def routes(question):
     return [route.cables for route in found]
 
 
+def census():
+    """The parameters of the Census step, and the description of its settings."""
+    step = builtin_steps()["geography_from_census"]
+    settings = files("netlab_topogen").joinpath("schemas", "geography_settings.json")
+    schema = json.loads(settings.read_text(encoding="utf-8"))
+    return {"files": step.files, "options": step.option_names(), "settings": schema}
+
+
 def answer(question):
     if isinstance(question, str):
         return drawing(built(question))
@@ -65,6 +74,8 @@ def answer(question):
         return routes(question)
     if question == {"fields": True}:
         return [asdict(one) for one in netlab_model.fields()]
+    if question == {"census": True}:
+        return census()
     if "study" in question:
         return studied(question["study"])
     if "recipe" in question:

@@ -99,6 +99,8 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       clearTimeout(timer);
       timer = setTimeout(run, delay);
     },
+    /** Asks once more about the same text, because NetLab can say something else now. */
+    again() { answered = null; this.start(); },
     /** Asks again when files that the answered text was read with have another version now, and gives their names. */
     async look() {
       const before = answered, now = question();
