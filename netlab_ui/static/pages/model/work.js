@@ -64,7 +64,9 @@ export function createWork(host, app) {
   host.append(page);
 
   let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, moved = null, outdated = null, saving = null, given = 0, options = standard;  // `wanted` is the object of the card under its new name, once it is drawn.
-  const state = () => app.state, json = () => (draft.file ?? "").endsWith(".json");
+  let modelPlace = null, modelState = {};
+  const onModel = () => modelPlace === app.place && !modelPlace?.aborted;
+  const state = () => onModel() ? app.state : modelState, json = () => (draft.file ?? "").endsWith(".json");
   const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
   const readOnly = () => json() || recording();
 
@@ -211,9 +213,13 @@ export function createWork(host, app) {
   const check = createCheck(app.request, question, {
     saving: () => saving,
     onStale() { drawingKey = null; ways.forget(); forms.close(); seen.drop(); },
-    onWait() { app.refresh(); if (!check.waiting) takeWaiting(side); },
-    onMissingRow() { held = null; app.move({ row: null }, { replace: true }); },
-    onRow(at, issue) { built.set(at, issue); if (issue && !desk.partial) paint(); else app.refresh(); },
+    onWait() { app.refresh(); if (onModel() && !check.waiting) takeWaiting(side); },
+    onMissingRow() {
+      held = null;
+      if (onModel()) app.move({ row: null }, { replace: true });
+      else { row = 0; check.start(); }
+    },
+    onRow(at, issue) { built.set(at, issue); if (onModel() && issue && !desk.partial) paint(); else app.refresh(); },
     onAnswer({ answer, issues: said, read }, asked) {
       valid = !said;
       drawingKey = answer ? keyOf(asked) : null;
@@ -227,15 +233,15 @@ export function createWork(host, app) {
         desk.view = modelView(answer, source.draft);
         held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
         // The page draws the variant that a person chose, also when it has another number now.
-        if (next !== row) queueMicrotask(() => app.move({ row: next ? String(next) : null }, { replace: true }));
+        if (next !== row) queueMicrotask(() => { if (onModel()) app.move({ row: next ? String(next) : null }, { replace: true }); });
         desk.partial = upto() !== null;
         map.replace(answer, { whole: first, read: desk.view });
         const item = wanted && wanted.from === state().select && map.level.items.find(one => samePath(one.path, wanted.path));
         wanted = null;
-        if (item) goOn(objectOf(item));
+        if (item && onModel()) goOn(objectOf(item));
       }
       map.lock(!valid || readOnly());
-      paint();
+      if (onModel()) paint();
       // The network after a chosen step has no questions yet.
       const questions = desk.partial ? Object.entries(source.draft.section("questions")).map(([name, one]) => ({ name, type: one?.type })) : desk.view.questions;
       const { partial } = desk, accepted = valid, others = built;
@@ -362,6 +368,8 @@ export function createWork(host, app) {
 
   /** Draws the page for a state of its address. The draft has the file of that state. */
   function show(now, visit) {
+    modelPlace = app.place;
+    modelState = now;
     const file = draft.file ?? "";
     // The steps of Undo belong to one opening of one file. A new model that was just saved has a name now, and keeps them.
     if (!ready || source.text !== draft.text || opening !== draft.opening || shownFile && shownFile !== file) {
@@ -422,6 +430,15 @@ export function createWork(host, app) {
     }
   });
   const onRun = act((mine, visit) => run(app, mine, options, visit));
+  const checkNeeded = () => unfinished() ? text.held.field : text.held.check;
+  const runProblem = answer => answer ? obstacle(answer) : checkNeeded();
+  function runAction(answer = seen.answer, problem = runProblem(answer)) {
+    const some = answer && !answer.study && chosen(answer, options);
+    return {
+      id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true,
+      about: problem ?? (some ? text.run.some(some.length, answer.questions.length) : text.run.tip), disabled: app.running || problem !== null, waits: answer ? null : problem, run: onRun,
+    };
+  }
   /** Saves the text on the page. A field that is being typed in is left first, so that its value is in the text. */
   const keep = run => visit => {
     typing?.blur();
@@ -442,17 +459,16 @@ export function createWork(host, app) {
 
   return {
     show,
+    watchRun: signal => check.watch(signal),
+    runAction,
     menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: onCopy, disabled: !kept.ready }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],
     actions() {
-      const { answer } = seen, waits = answer ? null : unfinished() ? text.held.field : text.held.check, problem = answer ? obstacle(answer) : waits, some = answer && !answer.study && chosen(answer, options);
+      const { answer } = seen, problem = runProblem(answer);
       return [
         { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo") && !unfinished(), run: source.undo },
         { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
         { id: "save", label: text.actions.save, disabled: recording() || !(draft.changed || typed()) || !kept.ready, waits: halfway() ? text.held.field : null, run: onSave },
-        {
-          id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true,
-          about: problem ?? (some ? text.run.some(some.length, answer.questions.length) : text.run.tip), disabled: app.running || problem !== null, waits, run: onRun,
-        },
+        runAction(answer, problem),
         { id: "options", icon: "⋯", label: text.run.options, disabled: problem !== null, run: () => askOptions(app, answer, options, next => { options = next; app.refresh(); }) },
       ];
     },

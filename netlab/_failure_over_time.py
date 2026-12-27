@@ -1,8 +1,9 @@
-"""Write the time question for one static failure case."""
+"""Write the question that follows the failures of a placement over time."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import ceil, isfinite
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
         Change,
         Model,
         Number,
+        Picked,
         Request,
         Table,
         TimedFault,
@@ -48,6 +50,10 @@ class TimeQuestion:
     element address, the optional `field` for a field, and `after` for the
     value. A change with `after=None` is a field to fill in before saving.
     Its timing fact has `required=True`. `times` includes the selected horizon.
+
+    `runs` counts the failures that the question follows, each in a run of its
+    own. Each failure study adds one run without failures.
+
     `convergence` is the time by which forwarding is stable, if these times alone
     tell it: with shortest paths, one value for all routers and no controller.
     """
@@ -56,6 +62,7 @@ class TimeQuestion:
     exists: bool
     changes: tuple[Change, ...]
     times: tuple[QuestionTime, ...]
+    runs: int
     convergence: int | float | None = None
 
 
@@ -128,8 +135,6 @@ def check_placement(
     NetLab-Model knows this from the question and the causes, which
     `failure_members` has checked, and no other model is built.
     """
-    from netlab_model import Refused, time_question_refusal
-
     picks = [
         (
             cast(Any, cause["effect"]),
@@ -138,6 +143,12 @@ def check_placement(
         for cause in causes
         if (domain := cast(Mapping, cause["element"]).get("domain")) is not None
     ]
+    _check_followed(model, question, picks)
+
+
+def _check_followed(model: Model, question: str, picks: Iterable[Picked]) -> None:
+    from netlab_model import Refused, time_question_refusal
+
     if (reason := time_question_refusal(model, question, picks)) is not None:
         raise Refused((replace(reason, rule=NO_TIME_QUESTION),))
 
@@ -174,24 +185,64 @@ def _plain_number(value: Number) -> int | float:
     return exact.numerator if exact.denominator == 1 else float(value)
 
 
-def _fixed_fault(request: Request) -> TimedFault | None:
+def _faults(request: Request) -> tuple[TimedFault, ...]:
+    """What fails at time zero, for each run with a failure of its own.
+
+    Empty if anything else happens during the runs.
+    """
     time = request.time
     assert time is not None
     if time.outages or time.processes or time.maintenance or time.campaigns:
-        return None
-    runs = [
-        run for study in request.studies for run in study.time_runs if not run.control
-    ]
-    return runs[0].initial if len(runs) == 1 else None
-
-
-def _failure_key(request: Request) -> frozenset | None:
-    fault = _fixed_fault(request)
-    if fault is None:
-        return None
-    return frozenset(
-        (effect, kind, target) for effect, (_, kind, target) in fault.causes
+        return ()
+    return tuple(
+        run.initial
+        for study in request.studies
+        for run in study.time_runs
+        if run.initial.causes
     )
+
+
+def _together(picks: Iterable[Picked]) -> frozenset:
+    """What fails together, whichever failure of the model names it."""
+    return frozenset((effect, kind, target) for effect, (_, kind, target) in picks)
+
+
+def _followed(request: Request) -> list[Counter[frozenset]]:
+    """The failures of each policy of a question over time, by the number of runs."""
+    if not _faults(request):
+        return []
+    return [
+        Counter(
+            _together(run.initial.causes)
+            for run in study.time_runs
+            if run.initial.causes
+        )
+        for study in request.studies
+    ]
+
+
+def _same_runs(one: list[Counter[frozenset]], other: list[Counter[frozenset]]) -> bool:
+    """Whether two questions simulate the same policy by policy, in any order."""
+
+    def policies(laws: list[Counter[frozenset]]) -> Counter[frozenset]:
+        return Counter(frozenset(law.items()) for law in laws)
+
+    return policies(one) == policies(other)
+
+
+def _static_sets(model: Model, question: str) -> tuple[list[set], tuple[Picked, ...]]:
+    """The failures of each policy of a placement, and all that fails in them."""
+    from netlab_model import ask
+
+    laws, picks = [], {}
+    for study in ask(model, question).studies:
+        cases, sets = study.cases, set()
+        laws.append(sets)
+        for causes, weights in zip(cases.causes, cases.cause_weights, strict=True):
+            picks.update(dict.fromkeys(causes))
+            sets.update(_together(causes[i] for i in chosen) for chosen, _ in weights)
+        sets.discard(frozenset())
+    return laws, tuple(picks)
 
 
 def _stated(table: Table, row: int, field: str) -> bool:
@@ -328,12 +379,21 @@ def _components(nodes: Sequence[int], edges: Sequence[tuple[int, int]]) -> int:
 
 
 def _open_r_window(request: Request, maxima: Mapping[str, Fraction]) -> Fraction:
-    from netlab_model import State, TimeCaseResolver, case_capacities
+    from netlab_model import TimeCaseResolver
 
-    fault = _fixed_fault(request)
-    assert fault is not None
+    resolver = TimeCaseResolver(request.model)
+    return max(
+        _fault_window(request, maxima, resolver.resolve((fault,)).failures)
+        for fault in _faults(request)
+    )
+
+
+def _fault_window(
+    request: Request, maxima: Mapping[str, Fraction], failed: Any
+) -> Fraction:
+    from netlab_model import State, case_capacities
+
     model, network = request.model, request.network
-    failed = TimeCaseResolver(model).resolve((fault,)).failures
     remaining = case_capacities(model, network, failed.circuits)
     broken = set(failed.links)
     broken.update(row for row, capacities in remaining.items() if not any(capacities))
@@ -429,15 +489,19 @@ def _default_horizon(request: Request, times: tuple[QuestionTime, ...]) -> int:
 def failure_over_time(
     model: Model,
     question: str,
-    causes: Sequence[Mapping[str, object]],
+    causes: Sequence[Mapping[str, object]] | None = None,
     *,
     horizon: Number | None = None,
 ) -> TimeQuestion:
-    """Prepare additions for one timed failure from a static placement.
+    """Prepare additions that follow the failures of a static placement over time.
 
-    Pass one simultaneous set of causes in the form returned by `Case.causes`.
-    When the case combines several distinct cause sets, pick one entry of
-    `Case.cause_weights`. Every supplied cause takes effect at time zero. If the
+    Without `causes`, the question follows every failure of the placement, each in
+    a run of its own. It names the same records of `failures` and has the same
+    draws, so `RunExplorer.failures` finds the run of each static case.
+
+    For one failure, pass one simultaneous set of causes in the form returned by
+    `Case.causes`. When the case combines several distinct cause sets, pick one
+    entry of `Case.cause_weights`. Every failure takes effect at time zero. If the
     file already asks this question, return its name with no changes.
 
     The horizon is in the model's time unit. Its default allows time for
@@ -462,7 +526,9 @@ def failure_over_time(
         or horizon <= 0
     ):
         _refuse("range", "The horizon must be a positive finite time")
-    if not causes or any(not isinstance(cause, Mapping) for cause in causes):
+    if causes is not None and (
+        not causes or any(not isinstance(cause, Mapping) for cause in causes)
+    ):
         _refuse("invalid-failure", "Choose at least one failure of the case")
     if (
         not isinstance(question, str)
@@ -470,8 +536,14 @@ def failure_over_time(
     ):
         _refuse("invalid-question", f"No question named {question!r}")
     question = question.removeprefix("/")
-    members = failure_members(model, causes)
-    check_placement(model, question, causes)
+    members = None if causes is None else failure_members(model, causes)
+    check_placement(model, question, causes or ())
+    expected: list[set] = []
+    if causes is None:
+        expected, picks = _static_sets(model, question)
+        _check_followed(model, question, picks)
+        if not any(expected):
+            _refuse("invalid-failure", f"{question} has no failures", question)
 
     row = model.questions.row(question)
     table = model.questions
@@ -502,17 +574,29 @@ def failure_over_time(
             "invalid-question", "Cannot copy the written demand selection", question
         )
     prefix = question.replace("/", "-")
-    failure_name = _free_name(failures, f"{prefix}-case")
     question_name = _free_name(questions, f"{prefix}-over-time")
-    failure = {"modes": [{"weight": 1, "failures": members}]}
+    changes: list[Change] = []
+    if members is None:
+        chosen = {
+            field: original[field]
+            for field in ("failures", "iterations", "seed")
+            if field in original
+        }
+    else:
+        failure_name = _free_name(failures, f"{prefix}-case")
+        failure = {"modes": [{"weight": 1, "failures": members}]}
+        failures[failure_name] = failure
+        changes.append(Change("failures", failure_name, "added", after=failure))
+        chosen = {"failures": failure_name}
     written_horizon = None if horizon is None else _plain_number(horizon)
     timed = {
         "type": "loss_over_time",
         "demands": demands,
-        "failures": failure_name,
+        **chosen,
         "horizon": written_horizon if written_horizon is not None else 1,
     }
-    failures[failure_name], questions[question_name] = failure, timed
+    questions[question_name] = timed
+    changes.append(Change("questions", question_name, "added", after=timed))
     spf_changes: list[Change] = []
     for domain in resolved_network(model).routing_domains:
         domain_row = domain.row
@@ -537,11 +621,19 @@ def failure_over_time(
             "The written demand selection did not give the same demands",
             question,
         )
-    expected = _failure_key(prepared)
-    if not expected or len(expected) != len(members):
+    followed = _followed(prepared)
+    if members is not None and [len(one) for law in followed for one in law] != [
+        len(members)
+    ]:
         _refuse(
             "ambiguous-failure",
             "The supplied elements do not identify one exact set of failures",
+        )
+    if members is None and [set(law) for law in followed] != expected:
+        _refuse(
+            "invalid-question",
+            "The question over time did not give the same failures",
+            question,
         )
     missing_spf = {change.address for change in spf_changes}
     # Model binds the SPF timer when asking an Open/R question. Use the same
@@ -561,7 +653,7 @@ def failure_over_time(
         assert old.time is not None
         if (
             same_traffic(lookup, question, other)
-            and _failure_key(old) == expected
+            and _same_runs(_followed(old), followed)
             and (horizon is None or old.time.horizon == prepared.time.horizon)
         ):
             times = _times(old, missing_spf=missing_spf)
@@ -579,6 +671,7 @@ def failure_over_time(
                         True,
                     ),
                 ),
+                len(_faults(old)),
                 _known_convergence(times),
             )
 
@@ -587,15 +680,10 @@ def failure_over_time(
         # An absent propagation reading contributes no estimate. Ask uses the
         # model's own delay checks when the selected routing protocol needs it.
         timed["horizon"] = _default_horizon(prepared, times)
-    changes = (
-        Change("failures", failure_name, "added", after=failure),
-        Change("questions", question_name, "added", after=timed),
-        *spf_changes,
-    )
     return TimeQuestion(
         question_name,
         False,
-        changes,
+        (*changes, *spf_changes),
         (
             *times,
             QuestionTime(
@@ -606,6 +694,7 @@ def failure_over_time(
                 horizon is not None,
             ),
         ),
+        len(_faults(prepared)),
         _known_convergence(times),
     )
 

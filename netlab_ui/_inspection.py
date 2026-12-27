@@ -274,7 +274,7 @@ def _missing_time(error: Exception) -> str | None:
 
 
 def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
-    """The model of a draft and the question that follows one failure of it over time.
+    """The model of a draft and the question that follows its failures over time.
 
     A model without the times of a simulation gives no question but what it lacks.
     """
@@ -299,7 +299,7 @@ def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
     }
     about |= _recorded_changes(model, own, options)
     try:
-        found = failure_over_time(model, options["question"], options["causes"])
+        found = failure_over_time(model, options["question"], options.get("causes"))
     except Refused as error:
         if (missing := _missing_time(error)) is None:
             raise
@@ -362,7 +362,7 @@ def _check_over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
 
 
 def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
-    """Name the question that follows a failure of a draft over time, and its changes."""
+    """Name the question that follows failures of a draft over time, and its changes."""
     from netlab_model import fields
 
     from ._changes import _plain
@@ -381,6 +381,7 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
         **about,
         "question": found.question,
         "exists": found.exists,
+        "runs": found.runs,
         "convergence": _plain(found.convergence),
         "changes": [
             {
@@ -529,6 +530,23 @@ def _render(operation: str, values: tuple) -> dict:
         return {"revision": revision, "screen": screen}
     if operation in {"screen_summary", "screen_view", "screen_composition"}:
         return _screen(operation, values)
+    if operation == "screen_network":
+        from netlab.views import screen_cache
+
+        from ._changes import model_changes
+
+        directory, before, after = values
+        with screen_cache.record_allocations():
+            return model_changes(
+                screen_cache.comparison_model(before, directory),
+                screen_cache.comparison_model(after, directory),
+                group_fields=True,
+                count_fields=True,
+                omit_kinds=frozenset(
+                    {"questions", "failures", "maintenance", "campaigns", "health"}
+                ),
+                merge_link_members=True,
+            )
     if operation == "source":
         return _source(*values)
     if operation == "revision":
@@ -595,11 +613,15 @@ def _screen(operation: str, values: tuple) -> dict:
     staging, *args = values
 
     def checked(
-        artifact: Artifact, revision: str | None, receipt: str | None = None
+        artifact: Artifact,
+        revision: str | None,
+        receipt: str | None = None,
+        *,
+        staged: str | None = None,
     ) -> Any:
         target = staging / "screen.run.json"
         try:
-            file_sha256 = _snapshot(artifact, target)
+            file_sha256 = staged or _snapshot(artifact, target)
             if revision is not None and file_sha256 != revision:
                 raise ScreenConflict("Records changed")
             try:
@@ -645,27 +667,43 @@ def _screen(operation: str, values: tuple) -> dict:
             screen_cache.write_part("composition", file_sha256, receipt, result)
             return result
         if operation == "screen_summary":
-            artifact, revision, receipt, report = args
-            file_sha256 = artifact.read() if revision is None else revision
-            cached = screen_cache.read_summary(file_sha256, report, receipt)
-            if cached is not None:
-                if revision is not None and artifact.read() != revision:
+            artifact, revision, receipt, report, *directory = args
+            target = staging / "screen.run.json"
+            file_sha256 = _snapshot(artifact, target)
+            try:
+                if revision is not None and file_sha256 != revision:
                     raise ScreenConflict("Records changed")
-                return cached
-            with screen_cache.record_allocations():
-                try:
-                    run, file_sha256 = checked(artifact, file_sha256, receipt)
-                except WorkspaceError as error:
-                    if receipt is not None:
-                        # The workspace needs the checked file's identity even on refusal.
-                        error.issues.append({"_file_sha256": file_sha256})
-                    raise
-                packed = {
-                    **screen_summary(run, report=report),
-                    "_file_sha256": file_sha256,
-                }
-            screen_cache.write_summary(file_sha256, report, packed)
-            return packed
+                cached = screen_cache.read_summary(file_sha256, report, receipt)
+                if cached is not None:
+                    model = cached.get("model_digest")
+                    if (
+                        not directory
+                        or model is None
+                        or screen_cache.has_model(model, directory[0])
+                    ):
+                        return cached
+                with screen_cache.record_allocations():
+                    try:
+                        run, _ = checked(
+                            artifact, file_sha256, receipt, staged=file_sha256
+                        )
+                    except WorkspaceError as error:
+                        if receipt is not None:
+                            # The workspace needs the checked file's identity even on refusal.
+                            error.issues.append({"_file_sha256": file_sha256})
+                        raise
+                    if directory:
+                        screen_cache.remember_model(run, directory[0])
+                    if cached is not None:
+                        return cached
+                    packed = {
+                        **screen_summary(run, report=report),
+                        "_file_sha256": file_sha256,
+                    }
+                screen_cache.write_summary(file_sha256, report, packed)
+                return packed
+            finally:
+                target.unlink(missing_ok=True)
         (
             action,
             request,
@@ -719,8 +757,39 @@ def _screen(operation: str, values: tuple) -> dict:
         if action == "study":
             return study_view(study, load=load, **request)
         if action == "variants":
+            pending: set[tuple[str, str]] = set()
             if (beside := request.pop("other", None)) is not None:
-                rows, expected, report, plan_receipts, unavailable = beside
+                rows, expected, report, plan_receipts, unavailable, _ = beside
+                known = request.pop("_network_results", {})
+
+                def compare_networks(before: str, after: str) -> dict | None:
+                    left, right = (before, after) if before < after else (after, before)
+                    pair = (left, right)
+                    result = known.get(pair)
+                    if result is None and pair not in pending:
+                        result = screen_cache.read_part(
+                            "network-v1", left + right, right
+                        )
+                        if result is not None:
+                            known[pair] = result
+                    if result is None:
+                        pending.add(pair)
+                    if result is None or before == left or "fields" not in result:
+                        return result
+                    reverse = {"added": "removed", "removed": "added"}
+                    fields = [
+                        {**item, "status": reverse.get(item["status"], item["status"])}
+                        for item in result["fields"]
+                    ]
+                    return {
+                        **result,
+                        "fields": sorted(
+                            fields,
+                            key=lambda one: (one["kind"], one["field"], one["status"]),
+                        ),
+                    }
+
+                request["network_changes"] = compare_networks
                 request["other"] = ScreenStudy.from_summaries(
                     rows,
                     expected=expected,
@@ -728,7 +797,10 @@ def _screen(operation: str, values: tuple) -> dict:
                     plan_receipts=plan_receipts,
                     unavailable=unavailable,
                 )
-            return variants_view(study, **request)
+            reply = variants_view(study, **request)
+            if pending:
+                reply["_network_pending"] = sorted(pending)
+            return reply
         missing: list[dict] = []
         csv_metadata: dict = {}
         view = table_view(

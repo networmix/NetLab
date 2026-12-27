@@ -14,6 +14,9 @@ span.go { opacity: .45; }
 .case .events a { display: inline-block; min-height: var(--control-least); margin-right: var(--space-2); }
 .case .events [aria-current] { font-weight: 600; }
 .strip { display: block; width: 100%; height: 26px; margin-top: var(--space-2); border-bottom: 1px solid var(--line); cursor: pointer; }
+.whole-run .scale { position: relative; height: 18px; color: var(--muted); font-size: var(--text-mark); }
+.whole-run .scale span { position: absolute; top: 0; }
+.whole-run .scale .unit { right: 0; padding-left: var(--space-2); background: var(--surface); }
 .strip .part { fill: var(--accent-light); }
 .strip .peaks { fill: var(--lost); }
 .strip .here { stroke: var(--ink); stroke-width: 2; }

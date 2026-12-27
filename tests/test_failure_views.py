@@ -19,6 +19,8 @@ from netlab import (
 from netlab._question_traffic import traffic_of
 from netlab._screen_data import pack_summary, summarize, unpack_summary
 from netlab._screen_groups import FailureGroups
+from netlab.artifacts import fingerprint
+from netlab.run_record import _content_digest
 from netlab.views import RunExplorer
 
 pytest.importorskip("netlab_sim")
@@ -302,17 +304,22 @@ def test_arpanet_loses_a_third_before_convergence(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("source", "destination", "expected"),
+    ("cut", "source", "destination", "expected"),
     [
         # The old BBN-2 table points at the cut. The old BBN and MIT tables
         # each send traffic back to their predecessor on the new path.
-        ("BBN-2", "RAND", {"BBN-2", "BBN", "MIT"}),
+        ("bbn-2-rand", "BBN-2", "RAND", {"BBN-2", "BBN", "MIT"}),
         # Either UCLA or RAND suffices. UCLA is first from the source.
-        ("UCLA", "MIT", {"UCLA"}),
+        ("bbn-2-rand", "UCLA", "MIT", {"UCLA"}),
+        # AMES alone still loses half the demand. SRI alone delivers it all.
+        ("illinois-utah", "AMES", "CARNEGIE", {"SRI"}),
     ],
 )
-def test_last_updates_for_one_arpanet_demand(tmp_path, source, destination, expected):
+def test_last_updates_for_one_arpanet_demand(
+    tmp_path, cut, source, destination, expected
+):
     model = yaml.safe_load((_MODELS / "arpanet.yaml").read_text())
+    model["failures"]["one-link"]["links"] = cut
     model["demands"] = {
         "one": {"source": source, "destination": destination, "rate": 2}
     }
@@ -325,6 +332,48 @@ def test_last_updates_for_one_arpanet_demand(tmp_path, source, destination, expe
     for one in updates:
         assert (one["at"], one["flows"], one["leaf"]) == ("12", 1, ["one", 0])
         assert one["steps"][-1]["node"] == one["node"]
+
+
+def test_last_updates_keep_the_steps_of_the_example_demand(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    # C already reaches B via D, so only A needs to update.
+    model["network"]["links"]["cd"]["metric"] = 4
+    model["demands"]["extra"] = {"source": "A", "destination": "B", "rate": 1}
+    model["failures"]["one-link"] = {"links": "ab"}
+    model["questions"] = {"timed": dict(model["questions"]["timed"], demands="**")}
+    _publish(tmp_path, model, **_ALL)
+
+    # Sim groups a router's changes by cause. Give its two destinations
+    # separate changes at the same instant, only one with recorded steps.
+    path = tmp_path / "failures.run.json"
+    record = json.loads(path.read_text())
+    (outcome,) = record["questions"]
+    document = outcome["observation"]["document"]
+    runs = document["answers"][0]["result"]["studies"][0]["runs"]
+    changes = runs[-1]["recovery"]["changes"]
+    change = next(row for row in changes if row["node"] == "A")
+    routes = {route["destination"]: route for route in change["routes"]}
+    change["routes"] = [routes["D"]]
+    changes.insert(
+        changes.index(change) + 1,
+        {
+            "instant": change["instant"],
+            "node": "A",
+            "cause": "unknown",
+            "routes": [routes["B"]],
+        },
+    )
+    outcome["expected"]["answer_sha256"] = fingerprint(document)
+    record["content_sha256"] = _content_digest(record)
+    path.write_text(json.dumps(record))
+
+    explorer = RunExplorer(read_run(path))
+    (row,) = explorer.failures()["list"]["rows"]
+    time = explorer.failure("timed", run=row["case"])["time"]
+    (update,) = time["last_updates"]
+    assert (update["node"], update["flows"], update["leaf"]) == ("A", 2, ["big", 0])
+    assert not time["last_updates_overlap"]
+    assert update["steps"][-1]["node"] == "A"
 
 
 def test_the_new_split_at_was_still_needs_the_update_at_atl(tmp_path):

@@ -1226,10 +1226,14 @@ def link(page: Page | Locator, name: str | re.Pattern[str]) -> Locator:
     return page.get_by_role("link", name=name, exact=True)
 
 
-def model_file(page: Page, name: str) -> None:
+def open_file(page: Page, name: str) -> None:
     page.locator("button[data-action=file]").click()
     menu = page.get_by_role("menu", name="Files")
     menu.get_by_role("menuitem", name=name, exact=True).click()
+
+
+def model_file(page: Page, name: str) -> None:
+    open_file(page, name)
     expect(button(page, name)).to_be_visible()
 
 
@@ -1439,7 +1443,10 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             browser, entrypoint, root / f"study-{width}", plan.parent
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
-            model_file(page, plan.name)
+            open_file(page, plan.name)
+            expect(button(page, "study.yaml")).to_have_attribute(
+                "title", f"study.yaml\n{plan.name}"
+            )
             link(page.get_by_role("main"), "Study").click()
             progress(page, "2 of 2 runs finished")
             baseline = page.get_by_role("combobox", name="Baseline", exact=True)
@@ -1567,7 +1574,9 @@ def check_later_runs(
         expect(table(page, "Questions")).to_be_visible(timeout=JOB_WAIT)
         assert opened_record(page) != first
         page.goto(address, wait_until="domcontentloaded")
-        expect(button(page, first)).to_be_visible()
+        expect(button(page, "first.yaml")).to_have_attribute(
+            "title", f"first.yaml\n{first}"
+        )
         expect(loads.get_by_role("cell", name="10", exact=True).first).to_be_visible()
         expect(page).to_have_url(address)
     print("PASS a Case and recomputed loads survive a later publication", flush=True)
@@ -2167,6 +2176,34 @@ def check_record_header(
                 re.compile(rf"record={re.escape(expected)}(?:&|$)"), timeout=JOB_WAIT
             )
             expect(file).to_have_text(re.compile(r"^network\.yaml"))
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
+            model_file(page, model.name)
+            button(page, "YAML").click()
+            editor = page.get_by_role("textbox", name="Source text")
+            before = model.read_text(encoding="utf-8")
+            changed = f"# Checked draft at {width} px\n{before}"
+            replace_source(editor, changed)
+            expect(page.locator("footer.status")).to_contain_text("Not saved")
+            screen(page, f"results?record={record.name}")
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
+            assert model.read_text(encoding="utf-8") == before
+            with (
+                page.expect_response("**/api/v1/save") as saved,
+                page.expect_response("**/api/v1/jobs") as started,
+            ):
+                run.click()
+            assert saved.value.ok and started.value.ok
+            assert saved.value.request.post_data_json["text"] == changed
+            assert (
+                started.value.request.post_data_json["model"]["revision"]
+                == saved.value.json()["revision"]
+            )
+            assert model.read_text(encoding="utf-8") == changed
+            expected = started.value.json()["rows"][0]["id"]
+            expect(page).to_have_url(
+                re.compile(rf"record={re.escape(expected)}(?:&|$)"), timeout=JOB_WAIT
+            )
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
     print(
         "PASS the record header names and reruns the recorded model at both widths",
         flush=True,
@@ -2401,7 +2438,7 @@ def check_frame_switch(
         expect(notice).to_contain_text("The run has finished.")
         page.get_by_role("button", name="Save", exact=True).click()
         save = page.get_by_role("dialog", name="Save the model")
-        save.get_by_role("textbox", name="File name").fill("retained.yaml")
+        save.get_by_role("textbox", name="File name").fill("retained")
         save.get_by_role("button", name="Save", exact=True).click()
         expect(file).to_have_attribute("title", "retained.yaml")
         expect(page.locator("footer.status")).to_contain_text("Saved")

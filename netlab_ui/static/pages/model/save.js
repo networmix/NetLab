@@ -10,7 +10,8 @@ function name(app, mine, visit, { title, label, first }) {
   let saved = null;
   return new Promise(done => {
     const box = input({ value: first }), sheet = dialog(title, form("", [field(text.save.name, box)], label, [button(text.cancel, () => sheet.close())], async () => {
-      const wanted = box.value.trim();
+      const entered = box.value.trim();
+      const wanted = /\.ya?ml$/.test(entered) ? entered : `${entered}.yaml`;
       if (!/^[^/\\]+\.ya?ml$/.test(wanted)) return text.save.form;
       if (files.project.files.some(one => one.name === wanted)) return text.taken(wanted);
       let made;

@@ -30,6 +30,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))]);
   let styled = null;  // The style of the page on the screen.
+  let model = null;
   const last = {};  // The address that a section showed last, so that its tab returns to it.
   const stage = createStage(request, staged);
   let draftCheck = new AbortController();
@@ -134,7 +135,9 @@ export async function openFrame(root, { transport, files, pages }) {
     counts(style, false);
     const node = element("section", { class: `page ${id}`, hidden: "" });
     host.append(node);
-    return { node, style, ...mount(node, app) };
+    const page = { node, style, ...mount(node, app) };
+    if (id === "model") model = page;
+    return page;
   }
 
   /** What the page shows has changed: another file is being read, has been read, or could not be. */
@@ -234,7 +237,10 @@ export async function openFrame(root, { transport, files, pages }) {
       }
     }
     loading = false;
-    if (stage.shown === target) recordRun.check(target.record, stage.place);
+    if (stage.shown === target) {
+      if (draftRun(target.record)) model.watchRun(stage.place);
+      else recordRun.check(target.record, stage.place);
+    }
     refresh();
   }
 
@@ -277,12 +283,20 @@ export async function openFrame(root, { transport, files, pages }) {
   const logo = () => element("span", { class: "logo", "aria-hidden": "true" }, "N");
   const iconButton = (label, sign, run) => button(sign, run, { class: "icon", title: label, "aria-label": label });
 
-  /** Runs an action of the page if it is possible at this moment. One that is off tells why, if it can. */
+  /** A record of the model in the editor can run that same checked draft. */
+  function draftRun(record) {
+    return record?.source?.id && record.source.id === draft.id ? model?.runAction?.() : null;
+  }
+
   function resultAction() {
     const { record } = stage.shown ?? {};
+    const action = draftRun(record);
+    if (action) return { ...action, status: [draft.changed ? text.unsaved : text.saved,
+      action.waits ?? (action.disabled && !jobs.running ? action.about : text.run.good)] };
     return recordRun.action(record, stage.place, draft.changed && draft.file === record?.source?.name, jobs.running);
   }
 
+  /** Runs an action of the page if it is possible at this moment. One that is off tells why, if it can. */
   function press(id) {
     const now = !switching && stage.usable && (id === "run" && resultAction() || current?.actions?.().find(one => one.id === id));
     if (now && !now.disabled) attempt(() => now.run(stage.visit)); else if (now?.waits) say(now.waits);

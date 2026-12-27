@@ -231,6 +231,9 @@ class ScreenRow:
     scalars: Mapping[str, ScalarReading] = field(default_factory=dict)
     availability: list[list[float]] | None = None
     unread: str | None = None
+    question_facts: Object = field(default_factory=dict)
+    question_inventory: Object = field(default_factory=dict)
+    model_digest: str | None = None
 
 
 def screen_source_fact(run: Run) -> Object | None:
@@ -485,6 +488,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     from ._screen_claims import measured_readings, plan_readings
     from ._screen_cost import summarize_cost
     from ._screen_losses import loss_facts
+    from ._screen_questions import question_facts
     from .views import issues_view
 
     doc = _published(run)
@@ -580,6 +584,8 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         {} if measured is None else scalar_facts(measured, report or {}),
         None if measured is None else curve_facts(measured),
         unread,
+        *question_facts(run, report or {}),
+        (doc.get("provenance", {}).get("model") or {}).get("sha256"),
     )
 
 
@@ -629,6 +635,9 @@ def pack_summary(row: ScreenRow) -> Object:
         scalars={name: pack_scalar(item) for name, item in row.scalars.items()},
         availability=row.availability,
         unread=row.unread,
+        question_facts=row.question_facts,
+        question_inventory=row.question_inventory,
+        model_digest=row.model_digest,
         observations=[
             dict(
                 ref=[
@@ -846,4 +855,7 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
         else {name: unpack_scalar(item) for name, item in row["scalars"].items()},
         None if group is not None else row["availability"],
         row["unread"],
+        {} if group is not None else row["question_facts"],
+        {} if group is not None else row["question_inventory"],
+        row["model_digest"],
     )

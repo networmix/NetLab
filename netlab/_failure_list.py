@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from netlab_model import fraction_text
 
-from ._question_traffic import case_failures, run_failure, same_traffic
+from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
 from .metrics.model import _published as published
@@ -148,6 +148,8 @@ class Failure:
     timed: Followed | None = None
     others: list[Followed] = field(default_factory=list)
     """The other runs with the same elements down."""
+    sets: dict[FailureKey, bool] = field(default_factory=dict)
+    """Each set of causes that alone leads to a static case, and whether a run has it."""
     by_run: bool = False
     """Whether ``timed`` is the run that somebody named, and not one chosen here."""
     stretch: Fraction | None = None
@@ -157,6 +159,11 @@ class Failure:
     def runs(self) -> tuple[Followed, ...]:
         """All runs over time that followed this failure."""
         return () if self.timed is None else (self.timed, *self.others)
+
+    @property
+    def simulated_whole(self) -> bool:
+        """Whether runs over time followed every set of causes of the failure."""
+        return self.timed is not None and all(self.sets.values())
 
     def answered_by(self, run: Followed) -> Failure:
         """This failure as one of its runs has it."""
@@ -287,6 +294,7 @@ def _static_lists(
             rows.append(one)
             for failure in case_failures(case):
                 failing.setdefault(failure, one)
+                one.sets[failure] = False
             if whole:
                 failing[None, ()] = one
         healthy = rows.pop(0) if rows and rows[0].healthy else None
@@ -388,28 +396,29 @@ def _join(listed: FailureList, failing: dict, timed: FailureList) -> bool:
         assert one.timed is not None
         if not one.timed.one_state:
             return False
-        if (
-            twin := failing.get(run_failure(one.timed.run, one.timed.steps[0].causes))
-        ) is None:
+        failure = run_failure(one.timed.run, one.timed.steps[0].causes)
+        if (twin := failing.get(failure)) is None:
             complete = False
             continue
-        pairs.append((twin, one.timed))
+        pairs.append((twin, one.timed, failure))
     # Any two questions have the network without failures in common, and it joins nothing.
-    if all(twin.healthy for twin, _ in pairs):
+    if all(twin.healthy for twin, _, _ in pairs):
         return False
     # So do two that draw the same demand, one of them also failures.
     if not complete and all(
         twin.draw is not None and not twin.causes
-        for twin, _ in pairs
+        for twin, _, _ in pairs
         if not twin.healthy
     ):
         return False
-    for twin, followed in pairs:
+    for twin, followed, failure in pairs:
+        twin.sets[failure] = True
         if twin.timed is None:
             twin.timed = followed
         else:
             twin.others.append(followed)
-    listed.time_questions.append(timed.question)
+    if timed.question not in listed.time_questions:
+        listed.time_questions.append(timed.question)
     listed.time_unit = timed.time_unit
     return complete
 

@@ -19,7 +19,7 @@ import { createMap } from "../../map/map.js";
 import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
-import { amount, exactNumber, percent, time, volume, volumeExactly } from "../../metrics/values.js";
+import { amount, exactNumber, percent, ticks, time, volume, volumeExactly } from "../../metrics/values.js";
 import { isLong, quantityText, timeText } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
@@ -211,7 +211,15 @@ export function mount(host, app) {
       const box = node.getBoundingClientRect();
       app.move({ at: null, event: String(Math.max(start, Math.min(end, Math.floor(start + (clientX - box.left) / box.width * (end - start))))) });
     });
-    return node;
+    // The times of the whole run, in the largest unit that has at least two of them.
+    const second = { s: 1, ms: 1000 }[known.failure.units.time], sizes = second ? [["d", 86400], ["h", 3600], ["min", 60], ["s", 1]].map(([name, size]) => [name, size * second]) : [];
+    const [unit, size] = sizes.find(one => end - start >= 2 * one[1]) ?? [known.failure.units.time, 1];
+    const marks = ticks(end / size, host.clientWidth < 600 ? 3 : 6).filter(one => one * size >= start && one * size < end).map(one => {
+      const mark = element("span", {}, one.toLocaleString("en-US"));
+      mark.style.setProperty("left", `${(one * size - start) / (end - start) * 100}%`);
+      return mark;
+    });
+    return element("div", { class: "whole-run" }, node, element("div", { class: "scale", "aria-hidden": "true" }, ...marks, element("span", { class: "unit" }, text.chart.time(unit))));
   }
   /** What each drawn demand offers in this draw, against its mean. */
   const drawnDemands = ({ total, rows }) => element("section", {}, element("h3", {}, text.factors.title(total)),

@@ -132,10 +132,6 @@ def saved_run(tmp_path):
     return job.output
 
 
-def opened_row(run):
-    return {name: getattr(run, name) for name in ("row", "status", "content_sha256")}
-
-
 def case_request(workspace, index=1):
     (entry,) = [
         item for item in workspace.project_view()["inventory"] if item["kind"] == "run"
@@ -165,7 +161,7 @@ def readers(monkeypatch):
                 raise service._changed_run()
             self.run = read_run(artifact.path)
             opened.append(self)
-            return {**opened_row(self.run), "_file_sha256": revision}
+            return {**_inspection._record_header(self.run), "_file_sha256": revision}
 
         def case(self, options, *, cancel=None):
             if self.before_reply is not None:
@@ -489,6 +485,50 @@ def test_cancel_active_preview_releases_reader_before_ack(tmp_path, monkeypatch,
         workspace.close()
 
 
+def test_record_open_stops_a_saved_model_check_from_another_page(
+    saved_run, monkeypatch
+):
+    workspace = service.open_workspace(saved_run.parent)
+    entered = Event()
+    cancelled = Event()
+    release = Event()
+    original_inspect = service.inspect
+
+    def inspect(operation, *values, cancel=None, **options):
+        if operation != "check_file":
+            return original_inspect(operation, *values, cancel=cancel, **options)
+        assert cancel is not None
+        entered.set()
+        assert cancel.wait(10)
+        cancelled.set()
+        assert release.wait(10)
+        service._check_cancelled(cancel)
+
+    monkeypatch.setattr(service, "inspect", inspect)
+    monkeypatch.setattr(service, "_BACKGROUND_GRACE", 0)
+    try:
+        entries = workspace.project_view()["files"]
+        model = next(entry for entry in entries if entry["kind"] == "model")
+        record = next(entry for entry in entries if entry["name"] == saved_run.name)
+        request = workspace.input_revision({"id": model["id"]})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            check = pool.submit(workspace.preview_file, {**request, "background": True})
+            try:
+                assert entered.wait(10)
+                opening = pool.submit(workspace.open_file, {"id": record["id"]})
+                assert cancelled.wait(10)
+                assert not opening.done()
+            finally:
+                release.set()
+            with pytest.raises(WorkspaceError) as error:
+                check.result(10)
+            assert error.value.code == "cancelled"
+            opened = opening.result(10)
+            assert opened["record_revision"] == read_run(saved_run).content_sha256
+    finally:
+        workspace.close()
+
+
 def test_oversized_reply_is_not_a_record_revision_conflict(saved_run, readers):
     workspace = service.open_workspace(saved_run)
     try:
@@ -580,7 +620,7 @@ def test_start_revokes_a_pending_cold_open(saved_run, monkeypatch):
             run = read_run(artifact.path)
             begun.set()
             assert release.wait(25)
-            return {**opened_row(run), "_file_sha256": artifact.read()}
+            return {**_inspection._record_header(run), "_file_sha256": artifact.read()}
 
         def close(self):
             assert workspace.project_view()["job"] is not None
