@@ -1830,7 +1830,9 @@ def table_view(
         bases = [row for row in bases if row["case_ref"] == load_ref]
         if not bases:
             message = "The selected case changed"
-            if any(row.revision == load_ref.get("record_revision") for row in study.rows):
+            if any(
+                row.revision == load_ref.get("record_revision") for row in study.rows
+            ):
                 raise ScreenConflict(message)
             raise study.missing(message, ScreenConflict)
     missing = _missing_readings(
