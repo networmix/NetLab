@@ -182,7 +182,9 @@ def routing_periods(
     triggers = [
         index
         for index, event in enumerate(raw_events)
-        if instants[index] < finish and ("change" in event or "batch" in event)
+        if instants[index] < finish
+        and event.get("work_effect") != "none"
+        and ("change" in event or "batch" in event)
     ]
 
     # Use the cause of each change to assign it to a period. A change at the

@@ -391,13 +391,18 @@ def losses(
     overlap. To take part in a loss is not to have caused it.
 
     A time run also accepts ``by="pair"`` for directed ``(source, destination)``
-    pairs, ``by="operation"`` for work, drain, undrain or a health-policy action,
-    ``by="period"``, and a half-open ``within`` window in its time unit.
-    Time loss reasons are ``capacity``, ``down``, ``drop``,
-    ``hard_drain``, ``loop`` and ``no_route``. Grouping by failure uses the
-    measured loss to the left of each convergence period before applying
-    ``where``. If the run lacks recovery, it cannot group by period and may
-    report unknown participation during physical changes.
+    pairs, ``by="operation"`` (kind, name and target of work, drain, undrain or
+    a health-policy action, with the campaign when recorded), ``by="period"``
+    and a half-open ``within`` window in its time unit. Time loss reasons are
+    ``capacity``, ``down``, ``drop``, ``hard_drain``, ``loop`` and ``no_route``.
+    The rule for failures and operations reads loss across the network just
+    before each convergence period, before applying ``where``.
+    If that instant was loss-free, only participants that entered the
+    convergence count until routes settle. After settling, all participants
+    in force count. An earlier loss-free drain that diverted traffic onto the
+    path of a later failure can therefore count toward settled loss while
+    being absent from the convergence breakdown. Unresolved attribution
+    counts toward ``unknown``. A run without recovery cannot group by period.
     """
     from netlab_model import model_number
 

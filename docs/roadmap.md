@@ -62,6 +62,13 @@ available until its row says so.
 
 These items are not scheduled. Each entry says what the item is and why it waits, or what would make it worth doing.
 
+- **Trace the routes behind earlier participation in time loss.** Determine whether a
+  previous failure or operation changed a later-lost demand's path. For example, a drain
+  can move traffic to the only remaining path without causing any immediate loss.
+  Apply the same rule to failures and operations, with evidence from the demand's
+  forwarding history. This needs a way to follow that history through convergence
+  and to report where the trace leaves causation unresolved.
+
 - **Reuse resolved models in Study network comparisons.** Comparing a pair with 4,000 nodes
   and 8,000 links took 1.05 s to build each recorded model (1.05 s for the first and 1.05 s
   for the second) and 0.65 s for `model_changes`. Study can show the readings while this work
