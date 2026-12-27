@@ -189,6 +189,39 @@ def test_opening_a_run_checks_the_utilization_witness_against_the_model(
         read_run(path)
 
 
+@pytest.mark.parametrize("fullest", [True, False])
+@pytest.mark.parametrize("outputs", [_LOADS, StaticSelection()])
+def test_opening_a_run_compares_every_kept_load_with_the_capacity(
+    tmp_path, outputs, fullest
+):
+    from netlab.artifacts import fingerprint
+    from netlab.run_record import _content_digest
+
+    model = _model()
+    del model["questions"]["fit"]["max_utilization"]
+    _publish(tmp_path, model, outputs)
+    path = tmp_path / "share.run.json"
+    record = json.loads(path.read_text())
+    (question,) = record["questions"]
+    document = question["observation"]["document"]
+    case = document["answers"][0]["result"]["studies"][0]["cases"][0]
+    # Without a request for them, the loads of the first cases stand apart.
+    (scope,) = case["scopes" if outputs is _LOADS else "selected_loads"]
+    assert scope["loads"]["m"]["b"] == 0
+    for load, message in ((41, None if not fullest else "fullest"), (42, "load of 42")):
+        scope["loads"]["m"]["b"] = load
+        if not fullest:
+            case.pop("fullest", None)
+        question["expected"]["answer_sha256"] = fingerprint(document)
+        record["content_sha256"] = _content_digest(record)
+        path.write_text(json.dumps(record))
+        if message is None:
+            assert read_run(path)["fit"].cases[0].loads
+            continue
+        with pytest.raises(ValueError, match=message):
+            read_run(path)
+
+
 def test_a_record_without_loads_recomputes_the_same_share(tmp_path):
     record = _publish(tmp_path, _model(), StaticSelection())
     line = _screen(record, case_index=1, loads=True)["loads"]["lines"][0]
