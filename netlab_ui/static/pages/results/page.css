@@ -25,8 +25,6 @@
 .results .head .segmented { max-width: 100%; overflow-x: auto; }
 .results .head .segmented button { flex: none; white-space: nowrap; }
 .beside { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; margin-left: auto; }
-.asked { color: var(--muted); font-size: var(--text-small); overflow-wrap: anywhere; }
-.asked strong { color: var(--ink); font-weight: 500; }
 .earlier:empty { display: none; }
 .earlier label { display: flex; gap: var(--space-2); align-items: center; color: var(--muted); }
 :is(.results, .case) .figures { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-12); margin: var(--space-3) 0 var(--space-4); }
@@ -34,6 +32,7 @@
 .find input { width: min(320px, 100%); }
 .results .scroll { overflow-x: auto; }
 .losses .number { overflow-wrap: normal; }
+.losses td small { display: block; }
 .losses tr > :first-child { min-width: 88px; }
 .losses .bars { width: 58%; padding-right: 0; }
 .losses tbody tr { height: 33px; }
@@ -48,16 +47,18 @@
 .results .more { fill: var(--lost-more); background: var(--lost-more); }
 .results .full { fill: var(--share); }
 .bar .stem { stroke: var(--lost-line); stroke-width: 2; }
-.bar .dot { fill: var(--lost); stroke: var(--surface); stroke-width: 2; }
+.bar .dot { fill: var(--lost-line); stroke: var(--surface); stroke-width: 1; }
 .key { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin-top: var(--space-3); color: var(--muted); font-size: var(--text-small); }
 .key span { display: inline-flex; gap: var(--space-2); align-items: center; }
 .key i { width: 12px; height: 12px; border-radius: var(--round-mark); }
-.key .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lost); }
+.key .dot { width: 20px; height: 8px; border-radius: 0; background: radial-gradient(circle at 16px 4px, var(--lost-line) 4px, transparent 4.5px), linear-gradient(var(--lost-line), var(--lost-line)) 0 3px / 14px 2px no-repeat; }
 
 @media (max-width: 599px) {
   .results { padding: var(--space-4); }
   .results :is(th, td) { padding-right: var(--space-3); }
-  .losses .bars { min-width: 72px; width: 30%; }
+  .losses tr > :first-child { min-width: 56px; }
+  .results .losses :is(th, td) { padding-right: var(--space-2); }
+  .results .losses .bars { min-width: 72px; width: 30%; padding-right: var(--space-1); }
   .losses .scale text:not(:first-child, :last-child) { display: none; }
   .results .figures { gap: var(--space-3) var(--space-6); }
 }

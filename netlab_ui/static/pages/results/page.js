@@ -4,11 +4,11 @@
 // list, which shows the list also when its only run would open at once.
 import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
 import { svgElement as svg } from "../../dom.js";
-import { quantityText } from "../../quantity.js";
+import { quantityText, readableQuantities } from "../../quantity.js";
 import { recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric, metricName } from "../../metrics/metric.js";
-import { amount, percent, ticks, time } from "../../metrics/values.js";
+import { percent, ticks, time } from "../../metrics/values.js";
 import { holds, isStudy } from "../study/running.js";
 import { text as studyText } from "../study/text.js";
 import { simulate } from "../case/simulate.js";
@@ -73,7 +73,9 @@ export function mount(host, app) {
   const runName = one => one.draw ? text.runs.drawn(one.case, one.draw.number === null ? text.runs.mean : text.runs.draw(one.draw.number)) : text.runs.name(one.case);
   const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
-  const settled = ({ most, same, unfinished }, unit) => most === null ? text.unsettled : unfinished || same ? time(most, unit) : text.upTo(time(most, unit));
+  /** A measured value in a unit that is easy to read. The tooltip has it in the unit of the model. */
+  const readable = (value, unit, said = one => one) => element("span", { title: time(value, unit) }, said(readableQuantities([{ approx: value, unit }])[0]));
+  const settled = ({ most, same, unfinished }, unit) => most === null ? text.unsettled : readable(most, unit, unfinished || same ? undefined : text.upTo);
 
   /** Why a loss has no number: nobody simulated or recorded it, or the run ended before the routes were at rest. */
   const missing = ({ loss_recorded: recorded }) => recorded ? text.unsettled : text.notRecorded;
@@ -127,27 +129,26 @@ export function mount(host, app) {
     ];
   }
 
-  /** The tabs of a record: its lists of failures, and then the answered questions that have no list. */
+  /** The tabs of a record in the order of its questions: the lists of failures, and the answered questions without a list. */
   function tabsOf(view) {
     const apart = said => said.map(({ label, value }) => ` · ${[label, value].filter(Boolean).join(" ")}`).join("");
     const lists = view.lists.map(list => ({
-      id: JSON.stringify([list.question, list.study]), list, name: [list.question, ...list.time_questions].join(", "),
+      id: JSON.stringify([list.question, list.study]), list, name: [...new Set([list.question, ...list.time_questions])].join(", "),
       // Runs have no kind of failure in common, so the question names them.
       label: list.several_events ? text.tabs.run(list.question, list.failures) : (alone(list) ? text.tabs.none : text.tabs[kindOf(list)](list.failures)) + apart(list.apart), state: { question: list.question, study: list.study || null },
     }));
+    const place = one => view.questions.findIndex(({ name }) => name === (one.list ?? { question: one.name }).question);
     const others = view.questions.filter(one => one.status === "answered" && !view.lists.some(list => list.question === one.name || list.time_questions.includes(one.name)));
     return [...lists, ...others.map(question => ({
       id: JSON.stringify([question.name]), question, name: question.name, state: { answer: question.name },
       label: (text.tabs[question.type] ?? question.name) + (others.filter(one => one.type === question.type).length > 1 ? ` · ${question.name}` : ""),
-    }))];
+    }))].sort((a, b) => place(a) - place(b));
   }
 
   function head(tabs, shown, tables) {
     const kinds = tabs.length > 1 ? segmented(text.failures, tabs, shown.id, id => app.move({ question: null, study: null, answer: null, find: null, all: null, list: null, ...tabs.find(one => one.id === id).state })) : "";
     if (kinds) [...kinds.children].forEach((node, i) => tip(node, "", { lines: [[text.question, tabs[i].name]] }));
-    // Which of the questions the numbers below answer.
-    const asked = kinds ? element("span", { class: "asked" }, element("span", {}, text.question), " ", element("strong", {}, shown.name)) : "";
-    return element("div", { class: "head" }, kinds, asked, element("div", { class: "beside" }, earlier, tables));
+    return element("div", { class: "head" }, kinds, element("div", { class: "beside" }, earlier, tables));
   }
 
   /** A largest scale leads to the network without failures at it. */
@@ -184,7 +185,7 @@ export function mount(host, app) {
       ...base > 0 ? [metric(drawn(list.kind) ? "loss_mean_demand" : "loss_healthy", percent(base))] : [],
       ...fullest?.share != null ? [metric("utilization", text.upTo(percent(fullest.share)), { below: text.between(fullest.from, fullest.to) })] : [],
       ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
-      ...excused > 0 ? [metric("excused", text.upTo(amount(excused, units.rate)))] : []);
+      ...excused > 0 ? [metric("excused", readable(excused, units.rate, text.upTo))] : []);
   }
 
   const opens = (list, row) => app.href("case", { record: app.state.record, question: list.question, study: list.study || null, ...list.time_only ? { run: row.case } : { case: row.case } });
@@ -200,7 +201,9 @@ export function mount(host, app) {
 
   const lostShare = share => share > 0 ? percent(share) : "0";
   /** The cell of a loss. The time at which a loss of a simulation held is in its tooltip, and a placement has no time. */
-  const cell = (loss, unit, none, strong = false) => element("td", { class: `number ${strong ? "strong" : ""}`, title: loss?.interval ? text.span(time(loss.interval.start, unit), time(loss.interval.end, unit)) : null }, loss ? lostShare(loss.share) : none);
+  const cell = (loss, unit, none, { strong = false, sets = null } = {}) => element("td", { class: `number ${strong ? "strong" : ""}`, title: loss?.interval ? text.span(time(loss.interval.start, unit), time(loss.interval.end, unit)) : null }, loss ? lostShare(loss.share) : none,
+    // Some sets of causes of this case have no run, and one of them may lose more.
+    sets && sets.timed > 0 && sets.timed < sets.total ? element("small", {}, text.part(sets.timed, sets.total)) : "");
 
   function table(list, view) {
     const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), simulated = rows.some(row => row.simulated), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
@@ -212,7 +215,7 @@ export function mount(host, app) {
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
         ...full ? [element("td", {}, row.fullest ? text.between(row.fullest.from, row.fullest.to) : ""), element("td", { class: "number strong" }, row.fullest?.share == null ? text.unmoved : percent(row.fullest.share)),
           element("td", { class: "bars" }, svg("svg", { class: "bar room", "aria-hidden": "true" }, svg("rect", { class: "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
-          : [...timed ? [cell(row.during, view.units.time, missingDuring(row))] : [], ...simulated ? [cell(row.simulated, view.units.time, missingDuring(row))] : [], cell(row.after, view.units.time, missing(row), row.after?.share > base), ...bars ? [element("td", { class: "bars" }, bar(row, base, end))] : []]);
+          : [...timed ? [cell(row.during, view.units.time, missingDuring(row), { sets: row.timed_sets })] : [], ...simulated ? [cell(row.simulated, view.units.time, missingDuring(row))] : [], cell(row.after, view.units.time, missing(row), { strong: row.after?.share > base }), ...bars ? [element("td", { class: "bars" }, bar(row, base, end))] : []]);
       node.addEventListener("click", event => { if (event.target !== link) link.click(); });
       return node;
     };

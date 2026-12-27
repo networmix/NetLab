@@ -2,7 +2,7 @@
 Results opens with the newest results of the open model. The list Saved results beside the tabs has the earlier ones, with the time when they were saved and how they ended. The file menu opens a saved run or the plan of a study. A plan lists its runs with their states. Study compares them, and Tables has their rows.
 ## Questions
 - Each tab is a set of failures that a question asks about, or an answer without failures. The tooltip of a tab names the question. If two tabs have the same kind of failure, they say what the questions ask differently.
-- The page opens with the tab that loses the most traffic. A question with one run over time opens that run.
+- The tabs keep the order of the model file. The page opens with the first tab that lost traffic. A question with one run over time opens that run.
 - Questions without an answer and limits that are broken stand above the tabs.
 - All answers has every answer in words. A question with several sets of failures or states of maintenance has an answer for each of them.
 - Path stretch compares the paths after convergence with the shortest paths without failures, for 99% of the traffic. The page names the failure where it is greatest.

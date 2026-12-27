@@ -567,10 +567,10 @@ test("Results begin with the kinds of failure, and all that is said in words is 
   });
   const [tabs] = classed(host, "segmented");
   assert.deepEqual(tabs.children.map(one => [one.textContent, one.attributes["aria-pressed"]]),
-    [["One link fails (22)", "true"], ["One node fails (18) · Scale 2", "false"], ["Largest scale", "false"]]);
-  tabs.children[1].listeners.click();
-  assert.deepEqual(moves[0][0], { question: "lost-traffic-2", study: null, answer: null, find: null, all: null, list: null });
+    [["Largest scale", "false"], ["One link fails (22)", "true"], ["One node fails (18) · Scale 2", "false"]]);
   tabs.children[2].listeners.click();
+  assert.deepEqual(moves[0][0], { question: "lost-traffic-2", study: null, answer: null, find: null, all: null, list: null });
+  tabs.children[0].listeners.click();
   assert.deepEqual([moves[1][0].question, moves[1][0].answer], [null, "growth"]);
   // Nothing stands above the tabs, and the name of a question is no heading.
   const shown = host.children.filter(one => one !== "");
@@ -580,6 +580,17 @@ test("Results begin with the kinds of failure, and all that is said in words is 
     [["details", undefined, "1 warning"], ["details", undefined, "All answers"]]);
   const cells = classed(host, "losses")[0].children[1].children.map(row => row.children[1]);
   assert.deepEqual(cells.map(one => [one.textContent, one.attributes.class.includes("strong")]), [["25.0%", true], ["0", false]]);
+});
+
+test("times and rates stand in a readable unit, and a failure says how much of it was simulated", async () => {
+  const links = list("lost", "link", 2, { time_questions: ["lost"], units: { rate: "Gb/s", time: "ms" }, summary: { ...list("lost", "link", 2).summary, convergence: { most: 2050, same: false, unfinished: 0 }, excused: 0.174 } });
+  const row = { ...lost("a-b", 0.25), during: { share: 0.5, interval: { start: 0, end: 50 } }, timed_sets: { timed: 1, total: 2 } };
+  const { host } = await results({ questions: [question("lost"), question("dark")], lists: [links, list("dark", "node", 1)], list: { ...links, rows: [row, { ...row, timed_sets: { timed: 2, total: 2 } }], found: 2, rest: null } });
+  const value = id => classed(host, "metric").find(one => one.attributes["data-metric"] === id).children[1].children[0];
+  assert.deepEqual([value("convergence").textContent, value("convergence").attributes.title], ["up to 2.05 s", "2,050 ms"]);
+  assert.equal(value("excused").textContent, "up to 174 Mb/s");
+  const cells = classed(host, "losses")[0].children[1].children.map(one => one.children[1].textContent);
+  assert.deepEqual(cells, ["50.0%1 of 2 simulated", "50.0%"]);
 });
 
 test("one list of failures has no tabs", async () => {

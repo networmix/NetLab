@@ -1476,6 +1476,10 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         # Only the failure of a link loses traffic here.
         expect(tabs(page).locator("[aria-pressed=true]")).to_have_text(kinds[0])
         expect(tabs(page).locator("[aria-pressed=true]")).to_be_in_viewport(ratio=0.9)
+        if width > 390:
+            tabs(page).get_by_role("button").nth(1).hover()
+            expect(page.get_by_role("tooltip")).to_have_text("Question by-node")
+            page.mouse.move(0, 400)
         top = page.get_by_text("Broken limits", exact=True)
         expect(top).to_be_in_viewport()
         expect(page.get_by_text(re.compile("^by-link: violated in"))).to_be_visible()
