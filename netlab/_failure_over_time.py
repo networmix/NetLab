@@ -8,24 +8,17 @@ from fractions import Fraction
 from math import ceil, isfinite
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
-from netlab_model import (
-    Change,
-    Index,
-    Refusal,
-    Refused,
-    State,
-    TimeCaseResolver,
-    ask,
-    build_model,
-    case_capacities,
-    model_document,
-    resolved_network,
-)
-
 from .simulation import _make_controller
 
 if TYPE_CHECKING:
-    from netlab_model import Model, Number, Request, Table, TimedFault
+    from netlab_model import (
+        Change,
+        Model,
+        Number,
+        Request,
+        Table,
+        TimedFault,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +50,8 @@ class TimeQuestion:
 
 
 def _refuse(rule: str, message: str, *elements: str) -> NoReturn:
+    from netlab_model import Refusal, Refused
+
     raise Refused((Refusal(rule, message, elements=elements),))
 
 
@@ -156,6 +151,8 @@ def _failure_key(request: Request) -> frozenset | None:
 
 
 def _stated(table: Table, row: int, field: str) -> bool:
+    from netlab_model import State
+
     column = table.get_column(field)
     return column is not None and bool(column.state[row] == State.STATED)
 
@@ -163,6 +160,8 @@ def _stated(table: Table, row: int, field: str) -> bool:
 def _times(
     request: Request, *, missing_spf: Collection[str]
 ) -> tuple[QuestionTime, ...]:
+    from netlab_model import Refused, State
+
     model, time = request.model, request.time
     assert time is not None
     values = []
@@ -285,6 +284,8 @@ def _components(nodes: Sequence[int], edges: Sequence[tuple[int, int]]) -> int:
 
 
 def _open_r_window(request: Request, maxima: Mapping[str, Fraction]) -> Fraction:
+    from netlab_model import State, TimeCaseResolver, case_capacities
+
     fault = _fixed_fault(request)
     assert fault is not None
     model, network = request.model, request.network
@@ -387,6 +388,16 @@ def failure_over_time(
     is marked for the caller to fill in. Use `check_failure_over_time` to check
     a new question in NetLab-Sim before saving.
     """
+    from netlab_model import (
+        Change,
+        Index,
+        Refused,
+        ask,
+        build_model,
+        model_document,
+        resolved_network,
+    )
+
     if horizon is not None and (
         type(horizon) not in (int, float, Fraction)
         or (isinstance(horizon, float) and not isfinite(horizon))
@@ -578,6 +589,8 @@ def check_failure_over_time(model: Model, proposal: TimeQuestion) -> None:
     refusal is raised as `netlab_model.Refused`. The actual run reports
     whether forwarding settled within the horizon.
     """
+    from netlab_model import Refusal, Refused, ask, build_model, model_document
+
     if proposal.exists:
         return
     try:
