@@ -1,10 +1,13 @@
 # A run over time {run}
 A run follows failures, repairs and planned work as they come one after another.
-- Drag over the graph or enter a time range. The selection covers whole periods.
-- The graph keeps the highest loss in each column. The legend and the event table give lost volumes.
-- Events that come before the routes are at rest again belong to one convergence period when recovery was saved.
-- Select a row under Loss by participant to show its traffic in the chart, event totals, map and breakdown. The greatest-loss period opens that same selection over a shorter interval. Choose All traffic to select another participant on the map.
-- Failures can participate in the same loss. Each gets the full volume for that time, and Sole cause counts loss with only that failed element involved.
-- Nodes count the same lost traffic at both the source and the destination.
-- Wider lines show more volume during their failures. Larger circles show more traffic lost by a node. A mark for several objects shows the largest volume among them. Select a mark to follow that participant.
-- Follow an event to see the case at that moment. Returning from the case restores the interval and marks the time on the graph and in the events table. Maintenance shows work phases and their waits for the whole run.
+- The graph shows the lost traffic. Drag over it, enter a time range or choose a row of the events to limit the page to an interval.
+- A row of the events is a period with its lost volume. Events that come before the routes are at rest again share one period if the run recorded the recovery.
+- An event opens the network at that moment. When you come back, the interval is still selected and the moment is marked.
+- Maintenance lists the planned work of the whole run, with its phases and what it waited for.
+- The graph has one value for each column of the screen, the highest loss within it. The volumes in the legend and in the table are exact.
+## Loss by participant
+- Break down by divides the lost volume by failed element, node or demand. If several failures take part in a loss, each has the whole of it. Sole cause is the part in which only this element had failed.
+- By node, the same loss counts at the source and at the destination.
+- Choose a row, or a mark on the map, to limit the graph, the events and the map to its traffic. All traffic goes back.
+- On the map, a wider line lost more traffic during its failures, and so did a larger circle. A mark for several objects has the largest volume among them.
+- If the network is too large to draw, the table of losses has the same numbers.

@@ -1,14 +1,28 @@
 # One case {case}
 A case is the network with some elements down, or with none.
 - The map shows what failed, how full the links are and where traffic is lost.
-- Before failure, During convergence and After convergence are parts of one time axis. An answer without time has no middle part.
-- Drag the marker on the time axis, or press the left and right arrow keys on it. It stops where a route or a loss changes.
-- Below the axis, each row is a FIB update that ended a loss, with the steps that led to it. A click shows the path that it repaired.
-- Events lists all events of the run. A click on a time shows the network at it.
-- Not recorded means that the run did not keep this part. Not simulated means that no run over time has this failure.
-- Simulate follows a failure that no run has: it shows what it adds to the model, and has the form of times if the model lacks one of them. Each value there says whether it is an example, from the model or entered. What you do not change is not written. When the simulator has checked the question, you can save the model and run it. Undo writes the old text again, during a run as soon as it has ended.
-- Simulate uses the libraries and other inputs named in the record. Connect any missing files to the project. If an input has changed, the dialog lists its versions before you confirm. Compare versions opens the source diff when the record preserves that text.
+- Under the name stands how much the failure counts among all failures of the question, and how many others lose as much. The link goes to the next of these. Failures without a weight in the model count equally.
+- Two names with "or" are different failures that leave the same network, so one case answers for both.
 - The arrows beside the title go to the next failure in the order of the list.
+- The field above the map finds nodes, places, links, cables and demands of the whole network, also a demand that loses nothing.
+- Click a place to list its nodes, or double-click it to open it on the map. A link names its cables, and a cable the links that it carries.
+- A network with too many objects to draw has a table of its links in place of the map. Draw anyway draws it all the same.
+## Time
+- Before failure, During convergence and After convergence are parts of one time axis. An answer without time has no middle part.
+- Drag the marker on the axis, or press the left and right arrow keys on it. It stops where a route or a loss changes.
+- Each row below the axis is a FIB update that ended a loss, with the steps that led to it. Click it to see the path that it repaired.
+- Events lists all events of the run. Click a time to see the network at it.
+- Not simulated means that no run over time has this failure. Not recorded means that the run did not keep this part.
+
+# Simulating a failure {case_simulate}
+Simulate adds a question over time about this failure to the model and runs it.
+1. If the model lacks a time of the simulation, enter it. The note at each value says whether it is an example, from the model or entered by you. A value that you leave as it is stays as it is written in the model.
+2. Look at the changes to the model. The dialog lists every line that the file will lose or get.
+3. Choose Save and simulate. It is possible as soon as the simulator has accepted the question.
+- Undo restores the file. During a run it waits for the end of the run.
+- The question uses the libraries and results that the record names. If one of them is not in the project, the dialog names it.
+- If an input has changed since the run, the dialog lists the differences before you start. Compare versions shows the text of both if the record kept it.
+- If several failures leave the same network, the simulation follows the most likely one that it can, and the dialog names it.
 
 # The largest traffic without failures {case_scale}
 A question about traffic growth has no single failure to show. Growth and Tables open the network without failures at the largest multiple of the traffic that is still delivered in full.
@@ -18,18 +32,14 @@ A question about traffic growth has no single failure to show. Growth and Tables
 - Links has the load of each link at this traffic.
 
 # Parts of a case {case_parts}
-- Under the name of a case stands whether it keeps the limits of the question, if there are any. Loss starts with these limits and what the case has beside each, with the exact values in the tooltips. A limit of the delay says how much of the traffic has to arrive within it, and the demands that arrive too late are named. If the record does not tell them, Find late demands solves the case again.
-- Loss: the links and nodes at which traffic is lost at this time, the reason, and the demands that lose it beside what they receive without failures.
-- Demands: when each demand had a working route again. What a full link drops does not count and is shown as Congestion only.
-- Path: the way of one demand at this time and each change of it. In a loop each path is split by the same weights as all other traffic.
-- Nodes: what each node receives. A click on a node opens its forwarding table at this time and the load of its links.
-- The field above the map finds nodes, places, links, cables and demands of the whole network, also a demand that loses nothing.
-- A click on a place lists its nodes, and a double click opens it on the map. A click on a link names its cables, and a click on a cable lists the links that it carries.
-- Links: what failed, and the load of each link in both directions. When the run kept no loads, Loads after convergence come from the placement answer, and the map does not show them.
-- Under the name of a failure stands how much it counts among all failures of the question, and how many others lose as much. Failures that the model gives no weight count equally. The link goes to the next of these.
-- Two names with "or" are different failures that leave the same network, so one case answers for both.
+- Loss starts with the limits of the question and what the case has beside each. Below stand the places where traffic is lost, the reasons, and the demands that lose it with what they receive without failures.
+- For a limit of the delay, Loss says how much of the traffic has to arrive within it and names the demands that arrive too late. If the record does not have them, Find late demands solves the case again.
+- Demands says when each demand had a working route again. Congestion only marks a demand that always had a route and lost traffic at a full link.
+- Path shows the way of one demand at this time and each change of it. In a loop, the shares of the paths are those by which the routers split all their traffic.
+- Nodes says what each node receives. Click a node to see its forwarding table at this time and the load of its links.
+- Links lists what failed and the load of each link in both directions. If the run kept no loads over time, Loads after convergence come from the placement answer, and the map does not show them.
 ## Reasons of loss
-- Without a simulation over time there are two reasons. No path: the failure has left no way to the destination. Not enough capacity: a way is left, but the links on it are full.
+- Without a simulation there are two reasons. No path: the failure has left no way to the destination. Not enough capacity: a way is left, but the links on it are full.
 - Blackhole: a router still sends traffic to an element that is down.
 - Micro-loop: routers with old and new routes send traffic to each other.
 - No route: a router has no route to the destination.

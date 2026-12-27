@@ -1,3 +1,2 @@
 # Input file {input}
-
-The selected input stays open for reading. A recipe can use the file as an input.
+This file is an input of a model or of a recipe, such as a map or a list of prices. It is shown for reading and can be changed in another program.

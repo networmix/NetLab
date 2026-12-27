@@ -455,7 +455,7 @@ windows 5400 86400
 
 ### Follow work on the Run screen
 
-The [Run screen](../ui/README.md#follow-a-run-over-time) lists maintenance for the
+The [Run screen](../ui/README.md#follow-a-failure-over-time) lists maintenance for the
 whole run. Read the work table for the affected elements, their status, their phases
 and what each task waited for. The loss graph above it selects an interval of traffic
 and events. For the gate's forecast of loss, utilization or delay, read the gate's

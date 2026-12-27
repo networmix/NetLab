@@ -574,7 +574,7 @@ and CSV text in `data.csv`, beside `data.runs` with the numbers of runs `used` a
 command warns of it on stderr.
 
 The first request reads and checks each record in full and stores a summary of it in the
-[user's cache](../ui/README.md#reopen-a-saved-study). Later requests take
+[user's cache](../ui/README.md#limits). Later requests take
 the summary if neither the file nor the code of NetLab has changed. `--jobs N` reads up
 to `N` records at once when they have no summary yet, and each process needs memory for
 one open record. The default is 1. A case, and link loads that are not in the record,
