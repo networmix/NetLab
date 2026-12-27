@@ -6,7 +6,7 @@ from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Iterator
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import closing, contextmanager, nullcontext, suppress
+from contextlib import ExitStack, closing, contextmanager, nullcontext, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from difflib import unified_diff
@@ -398,7 +398,8 @@ class _ScreenRead:
     pending: dict[_ScreenRecord, None] = field(default_factory=dict)
     active: set[_ScreenRecord] = field(default_factory=set)
     size: int = _SCREEN_STUDY_OVERHEAD
-    requested_at: float = 0
+    answered_at: float = 0
+    requests: int = 0
 
 
 def _screen_summary_size(row: dict) -> int:
@@ -1398,15 +1399,25 @@ class Workspace:
         return set() if job is None else {row["id"] for row in job.rows.values()}
 
     def _trim_screen_reads(self) -> None:
-        # A recently polled study must keep its rows, even above the budget.
+        # A study keeps its rows during the answer and for one polling interval
+        # with room for delay afterwards, even above the budget.
         now = monotonic()
         while (
             self._screen_read_bytes > _SCREEN_SUMMARY_BYTES
             and len(self._screen_reads) > 1
         ):
-            key = next(iter(self._screen_reads))
-            reading = self._screen_reads[key]
-            remaining = reading.requested_at + _SCREEN_READ_GRACE - now
+            idle = next(
+                (
+                    (key, reading)
+                    for key, reading in self._screen_reads.items()
+                    if not reading.requests
+                ),
+                None,
+            )
+            if idle is None:
+                break
+            key, reading = idle
+            remaining = reading.answered_at + _SCREEN_READ_GRACE - now
             if remaining > 0:
                 if self._screen_trim_timer is None and not self._closing.is_set():
                     timer = Timer(remaining, self._trim_screen_reads_after_grace)
@@ -1423,6 +1434,14 @@ class Workspace:
         with self._changed:
             self._screen_trim_timer = None
             if not self._closing.is_set():
+                self._trim_screen_reads()
+
+    def _finish_screen_read(self, key: _ScreenReadKey, reading: _ScreenRead) -> None:
+        with self._changed:
+            reading.requests -= 1
+            if self._screen_reads.get(key) is reading:
+                reading.answered_at = monotonic()
+                self._screen_reads.move_to_end(key)
                 self._trim_screen_reads()
 
     def _dispatch_screen_rows(self) -> None:
@@ -1605,6 +1624,7 @@ class Workspace:
         own: dict,
         expected_revision: str | None,
         abandoned: Callable[[], bool] | None,
+        serving: ExitStack,
     ) -> tuple[_ScreenTarget, _ScreenState, str]:
         with self._changed:
             kind = self._entry(id, "plan", "run").kind
@@ -1614,9 +1634,7 @@ class Workspace:
         else:
             assert target.row is not None
             revision = target.row.content_sha256
-        _check_record_revision(
-            expected_revision, revision, code="comparison_changed"
-        )
+        _check_record_revision(expected_revision, revision, code="comparison_changed")
         with self._changed:
             self._check_artifact(project, target.artifact, run=target.row is not None)
             state, _ = self._collect_screen(
@@ -1625,10 +1643,12 @@ class Workspace:
                 target.plan,
                 target.row,
                 None,
+                serving,
                 record_report={
                     key: value
                     for key, value in own.items()
-                    if key not in {"axis", "baseline", "claims", "family", "coordinates"}
+                    if key
+                    not in {"axis", "baseline", "claims", "family", "coordinates"}
                 },
             )
         return target, state, revision
@@ -1681,17 +1701,19 @@ class Workspace:
             _check_record_revision(record_revision, target.row.content_sha256)
         while True:
             try:
-                return self._screen_answer(
-                    project,
-                    action,
-                    request,
-                    target,
-                    plan_revision,
-                    other_revision,
-                    network_visit,
-                    job_id,
-                    abandoned,
-                )
+                with ExitStack() as serving:
+                    return self._screen_answer(
+                        project,
+                        action,
+                        request,
+                        target,
+                        plan_revision,
+                        other_revision,
+                        network_visit,
+                        job_id,
+                        abandoned,
+                        serving,
+                    )
             except _ScreenSelectionChanged:
                 if request.get("snapshot") is not None:
                     raise
@@ -1741,6 +1763,7 @@ class Workspace:
         network_visit: str | None,
         job_id: str | None,
         abandoned: Callable[[], bool] | None,
+        serving: ExitStack,
     ) -> dict:
         record = None if target is None else target.row
         selected: tuple[_ScreenReadKey, _ScreenRead] | None = None
@@ -1784,7 +1807,9 @@ class Workspace:
             else:
                 plan = current_plan()
                 job = self._job if plan is None and not self._screen_opened else None
-            state, selected = self._collect_screen(project, job, plan, one, selected)
+            state, selected = self._collect_screen(
+                project, job, plan, one, selected, serving
+            )
             return state
 
         with self._changed, self._progress:
@@ -1857,7 +1882,7 @@ class Workspace:
                 summaries = ({**row, "demand_readings": None} for row in summaries)
             if (other := request.get("other")) is not None:
                 comparison = self._beside_screen(
-                    project, other, state.report, other_revision, abandoned
+                    project, other, state.report, other_revision, abandoned, serving
                 )
                 _, beside, _ = comparison
                 request = {
@@ -2078,10 +2103,7 @@ class Workspace:
         reading: _ScreenRead,
         entries: Iterable[_ScreenRecord],
     ) -> None:
-        reading.requested_at = monotonic()
-        if key in self._screen_reads:
-            self._screen_reads.move_to_end(key)
-        else:
+        if key not in self._screen_reads:
             self._screen_reads[key] = reading
             self._screen_read_bytes += reading.size
         reading.entries = set(entries)
@@ -2109,6 +2131,7 @@ class Workspace:
         screen_plan: dict | None,
         record: _Row | None,
         selected: tuple[_ScreenReadKey, _ScreenRead] | None,
+        serving: ExitStack,
         *,
         record_report: dict | None = None,
     ) -> tuple[_ScreenState, tuple[_ScreenReadKey, _ScreenRead]]:
@@ -2232,6 +2255,8 @@ class Workspace:
 
         if selected is None:
             # Revalidating an answer must not revive an evicted study.
+            reading.requests += 1
+            serving.callback(self._finish_screen_read, key, reading)
             self._queue_study_rows(key, reading, entries)
         summaries = {}
         artifacts = {}
