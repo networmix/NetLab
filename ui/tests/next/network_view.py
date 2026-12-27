@@ -8,8 +8,9 @@ their models.
 import json
 import sys
 from collections.abc import Mapping
-from dataclasses import fields
+from dataclasses import asdict, fields
 
+import netlab_model
 from netlab_model import Refused, build_model, changes, read_document
 
 from netlab import cable_routes
@@ -38,6 +39,8 @@ def answer(question):
         return drawing(built(question))
     if isinstance(question, dict) and "source" in question:
         return routes(question)
+    if question == {"fields": True}:
+        return [asdict(one) for one in netlab_model.fields()]
     return changed(*question)
 
 
