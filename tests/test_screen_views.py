@@ -339,7 +339,7 @@ def test_source_and_exact_table_links_survive_summary_transport(checked):
     assert case["case_ref"] in [row["case_ref"] for row in reopened["rows"]]
     no_threshold = study_view(study, selection=selection, limits=[])
     assert no_threshold["limits"] == []
-    assert no_threshold["distribution"]["past"]["label"] == "Draws losing traffic"
+    assert no_threshold["distribution"]["past"]["label"] == "Cases losing traffic"
     assert (
         study_view(
             ScreenStudy.from_rows([replace(row, source=None)]), selection=selection

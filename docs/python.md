@@ -207,7 +207,7 @@ found = losses(study, by="element")
 print(found.lost.amount, found.lost.unit)
 # 37/6 Gb/s
 for row in found.rows:
-    print(row.key, row.lost.amount, row.weight, row.worst_lost.amount)
+    print(row.key, row.lost.amount, row.loss_weight, row.worst_lost.amount)
 # {'physical': 'long'} 3 3/8 8
 # {'physical': 'short'} 3/2 3/8 4
 # {'link': 'ab'} 2/3 1/12 8
