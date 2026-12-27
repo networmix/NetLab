@@ -18,7 +18,7 @@ A model describes a network and the questions about it. It is one YAML file, and
 - `Cmd+S` or `Ctrl+S`: save.
 - `Enter`: accept the value of a field.
 - `Esc`: close a menu, a tooltip or a panel, or go one level up in the results.
-- `←` and `→`: open the failure or the event before or after the one on the page.
+- `←` and `→`: open the failure or the event before or after the one on the page, unless the focus is on a control.
 
 # Data on the map {data}
 - Cities: GeoNames, https://www.geonames.org, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/. The list was shortened, and names, coordinates and populations were simplified.

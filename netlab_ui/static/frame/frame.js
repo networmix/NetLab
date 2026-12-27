@@ -4,6 +4,7 @@ import { tupleKey } from "../identity.js";
 import { button, dialog, element, focusOn, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
+import { acts, leaveCard, watchFocus } from "./focus.js";
 import { createHelp } from "./help.js";
 import { active, createJobs, jobMessage, outcome } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
@@ -45,6 +46,7 @@ export async function openFrame(root, { transport, files, pages }) {
     draftCheck = new AbortController();
   }
   let followed = null, loading = false;
+  const settleFocus = watchFocus(document.body, { shown: () => [...host.children].find(node => !node.hidden) ?? null, whole: () => !loading && !host.inert });
   let switching = false, refusal = null;
 
   const app = {
@@ -61,7 +63,7 @@ export async function openFrame(root, { transport, files, pages }) {
     move(change, options) {
       const state = { ...stage.state, ...change };
       if (state.record !== stage.state.record) state.revision = change.revision;
-      go(stage.page, state, options);
+      return go(stage.page, state, options);
     },
     /** Opens a page in a state. */
     open: go,
@@ -260,6 +262,7 @@ export async function openFrame(root, { transport, files, pages }) {
       }
     }
     loading = false;
+    settleFocus();
     if (stage.shown === target) {
       if (draftRun(target.record)) model.watchRun(stage.place);
       else recordRun.check(target.record, stage.place);
@@ -535,8 +538,13 @@ export async function openFrame(root, { transport, files, pages }) {
     else if (command && key === "z" && !writes(event.target)) { event.preventDefault(); press(event.shiftKey ? "redo" : "undo"); }
     else if (key === "escape" && !writes(event.target)) {
       const up = stage.usable && current?.up?.(stage.state);
-      if (up) { event.preventDefault(); go(up.page ?? stage.page, up.state); }
-    } else if ((key === "arrowleft" || key === "arrowright") && !command && !event.altKey && !event.shiftKey && (event.target === document.body || event.target.matches?.("a, button"))) {
+      if (up) {
+        const card = event.target.closest?.(".side");
+        event.preventDefault();
+        const gone = go(up.page ?? stage.page, up.state);
+        if (card) gone?.then(() => leaveCard(card));
+      }
+    } else if ((key === "arrowleft" || key === "arrowright") && !command && !event.altKey && !event.shiftKey && !acts(event.target)) {
       const beside = stage.usable && current?.beside?.(key === "arrowleft" ? -1 : 1);
       if (beside) { event.preventDefault(); go(beside.page ?? stage.page, beside.state); }
     }

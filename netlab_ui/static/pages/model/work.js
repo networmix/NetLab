@@ -10,6 +10,7 @@
 //   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
 import { svgElement } from "../../dom.js";
 import { button, element, keepFocus, select } from "../../frame/controls.js";
+import { enterCard, leaveCard } from "../../frame/focus.js";
 import { createSeen } from "../../frame/seen.js";
 import { byCheck } from "../../frame/send.js";
 import { text as frameText } from "../../frame/text.js";
@@ -320,7 +321,7 @@ export function createWork(host, app) {
       commit(next, apart || renamed !== null);
       return null;
     },
-    select(object) { app.move({ select: writeObject(object) }, { replace: true }); },
+    select(object) { const moved = app.move({ select: writeObject(object) }, { replace: true }); if (object) enterCard(side, moved); },
     /**
      * Goes on with the open panel, whose object has another name or place in the file. What a person has typed there
      * stays, but for the fields inside `gone`.
@@ -335,7 +336,7 @@ export function createWork(host, app) {
       forms.close();
       focus = field && [...address.split("/"), field];
       back = left() === "outline" || back;
-      app.move({ select: `record:${address}`, ...wide.matches ? {} : { left: null } }, { replace: true });
+      enterCard(side, app.move({ select: `record:${address}`, ...wide.matches ? {} : { left: null } }, { replace: true }));
     },
     /** What NetLab refuses in a variant that is not on the screen, or null. */
     refusedIn: (axis, option) => [...built].find(([at, issue]) => issue && desk.view.rows[at]?.coordinates[axis] === option)?.[1].message ?? null,
@@ -352,7 +353,7 @@ export function createWork(host, app) {
     /** Shows an object at the level where it stands by itself. */
     find(object) {
       const at = opened(map.index, placeOf(map.index, object));
-      app.move({ at: writeDrawingPath(at), select: writeObject(object) });
+      enterCard(side, app.move({ at: writeDrawingPath(at), select: writeObject(object) }));
       const spot = drawnOf(map.level, object)?.spot;
       if (spot && !at.length) map.look(spot);
     },
@@ -600,7 +601,7 @@ export function createWork(host, app) {
     paintSide(state().select, holds, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
     if (left() === "outline") outline.paint();
     if (!sheet.hidden && desk.schema && !source.draft.tree.errors.length) paintSettings(sheet, settingsOf(source.draft, desk.view, desk.schema, desk.checked), desk.open);
-    if (leaves && side.hidden) focusOrigin(readObject(before));
+    if (leaves && side.hidden && !leaveCard(side)) focusOrigin(readObject(before));
     before = state().select;
     app.refresh();
   }

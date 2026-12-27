@@ -10,6 +10,7 @@
 // loads (compute them), late (find the demands that miss a limit of the delay), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
+import { enterCard } from "../../frame/focus.js";
 import { readAddress } from "../../frame/address.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tupleKey } from "../../identity.js";
@@ -457,15 +458,16 @@ export function mount(host, app) {
 
   function selected(found) {
     if (!found) { move({}); return; }
-    const { kind, address } = found;
-    if (kind === "node") move({ tab: nodeTab(), node: address });
-    else if (kind === "nodes") move({ tab: "nodes", node_group: tupleKey(address) });
-    else if (kind === "wire") move({ tab: "links", ...wireAddress(address) });
-    else if (kind === "wires") move({ tab: "links", wire_group: tupleKey(address) });
-    else {
-      const physical = known.network.physical.find(one => one.address === address);
-      if (physical) move(isCable(physical) ? { tab: "links", cable: address } : { tab: "nodes", place: address });
-    }
+    const address = addressOf(found);
+    if (address) enterCard(scene.panel, move(address));
+  }
+  function addressOf({ kind, address }) {
+    if (kind === "node") return { tab: nodeTab(), node: address };
+    if (kind === "nodes") return { tab: "nodes", node_group: tupleKey(address) };
+    if (kind === "wire") return { tab: "links", ...wireAddress(address) };
+    if (kind === "wires") return { tab: "links", wire_group: tupleKey(address) };
+    const physical = known.network.physical.find(one => one.address === address);
+    return !physical ? null : isCable(physical) ? { tab: "links", cable: address } : { tab: "nodes", place: address };
   }
 
   // The answers -------------------------------------------------------------------------------------------------------

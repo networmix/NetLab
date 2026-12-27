@@ -361,6 +361,9 @@ cumulative share in the direction of the curve.
 ### The frame and its pages
 
 `frame/` has the header, the sections, files, themes, tooltips, Help and the status line.
+`frame/focus.js` decides where the focus goes when its control is gone: the nearest thing of the same place, else the
+heading of the page. A page that opens a card calls `enterCard`, and the card gives the focus back when it closes. All of
+this is for the keyboard only.
 `pages/index.js` lists the pages. Each page is a folder that nothing else reads:
 
 | File | Content |
