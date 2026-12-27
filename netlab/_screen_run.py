@@ -295,7 +295,7 @@ def _work(
         written = cast(Sequence[Mapping[str, str | Number]], table.value("stages", row))
         usual_done = table.value("done", row) or "100%"
         usual_hold = cast(Number, table.value("hold", row) or 0)
-        rollback = table.value("rollback", row)
+        rollback = cast(Mapping[str, object] | None, table.value("rollback", row))
         stages = []
         for index in range(item.stage_count):
             gate = written[index - 1] if index else None
@@ -466,7 +466,7 @@ def time_run_view(
         left, right = window[0]["start"].amount, window[-1]["end"].amount
     instant = None if at is None else _instant(chosen, at, left, right, window)
     if offset is None:
-        period = instant["period"] if instant is not None else None
+        period = cast(int | None, instant["period"]) if instant is not None else None
         offset = 0 if period is None else period // limit * limit
     where = {} if participant is None else {by: selected}
     traffic_saved = measurement is not None and left < right
