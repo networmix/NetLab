@@ -6,6 +6,7 @@
 | `run_jobs` | Run many rows in worker processes and save a record for each |
 | `read_run` | Open a saved record |
 | `preview` | Check the inputs and build the model without solving it |
+| `losses` | Divide the lost traffic [among failures and traffic](#divide-the-loss-among-failures-and-traffic) |
 | `measure`, `compare` | Read and compare the rows of a [study](studies.md) |
 | `diff` | Compare the results in two directories |
 
@@ -160,23 +161,19 @@ The `resolution` of a scale question is the step of its search, and `up_to` is i
 limit. To change the seed of a draw, use `model.with_seed(question, seed)`. A job takes
 the result as `model_document(model)`, a function of NetLab-Model.
 
-## Count the loss of each kind of failure
+## Divide the loss among failures and traffic
 
-To plan improvements you may want to know which kind of failure costs the most traffic.
-A kind is one failure rule, which `cause["failure"]` names. In the triangle below, a
-duct cut and a failure of the link in it have the same consequences, so one case holds
-both, and only `cause_weights` separates them. The policy cuts a duct with probability
-3/4 and a link with 1/4.
+To plan improvements you may want to know which failures cost the most traffic, or whose
+traffic is lost. `losses(study, by=...)` divides the loss of a placement or a replay
+among those that take part in it. In the triangle below, a cut of the duct `short` and a
+failure of the link `ac` in it have the same consequences, so one case holds both. The
+policy cuts a duct with probability 3/4 and takes down a link with 1/4.
 
 ```python
-from collections import defaultdict
-from fractions import Fraction
-from pathlib import Path
-
+from netlab_model import build_model
 import yaml
 
-from netlab import ModelJob, read_run, run_jobs
-from netlab.views import ScreenStudy, table_view
+from netlab import losses, run
 
 MODEL = """
 physical:
@@ -204,47 +201,62 @@ failures:
 questions: {fit: {type: placement, demands: d, failures: mix}}
 """
 
-if __name__ == "__main__":
-    job = ModelJob("fit", yaml.safe_load(MODEL), Path("build/fit.run.json"))
-    run_jobs([job])
-    result = read_run(job.output)
+(study,) = run(build_model(yaml.safe_load(MODEL)))["fit"].static_studies
 
-    loss = defaultdict(Fraction)
-    for case in result["fit"].cases:
-        offered = sum(rate.amount for rate in case.offered.values())
-        lost = offered - sum(rate.amount for rate in case.delivered.values())
-        for causes, weight in case.cause_weights:
-            kinds = {cause["failure"] for cause in causes}
-            empty = "No failure" if case.causes_known else "Cause not recorded"
-            loss[" + ".join(sorted(kinds)) or empty] += weight * lost
-    for kind, amount in loss.items():
-        print(kind, amount)
-    # mix/modes/[0]/failures/[0] 9/2
-    # mix/modes/[1]/failures/[0] 5/3
+found = losses(study, by="element")
+print(found.lost.amount, found.lost.unit)
+# 37/6 Gb/s
+for row in found.rows:
+    print(row.key, row.lost.amount, row.weight, row.worst_lost.amount)
+# {'physical': 'long'} 3 3/8 8
+# {'physical': 'short'} 3/2 3/8 4
+# {'link': 'ab'} 2/3 1/12 8
+# {'link': 'bc'} 2/3 1/12 8
+# {'link': 'ac'} 1/3 1/12 4
 
-    table = table_view(
-        ScreenStudy.from_runs([result]),
-        selection={"question": "fit"},
-        table="cases",
-        group_by=["kind"],
-        value="lost",
-    )
-    for row in table["rows"]:
-        print(row["kind"], row["weight"]["exact"], row["lost"].get("exact"))
-    # No failure 0/1 None
-    # mix/modes/[0]/failures/[0] 3/4 6/1
-    # mix/modes/[1]/failures/[0] 1/4 20/3
+for row in losses(study, by="failure").rows:
+    print(row.key, row.lost.amount)
+# mix/modes/[0]/failures/[0] 9/2
+# mix/modes/[1]/failures/[0] 5/3
 ```
 
-The first result is the part of the expected loss, in Gb/s, that comes from each kind.
-The sum over the kinds is the expected loss of the study. For a drawn study, divide it
-by `case.iterations`. Because `kinds` is a set, a combination counts once even if one
-rule took several elements, as with `any: 2`. A combination of two kinds is a kind of
-its own here. How much of its loss belongs to each rule is not in the answer.
+`lost` is the mean loss over the study. A cut of `long` has the probability 3/8 and
+loses 8 Gb/s, which makes 3 Gb/s. If several elements are down together, each of them has
+the whole loss, and `alone` is the part that it has without the others. The rows then add
+up to more than `found.lost`. To take part in a loss is not to have caused it: a failure
+that loses nothing by itself also has the losses of the cases that it shares.
 
-`table_view` gives the same numbers with less code: the weight of each kind and the mean
-loss when it happens. Their product is the number above, since 3/4 of 6 is 9/2 and 1/4
-of 20/3 is 5/3. For a drawn study the weight is again a count of draws.
+`by` takes these names:
+
+| Name | Who takes part |
+| --- | --- |
+| `element`, `failure` | what failed, or the failure rule that took it down |
+| `demand`, `priority` | the demand that lost the traffic, or its priority |
+| `reason` | `capacity` or `path`, as in `lost_capacity` and `lost_path` of a case |
+| `source`, `destination`, `node` | the ends of the lost traffic, on one side or on either |
+| `as` | the AS numbers of these ends, or None for nodes without one |
+
+A demand between groups of nodes with `mode: pairwise` has a flow for each pair, and the
+loss of each is known. If several nodes send into one flow, the answer does not say whose
+traffic was lost. Each of them then has the loss of the flow in `lost` and none of it in
+`alone`.
+
+`where` keeps the failures and the traffic with the given values. With
+`where={"source": "a", "element": {"link": "ab"}}` only the losses of traffic from `a`
+while `ab` was down count. `beyond=0.01` leaves out the cases that lose 1% of this traffic
+or less.
+
+Read three more numbers before you rely on the rows. `no_failure` is the loss with
+nothing failed. `unknown` is the loss of cases whose cause is not recorded, as in some
+replays. `unanswered` is the weight of cases that the solver refused, and if it is not
+zero, all losses are lower bounds. `basis` says what the weights count: the exact
+chances of the `cases` that the failure rules give, or `draws` out of `total_weight`. A
+rule such as `any: 1` gives every element the same chance. If you wrote it only to try
+each failure once, the shares describe this list and not how often the network fails.
+
+`table_view` of [`netlab.views`](#read-study-tables-and-case) divides the same losses by
+combinations of failures, and `case.cause_weights` has each combination for a
+calculation of your own.
 
 ## Run model jobs in Python
 

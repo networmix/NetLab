@@ -240,9 +240,9 @@ def test_the_causes_of_a_combination_are_detached():
     assert cut.causes[0]["element"] == {"link": "ac"}
 
 
-def test_the_guide_counts_the_loss_of_each_kind(tmp_path):
+def test_the_guide_divides_the_loss(tmp_path):
     guide = (Path(__file__).parents[1] / "docs/python.md").read_text(encoding="utf-8")
-    section = guide.split("## Count the loss of each kind of failure\n", 1)[1]
+    section = guide.split("## Divide the loss among failures and traffic\n", 1)[1]
     (code,) = re.findall(r"```python\n(.*?)```", section.split("\n## ")[0], re.DOTALL)
     (tmp_path / "example.py").write_text(code, encoding="utf-8")
     result = subprocess.run(
@@ -253,6 +253,6 @@ def test_the_guide_counts_the_loss_of_each_kind(tmp_path):
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    # The printed lines are the comments below each loop.
-    shown = re.findall(r"^    # (.*)$", code, re.MULTILINE)
-    assert result.stdout.splitlines() == shown and len(shown) == 5
+    # The printed lines are the comments below each call.
+    shown = re.findall(r"^# (.*)$", code, re.MULTILINE)
+    assert result.stdout.splitlines() == shown and len(shown) == 8

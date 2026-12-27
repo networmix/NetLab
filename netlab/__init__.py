@@ -3,6 +3,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from ._diff import diff
+from ._losses import LossBreakdown, LossRow, losses
 from .artifacts import _capture_installation
 from .jobs import JobEvent, ModelJob, run_jobs
 from .metrics.model import StaticStudy
@@ -63,6 +64,8 @@ __all__ = [
     "LoadLoss",
     "LoadPeriod",
     "LoadReading",
+    "LossBreakdown",
+    "LossRow",
     "ModelJob",
     "Outcome",
     "Pair",
@@ -88,6 +91,7 @@ __all__ = [
     "check_row",
     "compare",
     "diff",
+    "losses",
     "measure",
     "preview",
     "read_plan",
