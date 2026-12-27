@@ -794,7 +794,13 @@ def _release(questions=None, **plans):
 
 
 def test_the_documented_release_reads_as_written():
-    _, result, _ = _release()
+    # The document shows `netlab run`, which keeps delivery and recovery.
+    result = netlab.run(
+        nm.read_model(RELEASE),
+        names="timed",
+        workers=1,
+        time_outputs=netlab.TimeSelection(delivery=True, recovery=True),
+    )
     text = (RELEASE.parents[3] / "docs/time_runs.md").read_text()
     lines = summary_view(result)["questions"][0]["text"]
     assert len(lines) == 14
