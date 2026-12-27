@@ -31,6 +31,9 @@ function ask(question) {
 /** The network of a text, or { refused } with NetLab's reasons. */
 export const check = text => ask(text);
 
+/** What NetLab gives for drawing the network of a text. */
+export const drawing = text => ask({ draw: text });
+
 /** What differs between the models of two texts, as netlab_model.changes tells it, or { refused }. */
 export const compare = (before, after) => ask([before, after]);
 /** The network of a text that NetLab has to accept. */
