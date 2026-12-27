@@ -31,6 +31,8 @@ export async function openFrame(root, { transport, files, pages }) {
     /** Opens a page in a state. */
     open: go,
     say, refresh, leaving, help: help.open,
+    /** Opens the menu with the files of the project. */
+    choose: () => fileMenu(),
     /** Starts the run of a saved file, which the frame then follows. */
     async run(body) { here = location.hash; await jobs.start(body); },
     get running() { return jobs.running; },
@@ -123,7 +125,7 @@ export async function openFrame(root, { transport, files, pages }) {
     current = made;
     const actions = current.actions?.() ?? [];
     keepFocus(header, () => header.replaceChildren(logo(), fileButton(), sections(), element("div", { class: "right" },
-      ...actions.map(action), iconButton(text.theme.title, "◐", themeMenu), iconButton(text.help.title, "?", () => help.toggle(page.id)))));
+      element("div", { class: "actions" }, ...actions.map(action)), element("div", { class: "actions common" }, iconButton(text.theme.title, "◐", themeMenu), iconButton(text.help.title, "?", () => help.toggle(page.id))))));
     const kept = draft.changed ? text.unsaved : draft.file && page.section === "model" ? text.saved : "";
     keepFocus(footer, () => footer.replaceChildren(...current.status?.() ?? [], element("span", {}, loading ? text.loading : kept), ...jobs.running ? progress() : []));
     document.title = [state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
