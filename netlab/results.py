@@ -629,16 +629,16 @@ def _ref_state(tasks: Sequence[Any]) -> tuple[str, ...]:
 class LspPlan:
     """What the LSPs of a mesh from one head to one tail are planned with.
 
-    `demand` is one of the demands on them. `requested` and `planned` are for all of
-    these together. A plan below the request is not itself a loss.
+    `demand` is one of the demands on them. `pair_requested` and `pair_planned`
+    are the totals for all demands on the pair.
     """
 
     demand: str
     expansion: int
     sources: tuple[str, ...]
     destination: str
-    requested: Quantity
-    planned: Quantity
+    pair_requested: Quantity
+    pair_planned: Quantity
     lsps: int
     lsps_up: int
 
@@ -1189,7 +1189,7 @@ class Case:
         return _scope_loads(rows, self._unit)
 
     @property
-    def capacities(self) -> dict[_Direction, Quantity]:
+    def open_capacities(self) -> dict[_Direction, Quantity]:
         """Read the capacity that the case leaves in each link direction.
 
         The keys are those of one scope of ``loads``. ``max_utilization`` is
@@ -1197,7 +1197,7 @@ class Case:
         to whole units of the answer's quantum. A direction that failed, drops
         its traffic or is hard-drained has zero.
         """
-        self._check("capacities", "placement", "max_scale")
+        self._check("open_capacities", "placement", "max_scale")
         held = {**self._case, "drained": self._study["drained"]}
         return _capacities(self.model, held, self._q, self._unit)
 

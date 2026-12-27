@@ -612,7 +612,7 @@ def _lost(case: Case) -> Fraction:
 
 
 def _plan_gap(plan: LspPlan) -> Fraction:
-    return plan.requested.amount - plan.planned.amount
+    return plan.pair_requested.amount - plan.pair_planned.amount
 
 
 def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
@@ -646,10 +646,10 @@ def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
     case, short = max(rows, key=lambda row: max(map(_plan_gap, row[1])))
     short.sort(key=_plan_gap, reverse=True)
     plan = short[0]
-    planned, asked = _in_order([plan.planned.amount, plan.requested.amount], 6)
+    planned, asked = _in_order([plan.pair_planned.amount, plan.pair_requested.amount], 6)
     text = (
         f"plan below demand: {plan.demand}, {', '.join(plan.sources)} to "
-        f"{plan.destination}, {planned} of {asked} {case.rate_unit}, "
+        f"{plan.destination}, {planned} of {asked} {case.rate_unit} for the pair, "
         f"{plan.lsps_up} of {plan.lsps} LSPs up"
     )
     offset = offsets[id(case)]
@@ -666,8 +666,8 @@ def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
             {
                 **_fields(plan, "demand", "destination", "lsps", "lsps_up"),
                 "sources": list(plan.sources),
-                "requested": _exact(plan.requested.amount, case.rate_unit),
-                "planned": _exact(plan.planned.amount, case.rate_unit),
+                "pair_requested": _exact(plan.pair_requested.amount, case.rate_unit),
+                "pair_planned": _exact(plan.pair_planned.amount, case.rate_unit),
             }
             for plan in short[:_ROWS]
         ],

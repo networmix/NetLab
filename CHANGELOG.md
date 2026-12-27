@@ -167,7 +167,8 @@ edits, each run is saved to a new directory, and time questions with
   See [Build a recipe prefix and resume it](docs/python.md#build-a-recipe-prefix-and-resume-it).
 - **Plans below the demand**: if a run keeps the plans of meshes with
   `StaticSelection(plan=True)`, its summary names the case and the demand whose LSPs miss
-  the most bandwidth, and `case.lsp_plans` has all of them. Without the plans, the
+  the most bandwidth, and `case.lsp_plans` has all of them. `pair_requested` and
+  `pair_planned` give the totals for all demands on the pair. Without the plans, the
   summary of a question with meshes says that they were not recorded. See [the summary of a
   run](docs/python.md#read-the-summary-of-a-run).
 - `run_jobs(previous=…)` reuses checked answers after component price and
@@ -231,7 +232,7 @@ edits, each run is saved to a new directory, and time questions with
   the part that it has alone beside it. `Case.cause_weights` gives the exact weight of
   each combination of causes behind a case. See [Divide the loss among failures and
   traffic](docs/python.md#divide-the-loss-among-failures-and-traffic).
-- **Capacity left in Python**: `case.capacities` gives it for each link direction,
+- **Capacity left in Python**: `case.open_capacities` gives it for each link direction,
   under the keys of `case.loads`.
 - **Recipe step `augment`**: raises the capacity of chosen links. The run keeps their
   capacity before and after.

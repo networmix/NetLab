@@ -246,7 +246,7 @@ def load_reading(
     )
     rows: list[dict] = []
     if scope is not None:
-        amounts, left = loads[scope], case.capacities
+        amounts, left = loads[scope], case.open_capacities
         rows = fit(
             load_row(
                 scope,
@@ -399,7 +399,7 @@ def fact_page(
             _known_scope(loads, selected)
             shown = _directions(graph.base, None)
             scopes = tuple(loads) if selected is None else (selected,)
-            left = case.capacities
+            left = case.open_capacities
             rows = (
                 (key, wire, direction) for key in scopes for _, wire, direction in shown
             )
