@@ -806,6 +806,44 @@ def test_a_run_with_several_events_lists_them_and_its_static_case(tmp_path):
     assert explorer.failure("events", run=run, at="30")["time"]["static"] is None
 
 
+def _nights():
+    """Maintenance of four nodes and one outage, all of it one run."""
+    model = yaml.safe_load((_MODELS / "rollout.yaml").read_text())
+    del model["questions"]["operating"], model["maintenance"]["os"]["gate"]
+    return model
+
+
+def test_the_only_run_of_a_record_is_named_without_its_list(tmp_path):
+    explorer = _publish(tmp_path, _nights())
+    listed = explorer.failures()
+    assert (listed["course"]["count"], len(listed["list"]["rows"])) == (1, 1)
+    asked = explorer.failures(open_run=True)
+    assert asked == {
+        "notice": None,
+        "source": listed["source"],
+        "only_run": {
+            name: listed["course"][name] for name in ("question", "study", "run")
+        },
+    }
+    assert explorer.failures(question="nights", open_run=True) == asked
+
+
+@pytest.mark.parametrize("why", ["broken limit", "several runs", "one failure"])
+def test_a_list_with_more_to_tell_than_one_run_is_read(tmp_path, small, why):
+    if why == "one failure":
+        explorer = small
+    else:
+        model = _nights()
+        nights = model["questions"]["nights"]
+        if why == "broken limit":
+            nights["finish_by"] = 87000
+        else:
+            model["failures"] = {"any": {"nodes": "**", "any": 1}}
+            nights["failures"] = "any"
+        explorer = _publish(tmp_path, model)
+    assert explorer.failures(open_run=True) == explorer.failures()
+
+
 def test_an_event_knows_its_place_in_the_whole_run(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["failures"] = {"one": {"links": "bd"}}

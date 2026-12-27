@@ -196,7 +196,7 @@ _RECORD_VIEWS: dict[str, AbstractSet[str]] = {
     "network": frozenset(),
     "record_map": frozenset(),
     "record_links": {"query", "offset"},
-    "failures": {"question", "study", "query", "limit"},
+    "failures": {"question", "study", "query", "limit", "open_run"},
     "failure": _FAILURE | {"failure_group", "late"},
     "failure_demands": (_FAILURE - {"at"}) | {"query", "limit"},
     "failure_moment": _FAILURE
@@ -2502,6 +2502,8 @@ class Workspace:
         )
         if "list_nodes" in options and type(options["list_nodes"]) is not bool:
             raise WorkspaceError("Choose whether to list the nodes.")
+        if "open_run" in options and type(options["open_run"]) is not bool:
+            raise WorkspaceError("Choose whether to open the only run.")
         if view == "record_links" and "query" in options:
             _text(options["query"])
         for name in ("question", "at", "event", "node"):

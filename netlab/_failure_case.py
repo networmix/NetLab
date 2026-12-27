@@ -1237,6 +1237,30 @@ class Failures:
             }
         )
 
+    def _chosen(self, question: str | None, study: int) -> FailureList | None:
+        """The list asked for, or the first that lost traffic or has failures."""
+        from ._question_choice import first_question
+
+        if question is not None:
+            return self._list(question, study)
+        return first_question(
+            [one for _, one in self._tabs() if one is not None],
+            loses=_loses,
+            has_failures_or_works=lambda one: bool(one.rows),
+        )
+
+    def only_run(self, question: str | None = None, study: int = 0) -> dict | None:
+        """The run that is all of a list, if no question has a problem to tell first."""
+        for name in self._written:
+            outcome = self.run[name]
+            if outcome.status != "answered" or broken_limits(outcome):
+                return None
+        listed = self._chosen(question, study)
+        course = None if listed is None else self._time_course(listed)
+        if course is None or course["count"] != 1:
+            return None
+        return {name: course[name] for name in ("question", "study", "run")}
+
     def results(
         self,
         *,
@@ -1246,20 +1270,10 @@ class Failures:
         limit: int = 50,
     ) -> dict:
         """Every question of the record, and the failures of one list, worst first."""
-        from ._question_choice import first_question
-
         _check_page(query, limit)
         tabs = self._tabs()
         lists = [one for _, one in tabs if one is not None]
-        listed = (
-            first_question(
-                lists,
-                loses=_loses,
-                has_failures_or_works=lambda one: bool(one.rows),
-            )
-            if question is None
-            else self._list(question, study)
-        )
+        listed = self._chosen(question, study)
         apart = self._apart(lists)
         view: dict[str, Any] = {
             "source": record_source(self.run),
