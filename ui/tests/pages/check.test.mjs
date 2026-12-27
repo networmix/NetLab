@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createSeen } from "../../../netlab_ui/static/frame/seen.js";
 import { byCheck, createSend } from "../../../netlab_ui/static/frame/send.js";
+import { patient } from "../../../netlab_ui/static/frame/visit.js";
 import { createCheck, subjectOf } from "../../../netlab_ui/static/pages/model/check.js";
 import { run, standard } from "../../../netlab_ui/static/pages/model/run.js";
 
@@ -71,6 +72,46 @@ test("the whole recipe is checked after the network of a chosen step", async () 
   assert.deepEqual(asked.filter(([path]) => path !== "/input").map(([path, { upto }]) => [path, upto]), [["/preview/drawing", 1], ["/preview/row", undefined]]);
   assert.deepEqual(rows, [[0, null]]);
 });
+
+for (const code of ["busy", "cancelled"]) {
+  test(`leaving Model stops background row requests after ${code} and returning finishes the remaining rows`, async () => {
+    const { question } = page(undefined, { files: [], chosen: { libraries: [], results: [] } });
+    const first = new AbortController(), back = new AbortController();
+    const asked = [], rows = [];
+    let started, refuse, finished, settled;
+    const inFlight = new Promise(done => { started = done; });
+    const outcome = new Promise((_, fail) => { refuse = fail; });
+    const left = new Promise(done => { settled = done; });
+    const done = new Promise(resolve => { finished = resolve; });
+    const send = patient(async (path, { row }) => {
+      asked.push([path, row]);
+      if (path === "/preview/drawing") return { row, rows: [{}, {}, {}] };
+      if (asked.length === 2) { started(); return outcome; }
+      return {};
+    }, { pause: 0 });
+    const request = async (...args) => {
+      try { return await send(...args); } finally {
+        if (first.signal.aborted && args[2]) settled();
+      }
+    };
+    const check = createCheck(request, () => question, {
+      onAnswer() {}, onWait() {}, onStale() {},
+      onRow(row, issue) { rows.push([row, issue]); if (row === 2) finished(); },
+    });
+    check.show(first.signal);
+    await inFlight;
+    first.abort();
+    refuse(Object.assign(new Error(code), { code }));
+    await left;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(asked, [["/preview/drawing", 0], ["/preview/row", 1]]);
+    assert.deepEqual(rows, []);
+    check.show(back.signal);
+    await done;
+    assert.deepEqual(asked, [["/preview/drawing", 0], ["/preview/row", 1], ["/preview/row", 1], ["/preview/row", 2]]);
+    assert.deepEqual(rows, [[1, null], [2, null]]);
+  });
+}
 
 test("the page asks for row zero after a drawing refuses the selected row", async () => {
   const { question } = page(undefined, { row: 3, files: [], chosen: { libraries: [], results: [] } });

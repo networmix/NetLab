@@ -21,47 +21,53 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  * { issues, read } for a text that NetLab refuses, with the versions of the files that it was read with, and the question. `onWait` is called when a question begins or ends,
  * and `onStale` when one of those files has another version now. The other runs of a study are built one after another, and
  * so is the whole of a recipe that stops after a step. `onRow(row, issue)` tells of each, with null for a good one. The server stops
- * such a build when anything else is asked, and then it is asked for again. `onMissingRow()` selects the first
+ * such a build when anything else is asked. It is asked for again while the page is open. `onMissingRow()` selects the first
  * row after a refused drawing address. `saving()` is the save that is under way, or null.
  */
 export function createCheck(request, question, { onAnswer, onWait, onRow, onStale, onMissingRow, saving = () => null }) {
-  let round = 0, read = null, wanted = null, answered = null, timer = null, busy = false;
+  let read = null, wanted = null, answered = null, timer = null, busy = false, place = null, pending = null;
 
   /**
    * Asks about a text, with the version that its file has now. A save during the reading gives the file another version, and
    * NetLab then refuses the reading, which says nothing about the text. So the same is asked again.
    */
-  async function ask(asked, path) {
-    const { revision } = question(), said = await answerTo({ ...asked, revision }, path);
+  async function ask(asked, path, send = request) {
+    const { revision } = question(), said = await answerTo({ ...asked, revision }, path, send);
     if (!said.issues) return said;
     await saving()?.catch(() => {});
-    return question().revision !== revision && keyOf(asked) === keyOf({ ...question(), row: asked.row, upto: asked.upto }) ? ask(asked, path) : said;
+    return question().revision !== revision && keyOf(asked) === keyOf({ ...question(), row: asked.row, upto: asked.upto }) ? ask(asked, path, send) : said;
   }
 
-  async function answerTo({ text, id, revision, row, upto, files, chosen }, path = "/preview/drawing") {
+  async function answerTo({ text, id, revision, row, upto, files, chosen }, path = "/preview/drawing", send) {
     if (blank(text)) return { answer: emptyAnswer(), read: null };
     let read = null;
     try {
-      read = await readWith(request, { text, files, id, chosen });
-      return { read, answer: await request(path, { text, ...id ? { id, revision } : {}, row, ...upto == null ? {} : { upto }, ...read }) };
+      read = await readWith(send, { text, files, id, chosen });
+      return { read, answer: await send(path, { text, ...id ? { id, revision } : {}, row, ...upto == null ? {} : { upto }, ...read }) };
     } catch (error) {
       // Without an answer about the text itself, the next look at the page asks again.
       return error.issues?.length ? { read, issues: error.issues } : { read, issues: [{ message: error.message, places: [] }], lost: true, stopped: error.code === "cancelled", missingRow: error.code === "row_not_found" };
     }
   }
 
-  /** Builds the runs that are not on the screen, until the text changes. */
-  async function others(asked, rows, shown) {
-    const mine = round += 1;
-    // The run on the screen comes first when its network was made only up to a step.
-    const others = Array.from({ length: Math.min(rows, most) }, (_, row) => row).filter(row => row !== shown);
-    for (const row of [...asked.upto == null ? [] : [shown], ...others]) {
+  /** Builds the remaining runs while this drawing is on the page. A return to Model can finish them. */
+  async function others() {
+    const work = pending, here = place;
+    if (!work?.rows.length || work.place === here || here?.aborted) return;
+    work.place = here;
+    const current = () => pending === work && place === here && !here?.aborted && work.asked.key === answered && answered === keyOf(question());
+    // The shared request function waits and sends again on busy. Check the place before every sending.
+    const allow = () => { if (!current()) throw new DOMException("The drawing has changed or closed.", "AbortError"); };
+    const send = (path, body) => request(path, body, { allow });
+    while (work.rows.length && current()) {
+      const [row] = work.rows;
       let said;
       do {
-        said = await ask({ ...asked, row, upto: null }, "/preview/row");
-        if (mine !== round || keyOf(asked) !== keyOf(question())) return;
+        said = await ask({ ...work.asked.question, row, upto: null }, "/preview/row", send);
+        if (!current()) return;
       } while (said.stopped);
-      if (said.lost && row !== shown) return;
+      if (said.lost && row !== work.shown) return;
+      work.rows.shift();
       onRow(row, said.issues?.[0] ?? null);
     }
   }
@@ -69,7 +75,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
   async function run() {
     if (busy) return;
     busy = true;
-    round += 1;
+    pending = null;
     onWait();
     let last = null;
     while (wanted !== null) {
@@ -81,19 +87,27 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       if (said.missingRow && asked.question.row !== 0) { onMissingRow(); continue; }
       if (!said.lost) { answered = asked.key; read = said.read; }
       onAnswer(said, asked.question);
-      last = { question: asked.question, rows: said.answer?.rows?.length ?? 0, whole: Boolean(said.answer) && asked.question.upto != null, shown: said.answer?.row ?? asked.question.row };
+      last = { asked, rows: said.answer?.rows?.length ?? 0, whole: Boolean(said.answer) && asked.question.upto != null, shown: said.answer?.row ?? asked.question.row };
     }
     busy = false;
     onWait();
-    if (last?.rows > 1 || last?.whole) others(last.question, last.rows, last.shown);
+    if (last?.rows > 1 || last?.whole) {
+      const { asked, rows, whole, shown } = last;
+      // The run on the screen comes first when its network was made only up to a step.
+      const remaining = Array.from({ length: Math.min(rows, most) }, (_, row) => row).filter(row => row !== shown);
+      if (whole) remaining.unshift(shown);
+      pending = { asked, shown, rows: remaining };
+      others();
+    }
   }
 
   return {
     get waiting() { return busy || wanted !== null; },
+    show(here) { place = here; this.start(); },
     /** Asks about what the page shows now, after `delay` milliseconds without another change. */
     start(delay = 0) {
       const now = question(), asked = keyOf(now);
-      if (asked === answered) { wanted = null; return; }
+      if (asked === answered) { wanted = null; others(); return; }
       answered = null;
       if (wanted?.key !== asked) wanted = { key: asked, question: now };
       clearTimeout(timer);

@@ -392,7 +392,7 @@ export function createWork(host, app) {
     drawing.hidden = now.view === "settings";
     sheet.hidden = !drawing.hidden;
     map.open(readDrawingPath(now.at) ?? []);
-    check.start();
+    check.show(app.place);
     paint();
     if (beside === "yaml" && /^[1-9]\d*$/.test(now.line)) {
       source.reveal(Number(now.line), Number(now.column) || 1);

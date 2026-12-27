@@ -121,11 +121,12 @@ def clean_error(error: Exception, token: str = "") -> str:
 
 
 def cancelled_preview(response: Response) -> bool:
-    """The editor gave up this preview for another file. A busy reader is an error."""
+    """The editor gave up this preview, or foreground work stopped a background row."""
     return (
         urlsplit(response.url).path
         in {
             "/api/v1/preview/drawing",
+            "/api/v1/preview/row",
             "/api/v1/preview/routes",
             "/api/v1/preview/over-time/check",
         }
