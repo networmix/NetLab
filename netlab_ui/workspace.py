@@ -389,6 +389,10 @@ def _project_selection(path: Path):
         raise
 
 
+class _ExampleCopyError(WorkspaceError):
+    """The example could not be copied into the person's home directory."""
+
+
 class Workspace:
     def __init__(
         self,
@@ -423,6 +427,7 @@ class Workspace:
         self._preparation_waiters = 0
         self._project: ProjectFiles
         self._name = ""
+        self._startup_notice: str | None = None
         self._folder: Relative = ()
         self._single: _Entry | None = None
         self._entries: dict[str, _Entry] = {}
@@ -462,6 +467,7 @@ class Workspace:
             )
             previous = getattr(self, "_project", None)
             self._project = project
+            self._startup_notice = None
             self._revision_key = token_bytes(32)
             self._name = project.path.name if single is None else single.relative[-1]
             self._folder = ()
@@ -553,6 +559,11 @@ class Workspace:
             new_model_prefix = self._new_model_prefix()
             return {
                 "name": self._name,
+                **(
+                    {"startup_notice": self._startup_notice}
+                    if self._startup_notice
+                    else {}
+                ),
                 "location": str(
                     self._project.path
                     if self._single is None
@@ -1037,6 +1048,7 @@ class Workspace:
         body: object,
         *,
         abandoned: Callable[[], bool] | None = None,
+        plan_path: Relative | None = None,
     ) -> dict:
         from netlab.views import check_screen_request
 
@@ -1048,13 +1060,17 @@ class Workspace:
             raise WorkspaceError(str(error)) from error
         while True:
             try:
-                return self._screen_answer(action, request, abandoned)
+                return self._screen_answer(action, request, abandoned, plan_path)
             except _ScreenSelectionChanged:
                 if request.get("snapshot") is not None:
                     raise
 
     def _screen_answer(
-        self, action: str, request: dict, abandoned: Callable[[], bool] | None
+        self,
+        action: str,
+        request: dict,
+        abandoned: Callable[[], bool] | None,
+        plan_path: Relative | None,
     ) -> dict:
         prepare = action == "prepare"
         revision = (
@@ -1065,9 +1081,16 @@ class Workspace:
                 project = self._project
                 job = self._job
                 screen_plan = self._screen_plan
+                if plan_path is not None and (
+                    screen_plan is None or screen_plan["artifact"].relative != plan_path
+                ):
+                    raise WorkspaceError(
+                        "The open study changed", code="conflict", status=409
+                    )
                 previous = self._screen_previous
                 if (
-                    previous is not None
+                    plan_path is None
+                    and previous is not None
                     and request.get("snapshot") == previous.snapshot
                 ):
                     state = previous
@@ -1102,6 +1125,13 @@ class Workspace:
                 # The caller holds _changed, so selection and publication share
                 # the same lock as updates from the job and the record reader.
                 with self._progress:
+                    if plan_path is not None and (
+                        self._screen_plan is None
+                        or self._screen_plan["artifact"].relative != plan_path
+                    ):
+                        raise WorkspaceError(
+                            "The open study changed", code="conflict", status=409
+                        )
                     current = self._collect_screen(
                         project, self._job, self._screen_plan
                     )
@@ -1150,6 +1180,16 @@ class Workspace:
                 self._screen_current = state
             if action == "study":
                 reply["plan"] = state.plan and {"sha256": state.plan}
+            if action == "table" and request.get("include_axes") and "rows" in reply:
+                revisions = {
+                    ref["record_revision"]
+                    for row in reply["rows"]
+                    if (ref := row.get("case_ref")) is not None
+                }
+                reply["case_records"] = {
+                    key: "/".join(state.artifacts[key][0].relative)
+                    for key in revisions & state.artifacts.keys()
+                }
             if reply.get("source") is not None:
                 records = state.summaries.values()
                 if action == "case":
@@ -1548,7 +1588,14 @@ class Workspace:
         return self._screen_view("study", body)
 
     def screen_table(self, body: object) -> dict:
-        return self._screen_view("table", body)
+        if not isinstance(body, dict) or "plan" not in body:
+            return self._screen_view("table", body)
+        request = body.copy()
+        with self._changed:
+            entry = self._entry(_text(request.pop("plan")))
+            if entry.kind != "plan":
+                raise _unknown("study plan")
+        return self._screen_view("table", request, plan_path=entry.relative)
 
     def _row_label(self, row: _Row) -> str:
         """Name an open run, with its file when another open run has the same name."""
@@ -1890,10 +1937,30 @@ class Workspace:
             return self._write_project_file(project, entry, data, None, parent)
 
     def import_list(self, body: object) -> dict:
-        request = _body(body, {"text"})
-        return inspect(
-            "import_list", _source_bytes(request["text"]), closing=self._closing
-        )
+        request = _body(body, {"text"}, {"format"})
+        try:
+            return inspect(
+                "import_list",
+                _source_bytes(request["text"]),
+                _text(request.get("format", "text")),
+                closing=self._closing,
+            )
+        except WorkspaceError as error:
+            if error.code == "too_large":
+                message = (
+                    "The link list is too long to display. "
+                    "Split it into smaller lists or save it as a file."
+                )
+            elif error.code == "timeout":
+                message = (
+                    "The link list took too long to read. "
+                    "Try a smaller list or save it as a file."
+                )
+            else:
+                raise
+            raise WorkspaceError(
+                message, code=error.code, issues=error.issues, status=error.status
+            ) from error
 
     def save(self, body: object) -> dict:
         from netlab import ModelJob
@@ -1989,22 +2056,30 @@ class Workspace:
             self._close_run_reader()
             with self._changed:
                 self._require_idle()
-                home = ProjectFiles(Path.home())
                 try:
-                    examples_parent = home.example_parent()
+                    home = ProjectFiles(Path.home())
                     try:
-                        copy = examples_parent.new_directory(example)
+                        examples_parent = home.example_parent()
+                        try:
+                            copy = examples_parent.new_directory(example)
+                        finally:
+                            examples_parent.close()
                     finally:
-                        examples_parent.close()
-                finally:
-                    home.close()
-                try:
-                    directory = copy.path
-                    demo = examples.make_example(example, directory)
+                        home.close()
+                    try:
+                        directory = copy.path
+                        demo = examples.make_example(example, directory)
+                    finally:
+                        copy.close()
+                except WorkspaceError as error:
+                    raise _ExampleCopyError(
+                        str(error),
+                        code=error.code,
+                        issues=error.issues,
+                        status=error.status,
+                    ) from error
                 except (OSError, ValueError) as error:
-                    raise WorkspaceError(str(error)) from error
-                finally:
-                    copy.close()
+                    raise _ExampleCopyError(str(error)) from error
                 self._activate(directory)
                 self._name = examples.EXAMPLES[example]
                 authorized = self._input_paths(
@@ -2514,7 +2589,14 @@ def open_workspace(
     )
     try:
         if project is None:
-            workspace._open_example("shared")
+            try:
+                workspace._open_example("shared")
+            except _ExampleCopyError:
+                workspace._activate(Path.cwd())
+                workspace._startup_notice = (
+                    "Could not copy the Shared duct example to ~/NetLab Examples. "
+                    "The current folder is open."
+                )
         else:
             workspace._activate(project)
             if workspace._single is not None:

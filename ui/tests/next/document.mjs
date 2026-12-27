@@ -1,12 +1,16 @@
 // The little of a document that a page draws with.
 export class Node {
   constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, listeners: {} }); }
+  get ownerDocument() { return globalThis.document; }
+  contains(node) { return this.children.includes(node); }
   setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
   append(...nodes) { this.children.push(...nodes); }
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
   replaceChildren(...nodes) { this.children = nodes; }
   addEventListener(name, run) { this.listeners[name] = run; }
   matches() { return true; }
-  contains() { return false; }
   get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
 }
 globalThis.document = { createElement: tag => new Node(tag) };

@@ -192,6 +192,7 @@ _REQUESTS = {
             format=_choice("json", "csv"),
             load_ref=_optional(_case_reference),
             snapshot=_optional(_TEXT),
+            include_axes=_FLAG,
         ),
         {"selection"},
     ),

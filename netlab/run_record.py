@@ -977,11 +977,40 @@ class _CheckedModel:
 def _readable_warning(warning: object) -> bool:
     if (
         not isinstance(warning, dict)
-        or warning.keys()
-        != {"code", "place", "record", "variables", "instances", "ends"}
-        or warning["code"] != "unpaired-link-ends"
+        or not {"code", "place", "record"} <= warning.keys()
+    ):
+        return False
+    if (
+        not _input_name(warning["code"])
         or not _readable_issue({"rule": warning["code"], "places": [warning["place"]]})
         or not _input_name(warning["record"])
+    ):
+        return False
+    if warning["code"] in (
+        "traffic-exceeds-links",
+        "power-max-below-power",
+        "platform-too-small",
+    ):
+        fields = {"code", "place", "record", "amount", "limit", "unit"}
+        if "question" in warning:
+            if warning["code"] != "traffic-exceeds-links" or not _input_name(
+                warning["question"]
+            ):
+                return False
+            fields.add("question")
+        if warning.keys() != fields:
+            return False
+        if not _input_name(warning["unit"]) or not all(
+            isinstance(warning[key], str)
+            and re.fullmatch(r"[0-9]+(?:[./][0-9]+)?", warning[key])
+            for key in ("amount", "limit")
+        ):
+            return False
+        amount, limit = _exact(warning["amount"]), _exact(warning["limit"])
+        return amount is not None and limit is not None and amount > limit >= 0
+    if (
+        warning.keys() != {"code", "place", "record", "variables", "instances", "ends"}
+        or warning["code"] != "unpaired-link-ends"
         or type(warning["instances"]) is not int
         or warning["instances"] < 1
     ):

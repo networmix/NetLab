@@ -67,19 +67,39 @@ def _preview_source_names(model: Any, provenance: dict) -> dict[str, str]:
     return names
 
 
+def _checked_places(places: list[dict], names: dict[str, str]) -> list[dict]:
+    if any(place["source"] not in names for place in places):
+        return []
+    return [{**place, "source": names[place["source"]]} for place in places]
+
+
 def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     from netlab_model import Refused, write_model
+
+    from netlab import warnings
 
     views = import_module("netlab.views")
     reply = views.preview_topology_view(model, **options)
     names = _preview_source_names(model, provenance)
     for location in reply["locations"]:
         for reading in (location["declaration"], *location["fields"].values()):
-            if any(place["source"] not in names for place in reading["places"]):
-                reading.update(status="unknown", places=[])
-            else:
-                for place in reading["places"]:
-                    place["source"] = names[place["source"]]
+            reading["places"] = _checked_places(reading["places"], names)
+            if not reading["places"]:
+                reading["status"] = "unknown"
+    for kind in ("nodes", "wires", "physical"):
+        for item in reply["topology"][kind]:
+            for field, reading in item["fields"].items():
+                bound = {**reading, "places": _checked_places(reading["places"], names)}
+                if "values_from" in reading:
+                    definition = reading["values_from"]
+                    places = _checked_places(definition["places"], names)
+                    bound["values_from"] = {
+                        **definition,
+                        "places": sorted(
+                            places, key=lambda p: (p["source"], p["line"], p["column"])
+                        ),
+                    }
+                item["fields"][field] = bound
     try:
         document_sha256 = (
             f"sha256:{digest(write_model(model, compact=True).encode('utf-8'))}"
@@ -87,6 +107,7 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     except Refused:
         document_sha256 = None
     reply["questions"] = views.questions_view(model)
+    reply["warnings"] = warnings(model)
     reply["provenance"] = {**provenance, "document_sha256": document_sha256}
     return reply
 
@@ -202,13 +223,26 @@ def _declares_study(text: bytes, name: str) -> bool:
     )
 
 
-def _read_topology_list(text: bytes) -> dict:
-    """Call the NetLab topology-list reader when it becomes public."""
-    raise WorkspaceError(
-        "Topology list parsing is unavailable.",
-        code="unavailable",
-        status=501,
-    )
+def _read_topology_list(text: bytes, format: str) -> dict:
+    from netlab_topogen import LinkImportError, read_links
+
+    try:
+        imported = read_links(text, format=format)
+    except LinkImportError as error:
+        raise WorkspaceError(
+            str(error),
+            issues=[
+                {
+                    "rule": "link_list",
+                    "message": str(error),
+                    "line": error.line,
+                }
+            ],
+        ) from error
+    return {
+        "document": imported.document,
+        "missing": [asdict(measurement) for measurement in imported.missing],
+    }
 
 
 def _render(operation: str, values: tuple) -> dict:

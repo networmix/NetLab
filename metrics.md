@@ -178,7 +178,8 @@ if availability has no value, as for a question without failures or with drawn d
 significance=None)` in `netlab.metrics.losses` counts the draws of one study, or adds
 up the exact chances of its cases if it has no `iterations`; `basis` says which. The
 healthy reference counts only by a weight of its own. For all demands together, and for
-each value of `priority` if there are several, it gives
+each value of `priority` if there are several, it gives the following, where a share of
+draws is the sum of the chances of the cases if `basis` is `cases`:
 
 - `loss_probability`, the share of draws that lose traffic;
 - `lost_volume_ratio`, the volume lost over all draws divided by the volume offered;

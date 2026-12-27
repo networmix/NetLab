@@ -11,6 +11,13 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Changed
 
+- **Tables**. The Results workspace opens paged study tables with sorting,
+  grouping and pivots by every study axis. The CSV follows the same selection.
+  A grouped value and the total in its source rows use the same runs. Links from
+  Demands preserve the selected demand and failure group in Case.
+  Totals state how their values are combined and which weights they use.
+- **Model preview** uses checked project paths for drawing sources, regardless
+  of the order in which the user grants access to the libraries.
 - **Maps**. Geographic views and their JSON use spherical Mercator. Routes
   follow great-circle arcs, split at the map seam, and the scale bar follows
   the latitude at the center of the visible map.
@@ -136,6 +143,11 @@ edits, each run is saved to a new directory, and time questions with
   end of the last task and says nothing about how fast routes converge.
 
 ### Added
+
+- Check offered traffic, maximum component power and platform capacity with
+  `netlab.warnings`. The same warnings appear in the CLI, saved runs and preview.
+- The local UI reads CSV, text or GML link lists into a draft. It identifies
+  missing link capacities and node coordinates and reports invalid rows by line.
 
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.

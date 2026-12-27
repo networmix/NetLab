@@ -94,7 +94,6 @@ export function mount(host, app) {
   function table(list, view) {
     const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest);
     const most = Math.max(base, ...rows.flatMap(row => [row.after?.share ?? 0, row.during?.share ?? 0])), marks = ticks(Math.max(most, 0.001), 5).filter(one => one <= 1), end = Math.max(marks.at(-1), most);
-    
     const line = row => {
       const link = element("a", { href: opens(list, row) }, failureName(row.causes));
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link),
@@ -146,7 +145,10 @@ export function mount(host, app) {
     asked = record;
     if (!await visit(openRecord(app, host, record, visit))) return;
     const file = record ? await visit(app.files.find(record, visit)) : null;
-    if (file?.kind !== "run") { host.replaceChildren(runs()); return; }
+    if (file?.kind !== "run") {
+      host.replaceChildren(...file?.kind === "plan" ? [element("nav", { class: "parts" }, element("a", { href: app.href("tables", { record }) }, text.tables))] : [], runs());
+      return;
+    }
     draw(await visit.request("/screens/record", {
       id: file.id, view: "failures", limit: all ? every : first, ...find ? { query: find } : {}, ...question ? { question, study: Number(study ?? 0) } : {},
     }));

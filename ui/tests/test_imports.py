@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 
-from netlab_ui import _imports, _inspection, server
+from netlab_ui import _imports, server
 from netlab_ui.workspace import open_workspace
 from ui.tests import test_server as http
 from ui.tests.test_server import AUTH, HOST, ORIGIN, post, request
@@ -136,27 +136,112 @@ def test_upload_rejects_bad_names_links_and_archive_sizes(
         workspace.close()
 
 
-def test_import_passes_paste_to_api_hook(service, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("format", "literal", "capacity", "line"),
+    [
+        ("csv", "source,target,capacity\nNYC,B,0.07\nB,C,", 0.07, 3),
+        ("text", "node NYC 40 -74\nNYC B 0\nB C", 0, 3),
+        (
+            "gml",
+            'graph [\n node [ id 1 label "NYC" ]\n'
+            ' node [ id 2 label "B" ]\n node [ id 3 label "C" ]\n'
+            " edge [ source 1 target 2 LinkSpeedRaw 70000000 ]\n"
+            " edge [ source 2 target 3 ]\n]",
+            0.07,
+            6,
+        ),
+    ],
+)
+def test_import_list_returns_draft_and_missing_measurements(
+    service, tmp_path, format, literal, capacity, line
+):
     workspace = service.workspace = open_workspace(tmp_path)
-    literal = "NYC 40 -74\n"
     try:
-        body = json.dumps({"text": literal}).encode()
-        status, _, response = post(service, "/api/v1/import-list", body)
-        assert status == 501
-        assert json.loads(response)["error"]["code"] == "unavailable"
-
-        def fake_inspect(operation, *values, **options):
-            return _inspection._render(operation, values)
-
-        def read_list(text):
-            assert text == literal.encode("utf-8")
-            return {"nodes": ["NYC"]}
-
-        monkeypatch.setattr("netlab_ui.workspace.inspect", fake_inspect)
-        monkeypatch.setattr(_inspection, "_read_topology_list", read_list)
+        body = json.dumps({"text": literal, "format": format}).encode()
         status, _, response = post(service, "/api/v1/import-list", body)
         assert status == 200
-        assert json.loads(response) == {"nodes": ["NYC"]}
+        answer = json.loads(response)
+        assert answer["document"]["units"] == {"rate": "Gb/s"}
+        network = answer["document"]["network"]
+        assert list(network["nodes"]) == ["NYC", "B", "C"]
+        assert network["links"] == {
+            "link-1": {"ends": ["NYC", "B"], "capacity": capacity},
+            "link-2": {"ends": ["B", "C"]},
+        }
+        missing = answer["missing"]
+        assert missing[0] == {
+            "kind": "links",
+            "address": "link-2",
+            "field": "capacity",
+            "line": line,
+        }
+        assert {item["address"] for item in missing[1:]} == (
+            {"B", "C"} if format == "text" else {"NYC", "B", "C"}
+        )
+        assert all(
+            item["kind"] == "nodes" and item["field"] == "coordinates"
+            for item in missing[1:]
+        )
+        if format == "text":
+            assert network["nodes"]["NYC"] == {"attrs": {"lat": 40.0, "lon": -74.0}}
+        assert not list(tmp_path.iterdir())
+    finally:
+        workspace.close()
+
+
+def test_import_list_locates_errors_and_defaults_to_text(service, tmp_path):
+    workspace = service.workspace = open_workspace(tmp_path)
+    try:
+        body = json.dumps({"text": "A B 1\nB B 1"}).encode()
+        status, _, response = post(service, "/api/v1/import-list", body)
+        assert status == 400
+        error = json.loads(response)["error"]
+        assert error["code"] == "invalid"
+        assert error["issues"][0]["line"] == 2
+        assert "Line 2:" in error["message"]
+        for format in ("yaml", []):
+            body = json.dumps({"text": "A B 1", "format": format}).encode()
+            assert post(service, "/api/v1/import-list", body)[0] == 400
+        assert not list(tmp_path.iterdir())
+    finally:
+        workspace.close()
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "diagnostic", "message"),
+    [
+        (
+            "too_large",
+            413,
+            "The view exceeds its display limit.",
+            "The link list is too long to display. Split it into smaller lists or save it as a file.",
+        ),
+        (
+            "timeout",
+            503,
+            "The checked view exceeded its deadline.",
+            "The link list took too long to read. Try a smaller list or save it as a file.",
+        ),
+    ],
+)
+def test_pasted_list_limits_explain_what_to_do(
+    service, tmp_path, monkeypatch, code, status, diagnostic, message
+):
+    from netlab_ui.errors import WorkspaceError
+
+    def refused(operation, *values, **options):
+        assert operation == "import_list"
+        raise WorkspaceError(diagnostic, code=code, status=status)
+
+    monkeypatch.setattr("netlab_ui.workspace.inspect", refused)
+    workspace = service.workspace = open_workspace(tmp_path)
+    try:
+        actual, _, response = post(
+            service, "/api/v1/import-list", json.dumps({"text": "A B 10"}).encode()
+        )
+        assert actual == status
+        error = json.loads(response)["error"]
+        assert (error["code"], error["message"]) == (code, message)
         assert not list(tmp_path.iterdir())
     finally:
         workspace.close()
