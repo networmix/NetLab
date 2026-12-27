@@ -1103,12 +1103,12 @@ def variants_view(
     selection = dict(rows_asked)
     groups, keys, addresses = _planned(study, selection, axis)
     if seed_keys and not groups:
-        raise ValueError("The study has no row with these seeds")
+        raise study.missing("The study has no row with these seeds")
     base: _Key | None = None
     if axis is not None and baseline is not None:
         base = _typed(decode_coordinate(baseline))
         if base not in groups:
-            raise ValueError("The study has no such variant for a baseline")
+            raise study.missing("The study has no such variant for a baseline")
     elif axis == report.get("axis") and "baseline" in report:
         planned = _typed(report["baseline"])
         base = planned if planned in groups else None
@@ -1120,7 +1120,7 @@ def variants_view(
     if asked.keys() - {"before", "after"} or any(
         k not in groups for k in asked.values()
     ):
-        raise ValueError("The study has no such variants to compare")
+        raise study.missing("The study has no such variants to compare")
     # The baseline of the page is the first of the pair, and nothing compares with itself.
     before = asked.get("before", base)
     if before is None:

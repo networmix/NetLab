@@ -108,7 +108,9 @@ _ServerRequest = socket.socket | tuple[bytes, socket.socket]
 
 class Workspace(Protocol):
     def project_view(self) -> JsonObject: ...
-    def screen_study(self, body: object) -> JsonObject: ...
+    def screen_study(
+        self, body: object, *, abandoned: Callable[[], bool] | None = None
+    ) -> JsonObject: ...
     def screen_table(
         self, body: object, *, abandoned: Callable[[], bool] | None = None
     ) -> JsonObject: ...
@@ -485,8 +487,12 @@ class Handler(BaseHTTPRequestHandler):
                         else "",
                     )
             elif action == "screen_study":
-                self._json(200, workspace.screen_study(body), limit=MAX_STUDY_BYTES)
-            elif action in {"screen_record", "screen_run"}:
+                self._json(
+                    200,
+                    workspace.screen_study(body, abandoned=self._client_left),
+                    limit=MAX_STUDY_BYTES,
+                )
+            elif action in {"screen_record", "screen_run", "screen_variants"}:
                 inspect = getattr(workspace, action)
                 self._json(200, inspect(body, abandoned=self._client_left))
             elif action is not None:

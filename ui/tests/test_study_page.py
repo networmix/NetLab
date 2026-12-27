@@ -16,6 +16,7 @@ from netlab_ui._screen_networks import ScreenNetworks
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_variants import linked_study
 from tests.test_screen_views import STATIC
+from ui.tests.test_workspace import wait_for_screen_rows
 
 
 @pytest.fixture(autouse=True)
@@ -43,8 +44,8 @@ def project(tmp_path):
 
 def ready(workspace, request):
     reply = workspace.screen_variants(request)
-    while reply["progress"]["running"]:
-        workspace._screen_reader.join(timeout=60)
+    while reply["progress"]["running"] or reply.get("other_running"):
+        wait_for_screen_rows(workspace, timeout=60)
         reply = workspace.screen_variants(request)
     return reply
 
@@ -53,7 +54,11 @@ def networks_ready(workspace, request):
     deadline = monotonic() + 30
     while True:
         reply = workspace.screen_variants(request)
-        if not reply["other"]["network_comparison"]["pending"]:
+        if not (
+            reply["progress"]["running"]
+            or reply.get("other_running")
+            or reply["other"]["network_comparison"]["pending"]
+        ):
             return reply
         assert monotonic() < deadline, "network comparison did not settle"
         sleep(0.03)
@@ -224,17 +229,32 @@ def test_network_visit_stays_open_during_a_slow_read_and_renews_when_polled(
     monkeypatch.setattr(_screen_networks, "_IDLE", 1)
     monkeypatch.setattr(_screen_networks, "monotonic", lambda: now)
     read = workspace._read_screen_row
+    inspect = workspace_module.inspect
+    release = Event()
+
+    def slow_answer(operation, *args, **kwargs):
+        nonlocal now
+        if operation == "screen_view" and now == 0:
+            now = 2.0  # One answer takes longer than the entire idle period.
+        return inspect(operation, *args, **kwargs)
 
     def slow_row(row, report):
-        nonlocal now
         if row.artifact.relative == ("second", "thin-10.run.json"):
-            now = 2.0  # One row takes longer than the entire idle period.
+            assert release.wait(10)
         return read(row, report)
 
+    monkeypatch.setattr(workspace_module, "inspect", slow_answer)
     monkeypatch.setattr(workspace, "_read_screen_row", slow_row)
     visit = workspace.screen_network_interest({})["visit"]
     request = {"other": files["second/study.plan.json"], "network_visit": visit}
-    assert workspace.screen_variants(request)["other"]["progress"]["ready"] == 2
+    try:
+        partial = workspace.screen_variants(request)
+        assert partial["other_running"]
+        assert partial["other"]["progress"]["ready"] < 2
+        assert not workspace._screen_networks.known(visit)
+    finally:
+        release.set()
+    assert ready(workspace, request)["other"]["progress"]["ready"] == 2
 
     # Each poll occurs within one idle period of the previous answer. By the
     # second poll the first answer alone would no longer keep the visit open.
@@ -459,7 +479,7 @@ def test_an_answer_about_the_rows_so_far_is_given_while_others_are_read(
         reply = inspect(operation, *values, **options)
         if operation == "screen_view" and not second.is_set() and values[2]:
             second.set()
-            workspace._screen_reader.join(timeout=60)
+            wait_for_screen_rows(workspace, timeout=60)
         return reply
 
     monkeypatch.setattr(workspace, "_read_screen_row", read_in_turn)
@@ -467,7 +487,7 @@ def test_an_answer_about_the_rows_so_far_is_given_while_others_are_read(
     workspace.open_file({"id": files["first/study.plan.json"]})
     workspace.screen_variants({})
     assert first.wait(30)
-    while not workspace._screen_rows:
+    while not any(reading.rows for reading in workspace._screen_reads.values()):
         sleep(0.01)
     reply = workspace.screen_variants({})
     assert reply["progress"] == {"ready": 1, "total": 2, "running": True}
@@ -525,7 +545,7 @@ study:
         job = workspace.start({"study": chosen})
         assert published.wait(60)
         workspace.screen_variants({})
-        workspace._screen_reader.join(timeout=60)
+        wait_for_screen_rows(workspace, timeout=60)
         during = workspace.screen_variants({})
         assert during["progress"] == {"ready": 1, "total": 2, "running": True}
         assert medians(during) == [["6/1"], [None]]

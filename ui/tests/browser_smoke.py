@@ -234,24 +234,26 @@ def workspace(
                 def response_seen(response: Response) -> None:
                     path = urlsplit(response.url).path
                     status = response.status
-                    if 400 <= status < 500 and path in refusals:
-                        rejected.append(path)
-                    elif (
-                        status >= 400
-                        and (path, status) != ("/favicon.ico", 404)
-                        and not cancelled_preview(response)
+                    if (
+                        status < 400
+                        or (path, status) == ("/favicon.ico", 404)
+                        or cancelled_preview(response)
                     ):
-                        detail = ""
-                        if 400 <= status < 500:
-                            try:
-                                body = response.text()
-                            except Exception as error:
-                                detail = f"\nCould not read the response body: {error}"
-                            else:
-                                if allow_refusal and allow_refusal(path, status, body):
-                                    return
-                                detail = f"\n{body[:2400]}"
-                        errors.append(f"HTTP {status} for {path}{detail}")
+                        return
+                    detail = ""
+                    if status < 500:
+                        try:
+                            body = response.text()
+                        except Exception as error:
+                            detail = f"\nCould not read the response body: {error}"
+                        else:
+                            if allow_refusal and allow_refusal(path, status, body):
+                                return
+                            detail = f"\n{body[:2400]}"
+                        if path in refusals:
+                            rejected.append(path)
+                            return
+                    errors.append(f"HTTP {status} for {path}{detail}")
 
                 def console_seen(message: ConsoleMessage) -> None:
                     # Check Chromium's HTTP diagnostics through response_seen.
@@ -1581,6 +1583,11 @@ def check_changed_and_missing(
         root / "changed-ui",
         plan.parent,
         refusals=("/api/v1/screens/table",),
+        allow_refusal=lambda path, status, body: (
+            path == "/api/v1/screens/table"
+            and status == 409
+            and json.loads(body)["error"]["code"] == "record-reading"
+        ),
     ) as page:
         screen(page, f"study?record={plan.name}")
         progress(page, "2 of 2 runs finished")

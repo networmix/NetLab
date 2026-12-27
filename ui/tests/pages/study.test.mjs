@@ -1,6 +1,7 @@
 // What the page of a study makes of the answer: rounded numbers, and one line for all runs that are left out alike.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/pages/study/cases.js";
 import { stepAt } from "../../../netlab_ui/static/pages/study/curve.js";
 import { apart, comparison, least, leftOut, networkDifferences, pairedReadings } from "../../../netlab_ui/static/pages/study/compare.js";
@@ -201,10 +202,19 @@ test("the reasons for no difference are those of the metrics on the page", () =>
   assert.equal(apart({ metrics, seeds, other: { ...other, seeds } }, chosen).textContent, "No difference from the other run: reason 0");
 });
 
-test("a tab stands only where the answer has something for it", () => {
+test("a named tab stays selected while its records are being read", () => {
   const none = { sources: [], draw_losses: null, bottleneck: null, extra_capacity: null, cost: null, questions: [] };
   assert.deepEqual(parts(none).map(one => one.id), ["overview"]);
   assert.deepEqual(parts({ ...none, draw_losses: {}, bottleneck: {}, cost: {} }).map(one => one.id), ["overview", "loss", "growth", "equipment"]);
+  for (const tab of ["growth", "loss"]) {
+    const loading = parts({ ...none, progress: { running: true } }, tab);
+    assert.deepEqual(loading.map(one => one.id), ["overview", tab]);
+    assert.equal(chosenTab(loading, { tab }), tab);
+    assert.equal(loading[1].reading, true);
+    const finished = parts({ ...none, progress: { running: false } }, tab);
+    assert.equal(chosenTab(finished, { tab }), "overview");
+  }
+  assert.equal(parts({ ...none, bottleneck: {}, progress: { running: true } }, "growth")[1].reading, undefined);
 });
 
 test("a study leads to its first record until its plan stands for the records", () => {

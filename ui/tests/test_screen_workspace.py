@@ -2,8 +2,7 @@
 
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from csv import DictReader
 from dataclasses import replace
 from hashlib import sha256
@@ -29,12 +28,13 @@ from netlab.cli import main
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
 from netlab_ui import _inspection, server
+from netlab_ui import workspace as workspace_module
 from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_request import WRONG
 from tests.test_screen_views import MODEL, STATIC, publish_study
 from ui.tests.test_server import HOST, ORIGIN, TOKEN, post
-from ui.tests.test_workspace import _finished
+from ui.tests.test_workspace import _finished, wait_for_screen_rows
 
 
 def row_counts(variant):
@@ -45,7 +45,7 @@ def ready(workspace):
     request = {"selection": {"question": "placed", "study": "cable", "state": []}}
     reply = workspace.screen_study(request)
     if reply["progress"]["running"]:
-        workspace._screen_reader.join(timeout=60)
+        wait_for_screen_rows(workspace, timeout=60)
         reply = workspace.screen_study(request)
     assert reply["progress"] == {"ready": 1, "total": 1, "running": False}
     return reply
@@ -113,16 +113,12 @@ def test_tables_for_one_record_use_only_that_record_and_match_cli_csv(
         _publish(job, _run_job(job))
 
     workspace = open_workspace(tmp_path)
-    release, waiting = Event(), Event()
+    release = Event()
     read = workspace._read_screen_row
 
-    def delayed_read(*args):
+    def delayed_read(*args, **kwargs):
         assert release.wait(30)
-        return read(*args)
-
-    def wait_for_record():
-        waiting.set()
-        return False
+        return read(*args, **kwargs)
 
     monkeypatch.setattr(workspace, "_read_screen_row", delayed_read)
     try:
@@ -139,19 +135,52 @@ def test_tables_for_one_record_use_only_that_record_and_match_cli_csv(
         for job, cap, place in zip(jobs, (10, 20), ("west", "east"), strict=True):
             record = files[job.output.name]
             workspace.open_file({"id": record})
-            with ThreadPoolExecutor(1) as pool:
-                cold = pool.submit(
-                    workspace.screen_table,
-                    {**csv_request, "record": record},
-                    abandoned=wait_for_record,
+            deferred = [
+                csv_request,
+                {
+                    **options,
+                    "group_by": [],
+                    "filters": [{"key": "coordinate:cap", "text": "10"}],
+                },
+                {**options, "group_by": [], "sort": [{"key": "coordinate:cap"}]},
+                {
+                    **options,
+                    "group_by": [],
+                    "pivot": "coordinate:place",
+                    "value": "loss",
+                },
+                {**options, "group_by": ["unknown"]},
+            ]
+            if job is jobs[0]:
+                service = SimpleNamespace(
+                    workspace=workspace,
+                    assets={},
+                    authority=HOST,
+                    origin=ORIGIN,
+                    token=TOKEN,
                 )
                 try:
-                    if job is jobs[0]:
-                        assert waiting.wait(15)
-                        assert not cold.done()
+                    for query in deferred:
+                        status, _, body = post(
+                            service,
+                            "/api/v1/screens/table",
+                            dumps({**query, "record": record}).encode(),
+                        )
+                        assert (status, loads(body)["error"]["code"]) == (
+                            409,
+                            "record-reading",
+                        )
                 finally:
                     release.set()
-                exported = cold.result(40)["csv"]
+            workspace.screen_table({"selection": {}, "record": record})
+            wait_for_screen_rows(workspace, timeout=15)
+            if job is jobs[0]:
+                for query in deferred[1:-1]:
+                    assert workspace.screen_table({**query, "record": record})["rows"]
+                with pytest.raises(WorkspaceError, match="Group and pivot") as error:
+                    workspace.screen_table({**deferred[-1], "record": record})
+                assert (error.value.status, error.value.code) == (400, "invalid")
+            exported = workspace.screen_table({**csv_request, "record": record})["csv"]
             table = workspace.screen_table({**options, "record": record})
             assert table["progress"] == {"ready": 1, "total": 1, "running": False}
             (row,) = table["rows"]
@@ -222,6 +251,10 @@ def test_refused_record_csv_explains_the_missing_result_in_http_and_cli(
             "format": "csv",
             "include_axes": True,
         }
+        workspace.screen_table(
+            {"record": entry["id"], "table": "cases", "selection": {}}
+        )
+        wait_for_screen_rows(workspace, timeout=15)
         status, headers, exported = post(
             service,
             "/api/v1/screens/table",
@@ -286,6 +319,43 @@ def test_opening_a_new_revision_replaces_the_same_path_only(tmp_path):
         workspace.close()
 
 
+def test_reopen_record_addresses_after_opening_more_than_32_files(
+    tmp_path, monkeypatch
+):
+    _, record, run = publish_study(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    names = [f"{index:02}.run.json" for index in range(1, 34)]
+    for name in names:
+        copyfile(record, project / name)
+
+    with closing(open_workspace(project)) as workspace:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        header = _inspection._record_header(run)
+        revision = digest(record.read_bytes())
+
+        def open_copy(reader, artifact, **options):
+            # The numbered files are byte-for-byte copies of the checked record.
+            assert artifact.read() == revision
+            return {**header, "_file_sha256": revision}
+
+        with monkeypatch.context() as copies:
+            copies.setattr(_inspection.RunReader, "open", open_copy)
+            for name in names:
+                opened = workspace.open_file({"id": files[name]})
+                assert opened["record_revision"] == run.content_sha256
+                assert name in {row["record"] for row in opened["rows"]}
+        assert [row["record"] for row in opened["rows"]] == names[1:]
+
+        by_address = {item["name"]: item["id"] for item in opened["inventory"]}
+        for address in (names[0], names[-1]):
+            key = by_address[address]
+            assert key == files[address]
+            opened = workspace.open_file({"id": key})
+            assert opened["record_revision"] == run.content_sha256
+            assert address in {row["record"] for row in opened["rows"]}
+
+
 @pytest.fixture
 def open_record(tmp_path):
     source, record, original = publish_study(tmp_path)
@@ -330,9 +400,10 @@ def test_screen_rechecks_the_open_record_after_reading(
                     workspace.open_file({"id": key})["record_revision"]
                     == changed.content_sha256
                 )
-                with workspace._changed, workspace._progress:
-                    workspace._collect_screen(workspace._project, None, None)
-                workspace._screen_reader.join(timeout=30)
+                with monkeypatch.context() as reading:
+                    reading.setattr(workspace_module, "inspect", inspect)
+                    workspace.screen_variants({})
+                wait_for_screen_rows(workspace, timeout=30)
         return reply
 
     monkeypatch.setattr(workspace_module, "inspect", replacing_after_read)
@@ -528,7 +599,7 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
         begin.set()
         assert published.wait(30)
         workspace.screen_study(request)
-        workspace._screen_reader.join(timeout=30)
+        wait_for_screen_rows(workspace, timeout=30)
         partial = workspace.screen_study(request)
         assert partial["progress"] == {"ready": 1, "total": 2, "running": True}
         baseline, candidate = partial["variants"]
@@ -573,7 +644,8 @@ def test_a_case_reads_its_record_without_study_summaries(tmp_path):
         request = {"id": file["id"], "view": "failure", "question": "placed", "case": 0}
         original = workspace.screen_record(request)
         ready(workspace)
-        workspace._screen_rows.clear()
+        for reading in workspace._screen_reads.values():
+            reading.rows.clear()
         assert workspace.screen_record(request) == original
         with pytest.raises(WorkspaceError, match="file") as refused:
             workspace.screen_record({**request, "id": "gone"})
@@ -617,7 +689,7 @@ def three_records(tmp_path):
         selection = {"selection": {"question": "placed", "study": "cable"}}
         study = workspace.screen_study(selection)
         if study["progress"]["running"]:
-            workspace._screen_reader.join(timeout=30)
+            wait_for_screen_rows(workspace, timeout=30)
             study = workspace.screen_study(selection)
         assert study["progress"] == {"total": 3, "ready": 3, "running": False}
         paths = {job.row: job.output for job in jobs}
@@ -638,6 +710,211 @@ def three_records(tmp_path):
         yield workspace, paths, requests
     finally:
         workspace.close()
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_named_tables_and_study_reopen_after_another_tab_launches(
+    three_records, monkeypatch, stopped
+):
+    workspace, paths, _ = three_records
+    files = {item["name"]: item["id"] for item in workspace.project_view()["inventory"]}
+    plan = files["study.plan.json"]
+    plan_revision = sha256(
+        paths["a"].with_name("study.plan.json").read_bytes()
+    ).hexdigest()
+    record = files[paths["a"].name]
+    record_revision = workspace.open_file({"id": record})["record_revision"]
+    source = workspace.input_revision({"id": files["model.yaml"]})
+
+    if stopped:
+
+        @contextmanager
+        def cancelled(*args, **kwargs):
+            yield iter([("cancelled", None)])
+
+        monkeypatch.setattr(workspace_module, "run_batch", cancelled)
+    job = _finished(workspace, workspace.start({"model": source}))
+    assert job["status"] == ("cancelled" if stopped else "completed")
+    assert workspace._screen_plan is None
+    opened = workspace.project_view()["rows"]
+
+    targets = (
+        ({"record": record, "record_revision": record_revision}, 1),
+        ({"plan": plan, "plan_revision": plan_revision}, 3),
+    )
+    for target, count in (*targets, *targets):
+        for screen, query in (
+            (workspace.screen_table, {"table": "runs", "selection": {}}),
+            (workspace.screen_study, {"selection": {"question": "placed"}}),
+            (workspace.screen_variants, {}),
+        ):
+            request = {**query, **target}
+            answer = screen(request)
+            for _ in range(3):
+                if not answer["progress"]["running"]:
+                    break
+                wait_for_screen_rows(workspace, timeout=15)
+                answer = screen(request)
+            assert answer["progress"] == {
+                "ready": count,
+                "total": count,
+                "running": False,
+            }
+    assert workspace._screen_plan is None
+    assert workspace.project_view()["rows"] == opened
+
+    for key in ("record_revision", "plan_revision"):
+        target = next(item for item, _ in targets if key in item)
+        with pytest.raises(WorkspaceError) as changed:
+            workspace.screen_study(
+                {**target, key: "stale", "selection": {"question": "placed"}}
+            )
+        assert (changed.value.code, changed.value.status) == ("record_changed", 409)
+
+
+def test_studies_with_different_reports_finish_in_alternating_tabs(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "model.yaml"
+    source.write_text(STATIC.replace("study: {}\n", ""))
+    plans = []
+    for index, metrics in enumerate(
+        (
+            ["delivered"],
+            ["delivered", "latency_stretch"],
+            ["latency_stretch"],
+            ["delivered"],
+            ["latency_stretch"],
+        )
+    ):
+        folder = tmp_path / f"tab-{index}"
+        folder.mkdir()
+        report = {
+            "metrics": metrics,
+            "placement": "placed",
+            "axis": "capacity",
+            "baseline": 1,
+        }
+        jobs = [
+            ModelJob(
+                f"row-{number}",
+                source,
+                folder / f"{number}.run.json",
+                workers=1,
+                coordinates={"capacity": number},
+                **readings(report),
+            )
+            for number in (1, 2)
+        ]
+        plan = folder / "study.plan.json"
+        write_plan(plan, run_jobs(jobs, report=report).study)
+        plans.append(str(plan.relative_to(tmp_path)))
+
+    release = Event()
+    with closing(open_workspace(tmp_path)) as workspace:
+        read = workspace._read_screen_row
+
+        def held(*args, **kwargs):
+            assert release.wait(20)
+            return read(*args, **kwargs)
+
+        monkeypatch.setattr(workspace, "_read_screen_row", held)
+        files = {
+            item["name"]: item["id"] for item in workspace.result_files({})["files"]
+        }
+        requests = [{"plan": files[name]} for name in plans]
+        try:
+            for target in requests:
+                assert workspace.screen_variants(target)["progress"] == {
+                    "ready": 0,
+                    "total": 2,
+                    "running": True,
+                }
+            assert workspace._screen_rows_active == 3
+        finally:
+            release.set()
+        wait_for_screen_rows(workspace, timeout=20)
+        complete = {"ready": 2, "total": 2, "running": False}
+        for target in requests:
+            assert workspace.screen_variants(target)["progress"] == complete
+
+        assert len(workspace._screen_reads) == len(requests)
+
+
+def test_eviction_drops_queued_rows_and_ignores_a_finishing_read(
+    three_records, monkeypatch
+):
+    workspace, paths, _ = three_records
+    folder = paths["a"].parent
+    original = folder / "study.plan.json"
+    copies = [folder / f"{number}.plan.json" for number in range(3)]
+    for copy in copies:
+        copyfile(original, copy)
+
+    monkeypatch.setattr(workspace_module, "_SCREEN_READERS", 1)
+    monkeypatch.setattr(
+        workspace_module,
+        "_SCREEN_SUMMARY_BYTES",
+        2 * workspace_module._SCREEN_STUDY_OVERHEAD,
+    )
+    # Charge just the fixed overhead here to exercise eviction independently of
+    # the fixture's summaries.
+    monkeypatch.setattr(workspace_module, "_screen_summary_size", lambda row: 0)
+    release = Event()
+    started = Event()
+    read = workspace._read_screen_row
+    called = []
+
+    def held(entry, report, **kwargs):
+        called.append(entry.name)
+        started.set()
+        assert release.wait(15)
+        return read(entry, report, **kwargs)
+
+    monkeypatch.setattr(workspace, "_read_screen_row", held)
+    ids = {file["name"]: file["id"] for file in workspace.refresh_files({})["files"]}
+
+    def ask(index):
+        return workspace.screen_variants({"plan": ids[copies[index].name]})["progress"]
+
+    try:
+        assert ask(0) == {"ready": 0, "total": 3, "running": True}
+        assert started.wait(5)
+        first = next(iter(workspace._screen_reads.values()))
+        assert len(first.pending) == 2
+        assert ask(1)["running"]
+        assert ask(2)["running"]
+        assert not first.pending
+        assert len(workspace._screen_reads) == 2
+    finally:
+        release.set()
+
+    wait_for_screen_rows(workspace, timeout=15)
+    assert not first.rows
+    assert called == ["a", "a", "a", "b", "b", "c", "c"]
+    complete = {"ready": 3, "total": 3, "running": False}
+    assert ask(1) == ask(2) == complete
+    ask(0)
+    wait_for_screen_rows(workspace, timeout=15)
+    assert ask(0) == complete
+
+
+@pytest.mark.parametrize(
+    ("target", "revision"),
+    [("record", "plan_revision"), ("plan", "record_revision")],
+)
+def test_named_study_rejects_the_other_file_kinds_revision(tmp_path, target, revision):
+    with closing(open_workspace(tmp_path)) as workspace:
+        for screen in (
+            workspace.screen_study,
+            workspace.screen_variants,
+            workspace.screen_table,
+        ):
+            with pytest.raises(
+                WorkspaceError, match="The revision must belong"
+            ) as error:
+                screen({target: "file", revision: "checked"})
+            assert error.value.status == 400
 
 
 @pytest.mark.parametrize("damaged", [False, True])
@@ -677,7 +954,7 @@ def test_opening_a_moved_plan_checks_its_own_records(three_records, damaged):
     }
     study = workspace.screen_study(request)
     if study["progress"]["running"]:
-        workspace._screen_reader.join(timeout=30)
+        wait_for_screen_rows(workspace, timeout=30)
         study = workspace.screen_study(request)
     assert study["progress"] == {"total": 3, "ready": 3, "running": False}
     checked = {
@@ -748,13 +1025,13 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
 
     workspace = open_workspace(tmp_path)
     release = Event()
-    prepare = workspace._prepare_screen_rows
+    read = workspace._read_screen_row
 
-    def held(*args):
+    def held(*args, **kwargs):
         assert release.wait(30)
-        prepare(*args)
+        return read(*args, **kwargs)
 
-    monkeypatch.setattr(workspace, "_prepare_screen_rows", held)
+    monkeypatch.setattr(workspace, "_read_screen_row", held)
     try:
         files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
         request = {
@@ -785,7 +1062,7 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
         assert first["progress"] == {"ready": 0, "total": 20, "running": True}
         assert {item["reason"] for item in first["missing"]} == {"record-reading"}
         release.set()
-        workspace._screen_reader.join(timeout=30)
+        wait_for_screen_rows(workspace, timeout=30)
         table = workspace.screen_table(request)
         assert table["progress"] == {"ready": 20, "total": 20, "running": False}
         assert not table["missing"]
@@ -797,7 +1074,7 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
         damaged.output.write_text("{")
         copyfile(unchanged[0].output, another.output)
         workspace.screen_table(request)
-        workspace._screen_reader.join(timeout=30)
+        wait_for_screen_rows(workspace, timeout=30)
         current = workspace.screen_table(request)
         assert current["progress"]["running"] is False
         reasons = {item["row"]: item for item in current["missing"]}
@@ -877,7 +1154,7 @@ def test_record_notices_bound_details_and_keep_links_inside_project(tmp_path):
         opened = workspace.open_file({"id": plan_id})
         request = {"plan_revision": opened["record_revision"]}
         if workspace.screen_variants(request)["progress"]["running"]:
-            workspace._screen_reader.join(timeout=30)
+            wait_for_screen_rows(workspace, timeout=30)
         single = {}
         for job, link in zip(jobs[:2], (recipe.name, None), strict=True):
             notice = workspace.screen_record(
@@ -1131,7 +1408,7 @@ def test_workspace_binds_background_rows_and_refusals_to_each_plan(tmp_path):
                 for _ in range(2):
                     if not screen["progress"]["running"]:
                         break
-                    workspace._screen_reader.join(timeout=60)
+                    wait_for_screen_rows(workspace, timeout=60)
                     screen = workspace.screen_study(request)
                 assert screen["progress"] == {"ready": 1, "total": 2, "running": False}
                 current, missing = screen["variants"]
@@ -1201,7 +1478,7 @@ def test_cli_and_workspace_use_same_plan_snapshot_and_check_receipts(tmp_path, c
     try:
         screen = workspace.screen_study({"selection": {}})
         if screen["progress"]["running"]:
-            workspace._screen_reader.join(timeout=60)
+            wait_for_screen_rows(workspace, timeout=60)
             screen = workspace.screen_study({"selection": {}})
         # The workspace has the file of the plan, so it can name its digest as well.
         plan = sha256(plan_path.read_bytes()).hexdigest()
@@ -1256,11 +1533,17 @@ def test_single_plan_with_a_foreign_record_keeps_its_snapshot(three_records):
             "selection": {},
             **address,
         }
-        result = workspace.screen_table(request)
-        if result["progress"]["running"]:
-            workspace._screen_reader.join(timeout=30)
+        try:
             result = workspace.screen_table(request)
-        return result
+        except WorkspaceError as error:
+            if error.code != "record-reading":
+                raise
+            assert error.status == 409
+        else:
+            if not result["progress"]["running"]:
+                return result
+        wait_for_screen_rows(workspace, timeout=30)
+        return workspace.screen_table(request)
 
     with closing(open_workspace(plan)) as workspace:
         table = runs(workspace)
