@@ -743,10 +743,44 @@ def _weights(item):
     }
 
 
+def _lacking(run: Object, key: tuple, answer: Object) -> Object | None:
+    """What a run lacks to answer a question, or None if it has the answer.
+
+    It is all ``answers``, the ``question``, its ``answer``, or the ``study``, if the
+    run answers the question only for other failures or states.
+    """
+    details = answer["details"]
+    if details["status"] == "answered":
+        return None
+    asked = [one["details"] for k, one in run["answers"].items() if k[:2] == key[:2]]
+    if details["status"] == "missing":
+        details = next((one for one in asked if one["status"] != "answered"), None)
+    if details:
+        return {"lacks": "answer", "reason": details["reason"]}
+    if asked:
+        return {"lacks": "study", "reason": None}
+    if run["answers"]:
+        return {"lacks": "question", "reason": None}
+    return {"lacks": "answers", "reason": run["reason"]}
+
+
+def _unanswered_text(found: list[Object]) -> str:
+    if len(found) > 1:
+        return "neither run has an answer to this question"
+    (one,) = found
+    said = {
+        "answers": "has no answers",
+        "question": "does not ask this question",
+        "answer": "has no answer to this question",
+        "study": "answers this question only for other failures or states",
+    }[one["lacks"]]
+    name = "the first run" if one["run"] == "before" else "the second run"
+    why = f": {one['reason'].removesuffix('.')}" if one["reason"] else ""
+    return f"{name} {said}{why}"
+
+
 def _incompatible(a: Object, b: Object) -> str | None:
     left, right = a["details"], b["details"]
-    if left.get("status") != "answered" or right.get("status") != "answered":
-        return "missing or unanswered question"
     if a["units"] != b["units"]:
         return "different rate units"
     if left.get("horizon") != right.get("horizon"):
@@ -915,11 +949,20 @@ class AnswerPair:
     """The answers of two runs to one question and study, and why they may differ."""
 
     def __init__(
-        self, kind: str, before: Object, after: Object, *, same_versions: bool
+        self,
+        kind: str,
+        before: Object,
+        after: Object,
+        *,
+        same_versions: bool,
+        unanswered: list[Object],
     ) -> None:
         self.before, self.after = before, after
+        self.unanswered = unanswered
         first, second = before["details"], after["details"]
-        self.reason = _incompatible(before, after)
+        self.reason = (
+            _unanswered_text(unanswered) if unanswered else _incompatible(before, after)
+        )
         if not same_versions:
             self.reason = self.reason or "different metric versions"
         self.unknown = before.get("demand_reason") or after.get("demand_reason")
@@ -991,7 +1034,19 @@ def answer_pairs(
     same = before["versions"] == after["versions"]
     for key, match in _matches(left, right):
         a, b = left.get(key, empty), right.get(match, empty)
-        yield key, match, AnswerPair(key[1], a, b, same_versions=same)
+        unanswered = [
+            {"run": name, **lacking}
+            for name, run, at, answer in (
+                ("before", before, key, a),
+                ("after", after, match, b),
+            )
+            if (lacking := _lacking(run, at, answer))
+        ]
+        yield (
+            key,
+            match,
+            AnswerPair(key[1], a, b, same_versions=same, unanswered=unanswered),
+        )
 
 
 def compare_answers(before: Object, after: Object) -> list[Object]:
@@ -1053,6 +1108,7 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                 before=first,
                 after=second,
                 reason=reason,
+                unanswered=pair.unanswered,
                 rounding=pair.rounding and rounding_view(pair.rounding),
                 metrics=pair.metrics(a["metrics"], b["metrics"]),
                 cases=cases,

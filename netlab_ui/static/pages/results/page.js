@@ -249,7 +249,15 @@ export function mount(host, app) {
   /** What the second record has for the list that is shown. */
   const besideOf = (list, other) => other?.reply?.lists.find(one => isShown(one, list)) ?? null;
   /** A reading of the second record, or a dash. The tooltip says why the two have no difference. */
-  const reading = ({ after, reason }, write) => tip(element("span", {}, after ? write(after) : "–"), reason ? text.noDifference(reason) : "");
+  const reading = ({ after, reason }, write, apart = null) => tip(element("span", {}, after ? write(after) : "–"), apart ?? (reason ? text.noDifference(reason) : ""));
+  /** Why the answers of a list have no comparison: which run has no answer, or how the two differ. */
+  function whyApart(found, name) {
+    if (!found?.reason) return null;
+    const [one, two] = found.unanswered;
+    if (!one) return text.noComparison(found.reason);
+    if (two) return text.noComparison(text.neither);
+    return text.noComparison(`${one.run === "after" ? name : text.thisRun} ${text.lacks[one.lacks]}${one.reason ? `: ${one.reason.replace(/\.$/, "")}` : ""}`);
+  }
   const top = (value, said, least = 0) => value > least ? text.upTo(said) : said, amount = ({ approx, unit }) => readable(approx, unit, approx > 0 ? text.upTo : undefined);
   const written = { convergence: amount, excused: amount, case_stretch: ({ approx }) => top(approx, text.times(approx), 1), loss_healthy: ({ approx }) => percent(approx), loss_mean_demand: ({ approx }) => percent(approx) };
 
@@ -258,7 +266,7 @@ export function mount(host, app) {
     const found = besideOf(list, other), said = [];
     if (other?.waiting) said.push(text.comparing);
     if (other?.problem) said.push(other.problem);
-    if (found?.reason) said.push(text.noComparison(found.reason));
+    if (found?.reason) said.push(whyApart(found, other.name));
     else if (found) {
       const apart = [...Object.values(found.metrics), ...found.rows.flatMap(({ after, fullest }) => [after, fullest])].filter(one => one?.before && one.after && one.reason).map(one => one.reason);
       if (apart.length) said.push(text.noDifference([...new Set(apart)].join(", ")));
@@ -274,7 +282,7 @@ export function mount(host, app) {
     const second = besideOf(list, other);
     const metric = (id, value, options) => {
       const node = plainMetric(id, value, options), one = second?.metrics[figuresOf[id]];
-      if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, written[id] ?? (({ approx }) => top(approx, percent(approx))))));
+      if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, written[id] ?? (({ approx }) => top(approx, percent(approx))), whyApart(second, other.name))));
       return node;
     };
     const { runs } = list, { after, during, simulated, convergence, excused, fullest, stretch } = list.summary, base = list.healthy?.after?.share ?? 0, one = caseWord(list.kind);
@@ -319,8 +327,8 @@ export function mount(host, app) {
 
   function table(list, view, other) {
     const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
-    const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]]));
-    const theirs = row => second ? [element("td", { class: "number other" }, matched.get(row.case) ? reading(matched.get(row.case), ({ approx }) => full ? percent(approx) : lostShare(approx)) : "–")] : [];
+    const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), apart = whyApart(second, other?.name);
+    const theirs = row => second ? [element("td", { class: "number other" }, matched.get(row.case) ? reading(matched.get(row.case), ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")] : [];
     const theirName = second ? [element("th", { class: "number other" }, tip(element("span", {}, other.name), other.about))] : [];
     // No scale stands where nothing was recorded, because it would look like no loss.
     const bars = full || rows.some(row => row.after || row.during);
