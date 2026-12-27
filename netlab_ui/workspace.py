@@ -1862,9 +1862,26 @@ class Workspace:
 
     def import_list(self, body: object) -> dict:
         request = _body(body, {"text"})
-        return inspect(
-            "import_list", _source_bytes(request["text"]), closing=self._closing
-        )
+        try:
+            return inspect(
+                "import_list", _source_bytes(request["text"]), closing=self._closing
+            )
+        except WorkspaceError as error:
+            if error.code == "too_large":
+                message = (
+                    "The link list is too long to display. "
+                    "Split it into smaller lists or save it as a file."
+                )
+            elif error.code == "timeout":
+                message = (
+                    "The link list took too long to read. "
+                    "Try a smaller list or save it as a file."
+                )
+            else:
+                raise
+            raise WorkspaceError(
+                message, code=error.code, issues=error.issues, status=error.status
+            ) from error
 
     def save(self, body: object) -> dict:
         from netlab import ModelJob
