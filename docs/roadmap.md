@@ -62,6 +62,18 @@ available until its row says so.
 
 These items are not scheduled. Each entry says what the item is and why it waits, or what would make it worth doing.
 
+- **Resume a recipe after an edit.** Build the whole recipe the first time. Between edits, let NetLab
+  keep the model, step records and declaration origins through the last unchanged step in memory.
+  Resume [preview](../netlab/pipeline.py) with `netlab_topogen.run` (`NetLab-TopoGen:RECIPE-RUN`).
+  On one Interconnect row, two full recipe runs took 19.55 and 22.60 CPU seconds. Between them,
+  repeating just the final `add` of domains, failures and questions from the model after `ports`
+  took 7.43 CPU seconds. With an edit to the iteration count in that step, preview took 16.28 CPU
+  seconds with disk checkpoints and 20.12 and 19.88 without them.
+  Invalidate the first affected step and all later steps when the source, step parameters, input file
+  contents, package versions, row limit or seed change. Before enabling reuse, bound retained memory,
+  preserve cancellation and require resumed and full builds across the entire corpus to agree on
+  document bytes, resolved models, step records and digests, source locations, warnings and refusals.
+
 - **Trace the routes behind earlier participation in time loss.** Determine whether a
   previous failure or operation changed a later-lost demand's path. For example, a drain
   can move traffic to the only remaining path without causing any immediate loss.
