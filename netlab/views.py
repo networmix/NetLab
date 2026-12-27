@@ -1486,6 +1486,18 @@ def cable_routes_view(model: Model, *, source: str, destination: str) -> dict:
     }
 
 
+def short_elements(model: Model) -> list[dict]:
+    """List physical elements shorter than the distance between their ends.
+
+    Both ends need coordinates of their own or of the place around them. The
+    greatest difference comes first. ``text`` says it in words, in km.
+    """
+    from ._view_map import Geography
+    from .topology import topology
+
+    return Geography(Graph(topology(model))).conflicts
+
+
 def questions_view(model: Model) -> list[dict]:
     """List a prepared model's questions in run order, each with its type."""
     from netlab_model import question_order

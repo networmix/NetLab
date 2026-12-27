@@ -2,7 +2,7 @@
 
 from netlab_model import build_model, read_document
 
-from netlab.views import preview_topology_view, topology_view
+from netlab.views import preview_topology_view, short_elements, topology_view
 
 
 def test_topology_shows_units_sources_and_directional_values():
@@ -49,6 +49,29 @@ units:
             prepared["directions"], explicit["directions"], strict=True
         ):
             assert {name: shown[name] for name in recorded} == recorded
+
+
+def test_an_element_shorter_than_the_way_between_its_ends_is_found():
+    model = build_model(
+        read_document(
+            """
+physical:
+  a: {attrs: {lat: 40, lon: -100}}
+  b: {attrs: {lat: 40, lon: -94}}
+  c: {}
+  short: {ends: [a, b], length: 1}
+  long: {ends: [a, b], length: 600}
+  unstated: {ends: [a, b]}
+  open: {ends: [b, c], length: 1}
+network: {nodes: {A: {location: /a}}}
+""",
+            name="network.yaml",
+        )
+    )
+    (found,) = short_elements(model)
+    assert (found["name"], found["length_km"]) == ("short", 1)
+    assert found["ref"] == {"kind": "physical", "id": "short"}
+    assert 500 < found["distance_km"] < 600
 
 
 def test_topology_separates_named_values_from_uses_and_tracks_copied_attrs():

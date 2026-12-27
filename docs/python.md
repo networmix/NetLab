@@ -1314,6 +1314,8 @@ wire, `default` a value obtained through a model rule, and `unknown` a missing
 reading. A node's geographic position gives its origin when known.
 Each domain lists its resolved member nodes in `domains[].nodes`. A sliced
 view reports how many members of each domain are outside the view.
+`short_elements(model)` lists the physical elements whose length is less than the
+distance between their ends, which often shows a wrong unit.
 `preview_topology_view(model)` returns the same drawing fields under
 `topology`, alongside preview navigation, groups and locations. A neighborhood
 preview can defer wire delay readings.

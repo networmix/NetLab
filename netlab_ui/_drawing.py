@@ -112,7 +112,7 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
 
     `names` has the file of each source that was read from a copy.
     """
-    from netlab.views import questions_view, topology_view
+    from netlab.views import questions_view, short_elements, topology_view
 
     names = names or {}
     view = topology_view(model)
@@ -130,6 +130,17 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         row = stones[item["address"]]
         item["kind"] = _value(model.physical, "attrs.kind", row)
         item["name"] = _value(model.physical, "attrs.name", row)
+    lengths = {
+        item["address"]: item["fields"]["length"]["places"] for item in view["physical"]
+    }
+    short = [
+        {
+            "code": "short-element",
+            "message": found["text"],
+            "place": next(iter(lengths.get(found["name"], ())), None),
+        }
+        for found in short_elements(model)
+    ]
     demands = {name: row for row, name in enumerate(model.demands.addresses)}
     for item in view["demands"]:
         item["rate"] = _value(model.demands, "rate", demands[item["address"]])
@@ -141,7 +152,7 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         "source": source and names.get(source, source),
         "failures": list(model.failures.addresses),
         "questions": questions_view(model),
-        "warnings": _warnings(model, names),
+        "warnings": [*_warnings(model, names), *short],
         "times": {
             **{
                 one: _stated(model, names, model.nodes, leaves, one)
