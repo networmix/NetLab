@@ -8,6 +8,7 @@ import { createJobs, shownBy } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
 import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
+import { createSend } from "./send.js";
 import { createStage } from "./stage.js";
 import { hideTip, tip, watchTips } from "./tips.js";
 import { createVisit, patient } from "./visit.js";
@@ -36,10 +37,11 @@ export async function openFrame(root, { transport, files, pages }) {
     say, refresh, leaving, help: help.open,
     /** Opens the menu with the files of the project. */
     choose: () => fileMenu(),
-    /** Starts the run of a saved file, which the frame then follows. */
-    async run(body) { here = location.hash; await jobs.start(body); },
+    /** Saves or runs what was checked and is shown, see `send.js`. The frame then follows the run. */
+    save: (mine, options) => send.save(mine, options), run: (mine, options) => send.run(mine, options),
     get running() { return jobs.running; },
   };
+  const send = createSend({ request, draft, files, async start(body) { here = location.hash; await jobs.start(body); } });
   let here = null;  // Where the person pressed Run. The results open by themselves only when they are still there.
   const jobs = createJobs(transport, files.project.job, {
     onChange: () => refresh(),
@@ -138,10 +140,19 @@ export async function openFrame(root, { transport, files, pages }) {
     refresh();
   }
 
-  let current = null;
+  let current = null, pressing = false, owed = false;
+  // A button that is drawn again between the press and the release of the mouse gets no click. A press takes the focus
+  // from a field, whose change draws the header again, so that waits for the end of the press.
+  for (const node of [header, footer]) node.addEventListener("pointerdown", () => { pressing = true; });
+  for (const name of ["pointerup", "pointercancel"]) window.addEventListener(name, () => setTimeout(() => {
+    pressing = false;
+    if (owed) refresh();
+  }));
 
   /** Draws the header and the status line again, when an action or the draft has changed. */
   async function refresh() {
+    owed = pressing;
+    if (owed) return;
     const { page } = stage.shown ?? stage, made = await open.get(page)?.catch(() => null);
     if (!made || page !== (stage.shown ?? stage).page) return;
     current = made;
@@ -163,8 +174,14 @@ export async function openFrame(root, { transport, files, pages }) {
   const logo = () => element("span", { class: "logo", "aria-hidden": "true" }, "N");
   const iconButton = (label, sign, run) => button(sign, run, { class: "icon", title: label, "aria-label": label });
 
-  function action({ id, label, icon, run, disabled, primary, about }) {
-    const node = button(icon ?? label, () => attempt(() => run(stage.visit)), {
+  /** Runs an action of the page if it is possible at this moment. One that is off tells why, if it can. */
+  function press(id) {
+    const now = stage.usable && current?.actions?.().find(one => one.id === id);
+    if (now && !now.disabled) attempt(() => now.run(stage.visit)); else if (now?.waits) say(now.waits);
+  }
+
+  function action({ id, label, icon, disabled, primary, about }) {
+    const node = button(icon ?? label, () => press(id), {
       class: primary ? "primary" : icon ? "icon" : null, "data-action": id, disabled: disabled ? "" : null,
       ...icon ? { "aria-label": label, title: label } : {},
     });
@@ -204,11 +221,11 @@ export async function openFrame(root, { transport, files, pages }) {
   function fileMenu() {
     const anchor = header.querySelector("[data-action=file]");
     const { files: list, examples } = files.project, open = createVisit(request);  // Until the menu closes.
-    const item = (label, run) => button(label, run, { role: "menuitem" });
+    const item = (label, run, off = false) => button(label, run, { role: "menuitem", disabled: off ? "" : null });
     const heading = label => element("p", { class: "note" }, label);
     const close = openMenu(anchor, text.file.menu, [
       item(text.file.fresh, () => { close(); leaving(() => { draft.start(); go("model", {}, { again: true }); }); }),
-      ...(stage.usable && current?.menu?.() || []).map(({ label, run }) => item(label, () => { close(); attempt(() => run(stage.visit)); })),
+      ...(stage.usable && current?.menu?.() || []).map(({ label, run, disabled }) => item(label, () => { close(); attempt(() => run(stage.visit)); }, disabled)),
       element("hr"),
       ...list.filter(one => one.kind !== "input").map(one => item(one.kind === "folder" ? `${one.name}/` : one.name, () => {
         if (one.kind === "folder") attempt(async () => { await files.open(one.id, open); fileMenu(); });
@@ -246,7 +263,6 @@ export async function openFrame(root, { transport, files, pages }) {
 
   // Keys -----------------------------------------------------------------------------------------------------
 
-  const press = id => header.querySelector(`[data-action="${id}"]`)?.click();
   const writes = node => node.closest?.("input:not([type=checkbox]), select, textarea, .cm-editor");
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || document.querySelector("dialog[open], .menu")) return;
