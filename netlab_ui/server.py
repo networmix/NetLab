@@ -124,12 +124,21 @@ def _packaged(directory: Traversable, prefix: str = "") -> Iterator[tuple[str, b
 
 def load_assets() -> Assets:
     """Load the packaged application assets once at startup."""
+    from netlab import builtin_steps
     from netlab.views import world_outline
 
     outline = json.dumps(world_outline(), separators=(",", ":")).encode("ascii")
     quantities = files("netlab").joinpath("quantity.json").read_bytes()
+    steps = {
+        name: {"options": step.option_names(), "files": step.files}
+        for name, step in builtin_steps().items()
+    }
     assets = {
         "/netlab/quantity.json": (_ASSET_TYPES[".json"], quantities),
+        "/netlab/recipe-steps.json": (
+            _ASSET_TYPES[".json"],
+            json.dumps(steps, separators=(",", ":")).encode("ascii"),
+        ),
         "/netlab/world.json": (_ASSET_TYPES[".json"], outline),
     }
     for name, content in _packaged(files("netlab_ui").joinpath("static")):

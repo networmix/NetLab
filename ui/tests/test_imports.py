@@ -165,6 +165,10 @@ def test_import_list_returns_draft_and_missing_measurements(
         status, _, response = post(service, "/api/v1/import-list", body)
         assert status == 200
         answer = json.loads(response)
+        assert answer["format"] == format
+        assert answer["places"] == (
+            [{"nodes": ["NYC"], "center": [40, -74]}] if format == "text" else []
+        )
         assert answer["document"]["units"] == {"rate": "Gb/s"}
         network = answer["document"]["network"]
         assert list(network["nodes"]) == ["NYC", "B", "C"]
@@ -189,6 +193,28 @@ def test_import_list_returns_draft_and_missing_measurements(
         if format == "text":
             assert network["nodes"]["NYC"] == {"attrs": {"lat": 40.0, "lon": -74.0}}
         assert not list(tmp_path.iterdir())
+    finally:
+        workspace.close()
+
+
+def test_import_list_passes_distance_to_the_reader(service, tmp_path):
+    workspace = service.workspace = open_workspace(tmp_path)
+    try:
+        source = "node A 0 179.99\nnode B 0 -179.99\nA B 1"
+        for options, groups in (
+            ({}, [["A", "B"]]),
+            ({"near_km": 2}, [["A"], ["B"]]),
+        ):
+            body = json.dumps({"text": source, **options}).encode()
+            status, _, response = post(service, "/api/v1/import-list", body)
+            assert status == 200
+            places = json.loads(response)["places"]
+            assert [group["nodes"] for group in places] == groups
+            if not options:
+                assert places[0]["center"] == [0, 180]
+        for distance in (-1, None, "30", True):
+            body = json.dumps({"text": source, "near_km": distance}).encode()
+            assert post(service, "/api/v1/import-list", body)[0] == 400
     finally:
         workspace.close()
 

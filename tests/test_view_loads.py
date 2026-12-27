@@ -634,6 +634,26 @@ def test_model_and_case_pages_share_one_path_and_check_arguments(tmp_path):
         {"address": "bypass", "circuits": 1},
         {"address": "r2", "circuits": 1},
     ]
+    cable = {"kind": "physical", "id": "shared"}
+    for offset, name, ends, whole in (
+        (0, "first", ["A", "B"], True),
+        (1, "second", ["C", "D"], False),
+    ):
+        options = dict(section="carried_wires", focus=cable, offset=offset, limit=1)
+        expected = {
+            "offset": offset,
+            "total": 2,
+            "items": [{"wire": [name, *ends], "whole": whole}],
+        }
+        assert facts(model, **options) == expected
+        assert explorer.facts("probe", 1, **options) == expected
+    assert facts(
+        model, section="carried_wires", focus={"kind": "physical", "id": "W"}
+    ) == {
+        "offset": 0,
+        "total": 0,
+        "items": [],
+    }
     for section in ("causes", "down", "demand_readings", "load_directions"):
         assert explorer.facts("probe", 1, section=section) == facts(
             outcome, 1, section=section
