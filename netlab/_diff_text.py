@@ -171,8 +171,9 @@ def _magnitude(item):
 
 def _case_summary(case):
     metrics = case["metrics"]
-    # Show loss for placement, or the largest changed flow between endpoints.
-    values = {k: v for k, v in metrics.items() if k == "lost" or k.startswith("[")}
+    # Show the loss, or the largest changed flow between endpoints.
+    lost = ("lost", "during.lost", "end.lost")
+    values = {k: v for k, v in metrics.items() if k in lost or k.startswith("[")}
     focus = max(values, key=lambda k: _magnitude(values[k]), default=None)
     weight = metrics.get("weight", {})
     rank = (_magnitude(values[focus]) if focus else -1, _magnitude(weight))

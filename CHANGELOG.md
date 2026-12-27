@@ -274,8 +274,10 @@ and with `random_failures` over time.
 
 - **`netlab diff`**: compares two result directories or two run records after an edit.
   It says which inputs changed, matches the rows and gives the change in each answer,
-  or the reason why two answers cannot be subtracted. In Python it is `diff`. See
-  [Compare two runs after an edit](docs/cli.md#compare-two-runs-after-an-edit).
+  or the reason why two answers cannot be subtracted. In Python it is `diff`, and
+  `netlab.views.compared_failures` sets each failure of a run beside the same failure of
+  another. See [Compare two runs after an
+  edit](docs/cli.md#compare-two-runs-after-an-edit).
 - **What extra capacity buys**: `run`, `compare` and the Study screen give the added
   CAPEX of a variant, the scale and mean delivery that it adds, and the price of each
   unit. A variant without a price says why. See
@@ -332,7 +334,9 @@ and with `random_failures` over time.
   has a tab for each kind of failure, with the greatest loss after and during convergence
   and the failures by the traffic that they lose. Broken limits stand above, and **All
   answers** has every answer as `netlab run` prints it. A question with drawn demand lists
-  its draws. For a plan, the page lists the rows with their states.
+  its draws. For a plan, the page lists the rows with their states. **Compare with** sets
+  another run of the model, or a run of another model, beside the figures and the failures,
+  and says why two readings have no difference.
 - **Case** shows a failure before, during and after convergence, with the paths of a
   demand and the forwarding table of a node at any recorded time. It says why traffic is
   lost, which limits the case breaks, how much the failure counts and which others lose as

@@ -2350,6 +2350,28 @@ def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -
     }
 
 
+def compared_failures(before: Run, after: Run) -> dict:
+    """Set the failures of one run beside the same failures of another.
+
+    It joins what `netlab.diff` finds in the two runs with the lists that
+    `RunExplorer.failures` has for ``before``. ``changes`` and ``warnings`` are those of
+    the two runs. Each entry of ``lists`` has the ``question`` and the ``study`` of its
+    list, and ``after_study``, the name of the study in ``after``. ``reason`` says why
+    the two answers have no comparison, and is ``None`` if they have one.
+
+    ``metrics`` has the figures of the list by the names in its ``summary``, and
+    ``healthy``, the loss without failures. Each has ``before``, ``after`` and their
+    ``delta``, or in its place the ``reason`` why there is none. ``rows`` have the same
+    for each failure, by its ``case``. A failure is the same if the same elements went
+    down for the same causes, or if it is the same draw of the demand. A row without a
+    reading has no such failure in ``after``, or it is a run with several events.
+    ``added`` counts the failures that only ``after`` has.
+    """
+    from ._failure_compare import compared_failures
+
+    return compared_failures(before, after)
+
+
 class RunExplorer:
     """Read one checked record in parts of limited size: cases, objects, sites and runs."""
 

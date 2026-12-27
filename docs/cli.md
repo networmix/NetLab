@@ -360,7 +360,8 @@ reason why it does not subtract them:
 
 - Shares of a loss need the same offer. `BAC` and `BW@X` need the same healthy delivery.
   All of them also need the same demand matrix, because equal totals can hide traffic
-  that moved to another destination.
+  that moved to another destination. That is the rate between each two ends after groups
+  are opened, and in a time question also how it changes.
 - A maximum scale needs the same demand matrix and the same search grid.
 - A time question needs the same horizon, `quiet_time`, `finish_by` and
   `controller_phase`.

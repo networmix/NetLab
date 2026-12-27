@@ -162,8 +162,14 @@ def _equipment(run: Run, costs: Object | None) -> Object:
 
 
 def _read_row(
-    path: Path, expected: Object | None, parent: tuple[int, int], staging: str
+    path: Path,
+    expected: Object | None,
+    parent: tuple[int, int],
+    staging: str,
+    *,
+    named: bool = True,
 ) -> Object:
+    """Read a record of a folder, or with ``named`` off one that somebody chose."""
     with _snapshot(path, parent, staging) as copy:
         run = _read_checked(path, copy.open("rb"))
     record = _published(run)
@@ -183,8 +189,17 @@ def _read_row(
             (model["sha256"], model["view_digest"]) if model else None
         ):
             raise ValueError(f"{path}: wrong planned model")
-    elif path.name != f"{run.row}.run.json":
+    elif named and path.name != f"{run.row}.run.json":
         raise ValueError(f"{path}: unexpected filename for {run.row!r}")
+    return _project(run, expected)
+
+
+def _project(run: Run, expected: Object | None) -> Object:
+    """Take from a run what a comparison needs, without its model and cases."""
+    record = _published(run)
+    provenance = record.get("provenance", {})
+    model = provenance.get("model")
+    study = record.get("study")
     source = screen_source_fact(run) or dict(
         kind="standalone", path=run.row, sha256=None
     )
@@ -269,24 +284,27 @@ def _record(path: Path, queue: TaskQueue, cancel: Event | None, staging: str) ->
             "*.run.json files"
         )
     info = path.parent.stat()
-    future = queue.submit(_read_row, path, None, (info.st_dev, info.st_ino), staging)
+    parent = info.st_dev, info.st_ino
+    future = queue.submit(_read_row, path, None, parent, staging, named=False)
     while cancel is not None and not future.done():
         _check_comparison_cancelled(cancel)
         cancel.wait(0.05)
     row = future.result()
-    return {
-        Path(row["source"]["path"]).name: dict(
-            rows={(): row},
-            info=dict(
-                source=row["source"],
-                report=row["report"],
-                plan=None,
-                planned=None,
-                count=1,
-                unfinished=False,
-            ),
-        )
-    }
+    return {Path(row["source"]["path"]).name: _alone(row)}
+
+
+def _alone(row: Object) -> Object:
+    return dict(
+        rows={(): row},
+        info=dict(
+            source=row["source"],
+            report=row["report"],
+            plan=None,
+            planned=None,
+            count=1,
+            unfinished=False,
+        ),
+    )
 
 
 def _folder(
@@ -538,6 +556,16 @@ def _group(a: Object, b: Object, cancel: Event | None) -> Object:
             for (name, kind, study, state, metric), count in coverage.items()
         ],
     )
+
+
+def project(run: Run) -> Object:
+    """What `diff` reads of the record of an open run."""
+    return _project(run, None)
+
+
+def compare_projected(before: Object, after: Object) -> Object:
+    """Compare two runs as `diff` compares their records: the group of the two."""
+    return _group(_alone(before), _alone(after), None)
 
 
 def diff(

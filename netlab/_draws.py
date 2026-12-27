@@ -13,12 +13,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from hashlib import sha256
+from math import prod
 from typing import TYPE_CHECKING, Any
 
 from ._planned import _UnavailableDemand, demand_ends, demand_reference, planned_rates
 
 if TYPE_CHECKING:
-    from netlab_model import Model, PlannedDemands
+    from netlab_model import DemandTree, Model, PlannedDemands
 
     from .results import Case, Outcome, TimeRun
 
@@ -126,8 +127,7 @@ def run_demand(
 ) -> Demand:
     """The digest of what each weighted run of a time study offers over its horizon.
 
-    A demand is its ends, its priority, its rate, how its mean changes, and what draws
-    its factor. A run records the factor at its start. A later one also follows from
+    A demand is what `time_offers` says of it, and what draws its factor. A run records the factor at its start. A later one also follows from
     the seed, the draw and the address that states it. Runs with one demand need no
     more than to differ from drawn ones.
     """
@@ -136,23 +136,14 @@ def run_demand(
         return "one demand"
     from netlab_model import fraction_text, planned_demands
 
-    planned = planned_demands(model, question)
-    demands, names = planned.demands, model.nodes.addresses
-    scales, means = demands.drawn_scales, _mean_steps(planned)
+    scales = planned_demands(model, question).demands.drawn_scales
     offers = defaultdict(list)
-    for i in range(len(demands.rows)):
-        ends = [
-            sorted(str(names[end]) for end in side.targets_at(i))
-            for side in (demands.source, demands.destination)
-        ]
-        rate = fraction_text(Fraction(planned.rates[i]))
-        steps = sorted(means[i]) if means else []
-        priority = str(demands.priority.value_at(i))
-        offers[demands.drawn_by[i]].append([ends, priority, rate, steps])
+    for drawn, demand in time_offers(model, question):
+        offers[drawn].append(demand)
     groups = {drawn: _digest(sorted(x, key=str)) for drawn, x in offers.items()}
 
     def offer(factors: Mapping[str, Any], *draw: int | None) -> str:
-        from netlab_model import fraction_text, read_fraction
+        from netlab_model import read_fraction
 
         found = []
         for drawn, demand in groups.items():
@@ -168,27 +159,114 @@ def run_demand(
     return [offer(r._row["demand_factors"], seed, r.occurrence) for r in weighted]
 
 
-def _mean_steps(planned: PlannedDemands) -> list[list[str]]:
-    """The means of each demand that change with time: a digest of their steps.
+def time_offers(
+    model: Model, question: str, factor: int = 1
+) -> list[tuple[tuple[int, ...], list]]:
+    """What each demand of a time question offers, and which scales draw it.
 
-    The list is empty if no mean changes.
+    A demand is its flows after its groups are opened, each with its ends and exact
+    rate, then its priority and how its mean changes. ``factor`` converts the rates.
+    """
+    from netlab_model import Refused, ask, fraction_text, model_number, planned_demands
+
+    planned = planned_demands(model, question)
+    try:
+        request = ask(model, question)
+    except Refused as error:
+        raise _UnavailableDemand(str(error)) from None
+    trees = dict(zip(request.demands.rows, request.demand_trees, strict=True))
+    demands, names = planned.demands, model.nodes.addresses
+    courses, found = _mean_courses(planned), []
+    for i, row in enumerate(demands.rows):
+        rate = Fraction(model_number(demands.rate.value_at(i))) * factor
+        rate *= Fraction(demands.scale[i])
+        steps: list = []
+        if courses:
+            assert demands.profiles is not None
+            level, steps = courses[demands.profiles.means_by[i]]
+            rate *= level
+        flows = [
+            [
+                *(sorted(str(names[end]) for end in side) for side in ends),
+                fraction_text(rate * share),
+            ]
+            for ends, share in _flow_shares(trees[row])
+        ]
+        drawn = demands.drawn_by[i] if demands.drawn_by else ()
+        found.append((drawn, [sorted(flows), str(demands.priority.value_at(i)), steps]))
+    return found
+
+
+def _flow_shares(
+    tree: DemandTree, share: Fraction = Fraction(1)
+) -> Iterable[tuple[tuple[tuple[int, ...], tuple[int, ...]], Fraction]]:
+    """The ends of each flow of a demand, and its share of the demand's rate."""
+    from netlab_model import DemandFlow, DemandSplit
+
+    if isinstance(tree, DemandSplit):
+        for child in tree.children:
+            yield from _flow_shares(child, share / len(tree.children))
+    elif isinstance(tree, DemandFlow):
+        yield (tree.sources, tree.targets), share
+    else:
+        yield ((), ()), share
+
+
+def planned_matrix(
+    model: Model, question: str, q: Fraction | None
+) -> tuple[str, Fraction]:
+    """The digest of what a time question offers, and the sum of its rates at the start.
+
+    Rounding to ``q`` is a part of the offer if it can change a flow.
+    """
+    from netlab_model import fraction_text, planned_demands
+
+    offers = time_offers(model, question)
+    rounded = q is not None and any(
+        drawn or steps or any(Fraction(rate) % q for *_, rate in flows)
+        for drawn, (flows, _, steps) in offers
+    )
+    matrix = sorted((offer for _, offer in offers), key=str)
+    total = sum(map(Fraction, planned_demands(model, question).rates), Fraction(0))
+    return _digest([matrix, fraction_text(q) if q and rounded else None]), total
+
+
+def _mean_courses(
+    planned: PlannedDemands,
+) -> dict[tuple[int, ...], tuple[Fraction, list[str]]]:
+    """How the mean of a demand changes, by the profiles that it follows together.
+
+    Each has its first level above zero, and a digest of the steps as shares of it. A
+    constant mean has no steps. The result is empty if no mean changes.
     """
     from netlab_model import fraction_text
 
     profiles = planned.demands.profiles
     if profiles is None or not profiles.means:
-        return []
+        return {}
     clock = planned.timeline
     assert clock is not None
-    steps: list[list[list[str]]] = [[] for _ in profiles.means]
+    courses: dict[tuple[int, ...], list[tuple[Any, Fraction]]] = {
+        held: [] for held in profiles.means_by
+    }
     at = 0
     while at is not None:
-        for found, value in zip(steps, profiles.mean_factors(at), strict=True):
-            if not found or found[-1][1] != fraction_text(value):
-                found.append([fraction_text(at), fraction_text(value)])
+        factors = profiles.mean_factors(at)
+        for held, steps in courses.items():
+            value = prod((Fraction(factors[k]) for k in held), start=Fraction(1))
+            if not steps or steps[-1][1] != value:
+                steps.append((at, value))
         at = clock.next_change(at)
-    digests = [_digest(found) for found in steps]
-    return [[digests[k] for k in held] for held in profiles.means_by]
+    found = {}
+    for held, steps in courses.items():
+        level = next((value for _, value in steps if value), Fraction(0))
+        shares = (
+            [[fraction_text(at), fraction_text(value / level)] for at, value in steps]
+            if level
+            else []
+        )
+        found[held] = level, [_digest(shares)] if len(shares) > 1 else []
+    return found
 
 
 def _differing_demand(before: Demand, after: Demand, draws: int) -> int:

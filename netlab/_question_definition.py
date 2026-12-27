@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, cast
@@ -466,7 +465,7 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
     """Keep the groups and loads the question actually offers."""
     from netlab_model import planned_demands
 
-    from ._draws import _mean_steps, _offers, demand_draws, run_demand
+    from ._draws import _digest, _offers, demand_draws, run_demand, time_offers
     from ._screen_data import Reading
 
     if outcome.status != "answered" or outcome.type == "max_flow":
@@ -475,43 +474,17 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
     scale = {"b/s": 1, "kb/s": 10**3, "Mb/s": 10**6, "Gb/s": 10**9, "Tb/s": 10**12}
     factor = scale.get(unit or "", 1)
     if outcome.type == "loss_over_time":
-        planned = planned_demands(model, outcome.name)
-        demands = planned.demands
-        nodes = model.nodes.addresses
-
-        def groups(relation, labels, i):
-            found = defaultdict(list)
-            for at, row in enumerate(relation.targets_at(i)):
-                value = None if not labels or labels[i] is None else labels[i][at]
-                found[str(value)].append(nodes[int(row)])
-            return sorted(sorted(group) for group in found.values())
-
-        ends = [
-            [
-                groups(demands.source, demands.source_labels, i),
-                groups(demands.destination, demands.destination_labels, i),
-            ]
-            for i in range(len(demands.rows))
-        ]
-        steps = _mean_steps(planned)
-        rates = sorted(
-            [
-                [
-                    ends[i],
-                    str(demands.priority.value_at(i)),
-                    fraction_text(Fraction(rate) * factor),
-                    steps[i] if steps else [],
-                ]
-                for i, rate in enumerate(planned.rates)
-            ],
-            key=str,
-        )
+        offers = [offer for _, offer in time_offers(model, outcome.name, factor)]
+        # One demand can have a flow for each pair of nodes, so a digest stands for them.
+        ends = [_digest([flow[:2] for flow in flows]) for flows, *_ in offers]
+        rates = sorted([_digest(flows), *rest] for flows, *rest in offers)
         timed = next(iter(outcome.time_studies), None)
         draws = (
             None
             if timed is None
             else run_demand(model, outcome.name, timed.runs, timed.seed)
         )
+        planned = planned_demands(model, outcome.name)
         total = sum(map(Fraction, planned.rates), Fraction())
     else:
         study = next(

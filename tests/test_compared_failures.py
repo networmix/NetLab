@@ -1,0 +1,305 @@
+"""The failures of one run beside the same failures of another."""
+
+import json
+
+import pytest
+
+import netlab
+from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run_jobs
+from netlab._question_definition import demand_facts
+from netlab._screen_questions import demand_difference
+from netlab.views import RunExplorer, compared_failures
+from tests.test_failure_views import _MODEL
+
+pytest.importorskip("netlab_sim")
+_WIDER = ("{ends: [A, C], capacity: 6,", "{ends: [A, C], capacity: 7,")
+_LIGHTER = ("rate: 8", "rate: 7")
+_LONGER = (
+    "    cd: {ends",
+    "    ad: {ends: [A, D], capacity: 1, metric: 90, delay: 0}\n    cd: {ends",
+)
+_RENAMED = ("  static: {type", "  other: {type")
+
+
+@pytest.fixture(scope="module")
+def files(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("compared")
+    jobs = []
+    for name, edit in {
+        "first": ("", ""),
+        "wider": _WIDER,
+        "lighter": _LIGHTER,
+        "longer": _LONGER,
+        "renamed": _RENAMED,
+    }.items():
+        source = folder / f"{name}.yaml"
+        source.write_text(_MODEL.replace(*edit) if edit[0] else _MODEL)
+        jobs.append(
+            ModelJob(
+                name,
+                source,
+                folder / f"{name}.run.json",
+                outputs=StaticSelection(loads=True),
+                time_outputs=TimeSelection(delivery=True),
+                workers=1,
+            )
+        )
+    run_jobs(jobs)
+    return {job.row: folder / f"{job.row}.run.json" for job in jobs}
+
+
+@pytest.fixture(scope="module")
+def runs(files):
+    return {name: read_run(path) for name, path in files.items()}
+
+
+def _exact(item):
+    return [item[side] and item[side]["exact"] for side in ("before", "after", "delta")]
+
+
+def _rows(run, found):
+    """The compared rows by the link that failed, in the list of the page."""
+    (listed,) = found["lists"]
+    names = {
+        row["case"]: row["causes"][0]["address"]
+        for row in RunExplorer(run).failures()["list"]["rows"]
+    }
+    return {names[row["case"]]: row for row in listed["rows"] if row["case"] in names}
+
+
+def test_a_failure_stands_beside_the_same_failure_of_the_other_run(runs):
+    first, other = runs["first"], runs["wider"]
+    found = compared_failures(first, other)
+    (listed,) = found["lists"]
+    assert (listed["question"], listed["study"], listed["reason"]) == (
+        "static",
+        0,
+        None,
+    )
+    # C has room for 6 of 8 through A, and then for 7 there but still for 6 to D.
+    assert _exact(listed["metrics"]["after"]) == ["1/4", "1/4", "0/1"]
+    # Nothing arrives for the 3 s in which routes change.
+    assert _exact(listed["metrics"]["during"]) == ["1/1", "1/1", "0/1"]
+    assert _exact(listed["metrics"]["convergence"]) == ["3/1", "3/1", "0/1"]
+    rows = _rows(first, found)
+    assert rows.keys() == {"ab", "bd", "ac", "cd"}
+    assert _exact(rows["ab"]["after"]) == ["1/4", "1/4", "0/1"]
+    assert _exact(rows["ab"]["during"]) == ["1/1", "1/1", "0/1"]
+    assert _exact(rows["ac"]["after"]) == ["0/1", "0/1", "0/1"]
+    assert listed["added"] == 0
+    assert [one["path"] for one in found["changes"]] == [
+        ["network", "links", "ac", "capacity"]
+    ]
+
+
+def test_another_offer_keeps_both_readings_and_says_why_they_have_no_difference(runs):
+    found = compared_failures(runs["first"], runs["lighter"])
+    (listed,) = found["lists"]
+    for item in (
+        listed["metrics"]["after"],
+        _rows(runs["first"], found)["ab"]["after"],
+    ):
+        assert _exact(item) == ["1/4", "1/7", None]
+        assert "offered traffic" in item["reason"]
+
+
+def test_a_failure_that_only_the_other_run_has_is_counted(runs):
+    (listed,) = compared_failures(runs["first"], runs["longer"])["lists"]
+    assert listed["added"] == 1
+    back = compared_failures(runs["longer"], runs["first"])
+    rows = _rows(runs["longer"], back)
+    assert back["lists"][0]["added"] == 0
+    # The other run has no link `ad`, so nothing stands beside its failure.
+    assert _exact(rows["ad"]["after"]) == ["0/1", None, None]
+
+
+def test_a_question_that_the_other_run_lacks_has_no_comparison(runs):
+    (listed,) = compared_failures(runs["first"], runs["renamed"])["lists"]
+    assert listed["reason"] == "missing or unanswered question"
+    assert _exact(listed["metrics"]["after"]) == ["1/4", None, None]
+    # The run over time has the same name in both.
+    assert _exact(listed["metrics"]["during"])[2] == "0/1"
+
+
+def test_records_with_any_name_compare_as_the_open_runs_do(runs, files, tmp_path):
+    paths = []
+    for number, name in enumerate(("first", "lighter")):
+        paths.append(tmp_path / f"{number}.run.json")
+        paths[-1].write_bytes(files[name].read_bytes())
+    (group,) = netlab.diff(*paths)["groups"]
+    (pair,) = group["pairs"]
+    answers = {one["question"]: one for one in pair["answers"]}
+    listed = compared_failures(runs["first"], runs["lighter"])["lists"][0]
+    assert (
+        answers["static"]["metrics"]["largest.lost_share"] == listed["metrics"]["after"]
+    )
+    timed = answers["timed"]
+    assert timed["metrics"]["largest.during.lost_share"] == listed["metrics"]["during"]
+    assert len(timed["cases"]) == 4
+    json.dumps(group)
+
+
+def _edited(*edits):
+    model = _MODEL
+    for old, new in edits:
+        assert model.count(old) == 1, old
+        model = model.replace(old, new)
+    return model
+
+
+def _sites(d, c, group_mode):
+    """A demand of 8 that ``group_mode`` splits over two pairs of the sites."""
+    ends = [f"{{nodes: [{pair}], group_by: attrs.site}}" for pair in ("A, B", "C, D")]
+    return _edited(
+        (
+            "{A: {}, B: {}, C: {}, D: {}}",
+            "{A: {attrs: {site: 1}}, B: {attrs: {site: 2}}, "
+            f"C: {{attrs: {{site: {c}}}}}, D: {{attrs: {{site: {d}}}}}}}",
+        ),
+        (
+            "{source: A, destination: D",
+            f"{{source: {ends[0]}, destination: {ends[1]}, mode: pairwise, "
+            f"group_mode: {group_mode}",
+        ),
+    )
+
+
+_STATIC = "static: {type: placement, demands: big, failures: one-link}"
+_TIMED = "timed: {type: loss_over_time, demands: big, failures: one-link, horizon: 20}"
+_ONE = (("one-link: {links", "one: {links: ac}\n  one-link: {links"),)
+_ONE += ((_STATIC, _STATIC.replace("one-link", "one")),)
+
+
+def _drawn(question, seed):
+    return question, question.replace("}", f", iterations: 12, seed: {seed}}}")
+
+
+def _night(rate):
+    """A demand that begins after 10 s, with nothing before."""
+    return _edited(("rate: 8", f"rate: {rate}, scale: {{values: [0, 1], every: 10}}"))
+
+
+@pytest.fixture(scope="module")
+def answered(tmp_path_factory):
+    """Give the run of a model, which is made when it is first asked for."""
+    folder, known = tmp_path_factory.mktemp("answered"), {}
+
+    def run(model):
+        if model not in known:
+            source = folder / f"{len(known)}.yaml"
+            source.write_text(model)
+            job = ModelJob(
+                "row",
+                source,
+                source.with_suffix(".run.json"),
+                time_outputs=TimeSelection(delivery=True),
+                workers=1,
+            )
+            (one,) = run_jobs((job,)).values()
+            assert one.status == "completed", one.issues
+            known[model] = read_run(job.output)
+        return known[model]
+
+    return run
+
+
+_CROSS, _INSIDE = _sites(2, 1, "group_pairwise"), _sites(2, 1, "per_group")
+_SHARES = ("after", "during")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "same"),
+    [
+        # A sends to D and B to C, or A to C and B to D.
+        (_CROSS, _INSIDE, False),
+        # Only the groups of C and D change places.
+        (_INSIDE, _sites(1, 2, "per_group"), False),
+        # Another mode, and other groups, but the same pairs.
+        (_CROSS, _sites(1, 2, "per_group"), True),
+        # Nothing is sent when these runs start.
+        (_night(8), _night(7), False),
+        (_night(8), _night("8.0"), True),
+    ],
+    ids=["group_mode", "groups", "pairs", "later", "equal"],
+)
+def test_loss_is_subtracted_only_if_the_same_pairs_offer_the_same(
+    answered, before, after, same
+):
+    first, other = answered(before), answered(after)
+    if "values:" in before:
+        # A placement needs a moment for this demand, so only the run over time answers.
+        assert first["static"].status != "answered"
+    (listed,) = compared_failures(first, other)["lists"]
+    items = [listed["metrics"][name] for name in _SHARES if name in listed["metrics"]]
+    items += [
+        row[name] for row in listed["rows"][1:] for name in _SHARES if name in row
+    ]
+    # Before the first traffic there is no share of it.
+    items = [item for item in items if (item["before"], item["after"]) != (None, None)]
+    assert len(items) > 4
+    for item in items:
+        assert None not in (item["before"], item["after"])
+        assert (item["delta"] is not None) == same
+        assert same or "offered traffic" in item["reason"] or "demand" in item["reason"]
+    # A study compares two of its rows by the same rule.
+    facts = [demand_facts(run.model, run["timed"], {}) for run in (first, other)]
+    assert (demand_difference(*({"demand": one} for one in facts)) is None) == same
+
+
+def test_the_largest_reading_is_that_of_the_listed_failures(answered):
+    # The question over time follows four links, and the placement asks about one.
+    one = answered(_edited(*_ONE))
+    listed = compared_failures(one, one)["lists"][0]
+    assert listed["question"] == "static"
+    assert _exact(listed["metrics"]["during"]) == ["0/1", "0/1", "0/1"]
+    assert _exact(listed["metrics"]["simulated"]) == ["0/1", "0/1", "0/1"]
+    # B notices its failures later, and `ac` does not touch it.
+    rule = '{nodes: "**", set: {detection_time: 1, fib_update_time: 1, local_repair: false}}'
+    late = rule.replace('"**"', "B").replace("detection_time: 1", "detection_time: 4")
+    others = rule.replace('"**"', "[A, C, D]")
+    slow = _edited(*_ONE, (rule, f"{others}\n  - {late}"))
+    after = compared_failures(one, answered(slow))["lists"]
+    assert _exact(after[0]["metrics"]["convergence"]) == ["3/1", "3/1", "0/1"]
+
+
+def _causes(run):
+    return {
+        one["case"]: [cause["address"] for cause in one["causes"]]
+        for one in RunExplorer(run).failures(question="static")["list"]["rows"]
+    }
+
+
+def test_a_draw_stands_beside_the_other_only_with_the_same_failure(answered):
+    scale = (
+        "rate: 8",
+        "rate: 8, scale: {mean: 1, distribution: lognormal, sigma: 0.2}",
+    )
+    first, other = (
+        answered(_edited(scale, _drawn(_STATIC, seed), _drawn(_TIMED, seed)))
+        for seed in (3, 5)
+    )
+    listed = compared_failures(first, other)["lists"][0]
+    before, after = _causes(first), _causes(other)
+    rows = {row["case"]: row for row in listed["rows"]}
+    same = {case for case in before if before[case] == after.get(case)}
+    assert same and before.keys() - same
+    for case in before:
+        assert (rows[case]["after"]["after"] is not None) == (case in same)
+        what = "demand" if case in same else "failures"
+        assert rows[case]["after"]["delta"] is None
+        assert rows[case]["after"]["reason"] == f"different {what} in this draw"
+    assert listed["added"] == len(after.keys() - same)
+
+
+def test_sampled_failures_of_one_demand_are_matched_by_their_causes(answered):
+    first, other = (
+        answered(_edited((f"  {_STATIC}\n", ""), _drawn(_TIMED, seed)))
+        for seed in (3, 5)
+    )
+    for after in (first, other):
+        listed = compared_failures(first, after)["lists"][0]
+        rows = [row for row in listed["rows"] if row["case"]]
+        assert len(rows) == 4
+        for row in rows:
+            assert _exact(row["after"])[2] == _exact(row["during"])[2] == "0/1"
+        assert listed["added"] == 0
