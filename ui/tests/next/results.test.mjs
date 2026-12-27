@@ -113,7 +113,7 @@ test("Simulate leaves another draft alone, and says why NetLab refuses a questio
   const other = desk({ file: "b.yaml", changed: true, text: "mine" }, () => assert.fail("nothing is asked"));
   await simulate(other.app, failure, "A – B", other.visit);
   assert.deepEqual([other.said, other.app.draft.text], [["b.yaml has unsaved changes"], "mine"]);
-  const refused = desk({ file: "a.yaml", id: "7", revision: "r", changed: false, text: file }, () => Promise.reject(new Error("AMES has no detection time")));
+  const refused = desk({ file: "a.yaml", id: "7", revision: "r", changed: true, text: file }, () => Promise.reject(new Error("AMES has no detection time")));
   await simulate(refused.app, failure, "A – B", refused.visit);
   assert.deepEqual(refused.said, ["AMES has no detection time"]);
   assert.deepEqual(refused.asked, [["/preview/over-time", { id: "7", revision: "r", text: file, inputs: [], name: "a", ...failure.ask }]]);

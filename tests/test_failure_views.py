@@ -496,3 +496,42 @@ def test_questions_about_other_failures_share_one_list(tmp_path):
     opened = explorer.failure("second", run=1)["row"]
     assert opened["causes"][0]["ends"] == ["B", "D"]
     assert opened["case"] in [row["case"] for row in rows]
+
+
+def test_a_run_joins_the_list_with_its_failure_and_not_the_one_without_any(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["failures"] |= {
+        "one-node": {"nodes": "B", "any": 1},
+        "b-fails": {"nodes": "B"},
+    }
+    model["questions"] = {
+        "a-links": model["questions"]["static"],
+        "b-nodes": model["questions"]["static"] | {"failures": "one-node"},
+        "node-timed": model["questions"]["timed"] | {"failures": "b-fails"},
+    }
+    explorer = _publish(tmp_path, model, **_ALL)
+    joined = {
+        one["question"]: one["time_questions"] for one in explorer.failures()["lists"]
+    }
+    assert joined == {"a-links": [], "b-nodes": ["node-timed"]}
+    # The network without failures is the same in both, so both have its run.
+    row = explorer.failure("node-timed")["row"]
+    assert [one["address"] for one in row["causes"]] == ["B"]
+    assert row["during"]["share"] == 1
+
+
+def test_a_run_without_its_case_keeps_a_list_of_its_own(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["failures"]["two"] = {
+        "modes": [
+            {"weight": 1, "failures": [{"links": "ab"}]},
+            {"weight": 1, "failures": [{"links": "ab"}, {"links": "cd"}]},
+        ]
+    }
+    model["questions"]["timed"]["failures"] = "two"
+    explorer = _publish(tmp_path, model, **_ALL)
+    static, timed = explorer.failures()["lists"]
+    assert (static["question"], static["time_questions"]) == ("static", ["timed"])
+    assert timed["question"] == "timed"
+    rows = explorer.failures(question="timed")["list"]["rows"]
+    assert max(len(row["causes"]) for row in rows) == 2

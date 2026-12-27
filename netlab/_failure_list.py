@@ -276,22 +276,26 @@ def _time_lists(question: str, outcome: Outcome) -> list[FailureList]:
 
 
 def _join(listed: FailureList, removed: dict, timed: FailureList) -> bool:
-    """Give the cases of a static study the runs with the same elements down."""
-    pairs = []
+    """Give the cases of a static study the runs with the same elements down.
+
+    Tells whether every run has found its case. The others need a list of their own.
+    """
+    pairs, complete = [], True
     for one in timed.failures:
         assert one.timed is not None
         if not one.timed.one_state:
             return False
         row = one.timed.run._row["case"]
         if (twin := removed.get(_removed(row, row.get("drained")))) is None:
+            complete = False
             continue
         # Another question can ask about other traffic. Its loss is not that of the case.
         start = one.timed.traffic[0][2] if one.timed.traffic else None
         if start and twin.static and start.offered != twin.static.offered:
             return False
         pairs.append((twin, one.timed))
-    # Questions about other failures of the list share its axis, one run for each.
-    if not any(twin.timed is None for twin, _ in pairs):
+    # Any two questions have the network without failures in common, and it joins nothing.
+    if all(twin.healthy for twin, _ in pairs):
         return False
     for twin, followed in pairs:
         if twin.timed is None:
@@ -300,7 +304,7 @@ def _join(listed: FailureList, removed: dict, timed: FailureList) -> bool:
             twin.others.append(followed)
     listed.time_questions.append(timed.question)
     listed.time_unit = timed.time_unit
-    return True
+    return complete
 
 
 def gather(run: Run) -> list[FailureList]:

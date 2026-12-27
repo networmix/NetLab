@@ -271,7 +271,14 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
         "question": found.question,
         "exists": found.exists,
         "changes": [
-            {"path": [one.kind, one.address], "value": _plain(one.after)}
+            {
+                "path": [
+                    one.kind,
+                    one.address,
+                    *(one.field.split(".") if one.field else ()),
+                ],
+                "value": _plain(one.after),
+            }
             for one in found.changes
         ],
         "times": [

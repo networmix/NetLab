@@ -7,7 +7,6 @@
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { openRecord } from "../../frame/record.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
-import { createVisit } from "../../frame/visit.js";
 import { createMap } from "../../map/map.js";
 import { wireKey } from "../../map/network.js";
 import { metric } from "../../metrics/metric.js";
@@ -40,6 +39,7 @@ const place = ({ question, study, case: one, run }) => ({ question, study: study
 
 export function mount(host, app) {
   let known = {}, map = null, timeline = null, layerOf = null, waiting = null, typing = null, scene = null;
+  let shown = null;  // The visit of the page as it is now. What a button asks for ends with it.
 
   function clear() {
     clearTimeout(waiting);
@@ -113,15 +113,13 @@ export function mount(host, app) {
     if (whole) return element("div", { class: "figures" }, metric("loss_healthy", after ? percent(after.share) : text.notRecorded), ...placed);
     return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
       metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: button(text.simulate.run, follow) } : {}),
-      course ? metric("convergence", settled === null ? text.unfinished : time(settled, units.time)) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
+      course ? metric("convergence", settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.end - course.start, units.time)) }) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
       // While traffic is still lost at the end, the volume only tells how long the simulation is.
       course?.volume > 0 && !(after?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", ...placed);
   }
   /** Asks for the question over time about this failure, and shows it before anything is written. */
   function follow() {
-    const visit = createVisit(app.request);
-    app.refresh();
-    return simulate(app, known.failure, `${text.simulate.run}: ${nameOf(known.failure.row.causes)}`, visit).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
+    return simulate(app, known.failure, `${text.simulate.run}: ${nameOf(known.failure.row.causes)}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
   }
   const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: course ? text.at(text.flow(one.from, one.to), text.when.after.toLowerCase()) : text.flow(one.from, one.to) }) : "";
 
@@ -235,6 +233,7 @@ export function mount(host, app) {
   const isIn = (at, course) => !course?.part || at === null || exactNumber(at) >= course.start && exactNumber(at) < course.end;
 
   async function show(state, visit) {
+    shown = visit;
     const { record, question } = state, study = Number(state.study ?? 0), group = state.failure_group ?? null, one = state.run !== undefined ? { run: Number(state.run) } : state.case !== undefined ? { case: Number(state.case) } : {};
     clearTimeout(waiting);
     if (!record || !question || Object.values(one).some(Number.isNaN)) {

@@ -37,8 +37,9 @@ function preview(answer, lines, unsaved) {
 async function openModel(app, source, visit) {
   const { draft, files } = app, file = files.project.inventory.find(one => one.id === source.id);
   if (!file) { app.say(words.noFile); return false; }
-  if (draft.file === file.name) return true;
+  if (draft.changed && draft.file === file.name) return true;
   if (draft.changed) { app.say(words.other(draft.file ?? words.untitled), button(words.model, () => app.open("model", draft.file ? { file: draft.file } : {}))); return false; }
+  // The file may have changed since it was read.
   if ((await visit(draft.open(file, file.name, visit))).text === null) { app.say(words.tooLarge); return false; }
   return true;
 }
