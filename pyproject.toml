@@ -40,11 +40,11 @@ Changelog = "https://github.com/networmix/NetLab/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 sim = ["netlab-sim[model]>=0.4.0,<0.5"]
+geography = ["netlab-topogen[geography]"]
 visualization = ["networkx>=3.4,<4", "cairosvg>=2.7"]
 dev = [
     # testing
-    "netlab[visualization]",
-    "netlab-topogen[geography]",
+    "netlab[visualization,geography]",
     "pyyaml>=6",
     "pytest>=8",
     "pytest-cov",

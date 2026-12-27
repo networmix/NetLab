@@ -20,7 +20,8 @@ questions with `random_failures` can draw other failures for the same `seed`.
   `netlab-model>=0.5.0,<0.6` and `netlab-topogen>=0.11.0,<0.12`. The `sim` extra
   requires `netlab-sim[model]>=0.4.0,<0.5`. `pip install -U netlab` without the
   extra keeps an installed NetLab-Sim 0.3.0. Time questions are then refused with
-  the command that updates it.
+  the command that updates it. The new extra `geography` adds what maps from Census data
+  and traffic by gravity or random hose need, in place of `netlab-topogen[geography]`.
 - **Saved records and plans**: **BREAKING** Records, plans and answers of 0.11.0 do not
   open. Only the new formats do: `netlab-run/8`, `netlab-plan/4` and
   `netlab-answers/8`. Run the models and studies again.

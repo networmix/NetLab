@@ -179,7 +179,7 @@ PY
     fi
     new_environment "$work/netlab-node"
     python="$work/netlab-node/bin/python"
-    install_built "$python" "${wheel[0]}[sim]" "netlab-topogen[geography]"
+    install_built "$python" "${wheel[0]}[sim,geography]"
     installed="$("$python" -I -c 'from sysconfig import get_path; print(get_path("purelib"))')"
     cd "$(mktemp -d "$work/netlab-node-tests.XXXXXX")"
     # The test files import the app through relative paths. Copy the tests so

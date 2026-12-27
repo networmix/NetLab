@@ -24,7 +24,7 @@ make PYTHON="env DYLD_FALLBACK_LIBRARY_PATH=$(brew --prefix cairo)/lib venv/bin/
 
 The [CI requirements](../dev/requirements-ci.txt) pin a commit of each sibling project,
 while [pyproject.toml](../pyproject.toml) defines the versions that a user can install.
-The `dev` extra includes visualization and the geography dependencies of TopoGen. The
+The `dev` extra includes the extras `visualization` and `geography`. The
 `sim` extra adds NetLab-Sim, which the tests of time questions and the type check need.
 
 This installs a copy of NetLab, so repeat the install after you edit code that a command

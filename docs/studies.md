@@ -325,7 +325,7 @@ Some recipes do literally the same work for two rows. If completed rows have ide
 model documents, the result lists their names in `same_model_rows`. They still count in
 the comparison.
 
-Recipes that use `gravity` or `random_hose` traffic need `netlab-topogen[geography]`. See the
+Recipes that use `gravity` or `random_hose` traffic need `'netlab[geography]'`. See the
 [command-line guide](cli.md#build-and-run-generated-models).
 
 ### Read the result

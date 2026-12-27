@@ -252,7 +252,7 @@ The available steps are `add`, `geography`, `geography_from_census`, `sites`,
 `site_links`, `traffic`, `sizing`, `augment`, `ports`, `wiring` and `equipment`. To use
 steps of your own, see [Compose recipe steps](python.md#compose-recipe-steps).
 To generate geography from Census data or traffic with `gravity` or `random_hose`,
-install `'netlab-topogen[geography]'` alongside [NetLab](../README.md#install).
+install [`'netlab[geography]'`](../README.md#install).
 Reading saved geography needs only the base installation.
 
 ### Save the built model

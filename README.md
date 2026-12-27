@@ -43,15 +43,17 @@ python -m pip install netlab
 ```
 
 To ask how much traffic is lost over time, while routers react to a failure,
-install `'netlab[sim]'` instead, which adds the simulator NetLab-Sim.
+install `'netlab[sim]'` instead, which adds the simulator NetLab-Sim. To generate
+a map from Census data or a traffic matrix by gravity or random hose, add
+`geography`, as in `'netlab[sim,geography]'`.
 
 ipSpace's `networklab` also installs a command called `netlab`. If you use
 both, keep them in separate environments.
 
 Run `netlab ui` to open the Shared duct study in your browser and compare its
 three designs. The
-[workspace guide](https://github.com/networmix/NetLab/blob/v0.12.0/ui/README.md#install-and-open)
-explains how to open a project of your own.
+[workspace guide](https://github.com/networmix/NetLab/blob/v0.12.0/ui/README.md#make-a-model-of-your-own)
+explains how to make a model of your own.
 
 ## Run and build models from the command line
 
