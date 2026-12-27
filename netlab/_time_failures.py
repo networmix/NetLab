@@ -77,6 +77,12 @@ class FailureSpan:
     stop_changed: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class UnmaskedStart:
+    at: Fraction | None
+    same_element: bool = False
+
+
 def failure_spans(row: Object) -> list[FailureSpan]:
     """Each outage and failure of a run with its start and end, or None if it lasts."""
     from netlab_model import read_fraction
@@ -110,7 +116,7 @@ def _same_element_starts(
     spans: Sequence[FailureSpan],
     work_down: Sequence[tuple[Mapping[str, object], Fraction, Fraction]],
     covered: Fraction,
-) -> dict[int, Fraction | None]:
+) -> dict[int, UnmaskedStart]:
     """Find when earlier outages and work release the element of a new failure."""
     intervals: list[tuple[Fraction, Fraction, str, str, int | None]] = [
         (start, stop, dumps(element, sort_keys=True), "down", None)
@@ -129,13 +135,15 @@ def _same_element_starts(
         if span.cause is not None
     )
     until: dict[tuple[str, str], Fraction] = defaultdict(Fraction)
-    starts: dict[int, Fraction | None] = {}
+    starts: dict[int, UnmaskedStart] = {}
     for at, batch in groupby(sorted(intervals, key=itemgetter(0)), key=itemgetter(0)):
         simultaneous = list(batch)
         for _, stop, element, effect, index in simultaneous:
             release = max(until[element, effect], until[element, "down"])
             if index is not None and release > at:
-                starts[index] = release if release < stop else None
+                starts[index] = UnmaskedStart(
+                    release if release < stop else None, same_element=True
+                )
         for _, stop, element, effect, _ in simultaneous:
             until[element, effect] = max(until[element, effect], stop)
     return starts
@@ -147,7 +155,7 @@ def unmasked_starts(
     spans: Sequence[FailureSpan],
     work_down: Sequence[tuple[Mapping[str, object], Fraction, Fraction]],
     covered: Fraction,
-) -> dict[int, Fraction | None]:
+) -> dict[int, UnmaskedStart]:
     """Find when a failure starts acting after an element or endpoint is released."""
     from netlab_model import read_fraction
 
@@ -170,7 +178,8 @@ def unmasked_starts(
     for index, span in enumerate(spans):
         if span.cause is None or "link" not in (element := span.cause["element"]):
             continue
-        start = starts.get(index, span.start)
+        unmasked = starts.get(index)
+        start = span.start if unmasked is None else unmasked.at
         if start is None:
             continue
         if start == span.start:
@@ -197,7 +206,7 @@ def unmasked_starts(
             link
         ):
             continue
-        starts[index] = None
+        starts[index] = UnmaskedStart(None)
         targets = "edges" if "from" in element else "links"
         effect = 0 if span.cause["effect"] == "down" else 1
         for later in range(after, len(instants)):
@@ -205,7 +214,7 @@ def unmasked_starts(
             if span.stop is not None and at >= span.stop:
                 break
             if not endpoints & nodes[later] and element in states[at][effect][targets]:
-                starts[index] = at
+                starts[index] = UnmaskedStart(at)
                 break
     return starts
 

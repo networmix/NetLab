@@ -215,6 +215,7 @@ class _Failures(_Participants):
         )
         self.values: dict[str, Mapping[str, object] | None] = {}
         self.mask_changes: dict[Fraction, list[tuple[str, int]]] = defaultdict(list)
+        self.releases: dict[Fraction, set[str]] = defaultdict(set)
         self.masked: Counter[str] = Counter()
         starts_at_zero = {_identity(span.cause) for span in spans if span.start == 0}
         for cause in run._row["case"]["causes"]:
@@ -225,7 +226,8 @@ class _Failures(_Participants):
         for index, span in enumerate(spans):
             key = _identity(span.cause)
             self.values[key] = span.cause
-            start = unmasked.get(index, span.start)
+            released = unmasked.get(index)
+            start = span.start if released is None else released.at
             if start != span.start:
                 self.mask_changes[span.start].append((key, 1))
                 until = start if start is not None else span.stop
@@ -234,19 +236,45 @@ class _Failures(_Participants):
             if start is None:
                 continue
             self.changes[start].append((key, 1))
-            if index in unmasked or span.start_changed:
+            if released is not None and released.same_element:
+                self.releases[start].add(key)
+            elif released is not None or span.start_changed:
                 self.entries[start].add(key)
             if span.stop is not None:
                 self.changes[span.stop].append((key, -1))
                 if span.stop_changed:
                     self.entries[span.stop].add(key)
 
-    def advance(self, instant: Fraction, *, new_period: bool) -> None:
+    def advance(
+        self, instant: Fraction, *, new_period: bool, operations: _Operations
+    ) -> None:
         super().advance(instant, new_period=new_period)
         for key, sign in self.mask_changes.get(instant, ()):
             self.masked[key] += sign
             if not self.masked[key]:
                 del self.masked[key]
+        if released := self.releases.get(instant):
+            # A same-element handoff can continue this period's cause without
+            # changing the network. It cannot join an unrelated convergence.
+            earlier = {
+                (_identity(cause["element"]), cause["effect"])
+                for key in self.joined
+                if (cause := self.values[key]) is not None
+            }
+            earlier.update(
+                (_identity(work["target"]), "down")
+                for key in operations.joined
+                if (work := operations.values[key])["kind"] == "work"
+            )
+            for key in released:
+                cause = self.values[key]
+                assert cause is not None
+                element = _identity(cause["element"])
+                if (element, "down") in earlier or (
+                    element,
+                    cause["effect"],
+                ) in earlier:
+                    self.joined.add(key)
 
     def down_elements(self) -> tuple[object, ...]:
         """Physical outages, even during a period attributed to other events."""
@@ -509,7 +537,9 @@ def time_losses(
     failed_with = {axis: _identity(kept[axis]) for axis in _CAUSES if axis in kept}
     operated_with = _identity(kept["operation"]) if "operation" in kept else None
     # Without a trace, use the measured final convergence for changes of either kind.
-    uncertain_since = min((*failures.entries, *operations.entries), default=covered)
+    uncertain_since = min(
+        (*failures.entries, *failures.releases, *operations.entries), default=covered
+    )
     certain_again = run.convergence.amount if run.convergence is not None else covered
     windows = periods or ((Fraction(0), Fraction(0), covered, ()),)
     if (
@@ -551,8 +581,8 @@ def time_losses(
         if new_period:
             start, settled, end, _ = starts[instant]
             lost_before = prior_loss
-        failures.advance(instant, new_period=new_period)
         operations.advance(instant, new_period=new_period)
+        failures.advance(instant, new_period=new_period, operations=operations)
         for change, sign in delivery.get(instant, ()):
             rates.change(change, sign)
         observed = rates.covered == leaves
