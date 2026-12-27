@@ -28,6 +28,7 @@
 .earlier:empty { display: none; }
 .earlier label { display: flex; gap: var(--space-2); align-items: center; color: var(--muted); }
 :is(.results, .case) .figures { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-12); margin: var(--space-3) 0 var(--space-4); }
+.results .metric-value button { font-size: var(--text-body); font-weight: 500; }
 .find { display: flex; gap: var(--space-3); align-items: center; margin-bottom: var(--space-3); }
 .find input { width: min(320px, 100%); }
 .results .scroll { overflow-x: auto; }
