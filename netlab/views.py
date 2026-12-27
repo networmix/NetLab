@@ -2384,7 +2384,8 @@ class RunExplorer:
         """Page through the network's link identities, capacities and display names."""
         from ._view_topology import record_links
 
-        return record_links(self._failure_reader().topology, query, offset)
+        failures = self._failure_reader()
+        return record_links(failures.topology, failures.titles, query, offset)
 
     def _failure_reader(self) -> Failures:
         from ._failure_case import Failures
@@ -2544,6 +2545,8 @@ class RunExplorer:
             limit=limit,
         )
         if list_nodes:
+            from ._view_topology import searched
+
             words = query.casefold().split()
             names = [
                 name for name, item in failures.topology.nodes.items() if item.is_leaf
@@ -2552,7 +2555,8 @@ class RunExplorer:
                 "names": [
                     name
                     for name in names
-                    if all(word in name.casefold() for word in words)
+                    if not words
+                    or all(word in searched(name, failures.titles) for word in words)
                 ],
                 "total": len(names),
             }

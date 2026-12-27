@@ -779,7 +779,9 @@ capacities and display names, with counts for the matching links and the whole
 network.
 
 Pass `list_nodes=True` to `failure_moment()` to include `node_list` with the leaf
-names matching `query` and the total before filtering.
+names matching `query` and the total before filtering. This `query` and those of
+`record_links()` and `failure_demands()` find a node by its address and by the
+`attrs.name` of the nearest place that its address begins with.
 
 ### List failures and follow one over time
 

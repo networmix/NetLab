@@ -90,9 +90,10 @@ def record_drawing(topology: Topology, attributes: Attributes) -> dict:
         )
 
     points = attributes.map_points(topology)
+    titles = place_titles(topology)
     places = []
     cables = []
-    for row, item in enumerate(topology.physical.values()):
+    for item in topology.physical.values():
         address = name(item.address)
         if item.ends is not None or item.segments:
             cables.append(
@@ -103,13 +104,12 @@ def record_drawing(topology: Topology, attributes: Attributes) -> dict:
                 )
             )
         else:
-            title = model.physical.effective_at("attrs.name", row)
             places.append(
                 (
                     address,
                     own_point(attributes.places, item.address),
                     points.get(item.address),
-                    title[0] if title and isinstance(title[0], str) else None,
+                    titles.get(item.address),
                 )
             )
     return {
@@ -127,7 +127,35 @@ def record_drawing(topology: Topology, attributes: Attributes) -> dict:
     }
 
 
-def record_links(topology: Topology, query: str, offset: int) -> dict:
+def place_titles(topology: Topology) -> dict[str, str]:
+    """The names that places have in ``attrs.name``, by their addresses."""
+    physical = cast("_WireTable", topology.wires).model.physical
+    titles = {}
+    for row, address in enumerate(topology.physical):
+        title = physical.effective_at("attrs.name", row)
+        if title and isinstance(title[0], str):
+            titles[address] = title[0]
+    return titles
+
+
+def searched(address: str, titles: Mapping[str, str]) -> str:
+    """The text in which a search looks for a node: its address and its name.
+
+    The name begins with that of the nearest place in the address, as on a screen,
+    where two hyphens are a dash.
+    """
+    steps = address.split("/")
+    for count in range(len(steps), 0, -1):
+        if title := titles.get("/".join(steps[:count])):
+            rest = "/".join(steps[count:])
+            name = f"{title}: {rest}" if rest else title
+            return f"{address} {name} {name.replace('--', '–')}".casefold()
+    return address.casefold()
+
+
+def record_links(
+    topology: Topology, titles: Mapping[str, str], query: str, offset: int
+) -> dict:
     from .views import json_value
 
     wires = cast("_WireTable", topology.wires)
@@ -139,7 +167,8 @@ def record_links(topology: Topology, query: str, offset: int) -> dict:
         show = offset <= matched < offset + limit
         label = link_label(key[0], key[1:]) if words or show else key[0]
         if words:
-            text = " ".join((*key, label)).casefold()
+            ends = (searched(end, titles) for end in key[1:])
+            text = " ".join((key[0].casefold(), label.casefold(), *ends))
             if not all(word in text for word in words):
                 continue
         if show:

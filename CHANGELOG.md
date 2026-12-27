@@ -14,7 +14,9 @@ edits, each run is saved to a new directory, and time questions with
 - **Case and Run maps**. The workspace reads the results before drawing the checked
   network. It keeps the layer controls and offers **Draw anyway** when a drawing exceeds
   its limit. Cities have their full names, as on the Model page, and the points on the
-  roads between them are small. `RunExplorer.record_map()` gives the compact map,
+  roads between them are small. The heading and the tables of a case call a node by
+  its city too, such as `Atlanta, GA: pop[1]`, with its address in the tooltip, and a
+  search finds it by either. `RunExplorer.record_map()` gives the compact map,
   `record_links()` gives pages of links, and `failure_moment(list_nodes=True)` includes
   the matching leaf names.
 - **Model and Study**. Model previews give the straight length of a new cable,
