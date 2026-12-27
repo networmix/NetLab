@@ -30,9 +30,15 @@ export const up = state => state.variant ? { page: "study", state: without(state
 export const tableOf = ({ question, failures, seed }) => question || seed
   ? { selection: JSON.stringify({ ...question ? { question, ...failures ? { study: failures } : {} } : {}, ...seed ? { seed_keys: [seed] } : {} }) } : {};
 
-/** A tab stands only where the answer has something for it. */
-export const parts = answer => Object.entries(text.tabs).map(([id, label]) => ({ id, label })).filter(({ id }) =>
-  ({ overview: true, distribution: answer.question, loss: answer.sources.length || answer.draw_losses || answer.questions.length > 1, growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost })[id]);
+/** While records are read, keep the tab named by the address available. */
+export function parts(answer, requested) {
+  const available = { overview: true, distribution: answer.question, loss: answer.sources.length || answer.draw_losses || answer.questions.length > 1, growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost };
+  return Object.entries(text.tabs).flatMap(([id, label]) => {
+    if (available[id]) return [{ id, label }];
+    if (id === requested && answer.progress?.running) return [{ id, label, reading: true }];
+    return [];
+  });
+}
 
 export function mount(host, app) {
   let drawn = null, followed = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
@@ -111,9 +117,19 @@ export function mount(host, app) {
     if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), ...target }) });
     if (!beside) return;
     try {
-      answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: state.versus_revision });
-      if (!state.versus_revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
-      if (answer.other_revision) visit.compared = { ...beside, revision: answer.other_revision };
+      let revision = state.versus_revision;
+      do {
+        const began = performance.now();
+        answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: revision });
+        if (!revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
+        revision = answer.other_revision;
+        if (revision) visit.compared = { ...beside, revision };
+        if (answer.progress.running || answer.other_running) {
+          draw({ ...drawn, key: keyOf(state), answer, waiting: true });
+          const delay = Math.min(Math.max(pause[0], 2 * (performance.now() - began)), pause[1]);
+          await visit(new Promise(done => { setTimeout(done, delay); }));
+        }
+      } while (answer.progress.running || answer.other_running);
     } finally {
       if (!visit.signal.aborted) draw({ ...drawn, key: keyOf(state), answer: answer ?? drawn.answer, waiting: false });
     }
@@ -128,7 +144,7 @@ export function mount(host, app) {
   function drawnPage({ state, title, files, answer, waiting, cases }) {
     const { variants, progress, run_status: runStatus } = answer, variant = state.variant ? readKey(state.variant) : null;
     const chosen = variants.find(one => variant && same(one.variant, variant)) ?? variants.find(one => one.baseline) ?? variants[0];
-    const list = parts(answer), tab = chosenTab(list, state), nav = tabs(app, "study", list, { label: text.parts });
+    const list = parts(answer, state.tab), tab = chosenTab(list, state), nav = tabs(app, "study", list, { label: text.parts });
     nav.append(element("a", { href: app.href("tables", { record: state.record, ...tableOf(state) }) }, text.tables));
     const runs = variants.flatMap(one => one.rows);
     const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
@@ -136,9 +152,11 @@ export function mount(host, app) {
       : [text.finished(runStatus.completed, progress.total), ...counts].join(" · ");
     const view = { overview, loss, growth, distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }) })] }[tab];
+    const reading = list.find(one => one.id === tab).reading;
+    const content = reading ? [element("p", { class: "note", role: "status" }, text.readingTab)] : variants.length ? view() : [];
     return [...title, element("div", { class: "choices" }, element("p", { role: "status", "aria-label": text.progress }, said, waiting && tab === "overview" ? ` · ${text.readingOther}` : ""), ...pickers()),
       answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "", nav,
-      recordNotices(app, answer.record_notices), ...variants.length ? view() : []];
+      recordNotices(app, answer.record_notices), ...content];
 
     function pickers() {
       const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], base ? written(base.variant) : "");

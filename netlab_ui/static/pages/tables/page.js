@@ -103,7 +103,14 @@ export function mount(host, app) {
 
   async function read(scope) {
     const { visit } = scope;
-    const answer = await visit.request(endpoint, scope.body);
+    let answer;
+    try {
+      answer = await visit.request(endpoint, scope.body);
+    } catch (error) {
+      if (error.code !== "record-reading") throw error;
+      poll(scope);
+      return;
+    }
     if (scope.body.job && !answer.progress.running && await visit(followPlan(scope.state, visit))) return;
     const reading = answer.progress.running && !scope.state.snapshot;
     if (!scope.linkLoads || !reading || (answer.progress.ready > 0 && answer.available > 0)) {
@@ -114,14 +121,17 @@ export function mount(host, app) {
       host.dataset.revision = scope.state.revision;
       host.dataset.table = answer.table;
     }
-    if (reading) {
-      timer = setTimeout(async () => {
-        if (!active(scope)) return;
-        try { await visit(read(scope)); }
-        catch (error) { if (active(scope)) problem(scope, error); }
-        finally { if (active(scope)) app.refresh(); }
-      }, 650);
-    }
+    if (reading) poll(scope);
+  }
+
+  function poll(scope) {
+    const { visit } = scope;
+    timer = setTimeout(async () => {
+      if (!active(scope)) return;
+      try { await visit(read(scope)); }
+      catch (error) { if (active(scope)) problem(scope, error); }
+      finally { if (active(scope)) app.refresh(); }
+    }, 650);
   }
 
   function problem(scope, error, exporting = false) {

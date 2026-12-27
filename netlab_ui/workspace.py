@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from difflib import unified_diff
@@ -19,6 +19,7 @@ from pathlib import Path
 from re import compile as compile_pattern
 from secrets import token_bytes, token_hex, token_urlsafe
 from shlex import quote
+from sys import getsizeof
 from threading import Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
@@ -64,7 +65,8 @@ MAX_SOLVE_SECONDS = 3600
 MAX_BUILD_SECONDS = 600
 MAX_CONCURRENT_ROWS = 6
 _SCREEN_READERS = 3
-_SCREEN_STUDIES = 4
+_SCREEN_SUMMARY_BYTES = 256 * 1024**2
+_SCREEN_STUDY_OVERHEAD = 4096
 # Keep a second tab's record without retaining a model for every visited row.
 _OPEN_RUNS = 2
 _CASE_WAIT_POLL = 0.1
@@ -385,25 +387,33 @@ _ScreenReadKey = tuple[ProjectFiles, Artifact | str | tuple[_ScreenRecord, ...],
 @dataclass
 class _ScreenRead:
     report: dict
+    generation: object = field(default_factory=object)
     rows: dict[_ScreenRecord, dict] = field(default_factory=dict)
+    sizes: dict[_ScreenRecord, int] = field(default_factory=dict)
     entries: set[_ScreenRecord] = field(default_factory=set)
-    reader: Thread | None = None
-    users: int = 0
-
-    @property
-    def reading(self) -> bool:
-        return self.reader is not None and self.reader.is_alive()
+    pending: dict[_ScreenRecord, None] = field(default_factory=dict)
+    active: set[_ScreenRecord] = field(default_factory=set)
+    size: int = _SCREEN_STUDY_OVERHEAD
 
 
-@dataclass
-class _ScreenReadRequest:
-    key: _ScreenReadKey | None = None
-    study: _ScreenRead | None = None
-    wait: bool = False
-
-
-class _ScreenReadsBusy(Exception):
-    """All study slots are reading or serving a request."""
+def _screen_summary_size(row: dict) -> int:
+    """Count the Python containers and their contents, once per summary."""
+    seen: set[int] = set()
+    values: list[Any] = [row]
+    size = 0
+    while values:
+        value = values.pop()
+        identity = id(value)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        size += getsizeof(value)
+        if isinstance(value, dict):
+            values.extend(value.keys())
+            values.extend(value.values())
+        elif isinstance(value, (tuple, list, set, frozenset)):
+            values.extend(value)
+    return size
 
 
 @dataclass(frozen=True)
@@ -571,9 +581,13 @@ class Workspace:
         self._screen_opened = False
         self._screen_current: _ScreenState | None = None
         self._screen_previous: _ScreenState | None = None
-        self._screen_reads: dict[_ScreenReadKey, _ScreenRead] = {}
-        self._screen_read_changed = Condition(self._changed)
-        self._screen_beside: tuple | None = None
+        self._screen_reads: OrderedDict[_ScreenReadKey, _ScreenRead] = OrderedDict()
+        self._screen_read_bytes = 0
+        self._screen_row_queue: OrderedDict[_ScreenReadKey, None] = OrderedDict()
+        self._screen_rows_active = 0
+        self._screen_row_workers = ThreadPoolExecutor(max_workers=_SCREEN_READERS)
+        # Keep plan checks and page answers moving while all row readers are busy.
+        self._screen_row_readers = ScreenReaders(_SCREEN_READERS)
         self._screen_readers = ScreenReaders(_SCREEN_READERS)
         self._screen_population_lock = Lock()
         self._screen_population_workers = ThreadPoolExecutor(
@@ -669,13 +683,9 @@ class Workspace:
             self._result_folders.clear()
             self._screen_plan = None
             self._screen_opened = False
-            self._screen_reads = {
-                key: reading
-                for key, reading in self._screen_reads.items()
-                if reading.users or reading.reading
-            }
-            for reading in self._screen_reads.values():
-                reading.rows.clear()
+            self._screen_reads.clear()
+            self._screen_read_bytes = 0
+            self._screen_row_queue.clear()
             self._screen_current = self._screen_previous = None
             with self._progress:
                 self._job = None
@@ -1150,7 +1160,7 @@ class Workspace:
 
     def resolve_related(self, body: object) -> dict | None:
         """Resolve a file named by a single-file launch without listing its folder."""
-        from netlab.views import screen_report
+        from ._inspection import RunReader
 
         name = _text(_body(body, {"name"})["name"])
         path = tuple(name.split("/"))
@@ -1200,21 +1210,18 @@ class Workspace:
                 self._entry_view(_Entry(path, "run"))
                 return self.project_view()
             entry = _ScreenRecord(row, artifact, receipt)
-            report = screen_report(plan["report"])
-            summary = next(
-                (
-                    reading.rows[entry]
-                    for key, reading in self._screen_reads.items()
-                    if key[0] is project
-                    and reading.report == report
-                    and entry in reading.rows
-                ),
-                None,
+            checked = any(
+                reading.rows.get(entry, {}).get("revision") == receipt
+                for reading in self._screen_reads.values()
             )
-        if summary is None:
-            summary = self._read_screen_row(entry, report)
-        if summary["revision"] != receipt:
-            return None
+        if not checked:
+            try:
+                with closing(RunReader(closing=self._closing)) as reader:
+                    header = reader.open(artifact, source=artifact.path)
+            except (OSError, WorkspaceError):
+                return None
+            if header["row"] != row or header["content_sha256"] != receipt:
+                return None
         with self._changed:
             self._check_artifact(project, origin)
             self._check_artifact(project, artifact, run=True)
@@ -1321,49 +1328,72 @@ class Workspace:
         job = self._job
         return set() if job is None else {row["id"] for row in job.rows.values()}
 
-    def _prepare_screen_rows(
-        self,
-        project: ProjectFiles,
-        reading: _ScreenRead,
-        entries: tuple[_ScreenRecord, ...],
-    ) -> None:
-        try:
-            with ThreadPoolExecutor(max_workers=_SCREEN_READERS) as workers:
-                for _ in workers.map(
-                    lambda entry: self._prepare_screen_row(project, reading, entry),
-                    entries,
-                ):
-                    pass
-        finally:
-            with self._screen_read_changed:
-                self._screen_read_changed.notify_all()
+    def _trim_screen_reads(self) -> None:
+        # Keep the most recent study usable even if it alone exceeds the budget.
+        while (
+            self._screen_read_bytes > _SCREEN_SUMMARY_BYTES
+            and len(self._screen_reads) > 1
+        ):
+            key, reading = self._screen_reads.popitem(last=False)
+            self._screen_read_bytes -= reading.size
+            self._screen_row_queue.pop(key, None)
+            reading.pending.clear()
+
+    def _dispatch_screen_rows(self) -> None:
+        """Give each study with queued rows a turn as workers become free."""
+        while (
+            self._screen_row_queue
+            and self._screen_rows_active < _SCREEN_READERS
+            and not self._closing.is_set()
+        ):
+            key, _ = self._screen_row_queue.popitem(last=False)
+            reading = self._screen_reads[key]
+            entry = next(iter(reading.pending))
+            del reading.pending[entry]
+            if reading.pending:
+                self._screen_row_queue[key] = None
+            reading.active.add(entry)
+            self._screen_rows_active += 1
+            self._screen_row_workers.submit(
+                self._prepare_screen_row, key, reading.generation, entry, reading.report
+            )
 
     def _prepare_screen_row(
         self,
-        project: ProjectFiles,
-        reading: _ScreenRead,
+        key: _ScreenReadKey,
+        generation: object,
         entry: _ScreenRecord,
+        report: dict,
     ) -> None:
-        with self._changed:
-            if (
-                self._closing.is_set()
-                or project is not self._project
-                or entry not in reading.entries
-                or entry in reading.rows
-            ):
-                return
-        row = self._read_screen_row(entry, reading.report)
-        with self._changed:
-            if (
-                self._closing.is_set()
-                or project is not self._project
-                or entry not in reading.entries
-            ):
-                return
-            reading.rows[entry] = row
+        row = None
+        size = 0
+        try:
+            row = self._read_screen_row(entry, report)
+            size = _screen_summary_size(row)
+        finally:
+            with self._changed:
+                self._screen_rows_active -= 1
+                reading = self._screen_reads.get(key)
+                if reading is not None and reading.generation is generation:
+                    reading.active.discard(entry)
+                    if (
+                        row is not None
+                        and not self._closing.is_set()
+                        and entry in reading.entries
+                    ):
+                        reading.rows[entry] = row
+                        reading.sizes[entry] = size
+                        reading.size += size
+                        self._screen_read_bytes += size
+                        self._trim_screen_reads()
+                self._dispatch_screen_rows()
 
     def _screen_summary(
-        self, artifact: Artifact, sha256: str | None, receipt: str | None, report: dict
+        self,
+        artifact: Artifact,
+        sha256: str | None,
+        receipt: str | None,
+        report: dict,
     ) -> dict:
         from ._inspection import PROCESS_MEMORY
 
@@ -1376,7 +1406,7 @@ class Workspace:
             closing=self._closing,
             seconds=60,
             memory=PROCESS_MEMORY,
-            readers=self._screen_readers,
+            readers=self._screen_row_readers,
         )
 
     def _read_screen_row(self, entry: _ScreenRecord, report: dict) -> dict:
@@ -1465,72 +1495,34 @@ class Workspace:
         id: object,
         own: dict,
         expected_revision: str | None,
-    ) -> tuple[tuple, str]:
-        """Another run of the project, to stand beside the open one: its rows and plan.
-
-        A record of its own has no plan, so it is read as the open plan reads its rows.
-        The last run that was read is kept until one of its files changes.
-        """
-        from netlab.views import screen_report
-
+        abandoned: Callable[[], bool] | None,
+    ) -> tuple[_ScreenTarget, _ScreenState, str]:
         with self._changed:
-            entry = self._entry(id, "plan", "run")
-            artifact = self._artifact(project, entry.relative, parent=entry.parent)
-            kept = self._screen_beside
-        report = {
-            key: value
-            for key, value in own.items()
-            if key not in {"axis", "baseline", "claims", "family", "coordinates"}
-        }
-        key = project, artifact, digest(repr(report).encode())
-        folder = entry.relative[:-1]
-        if kept is not None and kept[0] == key:
-            _, planned, found, result, revision = kept
-            _check_record_revision(
-                expected_revision, revision, code="comparison_changed"
-            )
-            with self._changed:
-                if self._planned_records(project, folder, planned) == found:
-                    return result, revision
-        if entry.kind == "plan":
-            checked = inspect(
-                "plan", artifact, closing=self._closing, readers=self._screen_readers
-            )
-            revision, plan = checked["revision"], checked["screen"]
-            _check_record_revision(
-                expected_revision, revision, code="comparison_changed"
-            )
-            report, planned = plan["report"], plan["records"]
-            with self._changed:
-                found = self._planned_records(project, folder, planned)
-            entries, unavailable = found
-            reading = screen_report(report)
-            with ThreadPoolExecutor(max_workers=_SCREEN_READERS) as workers:
-                read = workers.map(
-                    lambda one: self._read_screen_row(one, reading), entries
-                )
-                rows = [
-                    self._refused_row(coordinates, row)
-                    if row["revision"] is None
-                    else row
-                    for coordinates, row in zip(entries.values(), read, strict=True)
-                ]
-            receipts = {name: receipt for name, _, receipt, _ in planned}
-            expected = tuple(receipts)
+            kind = self._entry(id, "plan", "run").kind
+        target = self._screen_target(project, _text(id), kind, abandoned)
+        if target.plan is not None:
+            revision = target.plan["sha256"]
         else:
-            planned, found, receipts, unavailable = (), ({}, {}), {}, {}
-            rows = [self._screen_summary(artifact, None, None, screen_report(report))]
-            revision = rows[0]["revision"]
-            _check_record_revision(
-                expected_revision, revision, code="comparison_changed"
-            )
-            expected = (rows[0]["row"],)
-        rows = tuple({**row, "demand_readings": None} for row in rows)
-        result = rows, expected, report, receipts, unavailable
+            assert target.row is not None
+            revision = target.row.content_sha256
+        _check_record_revision(
+            expected_revision, revision, code="comparison_changed"
+        )
         with self._changed:
-            self._check_artifact(project, artifact)
-            self._screen_beside = key, planned, found, result, revision
-        return result, revision
+            self._check_artifact(project, target.artifact, run=target.row is not None)
+            state, _ = self._collect_screen(
+                project,
+                None,
+                target.plan,
+                target.row,
+                None,
+                record_report={
+                    key: value
+                    for key, value in own.items()
+                    if key not in {"axis", "baseline", "claims", "family", "coordinates"}
+                },
+            )
+        return target, state, revision
 
     def _screen_view(
         self,
@@ -1578,7 +1570,6 @@ class Workspace:
         if target is not None and target.row is not None:
             _check_record_revision(record_revision, target.row.content_sha256)
         while True:
-            reading = _ScreenReadRequest()
             try:
                 return self._screen_answer(
                     project,
@@ -1589,20 +1580,10 @@ class Workspace:
                     other_revision,
                     job_id,
                     abandoned,
-                    reading,
                 )
             except _ScreenSelectionChanged:
                 if request.get("snapshot") is not None:
                     raise
-            except _ScreenReadsBusy:
-                with self._screen_read_changed:
-                    _check_cancelled(self._closing, abandoned=abandoned)
-                    self._screen_read_changed.wait(_CASE_WAIT_POLL)
-            finally:
-                if reading.study is not None:
-                    with self._screen_read_changed:
-                        reading.study.users -= 1
-                        self._screen_read_changed.notify_all()
 
     def _screen_target(
         self,
@@ -1648,10 +1629,9 @@ class Workspace:
         other_revision: str | None,
         job_id: str | None,
         abandoned: Callable[[], bool] | None,
-        reading: _ScreenReadRequest,
     ) -> dict:
         record = None if target is None else target.row
-        export = action == "table" and request.get("format") == "csv"
+        selected: tuple[_ScreenReadKey, _ScreenRead] | None = None
 
         def current_plan() -> dict | None:
             plan = self._screen_plan if target is None else target.plan
@@ -1669,7 +1649,11 @@ class Workspace:
                 return self._job
             return None
 
-        def collect(project: ProjectFiles) -> _ScreenState:
+        def collect() -> _ScreenState:
+            nonlocal selected
+            job = None
+            plan = None
+            one = None
             if job_id is not None:
                 job = self._job
                 if job is None or job.id != job_id:
@@ -1677,51 +1661,43 @@ class Workspace:
                         "The open study changed", code="conflict", status=409
                     )
                 _check_record_revision(plan_revision, None)
-                return self._collect_screen(project, reading, job, None)
-            if target is not None:
-                self._check_artifact(project, target.artifact, run=record is not None)
-            if record is not None:
+            elif record is not None:
                 # A row from the active batch stands for that batch in Study.
                 # A named record in Tables always stands for itself.
-                if (job := batch_for_record()) is not None:
-                    return self._collect_screen(project, reading, job, None)
-                return self._collect_screen(project, reading, None, None, record)
-            plan = current_plan()
-            job = self._job if plan is None and not self._screen_opened else None
-            return self._collect_screen(project, reading, job, plan)
+                assert target is not None
+                self._check_artifact(project, target.artifact, run=True)
+                job = batch_for_record()
+                if job is None:
+                    one = record
+            else:
+                plan = current_plan()
+                job = self._job if plan is None and not self._screen_opened else None
+            state, selected = self._collect_screen(project, job, plan, one, selected)
+            return state
 
-        while True:
-            with self._changed, self._progress:
-                _check_cancelled(self._closing, abandoned=abandoned)
-                if project is not self._project:
-                    raise WorkspaceError("Records changed", code="conflict", status=409)
-                previous = self._screen_previous
-                if (
-                    target is None
-                    and plan_revision is None
-                    and job_id is None
-                    and previous is not None
-                    and request.get("snapshot") == previous.snapshot
-                ):
-                    state = previous
-                else:
-                    state = collect(project)
-                reader = None if reading.study is None else reading.study.reader
-                loading = reader is not None and reader.is_alive()
-                pinned = request.get("snapshot")
-                if pinned not in (None, state.snapshot):
-                    # An address copied from a finished publication can arrive before
-                    # its summaries have been read in this session.
-                    if not (loading and state.running and target is not None):
-                        raise WorkspaceError(
-                            "Records changed", code="conflict", status=409
-                        )
-                elif not (loading and pinned is None and (reading.wait or export)):
-                    break
-                assert reader is not None
-            while reader.is_alive():
-                _check_cancelled(abandoned=abandoned)
-                reader.join(_CASE_WAIT_POLL if abandoned else None)
+        with self._changed, self._progress:
+            _check_cancelled(self._closing, abandoned=abandoned)
+            if project is not self._project:
+                raise WorkspaceError("Records changed", code="conflict", status=409)
+            previous = self._screen_previous
+            if (
+                target is None
+                and plan_revision is None
+                and job_id is None
+                and previous is not None
+                and request.get("snapshot") == previous.snapshot
+            ):
+                state = previous
+            else:
+                state = collect()
+            if request.get("snapshot") not in (None, state.snapshot):
+                if target is not None and state.running:
+                    raise WorkspaceError(
+                        "The published records are still being read.",
+                        code="record-reading",
+                        status=409,
+                    )
+                raise WorkspaceError("Records changed", code="conflict", status=409)
         archived = state is previous
 
         def check_current() -> bool:
@@ -1739,7 +1715,7 @@ class Workspace:
                 # The caller holds _changed, so selection and publication share
                 # the same lock as updates from the job and the record reader.
                 with self._progress:
-                    current = collect(project)
+                    current = collect()
                     if (
                         state.identity != current.identity
                         or state.unavailable != current.unavailable
@@ -1749,10 +1725,8 @@ class Workspace:
                         raise _ScreenSelectionChanged()
             return True
 
-        compared_revision = None
+        comparison = None
         with self._changed:
-            if request.get("snapshot") not in (None, state.snapshot):
-                raise WorkspaceError("Records changed", code="conflict", status=409)
             if archived:
                 self._check_screen_artifacts(project, state)
         if action == "study" and request.get("page") is not None:
@@ -1764,10 +1738,23 @@ class Workspace:
             if request.get("table") != "demands":
                 summaries = ({**row, "demand_readings": None} for row in summaries)
             if (other := request.get("other")) is not None:
-                beside, compared_revision = self._beside_screen(
-                    project, other, state.report, other_revision
+                comparison = self._beside_screen(
+                    project, other, state.report, other_revision, abandoned
                 )
-                request = {**request, "other": beside}
+                _, beside, _ = comparison
+                request = {
+                    **request,
+                    "other": (
+                        tuple(
+                            {**row, "demand_readings": None}
+                            for row in beside.summaries.values()
+                        ),
+                        beside.expected,
+                        beside.report,
+                        beside.plan_receipts,
+                        beside.unavailable,
+                    ),
+                }
             try:
                 reply = inspect(
                     "screen_view",
@@ -1826,8 +1813,14 @@ class Workspace:
                     for key in revisions & state.artifacts.keys()
                 }
             if action == "variants":
-                if compared_revision is not None:
-                    reply["other_revision"] = compared_revision
+                if comparison is not None:
+                    compared, beside, revision = comparison
+                    self._check_artifact(
+                        project, compared.artifact, run=compared.row is not None
+                    )
+                    self._check_screen_artifacts(project, beside)
+                    reply["other_revision"] = revision
+                    reply["other_running"] = beside.running
                 for row in (row for one in reply["variants"] for row in one["rows"]):
                     found = state.artifacts.get(row["revision"])
                     row["record"] = found and "/".join(found[0].relative)
@@ -1949,45 +1942,42 @@ class Workspace:
                     ):
                         del self._screen_population_pending[identity]
 
-    def _study_read(
-        self, request: _ScreenReadRequest, key: _ScreenReadKey, report: dict
-    ) -> _ScreenRead:
-        if request.study is not None:
-            if request.key != key:
-                raise _ScreenSelectionChanged()
-            return request.study
-        reading = self._screen_reads.pop(key, None)
-        if reading is None:
-            request.wait = len(self._screen_reads) >= _SCREEN_STUDIES
-            if request.wait:
-                # Keep unfinished reads and reads being used. On a miss at
-                # capacity, give this request a finished answer before releasing
-                # the slot so repeated visits can make progress under eviction.
-                oldest = next(
-                    (
-                        old
-                        for old, study in self._screen_reads.items()
-                        if not study.users and not study.reading
-                    ),
-                    None,
-                )
-                if oldest is None:
-                    raise _ScreenReadsBusy()
-                del self._screen_reads[oldest]
-            reading = _ScreenRead(report)
-        self._screen_reads[key] = reading
-        reading.users += 1
-        request.key, request.study = key, reading
-        return reading
+    def _queue_study_rows(
+        self, key: _ScreenReadKey, reading: _ScreenRead, entries: Iterable[_ScreenRecord]
+    ) -> None:
+        if key in self._screen_reads:
+            self._screen_reads.move_to_end(key)
+        else:
+            self._screen_reads[key] = reading
+            self._screen_read_bytes += reading.size
+        reading.entries = set(entries)
+        for stale in reading.rows.keys() - reading.entries:
+            del reading.rows[stale]
+            size = reading.sizes.pop(stale)
+            reading.size -= size
+            self._screen_read_bytes -= size
+        reading.pending = {
+            entry: None
+            for entry in entries
+            if entry not in reading.rows and entry not in reading.active
+        }
+        if reading.pending:
+            self._screen_row_queue[key] = None
+        else:
+            self._screen_row_queue.pop(key, None)
+        self._trim_screen_reads()
+        self._dispatch_screen_rows()
 
     def _collect_screen(
         self,
         project: ProjectFiles,
-        request: _ScreenReadRequest,
         job: _Job | None,
         screen_plan: dict | None,
-        record: _Row | None = None,
-    ) -> _ScreenState:
+        record: _Row | None,
+        selected: tuple[_ScreenReadKey, _ScreenRead] | None,
+        *,
+        record_report: dict | None = None,
+    ) -> tuple[_ScreenState, tuple[_ScreenReadKey, _ScreenRead]]:
         from netlab.views import (
             ScreenRecordConflict,
             check_screen_records,
@@ -2027,6 +2017,7 @@ class Workspace:
             ]
         else:
             if record is not None:
+                report = {} if record_report is None else record_report
                 opened = [record]
                 expected = (record.name,)
             elif job is not None and job.rows:
@@ -2073,7 +2064,12 @@ class Workspace:
 
         reading_report = screen_report(report)
         key = project, identity, screen_snapshot((), (), reading_report)
-        reading = self._study_read(request, key, reading_report)
+        if selected is not None:
+            previous_key, reading = selected
+            if key != previous_key:
+                raise _ScreenSelectionChanged()
+        else:
+            reading = self._screen_reads.get(key) or _ScreenRead(reading_report)
 
         def checked_records():
             for entry, facts in records:
@@ -2100,19 +2096,9 @@ class Workspace:
                 str(error), code="mixed_records", status=409
             ) from error
 
-        reading.entries = set(entries)
-        for stale in reading.rows.keys() - reading.entries:
-            del reading.rows[stale]
-        if not reading.reading:
-            pending = tuple(entry for entry in entries if entry not in reading.rows)
-            if pending:
-                thread = Thread(
-                    target=self._prepare_screen_rows,
-                    args=(project, reading, pending),
-                    daemon=True,
-                )
-                thread.start()
-                reading.reader = thread
+        if selected is None:
+            # Revalidating an answer must not revive an evicted study.
+            self._queue_study_rows(key, reading, entries)
         summaries = {}
         artifacts = {}
         for entry, coordinates in entries.items():
@@ -2148,7 +2134,7 @@ class Workspace:
             [summaries[name]["revision"] for name in expected if name in summaries],
             report,
         )
-        return _ScreenState(
+        state = _ScreenState(
             snapshot,
             summaries,
             expected,
@@ -2159,6 +2145,7 @@ class Workspace:
             plan_receipts,
             unavailable,
         )
+        return state, (key, reading)
 
     def _check_screen_artifacts(
         self, project: ProjectFiles, state: _ScreenState
@@ -3958,11 +3945,8 @@ class Workspace:
             if self._closing.is_set():
                 return
             self._closing.set()
-            study_readers = tuple(
-                reading.reader for reading in self._screen_reads.values()
-            )
+            self._screen_row_queue.clear()
             self._reader_changed.notify_all()
-            self._screen_read_changed.notify_all()
             if self._inspection is not None:
                 self._inspection.stop.set()
             if self._job is not None:
@@ -3972,9 +3956,8 @@ class Workspace:
         self._screen_readers.close()
         if self._thread is not None:
             self._thread.join()
-        for reader in study_readers:
-            if reader is not None:
-                reader.join()
+        self._screen_row_readers.close()
+        self._screen_row_workers.shutdown(cancel_futures=True)
         self._screen_population_workers.shutdown(cancel_futures=True)
         with self._reader:
             self._close_run_reader()

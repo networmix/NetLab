@@ -705,11 +705,13 @@ def _finished(workspace, job):
 
 
 def wait_for_screen_rows(workspace, timeout):
-    with workspace._changed:
-        threads = [reading.reader for reading in workspace._screen_reads.values()]
-    for thread in threads:
-        if thread is not None:
-            thread.join(timeout=timeout)
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        with workspace._changed:
+            if workspace._screen_rows_active == 0:
+                return
+        sleep(0.01)
+    pytest.fail("The workspace row queue did not drain.")
 
 
 def answered(workspace, action, request):

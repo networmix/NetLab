@@ -8,7 +8,7 @@ export const text = {
   tabs: { overview: "Overview", distribution: "Distribution", loss: "Loss", growth: "Growth", equipment: "Equipment" }, tables: "Tables",
   progress: "Study progress", finished: (ready, total) => `${ready} of ${total} runs finished`, runStatus: { refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered", missing: "without a checked record" }, reading: (ready, total) => `${ready} of ${total} runs ready`,
   baseline: "Baseline", noBaseline: "None", question: "Question", seed: "Seed", everySeed: "All", versus: "Compare with", noVersus: "No other run", versusTip: "Shows the numbers of another run under those of this one, matched by the names of the variants.",
-  lost: "This run is no longer in the project", wait: "Reading the cases", readingOther: "Reading the other run",
+  lost: "This run is no longer in the project", wait: "Reading the cases", readingTab: "Reading…", readingOther: "Reading the other run",
   variant: "Variant", isBaseline: "baseline", comparison: "Comparison", offered: "Offered traffic", noMetrics: "No metrics are declared to compare", more: "More metrics", fewer: "Fewer metrics",
   offeredTip: "The traffic offered without failures: losses compare only between variants that carry the same.",
   groups: { bandwidth: "Bandwidth under failures", loss: "Loss", growth: "Growth", latency: "Latency", price: "Cost and power", time: "Over time", other: "Other" },
