@@ -142,7 +142,7 @@ export function createWork(host, app) {
   const state = () => onModel() ? app.state : modelState, json = () => (draft.file ?? "").endsWith(".json");
   const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
   const readOnly = () => json() || recording();
-  const showWhole = button("×", () => { back = false; app.move({ select: null }, { replace: true }); },
+  const showWhole = button("×", () => app.move({ select: null }, { replace: true }),
     { title: text.status.whole, "aria-label": text.status.whole });
   cut.append(stepName, showWhole);
 
@@ -376,8 +376,7 @@ export function createWork(host, app) {
       const { rows } = desk.view, wanted = { ...rows[desk.view.row]?.coordinates, [axis]: option }, at = rows.findIndex(({ coordinates }) => Object.entries(wanted).every(([name, value]) => coordinates[name] === value));
       if (at >= 0) app.move({ row: at ? String(at) : null }, { replace: true });
     },
-    /** Closes the panel. On a narrow page this leads back to the outline that it was opened from. */
-    close() { app.move({ select: null, ...back && !wide.matches ? { left: "outline" } : {} }, { replace: true }); back = false; },
+    close() { app.move({ select: null, ...closed() }, { replace: true }); },
     /** Draws the panel with a field that a person has just chosen by typing its name. */
     repaint() { typing = null; paint(); },
     go(at) { app.move({ at: writeDrawingPath(at), select: null }); },
@@ -511,6 +510,9 @@ export function createWork(host, app) {
   /** What stands beside the drawing: "outline", "yaml" or "none". */
   const left = () => state().left ?? (wide.matches ? "outline" : "none");
 
+  /** What closing the panel shows. On a narrow page this leads back to the outline that it was opened from. */
+  const closed = () => back && !wide.matches ? { left: "outline" } : {};
+
   // A person who types in the panel keeps the field until the value is taken or left.
   side.addEventListener("input", event => { typing = event.target; app.refresh(); });
   const taken = () => { if (typing) { typing = null; app.refresh(); } };
@@ -616,6 +618,7 @@ export function createWork(host, app) {
     issues.hidden = !refusals.length;
     issues.classList.toggle("waits", unbuilt(refusals));
     keepFocus(issues, () => issues.replaceChildren(...unbuilt(refusals) ? census() : refusals.slice(0, 6).map(problem)));
+    if (!state().select) back = false;
     const chosen = readOnly() ? null : readObject(state().select), panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
     const object = valid && chosen?.kind !== "record" ? chosen : null, drawn = object && drawnOf(map.level, object);
     // A selection that comes back after an error in the text does not move the drawing.
@@ -743,7 +746,7 @@ export function createWork(host, app) {
 
   return {
     show,
-    drawing: () => drawing.hidden ? null : drawing,
+    drawing: () => drawing.hidden ? null : drawing, closed,
     watchRun: signal => check.watch(signal),
     runAction,
     menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: onCopy, disabled: !kept.ready }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],

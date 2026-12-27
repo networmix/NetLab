@@ -4485,6 +4485,18 @@ def walk_results(page: Page) -> None:
     expect(link(page, "Tables")).to_be_focused()
 
 
+def walk_narrow(page: Page) -> None:
+    """On a narrow page a card covers the outline that it was opened from."""
+    page.set_viewport_size({"width": 390, "height": 844})
+    press(model_outline(page))
+    links = page.locator("[data-address='list/links']")
+    press(links)
+    expect(page.locator("aside.side")).to_be_focused()
+    expect(links).to_be_hidden()
+    page.keyboard.press("Escape")
+    expect(links).to_be_focused()
+
+
 def check_keyboard(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -4575,6 +4587,9 @@ def check_keyboard(
         page.mouse.click(700, 100)
         page.keyboard.press("ArrowLeft")
         expect(title).to_have_text("M – P fails")
+        page.get_by_role("link", name="Model", exact=True).click()
+        page.locator("aside.side").get_by_role("button", name="Close").click()
+        walk_narrow(page)
     print("PASS the focus stays with a person who has no mouse", flush=True)
 
 
