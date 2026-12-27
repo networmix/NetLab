@@ -28,6 +28,8 @@ export async function openFrame(root, { transport, files, pages }) {
     request, download: transport.download, stream: transport.stream, files, draft,
     /** The state of the page: texts by name. */
     get state() { return stage.state; },
+    /** The signal of the shown page with its file. What an action may do ends with it, see `seen.js`. */
+    get place() { return stage.place; },
     /** The address of a page in a state, for a link. */
     href: writeAddress,
     /** Changes the state of this page. With `replace` the Back button skips the state before, as for a moment that is dragged. */

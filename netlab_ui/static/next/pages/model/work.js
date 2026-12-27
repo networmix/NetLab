@@ -10,6 +10,7 @@
 //   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
 import { button, element, keepFocus, select } from "../../frame/controls.js";
 import { createSeen } from "../../frame/seen.js";
+import { byCheck } from "../../frame/send.js";
 import { Draft } from "../../editing/draft.js";
 import { opened } from "../../editing/levels.js";
 import { linksOver } from "../../editing/routes.js";
@@ -161,9 +162,9 @@ export function createWork(host, app) {
   desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [] };
   /** Whether a field of the panel has a value that is not in the text. */
   const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || forms.asking || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
-  const seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || unfinished(), changed: () => app.refresh() });
+  const place = () => app.place, seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || unfinished(), changed: () => app.refresh(), place });
   // A save needs only the whole text and its file, so that a person can always keep their work.
-  const written = () => ({ text: draft.text, id: draft.id, opening: draft.opening }), kept = createSeen({ holds: written, unfinished: () => seen.acting || halfway(), changed: () => app.refresh(), itself: () => ({ text: draft.text, read: null }) });
+  const written = () => ({ text: draft.text, id: draft.id, opening: draft.opening }), kept = createSeen({ holds: written, unfinished: () => seen.acting || halfway(), changed: () => app.refresh(), place, itself: () => ({ text: draft.text, read: null }) });
   const check = createCheck(app.request, question, {
     saving: () => saving,
     onStale() { ways.forget(); forms.close(); seen.drop(); },
@@ -189,7 +190,12 @@ export function createWork(host, app) {
       paint();
       // The network after a chosen step has no questions yet.
       const questions = desk.partial ? Object.entries(source.draft.section("questions")).map(([name, one]) => ({ name, type: one?.type })) : desk.view.questions;
-      seen.take(subjectOf(asked), { text: asked.text, read, valid, questions, study: desk.view.study });
+      const { partial } = desk, accepted = valid, others = built;
+      seen.take(subjectOf(asked), {
+        text: asked.text, read, valid, questions, study: desk.view.study,
+        /** After a chosen step NetLab has accepted the text only up to there, until the whole recipe is checked too. */
+        get proof() { return accepted && (!partial || others.get(row) === null) ? byCheck(asked.text) : null; },
+      });
     },
   });
 

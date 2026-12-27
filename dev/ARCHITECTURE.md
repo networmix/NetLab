@@ -422,6 +422,12 @@ checked, and nothing when the page holds something else by then. The server comp
 writes. A save asks with `check: false`: the server writes the text without building it, and the request does not queue
 behind a check. A check that was under way then names the version before the save, and `check.js` asks again.
 
+What an action may do is for one kind of request and one place. `app.run` takes only an answer with a `proof`: NetLab has
+checked this very text (`byCheck`), or the file stays as it is at its revision and the run is the check (`byFile`).
+Anything else is an error of the program. `place()` of `createSeen` is the signal of the dialog or, as `app.place`, of the
+page with its file. When it ends, a request that was sent is finished and nothing follows it, also when the person comes
+back to the same address.
+
 `app.draft` is the open model with its text, for every page. Only the model page changes
 it, and saves it with `draft.save`, which keeps what was written or opened in the
 meantime. The frame asks before another file takes the place of changes that are not saved.

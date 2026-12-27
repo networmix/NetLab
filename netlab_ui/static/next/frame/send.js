@@ -3,13 +3,26 @@
 // that the text was checked with. A save needs them only when it belongs to a check, and never waits for one.
 import { text } from "./text.js";
 
+// What allows a run, as `proof` in the answer. A run promises results, so a permission to save is none to run.
+/** NetLab has checked this very text. */
+export const byCheck = text => ({ kind: "check", text });
+/** The file stays as it is at this revision, and the run is the check: it publishes a refusal with its reason. */
+export const byFile = ({ id, revision }) => ({ kind: "file", id, revision });
+
 /** `start(body, then)` starts a run of the server, see `jobs.js`. */
 export function createSend({ request, draft, files, start }) {
   /** An error that tells the person that nothing was sent. The code sets it apart from a refusal of the server. */
   const changed = () => Object.assign(new Error(text.changed), { code: "changed" });
-  function agreed({ answer, still }) {
-    if (!still()) throw changed();
-    return answer;
+  function agreed(mine) {
+    if (mine.left) throw Object.assign(new Error(text.left), { code: "left" });
+    if (!mine.still()) throw changed();
+    return mine.answer;
+  }
+  /** Any other permission is an error of the program, and not one that a person can meet. */
+  function proven({ text: checked, proof }) {
+    const file = proof?.kind === "file";
+    if (!file && !(proof?.kind === "check" && proof.text === checked)) throw new TypeError("A run needs a check of its text, or the file as it is.");
+    if (file && (draft.id !== proof.id || draft.revision !== proof.revision)) throw changed();
   }
 
   return {
@@ -19,7 +32,7 @@ export function createSend({ request, draft, files, start }) {
      * the server refuses. Nothing is sent for a text that the file has already. A save goes on when the person opens another page. Resolves with { file, id, revision }.
      */
     async save(mine, { name = null } = {}) {
-      const { text: checked, read } = agreed(mine), { text: before, file, id, revision } = draft;
+      const { text: checked, read } = agreed(mine), { text: before, file, id, revision, opening } = draft;
       draft.edit(checked);
       if (name === null && !draft.changed) { mine.keep({ text: checked }); return { file, id, revision }; }
       try {
@@ -32,12 +45,14 @@ export function createSend({ request, draft, files, start }) {
         mine.keep({ text: checked, id: saved.id, revision: saved.revision });
         return saved;
       } catch (error) {
-        if (before !== checked && mine.still({ text: checked })) draft.edit(before);
+        // This is about the draft alone, so it does not matter whether the person is still there.
+        if (draft.opening === opening && draft.text === checked) draft.edit(before);
         throw error;
       }
     },
-    /** Runs the saved file of an answer. `settings` is the rest of the request, and `then` says what opens with the results. */
+    /** Runs the saved file of an answer that has a `proof`. `settings` is the rest of the request, and `then` says what opens with the results. */
     async run(mine, { study, settings }, then) {
+      proven(mine.answer);
       const { text: checked, read } = agreed(mine), { id, revision } = draft;
       if (!id || draft.changed || draft.text !== checked) throw changed();
       await start({ [study ? "study" : "model"]: { id, revision, ...read, ...settings } }, then);
