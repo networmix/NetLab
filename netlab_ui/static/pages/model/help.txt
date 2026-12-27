@@ -11,8 +11,10 @@
 - When NetLab refuses a value, the problem is written at the field, and the part in the outline gets a red mark. The network from before the refused step stays on the screen.
 - A value that cannot be used, such as an unfinished number, stays in its field with the reason. Save and Run wait until you correct it or press Restore.
 - A model with errors can be saved but not run.
+- During a check, the status line shows the elapsed time. The previous drawing is dimmed and you can still use it.
 - After a change, the status line shows which totals of the network are different now, for example the number of links, the total capacity or the total traffic. Changes compares the model with the saved file.
 - To check in the status line counts settings that are allowed but look like a slip: a platform that is too small for its links, a node that sends more than its links carry, a largest power below the typical power, or a cable shorter than the way between its ends. They do not stop a run. In a comparison, each line has the names of the variants where it was found.
+- Press Run during a check to run the checked draft when it is ready. Press again to cancel. A new edit, a change of variant or an error in the checked draft cancels the request.
 - Run saves the model first. Save a copy in the file menu keeps the present file and goes on in a new one.
 
 # Drawing a network {drawing}
@@ -65,9 +67,9 @@ A comparison runs the same file with different values.
 3. The field now has one value for each variant. Vary other fields between the same variants when they belong to the design, such as platforms and optics.
 - `+` beside Compare adds random seeds. Something in the model has to be drawn at random, for example the failures of a question with Random cases. Every place that takes a seed uses the same list.
 - The star marks the baseline. Study shows the difference from it.
-- NetLab runs every combination: 4 variants with 5 seeds are 20 runs.
+- The variant list and the run count are available from the study axes while the network is built. NetLab runs every combination: 4 variants with 5 seeds are 20 runs.
 - After a change NetLab builds the first 40 runs, and the one that you look at if it comes later, and marks the ones with errors. All runs are built when you press Run.
-Before you run, choose what to measure under Metrics. Without a metric, Study has nothing to compare. Each metric needs its question: Traffic growth limit needs the question of that name, and Cost and power needs equipment with prices.
+Study compares its default readings when you leave Metrics empty. The Metrics panel shows choices and bindings from the displayed variant after its full check. Choose readings one at a time or use Use suggested metrics to apply the compatible suggestions together. Undo takes back the edit. If another variant cannot use a binding, Model names the variant and gives the reason. Open that variant to see its repair choices.
 - Available bandwidth, Loss probability and lost traffic, Cost and power, Path stretch and Delivered traffic all use one question. Question with failures under the metrics names it, and Failures names what fails in it. If you choose another question, Failures changes with it.
 - If this question cannot give a metric that you tick, NetLab offers the questions that can. Change question and add metric takes the new question for all of these metrics.
 

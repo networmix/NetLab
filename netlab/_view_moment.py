@@ -39,18 +39,48 @@ def _link(name: Any) -> Mapping[str, Any]:
     return name if isinstance(name, Mapping) else {"link": name}
 
 
+def _key(value: object) -> str:
+    return json.dumps(value, sort_keys=True)
+
+
+def _lasting(run: TimeRun) -> list[str]:
+    """The first causes that the failure of the run holds to its end.
+
+    The first case names each cause once, also one that an outage from the start holds
+    as well, or alone. Every element that the failure picked has a ``failed`` event at 0.
+    It names the set and the element, but not the effect.
+    """
+    causes = run._row["case"]["causes"]
+    start = [e for e in run._row["events"] if not read_fraction(e["instant"])]
+    outages = {
+        _key(event["cause"]["cause"])
+        for event in start
+        if event["kind"] == "outage_start"
+    }
+    picked = {
+        (event["cause"], _key(event["element"]))
+        for event in start
+        if event["kind"] == "failed"
+    }
+    lasting = [cause for cause in causes if _key(cause) not in outages]
+    # What only the failure can explain has its event. The others are left for the rest.
+    picked -= {(cause["failure"], _key(cause["element"])) for cause in lasting}
+    lasting += [
+        cause
+        for cause in causes
+        if _key(cause) in outages
+        and (cause["failure"], _key(cause["element"])) in picked
+    ]
+    return [_key(cause) for cause in lasting]
+
+
 def steps(run: TimeRun) -> list[Step]:
     """Follow the events of a run; those of one instant take effect together."""
     first = run._row["case"]
     held = {name: first[name] for name in _FIELDS if name in first}
     held.setdefault("drained", {"soft": _NOTHING, "hard": _NOTHING})
-    named = {json.dumps(cause, sort_keys=True): cause for cause in first["causes"]}
-    # An outage from the start is a cause of the first case and has its own event too.
-    active = Counter(named.keys()) - Counter(
-        json.dumps(event["cause"]["cause"], sort_keys=True)
-        for event in run._row["events"]
-        if event["kind"] == "outage_start" and not read_fraction(event["instant"])
-    )
+    named = {_key(cause): cause for cause in first["causes"]}
+    active = Counter(_lasting(run))
     nominal = {
         json.dumps(name, sort_keys=True): (
             _link(name),
@@ -68,7 +98,7 @@ def steps(run: TimeRun) -> list[Step]:
         for event in batch:
             if event["kind"] in ("outage_start", "outage_end"):
                 cause = event["cause"]["cause"]
-                key = json.dumps(cause, sort_keys=True)
+                key = _key(cause)
                 named[key] = cause
                 active[key] += 1 if event["kind"] == "outage_start" else -1
             held.update(event.get("change", {}))

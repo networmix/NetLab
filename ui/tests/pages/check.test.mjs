@@ -164,21 +164,22 @@ test("a single full check gives facts or issues for every variant at an equipmen
   const { question } = page(undefined, { upto: 7, files: [], chosen: { libraries: [], results: [] } });
   const rows = Array.from({ length: 42 }, () => ({})), asked = [], seen = [];
   const issue = { message: "The next recipe step failed", places: [] };
+  const report = { message: "Unknown study question", places: [{ key_path: ["study", "placement"] }] };
   let finished;
   const done = new Promise(resolve => { finished = resolve; });
-  const check = createCheck(async (path, { row, upto }) => {
-    asked.push([path, row, upto]);
+  const check = createCheck(async (path, { row, upto, metric_choices }) => {
+    asked.push([path, row, upto, metric_choices]);
     if (path === "/preview/drawing") return { row, rows };
     if (row === 1) throw Object.assign(new Error(issue.message), { issues: [issue] });
-    return { warnings: [], fabric_optics: { pairs: { "leaf->spine": [`optic-${row}`] } } };
+    return { warnings: [], fabric_optics: { pairs: { "leaf->spine": [`optic-${row}`] } }, ...row === 0 ? { report_issues: [report] } : {} };
   }, () => question, {
     onAnswer() {}, onWait() {}, allRows: asked => asked.upto === 7,
     onRow(row, issue, answer) { seen.push([row, issue, answer?.fabric_optics.pairs["leaf->spine"][0]]); if (row === 41) finished(); },
   });
   check.start();
   await done;
-  assert.deepEqual(asked, [["/preview/drawing", 0, 7], ...rows.map((_, row) => ["/preview/row", row, undefined])]);
-  assert.deepEqual(seen, rows.map((_, row) => row === 1 ? [row, issue, undefined] : [row, null, `optic-${row}`]));
+  assert.deepEqual(asked, [["/preview/drawing", 0, 7, undefined], ...rows.map((_, row) => ["/preview/row", row, undefined, row === 0 ? true : undefined])]);
+  assert.deepEqual(seen, [[0, report, "optic-0"], [1, issue, undefined], ...rows.slice(2).map((_, i) => [i + 2, null, `optic-${i + 2}`])]);
 });
 
 for (const upto of [null, 7]) {
@@ -257,6 +258,35 @@ for (const code of ["busy", "cancelled"]) {
     assert.deepEqual(rows, [[1, null], [2, null]]);
   });
 }
+
+test("the roster is available during the first drawing and choosing a variant stops that drawing", async () => {
+  const { question } = page(undefined, { row: 1, files: [], chosen: { libraries: [], results: [] } });
+  const roster = [{ name: "light" }, { name: "heavy" }], events = [];
+  let started, answered;
+  const heavy = new Promise(done => { started = done; });
+  const ready = new Promise(done => { answered = done; });
+  const check = createCheck(async (path, { row }, { signal }) => {
+    events.push([path, row]);
+    if (path === "/preview/variants") return { rows: roster };
+    if (path === "/preview/drawing" && row === 1) {
+      started();
+      return new Promise((_, fail) => signal.addEventListener("abort", () => fail(signal.reason), { once: true }));
+    }
+    return { row, rows: roster };
+  }, () => question, {
+    hasVariants: () => true,
+    onVariants(rows) { assert.deepEqual(rows, roster); events.push("roster"); },
+    onAnswer({ answer }) { answered(answer.row); },
+    onWait() {}, onRow() {},
+  });
+  check.start();
+  await heavy;
+  assert.deepEqual(events, [["/preview/variants", undefined], "roster", ["/preview/drawing", 1]]);
+  question.row = 0;
+  check.start();
+  assert.equal(await ready, 0);
+  assert.deepEqual(events.filter(Array.isArray).slice(0, 3), [["/preview/variants", undefined], ["/preview/drawing", 1], ["/preview/drawing", 0]]);
+});
 
 test("the page asks for row zero after a drawing refuses the selected row", async () => {
   const { question } = page(undefined, { row: 3, files: [], chosen: { libraries: [], results: [] } });

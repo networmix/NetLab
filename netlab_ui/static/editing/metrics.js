@@ -1,6 +1,6 @@
 // A report uses one binding for each kind of question across the whole study.
 // NetLab supplies the compatible bindings of each metric and which ones to suggest by default.
-import { axesOf, settle } from "./vary.js";
+import { settle } from "./vary.js";
 import { equal } from "./yaml.js";
 
 export const studyMetrics = ["bac", "draw_losses", "alpha_star", "cost_power", "latency_stretch", "delivered", "time_metrics", "finish_by", "campaigns", "maintenance", "health"];
@@ -14,13 +14,8 @@ const questionName = name => typeof name === "string" ? name.replace(/^\//, "") 
 const matches = (settings, { question, failure }, [name, part]) =>
   (!settings[question] || questionName(settings[question]) === name) && (!settings[failure] || settings[failure] === part);
 const common = (left, right) => left.filter(one => right.some(other => equal(one, other)));
-
-const requirements = draft => [
-  ...["vars", "questions", "failures", "components", "campaigns", "maintenance", "health", "imports"].map(name => draft.section(name)),
-  draft.value(["recipe"]), draft.value(["study", "vars"]),
-];
-export const reportChanged = (before, next) =>
-  (chosenMetrics(next).length > 0 || axesOf(next).some(one => one.options)) && !equal(requirements(before), requirements(next));
+const inferFailures = choices => choices.filter(([name, part]) =>
+  part == null || !choices.some(([question, failure]) => question === name && failure == null));
 
 /** A metric may share the existing question, or need a different question for the entire group. */
 export function metricChoices(draft, available, metric) {
@@ -31,8 +26,7 @@ export function metricChoices(draft, available, metric) {
     const other = available[active];
     if (other?.question === item.question) alternatives = common(alternatives, other.choices);
   }
-  alternatives = alternatives.filter(([name, part]) => part != null || !alternatives.some(([question, failure]) => question === name && failure != null));
-  return { fit: alternatives.filter(one => matches(settings, item, one)), alternatives };
+  return { fit: inferFailures(alternatives.filter(one => matches(settings, item, one))), alternatives: inferFailures(alternatives) };
 }
 
 export function bindMetric(draft, { question, failure }, [name, part]) {
@@ -40,26 +34,19 @@ export function bindMetric(draft, { question, failure }, [name, part]) {
   if (part != null) draft.put(studyPath(failure), part); else draft.remove(studyPath(failure));
 }
 
-/** Applies the compatible defaults along with the graphical edit that made them available. */
-export function suggestMetrics(draft, available, off) {
-  const old = chosenMetrics(draft), settings = draft.value(["study"]) ?? {}, named = axesOf(draft).some(one => one.options);
-  const candidates = new Map(), selected = [];
-  const take = (metric, key) => {
-    const item = available[metric];
-    if (!item) return;
-    const { question } = item, choices = item[key].filter(choice => matches(settings, item, choice));
-    const within = candidates.get(question), fit = within ? common(within, choices) : choices;
-    if (!fit.length) return;
-    candidates.set(question, fit);
-    selected.push(metric);
-  };
-  for (const metric of old) if (!off.has(metric)) take(metric, "choices");
-  if (named) for (const metric of studyMetrics) if (!old.includes(metric) && !off.has(metric)) take(metric, "defaults");
-  for (const [question, [binding]] of candidates) bindMetric(draft, Object.values(available).find(one => one.question === question), binding);
-  if (!equal(old, selected)) {
-    dropUnusedBindings(draft, available, old, selected);
-    setMetrics(draft, selected);
+/** Prepares one edit that adds the compatible defaults from the visible row. */
+export function suggestMetrics(draft, available) {
+  const selected = chosenMetrics(draft), added = new Map();
+  for (const metric of studyMetrics) {
+    if (selected.includes(metric) || !available[metric]?.defaults.length) continue;
+    const { fit } = metricChoices(draft, available, metric);
+    const [binding] = common(fit, available[metric].defaults);
+    if (!binding) continue;
+    bindMetric(draft, available[metric], binding);
+    added.set(metric, binding);
   }
+  if (added.size) setMetrics(draft, [...selected, ...added.keys()]);
+  return added;
 }
 
 /** Keep the related report settings together with the metric list. */

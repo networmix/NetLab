@@ -1986,18 +1986,55 @@ def test_an_answer_names_the_limits_that_it_breaks(tmp_path):
     assert line["text"].startswith("violated in 2 of 5 cases: max_loss 0 ")
 
 
-def test_an_outage_from_the_start_is_no_cause_after_its_end():
+def _outages(failures, outages):
     text = _MODEL.replace(
         "timed: {type: loss_over_time, demands: big, failures: one-link, horizon: 20}",
-        "timed: {type: loss_over_time, demands: big, horizon: 20, "
-        "outages: [{failures: cut, start: 0, end: 5}, {failures: cut, start: 8}]}",
+        f"timed: {{type: loss_over_time, demands: big, horizon: 20, {failures}"
+        f"outages: [{outages}]}}",
     ).replace("failures:\n", 'failures:\n  cut: {links: "ab"}\n', 1)
-    (study,) = netlab.run(build_model(yaml.safe_load(text)), workers=1)[
-        "timed"
-    ].time_studies
-    states = steps(study.runs[0])
-    assert [(step.start, len(step.causes)) for step in states] == [
-        (0, 1),
-        (5, 0),
-        (8, 1),
+    return yaml.safe_load(text)
+
+
+def _causes_by_time(run):
+    return [(step.start, len(step.causes)) for step in steps(run)]
+
+
+def test_an_outage_from_the_start_is_no_cause_after_its_end():
+    model = _outages("", "{failures: cut, start: 0, end: 5}, {failures: cut, start: 8}")
+    (study,) = netlab.run(build_model(model), workers=1)["timed"].time_studies
+    assert _causes_by_time(study.runs[0]) == [(0, 1), (5, 0), (8, 1)]
+
+
+@pytest.mark.parametrize(
+    ("outages", "end"),
+    [
+        ("{failures: cut, start: 0, end: 5}", 5),
+        ("{failures: cut, start: 0, end: 5}, {failures: cut, start: 0, end: 8}", 8),
+    ],
+)
+def test_a_failure_stays_a_cause_after_an_outage_with_the_same_cause(
+    tmp_path, outages, end
+):
+    model = _outages("failures: cut, ", outages)
+    path = tmp_path / "both.run.json"
+    run_jobs([ModelJob("both", model, path, workers=1)])
+    control, failed = read_run(path)["timed"].time_studies[0].runs
+    assert control.control
+    assert _causes_by_time(control) == [(0, 1), (end, 0)]
+    assert _causes_by_time(failed) == [(0, 1)]
+    explorer = RunExplorer(read_run(path))
+    moments = [
+        explorer.failure_moment("timed", run=run, at=at)["down"]["wires"]
+        for run in (0, 1)
+        for at in ("2", "9")
     ]
+    assert [len(wires) for wires in moments] == [1, 0, 1, 1]
+    # The control is no failure. The other run is one from start to end.
+    (group,) = netlab.diff(path, path)["groups"]
+    (timed,) = (
+        answer
+        for answer in group["pairs"][0]["answers"]
+        if answer["question"] == "timed"
+    )
+    (row,) = timed["cases"]
+    assert [cause["element"] for cause in row["causes"]] == [{"link": "ab"}]

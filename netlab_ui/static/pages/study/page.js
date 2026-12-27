@@ -198,7 +198,9 @@ export function mount(host, app) {
     const map = ["overview", "growth", "loss"].includes(tab) && mapTarget(shown,
       designOf(shown.variants, state.variant, readKey, same),
       tab === "growth" || question?.panel === "growth", question?.panel === "growth" ? shown.question : null, state.growth_run);
-    if (map) {
+    let saved = [];
+    async function showMap() {
+      if (!map) return;
       try {
         const file = files.find(one => one.name === map.record) ?? await visit(app.files.find(map.record, visit));
         if (file) {
@@ -210,8 +212,8 @@ export function mount(host, app) {
         draw({ ...drawn, map: { error: error.message } });
       }
     }
-    let saved = [];
-    if (tab === "overview" && visit.record.source?.name) {
+    async function nameRuns() {
+      if (tab !== "overview" || !visit.record.source?.name) return;
       try {
         ({ files: saved } = await visit.request("/results", { model: visit.record.source.name }));
         draw({ ...drawn, runNames: new Map(runLabels(saved)) });
@@ -225,7 +227,10 @@ export function mount(host, app) {
         draw({ ...drawn, runNames: new Map(runLabels(saved, state.record)) });
       }
     }
-    if (!beside) { await visit(markCurrent()); return; }
+    // The numbers of a comparison do not wait for these two, and what stops them is told below, where they are awaited.
+    const extras = Promise.all([showMap(), nameRuns()]);
+    extras.catch(() => {});
+    if (!beside) { await visit(extras); await visit(markCurrent()); return; }
     const interest = "/screens/network-interest";
     let networkVisit, gone = false;
     function leave() {
@@ -276,6 +281,7 @@ export function mount(host, app) {
       globalThis.removeEventListener?.("pagehide", leave);
       if (!visit.signal.aborted && drawn?.waiting) draw({ ...drawn, key: keyOf(state), answer: answer ?? drawn.answer, waiting: false });
     }
+    await visit(extras);
     await visit(markCurrent());
   }
 
