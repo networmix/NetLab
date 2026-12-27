@@ -1850,9 +1850,12 @@ class Workspace:
             return self._write_project_file(project, entry, data, None, parent)
 
     def import_list(self, body: object) -> dict:
-        request = _body(body, {"text"})
+        request = _body(body, {"text"}, {"format"})
         return inspect(
-            "import_list", _source_bytes(request["text"]), closing=self._closing
+            "import_list",
+            _source_bytes(request["text"]),
+            _text(request.get("format", "text")),
+            closing=self._closing,
         )
 
     def save(self, body: object) -> dict:

@@ -126,6 +126,8 @@ edits, each run is saved to a new directory, and time questions with
 
 - Check offered traffic, maximum component power and platform capacity with
   `netlab.warnings`. The same warnings appear in the CLI, saved runs and preview.
+- The local UI reads CSV, text or GML link lists into a draft. It identifies
+  missing link capacities and node coordinates and reports invalid rows by line.
 
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.
