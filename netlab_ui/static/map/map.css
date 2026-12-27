@@ -55,6 +55,8 @@
 .drawing .mark text { fill: var(--surface); font-weight: 600; font-size: var(--text-small); }
 .mark.empty .dot { fill: var(--surface); stroke: var(--node); }
 .mark.bend { color: var(--cable); }
+/* A point of a road is a part of its cable and no empty place. */
+.mark.bend .dot { fill: currentColor; stroke: none; }
 .mark .as-none.dot { fill: var(--surface); stroke: var(--muted); stroke-dasharray: 3 2; }
 .mark .as-none.slice { color: var(--surface); }
 .drawing .mark.unnumbered text { fill: var(--ink); }
@@ -116,6 +118,13 @@
 .map-foot > * { pointer-events: auto; }
 .network:is(.low, .drawing-blocked) { grid-template-rows: auto minmax(0, 1fr) auto; }
 .network:is(.low, .drawing-blocked) .map-foot { position: static; grid-row: 3; flex-direction: row; gap: var(--space-2); align-items: center; }
+/* The legend of a page whose map lies beside other things starts below the drawing. */
+.network.legend-below { grid-template-rows: minmax(0, 1fr) auto; }
+.network.legend-below > :is(.canvas, .map-foot) { grid-row: 1 / 2; }
+.network.legend-below > .legend { grid-row: 2; }
+.network.legend-below:is(.low, .drawing-blocked) { grid-template-rows: minmax(0, 1fr) auto auto; }
+.network.legend-below:is(.low, .drawing-blocked) > .map-foot { grid-row: 2; }
+.network.legend-below:is(.low, .drawing-blocked) > .legend { grid-row: 3; }
 .tools { display: flex; flex: none; gap: var(--space-1); margin-left: auto; }
 .tools > button { width: var(--control); padding: 0; font-size: var(--text-head); }
 .tools .layers-button { width: auto; padding: 0 var(--space-3); font-size: var(--text-body); }

@@ -6,7 +6,7 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { recordNotice, recordNotices, recordStatus } from "../../../netlab_ui/static/frame/record.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
-import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/metrics/values.js";
+import { exactNumber, percent, ticks, time, timeAtMost, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "../../../netlab_ui/static/pages/case/panels.js";
@@ -78,7 +78,10 @@ test("a small loss is not zero, and an almost full link is not full", () => {
 
 test("a rate over seconds is an amount of data, and over another unit the product is named", () => {
   assert.equal(volume(24, "Gb/s", "s"), "24 Gb");
-  assert.equal(volume(24, "Gb/s", "ms"), "24 Gb/s × ms");
+  assert.equal(volume(24, "Gb/s", "ms"), "24 Mb");
+  assert.equal(volume(133300, "Gb/s", "ms"), "133 Gb");
+  assert.equal(volume(24, "b/s", "ms"), "24 b/s × ms");
+  assert.equal(volumeExactly(133300.25, "Gb/s", "ms"), "133300.25 Gb/s × ms");
 });
 
 test("the marks of an axis are round, start at zero and cover its end", () => {
@@ -143,7 +146,7 @@ test("a moment of a run leads back to the run at that time", () => {
   assert.deepEqual(up(run), { page: "results", state: { record: "a.run.json", question: "nights", study: "1" } });
 });
 
-const parts = { units: { rate: "Gb/s", time: "s" }, network: { nodes: [{ address: "A" }, { address: "B" }] }, words: [], link: change => JSON.stringify(change), find: () => "", leaves: false };
+const parts = { units: { rate: "Gb/s", time: "s" }, network: { nodes: [{ address: "A" }, { address: "B" }] }, words: [], link: change => JSON.stringify(change), find: () => "", leaves: false, clock: at => `${at} s` };
 const shown = nodes => nodes.map(one => one.textContent ?? String(one)).join("|");
 
 test("a part of a case that the run did not record says so and claims no loss", () => {
@@ -219,7 +222,13 @@ test("the page of the largest scale starts with the links that limit it, and say
   const open = { text: "scale at least 4 (max_scale)", bottleneck: null };
   assert.equal(shown(limitPanel({ ...parts, moment: { demands: null }, scale: open })), "Scale at least 4 (max_scale)");
   assert.deepEqual(limiting({ scale: open }), []);
-  assert.deepEqual([{ scale }, { scale: null }].map(one => partsOf(one)[0].id), ["limit", "loss"]);
+  assert.deepEqual([{ scale }, { scale: null }].map(one => partsOf(one)[0].id), ["limit", "nodes"]);
+  // The parts are those that the answer can have, and the path of the demand that waited longest opens first.
+  const ids = time => partsOf({ scale: null, time }).map(one => one.usual ? `${one.id}!` : one.id).join(" ");
+  assert.equal(ids(null), "nodes loss links");
+  assert.equal(ids({ routes: false, last_updates: [] }), "nodes demands loss links");
+  assert.equal(ids({ routes: true, last_updates: [] }), "nodes demands path fib loss links");
+  assert.equal(ids({ routes: true, last_updates: [{}] }), "nodes demands path! fib loss links");
 });
 
 test("failures that leave the same network are alternatives, and those at once are a sum", () => {
@@ -289,14 +298,14 @@ test("a case calls nodes and places as the answer does and keeps the addresses i
   const course = { start: 0, routes: true, last_updates: [], flows: { rows: [{ leaf, from: ["metro-1/pop[1]"], to: ["den"], recovered: "3", recovery_time: 3, lasting: false, volume: 9 }], total: 1, losing: 1 } };
   assert.match(shown(demandsPanel({ ...all, course })), /Atlanta, GA: pop\[1\]den3 s/);
   const path = { leaf, from: "metro-1/pop[1]", to: "den", ways: [{ nodes: ["metro-1/pop[1]", "den"], outcome: "loop", share: 1 }, { nodes: ["den", "x"], outcome: "delivered", share: 1 }], ways_total: 2 }, way = pathPanel({ ...all, course, moment: { path, paths: null } });
-  // Names have spaces, so arrows stand between them. A path of addresses is written as before.
-  assert.match(shown(way), /^Atlanta, GA: pop\[1\] → den\|.*Atlanta, GA: pop\[1\] → den, loop.*den x/);
-  assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den", "metro-1/pop[1] den"]);
+  // Arrows stand between the nodes of a path, whose names can have spaces.
+  assert.match(shown(way), /^Atlanta, GA: pop\[1\] → den\|.*Atlanta, GA: pop\[1\] → den, loop.*den → x/);
+  assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den", "metro-1/pop[1] → den"]);
   const fib = { changed: 0, total: 1, demands: {}, rows: [{ to: "metro-1/pop[1]", hops: [{ to: "metro-1/pop[2]" }], tunnels: [], was: null, protocol: "igp", next: null }] };
-  assert.match(shown(nodesPanel({ ...all, node: "metro-1/pop[3]", course, moment: { fib, updates: { rows: [], total: 0 }, loads: [], path: null } })), /\|Atlanta, GA: pop\[3\]\|.*Atlanta, GA: pop\[1\]Atlanta, GA: pop\[2\]IGP/);
-  const updates = { total: 1, rows: [{ at: "3", node: "metro-1/pop[1]", routes: 2, to: ["metro-1/pop[2]", "metro-2/pop[1]"] }] };
-  const updated = nodesPanel({ ...all, course, moment: { fib: null, updates, nodes: [], node_list: { names: [], total: 0 } } });
-  assert.match(shown(updated), /3 sAtlanta, GA: pop\[1\]Atlanta, GA: pop\[2\], Atlanta, GA: metro-2\/pop\[1\]\|$/);
+  assert.match(shown(nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib, updates: { rows: [], total: 0 }, loads: [], path: null } })), /\|Atlanta, GA: pop\[3\]\|.*Atlanta, GA: pop\[1\]Atlanta, GA: pop\[2\]IGP/);
+  const updates = { total: 1, rows: [{ at: "3", node: "metro-1/pop[1]", routes: 2, changes: [{ was: { hops: [{ to: "metro-2/pop[1]", link: "x" }], tunnels: [] }, now: { hops: [], tunnels: [] }, routes: 2, to: ["metro-1/pop[2]", "metro-2/pop[1]"] }] }] };
+  const updated = nodesPanel({ ...all, fib: true, course, moment: { fib: null, updates, nodes: [], node_list: { names: [], total: 0 } } });
+  assert.match(shown(updated), /3 sAtlanta, GA: pop\[1\]Atlanta, GA: metro-2\/pop\[1\] → No routeAtlanta, GA: pop\[2\], Atlanta, GA: metro-2\/pop\[1\]\|\|/);
   assert.deepEqual(updated.flatMap(titles), ["metro-1/pop[1]", "metro-1/pop[2]", "metro-2/pop[1]"]);
 
   // The address and the name find a node and its links, and so does a name that two cities share.
@@ -776,4 +785,11 @@ test("missing input names distinguish reasons even when no message was recorded"
     ["not_answered", issue("delay", "rate")],
     ["not_answered", issue("rate")],
   ), ['row-1, row-2Run not answeredMissing inputs: "delay", "rate"', 'row-3Run not answeredMissing inputs: "rate"']);
+});
+
+test("a time that is promised as the longest is rounded up", () => {
+  assert.equal(time(18.000004, "ms"), "18 ms");
+  assert.equal(timeAtMost(18.000004, "ms"), "18.00001 ms", "the run takes 4500001/250000 ms");
+  assert.equal(timeAtMost(12345691, "ms"), "12,345,700 ms");
+  for (const [value, said] of [[12, "12 s"], [0.6, "0.6 s"], [12.6, "12.6 s"], [350, "350 s"]]) assert.equal(timeAtMost(value, "s"), said, "a short number stays as it is");
 });

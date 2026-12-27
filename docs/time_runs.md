@@ -256,6 +256,9 @@ The answer is a `TimeQuestion`:
   the runs of all its rows, and `ask_runs` is the number for the whole question.
 - `times` lists every time that the simulation uses, in the unit of the model, with the
   defaults of the routers and the horizon. `stated` says whether the model states it.
+- `convergence` is the time by which forwarding is stable, if these times alone tell it: with
+  shortest paths, the same times at all routers and no controller. It is 4 here. Otherwise
+  it is `None`, and the run tells it.
 
 Without a stated `horizon`, a new question runs for twice the time that detection,
 routing, installation, controller and propagation are estimated to take, plus the time

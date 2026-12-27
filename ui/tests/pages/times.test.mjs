@@ -82,7 +82,7 @@ test("the form says what a change means, and names the field that has no time", 
   const enter = (times, name, value) => { const box = times.lines[name].querySelector("input"); box.value = value; box.send("input"); };
   const note = (times, name) => times.lines[name].querySelector("small").textContent;
   const known = await form(spf(7)), varied = await form(study, [{}, {}]);
-  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["Example", "From the model", "From the model: $wait"]);
+  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["", "From the model", "From the model: $wait"]);
   for (const one of [known, varied]) { enter(one, "compute", "8"); enter(one, "notice", "2"); }
   assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["Entered here", "Entered here, 7 in the model", "Entered here in place of $wait for all 2 runs of the study"]);
   enter(varied, "compute", "3.0");

@@ -2501,7 +2501,9 @@ class RunExplorer:
         when each demand had its route again, and the FIB updates that ended losses
         with the steps before them. Of a run with several events it is the
         convergence period that contains ``at``, ``history`` has all events of the
-        run, and ``static`` names the case of a placement with the same elements
+        run, ``whole_run`` its bounds, the ``position`` of this period among the
+        ``total`` with events, the number of ``events`` in them, the starts of the ``previous`` and the ``next`` one,
+        and the greatest share of lost traffic, ``peaks``, in equal parts of the run, and ``static`` names the case of a placement with the same elements
         down. What the run did not record is ``None``. ``failure_group`` is the key of a
         group of alike failures, as in a row of the table of demands. ``group`` then
         names its nodes and wires.
@@ -2551,7 +2553,9 @@ class RunExplorer:
         ``leaf`` adds the path of a demand with its changes, and its row as ``chosen``
         of ``demands``, also when it loses nothing. ``demand`` reads a whole demand
         by name and returns the totals of its expansions in ``demands.whole``.
-        ``node`` adds its FIB. ``list_nodes`` adds the leaf node names matching
+        ``node`` adds its FIB. ``updates`` has the FIB updates of that node, or of
+        all, and what each changed: the next hops it ``was``, those of ``now`` and
+        the destinations. ``list_nodes`` adds the leaf node names matching
         ``query`` and their total before filtering.
         ``demands`` has at most ``limit`` rows, those with all the words of
         ``query`` in the name or the ends of the demand. ``healthy`` of a row is
