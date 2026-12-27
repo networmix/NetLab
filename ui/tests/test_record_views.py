@@ -192,11 +192,27 @@ def test_compare_uses_the_embedded_text_only_at_the_recorded_revision(tmp_path):
                 if one["name"] == record.name
             ),
         }
-        (change,) = opened.screen_inputs(request)["changes"]
+        shown = opened.screen_inputs(request)
+        (change,) = shown["changes"]
         assert change["can_compare"]
-        diff = opened.screen_inputs({**request, "compare": model.name})["diff"]
+        compare = {
+            **request,
+            "revision": shown["revision"],
+            "compare": {"name": model.name, "on_disk": change["current"]},
+        }
+        diff = opened.screen_inputs(compare)["diff"]
         assert '"capacity":10' in diff
         assert '"capacity":8' in diff
+        model.write_text(original.replace('"capacity":10', '"capacity":6'))
+        updated = opened.screen_inputs(compare)
+        assert "diff" not in updated
+        assert updated["changes"][0]["current"] != change["current"]
+        model.write_text(original)
+        assert opened.screen_inputs(compare)["changes"] == []
+        model.write_text(original + "\n" * 4001)
+        (large,) = opened.screen_inputs(request)["changes"]
+        assert not large["can_compare"]
+        assert large["comparison_too_large"]
 
 
 def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path):

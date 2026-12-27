@@ -3,6 +3,7 @@ export const text = {
   sections: { model: "Model", results: "Results" },
   file: { none: "No file", menu: "Files", fresh: "New model", empty: "No files", examples: "Examples", refresh: "Read the folder again" },
   missing: { page: page => `There is no page “${page}”.`, file: path => `There is no file ${path} in this project.` },
+  record: { changed: "Records changed after this link was made", current: "Show current records" },
   theme: { title: "Theme", system: "System", light: "Light", dark: "Dark" },
   leave: { title: "Your last changes are not saved.", stay: "Keep editing", go: "Discard them", meanwhile: "The open model changed while the other file was read." },
   changed: "Not done, because the model has changed since it was checked.",

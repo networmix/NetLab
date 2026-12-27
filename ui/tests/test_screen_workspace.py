@@ -103,14 +103,27 @@ def test_opening_a_new_revision_replaces_the_same_path_only(tmp_path):
     workspace = open_workspace(tmp_path)
     try:
         files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        workspace.open_file({"id": files[job.output.name]})
+        key = files[job.output.name]
+        assert (
+            workspace.open_file({"id": key})["record_revision"]
+            == original.content_sha256
+        )
         assert ready(workspace)["progress"]["ready"] == 1
         updated_model = yaml.safe_load(STATIC.replace("rate: 10", "rate: 12"))
         updated_model.pop("study")
         revised = replace(job, model=updated_model)
         changed = _publish(revised, _run_job(revised))
         assert changed.content_sha256 != original.content_sha256
-        reply = workspace.open_file({"id": files[job.output.name]})
+        reply = workspace.open_file({"id": key})
+        assert reply["record_revision"] == changed.content_sha256
+        stale = {"id": key, "revision": original.content_sha256}
+        for read, options in (
+            (workspace.screen_record, {"view": "network"}),
+            (workspace.screen_run, {}),
+        ):
+            with pytest.raises(WorkspaceError, match="records changed") as error:
+                read({**stale, **options})
+            assert (error.value.status, error.value.code) == (409, "record_changed")
         assert [row["content_sha256"] for row in reply["rows"]] == [
             changed.content_sha256
         ]
@@ -421,8 +434,21 @@ def test_opening_a_moved_plan_checks_its_own_records(three_records, damaged):
     folder = next(item for item in files if item["name"] == moved.name)
     files = workspace.open_file({"id": folder["id"]})["files"]
     selected = next(item for item in files if item["name"] == plan)
-    workspace.open_file({"id": selected["id"]})
-    request = {"selection": {"question": "placed", "study": "cable"}}
+    opened = workspace.open_file({"id": selected["id"]})
+    revision = sha256((moved / plan).read_bytes()).hexdigest()
+    assert opened["record_revision"] == revision
+    for read, options in (
+        (workspace.screen_study, {"selection": {}}),
+        (workspace.screen_variants, {}),
+        (workspace.screen_table, {"plan": selected["id"], "selection": {}}),
+    ):
+        with pytest.raises(WorkspaceError, match="records changed") as error:
+            read({**options, "plan_revision": "a different plan"})
+        assert (error.value.status, error.value.code) == (409, "record_changed")
+    request = {
+        "selection": {"question": "placed", "study": "cable"},
+        "plan_revision": revision,
+    }
     study = workspace.screen_study(request)
     if study["progress"]["running"]:
         workspace._screen_reader.join(timeout=30)

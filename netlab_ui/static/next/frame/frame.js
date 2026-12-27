@@ -6,7 +6,7 @@ import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
 import { createJobs, outcome } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
-import { createInputVersions } from "./record.js";
+import { createInputVersions, currentRecord, readRecord, recordAddress } from "./record.js";
 import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
 import { createSend } from "./send.js";
@@ -19,12 +19,17 @@ const folder = new URL("../pages/", import.meta.url);
 export async function openFrame(root, { transport, files, pages }) {
   const request = patient(transport.request), draft = createDraft(), known = new Map(pages.map(one => [one.id, one])), open = new Map();
   const header = element("header", { class: "top" }), host = element("main", { class: "pages" });
+  const recordProblem = element("section", { class: "page record-problem", hidden: "" });
+  host.append(recordProblem);
+  const replacement = element("div", { class: "record-replaced record-notice", hidden: "" });
+  const inputVersions = createInputVersions(visit => { if (visit === stage.visit) follow({ again: true }); });
+  const recordNotices = element("div", { class: "record-notices" }, replacement, inputVersions.root);
+  const showsVersions = new Set(["results", "case", "study"]);
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
-  const inputVersions = createInputVersions(), showsVersions = new Set(["results", "study", "case"]);
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))]);
   const last = {};  // The address that a section showed last, so that its tab returns to it.
   const stage = createStage(request, staged);
-  let followed = null, loading = false, versionsPlace = null;
+  let followed = null, loading = false;
 
   const app = {
     request, download: transport.download, stream: transport.stream, files, draft,
@@ -33,9 +38,13 @@ export async function openFrame(root, { transport, files, pages }) {
     /** The signal of the shown page with its file. What an action may do ends with it, see `seen.js`. */
     get place() { return stage.place; },
     /** The address of a page in a state, for a link. */
-    href: writeAddress,
+    href: (page, state = {}) => writeAddress(page, recordAddress(state, stage.state)),
     /** Changes the state of this page. With `replace` the Back button skips the state before, as for a moment that is dragged. */
-    move(change, options) { go(stage.page, { ...stage.state, ...change }, options); },
+    move(change, options) {
+      const state = { ...stage.state, ...change };
+      if (state.record !== stage.state.record) state.revision = change.revision;
+      go(stage.page, state, options);
+    },
     /** Opens a page in a state. */
     open: go,
     say, refresh, leaving, help: help.open,
@@ -59,7 +68,7 @@ export async function openFrame(root, { transport, files, pages }) {
     },
     onEnd(job) {
       refresh();
-      const found = outcome(job, next), opened = found && stage.state.record === found.state.record;
+      const found = outcome(job, next), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
       if (job.status === "cancelled" || job.status === "completed" && opened) return;
       const message = job.reason ?? (!found ? text.run.none : found.missing ? text.run.without(found.missing) : text.run.done);
       say(message, ...found && !opened ? [button(text.run.open, () => { notice.hidden = true; results(job); })] : []);
@@ -74,7 +83,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** With `again` the file is read again, and with `discard` the changes of the open one are lost once the other is there. */
   function go(id, next = {}, { replace = false, again = false, discard = false } = {}) {
-    const address = writeAddress(id, next);
+    const address = app.href(id, next);
     if (address !== location.hash) history[replace ? "replaceState" : "pushState"](null, "", address);
     else if (!again) return undefined;
     return follow({ again, discard });
@@ -126,29 +135,49 @@ export async function openFrame(root, { transport, files, pages }) {
       return;
     }
     hideTip();
-    const covers = again || other || next.id !== shown?.page, target = { page: next.id, state: said.state, address: location.hash, covers };
-    if (other || !showsVersions.has(next.id)) inputVersions.clear();
+    const covers = again || other || next.id !== shown?.page || said.state.revision !== shown?.state.revision;
+    const target = { page: next.id, state: said.state, address: location.hash, covers };
     // A dialog is about the page and the file that it was opened on.
     if (covers) for (const sheet of document.querySelectorAll("dialog[open]")) sheet.close();
     if (!open.has(next.id)) open.set(next.id, load(next.id).catch(error => { open.delete(next.id); throw error; }));
     loading = true;
+    replacement.hidden = true;
+    inputVersions.clear();
     try {
       const done = await stage.show(target, async visit => {
         const made = await visit(open.get(next.id));
-        for (const node of host.children) node.hidden = node !== made.node;
-        // Without a file in the address there is nothing to read first, and the page may wait for a run.
-        if (!said.state.record && !said.state.file) visit.opened();
-        const refused = await visit(made.show(said.state, visit, { again }));
-        if (refused && shown && !back) throw new Error(refused);
-        const path = said.state.record;
-        if (stage.place !== versionsPlace && path && showsVersions.has(next.id)) {
-          const file = files.project.inventory.find(one => one.name === path);
-          if (file?.kind === "run" || file?.kind === "plan") {
-            versionsPlace = stage.place;
-            const reading = createVisit(request);
-            versionsPlace.addEventListener("abort", reading.end, { once: true });
-            inputVersions.read(file, reading);
+        const { state } = target;
+        const showOnly = page => { for (const node of host.children) node.hidden = node !== page; };
+        const problem = (...parts) => {
+          target.blocked = true;
+          recordProblem.replaceChildren(element("div", { role: "alert" }, ...parts));
+          showOnly(recordProblem);
+        };
+        try {
+          if (state.record && next.section === "results") {
+            const record = await visit(readRecord(files, state, visit, again));
+            if (!record) { problem(element("p", {}, text.missing.file(state.record))); return; }
+            if (!state.revision) {
+              state.revision = record.revision;
+              followed = target.address = writeAddress(next.id, state);
+              history.replaceState(null, "", target.address);
+            }
           }
+          showOnly(made.node);
+          const showing = made.show(state, visit, { again });
+          if (visit.record || !state.record && !state.file) visit.opened();
+          const refused = await visit(showing);
+          if (refused && shown && !back) throw new Error(refused);
+          if (showsVersions.has(next.id)) await visit(inputVersions.read(visit));
+        } catch (error) {
+          if (error.code !== "record_changed") throw error;
+          const current = currentRecord(next.id, state);
+          target.blocked = true;
+          showOnly(null);
+          inputVersions.clear();
+          replacement.replaceChildren(element("span", { class: "record-notice-text", role: "alert", title: text.record.changed }, text.record.changed),
+            button(text.record.current, () => go(current.page, current.state, { replace: true, again: true })));
+          replacement.hidden = false;
         }
       });
       if (!done) return;
@@ -267,6 +296,7 @@ export async function openFrame(root, { transport, files, pages }) {
     const target = fileAddress(file.kind, files.pathOf(file));
     // The open file is read again, as after another program has changed it.
     if (target.page === "model" && target.state.file === draft.file && stage.shown?.page === "model") leaving(() => go(target.page, target.state, { again: true, discard: true }));
+    else if (target.state.record) go(target.page, { ...target.state, revision: null }, { again: true });
     else go(target.page, target.state);
   }
 
@@ -305,6 +335,13 @@ export async function openFrame(root, { transport, files, pages }) {
       else if (location.hash !== followed) follow();
     });
   }
+  window.addEventListener("focus", async () => {
+    const { visit, shown, usable } = stage;
+    if (loading || !usable || !showsVersions.has(shown?.page)) return;
+    try { await inputVersions.read(visit); } catch (error) {
+      if (visit === stage.visit && error.code === "record_changed") follow({ again: true });
+    }
+  });
   window.addEventListener("beforeunload", event => { if (draft.changed) event.preventDefault(); });
   let was = "";
   draft.on(() => {
@@ -314,7 +351,7 @@ export async function openFrame(root, { transport, files, pages }) {
   });
 
   watchTips();
-  root.append(header, notice, inputVersions.root, host, footer);
+  root.append(header, recordNotices, notice, host, footer);
   if (files.project.startup_notice) say(files.project.startup_notice);
   const launch = files.project.launch_file;
   if (!location.hash && launch) {

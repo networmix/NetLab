@@ -2,7 +2,6 @@
 import { chooser, exactText } from "../../../dom.js";
 import { nameText, quantityText, timeText, timeTexts } from "../../../quantity.js";
 import { element, input } from "../../frame/controls.js";
-import { openRecord } from "../../frame/record.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { lossChart } from "./chart.js";
@@ -177,11 +176,10 @@ export function mount(host, app) {
       return;
     }
     host.append(element("p", { role: "status" }, text.loading));
-    if (!await visit(openRecord(app, host, state.record, visit))) return;
-    const file = await visit(app.files.find(state.record, visit));
+    const file = visit.record;
     const data = await visit.request("/screens/run", {
       id: file.id, question: state.question, study: query(state.study), run: query(state.run),
-      start: state.from, end: state.to, at: state.at, revision: state.revision, offset: query(state.offset), work_offset: query(state.work_offset),
+      start: state.from, end: state.to, at: state.at, revision: file.revision, offset: query(state.offset), work_offset: query(state.work_offset),
       by: state.by, participant: state.participant, breakdown_offset: query(state.breakdown_offset),
       network_revision: network?.record === state.record ? network.revision : "new",
     });
@@ -190,18 +188,18 @@ export function mount(host, app) {
       return;
     }
     const address = { record: state.record, question: data.question, study: data.study, run: data.run };
-    const pinned = { ...state, ...address, revision: data.revision };
+    const pinned = { ...state, ...address };
     const change = changes => app.move({ ...address, from: null, to: null, at: null, offset: null, work_offset: null,
-      participant: null, by: null, breakdown_offset: null, revision: null, ...changes });
+      participant: null, by: null, breakdown_offset: null, ...changes });
     const zoom = (from, to) => app.move({ ...address, from: from || null, to: to || null, offset: null,
-      breakdown_offset: null, revision: data.revision });
+      breakdown_offset: null });
     if (data.network) {
       map?.destroy();
       map = createMap(element("div", {}), { view: data.network, onSelect: selected => focus?.(selected) });
       network = { record: state.record, revision: data.revision, wires: data.network.wires };
     }
     if (map) {
-      const current = mapData(data, (by, key) => app.move({ ...address, revision: data.revision,
+      const current = mapData(data, (by, key) => app.move({ ...address,
         by: by ?? data.breakdown?.by, participant: key === null ? null : serial(key), offset: null, breakdown_offset: null }));
       const selected = data.breakdown?.participant;
       const wire = selected?.link && network.wires.find(one => one.identity[0] === selected.link);

@@ -12,8 +12,9 @@ export const shownBy = ({ rows }) => rows.length > 1 || Object.keys(rows[0]?.coo
 export function outcome(job, then) {
   const paths = job.rows.filter(row => row.record), mine = then?.row ? paths.find(row => row.name === then.row) : paths[0];
   if (!paths.length) return null;
-  if (then && mine) return { missing: null, page: then.page, state: { ...then.state, record: mine.record.path } };
-  return { missing: mine ? null : then.row, page: shownBy(job), state: { record: paths[0].record.path } };
+  const { path: record, content_sha256: revision } = (mine ?? paths[0]).record;
+  if (then && mine) return { missing: null, page: then.page, state: { ...then.state, record, revision } };
+  return { missing: mine ? null : then.row, page: shownBy(job), state: { record, revision } };
 }
 
 /**

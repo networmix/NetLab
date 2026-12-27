@@ -36,7 +36,8 @@
 
 .cable .line { fill: none; stroke: var(--cable-light); stroke-width: 5; stroke-linecap: round; opacity: .55; }
 .cable.thin .line { stroke-width: 2.5; }
-.cable.failed .line { stroke: var(--danger); stroke-dasharray: 6 8; opacity: 1; }
+.cable:is(.gap, .failed) .line { stroke-dasharray: 6 8; }
+.cable.failed .line { stroke: var(--danger); opacity: 1; }
 .cable:is(:hover, :focus-visible, .chosen, .used) .line { stroke: var(--cable); opacity: 1; }
 
 .mark { color: var(--node); }

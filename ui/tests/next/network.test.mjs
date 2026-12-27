@@ -104,3 +104,38 @@ test("a line is moved aside, cut at its ends and measured over its parts", () =>
   assert.equal(trimmed(line, 20, 15), null);
   assert.deepEqual([pointAt(line, 15).x, pointAt(line, 30).x], [105, 120]);
 });
+
+test("a cable bridges each unplaced stretch between its known places", async () => {
+  const view = networkOf(await drawing(`
+physical:
+  A: {attrs: {lat: 42, lon: -90}}
+  B: {}
+  C: {}
+  D: {attrs: {lat: 43, lon: -100}}
+  E: {}
+  F: {attrs: {lat: 44, lon: -110}}
+  G: {attrs: {lat: 45, lon: -120}}
+  ab: {ends: [A, B]}
+  bc: {ends: [C, B]}
+  cd: {ends: [D, C]}
+  de: {ends: [D, E]}
+  ef: {ends: [F, E]}
+  fg: {ends: [F, G]}
+  ad: {segments: [ab, bc, cd]}
+  ag: {segments: [ad, de, ef, fg]}
+network:
+  nodes: {r: {location: A}, s: {location: G}}
+  links: {rs: {ends: [r, s], capacity: 100, via: ag}}
+`));
+  const placedCables = network => level(indexModel(network), []).cables.filter(group => group.a.spot && group.b.spot);
+  const groups = placedCables(view);
+  const { cable } = readState(null, view);
+  assert.deepEqual(groups.map(group => [group.a.name, group.b.name, group.cables.map(cable => cable.id)]), [
+    ["A", "D", ["ad", "ag"]], ["D", "F", ["ag"]], ["F", "G", ["fg"]],
+  ]);
+  assert.match(cable(groups[0]).said, /No place: B, C/);
+  assert.match(cable(groups[1]).said, /No place: E/);
+  assert.equal(cable(groups[2]).gap, false);
+  const partial = { ...view, cables: view.cables.filter(cable => cable.id !== "cd") };
+  assert.ok(!placedCables(partial).some(group => group.a.name === "A"));
+});
