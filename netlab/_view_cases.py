@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
+from ._link_label import link_label
 from ._time_work import element_name
 from ._view_summary import (
     _delivery,
@@ -53,10 +54,10 @@ def _cause_name(cause: Mapping, ends: Ends) -> str:
             name = (
                 f"{name} · from {sender}"
                 if receiver is None
-                else f"{name} · {sender} → {receiver}"
+                else link_label(name, (sender, receiver), form="direction")
             )
-        elif pair is not None and "ends" in element:
-            name = f"{name} · {pair[0]} ↔ {pair[1]}"
+        elif pair is not None:
+            name = link_label(name, pair, form="wire" if "ends" in element else "name")
     effect = cause["effect"]
     return name if effect == "down" else f"{name} {effect.replace('_', ' ')}"
 

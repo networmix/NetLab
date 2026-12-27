@@ -202,22 +202,22 @@ function updated(updates, link, unit, all) {
 }
 
 /** The directions of the links that carry traffic or could, the fullest first. */
-const loadsOf = moment => (moment.loads ?? []).flatMap(({ wire, directions, utilization }) => {
+const loadsOf = moment => (moment.loads ?? []).flatMap(({ wire, directions, utilization, label = wire[0] }) => {
   const [name, a, b] = wire;
-  return directions.flatMap((one, i) => one && one[0] !== null ? [{ name, wire, from: i ? b : a, to: i ? a : b, load: one[0], capacity: one[1], ...utilization[i] }] : []);
+  return directions.flatMap((one, i) => one && one[0] !== null ? [{ name, label, wire, from: i ? b : a, to: i ? a : b, load: one[0], capacity: one[1], ...utilization[i] }] : []);
 })
   .filter(one => one.capacity > 0 || one.load > 0).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
 function loadsTable(label, rows, units, link, chosen = () => false, all = rows) {
   const pairs = Map.groupBy(all, pairKey);
   return table(label, heads(text.links.link, number("th", `${text.links.load}, ${units.rate ?? ""}`), number("th", text.links.capacity), number("th", text.links.utilization)), rows.map(one => opens(chosen(one.wire),
-    element("td", {}, element("a", { href: link({ tab: "links", ...wireAddress(chosen(one.wire) ? null : one.wire) }), title: one.name }, text.flow(one.from, one.to)),
-      pairs.get(pairKey(one)).length > 1 ? element("small", {}, ` · ${one.name}`) : ""),
+    element("td", {}, element("a", { href: link({ tab: "links", ...wireAddress(chosen(one.wire) ? null : one.wire) }), title: one.label }, text.flow(one.from, one.to)),
+      pairs.get(pairKey(one)).length > 1 ? element("small", {}, ` · ${one.label}`) : ""),
     number("td", amount(one.load)), number("td", amount(one.capacity)), number("td", one.share === null ? "" : percent(one.share)))));
 }
 
 export function linksPanel({ moment, network, units, link, chosen, wire, wireGroup, cable, either, compute, find, words }) {
   if (cable) return cableCard({ network, down: moment.down, either, link, name: cable });
-  const { wires } = moment.down, failed = wires.filter(one => has(words, ...one)), { placement_loads: placed } = moment, all = loadsOf(placed ?? moment), known = all.filter(one => has(words, one.name, one.from, one.to));
+  const { wires } = moment.down, failed = wires.filter(one => has(words, ...one)), { placement_loads: placed } = moment, all = loadsOf(placed ?? moment), known = all.filter(one => has(words, one.name, one.from, one.to) || has(words, one.label));
   const rows = [...known.filter(one => chosen(one.wire)), ...known.filter(one => !chosen(one.wire))];
   const loads = label => [loadsTable(label, rows.slice(0, most), units, link, chosen, all), rows.length > most ? note(text.links.more(rows.length - most)) : ""];
   return [

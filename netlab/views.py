@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from . import _screen_cache
 from ._limits import delay_percentile, limit_label, limit_unit
+from ._link_label import link_label
 from ._screen_data import (
     screen_record_identity as screen_record_identity,
 )
@@ -1711,6 +1712,8 @@ def _wire_view(
         "carriers": [_fields(carrier, "address", "circuits") for carrier in carriers],
         "directions": directions,
     }
+    if (label := link_label(key[0], key[1:])) != key[0]:
+        view["label"] = label
     if framed:
         view["state"] = None if state is None else state.state(key)
         view["circuit_loss"] = (
@@ -1895,7 +1898,7 @@ def _object_label(ref: Ref) -> str:
     if isinstance(address, str):
         return f"{kind.title()}: {address}"
     link, left, right = address
-    return f"{link} ({left} ↔ {right})"
+    return link_label(link, (left, right), form="object")
 
 
 def _case_choice(

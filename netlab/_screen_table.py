@@ -13,6 +13,7 @@ from io import StringIO
 from statistics import median
 from typing import Any
 
+from ._link_label import link_label
 from ._screen_data import (
     DISPLAY,
     METRICS,
@@ -806,7 +807,7 @@ def _utilization_evidence(row: Object, multiple_runs: bool) -> str:
     case = f"Case {row['case']}"
     if multiple_runs:
         case = f"{row['row']} · {case}"
-    direction = f"{row['link']} · {row['from']} → {row['to']}"
+    direction = link_label(row["link"], (row["from"], row["to"]), form="direction")
     amount = (
         f"{_number(load.value)} of {_number(capacity.value)} {_unit_text(load.unit)}"
     )
@@ -952,6 +953,14 @@ def _wire(row: Mapping[str, Any], names: Mapping[str, Mapping[str, str]]) -> Obj
     if "variant" in row:
         result["variant_label"] = names["variant"][_key(row["variant"])]
     labels = {}
+    if (
+        "link" in row
+        and isinstance(row.get("from"), str)
+        and isinstance(row.get("to"), str)
+    ):
+        title = link_label(row["link"], (row["from"], row["to"]))
+        if title != row["link"]:
+            labels["link"] = title
     for key, value in row.items():
         if key == "variant" or key not in names:
             continue

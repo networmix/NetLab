@@ -31,6 +31,7 @@ from ._failure_list import (
     order,
     parallel_pairs,
 )
+from ._link_label import link_label
 from ._question_traffic import traffic_share
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
@@ -1421,9 +1422,11 @@ class Failures:
             directions = ((link, a, b), (link, b, a))
             pair = [loads.get(key) for key in directions]
             if any(one is not None for one in pair):
+                label = link_label(link, (a, b))
                 rows.append(
                     {
                         "wire": [link, a, b],
+                        **({"label": label} if label != link else {}),
                         "directions": [
                             None if one is None else [_number(part) for part in one]
                             for one in pair
