@@ -96,12 +96,13 @@ function maintenance(app, state, work) {
   const items = (entries, content) => element("ul", { class: "run-items" }, ...entries.map(entry =>
     element("li", {}, content(entry))));
   return element("section", { class: "run-work" },
+    element("h2", {}, text.maintenanceForRun),
     element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent),
       finish ? value(text.by, `${timeText(finish.deadline)} · ${finish.status}`) : "",
       finish?.end ? value(text.ended, timeText(finish.end)) : "",
       finish?.late?.approx > 0 ? value(text.late, timeText(finish.late)) : ""),
     ...campaigns.map(item => element("section", {},
-      element("h2", {}, `${item.campaign} · ${item.outcome}`),
+      element("h3", {}, `${item.campaign} · ${item.outcome}`),
       item.end ? element("p", {}, `${text.ended} ${timeText(item.end)}`) : "",
       item.rollback.length ? element("p", {}, text.rollback(item.rollback.join(", "))) : "",
       items(item.stages, stage => element("div", {},

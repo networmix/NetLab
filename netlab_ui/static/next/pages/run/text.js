@@ -3,7 +3,7 @@ export const text = {
   loading: "Reading the run…", question: "Question", study: "Time study", unnamed: "Study",
   tabs: { events: "Events", work: "Maintenance" }, parts: "Run details",
   share: "Lost traffic", timeWithLoss: "Time with loss", notRecorded: "Not recorded",
-  peak: "Peak loss rate", covered: "Time covered", interval: "Selected interval", stable: "Stable from",
+  peak: "Peak loss rate", covered: "Time covered", interval: "Selected interval", stable: "Run stable from",
   incomplete: "The run stopped before its horizon.", noTraffic: "Traffic over time was not saved.",
   range: "Time range", from: "From", to: "To", zoom: "Show interval", reset: "Show whole run",
   drag: "Drag over the graph or enter a time range.", causes: "Loss by cause",
@@ -20,6 +20,7 @@ export const text = {
   periods: (events, periods, convergence) =>
     `${events} ${events === 1 ? "event" : "events"}, ${periods} ${convergence ? "convergence " : ""}${periods === 1 ? "period" : "periods"}`,
   pages: "Pages", previous: "Previous", next: "Next", whole: "Whole run",
+  maintenanceForRun: "Maintenance for the whole run",
   concurrent: "Most concurrent works", by: "Finish by", ended: "Ended", late: "Late by",
   rollback: plans => `Rollback · ${plans}`,
   stage: number => `Stage ${number}`, pending: "Did not start",

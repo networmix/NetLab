@@ -449,6 +449,8 @@ def time_run_view(
     run = ranked[0] if run is None else _index(run, len(runs), "run")
     chosen = runs[run]
     left, right = _window(chosen, start, end)
+    begin, finish = (bound.amount for bound in chosen.covered)
+    whole_coverage = begin == left < right == finish
     measurement = chosen.traffic
     traffic = measurement or ()
     converged, periods = _periods(chosen, traffic)
@@ -503,7 +505,6 @@ def time_run_view(
             or str(event["kind"]).replace("_", " "),
         }
 
-    begin, finish = (bound.amount for bound in chosen.covered)
     ended = (
         [
             event_row(event)
@@ -538,7 +539,7 @@ def time_run_view(
             "lost": volume
             if traffic_saved
             else chosen.lost
-            if not where and begin == left < right == finish
+            if not where and whole_coverage
             else None,
             "stable": chosen.convergence,
             "start": Quantity(left, chosen.time_unit),
