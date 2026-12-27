@@ -2849,6 +2849,8 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 expect(case.get_by_text("Failed", exact=True).last).to_be_visible()
                 cross.click()
                 expect(drawing.locator(".chosen")).to_have_count(0)
+                # The list moves up when the answer without the link comes.
+                expect(case.locator(".side-body dl.object")).to_have_count(0)
                 case.get_by_role("link", name="a – b", exact=True).click()
                 expect(drawing.locator(".wire.chosen.failed")).to_have_count(1)
                 # On a phone the map stands above the list. It shows the cross itself.
@@ -2867,13 +2869,11 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 if closer:
                     # The map moves if its middle leaves the cross under the buttons.
                     case.get_by_role("button", name="Zoom in", exact=True).click()
-                cross.scroll_into_view_if_needed()
+                # The map is drawn again when an answer comes, and hover() finds the new cross.
+                cross.hover()
                 expect(cross).to_be_in_viewport(ratio=1)
-                box = cross.bounding_box()
-                assert box is not None
-                page.mouse.click(
-                    box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-                )
+                page.mouse.down()
+                page.mouse.up()
                 expect(case.locator("svg.drawing .wire.chosen.failed")).to_have_count(1)
                 page.wait_for_url(re.compile("[?&]wire="))
                 state = parse_qs(urlsplit(page.url).fragment.partition("?")[2])
