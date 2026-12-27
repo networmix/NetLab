@@ -380,6 +380,10 @@ def _project_selection(path: Path):
         raise
 
 
+class _ExampleCopyError(WorkspaceError):
+    """The example could not be copied into the person's home directory."""
+
+
 class Workspace:
     def __init__(
         self,
@@ -414,6 +418,7 @@ class Workspace:
         self._preparation_waiters = 0
         self._project: ProjectFiles
         self._name = ""
+        self._startup_notice: str | None = None
         self._folder: Relative = ()
         self._single: _Entry | None = None
         self._entries: dict[str, _Entry] = {}
@@ -453,6 +458,7 @@ class Workspace:
             )
             previous = getattr(self, "_project", None)
             self._project = project
+            self._startup_notice = None
             self._revision_key = token_bytes(32)
             self._name = project.path.name if single is None else single.relative[-1]
             self._folder = ()
@@ -544,6 +550,11 @@ class Workspace:
             new_model_prefix = self._new_model_prefix()
             return {
                 "name": self._name,
+                **(
+                    {"startup_notice": self._startup_notice}
+                    if self._startup_notice
+                    else {}
+                ),
                 "location": str(
                     self._project.path
                     if self._single is None
@@ -1949,22 +1960,30 @@ class Workspace:
             self._close_run_reader()
             with self._changed:
                 self._require_idle()
-                home = ProjectFiles(Path.home())
                 try:
-                    examples_parent = home.example_parent()
+                    home = ProjectFiles(Path.home())
                     try:
-                        copy = examples_parent.new_directory(example)
+                        examples_parent = home.example_parent()
+                        try:
+                            copy = examples_parent.new_directory(example)
+                        finally:
+                            examples_parent.close()
                     finally:
-                        examples_parent.close()
-                finally:
-                    home.close()
-                try:
-                    directory = copy.path
-                    demo = examples.make_example(example, directory)
+                        home.close()
+                    try:
+                        directory = copy.path
+                        demo = examples.make_example(example, directory)
+                    finally:
+                        copy.close()
+                except WorkspaceError as error:
+                    raise _ExampleCopyError(
+                        str(error),
+                        code=error.code,
+                        issues=error.issues,
+                        status=error.status,
+                    ) from error
                 except (OSError, ValueError) as error:
-                    raise WorkspaceError(str(error)) from error
-                finally:
-                    copy.close()
+                    raise _ExampleCopyError(str(error)) from error
                 self._activate(directory)
                 self._name = examples.EXAMPLES[example]
                 authorized = self._input_paths(
@@ -2474,7 +2493,14 @@ def open_workspace(
     )
     try:
         if project is None:
-            workspace._open_example("shared")
+            try:
+                workspace._open_example("shared")
+            except _ExampleCopyError:
+                workspace._activate(Path.cwd())
+                workspace._startup_notice = (
+                    "Could not copy the Shared duct example to ~/NetLab Examples. "
+                    "The current folder is open."
+                )
         else:
             workspace._activate(project)
             if workspace._single is not None:

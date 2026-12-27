@@ -219,7 +219,7 @@ export function createWorkspace(root, transport, requestedSource) {
     const sameProject = data.location === project?.location;
     foreign = false;
     if (!sameProject) {
-      banner.replaceChildren();
+      banner.replaceChildren(data.startup_notice ?? "");
       draftEvidence = undefined;
     }
     project = data;
