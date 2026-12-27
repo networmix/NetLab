@@ -349,6 +349,11 @@ export function mount(host, app) {
   /** What a loss of this case is compared with: its name in a column and beside the dashed line. */
   const withoutName = kind => known.failure.row.draw && !(kind in text.without) ? text.loss.mean : text.without[kind] ?? text.loss.healthy;
   const withoutSteps = ({ reference, time: { start, end } }) => reference?.course.length ? reference.course : reference?.loss ? [{ start, end, share: reference.loss.share }] : [];
+  /** Why the dashed line ends before this part of the run does. */
+  function withoutUntil({ reference, units }) {
+    const { kind, at } = reference?.until ?? {}, name = withoutName(reference?.kind);
+    return kind ? text.withoutUntil[kind === "changed" && at <= origin() ? "at_once" : kind](name, time(at - origin(), units.time)) : null;
+  }
   const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: fullestName(one, course) }) : "";
   function fullestName({ from, to }, course) {
     const { node } = known.names ?? addresses, said = text.flow(node(from), node(to)), below = course ? text.at(said, text.when.after.toLowerCase()) : said, title = tipOf(text.flow(from, to), said);
@@ -430,7 +435,7 @@ export function mount(host, app) {
     const { failure } = known;
     timeline?.destroy();
     timeline = failure.time?.course.length ? createTimeline({
-      course: failure.time, down: outages(failure.time), origin: origin(), without: withoutSteps(failure), withoutName: withoutName(failure.reference?.kind), unit: failure.units.time,
+      course: failure.time, down: outages(failure.time), origin: origin(), without: withoutSteps(failure), withoutName: withoutName(failure.reference?.kind), withoutUntil: withoutUntil(failure), unit: failure.units.time,
       onTime(when, last) {
         // The marker follows the pointer. The network of that time is asked for when it rests.
         const at = before(when);

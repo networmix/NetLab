@@ -15,10 +15,10 @@ export const swatch = look => element("i", { class: `swatch ${look}` });
 const short = (name, most) => name.length > most ? `${name.slice(0, most - 1)}…` : name;
 
 /** `down` has the elements that fail or recover here: { name, start, end }, null for what lies outside.
- * `without` has the loss at the same times without this failure, as steps { start, end, share }, and `withoutName` its name.
+ * `without` has the loss at the same times without this failure, as steps { start, end, share }, and `withoutName` its name. `withoutUntil` says why it is not known up to the end.
  * `origin` is the time from which the axis counts: the start of an event in a run with several.
  * `onTime(at)` gets a time of the axis, and `onPick(update)` the update of a row. */
-export function createTimeline({ course, down = [], origin = 0, without = [], withoutName, unit, onTime, onPick, onStep }) {
+export function createTimeline({ course, down = [], origin = 0, without = [], withoutName, withoutUntil = null, unit, onTime, onPick, onStep }) {
   const { start, end: last, settled } = course, node = element("div", { class: "timeline" }), curve = 92, most = 6;
   // Convergence takes most of the width. A run in which no route changes is shown whole.
   const end = settled === null || settled <= start ? last : Math.min(last, start + (settled - start) * 1.15);
@@ -76,7 +76,7 @@ export function createTimeline({ course, down = [], origin = 0, without = [], wi
     const looks = Object.keys(text.looks).filter(look => shown.some(update => update.steps.some(step => lookOf[step.kind] === look)));
     keepFocus(node, () => node.replaceChildren(root, element("div", { class: "more" }, updates.length > few ? button(all ? text.chart.fewer : text.chart.more(updates.length - few), () => { all = !all; draw(); }, { class: "quiet" }) : "",
       element("p", { class: "key" }, ...used.map(cause => element("span", {}, swatch(causeLook(cause)), causeName(cause))), ...least > 0 ? [element("span", {}, swatch("healthy"), withoutName)] : [],
-        ...looks.map(look => element("span", {}, swatch(look), text.looks[look]))))));
+        ...looks.map(look => element("span", {}, swatch(look), text.looks[look]))), withoutUntil ? element("p", { class: "note" }, withoutUntil) : "")));
     place();
   }
 

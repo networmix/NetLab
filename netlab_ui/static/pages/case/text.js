@@ -40,6 +40,11 @@ export const text = {
     back: "Results", links: "Tightest links", between: "Between places", more: n => `+ ${many(n, "more pair")} of places`,
   },
   // What the network without this failure still has at that time.
+  withoutUntil: {
+    changed: (name, at) => `${name}: known until ${at}, when something else changes`, at_once: name => `${name}: not known, because the traffic changes with the event`,
+    not_at_rest: name => `${name}: not known, because routes were still changing`, not_recorded: name => `${name}: not recorded`,
+    not_reached: (name, at) => `${name}: known until ${at}, where that run stopped`,
+  },
   without: { before: "Before the event", outages: "With outages only", works: "With works only", outages_works: "With outages and works only" },
   scaleTabs: { limit: "Limit", nodes: "Nodes", links: "Links" },
   expansion: (name, part) => `${name} (expansion ${part})`,

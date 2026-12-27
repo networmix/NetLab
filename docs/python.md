@@ -1004,7 +1004,10 @@ failure: `loss` at the end of the part, and its `course` over time. `kind` says 
 comes from: `static`, the placement without failures, `control`, the run without
 failures, `outages`, `works` or `outages_works`, that run with the outages and works of
 the question still in it, or `before`, the state that a later event of a run found. The
-last one is known only if the routes were at rest and the demands offer the same.
+last one is there only if the question has no run without failures. It holds until
+something else changes. `until` then has the time `at` and the `kind`: `changed`,
+`not_at_rest` if routes were still changing at the event, or `not_reached` if the run
+without failures stopped there. It is `None` if the reference is known to the end.
 `base` of a row is the loss without the failure at the time of its own loss, and `base`
 in the summary of a list is that number if it is the same for all rows. In a moment,
 `reference` has the kind, and `healthy` of a demand what it receives then.

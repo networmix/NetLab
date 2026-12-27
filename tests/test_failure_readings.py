@@ -229,7 +229,8 @@ def _outages(*events, horizon=400):
 
 
 def test_a_case_is_compared_with_the_same_moment_without_its_failure(solve):
-    explorer = RunExplorer(solve())
+    run = solve()
+    explorer = RunExplorer(run)
     listed = explorer.failures(question="timed")["list"]
     assert listed["healthy"]["held"] == "outages"
     case = listed["rows"][0]["case"]
@@ -240,10 +241,74 @@ def test_a_case_is_compared_with_the_same_moment_without_its_failure(solve):
         0,
     )
     assert first["reference"]["course"] == [{"start": 0, "end": 150, "share": 0}]
-    second = explorer.failure("timed", run=case, at="150")
-    assert second["reference"]["kind"] == "before"
+    # The run without failures has that outage too, and is read at the same times.
+    second = explorer.failure("timed", run=case, at="150")["reference"]
+    assert (second["kind"], second["until"]) == ("outages", None)
+    control = next(one for one in run["timed"].time_studies[0].runs if one.control)
+    said = {
+        row.start.amount: float(
+            sum(one.amount for one in row.loss.values()) / row.offered.amount
+        )
+        for row in control.traffic
+        if row.start.amount >= 150
+    }
+    assert {one["start"]: one["share"] for one in second["course"]} == said
     moment = explorer.failure_moment("timed", run=case, at="after", event="150")
-    assert moment["reference"] == "before"
+    assert moment["reference"] == "outages"
+
+
+def test_the_state_before_an_event_holds_until_something_else_changes(solve):
+    def swap(name, first):
+        left, right = (0.75, 0.25) if first else (0.25, 0.75)
+        ends = {"source": "A", "destination": "B"} if first else {}
+        return {
+            "source": "C",
+            "destination": "D",
+            **ends,
+            "rate": 4,
+            "scale": {"values": [left, right], "every": 200},
+        }
+
+    def reference(at, *outages, **more):
+        explorer = RunExplorer(solve(edge=_outages(*outages), **more))
+        return explorer, explorer.failure("edge", run=0, at=str(at))["reference"]
+
+    # The total of the traffic stays the same at 200 ms, but not what each demand offers.
+    traffic = {"left": swap("left", True), "right": swap("right", False)}
+    explorer, found = reference(100, ("one", 100), demands=traffic)
+    assert (found["kind"], found["loss"]) == ("before", None)
+    assert found["until"] == {"at": 200, "kind": "changed"}
+    assert found["course"] == [{"start": 100, "end": 200, "share": 0}]
+    for at, known in (("199", True), ("200", False)):
+        moment = explorer.failure_moment("edge", run=0, at=at, leaf=["left", 0])
+        assert (moment["demands"]["chosen"]["healthy"] is not None) == known
+    # Another link fails while the routes still follow the first.
+    _, found = reference(100, ("one", 100), ("two", 130))
+    assert found["until"] == {"at": 130, "kind": "changed"}
+    assert [one["end"] for one in found["course"]] == [130]
+    _, found = reference(150, ("one", 100), ("two", 150))
+    assert (found["until"]["kind"], found["course"]) == ("not_at_rest", [])
+
+
+def test_a_moment_reads_the_run_without_the_failure_at_the_same_time(solve):
+    # The outage begins at 5 ms, and its routes are at rest at 55 ms.
+    early = _timed(120) | {"outages": [{"failures": "hub", "start": 5}]}
+    run = solve(timed=early)
+    explorer = RunExplorer(run)
+    control = next(one for one in run["timed"].time_studies[0].runs if one.control)
+    case = explorer.failures(question="timed")["list"]["rows"][0]["case"]
+    seen = set()
+    for at in (4, 5, 54, 55, 70):
+        for row in control.delivery:
+            start, end = (one.amount for one in row.interval)
+            if not start <= at < end:
+                continue
+            leaf = [row.demand, row.expansion]
+            moment = explorer.failure_moment("timed", run=case, at=str(at), leaf=leaf)
+            assert moment["demands"]["chosen"]["healthy"] == row.delivered.amount
+            seen.add((row.demand, row.delivered.amount))
+    # The outage and then its new routes changed what the demands receive.
+    assert len(seen) > len({demand for demand, _ in seen})
 
 
 def test_the_loss_of_a_list_without_failures_is_that_at_the_time_of_each_row(solve):

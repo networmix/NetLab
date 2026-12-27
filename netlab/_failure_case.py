@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from netlab_model import Model
 
     from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route, RoutingChange
-    from .results import Case, Leaf, Outcome, Run, TimeDelivery, TimeRun
+    from .results import Case, Leaf, Outcome, Run, TimeRun
     from .topology import Topology
 
 # The kinds of failures in the order of the lists. All others come after them.
@@ -724,12 +724,6 @@ class Course:
         ]
 
 
-def _happened(event: Mapping) -> tuple:
-    """What tells an event of one run from the others, also in the run beside it."""
-    element = json.dumps(event.get("element"), sort_keys=True, default=str)
-    return event["instant"].amount, event["kind"], element
-
-
 @dataclass(frozen=True)
 class Reference:
     """What a case is compared with: the same network at the same moment without it.
@@ -759,21 +753,44 @@ class Reference:
         found = [*self.course.instants, *(self.calm.instants if self.calm else ())]
         return max(at for at in found if at < self.course.end)
 
+    @cached_property
+    def until(self) -> tuple[Fraction, str | None]:
+        """Up to when it is known, and why not up to the end of this part.
+
+        The state that an event found stands for the network without the event only as
+        long as nothing else changes, neither the network nor what the demands offer.
+        """
+        assert self.course is not None
+        start, end = self.course.start, self.course.end
+        if self.calm is not None:
+            if self.calm.timed.traffic is None:
+                return start, "not_recorded"
+            covered = self.calm.timed.covered[1].amount
+            return (end, None) if covered >= end else (covered, "not_reached")
+        if not self.course.found_at_rest:
+            return start, "not_at_rest"
+        events, period = self.course.timed.events, self.course.followed.period
+        assert period is not None
+        others = [events[place]["instant"].amount for place in period.events]
+        changes = [at for at in others if at > start]
+        changes += [
+            at
+            for event in events
+            if event["kind"] == "demand_change"
+            and start <= (at := event["instant"].amount) < end
+        ]
+        return (min(changes), "changed") if changes else (end, None)
+
     def loss(self, at: Fraction | None) -> Loss | None:
         if self.healthy is not None:
             return self.healthy.static
         assert self.course is not None and at is not None
+        if at >= self.until[0]:
+            return None
         if self.calm is not None:
             return self.calm.loss(at)
         assert self.course.before is not None
-        if not self.course.found_at_rest:
-            return None
-        found, now = self.course.loss(self.course.before), self.course.loss(at)
-        # What the network would lose of another traffic is not known.
-        if found is None or now is None:
-            return None
-        same = found.offered + found.excused == now.offered + now.excused
-        return found if same else None
+        return self.course.loss(self.course.before)
 
     def leaves(self, at: Fraction | None) -> dict[_Leaf, Fraction]:
         """What each leaf delivers at that moment."""
@@ -785,34 +802,27 @@ class Reference:
                 for leaf in self.healthy.leaves
             }
         assert self.course is not None and at is not None
-        if self.calm is not None:
-            return {
-                (row.demand, row.expansion): row.delivered.amount
-                for row in self.calm.moments.at(at).rows
-            }
-        assert self.course.before is not None
-        if not self.course.found_at_rest:
+        if at >= self.until[0]:
             return {}
-
-        def asked(row: TimeDelivery) -> Fraction:
-            return row.offered.amount + row.excused.amount
-
-        now = {
-            (row.demand, row.expansion): asked(row)
-            for row in self.course.moments.at(at).rows
-        }
+        moments, when = self.course.moments, self.course.before
+        if self.calm is not None:
+            moments, when = self.calm.moments, at
+        assert when is not None
         return {
-            leaf: row.delivered.amount
-            for row in self.course.moments.at(self.course.before).rows
-            if now.get(leaf := (row.demand, row.expansion)) == asked(row)
+            (row.demand, row.expansion): row.delivered.amount
+            for row in moments.at(when).rows
         }
 
     def view(self) -> dict:
+        until = None
         if self.course is None:
             loss, course = self.loss(None), []
         else:
             loss = self.loss(self.last)
-            cuts = {self.course.start, *self.course.instants}
+            known, why = self.until
+            if why is not None:
+                until = {"at": _number(known), "kind": why}
+            cuts = {self.course.start, *self.course.instants, known}
             if self.calm is not None:
                 cuts |= set(self.calm.instants)
             inside = sorted(
@@ -837,6 +847,7 @@ class Reference:
             "kind": self.name,
             "loss": None if loss is None else loss.view(),
             "course": course,
+            "until": until,
         }
 
 
@@ -2360,17 +2371,7 @@ class Failures:
             return None if healthy is None else Reference("static", healthy=healthy)
         calm = self._control(listed, one)
         if calm is not None:
-            known = {_happened(event) for event in calm.timed.events}
-            events = [
-                (event["instant"].amount, _happened(event) in known)
-                for event in course.timed.events
-                if event["instant"].amount < course.end
-            ]
-            if all(held for at, held in events if at < course.start) and (
-                course.before is None
-                or not all(held for at, held in events if at >= course.start)
-            ):
-                return Reference("control", course, calm)
+            return Reference("control", course, calm)
         if course.before is not None:
             return Reference("before", course)
         if healthy is None or healthy.case is None:
@@ -2566,7 +2567,8 @@ class Failures:
         without: Mapping[_Leaf, Fraction] = {}
         if reference is not None and at != "before":
             # What stays after convergence stands against the end of this part.
-            without = reference.leaves(reference.last if at == "after" else when)
+            # At a given time each run has its own state.
+            without = reference.leaves(reference.last if at == "after" else requested)
         demands = partial(
             self._demands,
             healthy=without,
