@@ -124,6 +124,9 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Added
 
+- Check offered traffic, maximum component power and platform capacity with
+  `netlab.warnings`. The same warnings appear in the CLI, saved runs and preview.
+
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.
 

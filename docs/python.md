@@ -396,6 +396,14 @@ returns as usual.
 
 ## Preview and grant inputs
 
+`netlab.warnings(model)` gives the warnings shown by `netlab check`,
+`netlab run` and the model preview. A saved run exposes them as
+`run.warnings`. Quantity warnings include exact `amount` and `limit`
+strings, the `unit` and the source `place`. For `platform-too-small`,
+NetLab reads a platform's TopoGen `attrs.capacity` in the effective model
+rate unit and compares the installed capacity to the sum of attached wire
+capacities, taking the larger direction of each wire.
+
 `preview(job, inputs=files)` checks a job and returns the finished model. It runs the
 recipe but solves nothing and saves nothing. If the job is refused, it raises
 `InputError`, whose `issues` have the places in the source where they are known.

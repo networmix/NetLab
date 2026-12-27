@@ -258,9 +258,25 @@ def _issue(refusal: Refusal) -> Issue:
 def _warning_records(
     model: Model, locate: Callable[[ModelPlace], ModelPlace]
 ) -> list[_Data]:
+    from netlab_model import QuantityWarning, number_text
+
+    from ._model_warnings import platform_warnings
+
     records = []
-    for warning in model.warnings:
+    for warning in (*model.warnings, *platform_warnings(model)):
         warning = replace(warning, place=locate(warning.place))
+        if isinstance(warning, QuantityWarning):
+            records.append(
+                {
+                    "code": warning.code,
+                    "place": _issue_place(warning.place, warning.code),
+                    "record": warning.record,
+                    "amount": number_text(warning.amount),
+                    "limit": number_text(warning.limit),
+                    "unit": warning.unit,
+                }
+            )
+            continue
         records.append(
             {
                 "code": warning.code,
@@ -283,7 +299,13 @@ def _warning_records(
 
 
 def _warning_message(record: _Data) -> str:
-    from netlab_model import Index, Place, UnpairedEnd, UnpairedLinkEnds
+    from netlab_model import (
+        Index,
+        Place,
+        QuantityWarning,
+        UnpairedEnd,
+        UnpairedLinkEnds,
+    )
 
     place = record["place"]
     location = Place(
@@ -295,6 +317,17 @@ def _warning_message(record: _Data) -> str:
             for step in place["key_path"]
         ),
     )
+    if record["code"] != "unpaired-link-ends":
+        return str(
+            QuantityWarning(
+                record["code"],
+                location,
+                record["record"],
+                Fraction(record["amount"]),
+                Fraction(record["limit"]),
+                record["unit"],
+            )
+        )
     ends = tuple(
         UnpairedEnd(end["end"], end["unmatched"], end["total"], tuple(end["examples"]))
         for end in record["ends"]
@@ -307,6 +340,14 @@ def _warning_message(record: _Data) -> str:
             record["instances"],
             ends,
         )
+    )
+
+
+def warnings(model: Model) -> tuple[_Data, ...]:
+    """Return the model warnings used by NetLab's check and run commands."""
+    return tuple(
+        {**row, "message": _warning_message(row)}
+        for row in _warning_records(model, lambda place: place)
     )
 
 

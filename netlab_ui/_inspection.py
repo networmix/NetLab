@@ -70,6 +70,8 @@ def _preview_source_names(model: Any, provenance: dict) -> dict[str, str]:
 def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     from netlab_model import Refused, write_model
 
+    from netlab import warnings
+
     views = import_module("netlab.views")
     reply = views.preview_topology_view(model, **options)
     names = _preview_source_names(model, provenance)
@@ -87,6 +89,7 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     except Refused:
         document_sha256 = None
     reply["questions"] = views.questions_view(model)
+    reply["warnings"] = warnings(model)
     reply["provenance"] = {**provenance, "document_sha256": document_sha256}
     return reply
 
