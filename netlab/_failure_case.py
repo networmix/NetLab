@@ -617,6 +617,10 @@ class Failures:
             "causes": named["causes"][one.position],
             "after": None if after is None else after.view(),
             "during": None if during is None else during.view(),
+            "peak_share": max(
+                (_number(loss.share) for loss in (after, during) if loss is not None),
+                default=None,
+            ),
             "loss_recorded": one.loss_recorded,
             "stretch": None if one.stretch is None else _number(one.stretch),
             "timed": timed is not None,
@@ -663,6 +667,10 @@ class Failures:
         )
         return {
             **view,
+            "peak_share": max(
+                (summary["most"] for summary in view.values() if summary is not None),
+                default=None,
+            ),
             "loss_recorded": all(recorded) if recorded else None,
             "stretch": None
             if longest is None
@@ -921,6 +929,19 @@ class Failures:
             ((end - start) * loss.lost for start, end, loss, _ in part.traffic),
             Fraction(0),
         )
+        worst = max(
+            (
+                row
+                for row in part.traffic
+                if part.settled is None or row[0] < part.settled
+            ),
+            key=lambda row: row[2].share,
+            default=None,
+        )
+        worst_at = None
+        if worst is not None and course.instants:
+            i = max(0, bisect_right(course.instants, worst[0]) - 1)
+            worst_at = instant(course.instants[i])
         return {
             "question": part.question,
             "study": part.study,
@@ -934,12 +955,18 @@ class Failures:
             "end": _number(course.end),
             "complete": course.timed.complete,
             "volume": _number(volume) if part.recorded else None,
+            "worst_at": worst_at,
             "course": [
                 {
                     "start": _number(start),
                     "end": _number(end),
                     "offered": _number(loss.offered),
                     "loss": {why: _number(rate) for why, rate in by.items()},
+                    "share": _number(loss.share),
+                    "loss_shares": {
+                        why: _number(rate / loss.offered) if loss.offered else 0
+                        for why, rate in by.items()
+                    },
                 }
                 for start, end, loss, by in part.traffic
             ],

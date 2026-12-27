@@ -83,11 +83,7 @@ export function mount(host, app) {
     if (!course || row.after?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
   }
-  function worst() {
-    const { course, settled } = known.failure.time, share = part => part.offered ? Object.values(part.loss).reduce((a, b) => a + b, 0) / part.offered : 0;
-    const part = course.filter(one => settled === null || one.start < settled).sort((a, b) => share(b) - share(a))[0];
-    return part ? before(part.start) : instants()[0].exact;
-  }
+  const worst = () => known.failure.time.worst_at ?? instants()[0].exact;
   /** The last instant at which something changed, up to a time. The network stays as it was then. */
   const before = when => (instants().findLast(one => one.at <= when + 1e-9) ?? instants()[0]).exact;
   const phaseOf = at => isWord(at) ? at : known.failure.time.settled !== null && exactNumber(at) >= known.failure.time.settled ? "after" : "during";
