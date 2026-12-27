@@ -6,7 +6,7 @@ from collections import deque
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hmac import digest as keyed_digest
@@ -2605,8 +2605,12 @@ class Workspace:
             row.update(stage=stage, state=state, status=status)
             if published is not None:
                 self._rows[row["id"]] = published
+                # A project without room for another file still has the results.
+                with suppress(WorkspaceError):
+                    self._entry_view(_Entry(published.path, "run"))
                 row["record"] = {
                     "name": published.path[-1],
+                    "path": "/".join(published.path),
                     "content_sha256": published.content_sha256,
                 }
             job.revision += 1

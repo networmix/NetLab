@@ -6,7 +6,7 @@ import { text } from "./text.js";
 /** The files that a text names, with the versions that the server has read. */
 export async function inputsOf(app, content, own, visit) {
   const found = [];
-  for (const one of filesNamed(content, app.files.project.files, own)) {
+  for (const one of filesNamed(content, app.files.beside(app.draft.file), own)) {
     const { revision } = await visit.request("/input", { id: one.id });
     found.push({ id: one.id, revision });
   }
@@ -23,8 +23,8 @@ async function create(app, name, visit) {
   app.move({ file: app.draft.file }, { replace: true });
 }
 
-/** Saves the text, and resolves when it is saved or the person has gone back. */
-export async function save(app, visit) {
+/** Saves the text, and resolves when it is saved or the person has gone back. `label` is on the button of a new file. */
+export async function save(app, visit, label = text.actions.save) {
   const { draft, files } = app;
   if (draft.id) {
     await draft.save(async content => {
@@ -35,7 +35,7 @@ export async function save(app, visit) {
   }
   if (!files.project.can_create_model) throw new Error(text.save.folder);
   await new Promise(done => {
-    const name = input({ value: text.save.first }), sheet = dialog(text.save.title, form("", [field(text.save.name, name)], text.actions.save, [button(text.cancel, () => sheet.close())], async () => {
+    const name = input({ value: text.save.first }), sheet = dialog(text.save.title, form("", [field(text.save.name, name)], label, [button(text.cancel, () => sheet.close())], async () => {
       const wanted = name.value.trim();
       if (!/^[^/\\]+\.ya?ml$/.test(wanted)) return text.save.form;
       if (files.project.files.some(one => one.name === wanted)) return text.taken(wanted);

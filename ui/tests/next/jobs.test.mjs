@@ -1,0 +1,61 @@
+// A run goes on in the server. The page follows it through lost connections and tells its first record once.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createJobs, shownBy } from "../../../netlab_ui/static/next/frame/jobs.js";
+
+const row = (n, more = {}) => ({ id: `r${n}`, name: `m-${n}`, coordinates: { load: n }, state: "pending", ...more });
+const done = n => row(n, { state: "published", record: { path: `results/${n}.run.json` } });
+const state = (revision, status, ...rows) => ({ id: "j", revision, status, reason: null, rows });
+const settle = () => new Promise(resolve => { setTimeout(resolve, 20); });
+
+function follow(streams, first = null) {
+  const said = [], asked = [];
+  async function* stream(path) {
+    asked.push(path);
+    const next = streams.shift();
+    if (!next) throw new Error("Connection lost");
+    yield* next;
+  }
+  const request = async (path, body) => { asked.push([path, body]); return path === "/jobs" ? state(0, "running", row(1), row(2)) : state(9, "cancelling", row(1), row(2)); };
+  const jobs = createJobs({ request, stream }, first, {
+    wait: 0, onChange: () => said.push(jobs.progress.join("/")), onRecord: async path => said.push(path), onEnd: job => said.push(job.status), onLost: again => { said.push("lost"); jobs.again = again; },
+  });
+  return { jobs, said, asked };
+}
+
+test("a run is followed to its end, and its first record is told once", async () => {
+  const { jobs, said } = follow([[state(1, "running", done(1), row(2))], [state(1, "running", done(1), row(2)), state(2, "completed", done(1), done(2))]]);
+  assert.equal(jobs.running, false);
+  await jobs.start({ study: {} });
+  assert.equal(jobs.running, true);
+  await settle();
+  assert.deepEqual(said, ["0/2", "results/1.run.json", "1/2", "1/2", "2/2", "completed"]);
+  assert.equal(jobs.running, false);
+});
+
+test("a run of the time before the page was opened is followed too", async () => {
+  const { said } = follow([[state(5, "failed", row(1))]], state(4, "running", row(1)));
+  await settle();
+  assert.deepEqual(said, ["0/1", "failed"]);
+});
+
+test("a server that does not answer is tried again and then told", async () => {
+  const { jobs, said, asked } = follow([], state(1, "running", row(1)));
+  await settle();
+  assert.deepEqual([said, asked.length, jobs.running], [["lost"], 5, true]);
+  jobs.again();
+  await settle();
+  assert.equal(asked.length, 10);
+});
+
+test("a run that is being stopped takes no older state", async () => {
+  const { jobs, asked } = follow([[]], state(3, "running", row(1), row(2)));
+  await jobs.stop();
+  assert.deepEqual([asked.at(-1)[0], jobs.stopping, jobs.running], ["/jobs/j/cancel", true, true]);
+});
+
+test("a study opens with its variants, and a plain model with its results", () => {
+  assert.equal(shownBy(state(1, "completed", row(1))), "study");
+  assert.equal(shownBy(state(1, "completed", row(1, { coordinates: {} }))), "results");
+  assert.equal(shownBy(state(1, "completed", row(1, { coordinates: {} }), row(2, { coordinates: {} }))), "study");
+});
