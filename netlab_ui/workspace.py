@@ -566,6 +566,9 @@ class Workspace:
             MAX_BUILD_SECONDS if build_seconds is None else build_seconds
         )
         self._steps = StepBuild()
+        self._draft_capacities: OrderedDict[str, tuple[object, str, list]] = (
+            OrderedDict()
+        )
         self._checked: Path | None = None
         self._rows_at_once = rows_at_once
         self._changed = RLock()
@@ -691,6 +694,7 @@ class Workspace:
             )
             previous = getattr(self, "_project", None)
             self._project = project
+            self._draft_capacities.clear()
             self._startup_notice = None
             self._revision_key = token_bytes(32)
             self._name = project.path.name if single is None else single.relative[-1]
@@ -1778,6 +1782,7 @@ class Workspace:
 
         choice = None
         plan_revision = other_revision = record_revision = job_id = None
+        study_rows = False
         if isinstance(body, dict):
             body = body.copy()
             targets = {"job", "plan", "record"} & body.keys()
@@ -1795,8 +1800,12 @@ class Workspace:
                 choice = _text(body.pop("record")), "run"
                 if (revision := body.pop("record_revision", None)) is not None:
                     record_revision = _text(revision, limit=128)
-            if action == "table" and "job" in targets:
-                job_id = _text(body.pop("job"))
+            if action == "table":
+                study_rows = body.pop("study_rows", False)
+                if not isinstance(study_rows, bool):
+                    raise WorkspaceError("study_rows must be true or false.")
+                if "job" in targets:
+                    job_id = _text(body.pop("job"))
             if "plan_revision" in body:
                 plan_revision = _text(body.pop("plan_revision"), limit=128)
             if action == "variants" and "other_revision" in body:
@@ -1826,6 +1835,7 @@ class Workspace:
                         job_id,
                         abandoned,
                         serving,
+                        study_rows=study_rows,
                     )
             except _ScreenSelectionChanged:
                 if request.get("snapshot") is not None:
@@ -1877,6 +1887,8 @@ class Workspace:
         job_id: str | None,
         abandoned: Callable[[], bool] | None,
         serving: ExitStack,
+        *,
+        study_rows: bool,
     ) -> dict:
         record = None if target is None else target.row
         selected: tuple[_ScreenReadKey, _ScreenRead] | None = None
@@ -1890,7 +1902,7 @@ class Workspace:
 
         def batch_for_record() -> _Job | None:
             if (
-                action != "table"
+                (action != "table" or study_rows)
                 and record is not None
                 and "/".join(record.path) in self._rows
             ):
@@ -3390,7 +3402,9 @@ class Workspace:
 
     def preview_drawing(self, body: object, *, inspection: object = None) -> dict:
         """Draw a draft, or a new model that has no file yet, in a reader that stays."""
-        return self._read_draft(body, "drawing", {"row", "upto"}, inspection)
+        return self._read_draft(
+            body, "drawing", {"row", "upto", "capacity_comparison"}, inspection
+        )
 
     def preview_variants(self, body: object, *, inspection: object = None) -> dict:
         """Expand the variants of a draft without building any of them."""
@@ -3488,12 +3502,25 @@ class Workspace:
             choices["metric_choices"] = metric_choices
         if upto is not None:
             _index(upto)
+        comparison = None
+        renamed: dict[str, str] = {}
+        if "capacity_comparison" in request:
+            comparison = _body(
+                request["capacity_comparison"], set(), {"before", "renamed"}
+            )
+            if "before" in comparison:
+                _text(comparison["before"], limit=32)
+            addresses = comparison.get("renamed", {})
+            if not isinstance(addresses, dict):
+                raise WorkspaceError("Expected renamed addresses.")
+            renamed = {_text(name): _text(value) for name, value in addresses.items()}
+            choices["compare_capacity"] = True
         with self._reading(inspection, background=background) as stop:
             with self._changed:
                 project, folder = self._project, self._folder
             job, inputs = self._draft_job(request, project, folder, stop)
             # The reader itself has a deadline, so the build needs no process of its own.
-            return inspect(
+            answer = inspect(
                 operation,
                 data,
                 job,
@@ -3511,6 +3538,31 @@ class Workspace:
                 seconds=self._build_seconds + 5,
                 readers=self._screen_readers,
             )
+            if comparison is not None:
+                from ._drawing import capacity_changes
+
+                current = answer.pop("_capacities")
+                unit = answer["units"]["rate"]
+                before = comparison.get("before")
+                with self._changed:
+                    prior = (
+                        self._draft_capacities.get(before)
+                        if before is not None
+                        else None
+                    )
+                    token = token_hex(16)
+                    self._draft_capacities[token] = (project, unit, current)
+                    while len(self._draft_capacities) > 4:
+                        self._draft_capacities.popitem(last=False)
+                answer["capacity_snapshot"] = token
+                if prior is not None and prior[0] is project:
+                    answer["capacity_changes"] = {
+                        "before": before,
+                        "count": capacity_changes(
+                            prior[2], current, prior[1] == unit, renamed
+                        ),
+                    }
+            return answer
 
     def build_steps(self, body: object) -> dict:
         """Start the build of all steps of a draft, whose Census step no check begins."""

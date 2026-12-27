@@ -15,13 +15,14 @@ export const swatch = look => element("i", { class: `swatch ${look}` });
 const short = (name, most) => name.length > most ? `${name.slice(0, most - 1)}…` : name;
 
 /** `down` has the elements that fail or recover here: { name, start, end }, null for what lies outside.
+ * `without` has the loss at the same times without this failure, as steps { start, end, share }, and `withoutName` its name. `withoutUntil` says why it is not known up to the end.
  * `origin` is the time from which the axis counts: the start of an event in a run with several.
  * `onTime(at)` gets a time of the axis, and `onPick(update)` the update of a row. */
-export function createTimeline({ course, down = [], origin = 0, healthy, drawn, unit, onTime, onPick, onStep }) {
+export function createTimeline({ course, down = [], origin = 0, without = [], withoutName, withoutUntil = null, unit, onTime, onPick, onStep }) {
   const { start, end: last, settled } = course, node = element("div", { class: "timeline" }), curve = 92, most = 6;
   // Convergence takes most of the width. A run in which no route changes is shown whole.
   const end = settled === null || settled <= start ? last : Math.min(last, start + (settled - start) * 1.15);
-  const parts = course.course.filter(part => part.start < end);
+  const parts = course.course.filter(part => part.start < end), steps = without.filter(one => one.start < end), least = Math.max(0, ...steps.map(one => one.share));
   const used = [...new Set(parts.flatMap(part => Object.keys(part.loss_shares).filter(cause => part.loss_shares[cause] > 0)))].sort((a, b) => (causes.indexOf(a) + 9) % 9 - (causes.indexOf(b) + 9) % 9);
   let width = 0, at = null, picked = null, all = false, scale = null, marker = null, dragged = false;
 
@@ -29,7 +30,7 @@ export function createTimeline({ course, down = [], origin = 0, healthy, drawn, 
     const small = width < 480, few = small ? 3 : most, updates = course.last_updates, shown = all ? updates : updates.slice(0, few);
     // The node stands before its steps and the time after them. Both stand above the steps where there is no room.
     const row = small ? 34 : 21, named = shown.length || down.length, left = small || !named ? 44 : 104, right = small || !named ? 16 : 128, drop = small ? 17 : 5;
-    const marks = ticks(Math.max(0.001, healthy, ...parts.map(part => part.share)), 3), high = marks.at(-1), top = 26, floor = top + curve, y = share => floor - share / high * curve;
+    const marks = ticks(Math.max(0.001, least, ...parts.map(part => part.share)), 3), high = marks.at(-1), top = 26, floor = top + curve, y = share => floor - share / high * curve;
     const downs = floor + 44, bars = down.length ? downs + down.length * row : floor, first = bars + (down.length ? 24 : 44), height = shown.length ? first + shown.length * row + 2 : down.length ? bars + 2 : floor + 24, x = when => left + (Math.min(when, end) - start) / (end - start) * (width - left - right);
     scale = { x, when: place => Math.min(end, Math.max(start, start + (place - left) / (width - left - right) * (end - start))) };
     const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": text.chart.lost }, svg("text", { class: "axis", x: 0, y: 12 }, text.chart.lost));
@@ -42,7 +43,8 @@ export function createTimeline({ course, down = [], origin = 0, healthy, drawn, 
         sum += share;
       }
     });
-    if (healthy > 0) root.append(svg("line", { class: "healthy", x1: left, x2: width - right, y1: y(healthy), y2: y(healthy) }));
+    // The line breaks where that loss is not known.
+    if (least > 0) root.append(svg("path", { class: "healthy", fill: "none", d: steps.map((one, i) => `${i && steps[i - 1].end === one.start ? "L" : "M"}${x(one.start)} ${y(one.share)}H${x(one.end)}`).join("") }));
     const times = ticks(end - start, small ? 4 : 6).filter(one => start + one <= end);
     root.append(...times.map(one => svg("text", { class: "axis", x: x(start + one), y: floor + 16, "text-anchor": one ? "middle" : "start" }, time(start + one - origin))),
       svg("text", { class: "axis", x: width, y: 12, "text-anchor": "end" }, text.chart.time(unit)));
@@ -73,8 +75,8 @@ export function createTimeline({ course, down = [], origin = 0, healthy, drawn, 
     drag(reach, root);
     const looks = Object.keys(text.looks).filter(look => shown.some(update => update.steps.some(step => lookOf[step.kind] === look)));
     keepFocus(node, () => node.replaceChildren(root, element("div", { class: "more" }, updates.length > few ? button(all ? text.chart.fewer : text.chart.more(updates.length - few), () => { all = !all; draw(); }, { class: "quiet" }) : "",
-      element("p", { class: "key" }, ...used.map(cause => element("span", {}, swatch(causeLook(cause)), causeName(cause))), ...healthy > 0 ? [element("span", {}, swatch("healthy"), drawn ? text.chart.mean : text.chart.healthy)] : [],
-        ...looks.map(look => element("span", {}, swatch(look), text.looks[look]))))));
+      element("p", { class: "key" }, ...used.map(cause => element("span", {}, swatch(causeLook(cause)), causeName(cause))), ...least > 0 ? [element("span", {}, swatch("healthy"), withoutName)] : [],
+        ...looks.map(look => element("span", {}, swatch(look), text.looks[look]))), withoutUntil ? element("p", { class: "note" }, withoutUntil) : "")));
     place();
   }
 

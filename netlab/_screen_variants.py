@@ -10,9 +10,10 @@ from itertools import pairwise
 from json import dumps
 from typing import TYPE_CHECKING, Any
 
+from ._combined import PartReading, ReadingGap, combine_readings
 from ._comparison import ScalarReading, _effect, compared_metrics
 from ._losses import Participation, WeightedLoss
-from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view
+from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view, time_part
 from ._screen_groups import (
     caption,
     cause_address,
@@ -23,6 +24,7 @@ from ._screen_groups import (
 )
 from ._screen_questions import QuestionScope, scope_facts
 from .metrics.distributions import common_points, middle_value
+from .results import Quantity
 from .run_record import STATUSES
 
 if TYPE_CHECKING:
@@ -236,7 +238,15 @@ def _sources(
             losing.add(failed, weight)
     total = sum((row.weight for row in rows), Fraction())
     if not loss.offered:
-        return None
+        return (
+            {
+                "reason": "no-offered-traffic",
+                "rows": [],
+                "runs": runs_view(len(used), planned),
+            }
+            if used and not unanswered
+            else None
+        )
     all_lost = Fraction(loss.lost)
 
     def entry(part: str, amount: Fraction | int) -> Object:
@@ -320,8 +330,21 @@ _TIME_METRICS = (
 )
 
 
-def _time_overview(rows: Sequence[Observation], planned: int) -> Object:
-    """Compare full horizons and describe excluded cases separately."""
+def _timed_failure(entry: Observation) -> bool:
+    return (
+        entry.ref.timed
+        and not entry.healthy
+        and bool(entry.weight)
+        and entry.basis == "run"
+    )
+
+
+def _time_overview(
+    rows: Sequence[Observation],
+    planned: int,
+    unavailable: Sequence[ReadingGap] = (),
+) -> Object:
+    """Read maxima with their coverage and rank cases that reached the horizon."""
     complete = []
     stopped: Object = {}
     for row in rows:
@@ -345,29 +368,49 @@ def _time_overview(rows: Sequence[Observation], planned: int) -> Object:
     metrics = {}
     worst = None
     for key in _TIME_METRICS:
-        recorded = []
+        parts = []
         reasons: Counter[str] = Counter()
-        for row in complete:
-            item = row.readings.get(key)
-            if item is not None and item.value is not None:
-                recorded.append((item.value, item, row))
-            else:
-                reasons[item.reason if item and item.reason else "not-recorded"] += 1
-        if len({item.unit for _, item, _ in recorded}) > 1:
-            reasons["mixed-units"] = len(recorded)
-            recorded = []
-        metrics[key] = {"recorded": len(recorded), "reasons": dict(reasons)}
-        if recorded:
-            _, greatest, found = max(recorded, key=lambda one: one[0])
-            metrics[key].update(
-                maximum=greatest.view(),
-                positive=sum(value > 0 for value, _, _ in recorded),
-                case_ref=found.ref.view(),
-            )
-            if key == "loss":
-                worst = found
+        for row in rows:
+            part, reason = time_part(row, key)
+            parts.append(part)
+            if reason is not None:
+                reasons[reason] += 1
+        units = {
+            part.value.unit if isinstance(part.value, Quantity) else None
+            for part in parts
+            if part.value is not None
+        }
+        if len(units) > 1:
+            reasons["mixed-units"] = sum(part.value is not None for part in parts)
+            parts = [
+                PartReading(None, ReadingGap("not_recorded", "mixed units"))
+                if part.value is not None
+                else part
+                for part in parts
+            ]
+        # A missing run can hide any number of failures. It affects the bound,
+        # but must not add a failure to the coverage shown next to the value.
+        maximum = combine_readings(
+            "largest", [*parts, *(PartReading(None, gap) for gap in unavailable)]
+        )
+        recorded = [
+            (part.value.amount if isinstance(part.value, Quantity) else part.value, row)
+            for row, part in zip(rows, parts, strict=True)
+            if part.gap is None and part.value is not None
+        ]
+        metrics[key] = {
+            **maximum.view(),
+            "failure_total": maximum.total - len(unavailable),
+            "recorded": maximum.known,
+            "positive": sum(value > 0 for value, _ in recorded),
+            "reasons": dict(reasons),
+        }
+        if maximum.position is not None:
+            metrics[key]["case_ref"] = rows[maximum.position].ref.view()
+        if key == "loss" and recorded:
+            worst = max(recorded, key=lambda one: one[0])[1]
         if key in ("loss_after", "loss_during"):
-            ordered = sorted((value for value, _, _ in recorded), reverse=True)
+            ordered = sorted((value for value, _ in recorded), reverse=True)
             # Keep the largest value in each group of adjacent ranks for the plot.
             stride = max(1, (len(ordered) + 511) // 512)
             series[key] = [
@@ -587,6 +630,9 @@ def _metrics(
                 item["baseline_ratio"] = (
                     None if estimate is None else _paired_amount(estimate, None)
                 )
+                item["baseline_ratio_pairs"] = ratio["pairs"]
+                if "zero_pairs" in ratio:
+                    item["baseline_ratio_zeros"] = ratio["zero_pairs"]
             if effect is not None and effect["estimate"] is not None:
                 interval = effect["interval"]
                 effect.update(
@@ -1122,10 +1168,12 @@ def _other_run(
     own = current["descriptions"] or describe(study, ready, scope, own_variants)
     own_selected = [item for item in own if _cell_key(item["variant"]) in selected]
     descriptions = describe(other, others, chosen, their_variants)
+    declared_pair = current["declared"] and declared_here
+    timed = current["timed"]
     paired, reading_notes = (
         pair_readings(
             own_selected,
-            descriptions,
+            [item for item in descriptions if _cell_key(item["variant"]) in pairs],
             ready,
             scope,
             others,
@@ -1137,9 +1185,41 @@ def _other_run(
         and chosen is not None
         and scope_reason is None
         and same_axis
-        and not (current["declared"] and declared_here)
+        and (not declared_pair or timed)
         else ([], [])
     )
+    timed_series = []
+    if chosen is not None and chosen in matching and timed:
+        timed_pairs = {
+            match["other_row"]: match["row"]
+            for match in paired
+            if match["own"].get("horizon") is not None
+        }
+        own_points = {
+            _cell_key(item["variant"]): set(item["names"]) for item in own_variants
+        }
+        for item in their_variants:
+            address = _cell_key(item["variant"])
+            matched = {timed_pairs.get(name) for name in item["names"]}
+            if address not in pairs or matched != own_points[address]:
+                continue
+            observations = [
+                entry
+                for name in item["names"]
+                for entry in others[name].observations
+                if _timed_failure(entry)
+                and entry.ref.question == chosen.question
+                and entry.study == chosen.study
+            ]
+            if observations:
+                timed_series.append(
+                    {
+                        "variant": item["variant"],
+                        "series": _time_overview(observations, len(item["names"]))[
+                            "series"
+                        ],
+                    }
+                )
     curves = _question_curves(
         chosen, theirs, other_keys, others, report.get("bw_levels", ()), steps
     )
@@ -1291,8 +1371,9 @@ def _other_run(
         "declared": declared_here,
         "variants": all_variants,
         "descriptions": descriptions if not declared_here else [],
-        "paired": paired,
+        "paired": [] if declared_pair else paired,
         "reading_notes": reading_notes,
+        "timed_series": timed_series,
         "network_differences": list(differences.values()),
         "network_comparison": network_status,
         "paired_variants": [
@@ -1637,11 +1718,31 @@ def variants_view(
                     continue
                 if not entry.ref.timed:
                     observed[entry.weight_kind].append(entry)
-                elif not entry.healthy and entry.weight and entry.basis == "run":
+                elif _timed_failure(entry):
                     timed.append(entry)
         if timed:
+            unavailable = []
+            for row, record in zip(rows, records, strict=True):
+                if record is not None and record.unread is None:
+                    continue
+                reason = (study.unavailable.get(row.row) or {}).get("reason")
+                gap = (
+                    ReadingGap("not_run")
+                    if reason == "record-not-published"
+                    or study.running
+                    and reason is None
+                    else ReadingGap(
+                        "not_recorded", reason or (record and record.unread)
+                    )
+                )
+                unavailable.append(gap)
             timed_overview.append(
-                {"variant_key": _key(address), **_time_overview(timed, len(rows))}
+                {
+                    "variant_key": _key(address),
+                    **_time_overview(timed, len(rows), unavailable),
+                    "unavailable_runs": len(unavailable),
+                    "not_run": sum(gap.kind == "not_run" for gap in unavailable),
+                }
             )
         narrowed = only_variant(selection, address)
         found = (
@@ -1851,7 +1952,7 @@ def variants_view(
             study,
             other,
             metrics,
-            current,
+            {**current, "timed": bool(timed_overview)},
             groups,
             keys,
             axis,

@@ -100,18 +100,22 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     assert _named(view) == [["A-B"], ["B-D"], ["A-C"], ["C-D"]]
     first, last = view["list"]["rows"][0], view["list"]["rows"][-1]
     assert (first["after"]["share"], first["during"]["share"]) == (0.25, 1)
-    assert first["peak_share"] == 1
+    assert first["readings"]["peak"] == {"value": 1, "bound": "exact", "gap": None}
     assert (last["after"]["share"], last["during"]["share"]) == (0, 0)
     summary = listed["summary"]
-    assert summary["after"] | {"most": None} == {
-        "most": None,
-        "known": 4,
-        "losing": 2,
-        "higher": 2,
-        "lower": 0,
-    }
+    after = summary["after"]
+    assert (after["value"]["approx"], after["bound"]) == (0.25, "exact")
+    assert [
+        after[name] for name in ("known", "total", "losing", "higher", "lower")
+    ] == [
+        4,
+        4,
+        2,
+        2,
+        0,
+    ]
     assert summary["simulated"]["differs"] == 0
-    assert summary["convergence"]["most"] == 3
+    assert summary["convergence"]["value"]["approx"] == 3
     assert [one["name"] for one in view["questions"]] == ["static", "timed", "growth"]
     assert "1.25" in " ".join(line["text"] for line in view["questions"][2]["text"])
 
@@ -120,7 +124,8 @@ def test_a_list_can_be_searched_and_cut(small):
     found = small.failures(query="d b")["list"]
     assert (found["found"], len(found["rows"])) == (1, 1)
     cut = small.failures(limit=1)["list"]
-    assert (cut["found"], len(cut["rows"]), cut["rest"]) == (4, 1, 1)
+    assert (cut["found"], len(cut["rows"])) == (4, 1)
+    assert (cut["rest"]["value"]["approx"], cut["rest"]["total"]) == (1, 3)
     with pytest.raises(ValueError, match="growth has no failures"):
         small.failures(question="growth")
 
@@ -138,11 +143,11 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
         (0, 3, {"down": 8}),
         (3, 20, {"capacity": 2}),
     ]
-    assert time["volume"] == 3 * 8 + 17 * 2
+    assert time["volume"] == {"value": 58, "bound": "exact", "gap": None}
     assert time["whole_run"] is None
     assert time["duration"] == 20 and time["has_convergence"]
     assert time["worst_at"] == "0"
-    assert time["settled_at"] == "3"
+    assert (time["after_at"], time["after"]) == ("3", 3)
     assert [(part["share"], part["loss_shares"]) for part in time["course"]] == [
         (1, {"down": 1}),
         (0.25, {"capacity": 0.25}),
@@ -462,7 +467,8 @@ def test_a_run_without_its_delivery_does_not_say_what_was_lost(tmp_path, small):
     assert (row["after"]["share"], row["settled"]) == (0.25, 3)
     assert listed["lists"][0]["summary"]["loss_recorded"] is False
     time = explorer.failure("static", case=row["case"])["time"]
-    assert (time["volume"], time["flows"], time["course"]) == (None, None, [])
+    assert (time["volume"]["value"], time["flows"], time["course"]) == (None, None, [])
+    assert time["volume"]["gap"]["kind"] == "not_recorded"
     for at in ("0", "3"):
         view = explorer.failure_moment("static", case=row["case"], at=at)
         assert (view["demands"], view["nodes"], view["places"]) == (None, None, None)
@@ -1355,7 +1361,8 @@ def test_the_placement_keeps_its_loss_beside_a_demand_that_changes(tmp_path):
     assert row["simulated"]["interval"] == {"start": 5, "end": 9}
     lists = {one["question"]: one for one in explorer.failures()["lists"]}
     summary = lists["start"]["summary"]
-    assert (summary["after"]["most"], summary["simulated"]["most"]) == (0.25, 0.625)
+    most = [summary[name]["value"]["approx"] for name in ("after", "simulated")]
+    assert most == [0.25, 0.625]
     assert summary["simulated"]["differs"] == 1
     # Without a placement, the run itself answers for the end.
     alone = explorer.failure("later")["row"]
@@ -1912,7 +1919,10 @@ def test_a_record_opens_with_the_first_list_of_the_file_that_lost_traffic(tmp_pa
     assert [one["question"] for one in view["lists"]] == [
         one for one in names if one != "growth"
     ]
-    peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
+    peaks = {
+        one["question"]: (value := one["summary"]["peak"]["value"]) and value["approx"]
+        for one in view["lists"]
+    }
     assert peaks["work/idle"] == 0 < peaks["small"] < peaks["large"]
     assert view["list"]["question"] == "small"
 
@@ -1953,7 +1963,10 @@ def test_a_record_opens_with_a_run_that_kept_only_its_lost_volume(tmp_path):
     }
     selected = TimeSelection(recovery=True)
     view = _publish(tmp_path, model, time_outputs=selected).failures()
-    peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
+    peaks = {
+        one["question"]: (value := one["summary"]["peak"]["value"]) and value["approx"]
+        for one in view["lists"]
+    }
     assert peaks == {"idle": 0, "timed": None}
     assert view["list"]["question"] == "timed"
 

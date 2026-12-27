@@ -128,7 +128,50 @@ def editor_warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
     return found
 
 
-def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
+def capacity_changes(
+    before: Sequence[Sequence[str]],
+    after: Sequence[Sequence[str]],
+    same_unit: bool,
+    renamed: Mapping[str, str],
+) -> int:
+    """Compare rated directions over the full model, independently of its drawing."""
+
+    def address(name: str) -> str:
+        prefix = name
+        while prefix:
+            if prefix in renamed:
+                return renamed[prefix] + name[len(prefix) :]
+            prefix = prefix.rpartition("/")[0]
+        return name
+
+    def amounts(rows: Sequence[Sequence[str]], rename: bool):
+        found = {}
+        for wire, left, right, forward, reverse in rows:
+            if rename:
+                parent, sep, key = wire.rpartition("/")
+                wire = address(parent) + sep + key
+                left, right = address(left), address(right)
+            if left > right:
+                left, right, forward, reverse = right, left, reverse, forward
+            found[wire, left, right] = forward, reverse
+        return found
+
+    previous, current = amounts(before, bool(renamed)), amounts(after, False)
+    zero = "0", "0"
+    return sum(
+        previous.get(wire, zero) != current.get(wire, zero)
+        or not same_unit
+        and current.get(wire, zero) != zero
+        for wire in previous.keys() | current.keys()
+    )
+
+
+def drawing(
+    model: Model,
+    names: Mapping[str, str] | None = None,
+    *,
+    compare_capacity: bool = False,
+) -> dict:
     """Describe a model for drawing and for the forms that change it.
 
     `names` has the file of each source that was read from a copy.
@@ -148,6 +191,16 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     names = names or {}
     network = topology(model)
     view = topology_view(network)
+    if view["omitted"]["nodes"]:
+        # A link in the editor needs both ends, even when the topology view is capped.
+        visible = {node["address"] for node in view["nodes"]}
+        wires = [
+            wire
+            for wire in view["wires"]
+            if wire["identity"][1] in visible and wire["identity"][2] in visible
+        ]
+        view["omitted"]["wires"] += len(view["wires"]) - len(wires)
+        view["wires"] = wires
     if names:
         name_sources(view, names)
     domains = model.domains
@@ -173,14 +226,22 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     demands = {name: row for row, name in enumerate(model.demands.addresses)}
     for item in view["demands"]:
         item["rate"] = _value(model.demands, "rate", demands[item["address"]])
+    capacities = []
+
+    def capacity_amounts():
+        for wire in network.wires:
+            forward, reverse = network.wire_summary(wire).directions
+            if compare_capacity:
+                capacities.append(
+                    (*wire, str(forward.capacity.amount), str(reverse.capacity.amount))
+                )
+            yield forward.capacity.amount
+
     totals = {
         "nodes": sum(node.is_leaf for node in network.nodes.values()),
         "links": len(network.wires),
         # A wire counts once, with its rated capacity in the first direction.
-        "capacity": _rate_sum(
-            network.wire_summary(wire).directions[0].capacity.amount
-            for wire in network.wires
-        ),
+        "capacity": _rate_sum(capacity_amounts()),
         "traffic": _rate_sum(
             found[0]
             for row in demands.values()
@@ -206,6 +267,7 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     return {
         **view,
         "totals": totals,
+        **({"_capacities": capacities} if compare_capacity else {}),
         "source": source and names.get(source, source),
         "failures": list(model.failures.addresses),
         "mode_shares": mode_shares,

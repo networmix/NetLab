@@ -84,6 +84,9 @@ def _case_key(case: Case | TimeRun) -> str:
     return _key(sorted(map(_cause, case.causes), key=_key))
 
 
+INCOMPLETE = "incomplete time window"
+"""The reason if a run of one of the answers stopped before its horizon."""
+
 _FAILURE_SOURCES = {
     "failures": "different failure selections",
     "outages": "different outage schedules",
@@ -844,7 +847,7 @@ def _incompatible(a: Object, b: Object) -> str | None:
         ):
             return "different demand matrices"
     if "horizon" in left and not (left["complete"] and right["complete"]):
-        return "incomplete time window"
+        return INCOMPLETE
     return None
 
 

@@ -3590,7 +3590,8 @@ def check_study_comparison_scope(
             expect(other.locator(rate).filter(has_text="39").first).to_be_visible()
             expect(page.locator(".paired-answers")).to_have_count(0)
             expect(gone_curve).to_have_count(3)
-            expect(other).to_contain_text("different failure studies")
+            comparison_status = page.locator(".study-versus").get_by_role("status")
+            expect(comparison_status).to_contain_text("different failure studies")
             page.go_back()
             expect(other.locator("h2").first).to_contain_text("west · gone")
             expect(cedar).to_contain_text("6 Gb/s")
@@ -3676,8 +3677,10 @@ def check_study_metric_limits(
             effect = oak.locator(".effect")
             if width == 390:
                 scroller = page.locator(".study-overview-table")
+                limit = oak.get_by_text("limit 15%", exact=True)
+                limit.scroll_into_view_if_needed()
                 scroller.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
-                expect(oak.get_by_text("limit 15%", exact=True)).to_be_in_viewport()
+                expect(limit).to_be_in_viewport()
                 effect.tap()
             else:
                 effect.hover()
@@ -4429,6 +4432,93 @@ export function mount(host) {
         route.fulfill(content_type="text/javascript", body=scripts[name])
 
     page.route(re.compile(r"/static/(main|pages/(model|results)/page)\.js$"), script)
+
+
+def check_old_numbers(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """After a choice, the numbers of the choice before leave the screen before the server has answered."""
+    project = root / "old-numbers"
+    project.mkdir()
+    publish_study(entrypoint, project / "study", GROUPED_STUDY)
+    model = project / "net.yaml"
+    model.write_text(RESULTS_MODEL, encoding="utf-8")
+    for at, name in enumerate(("other", "old", "new"), 1):
+        path = project / f"{name}.run.json"
+        run_jobs([ModelJob("net", model, path, workers=1)])
+        os.utime(path, (at * 1000, at * 1000))
+
+    def second_question(page: Page) -> None:
+        button(page, "One node fails (3)").click()
+
+    def another_run(page: Page) -> None:
+        page.get_by_label("Compare with", exact=True).select_option("new.run.json")
+
+    def another_baseline(page: Page) -> None:
+        chooser = page.get_by_role("combobox", name="Baseline", exact=True)
+        chooser.focus()
+        chooser.select_option(label="large")
+
+    def another_table(page: Page) -> None:
+        page.locator(".tables-tabs a:not([aria-current])").first.click()
+
+    held: list[Route] | None = None
+
+    def hold(route: Route) -> None:
+        if held is None:
+            route.fallback()
+        else:
+            held.append(route)
+
+    record, compared = "**/api/v1/screens/record", "**/api/v1/screens/compare"
+    study = "record=study/study.plan.json"
+    # The page, the answer that is held, the choice, the numbers that leave and what stays.
+    choices = (
+        ("results?record=old.run.json", record, second_question, ".losses", ".head"),
+        (
+            "results?record=old.run.json&versus=other.run.json",
+            compared,
+            another_run,
+            ".vs",
+            ".losses",
+        ),
+        (
+            f"study?{study}&metrics=all",
+            "**/api/v1/screens/variants",
+            another_baseline,
+            "table.compare td",
+            "select:focus",
+        ),
+        (
+            f"tables?{study}",
+            "**/api/v1/screens/table",
+            another_table,
+            ".tables-content tbody",
+            ".tables-tabs",
+        ),
+    )
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"old-numbers-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            for address, answer, choose, numbers, stays in choices:
+                screen(page, address)
+                number = page.locator(numbers).first
+                expect(number).to_be_visible()
+                held = []
+                page.route(answer, hold)
+                with page.expect_request(answer):
+                    choose(page)
+                expect(number).to_be_hidden()
+                expect(page.locator(stays).first).to_be_visible()
+                waiting, held = held, None
+                for route in waiting:
+                    route.continue_()
+                expect(page.locator(numbers).first).to_be_visible()
+                expect(page.locator("[data-old]")).to_have_count(0)
+                page.unroute(answer, hold)
+    print("PASS the numbers of the choice before leave with the choice", flush=True)
 
 
 def check_busy_server(
@@ -6383,6 +6473,7 @@ SECTIONS = {
     "record-header": check_record_header,
     "frame-switch": check_frame_switch,
     "busy-server": check_busy_server,
+    "old-numbers": check_old_numbers,
     "stopped-run": check_stopped_run,
     "run-leads": check_run_leads_to_results,
     "single-results": check_single_results,

@@ -2370,6 +2370,10 @@ def compared_failures(before: Run, after: Run) -> dict:
     down for the same causes, or if it is the same draw of the demand. A row without a
     reading has no such failure in ``after``, or it is a run with several events.
     ``added`` counts the failures that only ``after`` has.
+
+    ``theirs`` has the largest readings of ``after`` itself, and ``their_after`` of a row
+    its loss there, both with their gaps as in `RunExplorer.failures`. If a time window
+    is incomplete, ``stopped`` counts the runs of each side that ended early.
     """
     from ._failure_compare import compared_failures
 
@@ -2518,16 +2522,21 @@ class RunExplorer:
 
         ``list`` is that of ``question`` and ``study``, or the first that lost
         traffic. If none did, it is the first with failures.
-        Its ``rows`` start with the greatest loss after convergence, ``after``.
+        Its ``rows`` start with the greatest loss after convergence, ``after``. Those
+        of unknown loss stand before those that lose nothing.
         ``during`` is the greatest loss at any moment before. ``query`` keeps the
         rows with all its words in the names of the failed elements, ``found`` counts
         them, and ``rest`` is the greatest loss of those past ``limit``. Without any
         loss, the rows start with the fullest link instead. With ``several_events``
-        the rows of a list are runs with a history of events. ``loss_recorded`` is
-        ``None`` for a failure that no run over time simulated and ``False`` for one
-        whose run kept no delivery. ``during`` is ``None`` then, and also if traffic
-        lost its routes at no moment. ``stretch`` is the 99th percentile of the path
-        stretch of a case.
+        the rows of a list are runs with a history of events. ``stretch`` is the 99th
+        percentile of the path stretch of a case.
+
+        A run that stopped early or kept no delivery leaves readings unknown. In
+        ``readings`` of a row each has its ``value``, whether that is a ``bound``, and the
+        ``gap`` that says why it is missing or can be larger. The largest readings in
+        ``summary`` and ``rest`` are those of `combine_readings`, with ``known`` of
+        ``total`` failures and their ``gaps``. The lost volume of a run has a
+        ``reading`` too.
         """
         status = self.record_status()
         if status["notice"] is not None and status["notice"]["empty"]:

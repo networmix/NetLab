@@ -1873,6 +1873,7 @@ def _effect_facts(effect: Mapping, unit: str | tuple[str, str] | None) -> dict:
     return {
         **_items(effect, "normalization", "pairs", "claim", "post_hoc", "significance"),
         "unusable": json_value(effect["unusable"]),
+        **_items(effect, "zero_pairs"),
         "estimate": None if estimate is None else _paired_amount(estimate, unit),
         "interval": None
         if effect["ci_low"] is None

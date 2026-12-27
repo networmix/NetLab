@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { sentence } from "../../../netlab_ui/static/pages/model/changes.js";
+import { timeOnAxis } from "../../../netlab_ui/static/pages/run/chart.js";
 import { chosen, missing, settings, standard } from "../../../netlab_ui/static/pages/model/run.js";
 
 const questions = [{ name: "lost", type: "placement" }, { name: "time", type: "loss_over_time" }], plain = { valid: true, questions, study: false };
@@ -31,4 +32,16 @@ test("a change names its object, its field and both values", () => {
   assert.equal(sentence({ ...change, status: "changed", before: null }, label), "Link ab, links.capacity: not set → 20");
   assert.equal(sentence({ kind: "nodes", address: "A/r[1]", status: "added", field: null }, label), "Node A/r[1] added");
   assert.equal(sentence({ kind: "domains", address: "net", status: "removed" }, label), "Routing net deleted");
+});
+
+
+test("the Run axis keeps fractional tick positions", () => {
+  for (const [end, expected] of [
+    [15, ["0", "2.5", "5", "7.5", "10", "12.5", "15"]],
+    [1.5, ["0", "0.25", "0.5", "0.75", "1", "1.25", "1.5"]],
+    [50, ["0", "8.33", "16.67", "25", "33.33", "41.67", "50"]],
+  ]) {
+    const ticks = Array.from({ length: 7 }, (_, index) => ({ at: { approx: end * index / 6, unit: "ms" } }));
+    assert.deepEqual(timeOnAxis({ ticks }, false).ticks, expected);
+  }
 });

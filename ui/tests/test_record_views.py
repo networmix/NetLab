@@ -916,6 +916,21 @@ def test_the_check_of_the_question_over_time_is_a_request_of_its_own(tmp_path):
             )
 
 
+def test_a_compared_failure_over_time_keeps_what_the_second_run_knows(tmp_path):
+    model = _time_model()
+    question = {"type": "loss_over_time", "demands": "d", "failures": "any"}
+    # The routes need 2.5 s.
+    model["questions"] = {"q": question | {"horizon": 2}}
+    names = "one.run.json", "two.run.json"
+    run_jobs([ModelJob(name, model, tmp_path / name, workers=1) for name in names])
+    with closing(open_workspace(tmp_path)) as workspace:
+        ids = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
+        body = {"id": ids[names[0]], "other": ids[names[1]]}
+        (listed,) = workspace.screen_compare(body)["lists"]
+        gaps = [row["their_after"]["gap"] for row in listed["rows"] if row["case"]]
+        assert [gap["kind"] for gap in gaps] == ["not_reached"] * 2
+
+
 def test_the_failures_of_two_records_are_compared_by_their_checked_versions(
     tmp_path, monkeypatch
 ):

@@ -5,7 +5,9 @@ which holds 20 whole units of 1 Gb/s, so a load of 20 fills it.
 """
 
 import json
+from csv import DictReader
 from fractions import Fraction
+from io import StringIO
 
 import pytest
 from netlab_model import build_model
@@ -339,15 +341,25 @@ def test_tables_keep_the_case_and_direction_of_peak_utilization(tmp_path):
     closed_folder = tmp_path / "closed"
     closed_folder.mkdir()
     closed = _publish(closed_folder, model)
-    closed_table = table_view(
-        ScreenStudy.from_runs([closed]),
-        **{**request, "load": lambda _: closed},
-        filters=[{"key": "case", "op": "eq", "value": 1}],
-        group_by=["link"],
-    )
+    closed_study = ScreenStudy.from_runs([closed])
+    closed_request = {
+        **request,
+        "load": lambda _: closed,
+        "filters": [{"key": "case", "op": "eq", "value": 1}],
+        "group_by": ["link"],
+    }
+    closed_table = table_view(closed_study, **closed_request)
     (line,) = closed_table["rows"]
     assert line["capacity"]["exact"] == "0/1"
     assert line["utilization"]["reason"] == "closed-link"
+    exported = table_view(closed_study, **closed_request, format="csv")
+    (row,) = DictReader(StringIO(exported))
+    assert row["utilization"] == ""
+    assert row["utilization complete"] == "false"
+    assert row["utilization statistic"] == "maximum"
+    assert (
+        row["utilization reason"] == "Utilization is undefined at zero open capacity."
+    )
 
 
 def test_a_run_in_time_shows_the_same_share(tmp_path):

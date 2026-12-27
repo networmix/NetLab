@@ -58,6 +58,10 @@ export function profile(answer, variant, width) {
 export function sources(answer, variant, caseLink, all) {
   const found = answer.sources.find(one => same(one.variant, variant.variant));
   if (!found) return "";
+  if (found.reason === "no-offered-traffic") {
+    return element("section", { class: "sources" }, element("h2", {}, words.title),
+      over(found.runs), element("p", {}, "No traffic offered"));
+  }
   const { used, planned } = found.runs, together = planned > 1 && used === planned ? words.together(answer.point_label) : null;
   const figure = (name, value) => element("div", { class: "metric" }, element("div", { class: "metric-name" }, name), element("div", { class: "metric-value" }, value));
   const head = element("div", { class: "figures" }, metric("lost_volume_ratio", share(found.lost_share), { below: words.whole(quantityText(found.lost), quantityText(found.offered, "number", true), together) }),
