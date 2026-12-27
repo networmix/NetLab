@@ -2,6 +2,7 @@
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { axisOf, variableOf } from "../../editing/vary.js";
+import { flow } from "../../editing/yaml.js";
 import { amount } from "./parts.js";
 import { choice, control, line, raw, typed } from "./values.js";
 import { text } from "./text.js";
@@ -55,24 +56,25 @@ export function nameIn(draft, value) {
 /**
  * The controls for one choice of elements. `set` gets the whole new value. `count` is the number of elements that NetLab
  * found for it, if that is known. `here` is false for a variant that is not on the page, whose elements are unknown.
- * `own` holds what a person has just chosen in these controls: a condition to write by hand, and the first value of an
- * attribute with the text that it made, because the next click on another value replaces it.
+ * `own` holds what a person has just chosen in these controls: a condition to write by hand, the first value of an
+ * attribute with the text that it made, because the next click on another value replaces it, and beside names an attribute
+ * whose value is still to be chosen. Any value could leave none of the named elements, so the page chooses none.
  */
 export function whatFails(value, set, { names, desk, count, here = true, own }) {
   const kind = kindOf(value), isNamed = one => one !== undefined && !every(one), named = isNamed(value[kind]), known = here ? desk.view.attributes[kind] ?? {} : {};
   // Only the values that NetLab lists can be chosen by a click. The others are written as a condition.
-  const found = attributeOf(value.match), listed = found && Object.hasOwn(known, found[0]) && !found[1].some(one => String(one).startsWith("$")), attribute = listed && own.byHand !== JSON.stringify(value.match) ? found : null;
+  const found = attributeOf(value.match), listed = found && Object.hasOwn(known, found[0]) && !found[1].some(one => String(one).startsWith("$")), written = listed && own.byHand !== JSON.stringify(value.match) ? found : null, open = named && Object.hasOwn(known, own.open ?? "") ? own.open : null, attribute = open ? [open, []] : written;
   const way = attribute ? `by ${attribute[0]}` : value.match !== undefined ? "condition" : named ? "named" : "all";
   // Two controls can change one after the other before they are drawn again.
   let now = value;
   const put = next => { now = next; return set(next); }, change = facts => put(Object.fromEntries(Object.entries({ ...now, ...facts }).filter(([, one]) => one !== undefined)));
-  const what = choice(kind, next => put({ [next]: "**", any: now.any ?? 1 }), kinds.map(one => [one, words.kinds[one]]));
+  const what = choice(kind, next => { own.open = null; return put({ [next]: "**", any: now.any ?? 1 }); }, kinds.map(one => [one, words.kinds[one]]));
   // A link between sites holds its wires. `*` takes such a link whole, and `**` takes each wire by itself.
   const split = kind === "links" && (value.links === "*" || desk.view.links.some(one => one.id.includes("/"))), whole = () => now[kindOf(now)] === "*" ? "*" : "**";
   const useful = Object.entries(known).filter(([name, values]) => name !== "name" && (values.length > 1 || kind === "physical")).map(([name]) => name);
-  const which = choice(way, next => {
+  function pick(next) {
     const chosen = kindOf(now);
-    own.byHand = own.first = null;
+    own.byHand = own.first = own.open = null;
     if (next === "all") return change({ [chosen]: whole(), match: undefined });
     if (next === "named") return change({ [chosen]: isNamed(now[chosen]) ? now[chosen] : names({ name: chosen }).slice(0, 1), match: undefined });
     if (next === "condition") {
@@ -80,10 +82,21 @@ export function whatFails(value, set, { names, desk, count, here = true, own }) 
       own.byHand = JSON.stringify(match);
       return change({ match });
     }
-    const name = next.slice(3), [[first]] = known[name], said = change({ [chosen]: now[chosen] ?? "**", match: { [`attrs.${name}`]: first } });
+    const name = next.slice(3);
+    if (isNamed(now[chosen])) {
+      if (name !== attributeOf(now.match)?.[0]) own.open = name;
+      return undefined;
+    }
+    const [[first]] = known[name], said = change({ [chosen]: now[chosen] ?? "**", match: { [`attrs.${name}`]: first } });
     own.first = { value: first, text: desk.source.draft.text };
     return said;
-  }, [["all", words.all], ...[...new Set([...useful, ...attribute ? [attribute[0]] : []])].map(name => [`by ${name}`, words.by(name)]), ["named", words.named], ["condition", words.condition]]);
+  }
+  const which = choice(way, next => {
+    const { text: before } = desk.source.draft, said = pick(next);
+    // Where the text stays as it is, only the panel changes.
+    if (desk.source.draft.text === before) desk.repaint();
+    return said;
+  }, [["all", words.all], ...[...new Set([...useful, ...[attribute, written].filter(Boolean).map(([name]) => name)])].map(name => [`by ${name}`, words.by(name)]), ["named", words.named], ["condition", words.condition]]);
 
   /** The values of the attribute, each with the number of elements that have it. NetLab counts them among all elements, so there is none for a narrower choice. */
   function chips() {
@@ -91,7 +104,7 @@ export function whatFails(value, set, { names, desk, count, here = true, own }) 
     return element("div", { class: "chips", role: "group", "aria-label": words.by(name) }, ...all.map(([one, n]) => {
       const chip = button(typed([one]), () => {
         const { first } = own, only = first?.text === desk.source.draft.text && chosen.length === 1 && chosen[0] === first.value && one !== first.value, next = only ? [one] : all.map(([each]) => each).filter(each => each === one ? !chosen.includes(one) : chosen.includes(each));
-        own.first = null;
+        own.first = own.open = null;
         if (next.length) change({ match: { [`attrs.${name}`]: next.length === 1 ? next[0] : next } });
       }, { class: "chip", "aria-pressed": String(chosen.includes(one)) });
       if (counted && n !== undefined) chip.append(element("small", {}, n.toLocaleString("en-US")));
@@ -105,7 +118,7 @@ export function whatFails(value, set, { names, desk, count, here = true, own }) 
   return [
     element("div", { class: "prop wide" }, tip(element("span", { class: "name" }, words.what), words.tips.what), element("div", { class: "pair-of" }, labelled(what, words.what), labelled(which, words.which)),
       attribute ? chips() : way === "named" ? namesOf() : way === "condition" ? labelled(raw(value.match, next => { own.byHand = JSON.stringify(next); return change({ match: next }); }), words.condition) : "",
-      limits ? "" : total),
+      open ? element("p", { class: "note" }, words.choose(value.match && flow(value.match))) : "", limits ? "" : total),
     limits ?? "",
     split && !named ? row(words.unit, words.tips.unit, labelled(choice(whole(), next => change({ links: next }), [["**", words.wire], ["*", words.bundle]]), words.unit)) : "",
     value.probability === undefined ? row(words.many, words.tips.many, labelled(line(value.any, next => change({ any: next }), {

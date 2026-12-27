@@ -15,7 +15,7 @@ const schema = readFields(await languageFields());
 async function page(text, run = text) {
   const draft = new Draft(text), answer = await drawing(run), study = run === text ? {} : { rows: (await studied(text)).rows.map(coordinates => ({ coordinates })) };
   assert.equal(answer.refused, undefined);
-  const desk = { source: { draft }, view: modelView({ ...answer, ...study }, draft), schema, checked: true, editable: true, problems: () => [], edit(change) { change(draft); desk.checked = false; } };
+  const desk = { source: { draft }, view: modelView({ ...answer, ...study }, draft), schema, checked: true, editable: true, problems: () => [], repaint() {}, edit(change) { change(draft); desk.checked = false; } };
   desk.compare = createCompare(desk);
   const record = createRecord(desk), all = (node, test) => node instanceof Node ? [...test(node) ? [node] : [], ...node.children.flatMap(one => all(one, test))] : [];
   return {
@@ -28,7 +28,7 @@ async function page(text, run = text) {
       const find = test => all(body, test), control = one => ["input", "select", "textarea"].includes(one.tag), labelled = said => find(one => one.attributes["aria-label"] === said).flatMap(one => all(one, control)), chips = () => find(one => one.attributes.class === "chip");
       return {
         chips: () => chips().map(one => [one.children[0], one.children[1]?.textContent ?? null, one.attributes["aria-pressed"] === "true"]),
-        counts: () => find(one => one.attributes.class === "found-count").map(one => one.textContent),
+        notes: () => find(one => one.attributes.class === "note").map(one => one.textContent), counts: () => find(one => one.attributes.class === "found-count").map(one => one.textContent),
         fields: said => labelled(said), chosen: (said, i = 0) => all(labelled(said)[i], one => one.tag === "option" && one.attributes.selected === "").map(one => one.textContent)[0],
         offers: (said, i = 0) => all(labelled(said)[i], one => one.tag === "option").map(one => one.textContent),
         click(said) { chips().find(one => one.children[0] === said).listeners.click(); },
@@ -114,7 +114,15 @@ test("names and a condition stand together, and a change of one keeps the other"
   assert.equal(card.fields("Names")[0].attributes.value, "n0, n1");
   assert.deepEqual([card.chosen("Which of them"), card.chips(), card.counts()], ["By rack", [["red", null, true], ["blue", null, false]], ["1 node"]]);
   card.pick("Which of them", "By zone");
+  assert.deepEqual(value("one"), { nodes: ["n0", "n1"], match: { "attrs.rack": "red" }, any: 1 }, "nothing changes before a value is chosen");
+  assert.deepEqual([open("one").chosen("Which of them"), open("one").chips(), open("one").counts()], ["By zone", [["west", null, false], ["east", null, false]], ["1 node"]]);
+  assert.deepEqual(open("one").notes(), ["Choose a value to replace {attrs.rack: red}."]);
+  open("one").pick("Which of them", "By rack");
+  assert.deepEqual([open("one").chips(), open("one").notes()], [[["red", null, true], ["blue", null, false]], []], "the condition of the file is still there");
+  open("one").pick("Which of them", "By zone");
+  open("one").click("west");
   assert.deepEqual(value("one"), { nodes: ["n0", "n1"], match: { "attrs.zone": "west" }, any: 1 });
+  assert.deepEqual(open("one").notes(), []);
   await check();
   assert.deepEqual(open("one").counts(), ["1 node"]);
   open("one").type("Names", "n0, n2");
@@ -125,7 +133,17 @@ test("names and a condition stand together, and a change of one keeps the other"
   open("one").pick("Which of them", "Names");
   assert.deepEqual(value("one"), { nodes: ["n0", "n2"], any: 1 });
   open("named").pick("Which of them", "By rack");
-  assert.deepEqual(value("named"), { nodes: ["n0", "n1"], any: 1, match: { "attrs.rack": "red" } });
+  assert.deepEqual([value("named"), open("named").notes()], [{ nodes: ["n0", "n1"], any: 1 }, ["Choose a value to add a condition."]]);
+  assert.equal(open("flag").chosen("Which of them"), "By new", "another record");
+  assert.equal(open("named").chosen("Which of them"), "Names", "a list that was only opened ends with the panel");
+  open("named").pick("Which of them", "By rack");
+  open("named").pick("Which of them", "Names");
+  assert.deepEqual([value("named"), open("named").chosen("Which of them"), open("named").notes()], [{ nodes: ["n0", "n1"], any: 1 }, "Names", []]);
+  open("named").pick("Which of them", "By rack");
+  open("named").click("blue");
+  assert.deepEqual(value("named"), { nodes: ["n0", "n1"], any: 1, match: { "attrs.rack": "blue" } });
+  open("named").click("red");
+  assert.deepEqual(value("named").match, { "attrs.rack": ["red", "blue"] }, "the value was chosen by a click, so the next one adds");
   open("named").pick("Which of them", "Any");
   assert.deepEqual(value("named"), { nodes: "**", any: 1 });
 });

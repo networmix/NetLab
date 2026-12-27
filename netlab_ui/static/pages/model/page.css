@@ -37,7 +37,7 @@
 .model :is(.may-vary, .pair) > .entry { grid-column: 1 / -1; margin-top: calc(-1 * var(--space-2)); }
 .model .side [aria-invalid] { border-color: var(--danger); }
 .model .prop .name { justify-self: start; font-weight: 600; }
-.model .prop :is(.found-count, .chips, .pair-of), .model .prop.wide > :is(.with-list, textarea) { grid-column: 1 / -1; }
+.model .prop :is(.found-count, .chips, .pair-of), .model .prop.wide > :is(.with-list, textarea, .note) { grid-column: 1 / -1; }
 .model .prop.plain .with-unit { grid-column: 1 / -1; }
 .model .pair-of { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
 .model .chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }

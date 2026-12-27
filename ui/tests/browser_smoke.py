@@ -720,8 +720,17 @@ def model_words(page: Page, width: int) -> None:
     which.select_option(label="Names")
     expect(side.locator(".chip")).to_have_count(0)
     expect(few).to_have_value("a, c")
+    # Beside names an attribute only opens its values, and the text waits for a click.
     which.select_option(label="By role")
-    expect(side.get_by_role("button", name="leaf", pressed=True)).to_be_visible()
+    expect(side.locator(".chip")).to_have_text(["leaf", "core"])
+    expect(side.locator(".chip[aria-pressed=true]")).to_have_count(0)
+    expect(side.locator(".note")).to_have_text("Choose a value to add a condition.")
+    expect(part("failures/few")).to_have_text("1 × nodes: a, c")
+    expect(side.locator(".found-count")).to_have_text("2 nodes")
+    side.locator(".chip", has_text="core").click()
+    expect(side.locator(".note")).to_have_count(0)
+    expect(part("failures/few")).to_have_text("1 × nodes: a, c; core")
+    expect(side.locator(".found-count")).to_have_text("1 node")
     # A failure is chosen by the kind of its elements, and the text gets the condition.
     show("failures/duct")
     chips = side.get_by_role("group", name="By kind", exact=True)

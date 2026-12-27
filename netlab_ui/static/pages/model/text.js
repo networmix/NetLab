@@ -115,7 +115,7 @@ export const text = {
   /** The name of a field that NetLab does not describe. */
   words: name => { const said = String(name).replace(/^attrs\./, "").replaceAll("_", " "); return said[0].toUpperCase() + said.slice(1); },
   fail: {
-    nothing: "Nothing fails", what: "What fails", which: "Which of them", many: "How many at once", kinds: { links: "Links", nodes: "Nodes", physical: "Cables and places", domains: "Domains" }, all: "Any", named: "Names", condition: "Condition", by: name => `By ${text.words(name).toLowerCase()}`,
+    nothing: "Nothing fails", what: "What fails", which: "Which of them", many: "How many at once", kinds: { links: "Links", nodes: "Nodes", physical: "Cables and places", domains: "Domains" }, all: "Any", named: "Names", condition: "Condition", choose: now => now ? `Choose a value to replace ${now}.` : "Choose a value to add a condition.", by: name => `By ${text.words(name).toLowerCase()}`,
     pieces: "Cable sections", wholes: "Whole links", wires: "Single wires", unit: "Links fail", wire: "Wire by wire", bundle: "Whole", chance: "Chance of each", equal: "The same", weight: name => `By ${text.words(name).toLowerCase()}`,
     count: n => count(n, "kind"), times: (n, what) => `${n} × ${what}`, together: what => `all ${what} together`, chanceOf: percent => `each with chance ${percent}%`, uptime: "by uptime and repair time", where: name => `condition on ${name}`,
     any: { link: "Any one link", node: "Any one node", cable: "Any one cable", place: "Any one place", mix: "Mix of kinds" }, share: "Share", add: "Add a kind of failure", remove: "Delete this kind",
