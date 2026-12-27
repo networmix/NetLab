@@ -3,84 +3,99 @@
 The workspace opens models and saved results in your browser. The browser,
 command line and Python work with the same model files, records and plans.
 
-## Install and open
+## Start with Shared duct
 
 [Install NetLab](../README.md#install) on macOS or Linux, then run `netlab ui`.
-It copies the Shared duct example to a new folder under `~/NetLab Examples`,
-runs its three designs and opens their study. If the example cannot be copied,
-the workspace opens the current directory and reports the reason.
+It copies the Shared duct example to a new project under `~/NetLab Examples`
+and runs its three designs. When it finishes, choose **Open the results** to
+see the study. If the example cannot be copied, the workspace opens the
+current directory and reports the reason. With `--no-browser`, open the
+printed session URL in a current browser. Ctrl-C in the terminal ends the
+session.
 
-Use `netlab ui PROJECT` for a project directory, `netlab ui MODEL.yaml` for a
-model, or `netlab ui RECORD.run.json` for a saved run. The server listens on
-loopback and prints the URL of the session. With `--no-browser`, open the
-printed URL in a current browser. Ctrl-C in the terminal ends the session.
-Install `'netlab[sim]'` to answer time questions. NetLab can read saved time
-answers without the simulator.
+The file name and arrow in the header open the project menu. Note the
+`results-…` folder shown before `plan.json`. For example, if the header
+shows `results-d8c530d3972050e1/plan.json`, keep the entire
+`~/NetLab Examples/shared-…/` project folder, including those results and
+`shared.yaml`, `upgraded.yaml` and `rerouted.yaml`. To reopen the example later, run `netlab ui PROJECT` with
+that project folder and select the original `plan.json` in the header menu.
 
-## Edit and check a model
+### See what the cut does
 
-From the Shared duct comparison, choose **Files** → **shared.yaml** and open
-**Model**. In the outline or in **YAML**, find `north-route` and `south-route`.
-Both contain the physical segment `duct`, so a cut there can take out two
-logical links.
+From the study, open the header menu and choose **1.run.json** from that
+original results folder. This is the `shared` design. In **Results**, open
+**Any one cable (1)** for `duct-cut` and select **duct**. The **Loss** tab
+shows the demand from DC1 to DC2. **Without failures**, **Delivered** and
+**Lost** show 80, 0 and 80 Gb/s. The demand name, `sync`, is in the link's
+tooltip. Under **Links**, **Failed links (2)** lists `a` and `b`. Both links
+use the same duct, so a single cut takes them both out.
 
-In YAML, set `vars.south-via` to `bypass`. Choose **Save a copy**, give it a new
-name such as `my-bypass.yaml`, then run its questions. In the new result, the
-`duct-cut` case delivers all 80 Gb/s through the southern route.
+### Try a bypass on a copy
 
-Use `netlab check shared.yaml` to validate the saved source and
-`netlab run my-bypass.yaml` to publish the edited model. In Python,
-`netlab.preview` takes a `ModelJob`. Pass `source` to preview a draft and use
-`netlab.views.preview_topology_view` to read its effective network.
+Open the header menu, choose **../** to go up from the results folder and
+select **shared.yaml**. Open **YAML** and find `north-route` and
+`south-route` to see where both refer to `duct`. On a narrow screen,
+switch between **Outline** and **YAML** using their tabs.
+
+Change `south-via: south-route` to `south-via: bypass` in the single-line
+`vars` mapping. In the
+file menu, choose **Save a copy** and name it `my-bypass.yaml`. Choose
+**Run**. In the new result, open **Any one cable (1)** and select **duct**
+again. **Loss** shows 0% and **Nothing is lost**. Choose **Links** →
+**Compute loads**. The load table shows 80 Gb/s on DC1 → PoP2 and PoP2 → DC2,
+each with a capacity of 100 Gb/s. The demand now goes through the southern
+route even with the duct cut.
+
+### Compare the three original designs
+
+The copy has its own results folder and its own `1.run.json`. In the header
+menu, go back through **../**, enter the original results folder noted
+above and select **plan.json**. Under **Results**, choose **Study**.
+
+In **Overview**, **Average available bandwidth (BAC area)** shows 0%, 0%
+and 100% in the order `shared`, `upgraded`, `rerouted`. Doubling the
+capacity leaves both links exposed to the cut. Moving the southern route
+to the bypass gives the demand a route that survives the cut. Change
+**Baseline** to `rerouted` to see how the other designs compare with it.
+On a narrow screen the variants are stacked vertically, with the baseline
+first. **Distribution** shows how values vary across cases and what share
+of cases falls below a chosen limit.
+
+### Find the rows behind the comparison
+
+Choose **Tables** from **Study**. Select **Cases**, set **Question** to
+**duct-cut · duct-down** and choose **Group by** → **design**. The six cases
+form three groups. On a narrow screen, close **Group by** and scroll
+horizontally within the table to see **design**.
+
+Select the underlined **100%** in the **Delivery** column of the
+`rerouted` group to see its two rows with and without the cut. To explore
+the data, filter on a column, group rows by a field, or use **Pivot by**
+to show values in separate columns. **CSV** exports the selected table in
+the displayed order.
+
+## Use the same answers in the CLI and Python
+
+Run these commands from the example project folder that contains
+`shared.yaml`. Use `netlab check shared.yaml` to validate the saved model
+and `netlab run my-bypass.yaml` to publish your edited copy. In Python,
+`netlab.preview` takes a `ModelJob`. Pass `source` to preview a draft and
+use `netlab.views.preview_topology_view` to read its effective network.
 [Preview a draft in Python](../docs/python.md#preview-and-grant-inputs).
 
-## Inspect a saved run
-
-In **Results** for the Shared duct study, choose the `duct-cut` question and
-open the failed case of the `shared` design. The cut takes links `a` and
-`b` out together. The `sync` demand loses all 80 Gb/s in that case.
-
-Use the record for the `shared` row of `plan.json` as `RECORD`, usually
-`results-…/1.run.json` in the packaged example. `netlab inspect RECORD`
-reads its summary. `netlab --json inspect RECORD --question /duct-cut --case 1`
-reads the same failure and includes the topology. Case positions start at
-zero within the question. In Python, use
-`case_view(read_run(path)["duct-cut"], 1)` or `summary_view(read_run(path))`.
+Use the record for the `shared` row of the original plan as `RECORD`.
+`netlab inspect RECORD` reads its summary.
+`netlab --json inspect RECORD --question /duct-cut --case 1` reads its duct
+failure and includes the topology. Case positions start at zero within the
+question. In Python, use `case_view(read_run(path)["duct-cut"], 1)` or
+`summary_view(read_run(path))`.
 [Inspect saved results](../docs/cli.md#inspect-and-compare-saved-results).
 
-## Follow a run over time
-
-Choose **Files** → **Timed outage** to open a separate example. Open the
-`timed` answer in **Results**, choose its run and select 1 s to 3 s on the
-**Run** graph. The link is down for 2 s and the demand loses 4 Gb. **Run** shows loss
-and events in an interval. Open **Case** for a network view at a selected
-moment. A record gives the measured window and whether forwarding settled.
-
-To reproduce the example in the CLI, create a separate record with
-[`netlab run --loads`](../docs/time_runs.md#time-runs). Then use
-`netlab --json inspect build/time/timed_outage.run.json --question /timed --timeline 0 0`
-to read the first run of the first time study. In Python, use
-`timeline_view(read_run(path)["timed"], 0, 0)`. Set `netlab.TimeSelection`
-before running to keep delivery, link loads or forwarding tables.
-[Choose and read time outputs](../docs/time_runs.md#read-the-results-in-python).
-
-## Compare designs in a study
-
-Open the Shared duct study again and select `duct-cut`. **Delivered under
-failures** shows 0%, 0% and 100% in the order `shared`, `upgraded`,
-`rerouted`. Doubling the capacity still leaves both links in the cut duct.
-Moving the southern route to the bypass keeps enough capacity for the
-entire demand. Set **Baseline** to compare the other designs against it, or
-select a value to open its cases.
-
-In CLI and Python comparisons, those percentages correspond to `bac.area`
-values of 0, 0 and 1. The `delivered` metric is the healthy delivery,
-80 Gb/s in each design. From the example folder, use its `shared.yaml`,
-`upgraded.yaml` and `rerouted.yaml` as inputs and all the records in the
-result folder that contains `plan.json`. Set `study_dir` to that folder and
-`plan_sha256` to the digest you saved at publication. For a plan the
-workspace creates, use `shasum -a 256 "$study_dir/plan.json"` when it first
-appears and keep the first field of the output separately.
+In CLI and Python comparisons, the percentages in Overview correspond to
+`bac.area` values of 0, 0 and 1. The `delivered` metric is the healthy
+delivery, 80 Gb/s in each design. Set `study_dir` to the original results
+folder. When a plan first appears, use `shasum -a 256 "$study_dir/plan.json"`
+and keep the first field of the output separately as `plan_sha256`.
 
 ```bash
 netlab --json compare "$study_dir/plan.json" "$study_dir"/*.run.json \
@@ -92,15 +107,7 @@ In Python, pass those same inputs and the saved digest to `netlab.read_plan`,
 then pass the checked plan and all its records to `netlab.compare`.
 [Save the plan digest and compare after restart](../docs/study_plan.md#save-the-study).
 
-## Find the rows behind a reading
-
-Open the Shared duct `plan.json` from **Files**, then go to **Results** →
-**Tables**. Choose **Cases**, `duct-cut` and **Group by** → **design**. The six
-case rows give three groups, one per design. **CSV** exports the grouped
-rows in the selected order.
-
-To export the same groups from the CLI, create a request in a new
-`table.json` and pass the plan and all its records:
+To export the Cases groups from the CLI, save the following as `table.json`.
 
 ```json
 {
@@ -118,42 +125,51 @@ netlab screens table "$study_dir"/*.run.json --plan "$study_dir/plan.json" --req
 
 In Python, use `netlab.views.ScreenStudy.from_runs` with the records and
 `table_view` with the same selection and grouping. Use JSON or Python for
-exact fractions. CSV carries decimal values and puts units in the column
-headings. Import name columns as text in spreadsheets.
+exact fractions. In this example, the CSV headings give the units. Import
+name columns as text in spreadsheets.
 [Export the underlying rows](../docs/cli.md#export-the-study-tables-and-cases) ·
 [Call the screen views from Python](../docs/python.md#read-study-tables-and-case).
 
-## Reopen a saved study
+## Reopen or share a result
 
-Open a folder with its `plan.json` or `*.plan.json` and `*.run.json` files.
-The workspace checks records against the plan's publication receipts. To bind
-the original inputs, open the plan with the inputs and the independently kept
-digest in the [CLI or Python](../docs/study_plan.md#compare-after-restart).
-If a record changes on disk, reopen it to use the new revision.
+Use `netlab ui PROJECT` for a project directory, `netlab ui MODEL.yaml`
+for a model, or `netlab ui RECORD.run.json` for a saved run. The server
+listens on loopback and prints the session URL.
 
-File names distinguish run records, plans, model sources and recipes. Keep the
-`.run.json` suffix for a record, and use `.recipe.yaml` or `.recipe.yml` for a
-recipe. When you open a single recipe, the workspace grants read access to the
-input files named by its steps within its folder. Open the project folder to
-choose libraries, external results, or other inputs.
+Open the project folder to keep the inputs alongside the results. After
+selecting a plan in the header menu, choose **Study** or **Tables** to see
+its rows. The workspace checks records against the plan's publication
+receipts. To check the original inputs, open the plan with those inputs and
+the separately saved plan digest in the
+[CLI or Python](../docs/study_plan.md#compare-after-restart).
+
+A model outside the opened folder is unavailable to the workspace. For
+example, after opening a single `results-…/1.run.json`, its source
+`shared.yaml` is one folder above, so you may see **On disk unavailable**.
+Open the whole project to check the source on disk. In **Model**, use
+**Libraries and results…** in the header menu to choose library files and
+external results. Open the project folder to make these choices. When a
+single `.recipe.yaml` or `.recipe.yml` file is open, its steps can read
+the file inputs they name within the recipe's folder.
+
+The address carries the current screen and selection within the session.
+It can include a record `revision` to keep that view attached to the same
+saved answer. If the record has been replaced, choose **Show current records**
+to open the current version. To share the answer, send the saved record.
+For a study, include its plan and the records it names. Use `content_sha256`
+from `netlab --json inspect RECORD` to identify a published record. The
+source digest identifies the model text used for a calculation.
 
 The workspace and `netlab screens` cache checked summaries in
 `~/Library/Caches/netlab` on macOS, or under `$XDG_CACHE_HOME/netlab` or
 `~/.cache/netlab` on Linux. A missing summary is rebuilt from its record.
-
-## Share what you see
-
-The browser address carries the selected screen and its state within the
-session. To share the underlying answer, send the saved record. For a study,
-include its plan and the records that it names. Use `content_sha256` from
-`netlab --json inspect RECORD` to identify the record used for a reading.
 
 ## Limits
 
 | Operation | Workspace limit |
 | --- | --- |
 | Study | Up to 32 rows, one at a time by default |
-| Solve | 60 seconds by default per row, one thread and 3 GiB per row |
+| Solve | 60 seconds by default per row, one worker and 3 GiB per row |
 | Recipe build for a run | 30 seconds by default per row |
 | Draft build | 10 seconds by default |
 | Source in the editor | 2 MiB |
@@ -164,12 +180,34 @@ include its plan and the records that it names. Use `content_sha256` from
 CSV uses its own response and has no JSON size limit.
 
 `netlab ui --solve-seconds 3600 --build-seconds 600 --rows-at-once 6` sets the
-highest allowed deadlines and number of concurrent rows. Use
-`netlab run MODEL` for a larger study. The
+highest allowed deadlines and number of concurrent rows. The
 [model row limit](../docs/cli.md#raise-the-row-limit) also applies to drafts and
-batches. A view that exceeds its response limit reports a refusal. Narrow the
-selection or read the record in Python.
+studies. When a view reaches its response limit, narrow the selection or
+read the record in Python.
 
-A cancelled batch keeps rows it has already published. If the browser loses
+A cancelled study keeps rows it has already published. If the browser loses
 its connection during a save or a run, reopen or refresh the project and check
 the files and publications before retrying.
+
+## Follow Timed outage
+
+Install `'netlab[sim]'` to run time questions. NetLab can read saved time
+answers without the simulator.
+
+In the header menu, choose **Timed outage** to open and run a separate
+project. Open the new `results-…` folder and choose **1.run.json**. If the
+record is still being written, use **Read the folder again** once it is ready.
+Under `timed` in **Results**, open **Runs (1)** and choose **Run 0**. In
+**Time**, choose **1 s – 3 s**, or enter the two bounds in **From** and **To**
+and choose **Show interval**. The selected interval loses 4 Gb. Scroll to
+the rows under **Events** and choose **1 s · Outage starts for link wire**
+to open **Case** at that moment. Over the whole run, forwarding settles
+at 3 s.
+
+To reproduce the example in the CLI, create a separate record with
+[`netlab run --loads`](../docs/time_runs.md#time-runs). Then use
+`netlab --json inspect build/time/timed_outage.run.json --question /timed --timeline 0 0`
+to read the first run of the first time study. In Python, use
+`timeline_view(read_run(path)["timed"], 0, 0)`. Set `netlab.TimeSelection`
+before running to keep delivery, link loads or forwarding tables.
+[Choose and read time outputs](../docs/time_runs.md#read-the-results-in-python).
