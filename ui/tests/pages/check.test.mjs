@@ -160,6 +160,64 @@ test("the whole recipe is checked after the network of a chosen step", async () 
   assert.deepEqual(rows, [[0, null]]);
 });
 
+test("a single full check gives facts or issues for every variant at an equipment step", async () => {
+  const { question } = page(undefined, { upto: 7, files: [], chosen: { libraries: [], results: [] } });
+  const rows = Array.from({ length: 42 }, () => ({})), asked = [], seen = [];
+  const issue = { message: "The next recipe step failed", places: [] };
+  let finished;
+  const done = new Promise(resolve => { finished = resolve; });
+  const check = createCheck(async (path, { row, upto }) => {
+    asked.push([path, row, upto]);
+    if (path === "/preview/drawing") return { row, rows };
+    if (row === 1) throw Object.assign(new Error(issue.message), { issues: [issue] });
+    return { warnings: [], fabric_optics: { pairs: { "leaf->spine": [`optic-${row}`] } } };
+  }, () => question, {
+    onAnswer() {}, onWait() {}, allRows: asked => asked.upto === 7,
+    onRow(row, issue, answer) { seen.push([row, issue, answer?.fabric_optics.pairs["leaf->spine"][0]]); if (row === 41) finished(); },
+  });
+  check.start();
+  await done;
+  assert.deepEqual(asked, [["/preview/drawing", 0, 7], ...rows.map((_, row) => ["/preview/row", row, undefined])]);
+  assert.deepEqual(seen, rows.map((_, row) => row === 1 ? [row, issue, undefined] : [row, null, `optic-${row}`]));
+});
+
+for (const upto of [null, 7]) {
+  const view = upto === null ? "the whole model" : "the equipment step";
+  test(`returning to ${view} asks again for the lost row and shows its refusal`, async () => {
+    const { question } = page(undefined, { upto, files: [], chosen: { libraries: [], results: [] } });
+    const first = new AbortController(), back = new AbortController();
+    const asked = [], seen = [];
+    const issue = { message: "Invalid equipment in variant 2", places: [] };
+    let lost;
+    const disconnected = new Promise(resolve => { lost = resolve; });
+    const check = createCheck(async (path, { row, upto }) => {
+      if (path === "/preview/drawing") return { row, rows: [{}, {}, {}] };
+      assert.equal(upto, undefined);
+      asked.push(row);
+      if (row !== 2) return {};
+      if (asked.filter(one => one === row).length === 1) {
+        lost();
+        throw new Error("The connection broke");
+      }
+      throw Object.assign(new Error(issue.message), { issues: [issue] });
+    }, () => question, {
+      onAnswer() {}, onWait() {}, allRows: asked => asked.upto === 7,
+      onRow(row, issue, answer) { seen.push([row, issue, answer]); },
+    });
+    check.show(first.signal);
+    await disconnected;
+    await new Promise(resolve => setImmediate(resolve));
+    const earlier = upto === null ? [1] : [0, 1];
+    assert.deepEqual(asked, [...earlier, 2]);
+    assert.deepEqual(seen, earlier.map(row => [row, null, {}]));
+    first.abort();
+    check.show(back.signal);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(asked, [...earlier, 2, 2]);
+    assert.deepEqual(seen, [...earlier.map(row => [row, null, {}]), [2, issue, undefined]]);
+  });
+}
+
 for (const code of ["busy", "cancelled"]) {
   test(`leaving Model stops background row requests after ${code} and returning finishes the remaining rows`, async () => {
     const { question } = page(undefined, { files: [], chosen: { libraries: [], results: [] } });

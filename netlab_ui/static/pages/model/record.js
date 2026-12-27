@@ -54,7 +54,10 @@ export function createRecord(desk) {
         const ports = one?.["attrs.ports"] ?? one?.attrs?.ports;
         return typeof ports !== "number" || (type === "roles" ? ports > 1 : ports <= 1);
       }).map(([name]) => name);
-      return { rows: rest[type], choices: equipment, installed: type === "inside" ? view.fabric.pairs : null };
+      if (type !== "inside") return { rows: rest[type], choices: equipment };
+      const fabric = desk.fabricChoices();
+      return { rows: Object.keys(fabric.pairs).sort(), choices: equipment, installed: fabric.pairs,
+        current: fabric.total > 1 ? fabric.current : null, incomplete: fabric.checked < fabric.total };
     }
     return (made ?? all)?.() ?? [];
   }
@@ -160,8 +163,8 @@ export function createRecord(desk) {
   /** A record as one text, when it has no fields of its own. */
   const whole = (value, set) => { const node = raw(value, set); node.setAttribute("aria-label", words.value); return node; };
 
-  function prices() {
-    const own = read().section("components"), { fabric } = desk.view, optics = text.optics;
+  function prices(fabric) {
+    const own = read().section("components"), optics = text.optics;
     const available = Object.entries(fabric.components).filter(([name]) => !Object.hasOwn(own, name));
     if (!available.length) return null;
     return element("section", { class: "optic-prices" }, tip(element("strong", {}, optics.prices), optics.hint),
@@ -184,14 +187,19 @@ export function createRecord(desk) {
     if (!entry) return null;
     const spec = stepOf(entry), inner = [...path, spec.name], value = entry[spec.name] ?? {};
     const move = to => desk.edit(draft => draft.shift(["recipe"], at, to), { after: () => desk.follow({ kind: "record", address: `recipe/${to}` }) });
-    const equipment = spec.name === "equipment", hasFabric = equipment && Object.keys(desk.view.fabric.pairs).length > 0;
-    const specs = fieldsFor(spec, value).map(one => hasFabric && one.name === "fabric_optics" ? { ...one, common: true } : one);
+    const fabric = spec.name === "equipment" ? desk.fabricChoices() : null;
+    const incomplete = fabric && fabric.checked < fabric.total;
+    const showFabric = fabric && (incomplete || Object.keys(fabric.pairs).length > 0);
+    const specs = fieldsFor(spec, value).map(one => showFabric && one.name === "fabric_optics" ? { ...one, common: true } : one);
+    const after = fabric ? { fabric_optics: element("div", {},
+      incomplete ? element("small", { class: "note", role: "status" }, text.optics.checked(fabric.checked, fabric.total)) : "",
+      prices(fabric) ?? "") } : {};
     return [actions(spec.label, [
       [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))],
       ...at > 0 ? [[words.earlier, () => move(at - 1)]] : [], ...at < recipe.length - 1 ? [[words.later, () => move(at + 1)]] : [],
       [words.remove, () => desk.edit(draft => draft.remove(path), { deleted: spec.label, after: () => desk.afterDeletion(at) })],
     ]), element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
-      ...spec.fields.length && isMap(value) ? fields(specs, inner, value, { after: equipment ? { fabric_optics: prices() } : {} }) : [whole(value, next => put(inner, next ?? {}))]];
+      ...spec.fields.length && isMap(value) ? fields(specs, inner, value, { after }) : [whole(value, next => put(inner, next ?? {}))]];
   }
 
   /** The field at a path of the file, in the panel of a comparison. */

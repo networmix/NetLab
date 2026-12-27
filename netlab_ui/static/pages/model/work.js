@@ -309,6 +309,9 @@ export function createWork(host, app) {
     const recipe = at === undefined ? null : source.draft.value(["recipe"]);
     return Array.isArray(recipe) && Number(at) < recipe.length ? Number(at) + 1 : null;
   }
+  const fabricStep = upto => upto != null && stepOf(source.draft.value(["recipe", upto - 1])).name === "equipment";
+  const fabricRows = new Map();
+  let fabricKey = null;
   /** Tells whether an issue of NetLab is about the part of the text at a path. */
   const about = (path, { places }) => places?.some(({ key_path: keys }) => keys?.length && path.every((step, i) => String(keys[i]?.position ?? keys[i]?.value ?? keys[i]) === String(step)));
   const desk = {
@@ -316,6 +319,22 @@ export function createWork(host, app) {
     /** The files that a step can read. */
     files: () => files.beside(draft.file).filter(one => one.id !== draft.id && ["model", "input"].includes(one.kind)),
     get editable() { return !readOnly(); },
+    /** Installed optics from the variants whose full models NetLab has checked. */
+    fabricChoices() {
+      const { rows, row } = this.view, pairs = new Map(), components = Object.create(null);
+      const fabric = this.checked ? fabricRows.get(row) : null;
+      const designs = this.checked ? [...fabricRows].sort(([a], [b]) => a - b).flatMap(([at, optics]) => at !== row ? [optics] : []) : [];
+      if (fabric) designs.push(fabric);
+      for (const design of designs) {
+        for (const [pair, names] of Object.entries(design.pairs)) {
+          if (!pairs.has(pair)) pairs.set(pair, new Set());
+          for (const name of names) pairs.get(pair).add(name);
+        }
+        Object.assign(components, design.components);
+      }
+      return { pairs: Object.fromEntries([...pairs].map(([pair, names]) => [pair, [...names].sort()])), components,
+        checked: designs.length, total: rows.length || 1, current: fabric?.pairs ?? {} };
+    },
     get checked() { return drawingKey === keyOf(question()); },
     /** The address of the record that the panel shows. */
     get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
@@ -510,17 +529,20 @@ export function createWork(host, app) {
   const building = createBuilding(app.request, question, { changed: () => paint(), done: () => check.again() });
   const check = createCheck(app.request, question, {
     saving: () => saving,
-    onStale() { drawingKey = null; ways.forget(); forms.close(); seen.drop(); },
+    onStale() { drawingKey = null; fabricRows.clear(); ways.forget(); forms.close(); seen.drop(); },
     onWait() { app.refresh(); if (onModel() && !check.waiting) takeWaiting(side); },
     onMissingRow() {
       held = null;
       if (onModel()) app.move({ row: null }, { replace: true });
       else { row = 0; check.start(); }
     },
-    onRow(at, issue, warnings) {
+    allRows: asked => fabricStep(asked.upto),
+    onRow(at, issue, answer) {
       built.set(at, issue);
-      notesByRow.set(at, warnings);
-      if (onModel() && issue && !desk.partial) paint();
+      notesByRow.set(at, answer?.warnings ?? []);
+      if (answer?.fabric_optics) fabricRows.set(at, answer.fabric_optics);
+      else fabricRows.delete(at);
+      if (onModel() && (fabricStep(upto()) || issue && !desk.partial)) paint();
       else {
         if (onModel() && at === row) paintStepExit();
         app.refresh();
@@ -532,12 +554,16 @@ export function createWork(host, app) {
       built = new Map();
       notesByRow = new Map();
       refusals = said ?? [];
+      const key = JSON.stringify([keyOf({ ...asked, row: 0, upto: null }), read]);
+      if (key !== fabricKey) fabricRows.clear();
+      fabricKey = key;
       if (unbuilt(refusals)) building.look();
       if (answer) {
         const first = whole || !desk.view.nodes.length && !desk.view.places.length;
         whole = false;
         const next = held && held.row === row ? rowLike(answer.rows ?? [], held.coordinates, row) : answer.row ?? 0;
         desk.view = modelView(answer, source.draft);
+        if (asked.upto == null) fabricRows.set(desk.view.row, desk.view.fabric);
         held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
         const scope = JSON.stringify([asked.opening, asked.upto, held?.coordinates ?? null, asked.chosen]);
         const unit = desk.view.units.rate, { totals } = answer;
@@ -746,6 +772,8 @@ export function createWork(host, app) {
       cut.hidden = true;
       reading = null;
       changes = [];
+      fabricRows.clear();
+      fabricKey = null;
       valid = true;
       refusals = [];
       held = wanted = moved = null;

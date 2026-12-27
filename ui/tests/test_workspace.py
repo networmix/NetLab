@@ -1138,16 +1138,21 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
         assert workspace.preview_row({"text": text, "row": 1}) == {
             "study": True,
             "warnings": [],
+            "fabric_optics": {"pairs": {}, "components": {}},
         }
         made = (
             "physical: {A: {attrs.kind: metro}}\n"
-            "recipe: [{sites: {pops: $pops, dc_at: []}}]\n"
+            "recipe:\n"
+            "  - add: {network: {nodes: {prefix: {}}}}\n"
+            "  - sites: {pops: $pops, dc_at: []}\n"
             "study: {vars: {pops: [1, nothing]}}\n"
         )
         assert workspace.preview_drawing({"text": made})["rows"]
         assert workspace.preview_row({"text": made, "row": 0})
-        with pytest.raises(WorkspaceError, match="pops"):
+        assert workspace.preview_drawing({"text": made, "row": 1, "upto": 1})["nodes"]
+        with pytest.raises(WorkspaceError, match="pops") as refused:
             workspace.preview_row({"text": made, "row": 1})
+        assert refused.value.issues
     finally:
         workspace.close()
 

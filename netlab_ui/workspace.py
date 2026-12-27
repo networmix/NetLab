@@ -3376,7 +3376,7 @@ class Workspace:
     def preview_row(self, body: object, *, inspection: object = None) -> dict:
         """Build one row of a draft while nobody asks for anything else.
 
-        A row that cannot be built refuses the draft.
+        The whole model gives the warnings and installed fabric optics of the row.
         """
         return self._read_draft(
             body, "validate_row", {"row"}, inspection, background=True

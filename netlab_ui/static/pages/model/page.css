@@ -79,6 +79,7 @@
 .model .pairs tr.head th { color: var(--muted); font-size: var(--text-small); font-weight: 600; }
 .model .pairs tr.all th { font-weight: 600; }
 .model .pairs th { padding-inline-end: var(--space-2); font-weight: 400; text-align: start; overflow-wrap: anywhere; }
+.model .pairs .variant-optic { display: block; }
 .model .group { margin-bottom: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round-panel); }
 .model .group summary { font-weight: 600; cursor: pointer; }
 .model .group[open] summary { margin-bottom: var(--space-2); }
