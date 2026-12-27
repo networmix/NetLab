@@ -9,7 +9,7 @@ from json import JSONDecodeError, loads
 from math import ceil, floor
 from typing import cast
 
-from netlab_model import Model
+from netlab_model import Model, Number
 
 from ._losses import LossKey, losses
 from ._run_course import TrafficPeriod, _loss_integral
@@ -260,9 +260,9 @@ def _work(
         starts = {stage.stage: stage.start for stage in item.stages}
         table = model.campaigns
         row = table.row(item.campaign)
-        written = table.value("stages", row)
+        written = cast(Sequence[Mapping[str, str | Number]], table.value("stages", row))
         usual_done = table.value("done", row) or "100%"
-        usual_hold = table.value("hold", row) or 0
+        usual_hold = cast(Number, table.value("hold", row) or 0)
         stages = []
         for index in range(item.stage_count):
             gate = written[index - 1] if index else None
@@ -272,7 +272,9 @@ def _work(
                     "start": starts.get(index),
                     "scheduled": None
                     if index
-                    else Quantity(Fraction(table.value("start", row)), run.time_unit),
+                    else Quantity(
+                        Fraction(cast(Number, table.value("start", row))), run.time_unit
+                    ),
                     "gate": None
                     if gate is None
                     else {
