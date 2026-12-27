@@ -423,9 +423,9 @@ and with `random_failures` over time.
   fraction.
 - **Many drawn failures**: 20,000 draws of `steady_state` failures over 4,811 cable
   segments are prepared in 2 s, before 69 s, and stay the same.
-- **Large records of failures over time** open faster. For 9,900 demands and 100
-  failures, with delivery and recovery, the record, the page of failures and the first
-  run are read in 7 s, before 23 s.
+- **Large records of failures over time** open faster. For one run with 9,900 demands and
+  100 failures, with delivery and recovery, the record and the page of the run are read
+  in 6 s, before 23 s.
 - **Healthy network in a study**: if a failure set could cut something that no link
   uses, such as an empty duct, `alpha_star`, `delivered`, `bac` and `cost_power`
   were `not established`, and a comparison had no healthy load.
