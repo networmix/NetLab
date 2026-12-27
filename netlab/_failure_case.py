@@ -11,6 +11,7 @@ from fractions import Fraction
 from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any, cast
 
+from ._case_limits import limits_view
 from ._case_time import static_case
 from ._failure_list import (
     STRETCH_SHARE,
@@ -37,12 +38,11 @@ from ._view_moment import Moments
 from ._view_summary import (
     _causes_text,
     _fit,
-    _flow,
-    _scale,
     _scale_text,
     _state_names,
     _study_label,
     _time_causes,
+    answer_text,
     bottleneck_lines,
     boundary_name,
     scale_quantity,
@@ -54,13 +54,12 @@ if TYPE_CHECKING:
     from netlab_model import Model
 
     from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route
-    from .results import Case, Leaf, Run, TimeRun
+    from .results import Case, Leaf, Outcome, Run, TimeRun
     from .topology import Topology
 
 # A full link drops traffic that still has its route. Every other loss is one of the
 # route: an element that is down, a loop, or no route at all.
 _FULL = "capacity"
-_ANSWERS = {"max_scale": _scale, "max_flow": _flow}
 _FLOWS = 1000
 _LOSING = 100
 _EVENTS = 200
@@ -508,6 +507,7 @@ class Failures:
         self._ordered: dict[tuple[str, int], dict] = {}
         self._courses: dict[tuple, Course] = {}
         self._loads: tuple[Case, dict] | None = None
+        self._answers: dict[str, dict] = {}
         self._largest: dict[tuple[str, int], FailureList | None] = {}
         self._shares: dict[str, Callable[[Mapping], Fraction] | None] = {}
         self._groups: FailureGroups | None = None
@@ -659,20 +659,24 @@ class Failures:
 
     # The list ---------------------------------------------------------------------
 
+    def _answer(self, outcome: Outcome) -> dict:
+        """The answer in words, those of each study apart. A search asks for it again."""
+        if outcome.status != "answered":
+            return {"text": [], "studies": []}
+        if outcome.name not in self._answers:
+            self._answers[outcome.name] = answer_text(outcome, {})
+        return self._answers[outcome.name]
+
     def _question(self, name: str) -> dict:
         from ._bottleneck import case_scale_digits
 
         outcome = self.run[name]
-        answered = outcome.status == "answered"
         return {
             "name": name,
             "type": outcome.type,
             "status": outcome.status,
             "messages": messages(outcome),
-            # A question without a list of failures has its whole answer here.
-            "text": _ANSWERS[outcome.type](outcome)["text"]
-            if answered and outcome.type in _ANSWERS
-            else [],
+            **self._answer(outcome),
             # The page of a case shows these without failures, by question and study.
             "scales": [
                 {
@@ -929,10 +933,12 @@ class Failures:
         run: int | None = None,
         at: str | None = None,
         failure_group: str | None = None,
+        late: bool = False,
     ) -> dict:
         """One failure with its place in the list and what happened over time.
 
-        Of a run with several events, ``at`` chooses the event.
+        Of a run with several events, ``at`` chooses the event. ``late`` solves a case
+        again to find the demands that miss a limit of the delay.
         """
         listed, one = self._find(question, study, case, run)
         named = self._named(listed)
@@ -959,6 +965,11 @@ class Failures:
             if listed.healthy is None
             else self._row(listed, listed.healthy, named),
             "is_healthy": one.healthy,
+            "limits": None
+            if one.case is None or listed.type != "placement"
+            else limits_view(
+                self.run, self.run[listed.question], listed.study, one.case, late
+            ),
             "scale": self._scale_of(listed, one),
             "rank": rank,
             "failures": len(listed.rows),

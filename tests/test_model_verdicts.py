@@ -423,7 +423,7 @@ def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
         "healthy scale 1.25 · bottleneck not established: "
         "no boundary between places rules out the next step",
         "nearest: M, out: 190 Gb/s of capacity allow 2.37",
-        "at 1.25: 100 must cross, 100 cross",
+        "at 1.25: 100 Gb/s must cross, 100 Gb/s cross",
         "under mb-down: scale 1.12",
         "under mc-down: scale 1.25",
     ]
@@ -435,11 +435,11 @@ def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
         "under one-link: no scale fits",
     ]
     assert verdicts(diamonds["states"], "kept") == [
-        "under bd-down during upgrade of B: violated in 2 of 2 cases",
+        "under bd-down during upgrade of B: violated in 2 of 2 cases: max_loss 0 Gb/s",
         "under bd-down during upgrade of B: traffic lost with chance 100%, "
         "50.0% of the offered volume",
         "under bd-down during upgrade of B: max_loss 0 Gb/s broken with chance 100%",
-        "under bd-down during upgrade of C: violated in 1 of 2 cases",
+        "under bd-down during upgrade of C: violated in 1 of 2 cases: max_loss 0 Gb/s",
         "under bd-down during upgrade of C: traffic lost with chance 25.0%, "
         "25.0% of the offered volume",
         "under bd-down during upgrade of C: max_loss 0 Gb/s broken with chance 25.0%",
@@ -501,11 +501,17 @@ def test_a_drawn_line_states_the_verdict_apart_from_its_draws(failover):
     # The verdict follows the module's violating cases. The healthy reference
     # is judged even when no draw lands on it.
     for name, verdict in (
-        ("reference_lost", "violated in the healthy reference (all 4 draws held)"),
-        ("no_draws_lost", "violated in the healthy reference (0 draws)"),
+        (
+            "reference_lost",
+            "violated in the healthy reference (all 4 draws held): max_loss 0 Gb/s",
+        ),
+        (
+            "no_draws_lost",
+            "violated in the healthy reference (0 draws): max_loss 0 Gb/s",
+        ),
         ("no_draws", "held in the healthy reference (0 draws)"),
         ("drawn", "held in 4 of 4 draws"),
-        ("sampled_links", "violated in 11 of 16 draws"),
+        ("sampled_links", "violated in 11 of 16 draws: max_loss 0 Gb/s"),
     ):
         assert verdicts(failover, name)[0] == verdict
 
@@ -525,10 +531,10 @@ def test_run_and_build_print_the_reference_verdict(tmp_path, capsys):
     lines = [
         "drawn",
         f"  no_draws        held in the healthy reference (0 draws) · healthy 100 Gb/s · {empty}",
-        "  no_draws_lost   violated in the healthy reference (0 draws) "
-        f"· healthy 100 of 104 Gb/s · {empty}",
-        "  reference_lost  violated in the healthy reference (all 4 draws held) "
-        "· healthy 100 of 104 Gb/s · no case loses traffic (that of failed sites is "
+        "  no_draws_lost   violated in the healthy reference (0 draws): "
+        f"max_loss 0 Gb/s · healthy 100 of 104 Gb/s · {empty}",
+        "  reference_lost  violated in the healthy reference (all 4 draws held): "
+        "max_loss 0 Gb/s · healthy 100 of 104 Gb/s · no case loses traffic (that of failed sites is "
         "excused) · BW@90 0.000 · BAC 0.000",
         "                  traffic lost in 0% of draws",
         "                  max_loss 0 Gb/s broken in 0% of draws",
@@ -575,11 +581,11 @@ def test_run_prints_verdict_lines_and_keeps_exit_codes(tmp_path, capsys):
         "  margin_none    scale 1.1",
         "                 66 Gb/s of capacity, 66.6016 needed at 1.11",
         "  none           held",
-        "  sampled_links  violated in 11 of 16 draws",
+        "  sampled_links  violated in 11 of 16 draws: max_loss 0 Gb/s",
         # 11 of 16 draws is 68.75%.
         "                 traffic lost in 68.8% of draws, 30.0% of the offered volume",
         "                 max_loss 0 Gb/s broken in 68.8% of draws",
-        "  under_cut      violated in 1 of 2 cases",
+        "  under_cut      violated in 1 of 2 cases: max_loss 0 Gb/s",
         "                 traffic lost with chance 100%, 30.0% of the offered volume",
         "                 max_loss 0 Gb/s broken with chance 100%",
         "  under_m3       held in 2 of 2 cases",

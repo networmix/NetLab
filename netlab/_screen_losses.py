@@ -105,8 +105,8 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
             facts["limits"] = [
                 {
                     # Records can judge their draws by other limits, or for other demands.
-                    "key": _limit_key(limit_view(item)),
-                    "text": limit_text(limit_view(item)),
+                    "key": _limit_key(limit_view(item.limit, item.unit)),
+                    "text": limit_text(limit_view(item.limit, item.unit)),
                     "broken": _count(item.violation_rate),
                     # A limit of the utilization belongs to the links of all traffic.
                     "priorities": [

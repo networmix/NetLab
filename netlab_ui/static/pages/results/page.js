@@ -30,6 +30,11 @@ export function failureName({ causes, cause_sets: sets, standing }) {
   return [...sets.slice(0, few).map(found => together(found.map(i => causes[i]))), ...sets.length > few ? [text.others(sets.length - few)] : []].join(text.or);
 }
 
+/** A line of NetLab as a sentence. A name of the model at its start, such as finish_by, stays as it is. */
+export const sentence = said => said.replace(/^[a-z](?=[a-z]*\b)/, first => first.toUpperCase());
+/** Whether a placement has only the network without failures. Its answer in words is the whole answer. */
+const alone = list => !list.failures && !list.several_events && !list.time_questions.length;
+
 export function mount(host, app) {
   let asked = null, typing = null;
 
@@ -52,20 +57,27 @@ export function mount(host, app) {
   const missing = ({ loss_recorded: recorded }) => recorded ? text.unsettled : text.notRecorded;
   const missingDuring = ({ loss_recorded: recorded }) => recorded === null ? text.notTimed : recorded ? text.unmoved : text.notRecorded;
 
-  /** Why a question has no answer, or its answer in one line. A question with failures leads to their list. */
+  /** Why a question has no answer, or its answer in words. Below each study of a question with failures is the link to their list. */
   function answer(question, lists, chosen) {
     if (question.status !== "answered") return [element("strong", {}, text.states[question.status] ?? question.status), ...question.messages.map(one => element("p", { class: "note" }, one))];
     const own = lists.filter(one => one.question === question.name || one.time_questions.includes(question.name));
-    if (!own.length) return [...question.text.map(one => element("p", {}, one)), ...question.scales.map(({ study, name, factor, fit }) =>
-      element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: question.name, study: study || null, above: app.href("results", app.state) }) }, text.scale(quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""))];
-    return own.map(list => {
+    const words = lines => lines.map(one => element("p", {}, sentence(one)));
+    // A largest scale leads to the network without failures at it.
+    const scales = own.length ? [] : question.scales.map(({ study, name, factor, fit }) => element("p", {}, element("a", {
+      href: app.href("case", { record: app.state.record, question: question.name, study: study || null, above: app.href("results", app.state) }),
+    }, text.scale(quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""));
+    return [...words(question.text), ...scales, ...own.flatMap(list => {
       const { after, during, convergence } = list.summary, joined = list.time_questions.includes(question.name), shown = isShown(list, chosen);
       const lost = one => one.most > 0 ? text.upTo(percent(one.most)) : percent(0), said = list.several_events ? list.summary.peak_share != null && text.runs.lost(lost({ most: list.summary.peak_share })) : joined && list.question !== question.name ? during && text.moving(lost(during), settled(convergence, list.units.time))
-        : after && text.loss(lost(after), joined && during ? lost(during) : null);
-      return element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null }), "aria-current": shown ? "true" : null },
+        : joined && after && text.loss(lost(after), during ? lost(during) : null);
+      // The words are of the question that the list belongs to, and not of one that only joins it.
+      const { label = null, text: lines = [] } = list.question === question.name ? question.studies[list.study] ?? {} : {};
+      const head = [label ? element("h3", {}, sentence(label)) : "", ...words(lines)];
+      if (alone(list)) return [...head, element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: list.question, study: list.study || null, case: 0 }) }, text.healthy))];
+      return [...head, element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null }), "aria-current": shown ? "true" : null },
         // The figures of the list that is shown stand below.
-        text.kinds[kindOf(list)](list.failures)), said && !shown ? ` ${said}` : "");
-    });
+        text.kinds[kindOf(list)](list.failures)), said && !shown ? ` ${said}` : "")];
+    })];
   }
 
   /** Runs with a history of events. The page of a run shows them. */
@@ -161,7 +173,7 @@ export function mount(host, app) {
     if (list) list.time_only = view.questions.find(one => one.name === list.question).type === "loss_over_time";
     keepFocus(host, () => host.replaceChildren(tables, recordNotice(app, view.notice),
       warnings(view.notice ? view.warnings : [...view.warnings, ...view.issues]), view.notice?.empty ? "" : questions(view),
-      ...chosen ? [element("section", { class: "failures" }, element("h2", {}, text.kinds[kindOf(chosen)](chosen.failures)), ...chosen.several_events ? histories(list, chosen) : [figures(chosen, chosen.units),
+      ...chosen && !alone(chosen) ? [element("section", { class: "failures" }, element("h2", {}, text.kinds[kindOf(chosen)](chosen.failures)), ...chosen.several_events ? histories(list, chosen) : [figures(chosen, chosen.units),
         ...chosen.failures ? [search(list, chosen), ...table(list, chosen)] : [element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, list.healthy ? caseName(list.healthy) : text.healthy)]])] : []));
   }
 

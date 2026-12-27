@@ -981,9 +981,8 @@ class RunReader:
 
     def case(self, options: dict, *, cancel: Callable[[], bool] | None = None) -> dict:
         payload = _encode(options)
-        seconds = (
-            _RUN_DELAY_SECONDS if options.get("loads") is True else INSPECTION_SECONDS
-        )
+        solves = options.get("loads") is True or options.get("late") is True
+        seconds = _RUN_DELAY_SECONDS if solves else INSPECTION_SECONDS
         with self._lock:
             if len(payload) > _MAX_COMMAND_BYTES:
                 error = WorkspaceError(

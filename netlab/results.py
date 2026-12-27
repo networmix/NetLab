@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         ForwardingFailure,
         LoadSizeLimit,
         Model,
+        QuestionLimit,
         Refusal,
         Request,
         RequestNetwork,
@@ -2157,6 +2158,17 @@ class Outcome:
         return None if self._inner is None else self._inner.get("verdict")
 
     @property
+    def _limits(self) -> dict[tuple[str, int | None], QuestionLimit]:
+        """The limits that the question states, by their bound and place in its list."""
+        model = self._model
+        if self.answer is not None:
+            request = self.answer.request
+            assert request is not None
+            model = request.model
+        assert model is not None
+        return limits_by_key(model, self.name)
+
+    @property
     def violations(self) -> tuple[_Data, ...]:
         """Each broken limit of each judged case.
 
@@ -2167,7 +2179,7 @@ class Outcome:
             assert self._model is not None
             if not self._inner.get("violations"):
                 return ()
-            limits = limits_by_key(self._model, self.name)
+            limits = self._limits
             return tuple(
                 {
                     **named_violation(_facts(row), limits),
@@ -2182,7 +2194,7 @@ class Outcome:
 
         request = answer.request
         assert request is not None
-        limits = limits_by_key(request.model, self.name)
+        limits = self._limits
         violations = []
         for witness in answer.violating:
             row = {

@@ -1,0 +1,152 @@
+"""The limits of a question in one case: what breaks them, and which demands are late."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from fractions import Fraction
+from typing import TYPE_CHECKING, Any
+
+from ._limits import limit_unit
+from ._screen_loads import solved_again
+from ._view_summary import limit_text, limit_view
+from .views import _exact
+
+if TYPE_CHECKING:
+    from .results import Case, Delay, Leaf, Outcome, Run
+
+_LATE = 100
+
+
+def limits_view(
+    run: Run, outcome: Outcome, study: int, case: Case, late: bool
+) -> dict | None:
+    """Each limit of the question with its value in the case, or None without a limit.
+
+    ``verdict`` is None for a case that the question does not judge, as one without a
+    weight. ``value`` of a broken limit is what the case has instead. A limit of the
+    delay always has ``within`` and ``offered``, the traffic in time and all of it, and
+    ``late`` the demands that it leaves out. If the record cannot tell them, they are
+    None, ``can_find_late`` is true and ``late`` solves the case again.
+    """
+    stated = outcome._limits
+    if not stated or case.failure is not None:
+        return None
+    broken = {
+        (row["bound"], row.get("key")): row
+        for row in outcome.violations
+        if (row["study"], row["state"], row["case"])
+        == (case.study, case.state, case.index)
+    }
+    delays = {}
+    if case.has_delay_reading:
+        delays = {delay.key: delay for delay in case.delay_within}
+    solved = None
+    rows = []
+    for (bound, key), limit in stated.items():
+        unit = limit_unit(bound, outcome.rate_unit, case.time_unit)
+        row: dict[str, Any] = {
+            "text": limit_text(limit_view(limit, unit)),
+            "bound": bound,
+            "broken": (bound, key) in broken,
+            "value": None,
+        }
+        delay = delays.get(key) if bound == "max_delay" else None
+        if delay is not None:
+            leaves = _covered(run, limit.rows, case)
+            found = _known_late(delay, leaves)
+            if found is None and late:
+                solved = solved or _in_time(run, outcome, study, case)
+                found = _late(leaves, solved, Fraction(limit.limit))
+            row |= _delay_row(delay, found)
+        elif row["broken"]:
+            row["value"] = _exact(broken[bound, key]["value"], unit)
+        rows.append(row)
+    judged = outcome.verdict is not None and (case.index == 0 or case.weight > 0)
+    return {
+        "verdict": ("violated" if broken else "held") if judged else None,
+        "rows": rows,
+    }
+
+
+def _covered(run: Run, chosen: Iterable[int] | None, case: Case) -> list[Leaf]:
+    leaves = [leaf for leaf in case.leaves if leaf.offered.amount]
+    if chosen is None:
+        return leaves
+    assert run.model is not None
+    names = {run.model.demands.addresses[place] for place in chosen}
+    return [leaf for leaf in leaves if leaf.demand in names]
+
+
+def _known_late(delay: Delay, leaves: list[Leaf]) -> list[tuple[Leaf, Fraction]] | None:
+    """The late demands, if all traffic of the group is in time, or none, or it is one flow."""
+    if delay.within is None or delay.offered is None:
+        return []
+    missing = delay.offered.amount - delay.within.amount
+    if not missing:
+        return []
+    if not delay.within.amount or len(leaves) == 1:
+        return [(leaf, min(leaf.offered.amount, missing)) for leaf in leaves]
+    return None
+
+
+def _in_time(
+    run: Run, outcome: Outcome, study: int, case: Case
+) -> dict[tuple[str, int], list[tuple[Fraction, Fraction]]]:
+    """The delay and the rate of what each flow of the case delivers."""
+    answer = outcome._inner
+    assert answer is not None
+    solved, _ = solved_again(run, answer, study, case.index, delay_distribution=True)
+    names = [row["demand"] for row in case._case["demands"]]
+    bins = defaultdict(list)
+    readings = solved.studies[0].output("delay_distribution", int(case.index != 0))
+    assert isinstance(readings, tuple)
+    for reading in readings:
+        for part in reading.value.bins:
+            bins[names[reading.position], reading.expansion].append(
+                (Fraction(part.delay), part.delivered_units * solved.q)
+            )
+    return bins
+
+
+def _late(
+    leaves: list[Leaf],
+    delivered: Mapping[tuple[str, int], list[tuple[Fraction, Fraction]]],
+    limit: Fraction,
+) -> list[tuple[Leaf, Fraction]]:
+    found = []
+    for leaf in leaves:
+        parts = delivered.get((leaf.demand, leaf.expansion), ())
+        in_time = sum((rate for delay, rate in parts if delay <= limit), Fraction())
+        if missing := leaf.offered.amount - in_time:
+            found.append((leaf, missing))
+    return found
+
+
+def _delay_row(delay: Delay, late: list[tuple[Leaf, Fraction]] | None) -> dict:
+    if delay.within is None or delay.offered is None:
+        refusal = delay.refusal or {}
+        return {"within": None, "offered": None, "reason": refusal.get("message")}
+    unit = delay.offered.unit
+    view: dict[str, Any] = {
+        "within": _exact(delay.within.amount, unit),
+        "offered": _exact(delay.offered.amount, unit),
+        "late": None,
+        "can_find_late": late is None,
+    }
+    if late is not None:
+        late = sorted(late, key=lambda one: -one[1])
+        view["late"] = {
+            "total": len(late),
+            "rows": [
+                {
+                    "leaf": [leaf.demand, leaf.expansion],
+                    "from": list(leaf.sources),
+                    "to": list(leaf.destinations),
+                    "offered": _exact(leaf.offered.amount, unit),
+                    "late": _exact(rate, unit),
+                }
+                for leaf, rate in late[:_LATE]
+            ],
+        }
+    return view

@@ -2367,7 +2367,11 @@ class RunExplorer:
         query: str = "",
         limit: int = 50,
     ) -> dict:
-        """Return every question with its status, and one list of failures.
+        """Return every question with its answer, and one list of failures.
+
+        ``text`` of a question has its answer in the words of `summary_view`. Each
+        study of a ``placement`` has its own in ``studies``, with a ``label`` if there
+        are several, in the order of ``study`` in ``lists``.
 
         ``lists`` names the lists: one for each study of a ``placement`` or
         ``loss_over_time`` question. A run over time joins the case of a placement
@@ -2414,6 +2418,7 @@ class RunExplorer:
         run: int | None = None,
         at: str | None = None,
         failure_group: str | None = None,
+        late: bool = False,
     ) -> dict:
         """Return one failure of a list, with its neighbors and its course over time.
 
@@ -2430,9 +2435,21 @@ class RunExplorer:
         down. What the run did not record is ``None``. ``failure_group`` is the key of a
         group of alike failures, as in a row of the table of demands. ``group`` then
         names its nodes and wires.
+
+        ``limits`` of a placement has its ``verdict`` in the case and a row for each
+        limit: whether it is ``broken`` and by which ``value``. A limit of the delay has
+        the traffic ``within`` it and the demands that miss it, ``late``. If the record
+        cannot tell these, ``can_find_late`` is true and ``late=True`` solves the case
+        again.
         """
         return self._failure_reader().failure(
-            question, study, case=case, run=run, at=at, failure_group=failure_group
+            question,
+            study,
+            case=case,
+            run=run,
+            at=at,
+            failure_group=failure_group,
+            late=late,
         )
 
     def failure_moment(

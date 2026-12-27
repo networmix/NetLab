@@ -12,6 +12,8 @@
 .rows .opens:hover { background: var(--hover); }
 .rows .opens a { text-decoration: none; }
 .questions { max-width: 960px; }
+.questions thead th { overflow-wrap: normal; }
+.questions h3:not(:first-child) { margin-top: var(--space-3); }
 .questions a[aria-current] { font-weight: 600; text-decoration: none; }
 .warnings { margin-bottom: var(--space-4); padding: var(--space-2) var(--space-4); border: 1px solid var(--warn-line); border-radius: var(--round); background: var(--warn-light); overflow-wrap: anywhere; }
 .warnings summary { cursor: pointer; }

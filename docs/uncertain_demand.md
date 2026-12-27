@@ -40,7 +40,7 @@ The output for the first row, with the link of 100 Gb/s, is:
 
 ```text
 uncertain_demand-1 capacity=100
-  risk  violated in 105 of 1000 draws · healthy 80 Gb/s
+  risk  violated in 105 of 1000 draws: max_loss_ratio 1% · healthy 80 Gb/s
         traffic lost in 11.7% of draws (95% interval 9.8% to 13.9%), 1.4% of the offered volume · 90% of draws with positive demand deliver at least 98.7% of their demand
         max_loss_ratio 1% broken in 10.5% of draws (95% interval 8.7% to 12.6%)
         uncertain demand: traffic lognormal, sigma 0.2

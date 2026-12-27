@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from .results import _NO_FEASIBLE_SCALE, _load_directions, _remaining
 
 if TYPE_CHECKING:
-    from netlab_model import Request
+    from netlab_model import Answer, Request
 
     from ._screen_data import Object
     from .results import Run
@@ -117,9 +117,10 @@ def _agreement(
     } == {row["demand"]: _amounts(row, _AMOUNTS, new_q) for row in new["demands"]}
 
 
-def _collect(
-    request: Request, answer: Object, study_index: int, index: int
-) -> list[Object]:
+def _solve(
+    request: Request, answer: Object, study_index: int, index: int, **outputs: bool
+) -> tuple[Answer, Object]:
+    """Solve a case again and check that its placement is the recorded one."""
     from netlab_model import attach, project_placement_case
     from ngraph import Outputs
     from ngraph.frontend import run
@@ -133,13 +134,29 @@ def _collect(
         selected = replace(selected, type="placement", scale=Fraction(case["scale"]))
     if selected.replays or "failed" in case:
         raise ValueError("The selected case has no computed placement to replay")
-    result = run(selected, workers=1, outputs=Outputs(loads=True), evidence=True)
+    result = run(selected, workers=1, outputs=Outputs(**outputs), evidence=True)
     modeled = attach(request.model, selected, result)
     recomputed = project_placement_case(modeled, 0, int(index != 0))
     if modeled.rate_unit != answer["rate_unit"] or not _agreement(
         case, recomputed, Fraction(answer["q"]), modeled.q, search
     ):
         raise ValueError("Replay disagrees with the recorded placement")
+    return modeled, recomputed
+
+
+def solved_again(
+    run: Run, answer: Object, study_index: int, index: int, **outputs: bool
+) -> tuple[Answer, Object]:
+    """Solve a case of a record again with further readings."""
+    return _solve(
+        _request(run, answer["question"]), answer, study_index, index, **outputs
+    )
+
+
+def _collect(
+    request: Request, answer: Object, study_index: int, index: int
+) -> list[Object]:
+    _, recomputed = _solve(request, answer, study_index, index, loads=True)
     return [
         dict(scope=row["scope"], loads=row["loads"]) for row in recomputed["scopes"]
     ]

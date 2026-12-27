@@ -13,6 +13,7 @@ from math import inf
 from typing import TYPE_CHECKING, Any
 
 from ._comparison import row_reason
+from ._limits import limit_label, limit_unit
 from ._time_work import element_name
 from ._view_work import (
     campaigns_view,
@@ -46,6 +47,8 @@ from .views import (
 )
 
 if TYPE_CHECKING:
+    from netlab_model import QuestionLimit
+
     from .jobs import ModelJob
     from .metrics.losses import ClassLosses, EventShare, LimitLosses, PlacementLosses
     from .metrics.model import StaticStudy
@@ -280,6 +283,18 @@ def loss_cause(path: Fraction, capacity: Fraction, unit: str) -> str | None:
     return "no path" if path else "not enough capacity" if capacity else None
 
 
+def _broken_text(outcome: Outcome, study: StaticStudy) -> str:
+    """Name each limit that some case of the study breaks."""
+    limits, names = outcome._limits, []
+    for bound, key in dict.fromkeys(
+        (row["bound"], row.get("key")) for row in study._violations
+    ):
+        time = study.judged_cases[0].time_unit
+        unit = limit_unit(bound, outcome.rate_unit, time)
+        names.append(limit_text(limit_view(limits[bound, key], unit)))
+    return ", ".join(names)
+
+
 def _verdict_text(study: StaticStudy) -> str:
     judged, broken = study.judged_cases, study.violated_cases
     verdict = "violated" if broken else "held"
@@ -301,14 +316,17 @@ def _verdict_text(study: StaticStudy) -> str:
     return f"{verdict} in {count} of {len(judged)} cases"
 
 
-def _delay_text(case: Case, view: Mapping, delay: Delay) -> str:
+def _delay_text(case: Case, view: Mapping, delay: Delay, several: bool) -> str:
     assert delay.within is not None and delay.offered is not None
     group = "" if delay.demands is None else f" for {delay.demands}"
-    return (
-        f" (worst: case {view['ref']['offset']}, {_case_causes(case, view)}; "
+    said = (
         f"{delay.within.amount} of {delay.offered.amount} {delay.offered.unit}{group} "
-        f"within {delay.limit.amount} {delay.limit.unit})"
+        f"within {delay.limit.amount} {delay.limit.unit}"
     )
+    if not several:
+        return f" · {said}"
+    causes = _case_causes(case, view)
+    return f" (worst: case {view['ref']['offset']}, {causes}; {said})"
 
 
 def _draw_losses(
@@ -364,6 +382,8 @@ def _placement_study(
     if outcome.verdict is not None:
         text = _verdict_text(study)
         broken = study.violated_cases
+        if broken:
+            text += f": {_broken_text(outcome, study)}"
         view["verdict"] = "violated" if broken else "held"
         view["violated"] = {
             "healthy_reference": healthy_state
@@ -373,7 +393,7 @@ def _placement_study(
             "weight": _exact(Fraction(sum(case.weight for case in broken))),
         }
         case, delay = study.worst_delay_case, study.worst_delay
-        if len(judged) > 1 and case is not None and delay is not None:
+        if case is not None and delay is not None:
             causes, omitted = _cause_preview(case.causes)
             view["worst_delay"] = worst_delay = {
                 "ref": _case_ref(case, offsets[id(case)]),
@@ -381,7 +401,7 @@ def _placement_study(
                 "causes_omitted": omitted,
                 **_fields(delay, "key", "demands", "limit", "within", "offered"),
             }
-            text += _delay_text(case, worst_delay, delay)
+            text += _delay_text(case, worst_delay, delay, len(judged) > 1)
         parts.append(text)
     weighted = [case for case in judged if case.weight > 0]
     answered = [case for case in weighted if case.failure is None]
@@ -503,14 +523,12 @@ def share_view(share: EventShare) -> dict:
     }
 
 
-def limit_view(row: LimitLosses) -> dict:
-    from ._limits import limit_label
-
+def limit_view(limit: QuestionLimit, unit: str | None) -> dict:
     return {
-        "bound": row.limit.bound,
-        "key": row.limit.key,
-        "demands": limit_label(row.limit),
-        "limit": _exact(Fraction(row.limit.limit), row.unit),
+        "bound": limit.bound,
+        "key": limit.key,
+        "demands": limit_label(limit),
+        "limit": _exact(Fraction(limit.limit), unit),
     }
 
 
@@ -594,7 +612,7 @@ def losses_view(losses: PlacementLosses, levels: Iterable[float]) -> dict:
 
     def limit(row: LimitLosses) -> dict:
         view = {
-            **limit_view(row),
+            **limit_view(row.limit, row.unit),
             "covers": None if row.demands is None else list(row.demands),
             "violation_rate": share_view(row.violation_rate),
         }
@@ -700,18 +718,25 @@ def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
     }
 
 
-def _placement(outcome: Outcome, report: Mapping) -> dict:
+def _placement_studies(
+    outcome: Outcome, report: Mapping
+) -> Iterator[tuple[dict, str | None, list[str]]]:
+    """Each study with its label, if the question has several, and its answer."""
     offsets = {id(case): offset for offset, case in enumerate(outcome.cases)}
-    studies, text = [], []
     several = len(outcome.static_studies) > 1
     for study in outcome.static_studies:
         view, line = _placement_study(outcome, study, offsets)
-        studies.append(view)
-        label = _study_label(study.name, study.state).strip()
+        label = _study_label(study.name, study.state).strip() if several else None
         view["draw_losses"], lines = _draw_losses(outcome, study, report)
         view["short_plans"] = short = _short_plans(study, offsets)
-        lines = [line, *([short["text"]] if short["text"] else []), *lines]
-        text.extend(f"{label}: {item}" if several else item for item in lines)
+        yield view, label, [line, *([short["text"]] if short["text"] else []), *lines]
+
+
+def _placement(outcome: Outcome, report: Mapping) -> dict:
+    studies, text = [], []
+    for view, label, lines in _placement_studies(outcome, report):
+        studies.append(view)
+        text.extend(f"{label}: {item}" if label else item for item in lines)
     drawn = drawn_text(outcome.drawn_scales)
     if drawn is not None:
         text.append(f"uncertain demand: {drawn}")
@@ -817,8 +842,8 @@ def bottleneck_lines(view: Mapping) -> list[str]:
     if crossed:
         needed, *load = crossed
         lines.append(
-            f"at {view['scale']['text']}: {needed} must cross"
-            + "".join(f", {text} cross" for text in load)
+            f"at {view['scale']['text']}: {needed} {unit} must cross"
+            + "".join(f", {text} {unit} cross" for text in load)
         )
     return lines
 
@@ -1181,7 +1206,15 @@ def _listed(part: Mapping) -> Iterator[str]:
 
 
 def _time(outcome: Outcome) -> dict:
-    """Describe the run that tells the answer, and name it among several."""
+    view, answer, details = _time_parts(outcome)
+    return {**view, "text": [*answer, *details]}
+
+
+def _time_parts(outcome: Outcome) -> tuple[dict, list[str], list[str]]:
+    """Describe the run that tells the answer, and name it among several.
+
+    The lines of the answer say what is lost and when the work ends. The details follow.
+    """
     studies = outcome.time_studies
     places = {
         id(run): (study_index, run_index)
@@ -1191,7 +1224,7 @@ def _time(outcome: Outcome) -> dict:
     runs = [run for study in studies for run in study.runs if run.weight]
     run = _telling_run(runs)
     if run is None:
-        return {"shown": None, "run_count": 0, "text": ["no answer: 0 draws"]}
+        return {"shown": None, "run_count": 0}, ["no answer: 0 draws"], []
     stopped = [run for run in runs if not run.complete]
     line, state, names = loss_text(run), _loss_state(run), _time_causes(run)
     causes, omitted = names[:3], len(names[3:])
@@ -1223,7 +1256,7 @@ def _time(outcome: Outcome) -> dict:
         for study in studies
         if (view := finish_view(study)) is not None
     ]
-    return {
+    view = {
         "shown": {
             "ref": _time_ref(outcome, run, *places[id(run)]),
             "role": role,
@@ -1248,19 +1281,22 @@ def _time(outcome: Outcome) -> dict:
         "draw_seeds": [_integer(seed) for seed in outcome.failure_seeds],
         "run_count": len(runs),
         "incomplete_run_count": len(stopped),
-        "text": [
-            line,
-            *([lost_for["text"]] if lost_for else []),
-            *(
-                (f"{item['study']}: " if len(finishes) > 1 and item["study"] else "")
-                + item["text"]
-                for item in finishes
-            ),
-            *work_lines(run, work, health, campaigns),
-            *_tunnel_lines(tunnels),
-            *loss_places(run),
-        ],
     }
+    answer = [
+        line,
+        *([lost_for["text"]] if lost_for else []),
+        *(
+            (f"{item['study']}: " if len(finishes) > 1 and item["study"] else "")
+            + item["text"]
+            for item in finishes
+        ),
+    ]
+    details = [
+        *work_lines(run, work, health, campaigns),
+        *_tunnel_lines(tunnels),
+        *loss_places(run),
+    ]
+    return view, answer, details
 
 
 # A run
@@ -1283,6 +1319,27 @@ def _question(outcome: Outcome, report: Mapping) -> dict:
         "loss_over_time": _time,
     }
     return {**header, **readers[outcome.type](outcome)}
+
+
+def answer_text(outcome: Outcome, report: Mapping) -> dict:
+    """The answer of a question in words, and that of each study of a placement.
+
+    The lines are those of `summary_view`, without the tables of a run over time.
+    """
+    if outcome.type == "placement":
+        drawn = drawn_text(outcome.drawn_scales)
+        return {
+            "text": [f"uncertain demand: {drawn}"] if drawn else [],
+            "studies": [
+                {"label": label, "text": lines}
+                for _, label, lines in _placement_studies(outcome, report)
+            ],
+        }
+    if outcome.type == "loss_over_time":
+        _, text, _ = _time_parts(outcome)
+    else:
+        text = (_scale if outcome.type == "max_scale" else _flow)(outcome)["text"]
+    return {"text": text, "studies": []}
 
 
 def _gate_only(run: Run) -> list[str]:

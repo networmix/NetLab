@@ -4,7 +4,7 @@
 // after or an exact time of the run), event (a time of the event that before and after mean, in a run with several),
 // tab, node (its forwarding table), place (its nodes, or those of a group), cable (its links), demand (its path, by name:number or by its name), failure_group (its elements are
 // marked), link, layer (the color of the map), hide and stacked (what lies over the map, as on the page of a model),
-// loads (compute them), find (words to look for in the tables), all (every demand that loses traffic), above (the
+// loads (compute them), late (find the demands that miss a limit of the delay), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { readAddress } from "../../frame/address.js";
@@ -17,7 +17,7 @@ import { wireKey } from "../../map/network.js";
 import { metric } from "../../metrics/metric.js";
 import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
 import { quantityText } from "../../quantity.js";
-import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
+import { demandsPanel, leafKey, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
 import { groupOf, isCable, sharedName } from "./objects.js";
 import { caseName, caseWord, causeName, failureName } from "../results/page.js";
@@ -28,7 +28,7 @@ import { createTimeline } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
 const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
-const own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "place", "cable", "layer", "hide", "stacked", "loads", "find", "all", "above"];
+const own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "place", "cable", "layer", "hide", "stacked", "loads", "late", "find", "all", "above"];
 
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
@@ -156,13 +156,13 @@ export function mount(host, app) {
     const title = element("h1", {}, known.failure.time?.part ? inDraw(row, eventsOf(known.failure.time, known.failure.units.time)) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : known.failure.scale ? resultsText.scale(quantityText(known.failure.scale.factor, "ratio"), known.failure.scale.fit) : healthy || !row.causes.length ? caseName(row) : text.title(caseName(row), row.cause_sets ? 1 : row.causes.length));
     const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const above = back(app.state) ?? results();
-    const { weight, same_loss: same, demand_factors: factors } = known.failure, one = caseWord(known.failure.kind), counts = [
+    const { weight, same_loss: same, demand_factors: factors, limits } = known.failure, one = caseWord(known.failure.kind), counts = [
       ...factors?.total === 1 ? [text.factors.of(factors.rows[0].address, quantityText(factors.rows[0].factor, "ratio"))] : row.draw?.traffic ? [text.factors.traffic(quantityText(row.draw.traffic, "ratio"))] : [],
       ...weight ? [tip(element("span", {}, [weight.kind === "occurrences" ? text.weight.draws(weight.amount, weight.total) : text.weight.chance(percent(weight.share)), weight.study].filter(Boolean).join(" ")), text.weight.tip)] : [],
       ...same?.next ? [element("a", { href: to(same.next) }, text.sameLoss(same.failures, one))] : [],
     ];
     return [upLink(app, above, known.failure.scale && above.page === "results" ? text.scale.back : text.from[above.page] ?? text.back[one]), mark, element("div", { class: "head" }, title,
-      rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back[one] }, go(previous, "‹", text.previous(one)), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next(one)))), counts.length ? element("p", { class: "note counts" }, ...counts.flatMap((one, i) => i ? [" · ", one] : [one])) : "", factors?.total > 1 ? drawnDemands(factors) : ""];
+      rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back[one] }, go(previous, "‹", text.previous(one)), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next(one)))), counts.length ? element("p", { class: "note counts" }, ...counts.flatMap((one, i) => i ? [" · ", one] : [one])) : "", limits?.verdict ? element("p", { class: `verdict ${limits.verdict}` }, verdictOf(limits)) : "", factors?.total > 1 ? drawnDemands(factors) : ""];
   }
   /** What each drawn demand offers in this draw, against its mean. */
   const drawnDemands = ({ total, rows }) => element("details", { class: "history" }, element("summary", {}, text.factors.title(total)),
@@ -219,10 +219,13 @@ export function mount(host, app) {
     return app.href("case", next);
   }
 
+  /** A verdict is of the state that a placement judges: after convergence, or without failures if nothing failed. */
+  const isJudged = now => now === (known.failure.is_healthy ? "before" : "after");
+
   function panel(state, now) {
     const { failure, moment, network } = known, tab = chosenTab(partsOf(failure), state), enter = () => map.open(placeOf(map.index, { kind: "nodes", address: groupOf(network, state.place) })), all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, leaves, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
     const panels = {
-      limit: () => limitPanel({ ...all, scale: failure.scale, chosen: state.link }), loss: () => lossPanel({ ...all, chosen: state.demand, drawn: Boolean(failure.row.draw) }), demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, place: state.place, enter }),
+      limit: () => limitPanel({ ...all, scale: failure.scale, chosen: state.link }), loss: () => [...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: state.demand, findLate: () => app.move({ late: 1 }) }), ...lossPanel({ ...all, chosen: state.demand, drawn: Boolean(failure.row.draw) })], demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, place: state.place, enter }),
       links: () => linksPanel({ ...all, chosen: state.link, cable: state.cable, either: failure.row.cause_sets && failureName(failure.row), compute: () => app.move({ loads: 1 }) }),
     };
     return panels[tab]();
@@ -313,7 +316,7 @@ export function mount(host, app) {
 
   async function show(state, visit) {
     shown = visit;
-    const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state);
+    const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state) + (state.late ? "|late" : "");
     // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
     waits(Boolean(known.key) && known.key !== key);
     clearTimeout(waiting);
@@ -346,7 +349,7 @@ export function mount(host, app) {
     finder ??= createFinder({ network: known.network, choose: move, demands: (query, limit) => shown.request("/screens/record", { id: known.id, revision: known.revision, view: "failure_demands", ...asks(app.state), query, limit }) });
     if (known.key !== key || !isIn(chosen, known.failure.time)) {
       let failure;
-      try { failure = await visit(ask("failure", { ...named, ...chosen ? { at: chosen } : {}, ...group ? { failure_group: group } : {} })); } catch (error) {
+      try { failure = await visit(ask("failure", { ...named, ...chosen ? { at: chosen } : {}, ...group ? { failure_group: group } : {}, ...state.late ? { late: true } : {} })); } catch (error) {
         // The case that was shown does not stay under the address of one that is refused.
         if (error.name !== "AbortError") { clear(); host.replaceChildren(upLink(app, up(state), text.scale.back)); }
         throw error;

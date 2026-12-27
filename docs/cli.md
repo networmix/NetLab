@@ -105,10 +105,10 @@ netlab run tests/data/models/failover.yaml --question under_cut \
 failover
   margin_m3      scale 1.1 (worst: case 0, no failure) · bottleneck: M1, out, 1 corridor
                  66 Gb/s of capacity, 66.6016 needed at 1.11
-  sampled_links  violated in 11 of 16 draws · healthy 100 Gb/s · worst 10 (lost 90%), case 4 · BW@90 0.400 · BAC 0.700
+  sampled_links  violated in 11 of 16 draws: max_loss 0 Gb/s · healthy 100 Gb/s · worst 10 (lost 90%), case 4 · BW@90 0.400 · BAC 0.700
                  traffic lost in 68.8% of draws, 30.0% of the offered volume · 90% of draws with positive demand deliver at least 40.0% of their demand
                  max_loss 0 Gb/s broken in 68.8% of draws
-  under_cut      violated in 1 of 2 cases · healthy 100 Gb/s · worst 70 (lost 30%), case 1 · BW@90 0.700 · BAC 0.700
+  under_cut      violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 100 Gb/s · worst 70 (lost 30%), case 1 · BW@90 0.700 · BAC 0.700
                  traffic lost with chance 100%, 30.0% of the offered volume · cases with positive demand deliver at least 70.0% of it with chance 90%
                  max_loss 0 Gb/s broken with chance 100%
   build/cli/records/failover.run.json
@@ -119,7 +119,7 @@ not have is left out or replaced by the reason.
 
 | Part | Meaning |
 | --- | --- |
-| `violated in 1 of 2 cases` | The verdict of NetLab-Model, for a question with a bound. |
+| `violated in 1 of 2 cases: max_loss 0 Gb/s` | The verdict of NetLab-Model, for a question with a bound, and each bound that some case breaks. |
 | `healthy 100 Gb/s` | The delivery with nothing failed, or `healthy 90 of 100 Gb/s` if it is less than the offer. If a question replays a table from a network with failures, only `worst` is shown. |
 | `worst 70 (lost 30%), case 1` | The case with the greatest total loss among those with a positive weight, and the first one in a tie. Open it with `netlab inspect RECORD --question NAME --case 1`. |
 | `no case loses traffic` | Every case with a positive weight delivers its whole offer. Traffic from or to a failed site is excused from the offer but can lower `BW@90` and `BAC` ([why](../metrics.md#loss-of-a-failed-site)). |
@@ -132,17 +132,18 @@ A question with several failure sets or maintenance states has a line for each. 
 verdict counts draws if the study is drawn, and otherwise the judged cases if there is
 more than one. The healthy network of a drawn study is judged too, although it is not a
 draw. If it breaks a bound, or if the study has no draws, the line says so and counts
-the draws separately, as in `violated in the healthy reference (all 4 draws held)` or
+the draws separately, as in
+`violated in the healthy reference (all 4 draws held): max_loss 0 Gb/s` or
 `held in the healthy reference (0 draws)`. A violated bound is an answer and does not
 change the exit code. [Verdicts in a model
 study](../metrics.md#verdicts-in-a-model-study) has the rules.
 
-If a question has `max_delay` and several judged cases, the verdict also names the case
-and the group of demands with the smallest share of traffic within the limit. The
+If a question has `max_delay`, the line has the smallest share of traffic within the
+limit, and with several judged cases also the case and the group of demands. The
 `ny-chi-10ms` question of `tests/data/models/delay_bound.yaml` starts with
 
 ```text
-  ny-chi-10ms  violated in 3 of 8 cases (worst: case 3, physical NYC-ATL down, physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi within 10 ms)
+  ny-chi-10ms  violated in 3 of 8 cases: max_delay 10 ms for ny-chi (worst: case 3, physical NYC-ATL down, physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi within 10 ms)
 ```
 
 A `loss_over_time` question needs [NetLab-Sim](time_runs.md). Its line gives the volume
@@ -178,7 +179,7 @@ prints:
   two_sets  scale 1.12 (worst: case 1 under mb-down, link mb down)
             healthy scale 1.25 · bottleneck not established: no boundary between places rules out the next step
             nearest: M, out: 190 Gb/s of capacity allow 2.37
-            at 1.25: 100 must cross, 100 cross
+            at 1.25: 100 Gb/s must cross, 100 Gb/s cross
             under mb-down: scale 1.12
             under mc-down: scale 1.25
 ```
@@ -204,7 +205,7 @@ or a site that belongs to none. A corridor is all links between two places.
 | `bottleneck not established` | The search found no proof and could not rule one out within its work or numerical limits. |
 | `no boundary between places rules out the next step` | No group of places has to send or receive more than its links to the others carry, so the limit has another cause. The search does not name it. It can be the rules of the paths, the way traffic is placed, several corridors together or links inside a place. |
 | `nearest: M, out: 190 Gb/s of capacity allow 2.37` | The boundary found that is closest to its limit, and the last step of the search that it allows. Among the boundaries found that first fall short at the same step, NetLab chooses the one with the smallest capacity as a share of the traffic that must cross it at that step. Something else stops the network before it, such as the split over equal paths. |
-| `at 1.25: 100 must cross, 100 cross` | What has to cross the nearest boundary at the scale that fits, and the recorded load over it. Traffic that only passes through can make the second number larger. |
+| `at 1.25: 100 Gb/s must cross, 100 Gb/s cross` | What has to cross the nearest boundary at the scale that fits, and the recorded load over it. Traffic that only passes through can make the second number larger. |
 
 A search that ends at `up_to` or fits every multiple names no bottleneck.
 

@@ -211,10 +211,10 @@ in time, and lost traffic is not.
 
 `case.delay_within` has a `Delay` for each group with its limit and the rates offered,
 delivered and delivered in time, or the refusal of the group. `Delay.share` is the
-rate in time divided by the offer. `netlab run` names the case and group with the
-smallest share in each study that judges several cases. Groups without an offer or
-with a refusal are left out, and the first case and then the first group wins a tie.
-The healthy reference can be the worst case even if it has no weight.
+rate in time divided by the offer. `netlab run` gives the smallest share of each
+study, and names its case and group if several cases are judged. Groups without an
+offer or with a refusal are left out, and the first case and then the first group wins
+a tie. The healthy reference can be the worst case even if it has no weight.
 
 In [delay_bound.yaml](tests/data/models/delay_bound.yaml) New York sends 80 Gb/s to
 Chicago through Cleveland (6.5 ms, metric 20), Pittsburgh (6.8 ms, 30) or Atlanta

@@ -6,12 +6,12 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { recordNotice, recordStatus } from "../../../netlab_ui/static/frame/record.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
-import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/pages/case/panels.js";
+import { demandsPanel, leafKey, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, readLeaf, verdictOf } from "../../../netlab_ui/static/pages/case/panels.js";
 import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
 import { cableCard, groupOf, linkCard, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
 import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
-import { caseName, caseWord, failureName } from "../../../netlab_ui/static/pages/results/page.js";
+import { caseName, caseWord, failureName, sentence } from "../../../netlab_ui/static/pages/results/page.js";
 import "./document.mjs";
 
 test("the time of a mark or of an address need not be one that the part of a run has", () => {
@@ -371,4 +371,32 @@ test("the end of a proposal stops its check", async () => {
   proposal.end();
   await work;
   assert.deepEqual([asked[0].signal.aborted, steps], [true, ["checking"]]);
+});
+
+test("a case starts with its limits, and names the demands that are late", () => {
+  const rate = approx => ({ approx, unit: "Gb/s" }), flow = (name, late) => ({ leaf: [name, 0], from: ["A"], to: ["B"], offered: rate(10), late: rate(late) });
+  const rows = [
+    { text: "max_loss 5 Gb/s", broken: true, value: rate(9) }, { text: "max_utilization 80%", broken: false, value: null },
+    { text: "max_delay 2 ms", broken: true, value: null, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
+  ];
+  const said = shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows } }));
+  assert.equal(verdictOf({ verdict: "violated", rows }), "Limits violated: max_loss 5 Gb/s, max_delay 2 ms");
+  assert.equal(verdictOf({ verdict: "held", rows: [rows[1]] }), "Limits held");
+  assert.match(said, /max_loss 5 Gb\/sviolated9 Gb\/smax_utilization 80%heldmax_delay 2 msviolated14 of 38 Gb\/s in time/);
+  // Both demands go from A to B, so their names tell them apart.
+  assert.match(said, /Late, max_delay 2 ms.*A → B first1010A → B second104/);
+  const unknown = { ...rows[2], late: null, can_find_late: true };
+  assert.match(shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows: [unknown] } })), /Find late demands$/);
+  assert.deepEqual(limitsPanel({ ...parts, limits: null }), []);
+});
+
+test("lost demands with the same ends have their names", () => {
+  const lost = (name, to) => ({ leaf: [name, 0], from: ["A"], to: [to], healthy: 1, delivered: 0, lost: 1, loss: {} });
+  const demands = { rows: [lost("first", "B"), lost("second", "B"), lost("third", "C")], found: 3, total: 3 };
+  const said = shown(lossPanel({ ...parts, moment: { demands, places: [], reasons: null, down: { wires: [], nodes: [], physical: [] } } }));
+  assert.match(said, /A → B first.*A → B second.*A → C\d/);
+});
+
+test("a line of an answer begins as a sentence, and a name of the model stays as it is", () => {
+  assert.deepEqual(["violated: max_loss 5 Gb/s", "finish_by 1 h: met", "14 of 38 Gb/s"].map(sentence), ["Violated: max_loss 5 Gb/s", "finish_by 1 h: met", "14 of 38 Gb/s"]);
 });

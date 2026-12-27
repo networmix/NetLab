@@ -1315,3 +1315,85 @@ def test_a_replayed_table_says_what_is_out_of_service(tmp_path):
     assert row["standing"] == "link p down"
     assert explorer.failure("controlled", case=row["case"])["ask"] is None
     assert explorer.failures(query="link p")["list"]["found"] == 1
+
+
+# `fast` takes 1 ms, `slow` 5 ms, and `twin` is divided between 1 ms and 5 ms.
+_DELAYS = """
+units: {rate: Gb/s, time: ms, resolution: 1}
+network:
+  nodes: {A: {}, B: {}, C: {}, D: {}}
+  links:
+    ab: {ends: [A, B], capacity: 100, metric: 1, delay: 1}
+    ac: {ends: [A, C], capacity: 100, metric: 1, delay: 5}
+    ad-1: {ends: [A, D], capacity: 100, metric: 1, delay: 1}
+    ad-2: {ends: [A, D], capacity: 100, metric: 1, delay: 5}
+domains:
+  all: {nodes: "**", forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  fast: {source: A, destination: B, rate: 10}
+  slow: {source: A, destination: C, rate: 20}
+  twin: {source: A, destination: D, rate: 8}
+questions:
+  near:
+    type: placement
+    demands: "**"
+    max_loss: 5
+    delay_percentile: 100
+    max_delay: [{demands: "**", limit: 2}, {demands: slow, limit: 6}]
+"""
+
+
+def test_the_limits_of_a_case_have_what_breaks_them(tmp_path):
+    view = _publish(tmp_path, yaml.safe_load(_DELAYS))
+    (question,) = view.failures()["questions"]
+    (study,) = question["studies"]
+    broken = "violated: max_delay 2 ms for ** · 14 of 38 Gb/s for ** within 2 ms"
+    assert study["text"][0].startswith(broken)
+
+    limits = view.failure("near", case=0)["limits"]
+    loss, group, slow = limits["rows"]
+    assert limits["verdict"] == "violated"
+    assert (loss["text"], loss["broken"], loss["value"]) == (
+        "max_loss 5 Gb/s",
+        False,
+        None,
+    )
+    assert (slow["text"], slow["broken"]) == ("max_delay 6 ms for slow", False)
+    assert slow["late"] == {"total": 0, "rows": []}
+    # The record has the traffic in time of all demands together, not of each one.
+    assert (group["text"], group["broken"]) == ("max_delay 2 ms for **", True)
+    assert [group[key]["exact"] for key in ("within", "offered")] == ["14/1", "38/1"]
+    assert (group["late"], group["can_find_late"]) == (None, True)
+    group = view.failure("near", case=0, late=True)["limits"]["rows"][1]
+    assert not group["can_find_late"]
+    assert [
+        (row["leaf"], row["from"], row["to"], row["offered"]["exact"], row["late"])
+        for row in group["late"]["rows"]
+    ] == [
+        (
+            ["slow", 0],
+            ["A"],
+            ["C"],
+            "20/1",
+            {"exact": "20/1", "approx": 20.0, "unit": "Gb/s"},
+        ),
+        (
+            ["twin", 0],
+            ["A"],
+            ["D"],
+            "8/1",
+            {"exact": "4/1", "approx": 4.0, "unit": "Gb/s"},
+        ),
+    ]
+
+
+def test_a_case_without_limits_has_no_verdict(small):
+    assert small.failure("static", case=1)["limits"] is None
+    assert small.failure("growth")["limits"] is None
+    assert small.failure("timed", run=0)["limits"] is None
+
+
+def test_every_question_says_its_answer_in_words(small):
+    said = {one["name"]: one for one in small.failures()["questions"]}
+    assert all(one["text"] or one["studies"] for one in said.values())
+    assert said["growth"]["text"][0].startswith("scale 1.25")

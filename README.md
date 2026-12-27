@@ -114,13 +114,13 @@ rerouted
   single-link  held in 2 of 2 cases · healthy 80 Gb/s · no case loses traffic · BW@90 1.000 · BAC 1.000
   records/rerouted.run.json
 shared
-  duct-cut     violated in 1 of 2 cases · healthy 80 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
+  duct-cut     violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 80 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
                traffic lost with chance 100%, 100% of the offered volume · cases with positive demand deliver at least 0% of it with chance 90%
                max_loss 0 Gb/s broken with chance 100%
   single-link  held in 2 of 2 cases · healthy 80 Gb/s · no case loses traffic · BW@90 1.000 · BAC 1.000
   records/shared.run.json
 upgraded
-  duct-cut     violated in 1 of 2 cases · healthy 80 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
+  duct-cut     violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 80 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
                traffic lost with chance 100%, 100% of the offered volume · cases with positive demand deliver at least 0% of it with chance 90%
                max_loss 0 Gb/s broken with chance 100%
   single-link  held in 2 of 2 cases · healthy 80 Gb/s · no case loses traffic · BW@90 1.000 · BAC 1.000

@@ -42,10 +42,10 @@ netlab run sites.yaml --output-dir build/patterns
 
 ```text
 sites
-  no-site   violated in 1 of 2 cases · healthy 110 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
+  no-site   violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
             traffic lost with chance 100%, 100% of the offered volume · cases with positive demand deliver at least 0% of it with chance 90%
             max_loss 0 Gb/s broken with chance 100%
-  one-site  violated in 1 of 2 cases · healthy 110 Gb/s · worst 100 (lost 9%), case 1 · BW@90 0.909 · BAC 0.909
+  one-site  violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 110 Gb/s · worst 100 (lost 9%), case 1 · BW@90 0.909 · BAC 0.909
             traffic lost with chance 100%, 9.1% of the offered volume · cases with positive demand deliver at least 90.9% of it with chance 90%
             max_loss 0 Gb/s broken with chance 100%
   build/patterns/sites.run.json
@@ -100,7 +100,7 @@ netlab run lookup.yaml --output-dir build/patterns
 ```text
 lookup
   edge     held in 2 of 2 cases · healthy 30 Gb/s · no case loses traffic · BW@90 1.000 · BAC 1.000
-  service  violated in 1 of 2 cases · healthy 30 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
+  service  violated in 1 of 2 cases: max_loss 0 Gb/s · healthy 30 Gb/s · worst 0 (lost 100%), case 1 · BW@90 0.000 · BAC 0.000
            traffic lost with chance 100%, 100% of the offered volume · cases with positive demand deliver at least 0% of it with chance 90%
            max_loss 0 Gb/s broken with chance 100%
   build/patterns/lookup.run.json
@@ -156,7 +156,7 @@ tools
          priority 0: traffic lost with chance 0% · BW@90 1.000 · BAC 1.000
          priority 1: traffic lost with chance 100%, 17.5% of the offered volume · cases with positive demand deliver at least 82.5% of it with chance 90% · BW@90 0.825 · BAC 0.825
          max_loss 0 Gb/s for tools-first broken with chance 0%
-  last   violated in 1 of 2 cases · healthy 121 Gb/s · worst 100 (lost 17%), case 1 · BW@90 0.826 · BAC 0.826
+  last   violated in 1 of 2 cases: max_loss 0 Gb/s for tools-last · healthy 121 Gb/s · worst 100 (lost 17%), case 1 · BW@90 0.826 · BAC 0.826
          traffic lost with chance 100%, 17.4% of the offered volume · cases with positive demand deliver at least 82.6% of it with chance 90%
          priority 1: traffic lost with chance 100%, 16.7% of the offered volume · cases with positive demand deliver at least 83.3% of it with chance 90% · BW@90 0.833 · BAC 0.833
          priority 2: traffic lost with chance 100%, 100% of the offered volume · cases with positive demand deliver at least 0% of it with chance 90% · BW@90 0.000 · BAC 0.000

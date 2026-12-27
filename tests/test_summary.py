@@ -818,5 +818,5 @@ def test_the_capacity_of_a_boundary_is_compared_with_what_must_cross():
     )
     assert bottleneck_lines(view)[1:] == [
         "nearest: A, out: 10 Gb/s of capacity allow 2",
-        "at 1.9: 9.9999999 must cross",
+        "at 1.9: 9.9999999 Gb/s must cross",
     ]

@@ -175,6 +175,13 @@ edits, each run is saved to a new directory, and time questions with
   be chosen beside one under failures, and Study of a single record no longer adds the
   records opened before it. In Python these are `seed_keys`,
   `question` and `failures` of `variants_view`.
+- **The answer in words**: Results gives the answer of every question as `netlab run`
+  prints it, by failure set and maintenance state, above the links to its cases. The
+  verdict names each limit that some case breaks, also in `netlab run`, and a question
+  with `max_delay` states the traffic in time for a single case too. Case starts with
+  the limits of the question, what the case has instead of a broken one, and the demands
+  that arrive too late. In Python these are `limits` and `late` of `RunExplorer.failure`,
+  and `text` and `studies` of the questions in `failures`.
 - **Limits on the Study screen**: a limit speaks of draws only where failures or demand were
   drawn, and of cases elsewhere. Before, it said `Draws delivering < 90%` everywhere.
 - **`overwrite` in Python**: **BREAKING** `run_jobs` and `write_plan` no longer

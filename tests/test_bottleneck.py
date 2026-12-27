@@ -260,7 +260,7 @@ def test_equal_split_that_wastes_a_corridor_proves_nothing():
         "scale 4.5 · bottleneck not established: "
         "no boundary between places rules out the next step",
         "nearest: A, out: 20 Gb/s of capacity allow 10",
-        "at 4.5: 9 must cross",
+        "at 4.5: 9 Gb/s must cross",
     ]
 
 
