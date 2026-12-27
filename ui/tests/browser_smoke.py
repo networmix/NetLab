@@ -26,7 +26,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from traceback import extract_tb
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     Browser,
@@ -45,6 +45,7 @@ from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
 
 from netlab import (
     ModelJob,
+    TimeSelection,
     read_run,
     run_jobs,
 )
@@ -2453,6 +2454,104 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     print("PASS study of a time question to its interval", flush=True)
 
 
+def run_map_participant(page: Page, width: int, record: str) -> None:
+    page.set_viewport_size({"width": width, "height": 844})
+    page.goto(urljoin(page.url, f"/next#/run?record={record}&by=element"))
+    breakdown = page.get_by_role("table", name="Loss by participant")
+    breakdown.get_by_role("link", name="link a", exact=True).click()
+    all_traffic = page.get_by_role("link", name="All traffic", exact=True)
+    expect(all_traffic).to_be_visible()
+    pinned = page.url
+    loss = page.get_by_role("group", name="Lost volume", exact=True).get_by_role(
+        "status"
+    )
+    expect(loss).to_have_text("32 Gb")
+    wire = page.locator('.wire[aria-label*="Lost volume · 16 Gb"]')
+    label = wire.get_attribute("aria-label")
+    key = wire.get_attribute("data-key")
+    assert label is not None and key is not None
+    expect(wire.locator("title")).to_contain_text("Lost volume · 16 Gb")
+    chosen = page.locator(".wire.chosen")
+    original = chosen.get_attribute("data-key")
+    assert original is not None and key != original
+
+    def choose(mark: Locator) -> None:
+        if width == 390:
+            mark.tap()
+        else:
+            mark.press("Enter")
+
+    choose(wire)
+    expect(page).to_have_url(pinned)
+    expect(chosen).to_have_attribute("data-key", original)
+    expect(wire).to_have_attribute("aria-label", label)
+    expect(loss).to_have_text("32 Gb")
+
+    all_traffic.click()
+    expect(loss).to_have_text("48 Gb")
+    other = page.locator(f'.wire[data-key="{key}"]')
+    expect(other.locator("title")).to_contain_text("Lost volume · 32 Gb")
+    with page.expect_response("**/screens/run") as reply:
+        choose(other)
+    assert reply.value.json()["breakdown"]["participant"] == {"link": "b"}
+    expect(loss).to_have_text("32 Gb")
+
+
+def check_run_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
+    project = root / "run-map"
+    project.mkdir()
+    source = project / "overlap.yaml"
+    source.write_text(
+        """\
+units: {time: s, rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    A: {detection_time: 0, fib_update_time: 0, local_repair: false}
+    X: {detection_time: 0, fib_update_time: 0, local_repair: false}
+    T: {detection_time: 0, fib_update_time: 0, local_repair: false}
+  links:
+    a: {ends: [A, X], capacity: 10, delay: 0}
+    b: {ends: [X, T], capacity: 10, delay: 0}
+domains:
+  net: {nodes: '**', spf_delay: 0, forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  demand: {source: A, destination: T, rate: 8}
+failures:
+  a: {links: a, effect: down}
+  b: {links: b, effect: down}
+questions:
+  time:
+    type: loss_over_time
+    demands: '**'
+    horizon: 8
+    outages:
+      - {failures: a, start: 1, end: 5}
+      - {failures: b, start: 3, end: 7}
+""",
+        encoding="utf-8",
+    )
+    record = project / "overlap.run.json"
+    job = ModelJob(
+        "timed",
+        source,
+        record,
+        names=("time",),
+        workers=1,
+        time_outputs=TimeSelection(delivery=True, recovery=True),
+    )
+    run = run_jobs([job])[job.row]
+    assert run.status == "completed", run.reason
+    for width in (1280, 390):
+        with workspace(
+            browser, entrypoint, root / f"run-map-{width}", project, touch=width == 390
+        ) as page:
+            run_map_participant(page, width, record.name)
+    print(
+        "PASS Run map keeps its measured labels and selection until All traffic",
+        flush=True,
+    )
+
+
 def check_held_run(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -2581,6 +2680,7 @@ SECTIONS = {
     "studies": check_studies,
     "later-runs": check_later_runs,
     "outages": check_outages,
+    "run-map": check_run_map,
     "held-run": check_held_run,
     "failure-groups": check_failure_groups,
     "failure-weights": check_failure_weights,

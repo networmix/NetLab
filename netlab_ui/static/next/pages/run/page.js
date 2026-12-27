@@ -202,11 +202,12 @@ export function mount(host, app) {
     if (map) {
       const current = mapData(data, (by, key) => app.move({ ...address, revision: data.revision,
         by: by ?? data.breakdown?.by, participant: key === null ? null : serial(key), offset: null, breakdown_offset: null }));
-      focus = current.choose;
       const selected = data.breakdown?.participant;
       const wire = selected?.link && network.wires.find(one => one.identity[0] === selected.link);
-      map.select(wire ? { kind: "wire", address: wire.identity }
-        : state.participant && data.breakdown?.by === "node" ? { kind: "node", address: selected } : null);
+      const selection = wire ? { kind: "wire", address: wire.identity }
+        : state.participant && data.breakdown?.by === "node" ? { kind: "node", address: selected } : null;
+      focus = selected == null ? current.choose : () => map.select(selection);
+      map.select(selection);
       map.measure(current);
     }
     const work = data.work.total || data.work.campaigns.length || data.work.finish;
