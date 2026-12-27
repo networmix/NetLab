@@ -869,7 +869,7 @@ def check_model_immediate_edit(
         line.replace("\n", "\r\n") if number % 2 == 0 else line
         for number, line in enumerate(IMMEDIATE_MODEL.splitlines(keepends=True))
     ).rstrip("\r\n")
-    (project / "model.yaml").write_bytes(original.encode("utf-8"))
+    file = project / "model.yaml"
     address = "failures/mix" if action == "kinds" else "components/Spare"
     pattern = "**/api/v1/preview/metrics"
 
@@ -908,7 +908,7 @@ def check_model_immediate_edit(
             expect(status).not_to_contain_text("Checking")
             expect(status).not_to_contain_text(re.compile(r"\b[1-9]\d* errors?\b"))
 
-        def release(expected: str) -> None:
+        def take_request(expected: str) -> Route:
             for _ in range(120):
                 if routes:
                     break
@@ -916,6 +916,10 @@ def check_model_immediate_edit(
             assert routes, "the metrics request did not reach the server route"
             route = routes.pop(0)
             assert route.request.post_data_json["text"] == expected
+            return route
+
+        def release(expected: str) -> None:
+            route = take_request(expected)
             with page.expect_response(re.compile(r"/api/v1/preview/metrics$")) as reply:
                 route.continue_()
             assert reply.value.ok
@@ -934,6 +938,45 @@ def check_model_immediate_edit(
                 else:
                     duplicate()
             first = source()
+            if action == "save":
+                assert "Spare-2:" in first
+                run = page.locator("[data-action=run]")
+                save = button(page, "Save")
+                expect(run).to_be_disabled()
+                expect(save).to_be_enabled(timeout=3000)
+                page.locator("[data-action=file]").click()
+                expect(
+                    page.get_by_role("menuitem", name="Save a copy", exact=True)
+                ).to_be_enabled()
+                page.keyboard.press("Escape")
+
+                # The server reads this revision now. The browser receives the reply after Save.
+                route = take_request(first)
+                reply = route.fetch()
+                try:
+                    assert reply.ok
+                    with page.expect_response("**/api/v1/save") as saved:
+                        save.click()
+                    assert saved.value.ok
+                    assert file.read_bytes() == first.encode("utf-8")
+                    expect(status.get_by_text("Saved", exact=True)).to_be_visible()
+                    expect(status).to_contain_text("Checking")
+                    expect(run).to_be_disabled()
+                finally:
+                    route.fulfill(response=reply)
+                wait_checked()
+                expect(status.get_by_text("Not saved", exact=True)).to_be_visible()
+                amended = source()
+                assert amended != first, "metrics did not complete the saved edit"
+                assert (
+                    amended.partition("\nstudy:")[0] == first.partition("\nstudy:")[0]
+                )
+                assert file.read_bytes() == first.encode("utf-8")
+                print(
+                    f"PASS Save writes the visible text while metrics are pending at {width} px",
+                    flush=True,
+                )
+                return
             if action == "undo":
                 undo.click()
                 assert source() == original
@@ -1007,13 +1050,23 @@ def check_model_immediate_edit(
                 route.continue_()
             page.unroute(pattern, hold)
 
+    def stale_drawing(path: str, status: int, body: str) -> bool:
+        # The drawing queued behind metrics may carry the revision from before Save.
+        return (
+            path == "/api/v1/preview/drawing"
+            and status == 409
+            and error_code(body) == "conflict"
+        )
+
     for width in WIDTHS:
+        file.write_bytes(original.encode("utf-8"))
         with workspace(
             browser,
             entrypoint,
             root / f"immediate-{action}-{width}",
             project,
             touch=width == 390,
+            allow_refusal=stale_drawing if action == "save" else None,
             address=f"/#/model?file=model.yaml&left=none&select=record:{address}",
         ) as page:
             exercise(page, width)
@@ -4511,6 +4564,7 @@ SECTIONS = {
         *args, "duplicates"
     ),
     "model-immediate-undo": lambda *args: check_model_immediate_edit(*args, "undo"),
+    "model-immediate-save": lambda *args: check_model_immediate_edit(*args, "save"),
     "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
     "model-frame": check_model_frame,

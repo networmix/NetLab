@@ -434,7 +434,8 @@ and with `random_failures` over time.
   editor shows the affected lines. The equipment step shows the optics installed
   by the site design and can copy their definitions for editing. Record edits
   and their cards appear while study metric bindings are checked in the background.
-  Undo takes back the edit and its resulting bindings together.
+  Save writes the visible draft during the check. Undo takes back the edit and its
+  resulting bindings together.
 - **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
   Python and the screens with an error. Text now rounds them, and `--json` has the whole
   fraction.
