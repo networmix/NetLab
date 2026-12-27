@@ -320,7 +320,8 @@ def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
         if options["name"] not in names:
             raise WorkspaceError(f"The file has no variant {options['name']} now.")
         row = names.index(options["name"])
-    model, _ = _draft(job, inputs, text, row, build_timeout=options["build_timeout"])
+    limits = {name: options[name] for name in ("build_timeout", "built")}
+    model, _ = _draft(job, inputs, text, row, **limits)
     found = failure_over_time(model, options["question"], options["causes"])
     return model, found, declared is not None
 

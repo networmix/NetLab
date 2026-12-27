@@ -2180,11 +2180,7 @@ class Workspace:
         choices = _options(request, required | options)
         if "row" in choices:
             _index(choices["row"])
-        limits = {
-            "build_timeout": self._draft_seconds,
-            "built": str(self._steps.built),
-        }
-        values: tuple = ({**choices, **limits},)
+        values: tuple = ({**choices, **self._draft_limits()},)
         with self._reading(inspection, background=background) as stop:
             with self._changed:
                 project = self._project
@@ -2262,6 +2258,13 @@ class Workspace:
         A row that cannot be built refuses the draft.
         """
         return self._read_draft(body, "validate", {"row"}, inspection, background=True)
+
+    def _draft_limits(self) -> dict:
+        """How long a check may build a network, and the steps that it need not build."""
+        return {
+            "build_timeout": self._draft_seconds,
+            "built": str(self._steps.built),
+        }
 
     def _draft_job(
         self, request: dict, project: ProjectFiles, folder: Relative, stop: Event | None
@@ -2596,7 +2599,7 @@ class Workspace:
                     data,
                     job,
                     inputs,
-                    {"build_timeout": self._draft_seconds},
+                    self._draft_limits(),
                     source=Path(name),
                     closing=self._closing,
                     seconds=self._draft_seconds + 5,
@@ -2724,8 +2727,8 @@ class Workspace:
 
     def _build_limit(self, request: dict, census: bool) -> float:
         """The deadline of a run's builds. A map from Census data has all the time there is."""
-        usual = self._longest_build if census else self._build_seconds
-        return _deadline(request.get("build_timeout", usual), self._longest_build)
+        most = self._longest_build if census else self._build_seconds
+        return _deadline(request.get("build_timeout", most), most)
 
     def _start_study(self, body: object) -> dict:
         """Run every row a study file declares, with the readings it selects."""

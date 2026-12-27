@@ -39,9 +39,12 @@ export async function run(app, mine, options, visit) {
   }
 }
 
+/** The most seconds that a run may take to build its network. The server gives a map from Census data more. */
+export const mostToBuild = ({ text: said }, limits) => said.includes("geography_from_census") ? limits.longest_build_seconds : limits.build_seconds;
+
 /** Asks what a run computes, how long it may take and what it keeps. `set` gets the options. */
-export function askOptions(app, { questions, study }, options, set) {
-  const { solve_seconds: solve, build_seconds: build } = app.files.project.limits, timed = questions.some(one => one.type === "loss_over_time"), still = questions.some(one => one.type !== "loss_over_time");
+export function askOptions(app, answer, options, set) {
+  const { questions, study } = answer, { limits } = app.files.project, { solve_seconds: solve } = limits, build = mostToBuild(answer, limits), timed = questions.some(one => one.type === "loss_over_time"), still = questions.some(one => one.type !== "loss_over_time");
   const box = (label, on) => { const node = element("input", { type: "checkbox", checked: on ? "" : null }); return { node, row: element("label", { class: "choice" }, node, label) }; };
   const limit = (value, most) => input({ value: value ?? "", inputmode: "decimal", placeholder: words.most(most) });
   const some = chosen({ questions }, options), asks = questions.map(({ name }) => [name, box(name, !some || some.includes(name))]), longest = limit(options.solve, solve), building = limit(options.build, build);

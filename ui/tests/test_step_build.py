@@ -163,3 +163,41 @@ def test_a_run_of_a_census_model_has_the_time_and_memory_of_its_map(
         assert launched == [(service.MAX_BUILD_SECONDS, True), (40, True)]
     finally:
         workspace.close()
+
+
+def test_a_save_and_a_question_over_time_use_the_built_map(folder):
+    small = """\
+units: {rate: Gb/s, time: s, resolution: 0.0009765625}
+recipe:
+  - add:
+      network: {nodes: {a: {}, b: {}}, links: {ab: {ends: [a, b], capacity: 10}}}
+      rules: [{nodes: '**', set: {detection_time: 1, fib_update_time: 1}}]
+      domains: {all: {nodes: [a, b], spf_delay: 0.5, forwarding: {routing: shortest_paths, admission: none}}}
+      demands: {d: {source: a, destination: b, rate: 1}}
+      failures: {any: {links: [ab], any: 1}}
+      questions: {q: {type: placement, demands: d, failures: any}}
+"""
+    census = RECIPE.split("\n", 2)[2].split("  - sites")[0]
+    (folder / "m.yaml").write_text(small + census, encoding="utf-8")
+    workspace = open_workspace(folder)
+    try:
+        model = draft(workspace)
+        cause = {"failure": "any", "effect": "down", "element": {"link": "ab"}}
+        asked = {**model, "question": "q", "causes": [cause], "name": "m"}
+        # Neither of them begins the build.
+        with pytest.raises(WorkspaceError) as error:
+            workspace.preview_over_time(asked)
+        assert [one["rule"] for one in error.value.issues] == ["explicit-build"]
+        saved = workspace.save({**model, "text": model["text"] + "# one\n"})
+        assert [one["rule"] for one in saved["validation"]["issues"]] == [
+            "explicit-build"
+        ]
+        model = draft(workspace)
+        workspace.build_steps(model)
+        view = ended(workspace)
+        assert view["status"] == "completed", view
+        assert workspace.preview_over_time({**asked, **model})["changes"]
+        saved = workspace.save({**model, "text": model["text"] + "# two\n"})
+        assert "validation" not in saved
+    finally:
+        workspace.close()

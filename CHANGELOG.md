@@ -220,6 +220,10 @@ edits, each run is saved to a new directory, and time questions with
   change keeps the comments and the order of the file. All variants of a study are built
   after a change, and the ones that NetLab refuses are marked. **Save** writes the text at
   once, also while the model is being checked or when NetLab refuses it.
+- **Map from Census data** on the Model page: the step `geography_from_census` has all its
+  settings there. **Build the map** starts its build, shows the step it has reached and can
+  be stopped. Later checks use the map until its settings change. In `netlab ui` this build
+  has up to 600 seconds and 12 GiB, also in a run.
 - `netlab.views.short_elements` lists cables that are shorter than the distance between
   their ends.
 - Draw a model, topology or case through `topology_view`, with domain membership,

@@ -10,7 +10,7 @@ export const unbuilt = issues => issues?.length === 1 && issues[0].rule === "exp
  * NetLab about, see `check.js`.
  */
 export function createBuilding(request, question, { changed, done, pause = 500 }) {
-  let state = null, following = false, refused = null;
+  let state = null, following = false, refused = null, asked = null;  // `asked` is the build that a person has begun and the server does not know yet.
 
   async function follow() {
     if (following) return;
@@ -28,7 +28,7 @@ export function createBuilding(request, question, { changed, done, pause = 500 }
 
   return {
     /** The build that goes on now: { model, step: { index, name, total } | null, seconds }, or null. */
-    get running() { return state?.status === "running" ? state : null; },
+    get running() { return asked ?? (state?.status === "running" ? state : null); },
     /** Why the last build of a file gave no map, as the issues of NetLab. */
     issues(model) {
       if (refused) return [{ message: refused, places: [] }];
@@ -43,13 +43,21 @@ export function createBuilding(request, question, { changed, done, pause = 500 }
     },
     async start() {
       const { text, id, revision, row, files, chosen } = question();
+      const mine = asked = { model: id, step: null, seconds: 0 };
       refused = null;
+      changed();
       try {
         const read = await readWith(request, { text, files, id, chosen });
+        if (asked !== mine) return;
         state = await request("/preview/build", { text, ...id ? { id, revision } : {}, row, ...read });
-      } catch (error) { refused = error.message; }
+        if (asked !== mine) state = await request("/preview/build/cancel", {});
+      } catch (error) { if (asked === mine) refused = error.message; }
+      if (asked === mine) asked = null;
       follow();
     },
-    async stop() { state = await request("/preview/build/cancel", {}); changed(); },
+    async stop() {
+      if (asked) asked = null; else state = await request("/preview/build/cancel", {});
+      changed();
+    },
   };
 }

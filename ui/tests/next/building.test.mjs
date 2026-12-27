@@ -1,6 +1,7 @@
 // The build of the map from Census data, which a person starts and can stop.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mostToBuild } from "../../../netlab_ui/static/next/pages/model/run.js";
 import { createBuilding, unbuilt } from "../../../netlab_ui/static/next/pages/model/building.js";
 
 const question = { text: "recipe: []\n", id: "a", revision: "r", row: 2, files: [{ id: "z", name: "roads.zip", kind: "input" }], chosen: { libraries: [], results: [] } };
@@ -54,6 +55,32 @@ test("a build that failed tells its reason for its own model only, and a stopped
   assert.deepEqual(stopped.done, []);
 });
 
+test("a build is shown from the press on, and can be stopped before the server knows of it", async () => {
+  const { building, asked } = page([]), began = building.start();
+  assert.deepEqual(building.running, { model: "a", step: null, seconds: 0 });
+  await building.stop();
+  assert.equal(building.running, null);
+  await began;
+  assert.deepEqual(asked.map(([path]) => path), ["/input"]);
+});
+
+test("a build that is stopped while the server begins it is cancelled there", async () => {
+  const sent = [], held = Promise.withResolvers();
+  const building = createBuilding(async path => {
+    sent.push(path);
+    if (path === "/input") return { revision: "1" };
+    if (path === "/preview/build") { held.begun?.(); await held.promise; return running; }
+    return { ...running, status: "cancelled" };
+  }, () => ({ ...question, text: "tiger_roads: roads.zip" }), { changed() {}, done() {}, pause: 1 });
+  const reached = new Promise(next => { held.begun = next; }), began = building.start();
+  await reached;
+  await building.stop();
+  held.resolve();
+  await began;
+  assert.deepEqual(sent.slice(-2), ["/preview/build", "/preview/build/cancel"]);
+  assert.equal(building.running, null);
+});
+
 test("a page that is loaded again follows the build that goes on", async () => {
   const { building, done, quiet } = page([running, { ...running, status: "completed" }]);
   await building.look();
@@ -67,4 +94,10 @@ test("a build that the server refuses tells why", async () => {
   await building.start();
   assert.equal(building.running, null);
   assert.deepEqual(building.issues("a"), [{ message: "Busy.", places: [] }]);
+});
+
+test("only a model with a map from Census data has the longer time to build", () => {
+  const limits = { build_seconds: 30, longest_build_seconds: 600 };
+  assert.equal(mostToBuild({ text: "recipe: [{sites: {pops: 1, dc_at: []}}]" }, limits), 30);
+  assert.equal(mostToBuild({ text: "recipe: [{geography_from_census: {}}]" }, limits), 600);
 });
