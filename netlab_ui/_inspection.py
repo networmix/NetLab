@@ -248,8 +248,28 @@ def _changes(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     return model_changes(before, after)
 
 
+def _missing_time(error: Exception) -> str | None:
+    """What a refusal says when all that the model lacks is a time of the simulation."""
+    from netlab_model import Refused
+
+    from ._drawing import SIMULATION_TIMES
+
+    if not isinstance(error, Refused):
+        return None
+    for one in error.refusals:
+        fields = {place.key_path[-1] for place in one.places if place.key_path}
+        if one.rule != "missing-fact" or not fields or fields - SIMULATION_TIMES:
+            return None
+    return "; ".join(one.message for one in error.refusals)
+
+
 def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
-    """The model of a draft and the question that follows one failure of it over time."""
+    """The model of a draft and the question that follows one failure of it over time.
+
+    A model without the times of a simulation gives no question but what it lacks.
+    """
+    from netlab_model import Refused
+
     from netlab import failure_over_time
 
     jobs, prepared = study_rows(job, inputs, text)
@@ -261,8 +281,22 @@ def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
         row = names.index(options["name"])
     limits = {name: options[name] for name in ("build_timeout", "built")}
     model, _ = _draft(job, inputs, text, row, **limits)
-    found = failure_over_time(model, options["question"], options["causes"])
-    return model, found, None if jobs is None else jobs[row]
+    own = None if jobs is None else jobs[row]
+    about = {
+        "study": own is not None and own._study is not None,
+        "row": row,
+        "missing": None,
+    }
+    about |= _recorded_changes(model, own, options)
+    try:
+        found = failure_over_time(model, options["question"], options["causes"])
+    except Refused as error:
+        if (missing := _missing_time(error)) is None:
+            raise
+        return model, None, about | {"missing": missing}
+    needed = [f"{one.field} on {one.target!r}" for one in found.times if one.required]
+    missing = f"Write {', '.join(needed)}" if needed else None
+    return model, found, about | {"missing": missing}
 
 
 def _place(section: str, address: str, field: str | None) -> list[str]:
@@ -302,11 +336,19 @@ def _recorded_changes(model: Any, job: Any, options: dict) -> dict:
 
 def _check_over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     """Let the simulator refuse the question that a draft would get."""
+    from netlab_model import Refused
+
     from netlab import check_failure_over_time
 
-    model, found, study = _proposal(text, job, inputs, options)
-    check_failure_over_time(model, found)
-    return {"question": found.question, **_recorded_changes(model, study, options)}
+    model, found, about = _proposal(text, job, inputs, options)
+    if about["missing"] is None:
+        try:
+            check_failure_over_time(model, found)
+        except Refused as error:
+            if (missing := _missing_time(error)) is None:
+                raise
+            about["missing"] = missing
+    return about
 
 
 def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
@@ -315,17 +357,18 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
 
     from ._changes import _plain
 
-    model, found, study = _proposal(text, job, inputs, options)
+    _, found, about = _proposal(text, job, inputs, options)
+    if about["missing"] is not None:
+        return about
     parts = (one.path.split(".", 1) + [one.label] for one in fields())
     known = {part[1]: (part[0], part[-1]) for part in parts if len(part) == 3}
     # Most nodes have the same times, so each value is told once with what has it.
     times: dict[tuple, list[str]] = {}
     for one in found.times:
-        key = one.field, one.value, one.unit, one.stated, one.required
+        key = one.field, one.value, one.unit, one.stated
         times.setdefault(key, []).append(one.target)
     return {
-        **_recorded_changes(model, study, options),
-        "study": study is not None,
+        **about,
         "question": found.question,
         "exists": found.exists,
         "changes": [
@@ -334,18 +377,6 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
                 "value": _plain(one.after),
             }
             for one in found.changes
-            if one.after is not None
-        ],
-        # Nobody but the person knows these, so they have no value here.
-        "required": [
-            {
-                "path": _place(f"{known[one.field][0]}s", one.target, one.field),
-                "label": known[one.field][1],
-                "unit": one.unit,
-                "target": one.target,
-            }
-            for one in found.times
-            if one.required
         ],
         "times": [
             {
@@ -354,11 +385,10 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
                 "value": _plain(value),
                 "unit": unit,
                 "stated": stated,
-                "required": required,
                 "targets": targets[:_TARGETS],
                 "count": len(targets),
             }
-            for (field, value, unit, stated, required), targets in times.items()
+            for (field, value, unit, stated), targets in times.items()
         ],
     }
 

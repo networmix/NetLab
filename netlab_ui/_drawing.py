@@ -17,6 +17,8 @@ _DOMAIN_TIMES = (
     "controller_period",
     "controller_delay",
 )
+# What the form of times writes: these and the delays of links.
+SIMULATION_TIMES = frozenset({*_NODE_TIMES, *_DOMAIN_TIMES, "delay"})
 
 
 def _value(table: Table, field: str, row: int) -> bool | str | float | None:

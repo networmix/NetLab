@@ -32,3 +32,10 @@ test("NetLab accepts the model with its times, and the form shows them again", a
   assert.deepEqual([questions.length, questions[1].horizon, next.value(["domains", "net", "spf_delay"])], [2, 90, 8]);
   assert.ok(!(await drawing(next.text)).refused);
 });
+
+test("a value says whether the model has it, and questions stay as they are without a simulated time", async () => {
+  const text = model("shortest_paths").replace(", delay: 3", "").replace("nodes: '**', forwarding", "nodes: '**', spf_delay: 7, forwarding"), { start, stated, facts } = await read(text), draft = new Draft(text);
+  assert.deepEqual([start.compute, ["notice", "compute", "install", "follow"].map(stated)], ["7", [false, true, false, false]]);
+  changes.times(draft, { ...facts, notice: 1, compute: 8, install: 1, repair: false });
+  assert.deepEqual([draft.value(["domains", "net", "spf_delay"]), Object.keys(draft.section("questions"))], [8, ["lost"]]);
+});

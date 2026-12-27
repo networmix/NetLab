@@ -349,7 +349,6 @@ test("Simulate leaves another draft alone, and says why NetLab refuses a questio
   assert.deepEqual(gone.said, ["The model of this record is not in the project"]);
 });
 
-const spf = { path: ["domains", "all", "spf_delay"], label: "SPF delay", unit: "s", target: "all" };
 const later = () => { const one = {}; one.promise = new Promise((resolve, reject) => Object.assign(one, { resolve, reject })); return one; };
 /** A proposal whose requests wait for the test, and the steps that it has shown. */
 function proposing(first, unsaved = false) {
@@ -360,12 +359,12 @@ function proposing(first, unsaved = false) {
     asked.push({ path, text: body.text, signal, ...reply });
     return reply.promise;
   };
-  const proposal = createProposal({ body: { text: file }, disk: unsaved ? `${file}# other\n` : file, first: { study: false, exists: false, required: [], times: [], ...first }, request, holds: () => "", onChange: ({ step }) => steps.push(step) });
+  const proposal = createProposal({ body: { text: file }, disk: unsaved ? `${file}# other\n` : file, first: { study: false, exists: false, missing: null, times: [], ...first }, request, holds: () => "", onChange: ({ step }) => steps.push(step) });
   return { asked, steps, proposal, turn: () => new Promise(done => { setTimeout(done); }) };
 }
 
 test("a proposal shows its changes at once, and is ready when the simulator has checked them", async () => {
-  const { asked, steps, proposal, turn } = proposing({ changes }), work = proposal.fill([]);
+  const { asked, steps, proposal, turn } = proposing({ changes }), work = proposal.fill();
   assert.deepEqual(steps, ["checking"]);
   assert.deepEqual(proposal.state.next.value(["questions", "static-over-time", "horizon"]), 20);
   assert.deepEqual([asked.length, asked[0].path, asked[0].text], [1, "/preview/over-time/check", proposal.state.next.file]);
@@ -376,47 +375,52 @@ test("a proposal shows its changes at once, and is ready when the simulator has 
 });
 
 test("a refusal of the simulator is told, and a question of the file needs no check", async () => {
-  const refused = proposing({ changes }), work = refused.proposal.fill([]);
+  const refused = proposing({ changes }), work = refused.proposal.fill();
   refused.asked[0].reject(Object.assign(new Error("ab has no metric"), { code: "invalid" }));
   await work;
   assert.deepEqual([refused.proposal.state.step, refused.proposal.state.problem, refused.proposal.state.code], ["refused", "ab has no metric", "invalid"]);
   const known = proposing({ changes: [], exists: true });
-  await known.proposal.fill([]);
+  await known.proposal.fill();
   assert.deepEqual([known.steps, known.asked, known.proposal.state.next.file], [["ready"], [], file]);
 });
 
-test("a value that only the person knows is asked for, and what follows from it is asked again", async () => {
-  const { asked, steps, proposal, turn } = proposing({ changes, required: [spf] });
-  await proposal.fill([undefined]);
-  await proposal.fill([-1]);
-  assert.deepEqual([steps, asked], [["needed", "needed"], []]);
-  assert.equal(proposal.state.next.value(["domains", "all", "spf_delay"]), null);
-  assert.equal(proposal.state.next.value(["questions", "static-over-time", "horizon"]), null);
-  proposal.fill([0.05]);
+const given = (value, horizon) => ({ horizon, write: draft => draft.put(["domains", "all", "spf_delay"], value) });
+test("the times of the form go into the text that NetLab is asked about, and into the one that is saved", async () => {
+  const { asked, steps, proposal, turn } = proposing({ missing: "Write spf_delay on 'all'" });
+  await proposal.fill(null);
+  assert.deepEqual([steps, asked, proposal.state.next.file], [["needed"], [], file]);
+  proposal.fill(given(0.05, 40));
   assert.equal(asked[0].path, "/preview/over-time");
-  assert.equal(written(asked[0].text, { changes: [] }).value(["domains", "all", "spf_delay"]), 0.05);
+  assert.equal(written(asked[0].text, {}).value(["domains", "all", "spf_delay"]), 0.05);
   // Another value takes its place, and the answer about the first one changes nothing.
-  const work = proposal.fill([3]);
+  const work = proposal.fill(given(3, 60));
   assert.equal(asked[0].signal.aborted, true);
-  asked[1].resolve({ study: false, exists: false, required: [], times: [], changes: [changes[0], { ...changes[1], value: { ...changes[1].value, horizon: 60 } }] });
+  asked[1].resolve({ study: false, exists: false, missing: null, times: [], changes });
   await turn();
   assert.deepEqual([asked[2].path, asked[2].text], ["/preview/over-time/check", proposal.state.next.file]);
-  asked[2].resolve({});
+  asked[2].resolve({ missing: null });
   await work;
   const { next, step } = proposal.state;
   assert.deepEqual([step, next.value(["domains", "all", "spf_delay"]), next.value(["questions", "static-over-time", "horizon"])], ["ready", 3, 60]);
-  assert.deepEqual(steps.slice(2), ["asking", "asking", "checking", "ready"]);
+  assert.deepEqual(steps.slice(1), ["asking", "asking", "checking", "ready"]);
+});
+
+test("a time that the simulator misses is told by its code", async () => {
+  const { asked, proposal } = proposing({ changes }), work = proposal.fill();
+  asked[0].resolve({ missing: "a: write local_repair" });
+  await work;
+  assert.deepEqual([proposal.state.step, proposal.state.code, proposal.state.problem], ["refused", "times", "a: write local_repair"]);
 });
 
 test("a question that the file has is checked again in a text with other changes", async () => {
-  const { asked, steps, proposal } = proposing({ changes: [], exists: true }, true), work = proposal.fill([]);
+  const { asked, steps, proposal } = proposing({ changes: [], exists: true }, true), work = proposal.fill();
   assert.deepEqual([steps, asked.map(one => one.path)], [["checking"], ["/preview/over-time/check"]]);
   asked[0].reject(new Error("the demands exceed the capacity"));
   await work;
   assert.equal(proposal.state.step, "refused");
   // The value that a person fills in changes the text as well.
-  const filled = proposing({ changes: [], exists: true, required: [spf] }), both = filled.proposal.fill([1]);
-  filled.asked[0].resolve({ study: false, exists: true, required: [], times: [], changes: [] });
+  const filled = proposing({ changes: [], exists: true, missing: "Write spf_delay on 'all'" }), both = filled.proposal.fill(given(1, 60));
+  filled.asked[0].resolve({ study: false, exists: true, missing: null, times: [], changes: [] });
   await filled.turn();
   assert.deepEqual(filled.asked.map(one => one.path), ["/preview/over-time", "/preview/over-time/check"]);
   filled.asked[1].resolve({});
@@ -425,26 +429,26 @@ test("a question that the file has is checked again in a text with other changes
 });
 
 test("a changed value takes back what was checked at once, also when the answer comes later", async () => {
-  const { asked, proposal, turn } = proposing({ changes, required: [spf] }), work = proposal.fill([1]);
-  const answer = { study: false, exists: false, required: [], times: [], changes };
+  const { asked, proposal, turn } = proposing({ missing: "Write spf_delay on 'all'" }), work = proposal.fill(given(1, 60));
+  const answer = { study: false, exists: false, missing: null, times: [], changes };
   asked[0].resolve(answer);
   await turn();
   proposal.change();
   asked[1].resolve({});
   await work;
   assert.deepEqual([asked[1].signal.aborted, proposal.state.step], [true, "changed"]);
-  const again = proposal.fill([4]);
+  const again = proposal.fill(given(4, 60));
   asked[2].resolve(answer);
   await turn();
   asked[3].resolve({});
   await again;
-  assert.deepEqual([proposal.state.step, proposal.state.next.value(spf.path)], ["ready", 4]);
+  assert.deepEqual([proposal.state.step, proposal.state.next.value(["domains", "all", "spf_delay"])], ["ready", 4]);
   proposal.change();
   assert.equal(proposal.state.step, "changed");
 });
 
 test("the end of a proposal stops its check", async () => {
-  const { asked, steps, proposal } = proposing({ changes }), work = proposal.fill([]);
+  const { asked, steps, proposal } = proposing({ changes }), work = proposal.fill();
   proposal.end();
   await work;
   assert.deepEqual([asked[0].signal.aborted, steps], [true, ["checking"]]);

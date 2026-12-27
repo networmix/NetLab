@@ -20,8 +20,8 @@ export const text = {
   simulated: time => `${time} simulated`,
   simulate: {
     run: "Simulate", save: "Save and simulate", cancel: "Cancel", times: "Times of the simulation", time: "Time", value: "Value", from: "From", file: "Model", standard: "Default", of: "Of", many: n => `${n} places`, missing: "Not stated",
-    required: (label, target) => `${label} of ${target}`, unknown: "The model has no value for it", later: "–", again: "Check again",
-    steps: { changed: () => "", needed: () => "Fill in what the model leaves out", asking: () => "Preparing the question…", checking: n => `The simulator checks the question… ${n} s`, ready: () => "" },
+    asked: "Times that the model needs", again: "Check again",
+    steps: { changed: () => "", needed: () => "Enter zero or more in every field", asking: () => "Preparing the question…", checking: n => `The simulator checks the question… ${n} s`, ready: () => "" },
     adds: "Added to the model", exists: name => `The model already asks this in ${name}`, unsaved: "Your other changes to the model are saved too",
     noFile: "The model of this record is not in the project", connect: name => `Connect the recorded model ${name} to this project before continuing.`, other: name => `${name} has unsaved changes`, untitled: "The new model", tooLarge: "The model is too large to change here",
     one: (name, all) => `${name}, one of ${all} failures that leave the same network`, model: "Open the model", busy: "Another run is in progress", moved: "The model has changed", elsewhere: name => `Open ${name} to undo the change to it`, saved: name => `${name} is saved with the question`, idle: why => `The run has not started: ${why}`, undo: "Undo", undone: name => `${name} is as it was before`,

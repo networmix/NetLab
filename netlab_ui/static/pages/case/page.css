@@ -107,6 +107,7 @@ span.go { opacity: .45; }
   .case .figures { gap: var(--space-2) var(--space-6); }
   .scene { grid-template-rows: auto 320px auto; }
 }
+.simulate .facts td:last-child { white-space: nowrap; }
 .simulate .added { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round); font: var(--text-small)/1.5 var(--mono); }
 .simulate .added .line { display: inline-block; min-width: 3ch; margin-right: var(--space-3); color: var(--muted); text-align: end; user-select: none; }
 .case .metric button { margin-top: var(--space-1); }

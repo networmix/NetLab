@@ -82,6 +82,8 @@ textarea { width: 100%; font: var(--text-small)/20px var(--mono); }
 .with-unit { display: flex; gap: var(--space-2); align-items: center; }
 .with-unit input { flex: 1; }
 .with-unit select { width: auto; }
+.choice { display: flex; gap: var(--space-2); align-items: flex-start; margin-bottom: var(--space-3); }
+.choice small { display: block; }
 .buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-4); }
 .problem { color: var(--danger); }
 .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: var(--round); overflow: hidden; }

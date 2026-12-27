@@ -1,12 +1,12 @@
 // The little of a document that a dialog with a form needs. An event goes to the listeners of a node and of those above it.
 class Node {
-  constructor(tag) { Object.assign(this, { tagName: tag, attributes: {}, children: [], dataset: {}, listeners: {}, parent: null, value: "", disabled: false, hidden: false }); }
+  constructor(tag) { Object.assign(this, { tagName: tag, attributes: {}, children: [], dataset: {}, listeners: {}, parent: null, value: "", checked: false, disabled: false, hidden: false }); }
   get ownerDocument() { return globalThis.document; }
   get isConnected() { return this === globalThis.document.body || Boolean(this.parent?.isConnected); }
   get classList() { return { add() {}, remove() {}, toggle() {} }; }
   get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
   set textContent(text) { this.replaceChildren(text); }
-  setAttribute(name, value) { this.attributes[name] = value; if (name === "disabled" || name === "hidden") this[name] = true; }
+  setAttribute(name, value) { this.attributes[name] = value; if (name === "disabled" || name === "hidden") this[name] = true; if (name === "value") this.value = value; }
   getAttribute(name) { return this.attributes[name] ?? null; }
   removeAttribute(name) { delete this.attributes[name]; if (name === "disabled" || name === "hidden") this[name] = false; }
   append(...nodes) { for (const one of nodes) { if (one instanceof Node) one.parent = this; this.children.push(one); } }

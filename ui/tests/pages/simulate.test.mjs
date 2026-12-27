@@ -5,13 +5,15 @@ import { createDraft } from "../../../netlab_ui/static/frame/draft.js";
 import { createSend } from "../../../netlab_ui/static/frame/send.js";
 import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
 import { failureKey } from "../../../netlab_ui/static/pages/case/page.js";
+import { emptyAnswer } from "../../../netlab_ui/static/editing/view.js";
 import { simulate, undo } from "../../../netlab_ui/static/pages/case/simulate.js";
 import "./dialog.mjs";
 
 const question = "  timed: {type: loss_over_time, demands: all, failures: cut, horizon: 6}\n";
 const plain = `demands: {all: {file: table.csv}}\ndomains:\n  net: {nodes: "**"}\nfailures: {}\nquestions:\n  static: {type: placement}\n`;
 const filled = plain.replace('"**"', '"**", spf_delay: 1') + question, study = `${filled}study:\n  vars: {load: [1, 2]}\n`;
-const spf = { path: ["domains", "net", "spf_delay"], label: "SPF delay", unit: "s", target: "net" };
+/** What NetLab draws of `plain`: one domain without its times. */
+const drawn = { ...emptyAnswer(), domains: [{ address: "net", routing: "shortest_paths", admission: "none" }] };
 const added = [{ path: ["failures", "cut"], value: { modes: [] } }, { path: ["questions", "timed"], value: { type: "loss_over_time", demands: "all", failures: "cut", horizon: 6 } }];
 const turn = async () => { for (let i = 0; i < 12; i += 1) await new Promise(done => { setImmediate(done); }); };
 mock.timers.enable({ apis: ["setTimeout"] });
@@ -19,7 +21,7 @@ mock.timers.enable({ apis: ["setTimeout"] });
 /** A project on disk, the server that compares versions as the workspace does, and the page of a case. `held` is the path whose reply waits. */
 async function page(text, held) {
   const disk = { a: { name: "a.yaml", text, turn: 1 }, b: { name: "b.yaml", text: "b: 1\n", turn: 1 }, t: { name: "table.csv", text: "1", turn: 1 } };
-  const sent = [], tried = [], checked = [], waiting = [], said = [], draft = createDraft(), version = one => ({ id: one, revision: `${one}${disk[one].turn}` });
+  const sent = [], tried = [], checked = [], drawings = [], waiting = [], said = [], draft = createDraft(), version = one => ({ id: one, revision: `${one}${disk[one].turn}` });
   const known = (id, revision) => { if (revision !== version(id).revision) throw Object.assign(new Error("The source changed"), { code: "conflict" }); };
   const answer = (path, body) => {
     if (path === "/source") return { text: disk[body.id].text, revision: version(body.id).revision };
@@ -30,10 +32,12 @@ async function page(text, held) {
     for (const one of file.inputs ?? []) known(one.id, one.revision);
     if (path === "/save") { Object.assign(disk[body.id], { text: body.text, turn: disk[body.id].turn + 1 }); return version(body.id); }
     if (path === "/jobs") return {};
-    if (path === "/preview/over-time/check") { checked.push(body.text); return {}; }
-    const exists = body.text.includes("timed:"), required = body.text.includes("spf_delay") ? [] : [spf];
+    if (path === "/preview/over-time/check") { checked.push(body.text); return { missing: body.text.includes(held.lacks) ? "a: write local_repair" : null }; }
+    if (path === "/preview/drawing") { drawings.push(body); return drawn; }
+    const exists = body.text.includes("timed:"), missing = body.text.includes("spf_delay") ? null : "Write spf_delay on 'net'";
     const read = { inputs: body.inputs ?? [], libraries: [], results: [] };
-    return { question: "timed", exists, study: body.text.includes("study:"), required, times: [], changes: exists ? [] : added, read, input_changes: held.inputChanges ?? [] };
+    const about = { study: body.text.includes("study:"), row: 0, missing, read, input_changes: held.inputChanges ?? [] };
+    return missing ? about : { ...about, question: "timed", exists, times: [], changes: exists ? [] : added };
   };
   const once = async (path, body, { signal } = {}) => {
     if (path === "/save" || path === "/jobs") tried.push(path);
@@ -53,7 +57,7 @@ async function page(text, held) {
   const failure = { ask: { question: "static", causes: [] }, source: { id: "a", row: "a" }, still: () => key === failureKey(app.state) };
   await draft.open({ id: "a" }, "a.yaml", app);
   return {
-    app, disk, sent, tried, checked, said, visit, sheet, held,
+    app, disk, sent, tried, checked, drawings, said, visit, sheet, held,
     follow: () => simulate(app, failure, "A – B", visit).catch(error => { if (error.name !== "AbortError") throw error; }),
     type(value) { const box = sheet().querySelector("input"); box.value = value; box.send("input"); },
     release() { held.path = null; for (const go of waiting.splice(0)) go(); },
@@ -273,7 +277,41 @@ test("a changed value is saved after its own check", async () => {
   await turn();
   await one.press();
   assert.deepEqual(one.sent.map(([path]) => path), ["/save", "/jobs"]);
-  assert.match(one.disk.a.text, /spf_delay: 4/);
+  assert.match(one.disk.a.text, /detection_time: 4/);
+});
+
+test("a model without times gets the form of times with its proposed values, and saves what the form holds", async () => {
+  const one = await page(plain, { path: null });
+  await one.follow();
+  await turn();
+  const labels = one.sheet().querySelectorAll("label").map(label => label.textContent);
+  assert.deepEqual(labels, ["Failure detectionsExample", "SPF delaysExample", "FIB updatesExample", "Simulated timesExample", "Local repairExample"]);
+  assert.deepEqual(one.drawings.map(({ text, inputs }) => [text, inputs]), [[plain, [{ id: "t", revision: "t1" }]]]);
+  assert.deepEqual([one.sent, one.disk.a.text], [[], plain], "nothing is written before the person agrees");
+  one.sheet().querySelectorAll("input")[3].value = "90";
+  one.type("");
+  pause();
+  await turn();
+  assert.equal(one.sheet().querySelector("button[type=submit]").disabled, true, "a time is missing");
+  one.type("2");
+  pause();
+  await turn();
+  await one.press();
+  assert.deepEqual(one.sent.map(([path]) => path), ["/save", "/jobs"]);
+  for (const line of [/detection_time: 2/, /fib_update_time: 1/, /spf_delay: 10/, /horizon: 90/]) assert.match(one.disk.a.text, line);
+});
+
+test("a time that only the simulator misses opens the same form, and a question of the file keeps its simulated time", async () => {
+  const one = await page(filled, { path: null, lacks: "# mine\n" });
+  one.app.draft.edit(`${filled}# mine\n`);
+  await one.follow();
+  await turn();
+  const sheet = one.sheet(), lines = sheet.querySelectorAll("label");
+  assert.equal(document.body.children.length, 1);
+  assert.deepEqual(lines.map(line => [line.textContent, line.hidden]).slice(-2), [["Simulated timesFrom the model", true], ["Local repairExample", false]]);
+  // The simulator still misses it, so the reason is shown and the form stays.
+  assert.match(sheet.querySelectorAll("p").map(line => line.textContent).join(), /a: write local_repair/);
+  assert.equal(one.checked.at(-1).match(/horizon: 6/g).length, 1);
 });
 
 test("a failure that the page does not show any more is not followed", async () => {

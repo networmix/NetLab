@@ -1,8 +1,9 @@
 // Follows the failure of a case over time: writes the question into the model, saves it and runs it. NetLab says what
 // the question is and what it needs. Nothing is written before the person has seen it.
-import { button, dialog, element, field, form, input } from "../../frame/controls.js";
-import { addedLines } from "../../editing/draft.js";
-import { amount } from "../model/parts.js";
+import { button, dialog, element, form } from "../../frame/controls.js";
+import { addedLines, Draft } from "../../editing/draft.js";
+import { modelView } from "../../editing/view.js";
+import { timesForm } from "../model/times.js";
 import { time } from "../../metrics/values.js";
 import { launchInputVersions } from "../../frame/record.js";
 import { createSeen } from "../../frame/seen.js";
@@ -14,13 +15,14 @@ const settings = { outputs: { loads: true, cost_distribution: true, reference_co
 
 const said = (value, unit) => typeof value === "number" ? time(value, unit) : String(value);
 
-/** What the run will take from the file, and the lines that it adds there. A value that waits for the person is empty. */
-function preview({ answer, next }, unsaved) {
-  const lines = addedLines(next), open = answer.required.length > 0;
-  const value = one => open && one.field === "horizon" && !one.stated ? words.later : one.value === null ? words.missing : said(one.value, one.unit);
+/** What the run will take besides the times of the form, and the lines that it adds to the file. */
+function preview({ answer, next }, needs, unsaved) {
+  const lines = addedLines(next), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
+  const times = (answer.times ?? []).filter(one => !asked.includes(one.field));
+  const value = one => one.value === null ? words.missing : said(one.value, one.unit);
   return [
-    element("table", { class: "facts", "aria-label": words.times }, element("thead", {}, element("tr", {}, element("th", {}, words.time), element("th", {}, words.of), element("th", { class: "number" }, words.value), element("th", {}, words.from))),
-      element("tbody", {}, ...answer.times.filter(one => !one.required).map(one => element("tr", {}, element("td", {}, one.label), element("td", {}, one.count > one.targets.length ? words.many(one.count) : one.targets.join(", ")),
+    !times.length ? "" : element("table", { class: "facts", "aria-label": words.times }, element("thead", {}, element("tr", {}, element("th", {}, words.time), element("th", {}, words.of), element("th", { class: "number" }, words.value), element("th", {}, words.from))),
+      element("tbody", {}, ...times.map(one => element("tr", {}, element("td", {}, one.label), element("td", {}, one.count > one.targets.length ? words.many(one.count) : one.targets.join(", ")),
         element("td", { class: "number" }, value(one)), element("td", {}, one.stated ? words.file : words.standard))))),
     lines.length ? element("h3", {}, words.adds) : "",
     lines.length ? element("pre", { class: "added", tabindex: 0, "aria-label": words.adds }, ...lines.map(one => element("div", {}, element("span", { class: "line" }, String(one.number)), one.text))) : "",
@@ -65,17 +67,22 @@ async function agree(app, mine, { row, done }) {
 
 /**
  * Shows what the question over time adds to the model, and runs it when the person agrees. `title` names the failure, and
- * `still()` tells whether the page shows it.
+ * `still()` tells whether the page shows it. A model without the times of a simulation gets the form of times from the
+ * page of the model in the same dialog, and `times` asks for it also when only the simulator misses one.
  */
-export async function simulate(app, { ask, source, still }, title, visit) {
+export async function simulate(app, { ask, source, still }, title, visit, { times = false } = {}) {
   if (!still() || !await visit(openModel(app, source, visit))) return;
   const { draft } = app, { id, file, text: before, saved: disk } = draft, unsaved = before !== disk;
-  let body, first;
+  let body, first, needs = null;
   try {
     const request = { id, revision: draft.revision, text: before, name: source.row, ...ask };
     const record = { id: visit.record.id, revision: visit.record.revision };
     first = await visit.request("/preview/over-time", { ...request, record });
     body = { ...request, ...first.read };
+    if (first.missing || times) {
+      const drawn = await visit.request("/preview/drawing", { id, revision: draft.revision, text: before, row: first.row, ...first.read }), read = new Draft(before);
+      needs = timesForm(read, modelView(drawn, read));
+    }
   } catch (error) {
     if (error.name === "AbortError") throw error;
     app.say(error.message, button(words.model, () => app.open("model", { file })));
@@ -84,11 +91,18 @@ export async function simulate(app, { ask, source, still }, title, visit) {
   let since = 0, clock = null, typing = null, sending = false;
   const opened = JSON.stringify(model(draft)), moved = () => !still() || JSON.stringify(model(draft)) !== opened, over = new AbortController();
   if (body.text !== draft.text || !still()) return;
-  const shown = element("div", {}), status = element("p", { class: "note check", role: "status" }), boxes = first.required.map(() => input({ inputmode: "decimal" }));
-  const proposal = createProposal({ body, first, disk, request: app.request, place: () => over.signal, holds: () => ({ ...model(draft), still: still(), values: boxes.map(box => box.value) }), onChange, onReady: () => sheet.querySelector("form").update() });
-  const fill = () => proposal.fill(boxes.map(box => amount(box.value)));
-  const again = () => { sheet.close(); return simulate(app, { ask, source, still }, title, visit).catch(error => { if (error.name !== "AbortError") app.say(error.message); }); };
-  const sheet = dialog(title, form("simulate", [launchInputVersions(first.input_changes), ...first.required.map((one, i) => field(words.required(one.label, one.target), boxes[i], words.unknown, element("span", {}, one.unit))), shown, status],
+  const shown = element("div", {}), status = element("p", { class: "note check", role: "status" });
+  const proposal = createProposal({ body, first, disk, request: app.request, place: () => over.signal, holds: () => ({ ...model(draft), still: still(), values: needs?.held }), onChange, onReady: () => sheet.querySelector("form").update() });
+  /** The times of the form, for a text that has none. A question that the file has keeps its own simulated time. */
+  function entered() {
+    const { values } = needs;
+    if (!values) return null;
+    const { follow, ...others } = values;
+    return { horizon: follow, write: target => needs.write(target, others) };
+  }
+  const fill = () => proposal.fill(needs ? entered() : undefined);
+  const again = options => { sheet.close(); return simulate(app, { ask, source, still }, title, visit, options).catch(error => { if (error.name !== "AbortError") app.say(error.message); }); };
+  const sheet = dialog(title, form("simulate", [launchInputVersions(first.input_changes), ...needs ? [element("h3", {}, words.asked), ...needs.nodes] : [], shown, status],
     words.run, [button(words.cancel, leave)], async () => {
       sending = true;
       const refused = await proposal.act(mine => agree(app, mine, { row: source.row, done: () => sheet.close() }))();
@@ -99,7 +113,7 @@ export async function simulate(app, { ask, source, still }, title, visit) {
       return null;
     }, () => proposal.ready), { onClose: end });
   const send = sheet.querySelector("button[type=submit]");
-  for (const box of boxes) box.addEventListener("input", () => { proposal.change(); clearTimeout(typing); typing = setTimeout(fill, 400); });
+  for (const one of needs?.controls ?? []) one.addEventListener("input", () => { proposal.change(); clearTimeout(typing); typing = setTimeout(fill, 400); });
   // The dialog is about one failure and one text, and ends for good with them. Its own save changes the text too.
   visit.signal.addEventListener("abort", leave, { once: true, signal: over.signal });
   draft.on(() => { if (!sending && moved()) leave(); }, over.signal);
@@ -108,14 +122,16 @@ export async function simulate(app, { ask, source, still }, title, visit) {
   function leave() { over.abort(); sheet.close(); }
   function end() { over.abort(); clearTimeout(typing); clearInterval(clock); proposal.end(); }
   function refuse({ problem, code }) {
-    status.replaceChildren(problem, " ", code === "conflict" ? button(words.again, again, { class: "quiet" }) : passing.includes(code) ? button(words.again, fill, { class: "quiet" })
+    status.replaceChildren(problem, " ", code === "conflict" ? button(words.again, () => again(), { class: "quiet" }) : passing.includes(code) ? button(words.again, fill, { class: "quiet" })
       : button(words.model, () => { sheet.close(); app.open("model", { file }); }, { class: "quiet" }));
     status.classList.add("problem");
   }
   function onChange(state) {
     const { step, next } = state, tell = () => { status.textContent = words.steps[step](Math.round((performance.now() - since) / 1000)); };
-    shown.replaceChildren(...preview(state, unsaved));
     clearInterval(clock);
+    if (state.code === "times" && !needs) { again({ times: true }); return; }
+    shown.replaceChildren(...preview(state, needs, unsaved));
+    if (needs) needs.lines.follow.hidden = Boolean(state.answer.exists);
     since = performance.now();
     if (step === "refused") refuse(state); else { tell(); status.classList.remove("problem"); }
     if (step === "checking") clock = setInterval(tell, 1000);

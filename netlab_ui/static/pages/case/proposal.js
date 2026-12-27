@@ -7,20 +7,14 @@ import { byCheck, byFile } from "../../frame/send.js";
 /** All that the pages of a failure show. A study keeps what its file asks for. */
 export const readings = { delivery: true, loads: true, recovery: true };
 
-/** The text with the changes that NetLab names, and nothing else changed. */
-export function written(before, { changes, study }) {
+/** The text with the times of `given`, the changes that NetLab names, and nothing else changed. */
+export function written(before, { changes = [], study }, given = null) {
   const draft = new Draft(before);
-  for (const { path, value } of changes) draft.put(path, value);
+  given?.write(draft);
+  for (const { path, value } of changes) draft.put(path, given?.horizon && value.horizon ? { ...value, horizon: given.horizon } : value);
   if (study) for (const [name, value] of Object.entries(readings)) if (!draft.value(["study", "time_outputs", name])) draft.put(["study", "time_outputs", name], value);
   return draft;
 }
-
-/** The changes without a horizon, which NetLab can only choose when it has every time. */
-const unsettled = ({ changes }) => changes.map(({ path, value }) => {
-  if (!value || typeof value !== "object" || !("horizon" in value)) return { path, value };
-  const { horizon, ...rest } = value;
-  return { path, value: rest };
-});
 
 /**
  * `body` is the question to NetLab with the text of the model and the files that it is read with, and `first` its answer.
@@ -30,11 +24,11 @@ const unsettled = ({ changes }) => changes.map(({ path, value }) => {
  * `onReady` is called when `ready` can differ.
  * `onChange` gets { step, answer, next, problem, code }: `next` is the draft that would be saved, and `step` one of
  *   changed   the person changes a value, and nothing that was checked holds;
- *   needed    a value is missing;
+ *   needed    a time is missing;
  *   asking    NetLab makes the question with the values;
  *   checking  the simulator checks it;
  *   ready     it can be saved and run;
- *   refused   it cannot, because of `problem`.
+ *   refused   it cannot, because of `problem`. The code `times` means that the model lacks a time of the simulation.
  */
 export function createProposal({ body, first, disk, request, holds, place, onChange, onReady = () => {} }) {
   const { text, inputs, libraries, results } = body, seen = createSeen({ holds, place, changed: onReady });
@@ -48,27 +42,31 @@ export function createProposal({ body, first, disk, request, holds, place, onCha
     act: seen.act,
     /** Ends what goes on, at the moment when a value changes. */
     change() { work?.abort(); set({ ...state, step: "changed" }); },
-    /** Goes on with a value for each entry of `first.required`, where anything but a number of 0 or more is missing. */
-    async fill(values) {
+    /**
+     * Goes on with the times that the person has entered: `write(draft)` puts them into a draft, and `horizon` is the
+     * simulated time of a new question. Nothing is given for a model that has its times, and null while one is missing.
+     */
+    async fill(given) {
       work?.abort();
       const { signal } = work = new AbortController(), { study } = first, asked = holds();
-      const given = first.required.map(({ path }, i) => ({ path, value: values[i] }));
-      const known = given.filter(({ value }) => Number.isFinite(value) && value >= 0);
-      if (known.length < given.length) { set({ step: "needed", answer: first, next: written(text, { changes: [...known, ...unsettled(first)], study }) }); return; }
+      if (given === null) { set({ step: "needed", answer: first, next: new Draft(text) }); return; }
       let now = { answer: first, next: written(text, { changes: first.changes, study }) };
+      const complete = ({ missing }) => { if (missing) throw Object.assign(new Error(missing), { code: "times" }); };
       try {
-        if (given.length) {
-          now = { answer: first, next: written(text, { changes: [...given, ...unsettled(first)], study }) };
+        if (given) {
+          now = { answer: first, next: written(text, {}, given) };
           set({ step: "asking", ...now });
-          const answer = await request("/preview/over-time", { ...body, text: written(text, { changes: given }).file }, { signal });
+          const answer = await request("/preview/over-time", { ...body, text: now.next.file }, { signal });
           signal.throwIfAborted();
-          now = { answer, next: written(text, { changes: [...given, ...answer.changes], study }) };
+          complete(answer);
+          now = { answer, next: written(text, { changes: answer.changes, study }, given) };
         }
         const { file } = now.next;
         if (file !== disk) {
           set({ step: "checking", ...now });
-          await request("/preview/over-time/check", { ...body, text: file }, { signal });
+          const said = await request("/preview/over-time/check", { ...body, text: file }, { signal });
           signal.throwIfAborted();
+          complete(said);
         }
         set({ step: "ready", ...now });
         seen.take(asked, { ...now.answer, text: file, read: { inputs, libraries, results }, proof: file === disk ? byFile(body) : byCheck(file) });

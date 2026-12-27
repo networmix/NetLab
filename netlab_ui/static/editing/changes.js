@@ -228,7 +228,8 @@ export const changes = {
   /**
    * The times of a simulation and its questions. A time that the file states gets the new value in its place, and
    * the others are added. `times` tells where the file states each one. Each of `failures` gets a question about it, a
-   * model without failures gets one, and without `failures` only the present questions change.
+   * model without failures gets one, and without `failures` only the present questions change. Without `follow` the
+   * questions stay as they are.
    */
   times(draft, options) {
     const { unit = "s", notice, compute, decide, period, apply, install, delay, undelayed = [], follow } = options;
@@ -263,6 +264,7 @@ export const changes = {
       for (const mesh of meshes) draft.set(["domains", domain, "meshes", mesh, "admission"], "none");
     }
 
+    if (follow === undefined) return;
     const questions = Object.entries(draft.section("questions")), taken = new Set(questions.map(([name]) => name));
     const timed = questions.filter(([, one]) => one?.type === "loss_over_time");
     const followed = new Set(timed.map(([, one]) => one.failures ?? null));

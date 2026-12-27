@@ -72,7 +72,7 @@ export const text = {
   },
   settings: { none: "None", values: "Values", runs: "Runs", baseline: "Compare with", empty: "This model has no settings yet." },
   times: {
-    title: "Times", open: "Times…", intro: "The values are examples.", notice: "Failure detection", compute: "SPF delay", decide: "BGP decision process", period: "Controller period", apply: "Controller delay", install: "FIB update",
+    title: "Times", open: "Times…", example: "Example", stated: "From the model", notice: "Failure detection", compute: "SPF delay", decide: "BGP decision process", period: "Controller period", apply: "Controller delay", install: "FIB update",
     follow: "Simulated time", repair: "Local repair", missing: n => `Link delay, ${count(n, "link")} without it`, own: (n, one) => `${count(n, one)} with another value`, go: "Use",
     admission: "Traffic that does not fit is dropped at the full link, so answers without time can change.", need: "Enter zero or more.",
   },
