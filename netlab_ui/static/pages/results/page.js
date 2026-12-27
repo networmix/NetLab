@@ -7,7 +7,7 @@ import { button, element, input, keepFocus, segmented, select } from "../../fram
 import { exactText, svgElement as svg } from "../../dom.js";
 import { quantityText, readableQuantities } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
-import { isRecordChange, modelNow, recordNotice } from "../../frame/record.js";
+import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
 import { roundingText } from "../../metrics/rounding.js";
@@ -445,20 +445,22 @@ export function mount(host, app) {
     show(compared.other);
   }
 
-  /** The earlier results of the model that this record is about, in a list beside its tabs. */
+  /**
+   * The earlier results of the model that this record is about, in a list beside its tabs. The list says which runs have
+   * the model as it is on disk now each time that the frame has read it. The numbers do not wait for that.
+   */
   async function listEarlier(source, record, visit) {
     const { files, truncated } = source.name ? await visit.request("/results", { model: source.name }) : { files: [] };
     if (visit !== shownBy) return;
     if (files.length < 2 || !files.some(one => one.name === record)) { earlier.replaceChildren(); return; }
-    const now = await visit(modelNow(visit, files));
-    if (visit !== shownBy) return;
-    const list = select(runLabels(files, now), record);
+    const list = select(runLabels(files), record);
     list.setAttribute("aria-label", text.savedResults);
     list.addEventListener("change", () => {
       const { versus, versus_revision } = app.state;
       app.open("results", { record: list.value, ...versus && versus !== list.value ? { versus, versus_revision } : {} });
     });
     earlier.replaceChildren(element("label", {}, tip(element("span", {}, text.savedResults), text.earlier), list), truncated ? element("small", {}, text.truncated(files.length)) : "");
+    visit.modelRead = now => runLabels(files, now(files)).forEach(([, label], at) => list.children[at].replaceChildren(label));
   }
 
   async function show(state, visit) {

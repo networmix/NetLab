@@ -266,6 +266,15 @@ def _settle(parts: Object) -> None:
                     time["outages"] = [{"failures": "three", "start": 1}]
 
 
+def _overlap(parts: Object) -> None:
+    """Let the failure of a run hold what an outage from the start holds as well."""
+    time = parts["time"]
+    if "failures" in time and "outages" in time:
+        parts["modes"][-1]["failures"].append("three")
+        time["outages"][0] |= {"failures": "three", "start": 0}
+        _settle(parts)
+
+
 def _edits(parts: Object) -> list[str]:
     """The kinds of edits, more often those that touch what the questions read."""
     found = ["ends", "ends", "carrier", "carrier", "place", "chain", "line"]
@@ -465,11 +474,15 @@ def failures(rng: random.Random) -> Object:
     """A network, an edit of it, and the same network in other words."""
     parts = network(rng)
     kinds, edit = edited(rng, parts)
+    writing = rng.randrange(1 << 30)
+    if rng.random() < 0.5:
+        _overlap(parts)
+        _overlap(edit)
     case = {
         "document": document(parts, parts),
         "edited": document(edit, parts),
         "rewritten": {},
-        "writing": rng.randrange(1 << 30),
+        "writing": writing,
         "kinds": kinds,
     }
     follow(case)

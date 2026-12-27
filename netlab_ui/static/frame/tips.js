@@ -6,7 +6,7 @@ import { text } from "./text.js";
 const notes = new WeakMap(), own = "button, a, input, select, textarea, summary";
 /** The tooltip that the mouse has opened, and that of the node with the focus: { node, box, closed }. */
 let pointed = null, focused = null;
-let timer = null, frame = null, openTopic = () => {};
+let timer = null, resting = null, frame = null, openTopic = () => {};
 /** Help calls this to open its topics from tooltips. */
 export const onHelp = action => { openTopic = action; };
 
@@ -45,10 +45,31 @@ function drop(tooltip) {
   return null;
 }
 
-export function hideTip() {
+/** The mouse has moved on before anything was shown for it. */
+function moved() {
   clearTimeout(timer);
+  resting = null;
+}
+
+/** Shows the tooltip of the node where the mouse comes to rest, or closes the open one when there is none. */
+function rest(node) {
+  moved();
+  resting = node;
+  timer = setTimeout(() => node ? point(node) : leave(), node ? 350 : 200);
+}
+
+export function hideTip() {
+  moved();
   pointed = drop(pointed);
   focused = drop(focused);
+}
+
+/** Closes tips whose controls were replaced or hidden by a page update. */
+export function dropDetachedTips() {
+  const gone = node => !node.isConnected || node.closest("[hidden]") !== null;
+  if (pointed && gone(pointed.node)) pointed = drop(pointed);
+  if (focused && gone(focused.node)) focused = drop(focused);
+  follow();
 }
 
 function open(node, id) {
@@ -58,7 +79,7 @@ function open(node, id) {
     ...lines.map(([name, value]) => element("p", { class: "tip-line" }, element("span", {}, name), " ", ...rich(value))),
     topic ? button(text.help.more, () => { hideTip(); openTopic(topic, node); }, { class: "quiet" }) : "");
   host.append(box);
-  box.addEventListener("pointerleave", () => { timer = setTimeout(leave, 200); });
+  box.addEventListener("pointerleave", () => rest(null));
   node.setAttribute("aria-describedby", id);
   place(node, box);
   return { node, box, closed: false };
@@ -109,13 +130,14 @@ function watch(was = null) {
 
 /** Closes the tooltip of the mouse. */
 function leave() {
-  clearTimeout(timer);
+  moved();
   pointed = drop(pointed);
   follow();
 }
 
 function point(node) {
-  if (pointed?.node === node || !node.isConnected) return;
+  moved();
+  if (pointed?.node === node || !node.isConnected || node.closest("[hidden]")) return;
   leave();
   if (focused?.node === node) {
     focused.closed = false;
@@ -134,11 +156,11 @@ const held = event => {
 export function watchTips() {
   document.addEventListener("pointerover", event => {
     if (event.pointerType === "touch") return;
-    clearTimeout(timer);
+    moved();
     if (inBox(event.target)) return;
     const node = held(event);
     if (node && node === pointed?.node) return;
-    timer = setTimeout(() => node ? point(node) : leave(), node ? 350 : 200);
+    rest(node);
   });
   document.addEventListener("click", event => {
     const node = held(event);
@@ -162,5 +184,10 @@ export function watchTips() {
     event.preventDefault();
     event.stopPropagation();
   }, true);
-  document.addEventListener("scroll", leave, true);
+  // The mouse may rest over a name already when the last event of a scroll comes, and it does not move again.
+  document.addEventListener("scroll", () => {
+    const node = resting;
+    leave();
+    if (node) rest(node);
+  }, true);
 }

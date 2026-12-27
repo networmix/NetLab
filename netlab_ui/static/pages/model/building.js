@@ -44,12 +44,13 @@ export function createBuilding(request, question, { changed, done, pause = 500 }
     async start() {
       const { text, id, revision, row, files, chosen } = question();
       const mine = asked = { model: id, step: null, seconds: 0 };
+      const allow = () => { if (asked !== mine) throw new DOMException("The build was stopped.", "AbortError"); };
       refused = null;
       changed();
       try {
         const read = await readWith(request, { text, files, id, chosen });
         if (asked !== mine) return;
-        state = await request("/preview/build", { text, ...id ? { id, revision } : {}, row, ...read });
+        state = await request("/preview/build", { text, ...id ? { id, revision } : {}, row, ...read }, { allow });
         if (asked !== mine) state = await request("/preview/build/cancel", {});
       } catch (error) { if (asked === mine) refused = error.message; }
       if (asked === mine) asked = null;

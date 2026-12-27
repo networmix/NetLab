@@ -13,6 +13,7 @@ import { button, element, keepFocus, select } from "../../frame/controls.js";
 import { enterCard, leaveCard, nameCard } from "../../frame/focus.js";
 import { createSeen } from "../../frame/seen.js";
 import { byCheck } from "../../frame/send.js";
+import { tip } from "../../frame/tips.js";
 import { text as frameText } from "../../frame/text.js";
 import { Draft } from "../../editing/draft.js";
 import { opened } from "../../editing/levels.js";
@@ -25,14 +26,14 @@ import { readWireKey, wireKey } from "../../map/network.js";
 import { readDrawingPath, samePath, writeDrawingPath } from "../../map/path.js";
 import { rowLike, settle } from "../../editing/vary.js";
 import { equal } from "../../editing/yaml.js";
-import { bindMetric, chosenMetrics, dropUnusedBindings, metricChoices, reportChanged, setMetrics, suggestMetrics } from "../../editing/metrics.js";
+import { bindMetric, chosenMetrics, dropUnusedBindings, metricChoices, setMetrics, suggestMetrics } from "../../editing/metrics.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
 import { stepOf } from "../../editing/steps.js";
 import { sameDifference } from "../../quantity.js";
 import { createBuilding, unbuilt } from "./building.js";
 import { createCard } from "./card.js";
 import { showChanges, showEditTotals, showWarnings, warningLines } from "./changes.js";
-import { createCheck, keyOf, subjectOf } from "./check.js";
+import { createCheck, keyOf, subjectOf, variantsKey } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
 import { chooseFiles, chosenFiles } from "./inputs.js";
@@ -148,6 +149,8 @@ export function createWork(host, app) {
   const tools = element("div", { class: "left-tools" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
   const cut = element("div", { class: "map-step", "data-map-overlay": "", hidden: "" }), stepName = element("span");
   const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side", hidden: "" });
+  const previous = tip(element("span", { class: "previous-drawing", hidden: "" }, text.status.previous), text.status.previousTip);
+  const checkClock = element("span", { role: "timer" });
   const hint = element("p", { class: "drawing-hint" }, text.start.drawTip);
   const middle = element("section", { class: "middle" }, issues, drawing, sheet, hint);
   const leftColumn = element("div", { class: "left-column" }, tools, listHost, textHost);
@@ -155,7 +158,12 @@ export function createWork(host, app) {
   host.append(page);
 
   let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, moved = null, outdated = null, saving = null, given = 0, options = standard;  // `wanted` is the object of the card under its new name, once it is drawn.
-  let modelPlace = null, modelState = {};
+  let modelPlace = null, modelVisit = null, modelState = {}, queuedRun = null;
+  function cancelQueuedRun() {
+    if (!queuedRun) return;
+    queuedRun = null;
+    app.refresh();
+  }
   const onModel = () => modelPlace === app.place && !modelPlace?.aborted;
   const state = () => onModel() ? app.state : modelState, json = () => (draft.file ?? "").endsWith(".json");
   const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
@@ -164,81 +172,25 @@ export function createWork(host, app) {
     { title: text.status.whole, "aria-label": text.status.whole });
   cut.append(stepName, showWhole);
 
-  const off = new Set();
-  const pendingMetrics = new Set();
-  let metricsWanted = null, metricsReading = null, metricBindings = {}, clearDeletion = null;
+  let checkedMetrics = null, clearDeletion = null;
   const source = createSource(textHost, (said, kind) => {
     if (!ready) return;
-    if (kind !== "amend") { clearDeletion?.(); clearDeletion = null; }
-    if (metricsWanted && (kind === "typing" || kind === "edit")) pendingMetrics.add(said);
-    // The page knows where its own change puts the record of the panel, and nobody knows it of another one.
-    if (["typing", "undo", "redo"].includes(kind)) {
-      if (kind === "typing" && off.size) {
-        const old = chosenMetrics(new Draft(draft.text));
-        for (const metric of chosenMetrics(new Draft(said))) if (!old.includes(metric)) off.delete(metric);
-      }
-      sayLost(giveBack());
-    }
+    queuedRun = null;
+    clearDeletion?.();
+    clearDeletion = null;
+    // The page can follow its own graphical change to the record.
+    if (["typing", "undo", "redo"].includes(kind)) sayLost(giveBack());
     draft.edit(said);
-    if (kind !== "amend") forms.close();
-    if (pendingMetrics.has(said)) readMetrics();
-    else metricsWanted = null;
+    forms.close();
     check.start(150);
-    app.refresh();
-  }, () => giveBack().length > 0, restored => {
-    if (!off.size) return;
-    const old = chosenMetrics(restored), wanted = old.filter(metric => !off.has(metric));
-    if (wanted.length === old.length) return;
-    dropUnusedBindings(restored, metricBindings, old, wanted);
-    setMetrics(restored, wanted);
-  });
+    if (onModel() && desk.shown === "metrics") paint();
+    else app.refresh();
+  }, () => giveBack().length > 0);
 
   async function checkEdit(read) {
     changing += 1;
     app.refresh();
     try { return await read(); } finally { changing -= 1; app.refresh(); }
-  }
-
-  async function metricsFor(next) {
-    const { answer, issues } = await check.metrics(next.file);
-    return { available: answer?.metrics, problem: issues?.[0]?.message };
-  }
-
-  const metricsKey = () => keyOf({ ...question(), row: undefined, upto: null });
-
-  /** Only the newest text gets its report suggestions. The edit and its card are already on the page. */
-  function readMetrics() {
-    pendingMetrics.add(source.text);
-    metricsWanted = { key: metricsKey(), draft: source.draft };
-    if (metricsReading) return;
-    metricsReading = Promise.resolve().then(readNewestMetrics);
-  }
-
-  async function readNewestMetrics() {
-    try {
-      while (metricsWanted) {
-        const asked = metricsWanted;
-        const { available } = await metricsFor(asked.draft);
-        if (asked.key !== metricsWanted?.key) continue;
-        if (asked.key !== metricsKey()) { readMetrics(); continue; }
-        pendingMetrics.delete(asked.draft.origin);
-        metricsWanted = null;
-        if (!available) continue;
-        metricBindings = available;
-        const amended = new Draft(asked.draft.origin);
-        suggestMetrics(amended, available, off);
-        source.amend(amended, (before, after) => {
-          if (pendingMetrics.has(before)) pendingMetrics.add(after);
-        });
-      }
-    } finally { metricsReading = null; app.refresh(); }
-  }
-
-  async function suggest(next) {
-    const { available } = await metricsFor(next);
-    if (!available) return;
-    metricBindings = available;
-    suggestMetrics(next, available, off);
   }
 
   function commit(next, apart) {
@@ -337,6 +289,7 @@ export function createWork(host, app) {
         checked: designs.length, total: rows.length || 1, current: fabric?.pairs ?? {} };
     },
     get checked() { return drawingKey === keyOf(question()); },
+    get metricOptions() { return checkedMetrics?.key === keyOf(question()) ? checkedMetrics.value : null; },
     /** The address of the record that the panel shows. */
     get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
     problems(path) { const at = source.draft.home(path) ?? path; return refusals.filter(one => about(at, one)); },
@@ -347,69 +300,62 @@ export function createWork(host, app) {
       const current = source.draft, next = new Draft(current.origin), result = change(next);
       if (!next.changes || result?.problem) return result;
       settleRecipe(current, next);
-      const suggest = reportChanged(current, next);
       commit(next, apart);
       after?.();
       if (deleted !== null) sayDeletion(deleted, from, result?.affected);
-      if (suggest && !metricsWanted) { readMetrics(); app.refresh(); }
       return result;
     },
-    async chooseMetric(metric, enabled) {
-      const mine = draft.opening;
-      if (metricsWanted) await metricsReading;
-      if (mine !== draft.opening) return { problem: text.moved };
-      const current = source.draft, old = chosenMetrics(current);
-      if (old.includes(metric) === enabled) return {};
-      let available = metricBindings;
-      const apply = async binding => {
-        if (source.text !== current.origin || draft.opening !== mine) return text.moved;
-        const next = new Draft(current.origin), chosen = enabled ? [...old, metric] : old.filter(one => one !== metric);
+    chooseMetric(metric, enabled, repair = false) {
+      const current = source.draft, old = chosenMetrics(current), available = this.metricOptions;
+      if (!available) return { problem: text.wait };
+      if (!repair && old.includes(metric) === enabled) return {};
+      const key = checkedMetrics.key;
+      const apply = binding => {
+        if (!onModel() || key !== keyOf(question())) return text.moved;
+        const next = new Draft(current.origin), chosen = repair ? old : enabled ? [...old, metric] : old.filter(one => one !== metric);
         if (binding) bindMetric(next, available[metric], binding);
-        dropUnusedBindings(next, available, old, chosen);
-        setMetrics(next, chosen);
-        const problem = await checkEdit(() => check.refusal(next.file));
-        if (source.text !== current.origin || draft.opening !== mine) return text.moved;
-        if (problem) return problem;
-        if (enabled) off.delete(metric); else off.add(metric);
+        if (!repair) {
+          dropUnusedBindings(next, available, old, chosen);
+          setMetrics(next, chosen);
+        }
         commit(next, false);
         return null;
       };
-      if (!enabled) return { problem: await apply(null) };
-      const read = await checkEdit(() => metricsFor(current));
-      if (source.text !== current.origin || draft.opening !== mine) return { problem: text.moved };
-      if (!read.available) return { problem: read.problem };
-      metricBindings = available = read.available;
+      if (!enabled) return { problem: apply(null) };
       const { fit, alternatives } = metricChoices(current, available, metric);
-      if (fit.length) return { problem: await apply(fit[0]) };
+      const binding = !repair && (this.suggestedMetrics()?.bindings.get(metric) ?? fit[0]);
+      if (binding) return { problem: apply(binding) };
       return alternatives.length ? { alternatives, apply } : { problem: text.metricChoice.unavailable };
     },
-    async changeBinding(path, value) {
-      const mine = draft.opening, turn = given;
-      if (metricsWanted) await metricsReading;
-      if (turn !== given) return false;
-      if (mine !== draft.opening) return text.moved;
-      const current = source.draft, next = new Draft(current.origin);
+    suggestedMetrics() {
+      const available = this.metricOptions;
+      if (!available) return null;
+      const next = new Draft(source.text), key = checkedMetrics.key;
+      const bindings = suggestMetrics(next, available);
+      if (!bindings.size) return null;
+      return { bindings, apply() {
+        if (!onModel() || key !== keyOf(question())) return;
+        commit(next, false);
+      } };
+    },
+    changeBinding(path, value) {
+      const available = this.metricOptions;
+      if (!available) return text.wait;
+      const next = new Draft(source.text);
       if (value === undefined) next.remove(path); else next.put(path, value);
       if (!next.changes) return null;
-      const problem = await checkEdit(async () => {
-        const { available, problem } = await metricsFor(next);
-        if (!available) return problem;
-        const metric = chosenMetrics(next).find(one => {
-          const item = available[one];
-          return item && [item.question, item.failure].includes(path[1]);
-        });
-        if (metric) {
-          const item = available[metric];
-          if (path[1] === item.question) next.remove(["study", item.failure]);
-          const { fit } = metricChoices(next, available, metric);
-          if (!fit.length) return text.metricChoice.unavailable;
-          bindMetric(next, item, fit[0]);
-        }
-        return check.refusal(next.file);
+      const metric = chosenMetrics(next).find(one => {
+        const item = available[one];
+        return item && [item.question, item.failure].includes(path[1]);
       });
-      if (turn !== given) return false;
-      if (source.text !== current.origin || draft.opening !== mine) return text.moved;
-      if (problem) return problem;
+      if (metric) {
+        const item = available[metric];
+        if (path[1] === item.question) next.remove(["study", item.failure]);
+        const { fit } = metricChoices(next, available, metric);
+        const binding = path[1] === item.failure && value === undefined ? fit.find(([, part]) => part == null) : fit[0];
+        if (!binding) return text.metricChoice.unavailable;
+        bindMetric(next, item, binding);
+      }
       commit(next, false);
       return null;
     },
@@ -421,17 +367,14 @@ export function createWork(host, app) {
     /** Makes a change when NetLab accepts it, else says why not. `renamed` is the path in the drawing that the object of the card has then. */
     async change(change, { renamed = null, apart = false, deleted = null } = {}) {
       // The change is made for the network on the page, which may be that of an earlier text.
-      if (check.waiting || metricsWanted) return text.wait;
+      if (check.waiting) return text.wait;
       const current = source.draft, before = current.origin, mine = draft.opening, from = state().select, turn = given, next = new Draft(before);
       const result = change(next);
       let problem = result?.problem;
       if (!problem) {
         settleRecipe(current, next);
         const checking = app.place;
-        problem = await checkEdit(async () => {
-          if (reportChanged(current, next)) await suggest(next);
-          return check.refusal(next.file);
-        });
+        problem = await checkEdit(() => check.refusal(next.file));
         if (checking?.aborted) return false;
       }
       if (given !== turn) return false;  // The person has taken it back.
@@ -510,28 +453,43 @@ export function createWork(host, app) {
   desk.compare = createCompare(desk);
   const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk), record = createRecord(desk), outline = createOutline(listHost, desk);
   const paste = button(text.paste.title, () => pasteList(desk));
-  bar.append(views, finder.node, paste);
+  bar.append(views, finder.node, paste, previous);
   loadFields().then(found => { desk.schema = found; desk.repaint(); }, error => app.say(error.message));
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   let built = new Map(), notesByRow = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
   let drawingKey = null;
-  let reading = null, changes = [];
+  let reading = null, changes = [], roster = null, clock = null;
   let selection;  // What the address selected when the drawing last showed it.
   const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()), opening: draft.opening });
+  // The first save names the same draft. The proof still has to match its current ID.
+  const queuedKey = () => keyOf({ ...question(), id: undefined });
+  const shownRows = () => roster?.key === variantsKey(question()) ? roster.rows : [];
   const ways = createWays(app.request, () => ({ ...question(), row: desk.view.row }));
   /** The routes over cables between two places. `known` gives those that need no waiting. */
   desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [], length: ways.length };
   /** Whether a field of the panel has a value that is not in the text. */
   const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
-  const place = () => app.place, seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || metricsWanted !== null || unfinished(), changed: () => app.refresh(), place });
+  const place = () => app.place, seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || unfinished(), changed: () => app.refresh(), place });
   // A save needs only the whole text and its file, so that a person can always keep their work.
   const written = () => ({ text: draft.text, id: draft.id, opening: draft.opening }), kept = createSeen({ holds: written, unfinished: () => seen.acting || halfway(), changed: () => app.refresh(), place, itself: () => ({ text: draft.text, read: null }) });
   const building = createBuilding(app.request, question, { changed: () => paint(), done: () => check.again() });
   const check = createCheck(app.request, question, {
     saving: () => saving,
-    onStale() { drawingKey = null; fabricRows.clear(); ways.forget(); forms.close(); seen.drop(); },
-    onWait() { app.refresh(); if (onModel() && !check.waiting) takeWaiting(side); },
+    hasVariants: () => Boolean(source.draft.pair(["study"]) || source.draft.pair(["recipe"])),
+    onVariants(rows, key) {
+      roster = { key, rows };
+      if (onModel()) { paintBar(); app.refresh(); }
+    },
+    onStale() {
+      drawingKey = null; checkedMetrics = null; fabricRows.clear(); roster = null; queuedRun = null; ways.forget(); forms.close(); seen.drop();
+      if (onModel()) paintBar();
+    },
+    onWait() {
+      if (onModel() && !check.waiting) takeWaiting(side);
+      finishQueuedRun();
+      app.refresh();
+    },
     onMissingRow() {
       held = null;
       if (onModel()) app.move({ row: null }, { replace: true });
@@ -540,10 +498,23 @@ export function createWork(host, app) {
     allRows: asked => fabricStep(asked.upto),
     onRow(at, issue, answer) {
       built.set(at, issue);
+      if (at === row && desk.partial && !issue && !answer) {
+        drawingKey = null;
+        queuedRun = null;
+        seen.drop();
+        check.again();
+        return;
+      }
       notesByRow.set(at, answer?.warnings ?? []);
       if (answer?.fabric_optics) fabricRows.set(at, answer.fabric_optics);
       else fabricRows.delete(at);
-      if (onModel() && (fabricStep(upto()) || issue && !desk.partial)) paint();
+      const full = at === row && desk.partial;
+      if (full) {
+        checkedMetrics = answer?.metric_choices ? { key: keyOf(question()), value: answer.metric_choices } : null;
+        refusals = answer?.report_issues ?? (issue ? [issue] : []);
+      }
+      if (at === row) finishQueuedRun();
+      if (onModel() && (full || fabricStep(upto()) || issue && !desk.partial)) paint();
       else {
         if (onModel() && at === row) paintStepExit();
         app.refresh();
@@ -554,15 +525,18 @@ export function createWork(host, app) {
       drawingKey = answer ? keyOf(asked) : null;
       built = new Map();
       notesByRow = new Map();
-      refusals = said ?? [];
+      refusals = said ?? answer?.report_issues ?? [];
+      checkedMetrics = answer?.metric_choices ? { key: drawingKey, value: answer.metric_choices } : null;
       const key = JSON.stringify([keyOf({ ...asked, row: 0, upto: null }), read]);
       if (key !== fabricKey) fabricRows.clear();
       fabricKey = key;
+      if (!answer || refusals.length) queuedRun = null;
       if (unbuilt(refusals)) building.look();
       if (answer) {
         const first = whole || !desk.view.nodes.length && !desk.view.places.length;
         whole = false;
         const next = held && held.row === row ? rowLike(answer.rows ?? [], held.coordinates, row) : answer.row ?? 0;
+        roster = { key: variantsKey(asked), rows: answer.rows ?? [] };
         desk.view = modelView(answer, source.draft);
         if (asked.upto == null) fabricRows.set(desk.view.row, desk.view.fabric);
         held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
@@ -586,7 +560,10 @@ export function createWork(host, app) {
         } else changes = [];
         reading = current;
         // The page draws the variant that a person chose, also when it has another number now.
-        if (next !== row) queueMicrotask(() => { if (onModel()) app.move({ row: next ? String(next) : null }, { replace: true }); });
+        if (next !== row) {
+          queuedRun = null;
+          queueMicrotask(() => { if (onModel()) app.move({ row: next ? String(next) : null }, { replace: true }); });
+        }
         desk.partial = asked.upto != null;
         cut.hidden = !desk.partial;
         map.replace(answer, { whole: first, read: desk.view });
@@ -598,9 +575,9 @@ export function createWork(host, app) {
       if (onModel()) paint();
       // The network after a chosen step has no questions yet.
       const questions = desk.partial ? Object.entries(source.draft.section("questions")).map(([name, one]) => ({ name, type: one?.type })) : desk.view.questions;
-      const { partial } = desk, accepted = valid, others = built;
+      const { partial } = desk, accepted = valid && !refusals.length, others = built;
       seen.take(subjectOf(asked), {
-        text: asked.text, read, valid, questions, study: desk.view.study, census: answer?.census,
+        text: asked.text, read, valid: accepted, questions, study: desk.view.study, census: answer?.census,
         /** After a chosen step NetLab has accepted the text only up to there, until the whole recipe is checked too. */
         get proof() { return accepted && (!partial || others.get(row) === null) ? byCheck(asked.text) : null; },
       });
@@ -617,7 +594,7 @@ export function createWork(host, app) {
   const closed = () => back && !wide.matches ? { left: "outline" } : {};
 
   // A person who types in the panel keeps the field until the value is taken or left.
-  side.addEventListener("input", event => { typing = event.target; app.refresh(); });
+  side.addEventListener("input", event => { queuedRun = null; typing = event.target; app.refresh(); });
   const taken = () => { if (typing) { typing = null; app.refresh(); } };
   side.addEventListener("change", taken, true);
   side.addEventListener("focusout", () => { taken(); if (late) queueMicrotask(paint); });
@@ -662,15 +639,19 @@ export function createWork(host, app) {
   }
 
   function paintBar() {
-    const { view } = desk, now = state(), settings = now.view === "settings", { rows } = view, inside = Boolean(now.at);
+    const now = state(), settings = now.view === "settings", rows = shownRows(), inside = Boolean(now.at);
     const canMap = map.level.mappable || !inside && !map.level.items.length, diagram = now.view === "diagram" || !canMap;
     const choices = [["map", text.bar.map], ["diagram", text.bar.diagram], ["settings", text.bar.settings]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), {
       "aria-pressed": String(id === (settings ? "settings" : diagram ? "diagram" : "map")),
       disabled: id === "map" && !canMap ? "" : null,
     }));
-    const variant = select(rows.map((one, i) => [String(i), Object.values(one.coordinates).join(", ") || one.name]), String(view.row));
+    const variant = select(rows.map((one, i) => [String(i), Object.values(one.coordinates).join(", ") || one.name]), String(row));
     variant.setAttribute("aria-label", text.bar.variant);
-    variant.addEventListener("change", () => app.move({ row: variant.value === "0" ? null : variant.value }));
+    variant.addEventListener("change", () => {
+      const next = Number(variant.value);
+      held = { row: next, coordinates: rows[next].coordinates };
+      app.move({ row: next ? String(next) : null });
+    });
     finder.adds(inside || diagram);
     finder.node.inert = !valid || readOnly();
     paste.hidden = inside || settings || readOnly();
@@ -753,18 +734,19 @@ export function createWork(host, app) {
   /** Draws the page for a state of its address. The draft has the file of that state. */
   function show(now, visit) {
     modelPlace = app.place;
+    modelVisit = visit;
     modelState = now;
     const file = draft.file ?? "";
     // The steps of Undo belong to one opening of one file. A new model that was just saved has a name now, and keeps them.
     if (!ready || source.text !== draft.text || opening !== draft.opening || shownFile && shownFile !== file) {
-      if (opening !== draft.opening) { off.clear(); metricBindings = {}; }
       // The same file was read again, and its records can stand elsewhere.
       if (ready && shownFile === file) sayLost(giveBack());
       ready = false;
       clearDeletion?.();
       clearDeletion = null;
-      pendingMetrics.clear();
-      metricsWanted = null;
+      checkedMetrics = null;
+      roster = null;
+      queuedRun = null;
       source.open(draft.text, json() ? "json" : "yaml", recording());
       ready = true;
       desk.view = modelView(emptyAnswer(), new Draft(""));
@@ -785,6 +767,7 @@ export function createWork(host, app) {
     shownFile = file;
     ({ opening } = draft);
     row = /^\d+$/.test(now.row ?? "") ? Number(now.row) : 0;
+    if (queuedRun && (queuedRun.place !== modelPlace || queuedRun.key !== queuedKey())) queuedRun = null;
     const beside = left();
     listHost.hidden = beside !== "outline";
     textHost.hidden = beside !== "yaml";
@@ -832,17 +815,52 @@ export function createWork(host, app) {
   const onRun = act((mine, visit) => run(app, mine, options, visit));
   const checkNeeded = () => unfinished() ? text.held.field : text.held.check;
   const runProblem = answer => answer ? obstacle(answer) : checkNeeded();
+  const checking = () => check.waiting || valid && desk.partial && !built.has(row);
+  const checkingStatus = () => checking() || changing > 0;
+  function finishQueuedRun() {
+    if (!queuedRun) return;
+    if (!onModel() || queuedRun.place !== modelPlace || queuedRun.key !== queuedKey()) { queuedRun = null; return; }
+    if (checkingStatus() || kept.acting) return;
+    const { answer } = seen;
+    if (!answer && queuedRun.unnamed && draft.id && drawingKey !== keyOf(question())) return;
+    queuedRun = null;
+    if (!answer || app.running) return;
+    const problem = obstacle(answer);
+    if (problem) { if (answer.valid) app.say(problem); return; }
+    if (answer.proof) onRun(modelVisit).catch(error => { if (onModel() && error.name !== "AbortError") app.say(error.message); });
+  }
+
   function runAction(answer = seen.answer, problem = runProblem(answer)) {
+    const label = text.run.label(shownRows().length);
+    if (onModel() && !unfinished() && (queuedRun || checking())) return {
+      id: "run", label: queuedRun ? text.run.queued : label, primary: true, disabled: app.running,
+      about: queuedRun ? text.run.cancelQueue : text.run.queue,
+      run() {
+        queuedRun = queuedRun ? null : { key: queuedKey(), place: modelPlace, unnamed: !draft.id };
+        app.refresh();
+      },
+    };
     const some = answer && !answer.study && chosen(answer, options);
     return {
-      id: "run", label: text.run.label(desk.view.rows.length), primary: true,
+      id: "run", label, primary: true,
       about: problem ?? (some ? text.run.some(some.length, answer.questions.length) : text.run.tip), disabled: app.running || problem !== null, waits: answer ? null : problem, run: onRun,
     };
   }
   /** Saves the text on the page. A field that is being typed in is left first, so that its value is in the text. */
-  const keep = run => visit => {
+  const keep = run => async visit => {
     typing?.blur();
-    if (kept.ready) return saving = kept.act(run)(visit);
+    if (kept.ready) {
+      try {
+        const saved = await (saving = kept.act(run)(visit));
+        if (saved === null) cancelQueuedRun();
+        return saved;
+      } catch (error) {
+        cancelQueuedRun();
+        throw error;
+      } finally {
+        finishQueuedRun();
+      }
+    }
     if (!kept.acting && !seen.acting) { side.querySelector(":invalid")?.focus(); app.say(text.held.field); }
     return undefined;
   };
@@ -857,8 +875,24 @@ export function createWork(host, app) {
       ...bad.length > 1 ? [element("span", { class: "problem" }, text.more(bad.length - 1))] : [], ...left > 0 ? [element("span", {}, text.status.built(built.size + 1, all))] : []];
   }
 
+  function syncClock(waiting) {
+    const key = waiting ? keyOf(question()) : null;
+    if (clock?.key === key) return;
+    if (clock) clearInterval(clock.interval);
+    clock = null;
+    if (!waiting) return;
+    const since = performance.now(), here = modelPlace;
+    function tick() {
+      if (here?.aborted || !checkingStatus()) { syncClock(false); return; }
+      const label = text.status.check(Math.floor((performance.now() - since) / 1000));
+      if (checkClock.textContent !== label) checkClock.textContent = label;
+    }
+    clock = { key, interval: setInterval(tick, 250) };
+    tick();
+  }
+
   return {
-    show,
+    show, cancelQueuedRun,
     drawing: () => drawing.hidden ? null : drawing, closed,
     watchRun: signal => check.watch(signal),
     runAction,
@@ -874,6 +908,12 @@ export function createWork(host, app) {
       ];
     },
     status() {
+      const waiting = checkingStatus(), old = waiting && Boolean(reading) && !desk.checked;
+      const group = (...items) => element("div", { class: "model-status-state", role: "group", "aria-label": text.status.modelStatus, tabindex: 0 }, ...items);
+      drawing.classList.toggle("previous", old);
+      previous.hidden = !old;
+      syncClock(waiting);
+      if (waiting) return [group(checkClock)];
       const { totals } = reading ?? {}, counts = totals?.nodes ? [["nodes", text.status.nodes(totals.nodes)], ["links", text.status.links(totals.links)]] : [];
       const edits = valid && desk.checked ? changes : [];
       const scalar = ([name]) => ["nodes", "links", "traffic"].includes(name);
@@ -881,12 +921,12 @@ export function createWork(host, app) {
       const readings = new Map([...counts, ...otherTotals]);
       const shown = capacities.slice(0, 3), more = capacities.length - shown.length;
       const openTotals = event => showEditTotals([...capacities, ...otherTotals], event.currentTarget);
-      const checking = check.waiting || changing > 0 || metricsWanted !== null || valid && desk.partial && !built.has(row);
-      const good = valid && !checking && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
+      const good = valid && !refusals.length && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const needsMap = unbuilt(refusals), before = needsMap ? text.census.before : text.status.before;
       const error = needsMap ? text.census.unbuilt : left() === "yaml" ? "" : text.status.errors(refusals.length);
-      const said = valid ? [...readings] : [["error", error], ["before", counts.length ? before : ""]].filter(([, value]) => value);
+      const said = valid ? [...readings] : [["before", counts.length ? before : ""]];
+      if (error && refusals.length && (!valid || desk.checked)) said.unshift(["error", error]);
       const besides = Object.values(chosenFiles(state())).flat(), { rows, warnings, row: shownRow } = desk.view;
       const notes = rows.length > 1 ? [
         ...warnings.map(one => ({ ...one, variant: rowName(shownRow) })),
@@ -894,7 +934,6 @@ export function createWork(host, app) {
       ] : warnings;
       const lines = valid ? warningLines(notes, desk.view.source) : [];
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
-      if (checking) said.push(["checking", text.status.check]);
       return [element("div", { class: "model-edit-summary" },
         ...shown.map(([name, value, short]) => button(shown.length === 3 && short
           ? element("span", { class: "edit-total-pair" }, ...short.map(part => element("span", {}, part)))
@@ -902,8 +941,8 @@ export function createWork(host, app) {
         { class: "quiet edit-total", title: value, "aria-label": value, "aria-haspopup": "dialog", "data-action": `edit-total:${name}` })),
         more ? button(text.status.moreTotals(more), openTotals,
           { class: "quiet more-edit-totals", "aria-haspopup": "dialog", "data-action": "more-edit-totals" }) : ""),
-      element("div", { class: "model-status-state", role: "group", "aria-label": text.status.modelStatus, tabindex: 0 },
-        ...said.map(([name, value]) => element("span", { class: ["nodes", "links"].includes(name) ? "model-status-count" : valid || needsMap ? null : "problem" }, value)),
+      group(
+        ...said.filter(([, value]) => value).map(([name, value]) => element("span", { class: ["nodes", "links"].includes(name) ? "model-status-count" : name === "error" && !needsMap ? "problem" : null }, value)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
         lines.length ? button(text.warnings.count(lines.length), () => showWarnings(lines, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",

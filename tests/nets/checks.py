@@ -95,7 +95,16 @@ class Answered:
         }
         self.lost_in_control = network.lost_in_time(control, ())
         # Such a run is one failure from start to end.
-        self.one_failure = network.one_failure(timed)
+        self.one_failure = {
+            causes: network.one_failure(timed, picks)
+            for causes, picks in initial.items()
+        }
+        self.out_at_start = _named(
+            pick
+            for start, _, picks in network.outages(timed)
+            if not start
+            for pick in picks
+        )
 
     # Model
 
@@ -211,25 +220,40 @@ class Answered:
 
     # Time
 
+    def _failure_of(self, run: Any) -> frozenset[tuple[str, str, str]]:
+        """What failed for the whole run. An outage from the start can name it too."""
+        shown = _causes(run.causes)
+        failed = {
+            _cause({"failure": event["cause"], "element": event["element"]})
+            for event in run.events
+            if event["kind"] == "failed" and not event["instant"].amount
+        }
+        fits = [
+            causes
+            for causes in self.lost_in_time
+            if causes | self.out_at_start == shown
+            and {(name, where) for name, where, _ in causes} == failed
+        ]
+        if len(fits) != 1:
+            raise Mismatch("timed cause", causes=shown, failed=failed)
+        return fits[0]
+
     def check_runs(self) -> None:
         """Each run in time has its weight and loses what its states lose."""
         outcome, chances = self.run["timed"], {frozenset[Any](): Fraction(1)}
         if "failures" in self.timed:
             chances = {causes: chance for causes, (chance, *_) in self.expected.items()}
-        sets = {name for causes in self.lost_in_time for name, *_ in causes}
         (study,) = outcome.time_studies
         weights: Counter[Any] = Counter()
         losses, numbers, alone = [], [], []
         draws, horizon = self.timed.get("iterations"), self.timed["horizon"]
         for run in study.runs:
-            causes = _causes(x for x in run.causes if x["failure"] in sets)
-            if causes not in self.lost_in_time:
-                raise Mismatch("timed cause", causes=causes)
+            causes = self._failure_of(run)
             expected = self.lost_in_time[causes]
             if run.control:
                 _equal("control", (run.weight, causes), (0, frozenset()))
                 expected = self.lost_in_control
-            if self.one_failure:
+            if self.one_failure[causes]:
                 alone.append((_identity(run.causes), run.weight))
             found = None if run.lost is None else run.lost.amount
             _equal("timed loss", found, expected, causes=causes)

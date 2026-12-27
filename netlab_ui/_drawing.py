@@ -142,7 +142,6 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         json_value,
         questions_view,
         selection_counts,
-        study_metric_kinds,
         topology_view,
     )
 
@@ -213,7 +212,6 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         "selections": selection_counts(model),
         "attributes": attribute_value_counts(model),
         "questions": questions,
-        "study_metrics": study_metric_kinds(question["type"] for question in questions),
         "warnings": editor_warnings(model, names),
         "fabric_optics": fabric_optics_view(model),
         "times": {

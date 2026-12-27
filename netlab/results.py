@@ -50,6 +50,7 @@ if TYPE_CHECKING:
         TimeStudy as ModelTimeStudy,
     )
 
+    from ._combined import ReadingGap
     from ._recovery import Recovery
     from ._run_course import ConvergencePeriod, TrafficPeriod
     from ._time_work import (
@@ -1866,6 +1867,15 @@ class TimeRun:
         from .run_record import _complete_time_window
 
         return _complete_time_window(self._row)
+
+    @property
+    def gap(self) -> ReadingGap | None:
+        """Why the run does not answer for its whole window, or None if it does."""
+        from ._combined import ReadingGap
+
+        if self.complete:
+            return None
+        return ReadingGap("stopped", self.status, self.covered, self.horizon)
 
     @property
     def lost(self) -> Quantity | None:

@@ -4,10 +4,9 @@
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
 import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
-import { modelNow, recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
+import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
-import { whenRead } from "../../frame/visit.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { runLabels, savedFileLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
@@ -137,17 +136,13 @@ export function mount(host, app) {
       ...answerQuestion ? { answer_question: answerQuestion } : {} };
     const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
-    const read = (endpoint, body) => whenRead(visit, endpoint, body, { pause: pause[0], waits: () => {
-      if (host.querySelector(".study-reading")) return;
-      host.prepend(element("p", { class: "note study-reading", role: "status" }, text.readingTab));
-    } });
     async function showRows(answer) {
       if (!isRowsTab(state.tab) || !answer?.question || state.unanswered
         || !parts(answer, state.tab).some(one => one.id === state.tab && !one.reading)) return;
       const design = state.variant === "all" ? null : designOf(answer.variants, state.variant, readKey, same);
       const request = { ...target, ...rowsQuery(state, answer, design) };
       try {
-        const rows = await visit(read(tableEndpoint, request));
+        const rows = await visit.request(tableEndpoint, request);
         draw({ ...drawn, rows, rowError: null, saveRows: () => saveCsv({ ...request, snapshot: rows.snapshot }) });
       } catch (error) {
         if (!visit.signal.aborted) draw({ ...drawn, rowError: error.message });
@@ -181,7 +176,7 @@ export function mount(host, app) {
         await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
       }
       const began = performance.now();
-      answer = await visit(read("/screens/variants", query));
+      answer = await visit.request("/screens/variants", query);
       took = performance.now() - began;
       if (!behind(before, answer)) {
         const keptRows = drawn?.key === key && drawn.answer.question === answer.question && drawn.answer.study === answer.study;
@@ -207,7 +202,7 @@ export function mount(host, app) {
       try {
         const file = files.find(one => one.name === map.record) ?? await visit(app.files.find(map.record, visit));
         if (file) {
-          const view = await visit(readMap(map, file.id, read));
+          const view = await visit(readMap(map, file.id, visit.request));
           draw({ ...drawn, map: { target: map, view } });
         }
       } catch (error) {
@@ -218,9 +213,16 @@ export function mount(host, app) {
     if (tab === "overview" && visit.record.source?.name) {
       try {
         const { files: saved } = await visit.request("/results", { model: visit.record.source.name });
-        draw({ ...drawn, runNames: new Map(runLabels(saved, await visit(modelNow(visit, saved)))) });
+        let marked = null;
+        const nameRuns = () => draw({ ...drawn, runNames: new Map(runLabels(saved, marked)) });
+        nameRuns();
+        // The frame reads the model on disk, again when the person comes back to the window. The numbers do not wait.
+        visit.modelRead = now => {
+          const model = now(saved);
+          if (model !== marked) { marked = model; nameRuns(); }
+        };
       } catch (error) {
-        if (error.name === "AbortError" || error.code === "record_changed") throw error;
+        if (error.name === "AbortError") throw error;
       }
     }
     if (!beside) return;
@@ -241,9 +243,9 @@ export function mount(host, app) {
       const otherQuestion = readQuestionKey(state.other_question);
       while (!gone) {
         const began = performance.now();
-        answer = await visit(read("/screens/variants", { ...query, other: beside.id, other_revision: revision,
+        answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: revision,
           ...otherQuestion ? { other_scope: otherQuestion } : { other_question: state.other_question },
-          other_variant: state.other_variant, network_visit: networkVisit }));
+          other_variant: state.other_variant, network_visit: networkVisit });
         if (gone) return;
         if (!revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
         revision = answer.other_revision;
