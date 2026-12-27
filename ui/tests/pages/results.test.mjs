@@ -6,7 +6,7 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { recordNotice, recordNotices, recordStatus } from "../../../netlab_ui/static/frame/record.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
-import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/metrics/values.js";
+import { exactNumber, percent, ticks, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "../../../netlab_ui/static/pages/case/panels.js";
@@ -78,7 +78,10 @@ test("a small loss is not zero, and an almost full link is not full", () => {
 
 test("a rate over seconds is an amount of data, and over another unit the product is named", () => {
   assert.equal(volume(24, "Gb/s", "s"), "24 Gb");
-  assert.equal(volume(24, "Gb/s", "ms"), "24 Gb/s × ms");
+  assert.equal(volume(24, "Gb/s", "ms"), "24 Mb");
+  assert.equal(volume(133300, "Gb/s", "ms"), "133 Gb");
+  assert.equal(volume(24, "b/s", "ms"), "24 b/s × ms");
+  assert.equal(volumeExactly(133300.25, "Gb/s", "ms"), "133300.25 Gb/s × ms");
 });
 
 test("the marks of an axis are round, start at zero and cover its end", () => {

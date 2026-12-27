@@ -1,4 +1,6 @@
 // How numbers of NetLab's answers are written on the pages of the results.
+import { readableQuantities, unitText } from "../quantity.js";
+
 const write = (value, digits) => Number(value).toLocaleString("en-US", { maximumSignificantDigits: digits });
 
 /** A share as a percentage. What is lost never reads as nothing, and what is left never as everything. */
@@ -12,11 +14,13 @@ export const amount = (value, unit) => unit ? `${write(value, 4)} ${unit}` : wri
 /** A time of a run. It keeps more digits, because close steps have to differ. */
 export const time = (value, unit) => unit ? `${write(value, 7)} ${unit}` : write(value, 7);
 
-/** A rate that lasts a time: Gb/s over ms gives Gb/s × ms, and over seconds simply Gb. */
+/** A rate that lasts a time, in a unit of its size: 133300 of Gb/s and ms are 133 Gb. */
 export function volume(value, rate, unit) {
-  if (rate?.endsWith("/s") && unit === "s") return amount(value, rate.slice(0, -2));
-  return amount(value, [rate, unit].filter(Boolean).join(" × "));
+  const over = [rate, unit];
+  return rate?.endsWith("/s") && ["s", "ms"].includes(unit) && unitText(over) ? readableQuantities([{ approx: value, unit: over }])[0] : volumeExactly(value, rate, unit);
 }
+/** The same with all its digits, for a tooltip. */
+export const volumeExactly = (value, rate, unit) => `${exactNumber(value)} ${rate?.endsWith("/s") && unit === "s" ? rate.slice(0, -2) : [rate, unit].filter(Boolean).join(" × ")}`.trim();
 
 /** Round numbers from 0 to at least `end`, at most `most` steps apart. */
 export function ticks(end, most) {

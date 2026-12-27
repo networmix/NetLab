@@ -2977,13 +2977,18 @@ rules: [{nodes: '**', set: {detection_time: 1, fib_update_time: 1}}]
 domains:
   all: {nodes: '**', spf_delay: 2, forwarding: {routing: shortest_paths, admission: none}}
 demands: {load: {source: a, destination: d, rate: 1}}
-failures: {cut: {links: ab}}
+failures: {cut: {links: ab}, late: {links: cd}}
 questions:
   timed:
     type: loss_over_time
     demands: load
     horizon: 60
     outages: [{failures: cut, start: 10, end: 40}]
+  both:
+    type: loss_over_time
+    demands: load
+    horizon: 60
+    outages: [{failures: cut, start: 10, end: 40}, {failures: late, start: 12, end: 13}]
 """,
         encoding="utf-8",
     )
@@ -3047,6 +3052,11 @@ questions:
             expect(title).to_have_text("a – b recovers")
             expect(events).to_contain_text("2 of 2 events")
             expect(link(events, "Next event")).to_have_count(0)
+            fits(page)
+            # What fails while routing still converges has a bar of its own.
+            screen(page, "case?record=square.run.json&question=both&run=0&event=10")
+            expect(title).to_contain_text("a – b fails")
+            expect(chart.locator(".outage")).to_have_count(2)
             fits(page)
     print("PASS an event shows its time and its map together", flush=True)
 

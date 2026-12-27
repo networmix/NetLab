@@ -19,7 +19,7 @@ import { createMap } from "../../map/map.js";
 import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
-import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
+import { amount, exactNumber, percent, time, volume, volumeExactly } from "../../metrics/values.js";
 import { isLong, quantityText, timeText } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
@@ -226,15 +226,16 @@ export function mount(host, app) {
     // The placement answers for the network after convergence, whatever time is shown.
     const placed = full(fullest, course), least = row.draw ? "loss_mean_demand" : "loss_healthy";
     if (whole) return element("div", { class: "figures" }, metric(least, after ? percent(after.share) : text.notRecorded), placed);
-    return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
+    // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
+    const lost = course?.volume > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(course.volume, units.rate, units.time) }, volume(course.volume, units.rate, units.time))) : "";
+    return element("div", { class: "figures" }, course?.whole_run ? lost : "", metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
       stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded),
       differs(row) ? metric("loss_simulated", percent(simulated.share)) : "",
       course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time)) : "", placed, base > 0 ? metric(least, percent(base)) : "",
-      // While traffic is still lost at the end, the volume only tells how long the simulation is.
-      course?.volume > 0 && !(last?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "");
+      course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "");
   }
   /** Whether the simulation ended with another loss than the placement has. */
-  const differs = ({ simulated, after }) => Boolean(simulated) && simulated.share !== after?.share;
+  const differs = ({ simulated, after }) => Boolean(simulated) && percent(simulated.share) !== (after && percent(after.share));
 
   /** What else is known of this case. It opens on demand and stays open. */
   function more() {
@@ -338,10 +339,11 @@ export function mount(host, app) {
 
   /** When the elements of several events were down, in the order of time. */
   function outages({ part, events }) {
-    if (!part || events.length < 2) return [];
+    const failures = part ? events.filter(one => ["failed", "repaired", "outage_start", "outage_end"].includes(one.event)) : [];
+    if (failures.length < 2) return [];
     const found = new Map();
-    for (const one of events) {
-      const name = nameOf([one], known.names ?? addresses), row = found.get(name) ?? { name, start: null, end: null }, ends = ["repaired", "outage_end", "task_end"].includes(one.event);
+    for (const one of failures) {
+      const name = nameOf([one], known.names ?? addresses), row = found.get(name) ?? { name, start: null, end: null }, ends = ["repaired", "outage_end"].includes(one.event);
       if (ends) row.end = exactNumber(one.at); else { row.start ??= exactNumber(one.at); row.end = null; }
       found.set(name, row);
     }
