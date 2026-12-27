@@ -26,7 +26,8 @@ export function networkOf(view) {
   const cables = view.physical.filter(cable).map(item => ({
     id: item.address, ...record(item), ends: item.ends ?? [], segments: item.segments,
     length: amount(item.length), kind: item.kind ?? null, ratedCapacity: item.rated_capacity ?? null,
-    over: item.wires.map(wireKey), partly: item.partly.map(wireKey),
+    // Only the drawing of a model says which links lie on a cable in part. A record does not.
+    over: item.wires.map(wireKey), partly: item.partly?.map(wireKey) ?? null,
   }));
   const named = item => ({
     id: item.address, ...record(item), ...point(item), place: item.site, asn: item.asn, role: item.role, family: item.family,
@@ -41,5 +42,5 @@ export function networkOf(view) {
     };
   });
   const units = Object.fromEntries(["rate", "time", "length"].map(name => [name, view.units[name].effective]));
-  return { places, cables, nodes, holders, links, units, omitted: view.omitted };
+  return { places, cables, nodes, holders, links, units, omitted: view.omitted, mapGroupChord: view.map_group_chord };
 }

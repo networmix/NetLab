@@ -1,5 +1,7 @@
 """NetLab's attrs convention: role, tier, geographic location and their coverage."""
 
+import math
+
 import pytest
 from netlab_model import build_model
 
@@ -382,7 +384,9 @@ def test_the_explicit_full_form_keeps_its_contract():
         "effects",
         "units",
         "omitted",
+        "map_group_chord",
     }
+    assert full["map_group_chord"] == pytest.approx(2 * math.sin(1 / (2 * 6371.0088)))
     for node in full["nodes"]:
         assert set(node) == {
             "address",

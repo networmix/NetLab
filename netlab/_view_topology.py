@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 from netlab_model import Index, State
 
+from ._geography import MAP_GROUP_CHORD
 from ._view_attributes import Attributes, geo_location
 from ._view_graph import Frame, Graph
 from .topology import _WireTable
@@ -220,6 +221,7 @@ def describe_drawing(view: dict, topology: Topology, attributes: Attributes) -> 
     """Attach the same model readings to a drawing or to a preview frame."""
     wires = cast("_WireTable", topology.wires)
     model = wires.model
+    view["map_group_chord"] = MAP_GROUP_CHORD
     view["omitted"] = {
         kind: len(table) - len(view[kind])
         for kind, table in (

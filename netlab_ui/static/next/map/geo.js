@@ -21,6 +21,46 @@ const vector = ([lat, lon]) => {
   const [a, b] = [lat * Math.PI / 180, lon * Math.PI / 180];
   return [Math.cos(a) * Math.cos(b), Math.cos(a) * Math.sin(b), Math.sin(a)];
 };
+const point = ([x, y, z]) => [Math.atan2(z, Math.hypot(x, y)) * 180 / Math.PI, Math.atan2(y, x) * 180 / Math.PI];
+const chord = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/** Whether any known points in different parts of a family are close. */
+export function neighbouringParts(parts, limit) {
+  const directions = parts.map(places => places.map(vector));
+  for (let i = 1; i < directions.length; i += 1) {
+    for (let j = 0; j < i; j += 1) {
+      if (directions[i].some(a => directions[j].some(b => chord(a, b) < limit))) return true;
+    }
+  }
+  return false;
+}
+
+/** The spherical center when the known points are all close to each other. */
+export function groupPoint(members, limit) {
+  const places = members.filter(Boolean).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (!places.length) return null;
+  const unique = places.filter((spot, i) => i === 0 || spot[0] !== places[i - 1][0] || spot[1] !== places[i - 1][1]);
+  if (unique.length === 1) return unique[0];
+  const directions = unique.map(vector);
+  const sum = [0, 0, 0];
+  for (const spot of places) {
+    const [x, y, z] = vector(spot);
+    sum[0] += x; sum[1] += y; sum[2] += z;
+  }
+  const length = Math.hypot(...sum);
+  if (!length) return null;
+  const center = sum.map(axis => axis / length), radius = Math.max(...directions.map(at => chord(center, at)));
+  // The center stays inside the cap around each member if every pair is close.
+  if (radius > limit + 1e-12) return null;
+  if (radius >= limit / 2 - 1e-12) {
+    for (let i = 1; i < directions.length; i += 1) {
+      for (let j = 0; j < i; j += 1) if (chord(directions[i], directions[j]) >= limit) return null;
+    }
+  }
+  const [lat, lon] = point(sum);
+  return [lat, Math.abs(lat) === 90 ? 0 : lon === -180 ? 180 : lon];
+}
+
 /** The shortest way over the ground between two points, as places on the map. It goes on over the date line. */
 export function arcOf(from, to) {
   const [p, q] = [vector(from), vector(to)], angle = Math.acos(Math.min(1, Math.max(-1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2])));
@@ -28,8 +68,8 @@ export function arcOf(from, to) {
   for (let i = 1; i <= parts; i += 1) {
     // Between two opposite ends of the world every way is the shortest, so the line is straight there.
     const [m, n] = whole < 1e-9 ? [1 - i / parts, i / parts] : [Math.sin((1 - i / parts) * angle) / whole, Math.sin(i / parts * angle) / whole];
-    const [x, y, z] = [0, 1, 2].map(k => m * p[k] + n * q[k]), last = points.at(-1)[0];
-    const next = i === parts ? project(to) : project([Math.atan2(z, Math.hypot(x, y)) * 180 / Math.PI, Math.atan2(y, x) * 180 / Math.PI]);
+    const unit = [0, 1, 2].map(k => m * p[k] + n * q[k]), last = points.at(-1)[0];
+    const next = i === parts ? project(to) : project(point(unit));
     points.push([next[0] + Math.round((last - next[0]) / world) * world, next[1]]);
   }
   return points;
