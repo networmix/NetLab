@@ -248,6 +248,7 @@ def _expand(
     sources: dict,
     limit: int | None,
     owners: dict[str, _Path] | None,
+    upto: int | None,
 ) -> tuple[dict, list, dict[tuple[int, str], str]]:
     with _section_places(doc, (), sources):
         start = bind_sections({**root, "vars": values})
@@ -307,6 +308,8 @@ def _expand(
     def reference(index: int, key: str, value: str) -> str:
         written_paths[index, key] = value
         target = Path(doc.place().source).parent / value
+        if upto is not None and index >= upto:
+            return str(target)
         try:
             return str(binding.require(target))
         except _AccessError as exc:
@@ -808,6 +811,7 @@ def read_study_file(
     source: bytes | None = None,
     _binding: _Inputs | None = None,
     _facts: list[_Fact] | None = None,
+    _recipe_upto: int | None = None,
 ) -> StudyFile:
     """Capture a study and prepare its rows. Pass the same grants to the executor."""
     from .pipeline import builtin_steps
@@ -825,7 +829,9 @@ def read_study_file(
         # Even a malformed step can name a protected input. Capture the literal
         # paths for refusal preflight. Variables are checked after expansion.
         def declare(index: int, key: str, arg: str) -> str:
-            if not arg.startswith("$"):
+            if not arg.startswith("$") and (
+                _recipe_upto is None or index < _recipe_upto
+            ):
                 target = binding.require(path.parent / arg)
                 _facts.append(
                     {
@@ -890,6 +896,7 @@ def read_study_file(
                         sources,
                         max_rows,
                         owners if number == 1 else None,
+                        _recipe_upto,
                     )
             except Refused as exc:
                 if not coordinates or any(

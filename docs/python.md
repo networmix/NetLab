@@ -399,6 +399,7 @@ returns as usual.
 `preview(job, inputs=files)` checks a job and returns the finished model. It runs the
 recipe but solves nothing and saves nothing. If the job is refused, it raises
 `InputError`, whose `issues` have the places in the source where they are known.
+It can keep completed recipe steps in a local cache as described below.
 
 `inputs` limits the files that a job may read, for `preview` and `run_jobs` alike. It is
 a collection of `Path` values, or a mapping from each `Path` to the SHA-256 that its
@@ -409,6 +410,33 @@ To check text that is not saved yet, pass `source=draft_bytes`. The bytes stand 
 the model or the recipe that the job names, and relative paths in them start from its
 directory. The original file and its dependencies still need permission, and if you gave
 a digest for the original, it must match.
+
+### Build a recipe prefix and resume it
+
+Pass `upto` to build through that one-based recipe step, or `upto=0` to check
+the starting model. `reuse` is a directory of completed checkpoints for the
+built-in TopoGen steps. Preview verifies the start, step names and parameters,
+input bytes, package versions and the saved model before resuming the longest
+matching prefix. Editing a step or its file invalidates it and later steps.
+
+With a cache, an uncached `geography_from_census` step requires an explicit
+`upto` and `build_timeout` of at most 600 seconds. If Census is step 2, the
+explicit build and a later check can use the same directory:
+
+```python
+from pathlib import Path
+from netlab import preview
+
+cache = Path("preview-cache")
+model_through_census = preview(job, upto=2, reuse=cache, build_timeout=600)
+checked_model = preview(job, reuse=cache, build_timeout=30)
+```
+
+`on_step` receives a `PreviewStep` in the calling process with its index,
+name and status (`started`, `finished` or `reused`). Set the `threading.Event`
+passed as `cancel` to stop the build with `concurrent.futures.CancelledError`.
+Completed checkpoints survive cancellation or a build timeout. A timeout
+reports the active step when known.
 
 ### Inspect a prepared topology
 

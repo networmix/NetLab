@@ -4,6 +4,7 @@ from importlib.metadata import PackageNotFoundError, version
 
 from ._diff import diff
 from ._losses import LossBreakdown, LossRow, losses
+from ._preview import PreviewStep
 from .artifacts import _capture_installation
 from .jobs import JobEvent, ModelJob, run_jobs
 from .metrics.model import StaticStudy
@@ -70,6 +71,7 @@ __all__ = [
     "Outcome",
     "Pair",
     "Place",
+    "PreviewStep",
     "PublicationError",
     "Quantity",
     "Run",
