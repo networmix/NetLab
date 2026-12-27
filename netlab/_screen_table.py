@@ -110,6 +110,7 @@ class Column:
             unit=next(iter(units)) if len(units) == 1 else None,
             aggregate=self.aggregate,
             summary_label=reducer,
+            **({"mixed_units": True} if len(units) > 1 else {}),
             **(
                 {"groupable": False}
                 if self.kind == "dimension" and not self.groupable
@@ -184,10 +185,11 @@ _COLUMNS = {
     "link_loads": (
         *_DIMENSIONS,
         Column("link", "Link"),
-        Column("scope", "Scope"),
         Column("from", "From"),
         Column("to", "To"),
-        Column("load", "Load", "metric", "median"),
+        Column("load", "Load", "metric", "max"),
+        Column("capacity", "Open capacity", "metric", "max"),
+        Column("utilization", "Utilization", "metric", "max", "percent"),
     ),
     "cost": (
         _DIMENSIONS[0],
@@ -239,13 +241,18 @@ def _parse_filters(
         key = item.get("key")
         if not isinstance(key, str) or key not in fields:
             raise ValueError(f"{key}: unknown table column")
+        column = fields[key]
+        if column.get("mixed_units"):
+            raise ValueError(
+                f"{column['label']}: cannot filter readings with different units"
+            )
         if "text" not in item or "op" in item:
             if item.get("op") not in (*OPERATORS, "contains") or "value" not in item:
                 raise ValueError(f"{key}: choose a known operator and value")
             value = item["value"]
-            shown = _filter_text(value, fields[key].get("display"))
+            shown = _filter_text(value, column.get("display"))
             text = item.get("text") or _operator_text(item["op"], shown)
-            parsed.append({**item, "text": text, "label": fields[key]["label"]})
+            parsed.append({**item, "text": text, "label": column["label"]})
             continue
         if not isinstance(item["text"], str) or not item["text"].strip():
             raise ValueError(f"{key}: enter a filter value")
@@ -259,7 +266,6 @@ def _parse_filters(
             ),
             None,
         )
-        column = fields[key]
         if column.get("kind") == "metric":
             operator, text = op or ("eq", text)
             try:
@@ -417,7 +423,9 @@ def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
             else expected.get("unit")
         )
         if actual.unit != unit:
-            return False
+            raise ValueError(
+                f"{expression.get('label', key)}: the filter and reading use different units"
+            )
         return OPERATORS[op](actual.value, Fraction(expected["exact"]))
     if op in ("eq", "ne"):
         return OPERATORS[op](_key(actual), _key(expected))
@@ -456,6 +464,7 @@ def _base_rows(
     *,
     split: bool,
     grouped_failures: bool,
+    case_readings: set[str] | None,
 ) -> Iterable[Object]:
     for row, variant, seed, observation in study.select(
         selection, study.axis(selection.get("axis"))
@@ -465,6 +474,8 @@ def _base_rows(
             ref.timed and table in {"cases", "demands", "link_loads"}
         ) or observation.basis == "control":
             continue
+        if case_readings is not None:
+            case_readings.update(observation.readings)
         address = [row.row, ref.question, ref.study_index, ref.index]
         row_id = _key(address)
         base: Object = dict(
@@ -479,7 +490,6 @@ def _base_rows(
             weight=Reading(observation.weight),
             coordinates=dict(row.coordinates),
         )
-        base["_has_loads"] = observation.has_loads
         base["failed"] = observation.failure
         base["affected"] = _affected(observation.causes)
         base["kind"] = " + ".join(
@@ -505,8 +515,13 @@ def _base_rows(
         )
         if "max_concurrent" in observation.readings:
             base["max_concurrent"] = observation.readings["max_concurrent"]
+        unavailable_metric = (
+            unavailable
+            if observation.failure
+            else Reading(None, reason="placement-unavailable")
+        )
         for key in METRICS:
-            base[key] = observation.readings.get(key, unavailable)
+            base[key] = observation.readings.get(key, unavailable_metric)
         if table == "demands" and not grouped_failures:
             groups = combination_groups(
                 observation, tuple(range(len(observation.causes)))
@@ -661,41 +676,55 @@ def _demand_page(cases: Sequence[DemandCase], offset: int, limit: int) -> list[O
 def _load_rows(
     sources: Sequence[Object], load: LoadRun, loads: Loads | None, *, replay: bool
 ) -> Iterable[Object]:
-    from ._screen_loads import case_loads, load_readings
+    from ._screen_loads import link_load_snapshot
 
-    recorded = None
-    if loads is not None and not replay:
-        recorded = loads({base["case_ref"]["record_revision"] for base in sources})
+    revisions = {base["case_ref"]["record_revision"] for base in sources}
+    if loads is not None and not replay and revisions:
+        records = loads(revisions)
+    else:
+
+        def checked(revision: str, ref: Object | None = None) -> Object:
+            run = load(revision)
+            if run.content_sha256 != revision:
+                raise ScreenConflict("The selected record changed")
+            return link_load_snapshot(run, ref)
+
+        if replay and sources:
+            ref = sources[0]["case_ref"]
+            records = {ref["record_revision"]: checked(ref["record_revision"], ref)}
+        else:
+            records = {revision: checked(revision) for revision in revisions}
     for base in sources:
         ref = base["case_ref"]
-        if recorded is not None:
-            unit, scopes = recorded[ref["record_revision"]][
-                demand_address(ref["question"], ref["study_index"], ref["case_index"])
-            ]
-            case = {"selected_loads": scopes}
-        else:
-            run, answer, case = _record_case(load, ref)
-            unit = answer["rate_unit"]
-            if replay:
-                measured = case_loads(
-                    run, answer, ref["study_index"], ref["case_index"]
-                )
-                case = {"selected_loads": measured.get("scopes", ())}
-        for reading in load_readings(case):
-            key = _key(
-                [
-                    base["id"],
-                    reading["scope"],
-                    reading["link"],
-                    reading["from"],
-                    reading["to"],
-                ]
-            )
+        record = records[ref["record_revision"]]
+        address = demand_address(ref["question"], ref["study_index"], ref["case_index"])
+        entry = record["cases"].get(address)
+        if entry is None:
+            continue
+        unit, state, amounts = entry
+        for position, ((link, sender, receiver), capacity) in enumerate(
+            zip(record["directions"], record["capacities"][state], strict=True)
+        ):
+            amount = amounts.get(str(position))
+            rate = Fraction(amount) if amount is not None else None
+            left = Fraction(capacity) if capacity is not None else None
+            if left == 0:
+                utilization = Reading(None, reason="closed-link")
+            elif rate is None or left is None:
+                utilization = Reading(None, reason="not-recorded")
+            else:
+                utilization = Reading(rate / left)
             yield {
                 **base,
-                **reading,
-                "id": key,
-                "load": Reading(Fraction(reading["load"]), unit),
+                "id": _key([base["id"], link, sender, receiver]),
+                "link": link,
+                "from": sender,
+                "to": receiver,
+                "load": Reading(
+                    rate, unit, reason="not-recorded" if rate is None else None
+                ),
+                "capacity": Reading(left, unit),
+                "utilization": utilization,
             }
 
 
@@ -744,6 +773,22 @@ def _run_rows(
     return result
 
 
+def _utilization_evidence(row: Object, multiple_runs: bool) -> str:
+    from .views import _number, _unit_text
+
+    load, capacity = row["load"], row["capacity"]
+    case = f"Case {row['case']}"
+    if multiple_runs:
+        case = f"{row['row']} · {case}"
+    direction = (
+        f"{unquote(row['link'])} · {unquote(row['from'])} → {unquote(row['to'])}"
+    )
+    amount = (
+        f"{_number(load.value)} of {_number(capacity.value)} {_unit_text(load.unit)}"
+    )
+    return " · ".join((case, direction, amount))
+
+
 def _summary(
     rows: Sequence[Object], columns: Sequence[Column], run_count: int
 ) -> Object:
@@ -754,35 +799,70 @@ def _summary(
     for column in columns:
         if column.kind != "metric":
             continue
-        readings = [
-            (reading.unit, amount, row)
-            for row in rows
-            if isinstance(reading := row.get(column.key), Reading)
-            and (amount := reading.value) is not None
-        ]
+        readings = []
+        missing: Counter[str] = Counter()
+        excluded: set[str] = set()
+        for row in rows:
+            reading = row.get(column.key)
+            if not isinstance(reading, Reading):
+                missing["reading-unavailable"] += 1
+            elif reading.value is not None:
+                readings.append((reading.unit, reading.value, row))
+            elif reading.inapplicable:
+                assert reading.reason is not None
+                excluded.add(reading.reason)
+            else:
+                missing[reading.reason or "reading-unavailable"] += 1
+        recording = (
+            (len(readings), len(readings) + sum(missing.values())) if missing else None
+        )
+        omissions = (
+            tuple(sorted(missing.items())) if missing.keys() != {"not-recorded"} else ()
+        )
         if not readings:
             units = _units_in(rows, column.key)
+            reasons = missing or excluded
+            reason = None
+            if len(reasons) == 1:
+                reason = next(iter(reasons))
+            elif reasons:
+                reason = "readings-unavailable" if missing else "inapplicable"
             output[column.key] = Reading(
-                None, next(iter(units)) if len(units) == 1 else None
+                None,
+                next(iter(units)) if len(units) == 1 else None,
+                reason=reason,
+                recording=recording,
+                omissions=omissions,
             )
             continue
         units = {unit for unit, _, _ in readings}
         if len(units) != 1:
-            output[column.key] = Reading(None, reason="mixed-units")
+            output[column.key] = Reading(
+                None, reason="mixed-units", recording=recording, omissions=omissions
+            )
             continue
         if (
             column.aggregate in {"sum", "weighted_mean", "mean_per_run"}
             and len({row.get("weight_kind") for _, _, row in readings}) > 1
         ):
-            output[column.key] = Reading(None, reason="mixed-weight-kinds")
+            output[column.key] = Reading(
+                None,
+                reason="mixed-weight-kinds",
+                recording=recording,
+                omissions=omissions,
+            )
             continue
         unit = next(iter(units))
         values = [amount for _, amount, _ in readings]
         value: Fraction | None
+        evidence = None
         if column.aggregate == "sum":
             value = sum(values, Fraction())
         elif column.aggregate == "max":
             value = max(values)
+            if column.key == "utilization":
+                peak = next(row for _, amount, row in readings if amount == value)
+                evidence = _utilization_evidence(peak, output["present_runs"] > 1)
         elif column.aggregate == "mean":
             value = sum(values, Fraction()) / len(values)
         elif column.aggregate == "count":
@@ -824,7 +904,9 @@ def _summary(
             )
         else:
             value = median(values)
-        output[column.key] = Reading(value, unit)
+        output[column.key] = Reading(
+            value, unit, recording=recording, evidence=evidence, omissions=omissions
+        )
     return output
 
 
@@ -832,7 +914,7 @@ def _wire(row: Mapping[str, Any]) -> Object:
     result = {
         key: value.view() if isinstance(value, Reading) else value
         for key, value in row.items()
-        if key not in {"_has_loads", "_failure_groups", "failure_group_alone"}
+        if key not in {"_failure_groups", "failure_group_alone"}
     }
     if "variant" in row:
         result["variant_label"] = variant_label(row["variant"])
@@ -987,6 +1069,7 @@ def _csv(
     writer = csv.writer(file)
 
     headings = []
+    layout = []
     for column in columns:
         source_key = (value_key or column.key) if column.pivot else column.key
         units = _units_in(rows, column.key) or _units_in(source_rows, source_key)
@@ -1003,21 +1086,60 @@ def _csv(
             if column.pivot and column.pivot["key"] == "failure_group"
             else column.key
         )
-        headings.append(heading + suffix)
+        extra = []
+        if len(units) > 1:
+            extra.append("unit")
+        if any(
+            isinstance(reading := row.get(column.key), Reading) and reading.recording
+            for row in rows
+        ):
+            extra.append("recording")
+        if any(
+            isinstance(reading := row.get(column.key), Reading)
+            and reading.omission_message() is not None
+            for row in rows
+        ):
+            extra.append("reason")
+        if any(
+            isinstance(reading := row.get(column.key), Reading) and reading.evidence
+            for row in rows
+        ):
+            extra.append("evidence")
+        headings.extend([heading + suffix, *(f"{heading} {label}" for label in extra)])
+        layout.append((column, extra))
     writer.writerow(headings)
     for row in rows:
         values = []
-        for column in columns:
+        for column, extra in layout:
             value = (
                 row.get("failure_group_label") or row.get(column.key)
                 if column.key == "failure_group"
                 else row.get(column.key)
             )
             if isinstance(value, Reading):
-                value = _csv_number(value.value)
+                reading = value
+                value = (
+                    "Not recorded"
+                    if reading.reason == "not-recorded"
+                    else "Mixed units"
+                    if reading.reason == "mixed-units"
+                    else _csv_number(reading.value)
+                )
+                fields = {
+                    "unit": _unit_text(reading.unit)
+                    if reading.unit is not None
+                    else "unitless"
+                    if reading.value is not None
+                    else None,
+                    "recording": reading.recording_label(),
+                    "reason": reading.omission_message() if "reason" in extra else None,
+                    "evidence": reading.evidence,
+                }
+            else:
+                fields = {}
             if isinstance(value, (list, dict)):
                 value = _key(value)
-            values.append(value)
+            values.extend([value, *(fields.get(field) for field in extra)])
         writer.writerow(values)
     return file.getvalue()
 
@@ -1082,7 +1204,14 @@ def _column_has_values(column: Column, rows: Sequence[Object]) -> bool:
     if column.kind == "metric":
         return any(
             isinstance(value := row.get(column.key), Reading)
-            and value.value is not None
+            and (
+                value.value is not None
+                or value.reason in {"closed-link", "mixed-units"}
+                or (
+                    value.reason not in {None, "reading-unavailable"}
+                    and not value.inapplicable
+                )
+            )
             for row in rows
         )
     return any(row.get(column.key) is not None for row in rows)
@@ -1134,8 +1263,7 @@ def table_view(
 
     With ``include_axes``, give each study coordinate its own column and include
     the report's question choices and the total count of missing readings.
-    ``loads`` gives ``recorded_loads`` by record revision, so that a table of
-    recorded link loads needs no record.
+    ``loads`` gives cached link load snapshots by record revision.
     """
     study.verify(snapshot)
     snapshot = study.snapshot
@@ -1188,9 +1316,17 @@ def table_view(
         or pivot == "kind"
         or _special_filters(filters)
     )
+    case_readings: set[str] | None = (
+        set() if table == "cases" and (group_by or pivot is not None) else None
+    )
     bases = list(
         _base_rows(
-            study, selection, table, split=split, grouped_failures=grouped_failures
+            study,
+            selection,
+            table,
+            split=split,
+            grouped_failures=grouped_failures,
+            case_readings=case_readings,
         )
     )
     if table == "runs" and any("max_concurrent" in row for row in bases):
@@ -1241,7 +1377,6 @@ def table_view(
         )
         for entry in bases:
             entry.update(coordinate_values[entry["row"]])
-    published_loads = any(row["_has_loads"] for row in bases)
     if load_ref is not None:
         if table != "link_loads" or not isinstance(load_ref, dict):
             raise ValueError(
@@ -1263,15 +1398,10 @@ def table_view(
         else:
             sources = _demand_rows(cases)
     elif table == "link_loads":
-        expanded = (
-            bases
-            if load_ref is not None
-            else [row for row in bases if row["_has_loads"]]
-        )
-        if load is None and expanded:
+        if load is None and bases:
             raise ValueError("The link loads table needs checked records")
         sources = (
-            _load_rows(expanded, load, loads, replay=load_ref is not None)
+            _load_rows(bases, load, loads, replay=load_ref is not None)
             if load is not None
             else iter(())
         )
@@ -1341,6 +1471,13 @@ def table_view(
         if demand_cases is None
         else sum(len(demands) for _, _, _, demands in demand_cases)
     )
+    if case_readings is not None and raw_rows:
+        # A question can give an unavailable reading. A missing key comes from a
+        # question that does not publish this metric in any of the selected cases.
+        unsupported = (METRICS.keys() | {"path"}) - case_readings
+        if "loss" in unsupported:
+            unsupported.add("lost")
+        columns = tuple(column for column in columns if column.key not in unsupported)
     source_columns = columns
     matched = rows
     chosen = [
@@ -1499,7 +1636,7 @@ def table_view(
                 if key == "cost"
                 else (has_demands and not timed)
                 if key == "demands"
-                else load is not None and published_loads
+                else load is not None and bool(bases) and not timed
             ),
         )
     ]
@@ -1531,7 +1668,7 @@ def table_view(
             else {}
         ),
         **(
-            {"message": "No link loads were recorded for the selected cases."}
+            {"message": "No link directions are available for the selected cases."}
             if table == "link_loads" and not available
             else {}
         ),

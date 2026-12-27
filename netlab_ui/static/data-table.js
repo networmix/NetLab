@@ -6,6 +6,8 @@ import { absent, nameText, quantityText, unitText } from "./quantity.js";
 const orders = { asc: "ascending", desc: "descending" };
 
 function cellText(value, column) {
+  if (value?.reason === "not-recorded") return value.message;
+  if (value?.reason === "mixed-units") return "Mixed units";
   return column.kind === "metric" ? quantityText(value, column.display) : nameText(value);
 }
 
@@ -54,9 +56,14 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     const extra = cell?.(row, column, index) ?? {};
     const text = extra.text ?? cellText(value, column);
     const reason = column.kind === "metric" && absent(value) ? value?.message ?? value?.reason : undefined;
+    const recording = value?.recording;
+    const mainTitle = extra.title ?? (recording?.reasons?.[value.reason] ? undefined : reason);
+    const title = recording?.message ? [mainTitle, recording.message].filter(Boolean).join(" ") : mainTitle;
     const content = [
       extra.control ?? (extra.href ? element("a", { href: extra.href }, text) : text),
       extra.note ? element("small", {}, extra.note) : "",
+      recording ? element("small", {}, recording.label ?? `${recording.recorded} of ${recording.total} recorded`) : "",
+      value?.evidence ? element("small", {}, value.evidence) : "",
     ];
     if (extra.bar !== undefined) {
       const bar = element("span", { class: "screen-bar", "aria-hidden": "true" });
@@ -65,7 +72,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     }
     const lead = index === 0 && column.kind !== "metric";
     return element(lead ? "th" : "td", {
-      scope: lead ? "row" : null, "data-kind": column.kind, title: extra.title ?? reason,
+      scope: lead ? "row" : null, "data-kind": column.kind, title: title || null,
       "data-numeric": column.numeric ? "" : null,
       "aria-current": extra.current ? "true" : null, "data-tone": extra.tone,
     }, ...content);

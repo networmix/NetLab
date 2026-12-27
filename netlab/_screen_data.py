@@ -40,6 +40,50 @@ METRICS = {
 DISPLAY = {"delivery": "percent", "p99": "ratio", "scale": "ratio"}
 
 
+_INAPPLICABLE_READINGS = {
+    "replay-loss",
+    "closed-link",
+    "placement-unavailable",
+    "inapplicable",
+}
+_UNRECORDED_READINGS = {
+    "not-recorded",
+    "path-costs-unpublished",
+    "path-costs-incomplete",
+    "equipment-prices-unavailable",
+}
+
+_READING_MESSAGES = {
+    "path-costs-incomplete": "The record lacks path costs or healthy references for some delivered traffic.",
+    "inapplicable": "This reading does not apply to the selected cases.",
+    "readings-unavailable": "The selected cases lack readings for different reasons.",
+    "path-costs-unpublished": "The record does not contain healthy reference path costs.",
+    "no-delivered-paths": "No traffic reached a destination.",
+    "no-offered-traffic": "No traffic was offered.",
+    "incomplete-horizon": "The run does not cover the full horizon.",
+    "different-horizons": "The runs cover different horizons.",
+    "no-common-points": "No point has a reading for every measured variant.",
+    "no-feasible-scale": "The search found no feasible scale.",
+    "not-recorded": "Not recorded",
+    "closed-link": "Utilization is undefined at zero open capacity.",
+    "mixed-units": "The readings use different units.",
+    "placement-unavailable": "This case has no measured placement.",
+    "solver-refused": "The solver did not return a measurement for this case.",
+    "no-weight": "The selection has no weighted draws.",
+    "no-measured-draws": "No weighted draws have the required measurements.",
+    "loss-unavailable": "Loss over the measured window is unavailable.",
+    "equipment-prices-unavailable": "This run has no published equipment prices.",
+    "cause-weights-unpublished": "These records do not give the weights of each combination of causes.",
+    "mixed-weight-kinds": "This selection contains both exact probabilities and counts of draws.",
+}
+
+
+def _reading_message(reason: str) -> str:
+    return _READING_MESSAGES.get(
+        reason, "The selected records do not give this reading."
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Reading:
     value: Fraction | None
@@ -47,6 +91,42 @@ class Reading:
     reason: str | None = None
     # The time that a total over a run covers, such as "300 s".
     horizon: str | None = None
+    recording: tuple[int, int] | None = None
+    evidence: str | None = None
+    omissions: tuple[tuple[str, int], ...] = ()
+
+    @property
+    def inapplicable(self) -> bool:
+        return self.reason in _INAPPLICABLE_READINGS
+
+    def recording_label(self) -> str | None:
+        if self.recording is None:
+            return None
+        recorded, total = self.recording
+        ending = (
+            "recorded"
+            if all(reason in _UNRECORDED_READINGS for reason, _ in self.omissions)
+            else "case"
+            if total == 1
+            else "cases"
+        )
+        return f"{recorded} of {total} {ending}"
+
+    def omission_message(self) -> str | None:
+        if self.omissions:
+            return " ".join(
+                f"{_reading_message(reason).rstrip('.')} ({count} "
+                f"{'case' if count == 1 else 'cases'})."
+                for reason, count in self.omissions
+            )
+        if (
+            self.value is None
+            and self.reason is not None
+            and self.reason not in {"not-recorded", "mixed-units"}
+            and not self.inapplicable
+        ):
+            return _reading_message(self.reason)
+        return None
 
     def view(self) -> Object:
         from .views import _exact, _replay_loss
@@ -54,33 +134,29 @@ class Reading:
         if self.reason == "replay-loss":
             return _replay_loss()
 
-        if self.value is None:
+        result: Object
+        if self.value is not None:
+            result = _exact(self.value, self.unit)
+        else:
             reason = self.reason or "reading-unavailable"
-            messages = {
-                "path-costs-unpublished": "The record does not contain healthy reference path costs.",
-                "no-delivered-paths": "No traffic reached a destination.",
-                "no-offered-traffic": "No traffic was offered.",
-                "incomplete-horizon": "The run does not cover the full horizon.",
-                "different-horizons": "The runs cover different horizons.",
-                "no-common-points": "No point has a reading for every measured variant.",
-                "no-feasible-scale": "The search found no feasible scale.",
-                "placement-unavailable": "This case has no measured placement.",
-                "solver-refused": "The solver did not return a measurement for this case.",
-                "no-weight": "The selection has no weighted draws.",
-                "no-measured-draws": "No weighted draws have the required measurements.",
-                "loss-unavailable": "Loss over the measured window is unavailable.",
-                "equipment-prices-unavailable": "This run has no published equipment prices.",
-                "cause-weights-unpublished": "These records do not give the weights of each combination of causes.",
-                "mixed-weight-kinds": "This selection contains both exact probabilities and counts of draws.",
-            }
-            return {
+            result = {
                 "status": "unavailable",
                 "reason": reason,
-                "message": messages.get(
-                    reason, "The selected records do not give this reading."
-                ),
+                "message": _reading_message(reason),
             }
-        return _exact(self.value, self.unit)
+        if self.recording is not None:
+            recorded, total = self.recording
+            recording: Object = {"recorded": recorded, "total": total}
+            if self.omissions:
+                recording.update(
+                    label=self.recording_label(),
+                    message=self.omission_message(),
+                    reasons=dict(self.omissions),
+                )
+            result["recording"] = recording
+        if self.evidence is not None:
+            result["evidence"] = self.evidence
+        return result
 
 
 def runs_view(used: int, planned: int) -> Object:
@@ -223,7 +299,11 @@ def demand_units(case: Object) -> list:
     ]
 
 
-def _p99(case: Object, references: Sequence[int | None] | None) -> Reading:
+def _p99(
+    case: Object, references: Sequence[int | None] | None, delivered: int
+) -> Reading:
+    if not delivered:
+        return Reading(None, reason="no-delivered-paths")
     if references is None:
         return Reading(None, reason="path-costs-unpublished")
     shortest: dict[Hashable, int] = {
@@ -233,7 +313,7 @@ def _p99(case: Object, references: Sequence[int | None] | None) -> Reading:
         value = case_p99(_case_paths(case), shortest)
     except ValueError:
         return Reading(None, reason="path-costs-incomplete")
-    return Reading(value, reason="no-delivered-paths" if value is None else None)
+    return Reading(value, reason="path-costs-incomplete" if value is None else None)
 
 
 def _static(
@@ -267,7 +347,7 @@ def _static(
             "loss": Reading(
                 (offered - delivered) * Fraction(answer["q"]), answer["rate_unit"]
             ),
-            "p99": _p99(case, observation.get("reference_cost")),
+            "p99": _p99(case, observation.get("reference_cost"), delivered),
         }
     if "scale" in case:
         reading["scale"] = Reading(

@@ -87,6 +87,18 @@ def test_case_explains_why_a_scale_search_has_no_loads(tmp_path):
             screen["loads"]["message"]
             == "The search found no feasible scale for this case"
         )
+    cases = table_view(
+        study,
+        selection={"question": "most"},
+        table="cases",
+        include_axes=True,
+        group_by=["kind"],
+        filters=[{"key": "case", "op": "eq", "value": 1}],
+    )
+    (failed,) = cases["rows"]
+    assert "scale" in {column["key"] for column in cases["columns"]}
+    assert failed["scale"]["reason"] == "no-feasible-scale"
+    assert failed["scale"]["recording"]["label"] == "0 of 1 case"
 
 
 def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
@@ -389,6 +401,181 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         )
 
 
+def test_table_aggregates_report_incomplete_readings(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+
+    def variant(name, amounts):
+        return replace(
+            row,
+            row=name,
+            coordinates={"design": name},
+            observations=tuple(
+                replace(
+                    item,
+                    readings={
+                        **item.readings,
+                        "p99": Reading(
+                            Fraction(amount) if amount is not None else None,
+                            reason="not-recorded" if amount is None else None,
+                        ),
+                    },
+                )
+                for item, amount in zip(row.observations, amounts, strict=True)
+            ),
+        )
+
+    study = ScreenStudy.from_rows(
+        [variant("Partial", (0, None)), variant("Empty", (None, None))]
+    )
+    request = dict(include_axes=True, selection=selection, table="cases")
+    plain = table_view(study, **request)
+    assert plain["summary"]["p99"]["exact"] == "0/1"
+    assert plain["summary"]["p99"]["recording"] == {"recorded": 1, "total": 4}
+
+    grouping = {"group_by": ["coordinate:design"]}
+    grouped = table_view(study, **request, **grouping)
+    assert "scale" not in {column["key"] for column in grouped["columns"]}
+    values = {row["coordinate:design"]: row["p99"] for row in grouped["rows"]}
+    assert values["Partial"]["recording"] == {"recorded": 1, "total": 2}
+    assert values["Empty"]["recording"] == {"recorded": 0, "total": 2}
+    assert values["Empty"]["message"] == "Not recorded"
+    assert "exact" not in values["Empty"]
+
+    for dimensions in (grouping, {"pivot": "coordinate:design", "value": "p99"}):
+        exported = table_view(study, **request, **dimensions, format="csv")
+        assert "1 of 2 recorded" in exported and "0 of 2 recorded" in exported
+        assert "Not recorded" in exported
+        assert all(
+            not name.startswith("scale")
+            for name in next(csv.reader(StringIO(exported)))
+        )
+
+
+def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+    values = {
+        "Measured": Reading(Fraction(3, 2)),
+        "Unrecorded": Reading(None, reason="not-recorded"),
+        "Inapplicable": Reading(None, reason="placement-unavailable"),
+        "Undefined": Reading(None, reason="no-delivered-paths"),
+    }
+    groups = []
+    for name, value in values.items():
+        groups.append(
+            replace(
+                row,
+                row=name,
+                coordinates={"state": name, "design": "Together"},
+                observations=(
+                    replace(
+                        row.observations[0],
+                        readings={**row.observations[0].readings, "p99": value},
+                    ),
+                ),
+            )
+        )
+    study = ScreenStudy.from_rows(groups)
+    request = dict(include_axes=True, selection=selection, table="cases")
+    plain = table_view(study, **request)
+    raw = {item["coordinate:state"]: item["p99"] for item in plain["rows"]}
+    assert raw["Unrecorded"]["reason"] == "not-recorded"
+    assert raw["Inapplicable"]["reason"] == "placement-unavailable"
+    assert raw["Undefined"]["reason"] == "no-delivered-paths"
+
+    def assert_partial(value):
+        assert value["exact"] == "3/2"
+        assert value["recording"]["recorded"] == 1
+        assert value["recording"]["total"] == 3
+        assert value["recording"]["label"] == "1 of 3 cases"
+        assert value["recording"]["reasons"] == {
+            "not-recorded": 1,
+            "no-delivered-paths": 1,
+        }
+        assert "No traffic reached a destination" in value["recording"]["message"]
+        assert "Not recorded" in value["recording"]["message"]
+
+    assert_partial(plain["summary"]["p99"])
+    grouping = {"group_by": ["coordinate:design"]}
+    grouped = table_view(study, **request, **grouping)
+    assert_partial(grouped["rows"][0]["p99"])
+    separate = table_view(study, **request, group_by=["coordinate:state"])
+    by_state = {row["coordinate:state"]: row["p99"] for row in separate["rows"]}
+    assert by_state["Inapplicable"] == raw["Inapplicable"]
+    assert by_state["Unrecorded"]["reason"] == "not-recorded"
+    assert by_state["Unrecorded"]["recording"] == {"recorded": 0, "total": 1}
+    assert by_state["Undefined"]["reason"] == "no-delivered-paths"
+    assert by_state["Undefined"]["recording"]["label"] == "0 of 1 case"
+
+    pivoting = {"pivot": "coordinate:design", "value": "p99"}
+    pivot = table_view(study, **request, **pivoting)
+    (column,) = pivot["columns"]
+    assert_partial(pivot["rows"][0][column["key"]])
+
+    def records(**options):
+        return list(
+            csv.DictReader(
+                StringIO(table_view(study, **request, **options, format="csv"))
+            )
+        )
+
+    csv_rows = {row["coordinate:state"]: row for row in records()}
+    assert csv_rows["Unrecorded"]["p99"] == "Not recorded"
+    assert (
+        csv_rows["Inapplicable"]["p99"] == csv_rows["Inapplicable"]["p99 reason"] == ""
+    )
+    assert csv_rows["Undefined"]["p99"] == ""
+    assert csv_rows["Undefined"]["p99 reason"] == "No traffic reached a destination."
+    for (record,), key in (
+        (records(**grouping), "p99"),
+        (records(**pivoting), column["key"]),
+    ):
+        assert record[key] == "1.5"
+        assert record[f"{key} recording"] == "1 of 3 cases"
+        assert "No traffic reached a destination" in record[f"{key} reason"]
+        assert "Not recorded" in record[f"{key} reason"]
+
+
+def test_table_refuses_a_mixed_unit_filter_and_exports_row_units(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+
+    def with_unit(name, unit, value):
+        return replace(
+            row,
+            row=name,
+            coordinates={"design": name},
+            observations=tuple(
+                replace(
+                    item,
+                    readings={**item.readings, "loss": Reading(Fraction(value), unit)},
+                )
+                for item in row.observations
+            ),
+        )
+
+    study = ScreenStudy.from_rows(
+        [with_unit("G", "Gb/s", 5), with_unit("M", "Mb/s", 5000)]
+    )
+    request = dict(include_axes=True, selection=selection, table="cases")
+    for clause in (
+        {"key": "loss", "text": ">0"},
+        {"key": "loss", "op": "gt", "value": {"exact": "0", "unit": None}},
+    ):
+        with pytest.raises(ValueError, match="different units"):
+            table_view(study, **request, filters=[clause])
+    exported = table_view(study, **request, format="csv")
+    rows = list(csv.DictReader(StringIO(exported)))
+    assert {(row["loss (mixed units)"], row["loss unit"]) for row in rows} == {
+        ("5", "Gb/s"),
+        ("5000", "Mb/s"),
+    }
+    grouped = table_view(study, **request, group_by=["kind"])
+    assert any(column["key"] == "loss" for column in grouped["columns"])
+    assert {row["loss"]["reason"] for row in grouped["rows"]} == {"mixed-units"}
+
+
 def test_csv_exports_decimal_half_with_units_and_json_preserves_the_fraction(tmp_path):
     source = tmp_path / "half.yaml"
     source.write_text(
@@ -616,16 +803,51 @@ def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):
         selection = {"question": "placed", "study": "cable", "state": []}
         cases = table_view(study, selection=selection)["rows"]
         chosen = next(row["case_ref"] for row in cases if row["healthy"])
+
+        def not_recomputed(*args, **kwargs):
+            pytest.fail("The cross-case table recomputed an unrecorded load")
+
+        options = dict(
+            selection=selection,
+            table="link_loads",
+            load=lambda _, record=run: record,
+            include_axes=True,
+        )
+        with monkeypatch.context() as without_replay:
+            without_replay.setattr(_screen_loads, "_collect", not_recomputed)
+            cross_case = table_view(study, **options)
+        assert [row["case"] for row in cross_case["rows"]] == [0, 0, 1, 1]
+        assert [row["capacity"]["exact"] for row in cross_case["rows"]] == [
+            "10/1",
+            "10/1",
+            "0/1",
+            "0/1",
+        ]
         if source == "recomputed":
-
-            def unexpected_read(_revision):
-                pytest.fail("Checking for published loads reopened an empty record")
-
-            empty = table_view(
-                study, selection=selection, table="link_loads", load=unexpected_read
+            assert all(
+                row["load"]["message"] == "Not recorded" for row in cross_case["rows"]
             )
-            (tab,) = [item for item in empty["tables"] if item["key"] == "link_loads"]
-            assert not tab["available"] and tab["message"] and empty["rows"] == []
+            assert {col["key"] for col in cross_case["columns"]} >= {"load", "capacity"}
+            csv_rows = list(
+                csv.DictReader(StringIO(table_view(study, **options, format="csv")))
+            )
+            assert {row["load (Gb/s)"] for row in csv_rows} == {"Not recorded"}
+        else:
+            assert [row["load"]["exact"] for row in cross_case["rows"]] == [
+                "10/1",
+                "0/1",
+                "0/1",
+                "0/1",
+            ]
+            grouped = table_view(study, **options, group_by=["link"])
+            (largest,) = grouped["rows"]
+            assert largest["load"]["exact"] == "10/1"
+            failed = table_view(
+                study,
+                **options,
+                filters=[{"key": "link", "text": "=ab"}, {"key": "case", "text": "=1"}],
+            )
+            assert [row["case"] for row in failed["rows"]] == [1, 1]
         answer = case_screen_view(
             study, ref=chosen, load=lambda _, record=run: record, loads=True
         )

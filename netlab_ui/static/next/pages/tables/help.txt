@@ -5,6 +5,8 @@ Filter a column by text or by an operator and a value, for example `>= 23`, `= 7
 
 The counts give the source rows that matched, the displayed range after grouping and the missing results. CSV includes every matching row in the same order as the table. Follow a case number to open its published case. Follow a grouped value to see the contributing rows.
 
-The table names the calculation under a grouped heading or an All value. In Demands, Cases with lost traffic sums the weights of demand rows with a loss. A case that loses traffic for two demands contributes its weight twice. The weights are case probabilities or counts from repeated draws. Runs counts the runs that contain a demand in the selected rows.
+The table names the calculation under a grouped heading or an All value. A partial result gives the number recorded, including in a pivot and in the CSV for grouped rows. Numeric filters require one unit per column. A CSV with mixed units gives the unit beside each value. In Demands, Cases with lost traffic sums the weights of demand rows with a loss. A case that loses traffic for two demands contributes its weight twice. The weights are case probabilities or counts from repeated draws. Runs counts the runs that contain a demand in the selected rows.
+
+Link loads shows both directions of each link in each case. Load adds the recorded forwarding scopes. Open capacity is what that case leaves to traffic. Not recorded marks a missing reading in the table and CSV. Group by Link to compare the largest recorded load. The grouped capacity is its own maximum across the contributing directions and cases. Utilization divides the recorded load by the open capacity in each direction and case. Its maximum names the case and direction where it occurred. Closed directions have no utilization.
 
 Stretch p99 is measured within a case. In a grouped table its maximum is taken across cases. The median for comparing variants belongs to Study.

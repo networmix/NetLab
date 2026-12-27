@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections import defaultdict
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from .results import _NO_FEASIBLE_SCALE
+from .results import _NO_FEASIBLE_SCALE, _load_directions, _remaining
 
 if TYPE_CHECKING:
     from netlab_model import Request
@@ -175,22 +176,75 @@ def keep_selected_loads(request: Request, answer: Object) -> None:
         answer.pop("load_basis", None)
 
 
-def recorded_loads(run: Run) -> Object:
-    """Collect the loads that a record holds for its static cases, with their unit."""
-    from ._screen_data import demand_address
+def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object:
+    """Pack checked case loads and the capacities left by their recorded states.
 
-    found = {}
-    for name in run:
+    One capacity vector serves all cases with the same consequences and quantum.
+    A case outside the recorded load selection has an empty load map. Only an
+    explicit case reference allows replay.
+    """
+    from netlab_model import Refused, resolved_network
+
+    from ._screen_data import demand_address
+    from ._screen_study import _key
+
+    model = run.model
+    if model is None:
+        return {"cases": {}}
+    network = resolved_network(model)
+    pairs = _load_directions(model, network)
+    directions = [
+        (link, sender, other[1])
+        for (_, first), (_, second) in pairs
+        for (link, sender, _), other in ((first, second), (second, first))
+    ]
+    positions = {
+        key: str(index)
+        for index, key in enumerate(key for pair in pairs for _, key in pair)
+    }
+    states: dict[str, int] = {}
+    capacities: list[list[str | None]] = []
+    cases: Object = {}
+    questions = run if ref is None else (ref["question"],)
+    for name in questions:
         answer = run[name]._inner
-        if answer is None:
+        if answer is None or answer["result"]["kind"] not in {"placement", "max_scale"}:
             continue
-        for index, study in enumerate(answer["result"]["studies"]):
-            for number, case in enumerate(study.get("cases", ())):
-                loads = case.get("selected_loads", case.get("scopes"))
-                if isinstance(loads, list) and any(row.get("loads") for row in loads):
-                    address = demand_address(name, index, number)
-                    found[address] = [answer["rate_unit"], loads]
-    return found
+        studies = answer["result"]["studies"]
+        study_indices = range(len(studies)) if ref is None else (ref["study_index"],)
+        for index in study_indices:
+            study = studies[index]
+            entries = study["cases"]
+            numbers = range(len(entries)) if ref is None else (ref["case_index"],)
+            for number in numbers:
+                case = entries[number]
+                held = {key: case[key] for key in ("down", "drop", "circuits")}
+                held["drained"] = study["drained"]
+                state = _key([answer["q"], held])
+                if state not in states:
+                    states[state] = len(capacities)
+                    try:
+                        left = _remaining(model, network, held, Fraction(answer["q"]))
+                    except Refused:
+                        capacities.append([None] * len(directions))
+                    else:
+                        capacities.append(
+                            [str(amount) for side in left for amount in side]
+                        )
+                readings = case
+                if ref is not None:
+                    measured = case_loads(run, answer, index, number)
+                    readings = {"selected_loads": measured.get("scopes", ())}
+                totals: dict[str, Fraction] = defaultdict(Fraction)
+                for row in load_readings(readings):
+                    key = row["link"], row["from"], row["to"]
+                    totals[positions[key]] += Fraction(row["load"])
+                cases[demand_address(name, index, number)] = (
+                    answer["rate_unit"],
+                    states[state],
+                    {position: str(value) for position, value in totals.items()},
+                )
+    return {"cases": cases, "directions": directions, "capacities": capacities}
 
 
 def load_readings(case: Object) -> Iterator[Object]:

@@ -3,9 +3,10 @@
 import pickle
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from dataclasses import dataclass
 from multiprocessing import active_children
+from os import getpid
 from pathlib import Path
-from sys import platform
 from threading import Event
 from time import sleep
 from types import SimpleNamespace
@@ -151,12 +152,63 @@ def test_memory_failure_discards_the_process(readers, tmp_path, monkeypatch):
     assert ask(readers, tmp_path) != pid
 
 
-@pytest.mark.skipif(platform != "darwin", reason="macOS samples resident memory")
-def test_real_resident_limit_reaps_a_reader(readers, tmp_path):
-    with pytest.raises(WorkspaceError) as error:
-        ask(readers, tmp_path, memory=1024**2)
-    assert error.value.code == "too_large"
-    assert ask(readers, tmp_path) in {child.pid for child in active_children()}
+@dataclass
+class _AllocatingRead:
+    started: Path
+    size: int
+
+    def read(self):
+        pid = getpid()
+        self.started.write_text(str(pid))
+        # Multiplication writes the pages. Keep them resident across the parent's poll.
+        data = bytearray(b"\x01") * self.size
+        if self.size > 1:
+            sleep(1)
+        assert data[-1] == 1
+        return str(pid)
+
+
+@pytest.mark.parametrize("warm", [False, True], ids=["cold", "lower-than-warm"])
+def test_real_memory_limit_reaps_a_reader(tmp_path, monkeypatch, warm):
+    # Leave room to import the SDK under RLIMIT_AS, independent of BLAS thread stacks.
+    monkeypatch.setenv("OPENBLAS_NUM_THREADS", "1")
+    limit = 512 * 1024**2
+    readers = inspection.ScreenReaders(1)
+    baseline = {child.pid for child in active_children()}
+    started = tmp_path / "reader.pid"
+
+    def request(size, memory):
+        return inspection.inspect(
+            "revision",
+            _AllocatingRead(started, size),
+            memory=memory,
+            seconds=15,
+            readers=readers,
+        )
+
+    def live_readers():
+        return {child.pid for child in active_children()} - baseline
+
+    warm_pid = None
+    try:
+        if warm:
+            warm_pid = int(request(1, inspection.PROCESS_MEMORY)["sha256"])
+            assert live_readers() == {warm_pid}
+            started.unlink()
+
+        with pytest.raises(WorkspaceError) as error:
+            request(limit + 128 * 1024**2, limit)
+        assert (error.value.code, error.value.status) == ("too_large", 413)
+        failed_pid = int(started.read_text())
+        assert failed_pid != warm_pid
+        assert not live_readers()
+
+        next_pid = int(request(1, limit)["sha256"])
+        assert next_pid != failed_pid
+        assert live_readers() == {next_pid}
+    finally:
+        readers.close()
+    assert not live_readers()
 
 
 def test_stop_reaps_idle_worker(readers, tmp_path):
