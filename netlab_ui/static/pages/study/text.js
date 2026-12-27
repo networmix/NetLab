@@ -19,7 +19,7 @@ export const text = {
   baseline: "Baseline", noBaseline: "None", run: "Run", question: "Question", seed: "Seed", everySeed: "All", versus: "Compare with", noVersus: "No other run", versusTip: "Readings stand together when their questions, variants and coverage match.",
   lost: "This run is no longer in the project", wait: "Reading the cases", readingTab: "Reading…", readingOther: "Reading the other run",
   variant: "Variant", isBaseline: "baseline", comparison: "Comparison", offered: "Offered traffic", more: "More metrics", fewer: "Fewer metrics",
-  totalCost: "Total cost", pricePerRate: "Price per Gb/s", overLimit: "Cases over the limit",
+  totalCost: "Total cost", totalPower: "Total power", pricePerRate: "Price per Gb/s", overLimit: "Cases over the limit",
   itsQuestion: "Its question", itsVariant: "Its variant", chooseQuestion: "Choose a question", allVariants: "All variants",
   noMatchingQuestion: "No question has the same definition in both plans.", differentQuestion: "These questions have different definitions.",
   unmatchedVariants: names => `Variants without a match: ${names}`,

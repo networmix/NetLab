@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -16,12 +17,21 @@ if TYPE_CHECKING:
     from .results import Run
 
 
-def question_facts(run: Run, report: Mapping) -> tuple[Object, Object]:
+def question_facts(
+    run: Run, report: Mapping, measured: Object | None
+) -> tuple[Object, Object]:
     """Keep question definitions independently of the plan's choice of metrics."""
     from netlab_model import question_dependencies
 
     from ._comparison import curve_facts
-    from .metrics.model import _placement_availability, _UnavailableReading
+    from ._view_summary import limit_text, limit_view
+    from .metrics.model import (
+        _placement_availability,
+        _study_index,
+        _StudyChoice,
+        _UnavailableReading,
+    )
+    from .study import _STUDY
     from .views import json_value
 
     model = run.model
@@ -40,29 +50,72 @@ def question_facts(run: Run, report: Mapping) -> tuple[Object, Object]:
             if outcome.status == "answered"
             else None
         )
-        availability = availability_scope = None
+        preferred_availability = None
+        by_study: Object = {}
+        subject = limits = None
+        kind = outcome.type
+        if kind in _STUDY and name == report.get(kind) and outcome.status == "answered":
+            studies = (
+                outcome.time_studies
+                if kind == "loss_over_time"
+                else outcome.static_studies
+            )
+            names = [study.name for study in studies]
+            try:
+                index = _study_index(
+                    name,
+                    names,
+                    report.get(_STUDY[kind]),
+                    timed=kind == "loss_over_time",
+                )
+            except _StudyChoice:
+                pass
+            else:
+                subject = {"study": names[index]}
+            measured_loss = (measured or {}).get("draw_losses", {}).get("value") or {}
+            if (
+                kind == "placement"
+                and (losses := measured_loss.get("losses")) is not None
+            ):
+                limits = []
+                for item in losses.limits:
+                    limit = limit_view(item.limit, item.unit, losses.delay_percentile)
+                    caption = limit_text(limit)
+                    if limit["bound"] == "max_loss_ratio" and not limit["demands"]:
+                        caption = "limit " + caption.removeprefix("max_loss_ratio ")
+                    limits.append({**limit, "text": caption})
         if outcome.type == "placement" and outcome.status == "answered":
             selected = (
                 report.get("failure_study") if name == report.get("placement") else None
             )
             studies = [
-                study
-                for study in outcome.static_studies
-                if study.name is not None
-                and (selected is None or study.name == selected)
+                study for study in outcome.static_studies if study.name is not None
             ]
-            if len(studies) == 1 and studies[0].judged_cases:
-                study = studies[0]
+            counts = Counter(study.name for study in studies)
+            preferred = [
+                study for study in studies if selected is None or study.name == selected
+            ]
+            for study in studies:
+                name_of_study = study.name
+                if (
+                    name_of_study is None
+                    or counts[name_of_study] != 1
+                    or not study.judged_cases
+                ):
+                    continue
                 try:
                     curve, *_ = _placement_availability(study.judged_cases, curve=True)
                 except _UnavailableReading:
                     pass
                 else:
                     assert curve is not None
-                    availability = curve_facts({"bac": {"value": {"curve": curve}}})
-                    availability_scope = json_value(
+                    facts = curve_facts({"bac": {"value": {"curve": curve}}})
+                    scope = json_value(
                         [study.name, study.state, study.judged_cases[0].weight_kind]
                     )
+                    by_study[name_of_study] = {"curve": facts, "scope": scope}
+                    if len(preferred) == 1 and study is preferred[0]:
+                        preferred_availability = name_of_study
         demand_reason = None
         try:
             demand = demand_facts(model, outcome, report)
@@ -88,8 +141,10 @@ def question_facts(run: Run, report: Mapping) -> tuple[Object, Object]:
             "status": outcome.status,
             "reason": outcome.reason,
             "readings": answer_readings(outcome),
-            "availability": availability,
-            "availability_scope": availability_scope,
+            "preferred_availability": preferred_availability,
+            "availability_by_study": by_study,
+            "measured_subject": subject,
+            "measured_limits": limits,
         }
     return questions, inventories
 
@@ -180,7 +235,12 @@ def selections_added(before: Object, after: Object) -> list[Object]:
 
 
 def describe(
-    study: ScreenStudy, ready: Mapping, question: str | None, variants: list[Object]
+    study: ScreenStudy,
+    ready: Mapping,
+    question: str | None,
+    variants: list[Object],
+    *,
+    selection: Mapping | None = None,
 ) -> list[Object]:
     """Retain the actual row and study of every reading, with no cross-run reduction."""
     if question is None:
@@ -191,13 +251,18 @@ def describe(
         for name in variant["names"]:
             row = ready.get(name)
             facts = {} if row is None else row.question_facts.get(question, {})
+            readings = facts.get("readings", [])
+            if selection is not None:
+                readings = [
+                    item for item in readings if item["study"] == selection.get("study")
+                ]
             reason = facts.get("reason") or facts.get("demand_reason")
-            if not facts.get("readings") and reason is None:
+            if not readings and reason is None:
                 reason = missing_reading(study, name, row, "reading for this question")
             rows.append(
                 {
                     "row": name,
-                    "readings": facts.get("readings", []),
+                    "readings": readings,
                     "reason": reason,
                 }
             )

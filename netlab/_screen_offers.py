@@ -76,6 +76,8 @@ def apply_offers(
     selection: Object,
     axis: str | None,
     claims: Iterable[Object],
+    *,
+    fallback_to_plan: bool = True,
 ) -> Object | None:
     """Put the healthy load beside each variant and claim, and compare them all.
 
@@ -92,7 +94,7 @@ def apply_offers(
         if key in selection
     }
     if "question" not in chosen or not any(_healthy(row, chosen) for row in study.rows):
-        chosen = planned
+        chosen = planned if fallback_to_plan else None
     rows = {row.row: row for row in study.rows}
 
     def member(

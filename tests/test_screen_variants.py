@@ -342,6 +342,23 @@ def test_the_added_capacity_is_of_the_asked_variants(tmp_path):
         sides(pair={"after": _coordinate("star")})
 
 
+def test_growth_has_its_own_overview(solved):
+    _, _, study = solved
+    placed = variants_view(
+        study, question="placed", failures="f", use_study_question=True
+    )
+    growth = _metric(placed, "alpha_star")
+    assert growth["question"] == "growth"
+    assert growth["question_type"] == "max_scale"
+    assert placed["availability"]
+
+    opened = variants_view(study, question="growth", use_study_question=True)
+    assert opened["descriptive"]["question"] == "growth"
+    assert opened["descriptive"]["declared"]
+    assert opened["metrics"] == [growth]
+    assert opened["availability"] == []
+
+
 def _parts(view, cases):
     """The keys of the variants in every part of a study's page."""
     pair = view["extra_capacity"]

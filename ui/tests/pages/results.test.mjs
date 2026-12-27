@@ -542,9 +542,9 @@ const list = (name, kind, failures, more) => ({ question: name, study: 0, name: 
   healthy: null, apart: [], ask: null, summary: { after: { most: 0.25, known: failures, losing: 1, higher: 1, lower: 0 }, during: null, simulated: null, convergence: null, excused: 0, fullest: null, stretch: null, loss_recorded: null }, ...more });
 const lost = (address, share) => ({ case: 1, causes: [{ kind: "link", address, ends: null }], cause_sets: null, draw: null, after: { share, interval: null }, during: null, simulated: null, fullest: null });
 /** The page of results after `answer`, the view of a record. `files` are the results of its model. */
-async function results(answer, { state = {}, files = [], truncated = false, running = false, project = { rows: [], job: null } } = {}) {
+async function results(answer, { state = {}, files = [], truncated = false, running = false, job = null, project = { rows: [], job: null } } = {}) {
   const host = new Node("section"), moves = [], asked = [], opened = [];
-  const app = { href: (page, to = {}) => writeAddress(page, to), state: { record: "a.run.json", ...state }, running, draft: { file: null }, files: { project },
+  const app = { href: (page, to = {}) => writeAddress(page, to), state: { record: "a.run.json", ...state }, job, running, draft: { file: null }, files: { project },
     move: (...change) => moves.push(change), open: (...to) => opened.push(to), say() {} };
   const visit = async work => work;
   // Without another order, that of the questions, as NetLab gives it.
@@ -704,10 +704,10 @@ test("the results of a folder are listed when no model is open", async () => {
   assert.match((await results({}, { state: { record: undefined }, files, truncated: true })).host.textContent, /The newest 2 are listed, and the file menu opens the others$/);
 });
 
-test("a model without results says so, and only its own study that is still computed has rows", async () => {
-  const job = { model: "net.yaml", location: "/w/results-1", rows: [{ name: "a" }, { name: "b" }] };
-  const project = { job, rows: [{ name: "a", record: "results-1/1.run.json", status: "completed" }, { name: "other", record: "old.run.json", status: "completed" }] };
-  const shown = async (file, running) => (await results({}, { state: { record: undefined, file }, project, running })).host.textContent;
+test("Results uses the current study of the open model and lists its published rows", async () => {
+  const job = { model: "net.yaml", rows: [{ name: "a", status: "completed", record: { path: "results-1/1.run.json" } }, { name: "b" }] };
+  const project = { job: null, rows: [{ name: "other", record: "old.run.json", status: "completed" }] };
+  const shown = async (file, running) => (await results({}, { state: { record: undefined, file }, project, job, running })).host.textContent;
   assert.deepEqual([await shown("b/net.yaml", true), await shown("net.yaml", false)], ["No results", "No results"]);
   const text = await shown("net.yaml", true);
   assert.deepEqual([text.includes("completed"), text.includes("other")], [true, false]);

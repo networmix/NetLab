@@ -2545,6 +2545,203 @@ def check_held_run(
     print("PASS Tables and Case follow a running study and keep its filter", flush=True)
 
 
+def mixed_study() -> str:
+    return Path(__file__).with_name("study-mixed.yaml").read_text(encoding="utf-8")
+
+
+def check_study_question_scope(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    plan = publish_study(entrypoint, root / "study-question-scope", mixed_study())
+    with workspace(
+        browser, entrypoint, root / "study-question-scope-ui", plan.parent
+    ) as page:
+        screen(page, f"study?record={plan.name}&question=west&failures=mix")
+        progress(page, "9 of 9 runs finished")
+        over_limit = page.locator('[data-metric="draw_losses.violation_rate"]')
+        expect(over_limit).to_contain_text("limit 30%")
+        expect(over_limit.locator("td").nth(1)).to_contain_text("42.1%")
+        expect(over_limit.locator("td").nth(1)).to_contain_text("×0.35")
+        curves = page.locator(".overview svg.curves path.curve")
+        expect(curves).to_have_count(3)
+        west = curves.evaluate_all("paths => paths.map(path => path.getAttribute('d'))")
+        with page.expect_response("**/screens/variants") as fetched:
+            link(page, "east").click()
+        answer = fetched.value.json()
+        expect(over_limit).to_have_count(0)
+        expect(
+            page.locator(".answer-variant").filter(has_text="Cedar")
+        ).to_contain_text("gone")
+        expect(page.get_by_text("Total cost", exact=True)).to_be_visible()
+        expect(page.get_by_text("Total power", exact=True)).to_be_visible()
+        expect(curves).to_have_count(3)
+        assert (
+            curves.evaluate_all("paths => paths.map(path => path.getAttribute('d'))")
+            != west
+        )
+        assert answer["descriptive"]["question"] == "east"
+        assert (
+            answer["draw_losses"]["limits"][0]["traffic_share_limit"]["exact"] == "1/5"
+        )
+    print(
+        "PASS west keeps its limit and east uses its own readings and curve", flush=True
+    )
+
+
+def check_study_tables_question(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    plan = publish_study(entrypoint, root / "study-tables-question", mixed_study())
+    with workspace(
+        browser, entrypoint, root / "study-tables-question-ui", plan.parent
+    ) as page:
+        screen(page, f"study?record={plan.name}&question=west&failures=mix")
+        progress(page, "9 of 9 runs finished")
+        link(page, "Demands").click()
+        page.get_by_role("combobox", name="Design", exact=True).select_option(
+            label="Cedar"
+        )
+        page.get_by_role("combobox", name="Seed", exact=True).select_option(label="12")
+        link(page, "A → B").click()
+        link(page, "Tables").click()
+        rows = page.locator(".page.tables:not([hidden]) table tbody tr")
+        expect(rows).to_have_count(7)
+        expect(rows.first).to_contain_text("amber")
+        page.evaluate("""() => {
+          const original = URL.createObjectURL;
+          URL.createObjectURL = (blob) => {
+            if (blob.type.includes("csv")) blob.text().then(text => { window.tableCsv = text; });
+            return original.call(URL, blob);
+          };
+        }""")
+        with page.expect_request(
+            lambda request: request.method == "POST"
+            and request.url.endswith("/screens/table")
+            and request.post_data_json.get("format") == "csv"
+        ) as requested:
+            button(page, "CSV").click()
+        page.wait_for_function("() => typeof window.tableCsv === 'string'")
+        exported = list(csv.DictReader(page.evaluate("window.tableCsv").splitlines()))
+        assert len(exported) == 7
+        assert {
+            (row["demand"], row["coordinate:design"], row["coordinate:seed"])
+            for row in exported
+        } == {("amber", "Cedar", "12")}
+        assert (
+            sum(int(row["loss (Gb/s)"]) * int(row["weight"]) for row in exported) == 86
+        )
+        selection = requested.value.post_data_json["selection"]
+        drop = page.get_by_role("combobox", name="Question", exact=True)
+        expect(drop.locator("option:checked")).to_have_text("west · mix")
+        assert (
+            json.loads(drop.input_value())["question"]
+            == selection["question"]
+            == "west"
+        )
+        assert json.loads(drop.input_value())["study"] == selection["study"] == "mix"
+    print("PASS selected question, rows and CSV agree on west · mix", flush=True)
+
+
+def check_study_live_link(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "study-live-link"
+    project.mkdir()
+    source = mixed_study().replace("11, 12, 13]", "11, 12, 13, 14, 15, 16, 17, 18]")
+    (project / "study.yaml").write_text(
+        source.replace("iterations: 19", "iterations: 180"), encoding="utf-8"
+    )
+    with workspace(browser, entrypoint, root / "study-live-link-ui", project) as page:
+        model_file(page, "study.yaml")
+        button(page, "Run 24").click()
+        expect(page.get_by_role("status", name="Progress", exact=True)).to_contain_text(
+            "of 24 runs finished"
+        )
+        link(page.locator("header"), "Results").click()
+        study = link(page.locator("main"), "Study")
+        try:
+            expect(study).to_be_visible(timeout=2_000)
+        except AssertionError:
+            # The older UI needed a reload even to offer the link. Proceed to test the link itself.
+            reloaded = True
+            page.reload()
+        else:
+            reloaded = False
+        study.click()
+        parts = page.locator('.study-navigation nav[data-running="true"]')
+        failure = page.get_by_text(
+            "Cannot access 'current' before initialization", exact=False
+        )
+        expect(parts.or_(failure)).to_be_visible(timeout=JOB_WAIT)
+        assert not failure.is_visible(), failure.inner_text()
+        expect(parts).to_have_attribute("data-completed", re.compile(r"^[1-9]\d*$"))
+        assert opened_record(page).endswith(".run.json")
+        assert not reloaded, "Results offered Study only after reloading"
+        progress(page, "24 of 24 runs finished")
+        expect(page).to_have_url(re.compile(r"#/study\?record=[^&]*/plan\.json"))
+    print(
+        "PASS Results opens partial Study without reloading and follows its plan",
+        flush=True,
+    )
+
+
+def check_study_seed_picker(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    plan = publish_study(entrypoint, root / "study-seed-picker", mixed_study())
+    with workspace(
+        browser, entrypoint, root / "study-seed-picker-ui", plan.parent
+    ) as page:
+        screen(page, f"study?record={plan.name}&question=west&failures=mix")
+        progress(page, "9 of 9 runs finished")
+        study = page.locator(".page.study:not([hidden])")
+        link(study, "Cases").click()
+        study.get_by_role("combobox", name="Design", exact=True).select_option(
+            label="Cedar"
+        )
+        seed = study.get_by_role("combobox", name="Seed", exact=True)
+        seed.select_option(label="13")
+        link(study, "Overview").click()
+        for metric, amount in (
+            ("lost_volume_ratio", "34.7%"),
+            ("violation_rate", "21.1%"),
+        ):
+            expect(
+                study.locator(f'[data-metric="draw_losses.{metric}"] td').nth(1)
+            ).to_contain_text(amount)
+        for name in ("Overview", "Equipment", "Demands", "Cases"):
+            link(study, name).click()
+            expect(seed).to_be_visible()
+            expect(seed.locator("option:checked")).to_have_text("13")
+            expect(seed.get_by_role("option", name="All", exact=True)).to_have_count(1)
+        page.set_viewport_size({"width": 390, "height": 844})
+        for name in ("Overview", "Equipment"):
+            link(study, name).click()
+            expect(seed).to_be_visible()
+            expect(seed.locator("option:checked")).to_have_text("13")
+            fits(page)
+        for name in ("Distribution", "Loss"):
+            open_study_view(page, name)
+            expect(seed.locator("option:checked")).to_have_text("13")
+        seed.select_option(label="All")
+        overview = link(study, "Overview")
+        expect(overview).not_to_have_attribute("href", re.compile(r"[?&]seed="))
+        overview.click()
+        expect(
+            study.locator('[data-metric="draw_losses.violation_rate"] td').nth(1)
+        ).to_contain_text("42.1%")
+        button(page.locator("header"), "Help").click()
+        expect(
+            page.get_by_text(
+                "mean of the ratios of paired runs with the same seed", exact=False
+            )
+        ).to_be_visible()
+    print(
+        "PASS Seed stays visible across Study tabs and All restores the median",
+        flush=True,
+    )
+
+
 def check_failure_groups(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -4189,6 +4386,10 @@ SECTIONS = {
     "later-runs": check_later_runs,
     "changed-record": check_changed_and_missing,
     "held-run": check_held_run,
+    "study-question-scope": check_study_question_scope,
+    "study-tables-question": check_study_tables_question,
+    "study-live-link": check_study_live_link,
+    "study-seed-picker": check_study_seed_picker,
     "failure-groups": check_failure_groups,
     "failure-weights": check_failure_weights,
     "outages": check_outages,

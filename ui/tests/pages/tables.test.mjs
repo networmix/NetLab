@@ -91,3 +91,18 @@ test("Tables follows an already published plan without reading the old job", asy
   assert.deepEqual(requests, [["/results", {}]]);
   assert.deepEqual(moves, [toPlan]);
 });
+
+test("the question chooser matches a missing state to the empty state and keeps other states distinct", async () => {
+  const states = [[], [["down", "maintenance", "link-a"]], [["down", "maintenance", "link-b"]]];
+  const choices = states.map((state, index) => ({ ...selection, state, label: `Choice ${index}` }));
+  const options = node => [
+    ...node.tag === "option" ? [node] : [],
+    ...node.children.filter(child => child instanceof Node).flatMap(options),
+  ];
+  for (const [chosen, wanted] of [[selection, 0], [{ ...selection, state: states[2] }, 2]]) {
+    const { host, show } = tables(async () => ({ ...cases(false), selection: chosen, choices }));
+    await show({ ...address, record: plan }, planFile);
+    const shown = options(host).filter(option => option.attributes.selected !== undefined && option.textContent.startsWith("Choice"));
+    assert.deepEqual(shown.map(option => option.textContent), [`Choice ${wanted}`]);
+  }
+});

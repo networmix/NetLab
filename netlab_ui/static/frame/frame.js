@@ -74,6 +74,7 @@ export async function openFrame(root, { transport, files, pages }) {
      */
     save: (mine, options) => send.save(mine, options), run: (mine, options, then) => send.run(mine, options, then),
     get running() { return jobs.running || jobs.preparing; },
+    get job() { return jobs.job; },
     /** Waits for the end of the run that goes on. */
     ended: () => jobs.running ? new Promise(done => { ends.push(done); }) : Promise.resolve(),
   };

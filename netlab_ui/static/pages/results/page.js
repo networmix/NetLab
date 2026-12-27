@@ -9,7 +9,7 @@ import { inputsMatch, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { percent, ticks, time } from "../../metrics/values.js";
-import { holds, isStudy } from "../study/running.js";
+import { isStudy } from "../study/running.js";
 import { text as studyText } from "../study/text.js";
 import { simulate } from "../case/simulate.js";
 import { outcome, runLabels, savedAt } from "./labels.js";
@@ -359,7 +359,7 @@ export function mount(host, app) {
     const file = visit.record;
     // The newest results of the open model, or its study that is still computed. Results of another model are never shown
     // for it. Without an open model the page has all results of the folder, each with its model.
-    const model = state.file ?? app.draft.file ?? null, { project } = app.files, computed = app.running && isStudy(project.job) && project.job.model === model;
+    const model = state.file ?? app.draft.file ?? null, job = app.job, computed = app.running && isStudy(job) && job.model === model;
     if (!record && !computed) {
       const found = await visit.request("/results", { model });
       if (!model) host.replaceChildren(saved(found));
@@ -368,10 +368,17 @@ export function mount(host, app) {
       return;
     }
     if (file?.kind !== "run") {
-      const { job } = project, part = (page, name) => element("a", { href: app.href(page, { record }) }, name);
+      const part = (page, name) => element("a", { href: app.href(page, { record }) }, name);
       // A study that is still computed has no plan yet.
       const nav = [element("nav", { class: "parts" }, part("study", text.study), ...file ? [part("tables", text.tables)] : [])];
-      if (!file) { host.replaceChildren(...nav, runs(project.rows.filter(row => holds(job, row.record)))); return; }
+      if (!file) {
+        const courses = new Map(app.files.project.rows.filter(row => row.time_record).map(row => [row.record, row.time_record]));
+        const ready = job.rows.filter(row => row.record).map(({ name, status, record }) => ({
+          name, status, record: record.path, content_sha256: record.content_sha256, time_record: courses.get(record.path),
+        }));
+        host.replaceChildren(...nav, ready.length ? runs(ready) : element("p", { role: "status" }, studyText.reading(0, job.rows.length)));
+        return;
+      }
       // The rows of the plan, whatever else is open. They are read one after the other.
       for (let reading = true; reading;) {
         const { variants, progress } = await visit.request("/screens/variants", { plan_revision: file.revision });

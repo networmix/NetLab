@@ -13,7 +13,7 @@ const opening = {
   bandwidth: ["bac.area", "bac.bw_at_99"],
   loss: ["draw_losses.lost_volume_ratio", "draw_losses.loss_probability", "draw_losses.violation_rate"],
   growth: ["alpha_star"],
-  price: ["equipment.total_cost", "cost_power.cost_per_healthy_delivery", "cost_power.power_per_healthy_delivery"],
+  price: ["equipment.total_cost", "equipment.total_power", "cost_power.cost_per_healthy_delivery", "cost_power.power_per_healthy_delivery"],
 };
 /** The width that a column for each variant takes at least. */
 export const least = variants => first + column * variants.length;
@@ -91,36 +91,50 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   const metricRow = metric => {
     let name = nameOf(metric, answer);
     if (overview && metric.metric === "draw_losses.violation_rate") {
-      const limits = (answer.draw_losses?.limits ?? []).filter(one => one.traffic_share_limit);
+      const limits = metric.limits ?? [];
       name = element("span", { class: "metric-label" }, text.overLimit,
-        limits.length ? element("small", {}, limits.map(one => `limit ${number(100 * one.traffic_share_limit.approx)}%`).join(" · ")) : "");
+        limits.length ? element("small", {}, limits.map(one => one.text).join(" · ")) : "");
     } else if (overview && metric.metric === "cost_power.cost_per_healthy_delivery") name = element("span", {}, text.pricePerRate);
-    return { key: metric.metric, name: element("span", {}, name, units(metric)), cells: cellsOf(metric) };
+    return { key: metric.metric, question: metric.metric.startsWith("cost_power.") ? null : metric.question,
+      name: element("span", {}, name, units(metric)), cells: cellsOf(metric) };
   };
-  const total = answer.cost?.capex?.variants;
-  const totalRow = total?.length ? {
-    key: "equipment.total_cost", name: text.totalCost,
+  const totalRow = (key, name, totals) => ({
+    key, name,
     cells: variants.map((one, i) => {
-      const found = total.find(each => each.variant_key === one.variant_key);
+      const found = totals.find(each => each.variant_key === one.variant_key);
       return { of: one, i, value: element("strong", { class: "value", title: found?.total?.exact ? exactText(found.total) : null },
-        found?.total?.approx == null ? "–" : number(found.total.approx, 12)),
+        found?.total?.approx == null ? "–" : [number(found.total.approx, 12), found.total.unit ? ` ${found.total.unit}` : ""].join("")),
         partial: found ? over(found.runs) : "", effect: found?.baseline_ratio?.exact
           ? tip(element("span", { class: "effect unclear" }, factor(found.baseline_ratio.approx)),
             text.effect.ratio(baseline) + " " + exactText(found.baseline_ratio))
           : "", beside: "", dots: "" };
     }),
-  } : null;
+  });
+  const totals = new Map();
+  if (overview) {
+    for (const [metric, key, label] of [["capex", "equipment.total_cost", text.totalCost], ["power", "equipment.total_power", text.totalPower]]) {
+      const found = answer.cost?.[metric]?.variants;
+      if (found?.length) totals.set(key, totalRow(key, label, found));
+    }
+  }
   const byKey = new Map(metrics.map(metric => [metric.metric, metric]));
   const openingKeys = Object.values(opening).flat();
   const summary = overview && openingKeys.some(key => byKey.has(key));
   const groupOrder = ["bandwidth", "loss", "growth", "price", "latency", "time", "other"];
-  const groups = groupOrder.map(id => {
-    const ordered = summary ? (opening[id] ?? []).flatMap(key => key === totalRow?.key ? [totalRow]
-      : byKey.has(key) ? [metricRow(byKey.get(key))] : []) : [];
+  const groups = groupOrder.flatMap(id => {
+    const ordered = (opening[id] ?? []).flatMap(key => totals.has(key) ? [totals.get(key)]
+      : summary && byKey.has(key) ? [metricRow(byKey.get(key))] : []);
     const extra = metrics.filter(metric => described(metric, answer).group === id && (summary
       ? every && !openingKeys.includes(metric.metric) : every || described(metric, answer).first));
-    return [text.groups[id], [...ordered, ...extra.map(metricRow)]];
-  }).filter(([, list]) => list.length);
+    const groups = new Map();
+    for (const row of [...ordered, ...extra.map(metricRow)]) {
+      const question = overview && row.question !== answer.descriptive?.question ? row.question : null;
+      const label = question ? [text.groups[id], question].filter(Boolean).join(" · ") : text.groups[id];
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(row);
+    }
+    return [...groups];
+  });
   const offered = (!summary || every) && variants.some(one => one.healthy_load);
   const offeredName = () => tip(element("span", { class: "metric-label" }, text.offered), text.offeredTip);
   const sharedLoad = variants[0]?.healthy_load;
@@ -130,6 +144,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
       one.healthy_load?.offered.low.exact === sharedLoad.offered.low.exact &&
       one.healthy_load?.offered.high.exact === sharedLoad.offered.high.exact);
 
+  if (overview && !groups.length && !offered) return null;
   const span = variants.length + 1;
   const table = element("table", { class: `compare ${wide ? "columns" : "stacked"}`, "aria-label": text.comparison });
   if (answer.metrics.length && answer.point_count > 1 && (!overview || every)) table.append(element("caption", { class: overview ? "note study-caption" : "note" }, text.taken.median(answer.point_label)));
