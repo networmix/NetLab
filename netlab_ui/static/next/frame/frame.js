@@ -319,9 +319,9 @@ export async function openFrame(root, { transport, files, pages }) {
   });
   // A link and the Back button change the address. Anything else there is the key of another session.
   for (const name of ["popstate", "hashchange"]) {
-    window.addEventListener(name, () => {
+    window.addEventListener(name, event => {
       if (location.hash && !location.hash.startsWith("#/")) location.reload();
-      else if (location.hash !== followed) follow();
+      else if (location.hash !== followed) follow({ again: event.type === "popstate" && Boolean(readAddress(location.hash)?.state.record) });
     });
   }
   window.addEventListener("beforeunload", event => { if (draft.changed) event.preventDefault(); });
