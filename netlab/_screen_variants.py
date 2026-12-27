@@ -889,13 +889,23 @@ def _other_run(
         grouped["own"].append(left)
         grouped["other"].append(right)
 
-    if chosen is not None and question is not None and same_axis:
+    if same_axis:
         right = {key: name for name, key in other_keys.items()}
         for name, key in keys.items():
             if key not in right or _cell_key(_coordinate(key[0][1])) not in selected:
                 continue
             other_name = right[key]
             before, after = ready.get(name), others.get(other_name)
+            if (
+                study.unavailable.get(name, {}).get("reason") == "record-reading"
+                or other.unavailable.get(other_name, {}).get("reason")
+                == "record-reading"
+            ):
+                network_status["pairs"] += 1
+                network_status["pending"] += 1
+                continue
+            if chosen is None or question is None:
+                continue
             if (
                 before is None
                 or after is None
@@ -1104,12 +1114,12 @@ def variants_view(
     selection = dict(rows_asked)
     groups, keys, addresses = _planned(study, selection, axis)
     if seed_keys and not groups:
-        raise ValueError("The study has no row with these seeds")
+        raise study.missing("The study has no row with these seeds")
     base: _Key | None = None
     if axis is not None and baseline is not None:
         base = _typed(decode_coordinate(baseline))
         if base not in groups:
-            raise ValueError("The study has no such variant for a baseline")
+            raise study.missing("The study has no such variant for a baseline")
     elif axis == report.get("axis") and "baseline" in report:
         planned = _typed(report["baseline"])
         base = planned if planned in groups else None
@@ -1121,7 +1131,7 @@ def variants_view(
     if asked.keys() - {"before", "after"} or any(
         k not in groups for k in asked.values()
     ):
-        raise ValueError("The study has no such variants to compare")
+        raise study.missing("The study has no such variants to compare")
     # The baseline of the page is the first of the pair, and nothing compares with itself.
     before = asked.get("before", base)
     if before is None:
