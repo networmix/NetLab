@@ -7,16 +7,17 @@ import { readAddress, writeAddress } from "./address.js";
 import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
 import { tip, watchTips } from "./tips.js";
+import { createVisit } from "./visit.js";
 
 const folder = new URL("../pages/", import.meta.url);
 
 export async function openFrame(root, { transport, files, pages }) {
-  const draft = createDraft(transport), known = new Map(pages.map(one => [one.id, one])), open = new Map();
+  const draft = createDraft(), known = new Map(pages.map(one => [one.id, one])), open = new Map();
   const header = element("header", { class: "top" }), host = element("main", { class: "pages" });
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))]);
   const last = {};  // The address that a section showed last, so that its tab returns to it.
-  let page = pages[0], state = {}, turn = 0, followed = null, loading = false;
+  let page = pages[0], state = {}, visit = createVisit(transport.request), followed = null, loading = false;
 
   const app = {
     request: transport.request, download: transport.download, stream: transport.stream, files, draft,
@@ -57,7 +58,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** Shows what the address says. */
   async function follow() {
-    const mine = ++turn, said = readAddress(location.hash);
+    const said = readAddress(location.hash);
     followed = location.hash;
     if (!said || !known.has(said.page)) {
       if (said) say(text.missing.page(said.page));
@@ -72,33 +73,33 @@ export async function openFrame(root, { transport, files, pages }) {
       leaving(() => go(said.page, said.state));
       return;
     }
-    if (!open.has(next.id)) open.set(next.id, load(next.id));
+    visit.end();
+    const mine = visit = createVisit(transport.request);
+    if (!open.has(next.id)) open.set(next.id, load(next.id).catch(error => { open.delete(next.id); throw error; }));
     try {
-      const made = await open.get(next.id);
-      if (mine !== turn) return;
+      const made = await mine(open.get(next.id));
       page = next;
       state = said.state;
       last[page.section] = location.hash;
       for (const node of host.children) node.hidden = node !== made.node;
       loading = true;
       refresh();
-      await made.show(state);
+      await mine(made.show(state, mine));
     } catch (error) {
-      if (error.name === "AbortError" || mine !== turn) return;
+      if (mine.signal.aborted) return;
       say(error.message);
     }
-    if (mine !== turn) return;
     loading = false;
     refresh();
   }
 
-  const shown = async () => open.get(page.id);
   let current = null;
 
   /** Draws the header and the status line again, when an action or the draft has changed. */
   async function refresh() {
-    current = await shown();
-    if (!current) return;
+    const asked = page, made = await open.get(page.id)?.catch(() => null);
+    if (!made || asked !== page) return;
+    current = made;
     const actions = current.actions?.() ?? [];
     keepFocus(header, () => header.replaceChildren(logo(), fileButton(), sections(), element("div", { class: "right" },
       ...actions.map(action), iconButton(text.theme.title, "◐", themeMenu), iconButton(text.help.title, "?", () => help.toggle(page.id)))));
@@ -111,7 +112,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const iconButton = (label, sign, run) => button(sign, run, { class: "icon", title: label, "aria-label": label });
 
   function action({ id, label, icon, run, disabled, primary, about }) {
-    const node = button(icon ?? label, run, {
+    const node = button(icon ?? label, () => attempt(() => run(visit)), {
       class: primary ? "primary" : icon ? "icon" : null, "data-action": id, disabled: disabled ? "" : null,
       ...icon ? { "aria-label": label, title: label } : {},
     });
@@ -120,7 +121,7 @@ export async function openFrame(root, { transport, files, pages }) {
 
   function fileButton() {
     const name = state.record ?? state.file ?? draft.file ?? text.file.none;
-    const node = button(name, () => fileMenu(node), { class: "file", "aria-haspopup": "menu", title: name });
+    const node = button(name, () => fileMenu(node), { class: "file", "data-action": "file", "aria-haspopup": "menu", title: name });
     node.append(element("span", { class: "caret", "aria-hidden": "true" }, "▾"));
     return node;
   }
@@ -143,23 +144,25 @@ export async function openFrame(root, { transport, files, pages }) {
   // Files ----------------------------------------------------------------------------------------------------
 
   /** Runs a step that asks the server, and tells why it did not go through. */
-  const attempt = async step => { try { await step(); } catch (error) { say(error.message); } };
+  async function attempt(step) {
+    try { await step(); } catch (error) { if (error.name !== "AbortError") say(error.message); }
+  }
 
   function fileMenu(anchor) {
-    const { files: list, examples } = files.project;
+    const { files: list, examples } = files.project, open = createVisit(transport.request);  // Until the menu closes.
     const item = (label, run) => button(label, run, { role: "menuitem" });
     const heading = label => element("p", { class: "note" }, label);
     const close = openMenu(anchor, text.file.menu, [
       ...list.filter(one => one.kind !== "input").map(one => item(one.kind === "folder" ? `${one.name}/` : one.name, () => {
-        if (one.kind === "folder") attempt(async () => { await files.open(one.id); fileMenu(anchor); });
+        if (one.kind === "folder") attempt(async () => { await files.open(one.id, open); fileMenu(anchor); });
         else { close(); openFile(one); }
       })),
       ...list.length ? [] : [heading(text.file.empty)],
       element("hr"),
-      item(text.file.refresh, () => attempt(async () => { await files.refresh(); fileMenu(anchor); })),
+      item(text.file.refresh, () => attempt(async () => { await files.refresh(open); fileMenu(anchor); })),
       element("hr"), heading(text.file.examples),
       ...examples.map(one => item(one.name, () => { close(); leaving(() => attempt(() => openExample(one.id))); })),
-    ]);
+    ], { onClose: open.end });
   }
 
   function openFile(file) {
@@ -168,7 +171,7 @@ export async function openFrame(root, { transport, files, pages }) {
   }
 
   async function openExample(id) {
-    const project = await files.openExample(id), first = project.files.find(one => one.kind === "model" || one.kind === "recipe");
+    const project = await visit(files.openExample(id)), first = project.files.find(one => one.kind === "model" || one.kind === "recipe");
     for (const section of Object.keys(last)) delete last[section];
     if (first) go("model", { file: files.pathOf(first) });
   }

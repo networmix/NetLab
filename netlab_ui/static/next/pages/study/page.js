@@ -1,5 +1,6 @@
 // A study: its variants side by side. Address: record, question, tab, variant, versus (the record beside it).
 import { element } from "../../frame/controls.js";
+import { openRecord } from "../../frame/record.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { text } from "./text.js";
 
@@ -10,9 +11,10 @@ export const up = state => state.variant ? { page: "study", state: without(state
   : { page: "results", state: without(state, "tab", "versus") };
 
 export function mount(host, app) {
-  function show(state) {
+  async function show(state, visit) {
     host.replaceChildren(upLink(app, up(without(state, "variant")), text.back),
       element("h1", {}, state.record ?? text.none), tabs(app, "study", list, { label: text.parts }));
+    await visit(openRecord(app, host, state.record, visit));
   }
   return { show, up };
 }

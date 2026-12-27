@@ -9,14 +9,19 @@ export function button(label, action, options = {}) {
   return node;
 }
 
+/** Gives the focus to a control, or to the one that stands in its place when its part of the page was drawn again. */
+export function focusOn(old, host = document) {
+  const said = node => node.dataset.action ?? node.getAttribute("aria-label") ?? node.textContent;
+  const same = node => node.tagName === old.tagName && said(node) === said(old);
+  const node = old.isConnected ? old : [...host.querySelectorAll("button, a, input, select, [tabindex]")].find(same);
+  node?.focus({ preventScroll: true });
+}
+
 /** Changes a part of the page without taking the focus away from the control that a person just used. */
 export function keepFocus(host, change) {
   const old = host.contains(document.activeElement) ? document.activeElement : null;
-  const said = node => node.getAttribute("aria-label") ?? node.textContent;
-  const same = node => node.tagName === old.tagName && said(node) === said(old);
   change();
-  if (!old || old.isConnected) return;
-  [...host.querySelectorAll("button, a, input, select, [tabindex]")].find(same)?.focus({ preventScroll: true });
+  if (old && !old.isConnected) focusOn(old, host);
 }
 
 export function field(label, control, help, after) {
@@ -64,14 +69,17 @@ export function dialog(title, body, { onClose } = {}) {
 }
 
 let closeMenu = null;
-/** Opens a menu below a control, in place of an open one. Arrows walk through it, and Escape or a click elsewhere closes it. */
-export function openMenu(anchor, label, items) {
+/**
+ * Opens a menu below a control, in place of an open one. Arrows walk through it, and Escape or a click elsewhere closes
+ * it. The focus goes back to the control.
+ */
+export function openMenu(anchor, label, items, { onClose } = {}) {
   const menu = element("div", { class: "menu", role: "menu", "aria-label": label }, ...items);
   const choices = () => [...menu.querySelectorAll("button:not(:disabled)")];
   const away = event => { if (!menu.contains(event.target) && !anchor.contains(event.target)) close(); };
   const keys = event => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-    if (event.key === "Escape") { event.preventDefault(); close(); anchor.isConnected && anchor.focus(); }
+    if (event.key === "Escape") { event.preventDefault(); close(); }
     if (!step) return;
     event.preventDefault();
     const all = choices(), at = all.indexOf(document.activeElement);
@@ -79,7 +87,10 @@ export function openMenu(anchor, label, items) {
   };
   function close() {
     if (closeMenu === close) closeMenu = null;
+    const inside = menu.contains(document.activeElement);
     menu.remove();
+    if (inside) focusOn(anchor);
+    onClose?.();
     document.removeEventListener("pointerdown", away);
     document.removeEventListener("keydown", keys, true);
   }

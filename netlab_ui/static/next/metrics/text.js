@@ -12,7 +12,7 @@ const list = {
     "Offered traffic minus delivered traffic, divided by offered traffic."],
   loss_healthy: () => ["Lost traffic without failures", "The share of offered traffic that is lost when nothing has failed.",
     "Offered traffic minus delivered traffic, divided by offered traffic, in the case without failures."],
-  bw_at: share => [`Bandwidth at ${share} (BW@${share})`, `At least ${share} of cases deliver this share of the traffic or more.`,
+  bw_at: share => [`Bandwidth at ${share} (BW@${share})`, `At least ${share} of cases deliver this share of the failure-free delivery or more.`,
     "The delivery of each case is divided by the delivery without failures and capped at 100%. Then the cases are ranked."],
   bac_area: () => ["Average available bandwidth (BAC area)", "The average share of the failure-free delivery that the cases still deliver.",
     "The delivery of each case is divided by the delivery without failures, capped at 100% and averaged over all cases."],

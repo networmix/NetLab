@@ -4,6 +4,7 @@ import test from "node:test";
 import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/address.js";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/next/frame/files.js";
+import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
 import { up as upFromCase } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { up as upFromRun } from "../../../netlab_ui/static/next/pages/run/page.js";
 import { up as upFromStudy } from "../../../netlab_ui/static/next/pages/study/page.js";
@@ -49,32 +50,38 @@ function project(tree) {
   };
   id("");
   const request = async (_, body) => { asked.push(body.id); return list([...ids].find(([, one]) => one === body.id)[0]); };
-  return { asked, files: createFiles({ request }, list("")) };
+  return { asked, files: createFiles({ request }, list("")), visit: createVisit(request) };
 }
 
 test("a path finds its file in a folder that nobody has opened yet", async () => {
-  const { asked, files } = project({ "a.yaml": true, nets: { "b.yaml": true, old: { "a.yaml": true } }, more: { "c.yaml": true } });
-  assert.equal((await files.find("a.yaml")).name, "a.yaml");
+  const { asked, files, visit } = project({ "a.yaml": true, nets: { "b.yaml": true, old: { "a.yaml": true } }, more: { "c.yaml": true } });
+  assert.equal((await files.find("a.yaml", visit)).name, "a.yaml");
   assert.equal(asked.length, 0);
-  assert.equal((await files.find("nets/old/a.yaml")).name, "nets/old/a.yaml");
-  assert.equal((await files.find("more/c.yaml")).name, "more/c.yaml");
-  for (const path of ["gone.yaml", "nets", "nets/gone/a.yaml", "../a.yaml", "nets/../more/d.yaml"]) assert.equal(await files.find(path), null, path);
+  assert.equal((await files.find("nets/old/a.yaml", visit)).name, "nets/old/a.yaml");
+  assert.equal((await files.find("more/c.yaml", visit)).name, "more/c.yaml");
+  for (const path of ["gone.yaml", "nets", "nets/gone/a.yaml", "../a.yaml", "nets/../more/d.yaml"]) assert.equal(await files.find(path, visit), null, path);
   assert.equal(files.pathOf(files.project.files.at(-1)).includes("undefined"), false);
 });
 
 test("a draft tells whether it has changes that are not saved", async () => {
-  const draft = createDraft({ request: async () => ({ text: "a: 1\n", revision: "r1" }) });
+  const draft = createDraft(), visit = createVisit(async () => ({ text: "a: 1\n", revision: "r1" }));
   let calls = 0;
   draft.on(() => { calls += 1; });
-  await draft.open({ id: "x" }, "a.yaml");
+  await draft.open({ id: "x" }, "a.yaml", visit);
   assert.deepEqual([draft.file, draft.text, draft.changed, draft.revision], ["a.yaml", "a: 1\n", false, "r1"]);
   draft.edit("a: 2\n");
   draft.edit("a: 2\n");
   assert.deepEqual([draft.changed, calls], [true, 2]);
   // The person went on writing while the server saved.
+  const saving = draft.save(async text => { assert.equal(text, "a: 2\n"); return { file: "a.yaml", id: "x", revision: "r2" }; });
   draft.edit("a: 3\n");
-  draft.keep({ file: "a.yaml", id: "x", revision: "r2", text: "a: 2\n" });
+  await saving;
   assert.deepEqual([draft.text, draft.changed, draft.revision], ["a: 3\n", true, "r2"]);
+  // Another file was opened while the server saved.
+  const late = draft.save(async () => ({ file: "a.yaml", id: "x", revision: "r3" }));
+  await draft.open({ id: "y" }, "b.yaml", visit);
+  await late;
+  assert.deepEqual([draft.file, draft.revision, draft.changed], ["b.yaml", "r1", false]);
 });
 
 test("the page lists its own files only", () => {

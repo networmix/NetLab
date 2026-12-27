@@ -34,7 +34,7 @@ function show(node) {
   const box = element("div", { class: "tip", role: "tooltip", id: "tip" },
     said ? element("p", {}, ...rich(said)) : "",
     ...lines.map(([name, value]) => element("p", { class: "tip-line" }, element("span", {}, name), " ", ...rich(value))),
-    topic ? button(text.help.more, () => { hideTip(); openTopic(topic); }, { class: "quiet" }) : "");
+    topic ? button(text.help.more, () => { hideTip(); openTopic(topic, node); }, { class: "quiet" }) : "");
   host.append(box);
   const at = node.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
   const above = at.bottom + h + 10 > innerHeight && at.top > h + 10;

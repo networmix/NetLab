@@ -1,6 +1,6 @@
 // The Help panel. Its guides are help.txt of the frame and of each page, and the metrics have the texts of their tooltips.
 import { metrics } from "../metrics/text.js";
-import { button, element, input } from "./controls.js";
+import { button, element, focusOn, input } from "./controls.js";
 import { onHelp, rich } from "./tips.js";
 import { text } from "./text.js";
 
@@ -44,7 +44,7 @@ function body(topic) {
 
 /** Help over the given files with topics. */
 export function createHelp(files) {
-  let topics = null, panel = null;
+  let topics = null, panel = null, opener = null;
   async function load() {
     if (topics) return;
     const said = await Promise.all(files.map(async file => (await fetch(file)).text()));
@@ -52,20 +52,28 @@ export function createHelp(files) {
     topics.push({ id: "metrics", title: words.metrics, group: "metrics", words: JSON.stringify(metrics()) });
   }
 
-  function close() {
+  function remove() {
     panel?.remove();
     panel = null;
     document.body.classList.remove("helped");
   }
+  /** The focus goes back to the control that opened Help, unless it is somewhere else by now. */
+  function close() {
+    const inside = panel?.contains(document.activeElement);
+    remove();
+    if (inside && opener) focusOn(opener);
+  }
 
-  async function open(id) {
+  /** Opens a topic, or the list of them. `from` is the control that asks for it. */
+  async function open(id, from = document.activeElement) {
     await load();
-    close();
+    if (!panel?.contains(from)) opener = from;
+    remove();
     const box = input({ type: "search", placeholder: words.find, "aria-label": words.find });
     const page = element("div", { class: "help-body" });
     const head = element("div", { class: "help-head" }, element("h2", {}, words.title), box,
       button("×", close, { class: "close", "aria-label": text.close }));
-    panel = element("aside", { class: "help", "aria-label": words.title }, head, page);
+    panel = element("aside", { class: "help", "aria-label": words.title, tabindex: "-1" }, head, page);
     const list = query => {
       const found = topics.filter(one => one.words.toLowerCase().includes(query));
       const groups = ["guides", "metrics"].map(group => [group, found.filter(one => one.group === group)]);
@@ -92,7 +100,7 @@ export function createHelp(files) {
     document.body.append(panel);
     document.body.classList.add("helped");
     const topic = topics.find(one => one.id === id);
-    if (topic) show(topic); else { list(""); box.focus(); }
+    if (topic) { show(topic); panel.focus(); } else { list(""); box.focus(); }
   }
 
   onHelp(open);
