@@ -476,19 +476,9 @@ def _timed(
     run, case, context = row["run"], row["case"], row["context"]
     kind = "chance" if "chance" in case else "occurrences"
     weight = read_fraction(case["chance"] if kind == "chance" else case["count"])
-    first, end = timed.covered
-    horizon = timed.horizon
-    full = first.amount == 0 and end.amount == horizon.amount
-    time_stop = (
-        None
-        if full
-        else {
-            "reason": timed.status,
-            "start": Reading(first.amount, first.unit).view(),
-            "end": Reading(end.amount, end.unit).view(),
-            "horizon": Reading(horizon.amount, horizon.unit).view(),
-        }
-    )
+    _, end = timed.covered
+    gap = timed.gap
+    full = gap is None
     reported_loss = _covered_loss(row)
     amount = reported_loss if full else None
     observed = {
@@ -613,7 +603,7 @@ def _timed(
         causes,
         groups,
         "control" if control else "run",
-        time_stop=time_stop,
+        time_stop=None if gap is None else gap.view(),
     )
 
 

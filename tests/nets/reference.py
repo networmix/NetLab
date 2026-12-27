@@ -500,11 +500,10 @@ class Network:
             for start, end in zip(cuts, cuts[1:], strict=False)
         ]
 
-    def one_failure(self, question: Object) -> bool:
+    def one_failure(self, question: Object, initial: Iterable[Pick]) -> bool:
         """Whether a run without random failures has the same causes all the time."""
         steps = {
-            frozenset(pick for picks in active for pick in picks)
-            for _, _, active in self._active(question)
+            frozenset(initial).union(*active) for _, _, active in self._active(question)
         }
         return len(steps) == 1
 

@@ -162,7 +162,9 @@ class Course:
         first, last = (bound.amount for bound in self.timed.covered)
         found = {row.start.amount for row in self.timed.traffic or ()}
         found |= {step.start for step in followed.steps}
-        found |= {change.instant.amount for change in self.changes} | {first}
+        found |= {change.instant.amount for change in self.changes}
+        # An event can change nothing, as the end of an outage of what failed for good.
+        found |= {first, self.start}
         whole = sorted(at for at in found if first <= at < last)
         self.instants = [at for at in whole if self.start <= at < self.end]
         # The state in which the event found the network, unless the run begins with it.

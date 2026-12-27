@@ -5,6 +5,7 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
 from ._cable_routes import CableRoute, cable_routes
+from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._failure_over_time import (
     QuestionTime,
     TimeQuestion,
@@ -96,6 +97,7 @@ __all__ = [
     "Case",
     "CaseCause",
     "CaseRef",
+    "CombinedReading",
     "ConvergencePeriod",
     "Delay",
     "DirectionPeak",
@@ -114,11 +116,13 @@ __all__ = [
     "NextHop",
     "Outcome",
     "Pair",
+    "PartReading",
     "Place",
     "PreviewStep",
     "PublicationError",
     "Quantity",
     "QuestionTime",
+    "ReadingGap",
     "RecordError",
     "Recovery",
     "RecoveryPath",
@@ -154,6 +158,7 @@ __all__ = [
     "check_failure_over_time",
     "check_row",
     "answer_readings",
+    "combine_readings",
     "compare",
     "diff",
     "failure_over_time",
