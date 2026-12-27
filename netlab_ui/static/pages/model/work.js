@@ -893,6 +893,7 @@ export function createWork(host, app) {
 
   return {
     show, cancelQueuedRun,
+    restoreRunText: content => desk.write(content),
     drawing: () => drawing.hidden ? null : drawing, closed,
     watchRun: signal => check.watch(signal),
     runAction,

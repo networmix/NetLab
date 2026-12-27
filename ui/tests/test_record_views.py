@@ -295,6 +295,7 @@ def test_study_and_record_check_the_recipe_input(tmp_path):
             }
         )
     )
+    original = source.read_bytes()
     study = read_study_file(source, output_dir=tmp_path)
     jobs = tuple(study.jobs)
     batch = run_jobs(jobs, steps=study.steps)
@@ -316,6 +317,15 @@ def test_study_and_record_check_the_recipe_input(tmp_path):
             assert {
                 one["name"] for one in opened.screen_inputs(request)["changes"]
             } == {source.name, geography.name}
+            revision = opened.screen_inputs(request)["revision"]
+            restored = opened.screen_inputs(
+                {**request, "revision": revision, "restore": True}
+            )
+            assert restored["text"].encode("utf-8") == original
+            assert restored["source"]["name"] == source.name
+            assert [one["name"] for one in restored["changed_inputs"]] == [
+                geography.name
+            ]
 
 
 def test_compare_uses_the_embedded_text_only_at_the_recorded_revision(tmp_path):

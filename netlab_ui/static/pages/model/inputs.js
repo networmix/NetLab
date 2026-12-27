@@ -10,6 +10,14 @@ const joined = names => names.map(encodeURIComponent).join(",") || null;
 /** The chosen files of an address: { libraries, results }. */
 export const chosenFiles = state => ({ libraries: split(state.libraries), results: split(state.results) });
 
+/** Restore the recorded file selections that can still be opened beside the draft. */
+export function chosenFileAddress(read, files) {
+  const available = new Map(files.map(one => [one.id, one.name]));
+  return Object.fromEntries(["libraries", "results"].map(role => [
+    role, joined((read?.[role] ?? []).flatMap(id => available.has(id) ? [available.get(id)] : [])),
+  ]));
+}
+
 /** The files beside the model that a text names, such as the map of a recipe. */
 export function filesNamed(text, files, own) {
   const words = new Set(text.match(/[^\s'"[\]{},]+/g) ?? []);

@@ -607,14 +607,23 @@ def _render(operation: str, values: tuple) -> dict:
 
         return cable_routes_view(model, **options)
 
-    if operation == "plan":
+    if operation in {"plan", "plan_source"}:
         from netlab import read_plan
         from netlab.views import screen_report
 
-        artifact, staging = values
+        artifact, *options, staging = values
         target = staging / "plan.json"
         revision = _snapshot(artifact, target)
         plan = read_plan(target)
+        if operation == "plan_source":
+            row, receipt = options
+            text = (
+                plan.model_text(row)
+                if row is None or plan.receipts.get(row) == receipt
+                else None
+            )
+            artifact.check()
+            return {"revision": revision, "text": text, "input_files": plan.input_files}
         screen = {
             "input_files": plan.input_files,
             "report": screen_report(
@@ -631,6 +640,8 @@ def _render(operation: str, values: tuple) -> dict:
         return {"revision": revision, "screen": screen}
     if operation in {"screen_summary", "screen_view", "screen_composition"}:
         return _screen(operation, values)
+    if operation == "model_differences":
+        return _model_differences(*values)
     if operation == "screen_network":
         from netlab.views import screen_cache
 
@@ -1039,8 +1050,61 @@ def _artifact_error(
     return error if artifact is None else error.for_file(artifact)
 
 
+def _model_differences(reads: tuple, staging: Path) -> dict:
+    from netlab_model import Refused
+
+    from netlab import model_text_changes, read_plan
+
+    sources = {}
+    found = {}
+    for index, (key, kind, record, model, saved_digest) in enumerate(reads):
+        if model not in sources:
+            target = staging / f"model-{index}.yaml"
+            try:
+                sources[model] = _snapshot(model, target), target.read_bytes()
+            except WorkspaceError:
+                continue
+            finally:
+                target.unlink(missing_ok=True)
+        current_digest, current = sources[model]
+        if saved_digest == f"sha256:{current_digest}":
+            continue
+        target = staging / f"record-{index}.json"
+        try:
+            _snapshot(record, target)
+            saved = (
+                read_plan(target).model_text()
+                if kind == "plan"
+                else _read_run(target).model_text
+            )
+            if saved is None:
+                continue
+            changes = model_text_changes(saved, current)
+        except (ValueError, Refused, WorkspaceError):
+            continue
+        finally:
+            target.unlink(missing_ok=True)
+        record.check()
+        model.check()
+        found[key] = {
+            "count": len(changes),
+            "changes": [
+                {
+                    "path": item["path"],
+                    "status": item["status"],
+                    "recorded": item["recorded"]
+                    if isinstance(item["recorded"], (str, bool, int, float, type(None)))
+                    and len(str(item["recorded"])) <= 128
+                    else None,
+                }
+                for item in changes[:3]
+            ],
+        }
+    return {"differences": found}
+
+
 def _inspection_limit(operation: str, values: tuple) -> int | None:
-    if operation in {"screen_summary", "screen_composition"}:
+    if operation in {"screen_summary", "screen_composition", "plan_source"}:
         return None
     if operation == "drawing":
         return MAX_STUDY_BYTES
@@ -1069,6 +1133,8 @@ def _answer(
             "plan",
         }:
             values = (values[0], Path(staging), *values[1:])
+        if operation in {"plan_source", "model_differences"}:
+            values = (*values, Path(staging))
         if operation in {"screen_summary", "screen_view", "screen_composition"}:
             values = (Path(staging), *values)
         _send_result(
@@ -1190,6 +1256,9 @@ def _read_record(
             _send_result(
                 send,
                 partial(_case_view, explorer, options),
+                limit=None
+                if options.get("view") == "archived_model"
+                else MAX_VIEW_BYTES,
                 memory=memory,
             )
 
@@ -1359,7 +1428,15 @@ class RunReader:
                     status=413,
                 )
                 raise _artifact_error(error, self._subject)
-            return self._request(monotonic() + seconds, seconds, payload, cancel=cancel)
+            return self._request(
+                monotonic() + seconds,
+                seconds,
+                payload,
+                cancel=cancel,
+                limit=None
+                if options.get("view") == "archived_model"
+                else MAX_VIEW_BYTES,
+            )
 
     def time_run(
         self, options: dict, *, cancel: Callable[[], bool] | None = None
@@ -1373,6 +1450,7 @@ class RunReader:
         payload: bytes | None = None,
         *,
         cancel: Callable[[], bool] | None = None,
+        limit: int | None = MAX_VIEW_BYTES,
     ) -> dict:
         def stopping() -> bool:
             if cancel is not None and cancel():
@@ -1396,6 +1474,7 @@ class RunReader:
                 deadline=deadline,
                 seconds=seconds,
                 command=None if payload is None else (send, payload),
+                limit=limit,
             )
         except BaseException as error:
             self._dispose()
@@ -1605,7 +1684,7 @@ def inspect(
                         process.join(0.1)
                         stop_worker(process)
                         process.close()
-            if operation == "plan":
+            if operation in {"plan", "plan_source"}:
                 assert artifact is not None
                 sources = {Path(staging) / "plan.json": artifact.path}
             return _result(reply, sources)

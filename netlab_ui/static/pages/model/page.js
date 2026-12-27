@@ -63,6 +63,7 @@ export function mount(host, app, { work: make = createWork } = {}) {
     status: () => problem ? [] : part().status(),
     runAction: () => problem ? null : part().runAction?.(),
     cancelQueuedRun: () => work.cancelQueuedRun?.(),
+    restoreRunText: content => work.restoreRunText(content),
     watchRun: signal => { if (!problem) part().watchRun?.(signal); },
   };
 }
