@@ -28,8 +28,15 @@ export function settings(now, options) {
 /** Runs what the person sees: `mine` is what an action gets, with { text, read, questions, study } as its answer. */
 export async function run(app, mine, options, visit) {
   const { draft } = app, { answer } = mine;
-  if ((draft.changed || !draft.id) && !await save(app, mine, visit, words.save)) return;
-  await app.run(mine, { study: answer.study, settings: settings(answer, options) });
+  let saved = null;
+  if (draft.changed || !draft.id) {
+    saved = await save(app, mine, visit, words.save);
+    if (!saved) return;
+  }
+  try { await app.run(mine, { study: answer.study, settings: settings(answer, options) }); } catch (error) {
+    // The person has gone away, and the page says what was done until then.
+    throw saved && error.code === "left" ? new Error(`${words.saved(saved.file)}. ${error.message}`) : error;
+  }
 }
 
 /** Asks what a run computes, how long it may take and what it keeps. `set` gets the options. */

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSeen } from "../../../netlab_ui/static/next/frame/seen.js";
-import { createSend } from "../../../netlab_ui/static/next/frame/send.js";
+import { byCheck, createSend } from "../../../netlab_ui/static/next/frame/send.js";
 import { createCheck, subjectOf } from "../../../netlab_ui/static/next/pages/model/check.js";
 import { run, standard } from "../../../netlab_ui/static/next/pages/model/run.js";
 
@@ -13,7 +13,7 @@ function page(library = { revision: "1" }, more = {}) {
   const request = async (path, body) => { asked.push([path, body]); return path === "/input" ? { ...library } : { nodes: [], rows: null }; };
   const seen = createSeen({ holds: () => subjectOf(question) });
   const check = createCheck(request, () => question, {
-    onAnswer(said, about) { answers.push(said); seen.take(subjectOf(about), { text: about.text, valid: !said.issues, questions, study: false, read: said.read }); },
+    onAnswer(said, about) { answers.push(said); seen.take(subjectOf(about), { text: about.text, valid: !said.issues, questions, study: false, read: said.read, proof: said.issues ? null : byCheck(about.text) }); },
     onWait() {}, onRow: (row, issue) => rows.push([row, issue]), onStale: () => seen.drop(),
   });
   const quiet = async () => { do await new Promise(done => setTimeout(done, 2)); while (check.waiting); await new Promise(done => setTimeout(done, 2)); };

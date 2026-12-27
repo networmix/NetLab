@@ -3,23 +3,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createSeen } from "../../../netlab_ui/static/next/frame/seen.js";
-import { createSend } from "../../../netlab_ui/static/next/frame/send.js";
+import { byCheck, byFile, createSend } from "../../../netlab_ui/static/next/frame/send.js";
 
 const read = { inputs: [], libraries: [{ id: "lib", revision: "1" }], results: [] };
 
 /** A page with the file A open. `answer(path, body)` is what the server says. */
-async function page(answer = () => ({ revision: "2" })) {
+async function page(answer = () => ({ revision: "2" }), more = {}) {
   const sent = [], draft = createDraft(), files = { project: { new_model_prefix: "p" }, pathOf: one => one.path, refresh: async () => {} };
   const request = async (path, body) => { sent.push([path, body]); return answer(path, body); };
   await draft.open({ id: "A" }, "A.yaml", { request: async () => ({ text: "a", revision: "1" }), opened() {} });
-  const holds = () => ({ text: draft.text, id: draft.id, revision: draft.revision }), seen = createSeen({ holds });
+  const holds = () => ({ text: draft.text, id: draft.id, revision: draft.revision }), seen = createSeen({ holds, ...more });
   return { sent, draft, seen, holds, send: createSend({ request, draft, files, start: async body => { sent.push(["/jobs", body]); } }) };
 }
 
 test("a save and a run send the checked text and the versions of the check", async () => {
   const { sent, draft, seen, holds, send } = await page();
   draft.edit("b");
-  seen.take(holds(), { text: "b", read });
+  seen.take(holds(), { text: "b", read, proof: byCheck("b") });
   await seen.act(async mine => { await send.save(mine); await send.run(mine, { study: false, settings: { questions: [] } }); })();
   assert.deepEqual(sent, [["/save", { id: "A", text: "b", revision: "1", ...read, check: false }], ["/jobs", { model: { id: "A", revision: "2", ...read, questions: [] } }]]);
   assert.equal(draft.changed, false);
@@ -28,7 +28,7 @@ test("a save and a run send the checked text and the versions of the check", asy
 
 test("nothing is written or run when the page holds another text than at the press", async () => {
   const { sent, draft, seen, holds, send } = await page();
-  seen.take(holds(), { text: "a", read });
+  seen.take(holds(), { text: "a", read, proof: byCheck("a") });
   await seen.act(async mine => {
     draft.edit("c");
     await assert.rejects(send.save(mine), { code: "changed" });
@@ -43,7 +43,7 @@ test("a run does not go on with what was typed while the text was saved", async 
   const { sent, draft, seen, holds, send } = await page(() => { typed(); return { revision: "2" }; });
   typed = () => draft.edit("c");
   draft.edit("b");
-  seen.take(holds(), { text: "b", read });
+  seen.take(holds(), { text: "b", read, proof: byCheck("b") });
   await assert.rejects(seen.act(async mine => { await send.save(mine); await send.run(mine, { study: false }); })(), /has changed/);
   assert.deepEqual(sent.map(([path]) => path), ["/save"]);
   assert.deepEqual([draft.text, draft.saved, draft.revision], ["c", "b", "2"]);
@@ -52,7 +52,7 @@ test("a run does not go on with what was typed while the text was saved", async 
 test("a proposed text is written only as it was checked, and is taken back when the server refuses", async () => {
   let refuse = true;
   const { sent, draft, seen, holds, send } = await page(() => { if (refuse) throw new Error("conflict"); return { revision: "2" }; });
-  seen.take(holds(), { text: "a and more", read });
+  seen.take(holds(), { text: "a and more", read, proof: byCheck("a and more") });
   await seen.act(mine => assert.rejects(send.save(mine), /conflict/))();
   assert.deepEqual([draft.text, draft.changed], ["a", false]);
   refuse = false;
@@ -62,16 +62,58 @@ test("a proposed text is written only as it was checked, and is taken back when 
 });
 
 test("a text that the file has already is run without a save", async () => {
-  const { sent, seen, holds, send } = await page();
-  seen.take(holds(), { text: "a", read });
+  const { sent, draft, seen, holds, send } = await page();
+  seen.take(holds(), { text: "a", read, proof: byFile(draft) });
   await seen.act(async mine => { assert.equal((await send.save(mine)).revision, "1"); await send.run(mine, { study: true }); })();
   assert.deepEqual(sent, [["/jobs", { study: { id: "A", revision: "1", ...read } }]]);
 });
 
 test("a new file gets the checked text and its own address", async () => {
   const { sent, draft, seen, holds, send } = await page(() => ({ id: "B", path: "B.yaml", revision: "9" }));
-  seen.take(holds(), { text: "a", read });
+  seen.take(holds(), { text: "a", read, proof: byCheck("a") });
   await seen.act(mine => send.save(mine, { name: "B.yaml" }))();
   assert.deepEqual(sent, [["/save", { name: "B.yaml", text: "a", new_model_prefix: "p", check: false }]]);
   assert.deepEqual([draft.file, draft.id, seen.ready], ["B.yaml", "B", true]);
+});
+
+test("a permission to save is none to run", async () => {
+  const kept = await page(undefined, { itself: () => ({ text: "a", read: null }) });
+  await kept.seen.act(mine => assert.rejects(kept.send.run(mine, { study: false }), TypeError))();
+  const { sent, draft, seen, holds, send } = await page();
+  for (const proof of [undefined, null, true, {}, byCheck("another text")]) {
+    seen.take(holds(), { text: "a", read, proof });
+    await seen.act(mine => assert.rejects(send.run(mine, { study: false }), TypeError))();
+  }
+  // The file as it is proves nothing about another file, another version or a changed text.
+  for (const one of [{ id: "B", revision: "1" }, { id: "A", revision: "0" }]) {
+    seen.take(holds(), { text: "a", read, proof: byFile(one) });
+    await seen.act(mine => assert.rejects(send.run(mine, { study: false }), { code: "changed" }))();
+  }
+  draft.edit("b");
+  seen.take(holds(), { text: "b", read, proof: byFile(draft) });
+  await seen.act(mine => assert.rejects(send.run(mine, { study: false }), { code: "changed" }))();
+  assert.deepEqual([...kept.sent, ...sent], []);
+});
+
+test("a write that was sent is finished after its place has ended, and nothing follows it", async () => {
+  let place = new AbortController(), leave = () => {};
+  const { sent, draft, seen, holds, send } = await page(() => { leave(); return { revision: "2" }; }, { place: () => place.signal });
+  // The person goes away, and comes back to the same page before the answer.
+  leave = () => { place.abort(); place = new AbortController(); };
+  draft.edit("b");
+  seen.take(holds(), { text: "b", read, proof: byCheck("b") });
+  await assert.rejects(seen.act(async mine => { await send.save(mine); await send.run(mine, { study: false }); })(), { code: "left" });
+  assert.deepEqual([sent.map(([path]) => path), draft.saved], [["/save"], "b"]);
+  // A new press has a permission of its own.
+  seen.take(holds(), { text: "b", read, proof: byCheck("b") });
+  await seen.act(mine => send.run(mine, { study: false }))();
+  assert.deepEqual(sent.map(([path]) => path), ["/save", "/jobs"]);
+});
+
+test("a proposed text is taken back also when the server refuses it after its place has ended", async () => {
+  const place = new AbortController();
+  const { draft, seen, holds, send } = await page(() => { place.abort(); throw new Error("conflict"); }, { place: () => place.signal });
+  seen.take(holds(), { text: "a and more", read, proof: byCheck("a and more") });
+  await seen.act(mine => assert.rejects(send.save(mine), /conflict/))();
+  assert.deepEqual([draft.text, draft.changed, seen.ready], ["a", false, false]);
 });

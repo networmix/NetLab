@@ -46,3 +46,14 @@ test("a step inside the shown file keeps the page in use", async () => {
   await step;
   assert.equal(stage.shown.state.row, "1");
 });
+
+test("the place of an action ends with the file and the page, and not with a step inside them", async () => {
+  const stage = createStage(async () => ({}), () => {});
+  await stage.show(model("A"), async () => {});
+  const { place } = stage;
+  await stage.show({ ...model("A"), covers: false }, async () => {});
+  assert.deepEqual([stage.place === place, place.aborted], [true, false]);
+  await stage.show(model("B"), async () => {});
+  await stage.show(model("A"), async () => {});
+  assert.deepEqual([place.aborted, stage.place.aborted], [true, false]);
+});

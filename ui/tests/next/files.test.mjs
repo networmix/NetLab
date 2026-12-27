@@ -5,7 +5,7 @@ import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
 import { showChanges } from "../../../netlab_ui/static/next/pages/model/changes.js";
 import { createSeen } from "../../../netlab_ui/static/next/frame/seen.js";
-import { createSend } from "../../../netlab_ui/static/next/frame/send.js";
+import { byCheck, createSend } from "../../../netlab_ui/static/next/frame/send.js";
 import { run } from "../../../netlab_ui/static/next/pages/model/run.js";
 
 const library = { id: "lib", name: "lib.yaml", kind: "model" }, model = "network: {nodes: {A: {}}}\n";
@@ -29,9 +29,19 @@ async function opened() {
 
 test("a run does not start for a file that was opened after it was asked for", async () => {
   const { app, seen, holds, started, visit, open } = await opened();
-  seen.take(holds(), { text: model, read: null, valid: true, questions: [{ name: "q", type: "placement" }], study: false });
+  seen.take(holds(), { text: model, read: null, valid: true, questions: [{ name: "q", type: "placement" }], study: false, proof: byCheck(model) });
   await assert.rejects(seen.act(async mine => { await open("B"); await run(app, mine, {}, visit); })(), { code: "changed" });
   assert.deepEqual(started, []);
+});
+
+test("Save and run ends as a save when the person leaves the page before the answer", async () => {
+  const { app, draft, holds, sent, started, visit } = await opened(), place = new AbortController(), seen = createSeen({ holds, place: () => place.signal }), text = `${model}# mine\n`;
+  draft.edit(text);
+  seen.take(holds(), { text, read: null, valid: true, questions: [{ name: "q", type: "placement" }], study: false, proof: byCheck(text) });
+  const pressed = seen.act(mine => run(app, mine, {}, visit))();
+  place.abort();
+  await assert.rejects(pressed, { message: "A.yaml is saved. The run has not started, because its page or window was closed." });
+  assert.deepEqual([sent.map(([path]) => path), started, draft.changed], [["/save"], [], false]);
 });
 
 test("a text that is changed while another file is read stays", async () => {

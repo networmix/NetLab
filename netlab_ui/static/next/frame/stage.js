@@ -4,7 +4,7 @@ import { createVisit } from "./visit.js";
 
 /** `changed()` is called whenever something below has another value. */
 export function createStage(request, changed) {
-  let shown = null, wanted = null, visit = createVisit(request), opening = false, usable = false;
+  let shown = null, wanted = null, visit = createVisit(request), opening = false, usable = false, place = new AbortController();
 
   return {
     /** The target that the page shows: { page, state, address }, or null before the first. */
@@ -13,6 +13,8 @@ export function createStage(request, changed) {
     get state() { return wanted?.state ?? {}; },
     get page() { return wanted?.page ?? null; },
     get visit() { return visit; },
+    /** Ends when another file or page is asked for, and a step inside the shown one does not end it. */
+    get place() { return place.signal; },
     /** Whether another file or page is being read, and what is on the screen is not to be used. */
     get opening() { return opening; },
     /** Whether the actions of the page are about what it shows. */
@@ -24,6 +26,7 @@ export function createStage(request, changed) {
      */
     async show(target, draw) {
       visit.end();
+      if (target.covers) { place.abort(); place = new AbortController(); }
       wanted = target;
       const mine = visit = createVisit(request, take);
       let taken = false;
