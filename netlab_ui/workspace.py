@@ -467,6 +467,8 @@ class Workspace:
         self._startup_notice: str | None = None
         self._folder: Relative = ()
         self._single: _Entry | None = None
+        self._declared: set[_Entry] = set()
+        self._declared_dirty = False
         self._entries: dict[str, _Entry] = {}
         self._entry_ids: dict[_Entry, str] = {}
         self._visible: list[dict] = []
@@ -493,6 +495,62 @@ class Workspace:
         self._thread: Thread | None = None
         self._closing = Event()
 
+    def _declared_recipe_inputs(
+        self, project: ProjectFiles, source: _Entry
+    ) -> set[_Entry]:
+        if source.kind not in {"recipe", "model"}:
+            return set()
+        try:
+            data = project.read(source.relative, MAX_SOURCE)
+            names = inspect(
+                "recipe_inputs",
+                data,
+                source.relative[-1],
+                closing=self._closing,
+                seconds=self._draft_seconds + 5,
+            )["names"]
+        except (WorkspaceError, OSError):
+            return set()  # The source or preview request reports the read error.
+        entries: set[_Entry] = set()
+        for name in names:
+            path = Path(name)
+            if (
+                path.is_absolute()
+                or not 1 <= len(path.parts) <= MAX_DEPTH + 1
+                or not all(map(simple_name, path.parts))
+            ):
+                continue
+            relative = (*source.relative[:-1], *path.parts)
+            if relative == source.relative:
+                continue
+            try:
+                kind = project.kind(relative)
+            except (WorkspaceError, OSError):
+                continue
+            if kind in {"model", "input"}:
+                entries.add(_Entry(relative, kind))
+                if len(entries) == MAX_INPUTS:
+                    break
+        if len((self._entry_ids.keys() - self._declared) | entries) > MAX_FILES:
+            raise WorkspaceError("Too many files have been opened in this workspace.")
+        return entries
+
+    def _set_declared_inputs(self, declared: set[_Entry]) -> None:
+        for entry in self._declared - declared:
+            self._entries.pop(self._entry_ids.pop(entry), None)
+        for entry in sorted(declared - self._declared, key=lambda one: one.relative):
+            self._entry_view(entry)
+        self._declared = declared
+
+    def _refresh_declared_inputs(self) -> None:
+        assert self._single is not None
+        try:
+            declared = self._declared_recipe_inputs(self._project, self._single)
+        except WorkspaceError:
+            declared = set()
+        self._set_declared_inputs(declared)
+        self._declared_dirty = False
+
     def _activate(self, path: Path) -> None:
         with _project_selection(path) as (project, single):
             listed, depth_limited = (
@@ -512,6 +570,8 @@ class Workspace:
             self._single = single
             self._entries.clear()
             self._entry_ids.clear()
+            self._declared.clear()
+            self._declared_dirty = False
             self._rows.clear()
             self._screen_plan = None
             self._screen_opened = False
@@ -521,6 +581,8 @@ class Workspace:
             with self._progress:
                 self._job = None
             self._visible = [self._entry_view(entry) for entry in entries]
+            if single is not None:
+                self._refresh_declared_inputs()
             self._folder_depth_limited = depth_limited
             if previous is not None:
                 previous.close()
@@ -545,6 +607,8 @@ class Workspace:
 
     def _entry(self, value: object, *kinds: str) -> _Entry:
         key = _text(value)
+        if self._declared_dirty and self._entries.get(key) in self._declared:
+            self._refresh_declared_inputs()
         entry = self._entries.get(key)
         if entry is None or (kinds and entry.kind not in kinds):
             raise _unknown("file")
@@ -576,6 +640,8 @@ class Workspace:
 
     def project_view(self) -> dict:
         with self._changed:
+            if self._declared_dirty:
+                self._refresh_declared_inputs()
             with self._progress:
                 job = None if self._job is None else self._job.snapshot()
             ordered = [] if job is None else [row["id"] for row in job["rows"]]
@@ -631,7 +697,12 @@ class Workspace:
                 "files": deepcopy(self._visible),
                 "folder_depth_limited": self._folder_depth_limited,
                 "inventory": [
-                    {"id": key, "name": "/".join(entry.relative), "kind": entry.kind}
+                    {
+                        "id": key,
+                        "name": "/".join(entry.relative),
+                        "kind": entry.kind,
+                        **({"declared": True} if entry in self._declared else {}),
+                    }
                     for key, entry in files[-MAX_INVENTORY:]
                 ],
                 "inventory_truncated": len(files) > MAX_INVENTORY,
@@ -968,6 +1039,8 @@ class Workspace:
         with self._changed:
             if self._single is None:
                 self._list(self._folder)
+            else:
+                self._refresh_declared_inputs()
         return self.project_view()
 
     def result_files(self, body: object) -> dict:
@@ -1978,6 +2051,12 @@ class Workspace:
         return selections
 
     def _auxiliary(self, request: dict) -> tuple[list[tuple[_Entry, str]], ...]:
+        if self._single is not None and (
+            request.get("libraries") or request.get("results")
+        ):
+            raise WorkspaceError(
+                "Open the project folder to choose libraries and external results."
+            )
         return (
             self._selected_revisions(request.get("inputs", []), "model", "input"),
             self._selected_revisions(request.get("libraries", []), "model"),
@@ -2318,6 +2397,10 @@ class Workspace:
         self._require_idle()
         if self._project is not project:
             raise _unknown("file")
+        if entry in self._declared:
+            raise WorkspaceError(
+                "Declared inputs are read-only in a single-file project."
+            )
         if entry not in self._entry_ids and len(self._entries) >= MAX_FILES:
             raise WorkspaceError("Too many files have been opened in this workspace.")
         try:
@@ -2338,6 +2421,8 @@ class Workspace:
         finally:
             current.close()
         project.save(entry.relative, data, revision, parent=parent)
+        if entry == self._single:
+            self._declared_dirty = True
         item = self._entry_view(entry, key=key)
         if revision is None and self._folder == entry.relative[:-1]:
             self._visible.append(item)
@@ -3088,10 +3173,11 @@ def open_workspace(
                 )
         else:
             workspace._activate(project)
-            if workspace._single is not None:
-                (key,) = workspace._entries
-                if workspace._single.kind in ("run", "plan"):
-                    workspace.open_file({"id": key})
+            if workspace._single is not None and workspace._single.kind in (
+                "run",
+                "plan",
+            ):
+                workspace.open_file({"id": workspace._entry_ids[workspace._single]})
         return workspace
     except BaseException:
         workspace.close()

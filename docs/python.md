@@ -445,6 +445,11 @@ a collection of `Path` values, or a mapping from each `Path` to the SHA-256 that
 contents must have. Reading any other file, a symbolic link or a file that has changed
 is refused. Without `inputs` there is no limit.
 
+`netlab.study_file.recipe_input_names(source_bytes)` lists the file arguments of
+built-in recipe steps, including names resolved from study variables. Resolve the names
+against the recipe's directory to prepare an `inputs` grant or the CLI's `--input` options.
+The call lists declared names without opening their files.
+
 To check text that is not saved yet, pass `source=draft_bytes`. The bytes stand in for
 the model or the recipe that the job names, and relative paths in them start from its
 directory. The original file and its dependencies still need permission, and if you gave

@@ -812,6 +812,55 @@ def _check_parts(doc: Document, report: Mapping, model: Model) -> None:
                 )
 
 
+def recipe_input_names(source: bytes, *, name: str = "recipe.yaml") -> tuple[str, ...]:
+    """Return file arguments named by built-in recipe steps, including study variants.
+
+    The names are as written after variable substitution. This call does not read
+    the files or validate the recipe. A model without a recipe has no such inputs.
+    """
+    from .pipeline import builtin_steps
+
+    try:
+        doc = read_document(source, name=name)
+        root = doc.data()
+        if not isinstance(root, dict):
+            return ()
+        recipe = root.get("recipe")
+        if not isinstance(recipe, list):
+            return ()
+        defaults = _variables(doc, ("vars",), root.get("vars", {}))
+        study = _mapping(doc, ("study",), root.get("study", {}))
+        axes, owners = _axes(doc, study.get("vars", {}), defaults)
+    except Refused:
+        return ()
+    values: dict[str, list[object]] = {
+        key: [one] for key, one in defaults.items() if key not in owners
+    }
+    for axis in axes.values():
+        keys = set().union(*(assigned.keys() for _, assigned, _ in axis))
+        for key in keys:
+            values[key] = [
+                assigned.get(key, defaults.get(key)) for _, assigned, _ in axis
+            ]
+    names: dict[str, None] = {}
+
+    def record(_index: int, _field: str, argument: str | Path) -> str | Path:
+        if isinstance(argument, str):
+            if argument.startswith("$$") and valid_name(argument.lstrip("$")):
+                candidates = [argument[1:]]
+            elif argument.startswith("$") and valid_name(argument[1:]):
+                candidates = values.get(argument[1:], [])
+            else:
+                candidates = [argument]
+            for candidate in candidates:
+                if isinstance(candidate, str):
+                    names.setdefault(candidate, None)
+        return argument
+
+    _map_recipe_files(recipe, builtin_steps(), record)
+    return tuple(names)
+
+
 def read_study_file(
     path: Path,
     *,
