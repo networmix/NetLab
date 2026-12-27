@@ -10,11 +10,12 @@
 //   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
 import { button, element, keepFocus, select } from "../../frame/controls.js";
 import { Draft } from "../../editing/draft.js";
-import { levelOf, opened } from "../../editing/levels.js";
+import { opened } from "../../editing/levels.js";
+import { linksOver } from "../../editing/routes.js";
 import { emptyAnswer, modelView } from "../../editing/view.js";
 import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
-import { drawnOf } from "../../map/objects.js";
+import { drawnOf, placeOf } from "../../map/objects.js";
 import { wireKey } from "../../map/network.js";
 import { axesOf, rowLike, runsOf } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
@@ -112,7 +113,7 @@ export function createWork(host, app) {
     go(at) { app.move({ at: at.join("/"), select: null }); },
     /** Shows an object at the level where it stands by itself. */
     find(object) {
-      const path = object.kind === "node" ? map.index.byName.get(object.address).trail : object.address.split("/").map(step => `>${step}`), at = opened(map.index, levelOf(path));
+      const at = opened(map.index, placeOf(map.index, object));
       app.move({ at: at.join("/"), select: writeObject(object) });
       const spot = drawnOf(map.level, object)?.spot;
       if (spot && !at.length) map.look(spot);
@@ -224,7 +225,7 @@ export function createWork(host, app) {
     const chosen = readOnly() ? null : readObject(state().select), panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
     const object = valid && chosen?.kind !== "record" ? chosen : null, drawn = object && drawnOf(map.level, object);
     map.select(drawn ? object : null);
-    const over = drawn?.links?.flatMap(link => link.over) ?? [], held = drawn?.cables ? desk.view.links.filter(link => drawn.cables.some(cable => link.over.includes(cable.id))).map(link => link.key) : [];
+    const over = drawn?.links ? desk.view.cables.filter(cable => linksOver(desk.view, cable.id).some(({ link }) => drawn.links.includes(link))).map(cable => cable.id) : [], held = drawn?.cables?.flatMap(cable => linksOver(desk.view, cable.id).map(({ link }) => link.key)) ?? [];
     map.mark([...over, ...held]);
     const start = !drawn && !panel && valid && !readOnly() && !source.text.trim();
     side.hidden = !drawn && !panel && !start;

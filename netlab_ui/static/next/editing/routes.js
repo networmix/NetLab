@@ -18,6 +18,33 @@ export function parts(view, name) {
   return cable.segments.length ? cable.segments.flatMap(one => parts(view, one)) : [name];
 }
 
+const carried = new WeakMap();  // The links over each cable of a view, found once.
+const holder = id => id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : null;
+
+/**
+ * The links that run over a cable: [{ link, whole }], where `whole` tells that nothing of the link runs elsewhere. A
+ * link names what carries it: a cable, a route of cables, or a port or a wave inside of either.
+ */
+export function linksOver(view, id) {
+  if (!carried.has(view)) {
+    const cables = new Map(view.cables.map(cable => [cable.id, cable])), known = new Map(), found = new Map();
+    const through = name => {
+      if (known.has(name)) return known.get(name);
+      const all = new Set(cables.has(name) ? [name] : []);
+      known.set(name, all);
+      for (const one of [...cables.get(name)?.segments ?? [], ...holder(name) ? [holder(name)] : []]) for (const cable of through(one)) all.add(cable);
+      return all;
+    };
+    for (const link of view.links) {
+      const counts = new Map();
+      for (const name of link.over) for (const cable of through(name)) counts.set(cable, (counts.get(cable) ?? 0) + 1);
+      for (const [cable, count] of counts) found.set(cable, [...found.get(cable) ?? [], { link, whole: count === link.over.length }]);
+    }
+    carried.set(view, found);
+  }
+  return carried.get(view).get(id) ?? [];
+}
+
 // The way with the fewest cables of unknown length, and then the shortest one.
 function shortest(cables, from, to, without) {
   const meets = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);

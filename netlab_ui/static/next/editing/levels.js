@@ -67,7 +67,7 @@ function described(index, [key, held], before) {
   const own = place ? index.places.get(placeId) : null, first = held[0].spot;
   const name = place ? key.slice(1) : key;
   return {
-    key, path, name: own?.label ? own.label.replace(/--/g, "–") : name,
+    key, path, name: own?.label ? own.label : name,
     kind: place ? "place" : nodes.length === 1 && !deeper ? "node" : "group",
     way: Boolean(own && index.titled && !own.label && !nodes.length),  // A point on a road between named places.
     placeId, nodes, copies: new Set(held.map(item => item.path[depth])).size,

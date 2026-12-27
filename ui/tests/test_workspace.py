@@ -11,7 +11,7 @@ from shutil import copyfile
 from signal import SIGSTOP
 from subprocess import PIPE, Popen, TimeoutExpired
 from sys import executable, platform
-from threading import Event
+from threading import Event, Thread
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -1084,6 +1084,31 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
         with pytest.raises(WorkspaceError, match="pops"):
             workspace.preview_row({"text": made, "row": 1})
     finally:
+        workspace.close()
+
+
+def test_a_row_in_the_background_gives_way_to_a_question(tmp_path):
+    workspace = open_workspace(tmp_path)
+    started, stopped = Event(), []
+
+    def background():
+        with workspace._reading(background=True) as stop:
+            started.set()
+            stopped.append(stop.wait(20))
+
+    thread = Thread(target=background)
+    try:
+        thread.start()
+        assert started.wait(5)
+        with pytest.raises(WorkspaceError) as refused:
+            workspace.preview_row({"text": "network: {nodes: {A: {}}}\n", "row": 0})
+        assert refused.value.code == "busy"
+        assert not stopped
+        text = "network: {nodes: {A: {}}}\n"
+        assert workspace.preview_drawing({"text": text})["nodes"]
+        assert stopped == [True]
+    finally:
+        thread.join(20)
         workspace.close()
 
 
