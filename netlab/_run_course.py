@@ -35,8 +35,8 @@ class ConvergencePeriod:
     """The time from one event of a run, or several that overlap, to the next one."""
 
     start: Quantity
-    settled: Quantity
-    """The last change of a route in the period. The start if none changed."""
+    settled: Quantity | None
+    """The last route change (the start if none changed), or None if cut by the run."""
     end: Quantity
     events: tuple[int, ...]
     """Places in ``TimeRun.events`` of the events that changed the network."""
@@ -259,18 +259,22 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
     unit = run.rate_unit, run.time_unit
     found = []
     for index, (start, settled, end, events) in enumerate(windows):
+        reached = index < len(windows) - 1 or run.convergence is not None
         lost_before = lost_after = excused = None
         if integral is not None:
             left, excused_left = integral(start)
-            middle, _ = integral(settled)
             right, excused_right = integral(end)
-            lost_before = Quantity(middle - left, unit)
-            lost_after = Quantity(right - middle, unit)
+            if reached:
+                middle, _ = integral(settled)
+                lost_before = Quantity(middle - left, unit)
+                lost_after = Quantity(right - middle, unit)
+            else:
+                lost_before = Quantity(right - left, unit)
             excused = Quantity(excused_right - excused_left, unit)
         found.append(
             ConvergencePeriod(
                 Quantity(start, run.time_unit),
-                Quantity(settled, run.time_unit),
+                Quantity(settled, run.time_unit) if reached else None,
                 Quantity(end, run.time_unit),
                 events,
                 lost_before,

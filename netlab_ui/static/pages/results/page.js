@@ -3,7 +3,7 @@
 // Address: record, question and study (the list), answer (a question without a list), find (words to look for), all, and
 // list, which shows the list also when its only run would open at once.
 import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
-import { svgElement as svg } from "../../dom.js";
+import { exactText, svgElement as svg } from "../../dom.js";
 import { quantityText, readableQuantities } from "../../quantity.js";
 import { recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
@@ -89,11 +89,62 @@ export function mount(host, app) {
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
   /** A measured value in a unit that is easy to read. The tooltip has it in the unit of the model. */
   const readable = (value, unit, said = one => one) => element("span", { title: time(value, unit) }, said(readableQuantities([{ approx: value, unit }])[0]));
-  const settled = ({ most, same, unfinished }, unit) => most === null ? text.unsettled : readable(most, unit, unfinished || same ? undefined : text.upTo);
+  const settled = ({ most, same, lower_bound: lowerBound }, unit) => lowerBound != null
+    ? readable(lowerBound, unit, text.atLeast)
+    : most === null ? text.unsettled : readable(most, unit, same ? undefined : text.upTo);
 
   /** Why a loss has no number: nobody simulated or recorded it, or the run ended before the routes were at rest. */
   const missing = ({ loss_recorded: recorded }) => recorded ? text.unsettled : text.notRecorded;
   const missingDuring = ({ loss_recorded: recorded }) => recorded === null ? text.notTimed : recorded ? text.unmoved : text.notRecorded;
+
+  function timeRuns(view, course, record, cases = false) {
+    const data = view.course_runs;
+    const amounts = readableQuantities(data.rows.map(row => row.lost));
+    const opens = row => app.href("run", { record, question: course.question, study: course.study, run: row.run });
+    const reading = quantity => element("td", { class: "number", title: quantity && exactText(quantity) },
+      quantity == null ? text.notRecorded : percent(quantity.approx));
+    const body = data.rows.map((row, i) => element("tr", {},
+      element("th", { scope: "row" }, element("a", { href: opens(row) }, runName({ ...row, case: row.run }))),
+      ...cases ? [reading(row.readings.during), reading(row.readings.after)] : [],
+      element("td", { class: "number", title: row.lost && exactText(row.lost) }, row.lost == null ? text.notRecorded : amounts[i]),
+      element("td", { class: "bars" }, svg("svg", { class: "bar", viewBox: "0 0 100 16", preserveAspectRatio: "none", "aria-hidden": "true" },
+        svg("rect", { class: "after", width: row.bar.approx * 100, height: 16 }),
+        ...row.broken ? [svg("path", { d: "M85 0h3l-5 16h-3z M91 0h3l-5 16h-3z", fill: "var(--paper)" })] : []))));
+    const curves = course.schedule && !cases ? timeCurves(data.curves, course, opens, data.rows.length) : "";
+    return element("section", { class: "failures" }, element("h1", { title: course.question }, cases ? text.runs.cases : text.kinds.run(course.count)),
+      !cases && data.finish ? element("p", {}, element("strong", {}, text.runs.inTime), " · ", data.finish.text) : "",
+      curves,
+      cases ? element("p", {}, element("a", { href: app.href("results", { ...app.state, overview: null }) }, text.kinds.run(course.count))) : "",
+      element("table", { class: "rows losses", "aria-label": text.kinds.run(course.count) },
+        element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.run),
+          ...cases ? ["loss_before", "loss_after"].map(key => element("th", { scope: "col", class: "number" }, metricName(key))) : [],
+          element("th", { scope: "col", class: "number" }, text.runs.volume), element("th", { scope: "col", class: "bars" }))),
+        element("tbody", {}, ...body)),
+      data.remaining ? element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all) : "");
+  }
+
+  function timeCurves(curves, course, opens, limit) {
+    const peak = Math.max(...Object.values(curves).map(curve => curve.points[0]?.share.approx ?? 0));
+    const lines = Object.entries(curves).map(([phase, curve]) => {
+      const { points, total } = curve;
+      const label = metricName(phase === "during" ? "loss_before" : "loss_after");
+      if (!total) return element("section", {}, element("h2", {}, label), element("p", { class: "note" }, text.notRecorded));
+      const pointsText = points.map((point, index) => {
+        const x = points.length === 1 ? 50 : index * 100 / (points.length - 1);
+        const y = peak > 0 ? 98 - 96 * point.share.approx / peak : 98;
+        return `${x},${y}`;
+      });
+      return element("section", {}, element("h2", {}, label),
+        element("p", {}, element("strong", {}, percent(points[0].share.approx)), " · ", text.runs.measured(total, course.count)),
+        svg("svg", { class: "run-curve", viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img", "aria-label": label },
+          svg("polyline", { points: pointsText.length === 1 ? [pointsText[0].replace(/^50/, "0"), pointsText[0].replace(/^50/, "100")].join(" ") : pointsText.join(" ") })),
+        element("details", {}, element("summary", {}, text.runs.readings),
+          element("ol", {}, ...points.slice(0, limit).map(point => element("li", {}, element("a", { href: opens(point) },
+            text.runs.name(point.run)), " ", element("span", { title: exactText(point.share) }, percent(point.share.approx)))))));
+    });
+    const cases = app.href("results", { record: app.state.record, question: course.question, study: course.study, overview: 1 });
+    return element("div", { class: "run-comparison" }, ...lines, element("p", {}, element("a", { href: cases }, text.runs.cases)));
+  }
 
   /** Why a question has no answer, or its answer in words. Below each study of a question with failures is the link to their list. */
   function answer(question, lists, chosen) {
@@ -160,7 +211,7 @@ export function mount(host, app) {
   }
 
   function head(tabs, shown, tables) {
-    const kinds = tabs.length > 1 ? segmented(text.failures, tabs, shown.id, id => app.move({ question: null, study: null, answer: null, find: null, all: null, list: null, ...tabs.find(one => one.id === id).state })) : "";
+    const kinds = tabs.length > 1 ? segmented(text.failures, tabs, shown.id, id => app.move({ question: null, study: null, answer: null, find: null, all: null, list: null, overview: null, ...tabs.find(one => one.id === id).state })) : "";
     if (kinds) [...kinds.children].forEach((node, i) => tip(node, "", { lines: [[text.question, tabs[i].name]] }));
     return element("div", { class: "head" }, kinds, element("div", { class: "beside" }, earlier, tables));
   }
@@ -274,11 +325,15 @@ export function mount(host, app) {
     if (list) list.time_only = view.questions.find(one => one.name === list.question).type === "loss_over_time";
     // One run is no list: it opens itself, unless something on this page has to be seen first or the person comes back to it.
     const told = problems(view);
-    if (chosen?.several_events && list.found === 1 && !app.state.find && !app.state.list && !view.notice && !told.some(Boolean)) {
-      app.open("run", { record: app.state.record, question: list.question, study: list.study || null, run: list.rows[0].case }, { replace: true });
+    const course = chosen && isShown(chosen, list) ? view.course : null;
+    const run = course?.count === 1 ? course.run : !course && chosen?.several_events && list.found === 1 ? list.rows[0].case : null;
+    if (run != null && !app.state.find && !app.state.list && !view.notice && !told.some(Boolean)) {
+      app.open("run", { record: app.state.record, question: list.question, study: list.study || null, run }, { replace: true });
       return false;
     }
-    const body = () => !shown ? [] : !chosen ? shown.question.scales.length ? largest(shown.question) : shown.question.text.map(one => element("p", {}, answerLine(one))) : chosen.several_events ? histories(list, chosen)
+    const body = () => !shown ? [] : !chosen ? shown.question.scales.length ? largest(shown.question) : shown.question.text.map(one => element("p", {}, answerLine(one)))
+      : course && !app.state.find ? [timeRuns(view, course, app.state.record, course.schedule && course.count > 1 && Boolean(app.state.overview))]
+      : chosen.several_events ? histories(list, chosen)
       : [figures(chosen, chosen.units, view), ...chosen.failures ? [search(list, chosen), ...table(list, chosen)]
         : [element("p", {}, element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.map))]];
     // What is open stays open while the same record is drawn again.

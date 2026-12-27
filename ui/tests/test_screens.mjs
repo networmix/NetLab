@@ -24,6 +24,11 @@ test("a rounded display amount promotes the whole group to the next unit", () =>
   assert.deepEqual(readableQuantities([quantity("9999/10", 999.9, "Eb")]), ["1\u202f000 Eb"]);
 });
 
+test("a compared volume keeps its smaller readings legible", () => {
+  assert.deepEqual(readableQuantities([quantity("2318772/1", 2318772, "Mb"), quantity("76200/1", 76200, "Mb"),
+    quantity("0/1", 0, "Mb")]), ["2\u202f319 Gb", "76.2 Gb", "0 Gb"]);
+});
+
 test("units of volume and long times agree with the text of an answer", () => {
   assert.equal(quantityText(quantity("12/1", 12, ["Gb/s", "ms"]), "number", true), "12 Mb");
   for (const [unit, threshold] of [["s", 600], ["ms", 600000]]) {

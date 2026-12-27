@@ -2899,8 +2899,10 @@ class Workspace:
                 "offset",
                 "work_offset",
                 "breakdown_offset",
+                "event_order",
                 "by",
                 "participant",
+                "participant_by",
                 "network_revision",
                 "map_losses_only",
                 "pixels",
@@ -2917,7 +2919,9 @@ class Workspace:
             "start",
             "end",
             "at",
+            "event_order",
             "by",
+            "participant_by",
             "network_revision",
         } & request.keys():
             _text(request[key], limit=256)

@@ -4,6 +4,7 @@
   color-scheme: light dark;
   /* Spacing in steps of 4. The number is the count of steps. */
   --space-half: 2px; --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px; --space-12: 48px;
+  --run-axis-name: var(--space-12); --run-axis-end: 0px; --run-reading-width: 7rem;
   /* Type: line heights are on the same grid. Touch has larger sizes, below. */
   --text-mark: 11px; --text-small: 12px; --text-body: 13px; --text-head: 15px; --text-title: 17px; --text-figure: 22px;
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -30,6 +31,7 @@
   --lost-more: light-dark(#6f1a0a, #ffb9a8); --lost-path: light-dark(#3d4f5c, #9fb4c2);
   --loop: light-dark(#6a51a3, #a992e0); --capacity: light-dark(#d98a00, #e8a63a); --way: light-dark(#00796b, #4fc2b2); --away: light-dark(#9fb0ad, #5f716e);
   --session: light-dark(#8c7ae0, #a497ea); --work: light-dark(#1f5d78, #6fb3d0); --automation: light-dark(#b06f00, #dfa04a);
+  --downtime: light-dark(#617469, #a2b3a9);
   --detection: light-dark(#5b6b69, #93a5a2); --propagation: light-dark(#5aa9e6, #5aa9e6); --computation: light-dark(#1f5fae, #7fb0ee); --deletion: light-dark(#e3a008, #e3a008);
   --variant-1: light-dark(#257de0, #338ced); --variant-2: light-dark(#f47230, #e76624); --variant-3: light-dark(#00b894, #00a888); --variant-4: light-dark(#f2a600, #d28e05);
   --variant-5: light-dark(#ee7fac, #e24d8b); --variant-6: light-dark(#008a17, #0aac23); --variant-7: light-dark(#6a4ce2, #9887ef); --variant-8: light-dark(#ec4647, #eb6263); --variant-more: light-dark(#7d8b88, #8d9b98);

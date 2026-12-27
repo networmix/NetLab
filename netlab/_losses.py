@@ -28,6 +28,7 @@ LossKey = Literal[
     "destination",
     "node",
     "as",
+    "pair",
     "period",
 ]
 _CAUSES = ("element", "failure")
@@ -135,7 +136,8 @@ class LossBreakdown:
     or durations in the run's unit of ``time``. ``unanswered`` covers cases
     without an answer or intervals without delivery evidence. The time
     attribution named by ``attribution`` reads the whole network before applying
-    traffic filters.
+    traffic filters. ``unknown_bgp`` counts the part of ``unknown`` that
+    overlaps a BGP decision wait without a recorded cause.
     """
 
     by: LossKey
@@ -149,6 +151,7 @@ class LossBreakdown:
     unknown: Quantity
     rows: tuple[LossRow, ...]
     attribution: Literal["whole_network"] | None = None
+    unknown_bgp: Quantity | None = None
 
     def __repr__(self) -> str:
         return (
@@ -199,7 +202,7 @@ class _Traffic:
     ) -> None:
         axes = {by, *where}
         self.model = model
-        self.by_leaf = not axes.isdisjoint(_ENDS)
+        self.by_leaf = "pair" in axes or not axes.isdisjoint(_ENDS)
         self.by_reason = "reason" in axes
         self.where = {
             axis: _identity(value)
@@ -236,6 +239,8 @@ class _Traffic:
                 return part.sources
             case "destination":
                 return part.destinations
+            case "pair":
+                return ((part.sources[0], part.destinations[0]),)
         ends = (*part.sources, *part.destinations)
         if axis == "as":
             return tuple(self._fact("nodes", end, "asn") for end in ends)
@@ -383,8 +388,9 @@ def losses(
     share of the traffic kept. Each participant has the whole loss, so the rows
     overlap. To take part in a loss is not to have caused it.
 
-    A time run also accepts ``by="period"`` and a half-open ``within`` window
-    in its time unit. Time loss reasons are ``capacity``, ``down``, ``drop``,
+    A time run also accepts ``by="pair"`` for directed ``(source, destination)``
+    pairs, ``by="period"``, and a half-open ``within`` window in its time unit.
+    Time loss reasons are ``capacity``, ``down``, ``drop``,
     ``hard_drain``, ``loop`` and ``no_route``. Grouping by failure uses the
     measured loss to the left of each convergence period before applying
     ``where``. If the run lacks recovery, it cannot group by period and may
@@ -395,7 +401,7 @@ def losses(
     from .results import TimeRun
 
     timed = isinstance(source, TimeRun)
-    keys = (*_KEYS, "period") if timed else _KEYS
+    keys = (*_KEYS, "pair", "period") if timed else _KEYS
     kept = dict(where or {})
     for name in (by, *kept):
         if name not in keys:

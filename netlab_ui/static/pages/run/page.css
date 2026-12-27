@@ -1,30 +1,87 @@
-.run { padding: var(--space-6) var(--space-8); min-width: 0; contain: inline-size; }
-.run-layout { display: grid; grid-template-areas: "time map" "details map";
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-4) var(--space-6); }
+.run { padding: var(--space-6) var(--space-8); min-width: 0; container-type: inline-size; }
+.run-layout { display: grid; grid-template-areas: "time time" "details map"; grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr); gap: var(--space-4) var(--space-6); }
 .run-time { grid-area: time; min-width: 0; }
 .run-details { grid-area: details; min-width: 0; }
+.run-failure-axis { --run-axis-name: 9rem; --run-axis-end: calc(4 * var(--run-reading-width)); }
+.run-history :is(.run-plot, .run-x-axis) { margin-inline: var(--run-axis-name) var(--run-axis-end); }
+.run-breakdown-choice { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-3);
+  margin-block-end: var(--space-2); }
+.run-breakdown { min-width: 0; }
 .run-map { grid-area: map; position: sticky; top: var(--space-4); align-self: start;
   height: min(60vh, 550px); min-height: 240px; min-width: 0; }
 .run-choices, .run-values, .run-range, .run-pages, .run-legend, .run-chart figcaption, .run-axis {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3) var(--space-6);
 }
-.run-choices:has(label), .run-values, .run-range { margin: var(--space-4) 0; }
+.run-choices:not(:empty), .run-values, .run-range { margin: var(--space-4) 0; }
 .run-values dt, .run-axis { color: var(--muted); font-size: var(--text-small); }
 .run-values dd { margin: 0; font-size: var(--text-head); font-weight: 600; }
-.run-chart { margin: 0; }
-.run-chart svg { display: block; width: 100%; height: calc(var(--space-12) * 3); background: var(--track);
+.run-chart { margin: 0; position: relative; }
+.run-axis-title { color: var(--muted); font-size: var(--text-small); }
+.run-chart.no-traffic .run-plot > svg { height: var(--space-4); }
+.run-chart svg { display: block; width: 100%; height: calc(var(--space-12) * 2);
   border-block-end: 1px solid var(--edge); margin-block-start: var(--space-2); touch-action: pan-y; cursor: crosshair; }
 .run-chart figcaption, .run-axis { justify-content: space-between; }
 .run-legend, .run-items { list-style: none; padding: 0; margin: 0; }
 .run-legend { margin-block-start: var(--space-2); }
 .run-legend i { display: inline-block; width: var(--space-3); height: var(--space-3); margin-inline-end: var(--space-1);
   border-radius: var(--round-mark); }
-.run-chart [data-cause] { background: currentColor; fill: currentColor; color: var(--lost); }
-.run-chart :is([data-cause=path], [data-cause=no_route]) { color: var(--lost-path); }
-.run-chart [data-cause=capacity] { color: var(--capacity); }
-.run-chart [data-cause=loop] { color: var(--loop); }
-.run-selection { fill: var(--focus-light); pointer-events: none; }
+.run-layout [data-cause] { background: currentColor; fill: currentColor; color: var(--lost); }
+.run-layout :is([data-cause=path], [data-cause=no_route]) { color: var(--lost-path); }
+.run-layout [data-cause=capacity] { color: var(--capacity); }
+.run-layout [data-cause=loop] { color: var(--loop); }
+.run-selection { fill: var(--focus-light); fill-opacity: .55; pointer-events: none; }
 .run-cursor { stroke: var(--focus); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+.run-deadline { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.run-grid { stroke: var(--edge); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.run-plot { position: relative; margin-inline-start: var(--space-12); }
+.run-y-axis { position: absolute; inset: 0 100% 0 auto; margin-inline-end: var(--space-2); width: var(--space-12); }
+.run-y-axis span { position: absolute; right: 0; transform: translateY(-50%); }
+.run-x-axis { position: relative; margin-inline-start: var(--space-12); height: 2rem; }
+.run-tick, .run-quiet { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.run-tick { top: var(--space-1); }
+.run-tick:first-child { transform: none; }
+.run-tick-end { transform: translateX(-100%); }
+.run-quiet { top: -.25rem; background: var(--paper); font-weight: 600; }
+.run-y-axis, .run-x-axis { color: var(--muted); font-size: var(--text-small); }
+.run-finish { display: block; }
+.run-range-options { margin-block: var(--space-2); }
+.run-participants { list-style: none; padding: 0; margin: 0; }
+.run-participant { display: grid; grid-template-columns: minmax(0, 1fr) max-content; min-height: 1.4rem;
+  align-items: center; text-align: end; }
+.failures .run-participant { grid-template-columns: var(--run-axis-name) minmax(0, 1fr) repeat(4, var(--run-reading-width)); }
+.run-participant > :first-child { text-align: start; overflow-wrap: anywhere; }
+.run-participant-name { padding-inline-end: var(--space-2); }
+.run-participants .run-participant { color: inherit; text-decoration: none; }
+.run-participants .run-participant:is(:hover, [aria-current]) { background: var(--focus-light); }
+.run-participant-lost { font-weight: 600; }
+.run-participant-head { color: var(--muted); font-size: var(--text-small); }
+.run-roster .run-lane { margin: 0; overflow: clip; }
+.run-lane { position: relative; height: .55rem; margin-inline-start: var(--space-12); }
+.run-band { position: absolute; min-width: 2px;
+  height: 100%; background: var(--track); border-radius: var(--round-mark); }
+.run-roster .run-band, .run-legend i[data-kind=downtime] { background: var(--downtime); }
+.run-roster .run-band { min-width: 4px; }
+.run-schedule-layout { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  grid-template-areas: "time time" "map moment" "details details"; grid-template-rows: auto auto auto; }
+.run-schedule-layout .run-map { position: static; height: clamp(240px, 42vh, 380px); }
+.run-track { display: grid; grid-template-columns: var(--space-12) minmax(0, 1fr);
+  padding-block: var(--space-1); border-bottom: 1px solid var(--edge); }
+.run-track details { font-size: var(--text-small); }
+.run-track details[open] { grid-column: 1 / -1; }
+.run-track details[open] + .run-track-lanes { grid-column: 2; }
+.run-track .run-lane { margin: 0; height: .55rem; }
+.run-track .run-lane + .run-lane { margin-block-start: var(--space-1); }
+.run-tracks [data-reason=failed], .run-track-key [data-kind=failed] { color: var(--lost-path); }
+.run-tracks [data-reason=work], .run-track-key [data-kind=work] { color: var(--focus); }
+.run-tracks [data-reason=health], .run-track-key [data-kind=health] { color: var(--capacity); }
+.run-track .run-band, .run-track-key i { background: currentColor; }
+.run-track :is([data-kind=work], [data-kind=drained]), .run-track-key [data-kind=drained] { opacity: .48; }
+.run-track :is([data-kind=wait], [data-kind=held]), .run-track-key [data-kind=wait] { height: 2px; top: 50%; }
+.run-moment { grid-area: moment; min-width: 0; }
+.run-moment h2 { margin: 0; }
+.run-moment-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: var(--space-3); }
+.run-losing { color: var(--lost-path); font-weight: 600; }
 .run-at { color: var(--focus); font-weight: 600; }
 .run-events tr[aria-current=time] td { background: var(--focus-light); }
 .run-range { align-items: end; gap: var(--space-2) var(--space-3); }
@@ -36,13 +93,44 @@
 .run-scroll td { vertical-align: top; }
 .run-scroll td:first-child, .run-number { white-space: nowrap; }
 .run-scroll .run-number { text-align: right; font-variant-numeric: tabular-nums; }
+.run-events table { table-layout: fixed; border-collapse: collapse; }
+.run-events :is(th, td) { padding: var(--space-1); border-bottom: 1px solid var(--line); vertical-align: top; }
+.run-events th { color: var(--muted); font-size: var(--text-small); font-weight: 600; }
+.run-events :is(th, td):nth-child(-n+2) { white-space: normal; text-align: start; overflow-wrap: anywhere; }
+.run-events :is(th, td):nth-child(n+3) { white-space: normal; text-align: end; overflow-wrap: anywhere; }
+.run-events th:first-child { width: 24%; }
+.run-events th:nth-child(2) { width: 19%; }
+.run-events th:nth-child(6) { width: 16%; }
+.run-event-sort { min-height: var(--control-least); padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; text-align: inherit; }
+.run-event-sort:hover { text-decoration: underline; }
+.run-events [aria-sort] { color: var(--ink); }
+.run-event-link, .run-event-time { text-decoration: none; white-space: nowrap; }
+.run-event-link { display: flex; gap: var(--space-1); }
+.run-event-link > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.run-event-link:hover, .run-event-time:hover { text-decoration: underline; }
 .run-pages { margin-block: var(--space-3); }
 .run-items li + li { margin-block-start: var(--space-1); }
-@media (max-width: 1199px) {
+@container (min-width: 987px) {
+  .run-history.run-failure-axis .run-axis-title { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
+}
+@container (max-width: 986px) {
   .run-layout { grid-template-areas: "time" "map" "details"; grid-template-columns: minmax(0, 1fr); }
+  .run-schedule-layout { grid-template-areas: "time" "map" "moment" "details"; }
+  .run-failure-axis { --run-axis-name: 6rem; --run-reading-width: 5.25rem; --run-axis-end: var(--run-reading-width); }
+  .failures .run-participant { grid-template-columns: var(--run-axis-name) minmax(0, 1fr) var(--run-reading-width); }
+  .run-extra-reading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .run-map { position: static; height: clamp(240px, 42vh, 380px); }
+}
+@container (max-width: 450px) {
+  .run-tick:not(:first-child):has(+ .run-tick-end) { display: none; }
 }
 @media (max-width: 839px) {
   .run { padding: var(--space-4); }
   .run-chart svg { height: calc(var(--space-12) * 2); }
+  .run-tick:nth-child(even):not(.run-tick-end) { display: none; }
+  .run-events th:first-child { width: 35%; }
+  .run-events th:nth-child(2) { width: 28%; }
+  .run-events tr:has(.run-extra) > :nth-child(4), .run-events tr:has(.run-extra) > :nth-child(5),
+  .run-events .run-extra { display: none; }
 }

@@ -170,7 +170,9 @@ routing recovered:
 - `convergence_periods` divides the run into half-open intervals, each with the events
   that started it and the loss before and after forwarding settled. A change at the
   right end belongs to the period of its cause. The losses of all periods add up to
-  `TimeRun.lost` and need the delivery. With recorded loads, `peak` has the most
+  `TimeRun.lost` and need the delivery. If the run ends while forwarding is still
+  converging, the last period puts all its loss in `lost_before` and has no
+  `settled` or `lost_after` value. With recorded loads, `peak` has the most
   utilized direction with its load, capacity and instant.
 
 A static case or time run of a saved record has a `ref`, and `Run.case(ref)` finds it
