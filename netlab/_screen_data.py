@@ -341,7 +341,8 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     doc = _published(run)
     revision = doc["content_sha256"]
     observations = []
-    failure_groups = FailureGroups(run.model)
+    model = run.model
+    failure_groups = FailureGroups(model)
     demands = {}
     bottlenecks = []
     issues = issues_view(run.issues)
@@ -369,13 +370,13 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
             timed = "runs" in study
             for i in range(len(study["runs" if timed else "cases"])):
                 ref = CaseRef(revision, question["name"], index, i, timed)
-                entry = (
-                    _timed(
-                        ref, study, run.model, (report or {}).get("maintenance_plan")
+                if timed:
+                    assert model is not None
+                    entry = _timed(
+                        ref, study, model, (report or {}).get("maintenance_plan")
                     )
-                    if timed
-                    else _static(answer, observation, ref, study)
-                )
+                else:
+                    entry = _static(answer, observation, ref, study)
                 if entry.causes:
                     expand = failure_groups.expands(entry.study)
                     sampled = (

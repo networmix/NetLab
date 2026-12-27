@@ -250,14 +250,16 @@ def _issue_place(place: ModelPlace, rule: str) -> Place:
 
 
 def _issue(refusal: Refusal) -> Issue:
-    return {
+    issue: Issue = {
         "rule": refusal.rule,
         "message": refusal.message,
-        **({"args": dict(refusal.args)} if refusal.args else {}),
         "elements": list(refusal.elements),
         "missing_rule": refusal.missing_rule,
         "places": [_issue_place(place, refusal.rule) for place in refusal.places],
     }
+    if refusal.args:
+        issue["args"] = dict(refusal.args)
+    return issue
 
 
 def _warning_records(

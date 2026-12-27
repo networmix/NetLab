@@ -228,7 +228,7 @@ def routing_periods(
             cuts.append(at)
     cuts.append(finish)
 
-    event_groups: defaultdict[int, list[int]] = defaultdict(list)
+    event_groups: defaultdict[int, list[int]] = defaultdict(list[int])
     for index in triggers:
         event_groups[bisect_right(cuts, instants[index]) - 1].append(index)
     latest: dict[int, Fraction] = {}

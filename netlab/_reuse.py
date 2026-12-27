@@ -111,68 +111,64 @@ def earlier_answers(
                 return None
             record = _read_record(path, BytesIO(stream.read()))
         if (
-            record["schema"] != RUN_SCHEMA
-            or record["status"] != "completed"
+            record.get("schema") != RUN_SCHEMA
+            or record.get("status") != "completed"
             or not record.get("reuse_key")
-            or record["row"] != current["row"]
-            or not _same_typed(record["coordinates"], current["coordinates"])
-            or not _same_typed(
-                _study_scope(record.get("study")), _study_scope(current.get("study"))
-            )
-            or not _same_typed(
-                _question_settings(record["settings"]),
-                _question_settings(current["settings"]),
-            )
-            or ("build" in record) != (build_packages is not None)
-            or record.get("build", {}).get("custom_steps") is True
-        ):
-            return None
-        old = record["provenance"]
-        timed = "time_captures" in old
-        solve_packages = (
-            run_packages(built=False, timed=True) if timed else provenance["packages"]
-        )
-        if build_packages is not None and record["build"]["packages"] != build_packages:
-            return None
-        if old["packages"] != {**(build_packages or {}), **solve_packages}:
-            return None
-        if (
-            any(
-                not _same_typed(old[key], provenance[key])
-                for key in ("tables", "results_count", "failure_laws", "metrics")
-            )
-            or old["model"]["view_digest"] != provenance["model"]["view_digest"]
-            or not _same_typed(
-                _answer_basis(old["model"]["document"]),
-                _answer_basis(provenance["model"]["document"]),
-            )
+            or record.get("row") != current["row"]
         ):
             return None
         _decode_record(record)
-        if timed:
-            _rebind_time(record, model)
-        return {
-            **current,
-            "questions": record["questions"],
-            "requested_questions": record["requested_questions"],
-            "provenance": {
-                **provenance,
-                "packages": solve_packages,
-                "answers_from": record["content_sha256"],
-                **{
-                    key: old[key]
-                    for key in ("time_captures", "time_metrics_version", "loads")
-                    if key in old
-                },
-            },
-        }
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        AttributeError,
-        IndexError,
-        RecursionError,
+    except (OSError, ValueError):
+        return None
+
+    if (
+        not _same_typed(record["coordinates"], current["coordinates"])
+        or not _same_typed(
+            _study_scope(record.get("study")), _study_scope(current.get("study"))
+        )
+        or not _same_typed(
+            _question_settings(record["settings"]),
+            _question_settings(current["settings"]),
+        )
+        or ("build" in record) != (build_packages is not None)
+        or record.get("build", {}).get("custom_steps") is True
     ):
         return None
+    old = record["provenance"]
+    timed = "time_captures" in old
+    solve_packages = (
+        run_packages(built=False, timed=True) if timed else provenance["packages"]
+    )
+    if build_packages is not None and record["build"]["packages"] != build_packages:
+        return None
+    if old["packages"] != {**(build_packages or {}), **solve_packages}:
+        return None
+    if (
+        any(
+            not _same_typed(old[key], provenance[key])
+            for key in ("tables", "results_count", "failure_laws", "metrics")
+        )
+        or old["model"]["view_digest"] != provenance["model"]["view_digest"]
+        or not _same_typed(
+            _answer_basis(old["model"]["document"]),
+            _answer_basis(provenance["model"]["document"]),
+        )
+    ):
+        return None
+    if timed:
+        _rebind_time(record, model)
+    return {
+        **current,
+        "questions": record["questions"],
+        "requested_questions": record["requested_questions"],
+        "provenance": {
+            **provenance,
+            "packages": solve_packages,
+            "answers_from": record["content_sha256"],
+            **{
+                key: old[key]
+                for key in ("time_captures", "time_metrics_version", "loads")
+                if key in old
+            },
+        },
+    }

@@ -345,6 +345,9 @@ def _routes(
     meshed: dict[tuple[str, str], Route] = {}
     for row in rows:
         weights = row.get("tunnel_weights")
+        tunnels: Sequence[Mapping[str, Any]] = (
+            row["tunnels"] if "tunnels" in row else ()
+        )
         route = Route(
             row.get("protocol"),
             tuple(
@@ -356,15 +359,18 @@ def _routes(
                     tunnel["tail"],
                     tuple(link["link"] for link in tunnel["links"]),
                     tuple(tunnel["lsps"]),
-                    tuple(tuple(link.get("ends", ())) for link in tunnel["links"]),
+                    tuple(
+                        tuple(link["ends"]) if "ends" in link else ()
+                        for link in tunnel["links"]
+                    ),
                     None if weights is None else Fraction(weights[index]),
                 )
-                for index, tunnel in enumerate(row.get("tunnels", ()))
+                for index, tunnel in enumerate(tunnels)
             ),
             row.get("decapsulates", False),
             Fraction(row.get("no_route_weight", 0)),
             tuple(
-                (link["link"], tuple(link.get("ends", ())))
+                (link["link"], tuple(link["ends"]) if "ends" in link else ())
                 for link in row.get("tunnel_egress", ())
             ),
         )
