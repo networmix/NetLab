@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from json import dumps
 from typing import Any
@@ -19,6 +20,11 @@ def _changes(events: Sequence[Object]) -> _Changes:
         for event in events
         if "change" in event
     }
+
+
+def batch_change(event: Object, changes: _Changes) -> Object:
+    """The recorded network change shared by this event's batch."""
+    return changes.get((event["instant"], event.get("batch", event["position"])), {})
 
 
 def _drops(event: Object, changes: _Changes) -> bool:
@@ -53,13 +59,22 @@ def _failure(event: Object, changes: _Changes) -> Object | None:
     return {"failure": name, "effect": effect, "element": element}
 
 
-def failure_spans(
-    row: Object,
-) -> list[tuple[Object | None, Fraction, Fraction | None]]:
+@dataclass(frozen=True, slots=True)
+class FailureSpan:
+    """The time a cause was in force and which boundaries changed the network."""
+
+    cause: Object | None
+    start: Fraction
+    start_changed: bool
+    stop: Fraction | None = None
+    stop_changed: bool = False
+
+
+def failure_spans(row: Object) -> list[FailureSpan]:
     """Each outage and failure of a run with its start and end, or None if it lasts."""
     from netlab_model import read_fraction
 
-    found: list[tuple[Object | None, Fraction, Fraction | None]] = []
+    found: list[FailureSpan] = []
     active: dict[str, int] = {}
     events = row["events"]
     changes = _changes(events)
@@ -69,9 +84,10 @@ def failure_spans(
             continue
         key = dumps([event["element"], event.get("cause")], sort_keys=True)
         at = read_fraction(event["instant"])
+        changed = bool(batch_change(event, changes))
         if kind in ("outage_end", "repaired"):
             if (place := active.pop(key, None)) is not None:
-                found[place] = (*found[place][:2], at)
+                found[place] = replace(found[place], stop=at, stop_changed=changed)
         elif kind == "failed" or "cause" in event:
             cause = (
                 _failure(event, changes)
@@ -79,7 +95,7 @@ def failure_spans(
                 else event["cause"]["cause"]
             )
             active[key] = len(found)
-            found.append((cause, at, None))
+            found.append(FailureSpan(cause, at, changed))
     return found
 
 

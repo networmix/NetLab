@@ -21,6 +21,7 @@ _Amount = Fraction | int
 LossKey = Literal[
     "element",
     "failure",
+    "operation",
     "demand",
     "priority",
     "reason",
@@ -127,9 +128,9 @@ class LossBreakdown:
 
     Rows overlap: a loss with two failed elements is in the rows of both. ``lost``
     has it once. ``no_failure`` is loss with nothing failed in a static case,
-    or at a time when nothing was down and no failure participates in recovery.
-    ``unknown`` is loss whose cause is not recorded. Neither has a row by
-    element or failure, and a filter by one of these leaves both out of ``lost``.
+    or at a time when no failure or operation participates. ``operation`` is
+    all loss with at least one operation, including loss shared with failures.
+    ``unknown`` is loss whose cause is not recorded.
     ``loss_weight`` counts the cases with a loss.
 
     ``basis`` says whether weights are chances of ``cases``, counts of ``draws``
@@ -148,6 +149,7 @@ class LossBreakdown:
     lost: Quantity
     loss_weight: Fraction | int
     no_failure: Quantity
+    operation: Quantity
     unknown: Quantity
     rows: tuple[LossRow, ...]
     attribution: Literal["whole_network"] | None = None
@@ -159,7 +161,7 @@ class LossBreakdown:
             f"total_weight={_weight_repr(self.total_weight)}, "
             f"unanswered={_weight_repr(self.unanswered)}, offered={self.offered!r}, "
             f"lost={self.lost!r}, loss_weight={_weight_repr(self.loss_weight)}, "
-            f"no_failure={self.no_failure!r}, unknown={self.unknown!r}, "
+            f"no_failure={self.no_failure!r}, operation={self.operation!r}, unknown={self.unknown!r}, "
             f"rows={self.rows!r}, attribution={self.attribution!r})"
         )
 
@@ -207,7 +209,7 @@ class _Traffic:
         self.where = {
             axis: _identity(value)
             for axis, value in where.items()
-            if axis not in (*_CAUSES, "reason", "period")
+            if axis not in (*_CAUSES, "reason", "period", "operation")
         }
         self.reason = None
         if "reason" in where:
@@ -389,19 +391,26 @@ def losses(
     overlap. To take part in a loss is not to have caused it.
 
     A time run also accepts ``by="pair"`` for directed ``(source, destination)``
-    pairs, ``by="period"``, and a half-open ``within`` window in its time unit.
-    Time loss reasons are ``capacity``, ``down``, ``drop``,
-    ``hard_drain``, ``loop`` and ``no_route``. Grouping by failure uses the
-    measured loss to the left of each convergence period before applying
-    ``where``. If the run lacks recovery, it cannot group by period and may
-    report unknown participation during physical changes.
+    pairs, ``by="operation"`` (kind, name and target of work, drain, undrain or
+    a health-policy action, with the campaign when recorded), ``by="period"``
+    and a half-open ``within`` window in its time unit. Time loss reasons are
+    ``capacity``, ``down``, ``drop``, ``hard_drain``, ``loop`` and ``no_route``.
+    The rule for failures and operations reads loss across the network just
+    before each convergence period, before applying ``where``.
+    If that instant was loss-free, only participants whose event or batch
+    changed the network in that period count until routes settle. After
+    settling, all participants in force count. An earlier loss-free drain
+    that diverted traffic onto the path of a later failure can therefore
+    count toward settled loss while being absent from the convergence
+    breakdown. Unresolved attribution
+    counts toward ``unknown``. A run without recovery cannot group by period.
     """
     from netlab_model import model_number
 
     from .results import TimeRun
 
     timed = isinstance(source, TimeRun)
-    keys = (*_KEYS, "pair", "period") if timed else _KEYS
+    keys = (*_KEYS, "pair", "period", "operation") if timed else _KEYS
     kept = dict(where or {})
     for name in (by, *kept):
         if name not in keys:
@@ -521,6 +530,7 @@ def _static_losses(
         mean(total.lost),
         count(total.losing),
         mean(no_failure),
+        mean(0),
         mean(unknown),
         tuple(
             LossRow(
