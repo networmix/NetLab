@@ -212,7 +212,7 @@ export function mount(host, app) {
     const mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const above = back(app.state) ?? results(), one = app.state.case_walk ? "case" : caseWord(failure.kind), whole = course?.whole_run, part = crowded() ? text.period : text.event;
     const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(part)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, part), [whole.next && toEvent(whole.next), "›", text.next(part)])
-      : rank === null || several() ? known.walkWaits ? element("span", { class: "since", role: "status" }, text.readingList) : "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
+      : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
     return [upLink(app, above, scale && above.page === "results" ? text.scale.back : above.page === "study" && above.state.tab === "cases" ? text.back.case : text.from[above.page] ?? text.back[one]), mark,
       element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, longTime(event(), units.time)) : "", place_in),
       app.state.case_walk ? ofStudy(known.walk) : "",
@@ -587,7 +587,7 @@ export function mount(host, app) {
     known.detailError = null;
     const walkKey = state.case_walk ? JSON.stringify([key, state.above, state.case_walk]) : null;
     const readWalk = walkKey && known.walkKey !== walkKey;
-    if (known.walkKey !== walkKey) Object.assign(known, { walk: null, walkWaits: false });
+    if (known.walkKey !== walkKey) known.walk = null;
     draw(state, now);
     if (!map && !known.mapError) {
       try {
@@ -635,14 +635,12 @@ export function mount(host, app) {
         known.walk = await visit(studyWalk(state, visit, {
           href: (page, values) => app.href(page, values),
           find: name => app.files.find(name, visit),
-          waits: () => { if (!known.walkWaits) { known.walkWaits = true; draw(state, now); } },
         }));
         known.walkKey = walkKey;
       } catch (error) {
         if (error.name === "AbortError") throw error;
         app.say(error.message);
       }
-      known.walkWaits = false;
       draw(state, now);
     }
   }

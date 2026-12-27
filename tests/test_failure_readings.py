@@ -1,0 +1,155 @@
+"""What a failure and a list of failures say when a run stopped or recorded less."""
+
+from fractions import Fraction
+
+import pytest
+import yaml
+
+from netlab import ModelJob, TimeSelection
+from netlab._failure_list import gather, reading_view
+from netlab.jobs import _publish, _run_job
+
+frontend = pytest.importorskip("netlab_sim.frontend")
+
+# A sends 6 to C and B sends 5 to D. Routes follow a failure after 50 ms, and at 150 ms
+# the link B – C fails in every run.
+_MODEL = """
+units: {rate: Gb/s, time: ms, resolution: 0.0009765625}
+network:
+  nodes: {A: {}, B: {}, C: {}, D: {}}
+  links:
+    ab: {ends: [A, B], capacity: 10}
+    bc: {ends: [B, C], capacity: 10}
+    cd: {ends: [C, D], capacity: 10}
+    da: {ends: [D, A], capacity: 6}
+    ac: {ends: [A, C], capacity: 4, metric: 3}
+domains:
+  net: {nodes: "**", forwarding: {routing: shortest_paths, admission: none}, spf_delay: 20}
+rules:
+  - {nodes: "**", set: {detection_time: 10, fib_update_time: 20, local_repair: false}}
+demands:
+  gold: {source: A, destination: C, rate: 6}
+  silver: {source: B, destination: D, rate: 5}
+failures:
+  cut: {links: "**", any: 1}
+  hub: {links: bc}
+questions:
+  timed:
+    type: loss_over_time
+    demands: "**"
+    failures: cut
+    horizon: 300
+    outages: [{failures: hub, start: 150}]
+"""
+_KEPT = TimeSelection(delivery=True, recovery=True)
+
+
+@pytest.fixture
+def solve(tmp_path, monkeypatch):
+    """Publish a model, with runs that stop after ``budget`` events."""
+
+    def solved(budget=None, kept=_KEPT, quiet=False, **questions):
+        model = yaml.safe_load(_MODEL)
+        model["questions"] = questions or model["questions"]
+        if quiet:
+            for demand in model["demands"].values():
+                demand["rate"] = 0
+        if budget is not None:
+            whole = frontend.run
+            monkeypatch.setattr(
+                frontend,
+                "run",
+                lambda *args, **more: whole(*args, event_budget=budget, **more),
+            )
+        path = tmp_path / f"{budget}.run.json"
+        job = ModelJob("late", model, path, workers=1, time_outputs=kept)
+        run = _publish(job, _run_job(job))
+        monkeypatch.undo()
+        return run
+
+    return solved
+
+
+def _timed(horizon=200):
+    return {
+        "type": "loss_over_time",
+        "demands": "**",
+        "failures": "cut",
+        "horizon": horizon,
+    }
+
+
+def _parts(run, name):
+    (listed,) = gather(run)
+    return {
+        " ".join(cause["element"]["link"] for cause in one.causes): reading_view(part)
+        for one in listed.rows
+        if (part := one.part(name)) is not None
+    }
+
+
+def _said(view):
+    gap = view["gap"]
+    return view["value"], view["bound"], gap and gap["kind"]
+
+
+def test_a_run_to_the_end_measures_each_time_from_its_event(solve):
+    run = solve()
+    times = {one["value"] for one in _parts(run, "convergence").values()}
+    # The last routes come to rest at 200 ms, which is 50 ms after the second event.
+    assert times == {50}
+    assert {_said(one)[1:] for one in _parts(run, "peak").values()} == {("exact", None)}
+
+
+def test_a_stopped_run_bounds_its_readings_from_below(solve):
+    run = solve(14)
+    (listed,) = gather(run)
+    assert {one.timed.end for one in listed.rows} == {150}
+    during, after = _parts(run, "during"), _parts(run, "after")
+    assert set(map(_said, after.values())) == {(None, None, "stopped")}
+    # One of the runs lost nothing until then, and that is no loss of 0.
+    assert sorted(map(str, map(_said, during.values()))) == [
+        "(0.5, 'at_least', 'stopped')"
+    ] * 4 + ["(None, None, 'stopped')"]
+    # Routes changed last at 50 ms, not at the end of the run.
+    times = [_said(one) for one in _parts(run, "convergence").values()]
+    assert max(value or 0 for value, *_ in times) == 50
+
+
+def test_a_run_whose_window_is_too_short_says_so(solve):
+    run = solve(timed=_timed(horizon=40))
+    lost = {_said(one) for one in _parts(run, "during").values()}
+    assert (0.5, "at_least", "not_reached") in lost
+    assert {_said(one) for one in _parts(run, "after").values()} >= {
+        (None, None, "not_reached")
+    }
+
+
+def test_a_loss_that_nobody_recorded_and_no_traffic_are_not_zero(solve):
+    static = {"type": "placement", "demands": "**", "failures": "cut"}
+    bare = solve(kept=TimeSelection(recovery=True), timed=_timed())
+    for name in ("after", "during"):
+        assert set(map(_said, _parts(bare, name).values())) == {
+            (None, None, "not_recorded")
+        }
+    quiet = solve(quiet=True, static=static, timed=_timed())
+    for name in ("after", "simulated", "peak"):
+        assert set(map(_said, _parts(quiet, name).values())) == {
+            (None, None, "no_traffic")
+        }
+    moved = {_said(one)[2] for one in _parts(quiet, "during").values()}
+    assert moved == {"no_traffic", "no_change"}
+
+
+def test_a_failure_without_a_run_leaves_only_the_readings_over_time_open(solve):
+    static = {"type": "placement", "demands": "**", "failures": "cut"}
+    run = solve(static=static, timed=_timed() | {"failures": "hub"})
+    (listed,) = gather(run)
+    assert listed.time_questions == ["timed"]
+    kinds = {
+        name: sorted(str(_said(one)[2]) for one in _parts(run, name).values())
+        for name in ("after", "during", "convergence")
+    }
+    assert kinds["after"] == ["None"] * 5
+    assert kinds["during"] == kinds["convergence"] == ["None"] + ["not_run"] * 4
+    assert {type(one.part("after").value) for one in listed.rows} == {Fraction}

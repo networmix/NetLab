@@ -6,7 +6,7 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { createDraft } from "../../../netlab_ui/static/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/frame/files.js";
 import { createInputVersions, modelNow, readRecord } from "../../../netlab_ui/static/frame/record.js";
-import { createVisit, patient, whenRead } from "../../../netlab_ui/static/frame/visit.js";
+import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
 import { pages } from "../../../netlab_ui/static/pages/index.js";
 
 const page = id => new URL(`../../../netlab_ui/static/pages/${id}/page.js`, import.meta.url);
@@ -26,7 +26,7 @@ function workspace(results = "run", readTable = table, source = "model") {
     else if (path === "/source") resolve({ text: `text of ${names[id]}`, revision: id });
     else resolve({ ...project([{ name: names[id], status: "completed" }]), record_revision: id });
   }));
-  const draft = createDraft(), files = createFiles({ request }, project([]));
+  const draft = createDraft(), files = createFiles(project([]));
   const app = { request, files, draft, state: {}, href: () => "#", move: (...all) => said.push(all), open: (...all) => said.push(all), say: one => said.push(one), refresh() {}, leaving: run => run(), help() {} };
   const open = show => async (state, visit) => {
     if (state.record) await readRecord(files, state, visit);
@@ -88,7 +88,7 @@ test("a saved plan opens from Results without listing all the files of its folde
     calls.push([path, body]);
     return path === "/results" ? { files: [plan] } : project;
   };
-  const files = createFiles({ request }, project);
+  const files = createFiles(project);
   assert.equal((await files.openRecord(plan.name, createVisit(request))).id, plan.id);
   assert.deepEqual(calls, [["/results", {}], ["/open", { id: plan.id }]]);
 });
@@ -105,7 +105,7 @@ test("a run published by the workspace opens from a single-record project", asyn
     if (path === "/related") return null;
     return { ...project, record_revision: "published" };
   };
-  const files = createFiles({ request }, project);
+  const files = createFiles(project);
   assert.deepEqual(await files.openRecord(name, createVisit(request)), { ...run, revision: "published" });
   assert.deepEqual(calls, [["/results", { path: name }], ["/open", { id: name }]]);
 });
@@ -298,28 +298,30 @@ test("whatever a page waits for goes through its visit", () => {
   }
 });
 
-test("a busy server is asked again, until the visit is over", async () => {
-  const busy = () => Object.assign(new Error("Busy"), { code: "busy" });
-  let calls = 0;
-  const late = patient(async () => { calls += 1; if (calls < 3) throw busy(); return "answer"; }, { pause: 0 });
-  assert.deepEqual([await late("/a", {}), calls], ["answer", 3]);
-  const never = patient(async () => { calls += 1; throw busy(); }, { tries: 4, pause: 0 });
+test("a server that answers later is asked until it does, fails, or the visit is over", async () => {
+  const refusal = code => Object.assign(new Error(code), { code });
+  let calls = 0, waits = [];
+  const onWait = reason => { waits.push(reason); return () => waits.push(`end of ${reason}`); };
+  const until = (last, answer, reason = () => "busy") => patient(async () => { calls += 1; if (calls < last) throw refusal(reason(calls)); return answer(); }, { pause: 0, moment: 0, onWait });
+  assert.deepEqual([await until(100, () => "answer")("/a", {}), calls, waits], ["answer", 100, ["busy", "end of busy"]]);
+  [calls, waits] = [0, []];
+  await until(4, () => "answer", at => at < 3 ? "busy" : "record-reading")("/a", {});
+  assert.deepEqual(waits, ["busy", "end of busy", "record-reading", "end of record-reading"]);
+  [calls, waits] = [0, []];
+  await assert.rejects(until(3, () => { throw new Error("Failed to fetch"); })("/a", {}), /Failed to fetch/);
+  assert.deepEqual([calls, waits], [3, ["busy", "end of busy"]]);
+  [calls, waits] = [0, []];
+  await patient(async () => { calls += 1; if (calls < 3) throw refusal("busy"); }, { pause: 0, onWait })("/a", {});
+  assert.deepEqual(waits, [], "a short wait is not told");
+  const visit = createVisit(until(Infinity)), asked = visit.request("/a", {});
   calls = 0;
-  await assert.rejects(never("/a", {}), /Busy/);
-  assert.equal(calls, 5);
-  const refused = patient(async () => { calls += 1; throw new Error("No"); }, { pause: 0 });
-  calls = 0;
-  await assert.rejects(refused("/a", {}), /No/);
-  assert.equal(calls, 1);
-  const visit = createVisit(never);
-  calls = 0;
-  const asked = visit.request("/a", {});
   visit.end();
   await assert.rejects(asked, { name: "AbortError" });
+  await settled();
   assert.ok(calls <= 1, String(calls));
 });
 
-test("the versions of the inputs wait for a busy server and for a record that is being replaced", async () => {
+test("the versions of the inputs are asked for again when a record is being replaced", async () => {
   const refusal = code => Object.assign(new Error(code), { code });
   const asked = async (...replies) => {
     const visit = createVisit(async () => {
@@ -332,7 +334,6 @@ test("the versions of the inputs wait for a busy server and for a record that is
     await versions.read(visit);
     return versions.root.hidden ? "" : versions.root.textContent;
   };
-  assert.equal(await asked("busy", "busy", []), "");
   await assert.rejects(asked("conflict", "record_changed"), { code: "record_changed" });
   assert.equal(await asked("conflict"), "Input versions unavailable", "what does not settle is said");
   const replies = ["conflict", { changes: [] }];
@@ -490,16 +491,4 @@ test("Run displays the diagnostic for its refused question", async () => {
   }, { question: "moving" });
   const notice = nodes.find(node => node.attributes?.class === "run-status-notice");
   assert.equal(notice?.textContent, "movingQuestion refusedWrite detection_time on 'a'.");
-});
-
-test("an answer from records that are still read is asked for until it comes, or until the visit is over", async () => {
-  const refusal = code => Object.assign(new Error(code), { code }), codes = ["record-reading", "busy", "record-reading"];
-  let waits = 0;
-  const visit = createVisit(async (path, body) => { if (codes.length) throw refusal(codes.shift()); return [path, body]; });
-  assert.deepEqual(await whenRead(visit, "/table", { rank: 3 }, { pause: 0, waits: () => { waits += 1; } }), ["/table", { rank: 3 }]);
-  assert.equal(waits, 3);
-  await assert.rejects(whenRead(createVisit(async () => { throw refusal("conflict"); }), "/table"), /conflict/);
-  const left = createVisit(async () => { throw refusal("record-reading"); });
-  const asked = whenRead(left, "/table", {}, { waits: () => left.end() });
-  await assert.rejects(asked, { name: "AbortError" });
 });

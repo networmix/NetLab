@@ -19,7 +19,7 @@ async function start() {
   if (!token) { message(text.start.noKey); return; }
   const transport = createTransport(token);
   try {
-    const files = createFiles(transport, await transport.request("/project"));
+    const files = createFiles(await transport.request("/project"));
     document.body.replaceChildren();
     await openFrame(document.body, { transport, files, pages });
   } catch (error) {

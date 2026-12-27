@@ -96,13 +96,6 @@ async function askInputs(visit, file, more) {
   }
 }
 
-/** Waits for as long as the server reads something else. */
-async function whenFree(ask) {
-  while (true) {
-    try { return await ask(); } catch (error) { if (error.code !== "busy") throw error; }
-  }
-}
-
 const ofModel = (file, change) => change.name === file.source?.name;
 
 /** The digest of the model file of a record as it is on disk now, or null. `saved` are the results of that model. */
@@ -174,7 +167,7 @@ export function createInputVersions(replaced, { open, again }) {
     reading = mine;
     const paired = files.length > 1;
     try {
-      const replies = await Promise.all(files.map(file => whenFree(() => askInputs(visit, file))));
+      const replies = await Promise.all(files.map(file => askInputs(visit, file)));
       if (reading !== mine) return;
       const changes = replies.flatMap(({ changes }, at) => changes.map(change => ({ file: files[at], change, paired })));
       const key = JSON.stringify(changes);

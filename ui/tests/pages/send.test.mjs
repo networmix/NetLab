@@ -125,7 +125,7 @@ test("a busy server gets no second request when its place has ended", async () =
 
 test("a busy server gets no second request for a copy whose dialog was closed", async () => {
   const dialog = new AbortController(), tried = [];
-  const { draft, seen, holds } = await page(), request = patient(async one => { tried.push(one); dialog.abort(); throw Object.assign(new Error("Busy"), { code: "busy" }); }, { pause: 0, tries: 2 });
+  const { draft, seen, holds } = await page(), request = patient(async one => { tried.push(one); dialog.abort(); throw Object.assign(new Error("Busy"), { code: "busy" }); }, { pause: 0 });
   const send = createSend({ request, draft, files: { project: {} }, start: assert.fail });
   seen.take(holds(), { text: "a", read });
   await assert.rejects(seen.act(mine => send.save(mine, { name: "C.yaml", place: dialog.signal }))(), { code: "left" });
