@@ -16,6 +16,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Literal,
+    Never,
     NotRequired,
     TypedDict,
     TypeGuard,
@@ -1495,6 +1496,21 @@ def _live_loads(
     }
 
 
+def _refuse_write(*_: object, **__: object) -> Never:
+    raise TypeError("The recorded loss is read only")
+
+
+class _LossByReason(dict[str, Quantity]):
+    """A dictionary to read only. Its copies and its pickled form are again such."""
+
+    __slots__ = ()
+    __setitem__ = __delitem__ = __ior__ = cast(Any, _refuse_write)
+    clear = pop = popitem = setdefault = update = cast(Any, _refuse_write)
+
+    def __reduce__(self) -> tuple:
+        return _LossByReason, (dict(self),)
+
+
 @dataclass(frozen=True, slots=True)
 class TimeDelivery:
     """What one expansion of a demand offered and delivered in one interval."""
@@ -1755,7 +1771,9 @@ class TimeRun:
     """One run of a time question, for an exact case or for one draw.
 
     A run can stop before its horizon. ``covered`` is the period it measured, and
-    ``complete`` says whether that is the whole window.
+    ``complete`` says whether that is the whole window. ``delivery``, ``traffic`` and
+    ``recovery`` are read once and kept. Threads that ask for one of them first at the
+    same time can get separate, equal objects.
     """
 
     _row: _Data = field(repr=False)
@@ -1766,6 +1784,13 @@ class TimeRun:
     _finish_by: _Amount | None = field(default=None, repr=False)
     _ref: CaseRef | None = field(default=None, repr=False, kw_only=True)
     _rate_quantum: Fraction | None = field(default=None, repr=False, kw_only=True)
+    # What has been read of the long rows, by property.
+    _kept: dict[str, Any] = field(default_factory=dict, init=False, repr=False)
+
+    def _keep(self, name: str, read: Callable[[TimeRun], Any]) -> Any:
+        if name not in self._kept:
+            self._kept[name] = read(self)
+        return self._kept[name]
 
     @property
     def ref(self) -> CaseRef | None:
@@ -1930,6 +1955,9 @@ class TimeRun:
 
     @property
     def delivery(self) -> tuple[TimeDelivery, ...] | None:
+        return self._keep("delivery", TimeRun._delivery)
+
+    def _delivery(self) -> tuple[TimeDelivery, ...] | None:
         from netlab_model import read_fraction
 
         rows = self._row.get("delivery")
@@ -1945,10 +1973,10 @@ class TimeRun:
                 Quantity(read_fraction(row["offered"]), unit),
                 Quantity(read_fraction(row["delivered"]), unit),
                 Quantity(read_fraction(row["excused"]), unit),
-                {
-                    reason: Quantity(read_fraction(amount), unit)
+                _LossByReason(
+                    (reason, Quantity(read_fraction(amount), unit))
                     for reason, amount in row["loss"].items()
-                },
+                ),
             )
             for row in rows
         )
@@ -1958,14 +1986,14 @@ class TimeRun:
         """Initial forwarding tables and their changes, when captured."""
         from ._recovery import recovery
 
-        return recovery(self)
+        return self._keep("recovery", recovery)
 
     @property
     def traffic(self) -> tuple[TrafficPeriod, ...] | None:
         """Rates over the whole network, when delivery was captured."""
         from ._run_course import traffic
 
-        return traffic(self)
+        return self._keep("traffic", traffic)
 
     @property
     def convergence_periods(self) -> tuple[ConvergencePeriod, ...] | None:

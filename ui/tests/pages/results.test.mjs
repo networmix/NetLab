@@ -667,14 +667,14 @@ test("no scale stands beside failures whose loss was not recorded", async () => 
 });
 
 test("the only run of a question opens at once, unless a limit is broken or the person comes back from it", async () => {
-  const one = list("nights", null, 1, { several_events: true }), row = { case: 4, draw: null, peak_share: 0.3, loss_recorded: true };
-  const answer = { questions: [question("nights", { type: "loss_over_time" })], lists: [one], list: { ...one, rows: [row], found: 1, rest: null } };
-  const { opened, host } = await results(answer);
+  const { opened, host, asked } = await results({ only_run: { question: "nights", study: 0, run: 4 } });
   assert.deepEqual([opened, host.children.length], [[["run", { record: "a.run.json", question: "nights", study: null, run: 4 }, { replace: true }]], 1]);
-  const broken = { ...answer, questions: [question("nights", { type: "loss_over_time", broken: [line("finish_by 1 h: missed", null, false)] })] };
-  for (const [view, state] of [[answer, { list: "1" }], [broken, {}]]) {
-    const { opened, host } = await results(view, { state });
-    assert.deepEqual([opened, tagged(classed(host, "losses")[0], "a")[0].textContent], [[], "Run 4"]);
+  assert.deepEqual(asked.map(([path, { view, open_run }]) => [path, view, open_run]), [["/screens/record", "failures", true]]);
+  const one = list("nights", null, 1, { several_events: true }), row = { case: 4, draw: null, peak_share: 0.3, loss_recorded: true };
+  const answer = { questions: [question("nights", { type: "loss_over_time", broken: [line("finish_by 1 h: missed", null, false)] })], lists: [one], list: { ...one, rows: [row], found: 1, rest: null } };
+  for (const [state, wanted] of [[{}, true], [{ list: "1" }, undefined], [{ find: "4" }, undefined], [{ answer: "nights" }, undefined]]) {
+    const { opened, host, asked } = await results(answer, { state });
+    assert.deepEqual([opened, asked[0][1].open_run, tagged(classed(host, "losses")[0], "a")[0].textContent], [[], wanted, "Run 4"]);
   }
 });
 

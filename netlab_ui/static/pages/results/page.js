@@ -327,14 +327,8 @@ export function mount(host, app) {
     const shown = asked ?? tabs.find(one => one.list && isShown(one.list, list)) ?? tabs[0], chosen = shown?.list;
     // The rows of a question that only a run over time answers are its runs.
     if (list) list.time_only = view.questions.find(one => one.name === list.question).type === "loss_over_time";
-    // One run is no list: it opens itself, unless something on this page has to be seen first or the person comes back to it.
     const told = problems(view);
     const course = chosen && isShown(chosen, list) ? view.course : null;
-    const run = course?.count === 1 ? course.run : !course && chosen?.several_events && list.found === 1 ? list.rows[0].case : null;
-    if (run != null && !app.state.find && !app.state.list && !view.notice && !told.some(Boolean)) {
-      app.open("run", { record: app.state.record, question: list.question, study: list.study || null, run }, { replace: true });
-      return false;
-    }
     const body = () => !shown ? [] : !chosen ? shown.question.scales.length ? largest(shown.question) : shown.question.text.map(one => element("p", {}, answerLine(one)))
       : course && !app.state.find ? [timeRuns(view, course, app.state.record, course.schedule && course.count > 1 && Boolean(app.state.overview))]
       : chosen.several_events ? histories(list, chosen)
@@ -347,7 +341,6 @@ export function mount(host, app) {
     keepFocus(host, () => host.replaceChildren(recordNotice(app, view.notice), ...told, head(tabs, shown, tables), ...body(), ...below));
     // On a narrow screen the tabs scroll, and the chosen one may stand outside.
     host.querySelector(".head [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    return true;
   }
 
   /** The earlier results of the model that this record is about, in a list beside its tabs. */
@@ -394,10 +387,16 @@ export function mount(host, app) {
     shownBy = visit;
     const tables = element("a", { href: app.href("tables", { record }) }, text.tables);
     if (!host.firstChild) host.append(element("div", { class: "head" }, element("div", { class: "beside" }, tables)));
+    // One run is no list: it opens itself, unless the person looks for something here or comes back to it.
     const view = await visit.request("/screens/record", {
       id: file.id, revision: file.revision, view: "failures", limit: all ? every : first, ...find ? { query: find } : {}, ...question ? { question, study: Number(study ?? 0) } : {},
+      ...find || state.list || state.answer ? {} : { open_run: true },
     });
-    if (!draw(view, tables)) return;
+    if (view.only_run) {
+      app.open("run", { record, ...view.only_run, study: view.only_run.study || null }, { replace: true });
+      return;
+    }
+    draw(view, tables);
     // The results are on the screen already, so what stops the list does not take them away.
     await visit(listEarlier(view.source, record, visit).catch(() => earlier.replaceChildren()));
   }
