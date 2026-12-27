@@ -130,6 +130,33 @@ def test_study_case_summary_keeps_typed_causes_and_exact_weights(checked):
     assert line["occurrences"] == "2"
 
 
+def test_study_cases_exports_multiple_exact_elements_in_stable_order(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+    failed = row.observations[-1]
+    wire = {"link": "ab", "from": "B", "to": "A", "ends": ["A", "B"]}
+    causes = (
+        {"element": wire, "effect": "drop", "failure": "wire"},
+        {"element": {"node": "B"}, "effect": "down", "failure": "node"},
+    )
+    for recorded in (causes, causes[::-1]):
+        saved = replace(
+            failed,
+            causes=recorded,
+            group_keys=(),
+            cause_weights=(((0, 1), failed.weight),),
+        )
+        chosen = ScreenStudy.from_rows([replace(row, observations=(saved,))])
+        exported = table_view(
+            chosen, selection=selection, table="case_summary", format="csv"
+        )
+        (line,) = csv.DictReader(StringIO(exported))
+        assert json.loads(line["failed_elements"]) == [
+            {"effect": "down", "element": {"node": "B"}},
+            {"effect": "drop", "element": wire},
+        ]
+
+
 def test_study_demand_probability_counts_healthy_traffic(checked):
     _, _, study, selection = checked
     (row,) = study.rows
@@ -196,6 +223,10 @@ def test_study_summaries_keep_typed_designs_separate(tmp_path):
         loss = Fraction(row["loss_share"]["exact"])
         losses[design] = max(losses.get(design, Fraction()), loss)
     assert losses == {1: Fraction(1), "1": Fraction(0)}
+    assert {row["variant"]: row["name"] for row in tables["case_summary"]["rows"]} == {
+        1: "A – B",
+        "1": "A – B · ab",
+    }
 
     page = tables["demand_summary"]
     assert page["total"] == 2
@@ -263,6 +294,27 @@ def test_study_summary_csv_keeps_question_coordinates_and_contributing_runs(chec
                 assert all(
                     {key: item[key] for key in fields} == fields for item in exported
                 )
+                assert all(
+                    f"{metric} (Gb/s)" in header
+                    for metric in (
+                        ("path", "lost")
+                        if table == "case_summary"
+                        else ("offered", "most", "loss")
+                    )
+                )
+                name_key = "name" if table == "case_summary" else "demand"
+                empty = csv.DictReader(
+                    StringIO(
+                        table_view(
+                            study,
+                            **options,
+                            filters=[{"key": name_key, "text": "No such item"}],
+                            format="csv",
+                        )
+                    )
+                )
+                assert empty.fieldnames == header
+                assert list(empty) == []
 
 
 def test_study_questions_use_their_own_offered_traffic(checked):
@@ -2357,6 +2409,26 @@ def test_parallel_failure_group_labels_are_shared_by_rows_pivots_and_csv(tmp_pat
     study = ScreenStudy.from_runs([run])
     request = {"selection": {"question": "placed", "study": "cable"}}
     labels = {"A – B · %70": "11/16", "A – B · p": "5/16"}
+    cases = {**request, "table": "case_summary"}
+    visible = table_view(study, **cases)
+    assert {row["name"] for row in visible["rows"]} == labels.keys()
+    for order in ("asc", "desc"):
+        exported = table_view(
+            study, **cases, format="csv", sort=[{"key": "lost", "order": order}]
+        )
+        csv_rows = list(csv.DictReader(StringIO(exported)))
+        assert [row["lost (Gb/s)"] for row in csv_rows] == (
+            ["25", "55"] if order == "asc" else ["55", "25"]
+        )
+        assert {
+            json.loads(row["failed_elements"])[0]["element"]["link"]: row["lost (Gb/s)"]
+            for row in csv_rows
+        } == {"%70": "25", "p": "55"}
+        assert {row["name"] for row in csv_rows} == labels.keys()
+        assert all(
+            json.loads(row["failed_elements"])[0]["effect"] == "down"
+            for row in csv_rows
+        )
     by_group = {**request, "group_by": ["failure_group"]}
     grouped = table_view(study, **by_group)
     rows = {

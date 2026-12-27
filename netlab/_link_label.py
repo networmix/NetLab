@@ -64,6 +64,7 @@ class LinkLabels:
     def __init__(self, model: Model | None) -> None:
         self._members: dict[tuple[str, str, str], str] = {}
         self._blocked: set[tuple[str, str]] = set()
+        self._parallel: set[tuple[str, str]] = set()
         if model is None:
             return
 
@@ -79,6 +80,9 @@ class LinkLabels:
             if first >= 0 and last >= 0:
                 pairs[_pair(nodes[first], nodes[last])].add(address)
 
+        self._parallel = {
+            ends for ends, addresses in pairs.items() if len(addresses) > 1
+        }
         for ends, parallel in pairs.items():
             candidates = {address: _member(address, ends) for address in parallel}
             if (
@@ -103,6 +107,9 @@ class LinkLabels:
                 for address, member in candidates.items()
                 if member is not None
             )
+
+    def parallel(self, first: str, last: str) -> bool:
+        return _pair(first, last) in self._parallel
 
     def blocked(self, first: str, last: str) -> bool:
         return _pair(first, last) in self._blocked

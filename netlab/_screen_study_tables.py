@@ -314,6 +314,14 @@ def _csv_coordinates(
     }
 
 
+def _failed_elements(causes: Sequence[Object]) -> list[Object]:
+    elements = (
+        {"element": cause["element"], "effect": cause["effect"]} for cause in causes
+    )
+    distinct = {_key(element): element for element in elements}
+    return [distinct[key] for key in sorted(distinct)]
+
+
 def study_table(
     study: ScreenStudy,
     selection: Object,
@@ -362,8 +370,11 @@ def study_table(
     key, direction = default_order
     order = list(sort) or [{"key": key, "order": direction}]
     asked = _parse_filters(study, filters, fields)
-    available = len(rows)
-    rows = [row for row in rows if all(_predicate(row, clause) for clause in asked)]
+    source_rows = rows
+    available = len(source_rows)
+    rows = [
+        row for row in source_rows if all(_predicate(row, clause) for clause in asked)
+    ]
     for item in reversed(order):
         key = item["key"]
         rows.sort(
@@ -384,10 +395,18 @@ def study_table(
                 }
             )
         exported = [{**row, "variant": variants[_key(row["variant"])]} for row in rows]
-        if table != "equipment_summary":
+        fixed_header = table != "equipment_summary"
+        if fixed_header:
             axes, coordinates = _csv_coordinates(study, selection, axis)
+            identifiers = (
+                (Column("failed_elements", "Exact failed elements"),)
+                if table == "case_summary"
+                else ()
+            )
             columns = (
-                *layout[:2],
+                layout[0],
+                *identifiers,
+                layout[1],
                 Column("question", "Question"),
                 Column("study", "Failure study"),
                 *axes,
@@ -411,7 +430,18 @@ def study_table(
                     if table == "case_summary"
                     else row["runs"]["used"],
                 )
-        return _csv(exported, columns, rows, None)
+                if (
+                    table == "case_summary"
+                    and (causes := row.get("causes")) is not None
+                ):
+                    item["failed_elements"] = _failed_elements(causes)
+        return _csv(
+            exported,
+            columns,
+            source_rows if fixed_header else rows,
+            None,
+            fixed_header=fixed_header,
+        )
     tag = sha256(
         _key([study.snapshot, selection, table, filters, order]).encode()
     ).hexdigest()
