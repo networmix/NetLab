@@ -193,10 +193,12 @@ def module_references(path: Path, *, ui: bool) -> Iterator[tuple[int, str, str |
 def check_public_boundary(installed: Distribution) -> None:
     sdk = import_module("netlab")
     model = import_module("netlab_model")
+    topogen = import_module("netlab_topogen")
     views = import_module("netlab.views")
     public = {
         "netlab": {*sdk.__all__, "views"},
         "netlab_model": set(model.__all__),
+        "netlab_topogen": set(topogen.__all__),
         "netlab.views": {name for name in vars(views) if not name.startswith("_")},
     }
     files = installed.files
