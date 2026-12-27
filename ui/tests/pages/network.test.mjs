@@ -5,7 +5,7 @@ import { indexModel, level } from "../../../netlab_ui/static/editing/levels.js";
 import { coloring, colorsOf, loadStep, systems } from "../../../netlab_ui/static/map/layers.js";
 import { aside, length, pointAt, trimmed } from "../../../netlab_ui/static/map/lines.js";
 import { drawnOf, objectOf } from "../../../netlab_ui/static/map/objects.js";
-import { networkOf } from "../../../netlab_ui/static/map/network.js";
+import { networkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { drawing } from "./netlab.mjs";
 
@@ -75,8 +75,8 @@ test("a state tells what failed, and the fuller direction of a link decides", ()
   const one = readState({ down: { physical: [], either: [["duct"], ["other"]] } }, network), either = one.cable(now.cables[0]);
   assert.deepEqual([either.failed, either.either, one.shows.down, one.shows.either], [false, true, false, true]);
   assert.match(either.said, /duct: One of these failed/);
-  assert.equal(loads.get("up|o|r[2]").share, 0.9000000000000001);
-  assert.equal(loads.get("uneven|far|o").share, undefined);  // A direction without capacity has no share.
+  assert.equal(loads.get(wireKey(["up", "o", "r[2]"])).share, 0.9000000000000001);
+  assert.equal(loads.get(wireKey(["uneven", "far", "o"])).share, undefined);  // A direction without capacity has no share.
 });
 
 test("a load that is not known is not drawn as an empty link", () => {

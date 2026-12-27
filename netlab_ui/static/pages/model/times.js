@@ -1,4 +1,5 @@
 // Asks for the times that a question about loss during recovery needs, and writes them into the model.
+import { tupleKey } from "../../identity.js";
 import { button, dialog, element, field, form, input } from "../../frame/controls.js";
 import { changes, common, needDomain } from "../../editing/changes.js";
 import { amount, unused } from "./parts.js";
@@ -17,7 +18,7 @@ export function timesOf(draft, view) {
   const now = name => view.times[name] ? common(view.times[name]) : { others: [] };
   const meshes = ({ name }) => Object.values(draft.value(["domains", name, "meshes"]) ?? {}), controlled = view.domains.filter(one => meshes(one).length).map(one => one.name);
   // Links that say nothing about their delay, by their record in the file.
-  const undelayed = [...new Map(view.links.filter(link => link.delay === null && link.path).map(link => [link.path.join("|"), link.path])).values()];
+  const undelayed = [...new Map(view.links.filter(link => link.delay === null && link.path).map(link => [tupleKey(link.path), link.path])).values()];
   const followed = Object.values(draft.section("questions")).find(one => one?.type === "loss_over_time" && Number(one.horizon));
   const uses = name => name === "delay" ? overBgp && undelayed.length : name === "decide" ? overBgp : ["period", "apply"].includes(name) ? controlled.length : true;
   const start = Object.fromEntries(Object.entries(overBgp ? bgp : plain).filter(([name]) => uses(name))

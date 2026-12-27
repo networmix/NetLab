@@ -6,6 +6,7 @@
 //   nodes: [{ node: address, offered, delivered, loss_share }]
 //   path:  { steps: [{ wire: identity, from: node, to: node, kind: "now" | "old" | "blackhole" | "loop" }], ends: [node] }
 // What a state leaves out is unknown, and the map does not show it as zero.
+import { tupleKey } from "../identity.js";
 import { wireKey } from "./network.js";
 import { text } from "./text.js";
 
@@ -33,11 +34,13 @@ export function readState(state, network) {
 
   function bundle({ a, b, links }) {
     const gone = links.filter(failedLink).length, failed = gone === links.length, some = failed || !gone ? null : text.someFailed(gone, links.length);
+    const ends = link => tupleKey([link.a, link.b].sort()), pairs = Map.groupBy(links, ends);
     const each = links.slice(0, 6).flatMap(link => {
       const load = loads.get(link.key);
       const ways = [[link.a, link.b], [link.b, link.a]];
-      return [...links.length > 1 && failedLink(link) && !failed ? [`${text.between(link.a, link.b)}: ${text.failed}`] : [],
-        ...(load?.directions ?? []).flatMap((one, i) => one && one[0] !== null ? [text.load(text.along(...ways[i]), ...one, rate)] : [])];
+      const name = label => pairs.get(ends(link)).length > 1 ? `${link.id} · ${label}` : label;
+      return [...links.length > 1 && failedLink(link) && (!failed || pairs.get(ends(link)).length > 1) ? [`${name(text.between(link.a, link.b))}: ${text.failed}`] : [],
+        ...(load?.directions ?? []).flatMap((one, i) => one && one[0] !== null ? [text.load(name(text.along(...ways[i])), ...one, rate)] : [])];
     });
     const title = text.between(a.name, b.name);
     return { failed, some, said: [links.length > 1 ? `${title}, ${text.links(links.length)}` : title, failed ? text.failed : some, ...each, links.length > 6 ? text.more(links.length - 6) : null].filter(Boolean).join("\n") };

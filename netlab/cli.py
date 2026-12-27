@@ -1200,7 +1200,8 @@ def _parser() -> _Parser:
         "--build-seconds",
         type=int,
         metavar="SECONDS",
-        help="Recipe build time (1–600 s, default: 30 for a run, 10 for a draft)",
+        help="Recipe build time (1–600 s, default: 30 for a run, 10 for a draft, "
+        "600 for a map from Census data)",
     )
     ui.add_argument(
         "--rows-at-once",

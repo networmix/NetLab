@@ -231,7 +231,7 @@ def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path):
         path.write_bytes(text)
         cause = {"failure": "any", "effect": "down", "element": {"link": "one"}}
         options = {"question": "q", "causes": [cause], "name": "model"}
-        options["build_timeout"] = None
+        options |= {"build_timeout": None, "built": None}
         return _render("over_time", (text, job, inputs, options))
 
     found = ask(model)

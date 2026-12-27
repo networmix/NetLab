@@ -1,4 +1,5 @@
 // Parts that repeat: a blueprint that several places share, and changes to one copy of it or to all.
+import { tupleKey } from "../identity.js";
 import { isMap } from "../editor-deps.js";
 import { free } from "./draft.js";
 import { readNames } from "./names.js";
@@ -9,7 +10,7 @@ import { flow, number, written } from "./yaml.js";
  * of its blueprint. A change of the record reaches all of them.
  */
 export function described(view, path) {
-  const same = one => one.path?.join("|") === path.join("|");
+  const same = one => tupleKey(one.path) === tupleKey(path);
   return { nodes: view.nodes.filter(same).map(one => one.id), links: view.links.filter(same).map(one => one.key) };
 }
 

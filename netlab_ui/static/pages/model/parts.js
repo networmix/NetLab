@@ -1,4 +1,5 @@
 // What the forms and the cards of the model page have in common.
+import { tupleKey } from "../../identity.js";
 import { element, select } from "../../frame/controls.js";
 
 /** A name as a person typed it, without the signs that mean something in an address. */
@@ -39,7 +40,7 @@ export const chosenUnit = node => node.tagName === "SELECT" ? node.value : undef
 export function recordsOf(links) {
   const found = new Map();
   for (const link of links) {
-    const key = link.path?.[0] === "network" ? link.path.join("|") : `${link.id}|${link.line}`;
+    const key = link.path?.[0] === "network" ? tupleKey(["path", ...link.path]) : tupleKey(["row", link.id, link.line]);
     if (!found.has(key)) found.set(key, { path: link.path, links: [] });
     found.get(key).links.push(link);
   }

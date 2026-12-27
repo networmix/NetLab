@@ -608,9 +608,34 @@ def check_model_actions(
             address="/#/model?file=names.yaml&left=none&select=node:a",
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
+            page_styles(page)
             model_names(page, project / "names.yaml")
             model_history(page, project / "steps.yaml")
     print("PASS actions of the model page at 1280 and 390 px", flush=True)
+
+
+def page_styles(page: Page) -> None:
+    """Another page leaves the look of the model page as it was."""
+
+    def boxes() -> object:
+        names = [".bar", ".views", ".finder", ".drawing-host", ".side", ".side input"]
+        return page.evaluate(
+            "names => names.map(name => {"
+            " const { x, y, width, height } ="
+            " document.querySelector(`.model ${name}`).getBoundingClientRect();"
+            " return [name, x, y, width, height]; })",
+            names,
+        )
+
+    model = page.evaluate("location.hash")
+    expect(page.locator(".side input").first).to_be_visible()
+    before = boxes()
+    for other in ("results", "case", "study", "tables"):
+        page.evaluate(f"location.hash = '#/{other}'")
+        expect(page.locator(f"main .page.{other}, .page.{other}").first).to_be_visible()
+    page.evaluate("hash => { location.hash = hash; }", model)
+    expect(page.locator(".model .side input").first).to_be_visible()
+    assert boxes() == before
 
 
 def model_names(page: Page, file: Path) -> None:
@@ -1484,7 +1509,7 @@ questions:
             entrypoint,
             project / "browser",
             project,
-            refusals=("/api/v1/preview/drawing",),
+            refusals=("/api/v1/preview/drawing",) * 2,
             address="/",
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
@@ -1515,22 +1540,48 @@ questions:
                         and response.status == 400
                     ):
                         shown.get_by_role("link", name="bad.yaml, line 4").click()
+                    text = page.locator(".cm-content")
+                    expect(text).to_be_focused()
+                    # The line is shown once, and what follows leaves the cursor alone.
                     expect(page).to_have_url(
-                        re.compile(r"#/model\?.*file=bad\.yaml.*line=4")
+                        re.compile(r"#/model\?file=bad\.yaml&left=yaml$")
                     )
-                    expect(page.locator(".cm-content")).to_be_focused()
                     selected = page.evaluate(
                         "getSelection().anchorNode.parentElement.closest('.cm-line')?.textContent"
                     )
                     assert selected and "capacity: -1" in selected, selected
+                    button(page, "Diagram").click()
+                    expect(page).to_have_url(re.compile("view=diagram"))
+                    expect(text).not_to_be_focused()
                 if name == "empty":
-                    shown.get_by_role("link", name="Add a question").click()
+                    link = shown.get_by_role("link", name="Add a question")
                     add = page.locator('[data-section="questions"] .plus')
+                    link.click()
                     expect(add).to_be_focused()
+                    # The model is open now, and the link leads there again.
+                    page.go_back()
+                    link.click()
+                    expect(add).to_be_focused()
+                    expect(page).to_have_url(
+                        re.compile(r"#/model\?file=empty\.yaml&left=outline$")
+                    )
                     add.click()
-                    expect(
-                        page.get_by_role("menuitem", name="Lost traffic", exact=True)
-                    ).to_be_visible()
+                    form = page.locator(".model .side input:focus")
+                    # The question names a demand, and the model has none yet.
+                    with page.expect_response(
+                        lambda response: urlsplit(response.url).path
+                        == "/api/v1/preview/drawing"
+                        and response.status == 400
+                    ):
+                        page.get_by_role(
+                            "menuitem", name="Lost traffic", exact=True
+                        ).click()
+                    expect(page).to_have_url(re.compile("select=.*questions"))
+                    # The answer to the new text must not take the focus away.
+                    expect(page.get_by_text("1 error", exact=True)).to_be_visible()
+                    expect(form).to_be_visible()
+                    button(page, "Undo").click()
+                    expect(button(page, "Undo")).to_be_disabled()
             for screen in ("study", "tables"):
                 page.goto(f"{address}#/{screen}?record=study/batch.plan.json")
                 notices = page.locator(
@@ -1769,14 +1820,30 @@ def check_workbench(
         MODEL + "#" * (2 * 1024 * 1024 + 1), encoding="utf-8"
     )
     with workspace(
-        browser, entrypoint, root / "workbench-ui", project, refusals=("/api/v1/save",)
+        browser,
+        entrypoint,
+        root / "workbench-ui",
+        project,
+        refusals=("/api/v1/preview/file", "/api/v1/save"),
     ) as page:
         page.locator("button[data-action=file]").click()
         page.get_by_role("menuitem", name="large.yaml", exact=True).click()
-        expect(
-            page.get_by_text("This file is too large for the editor.")
-        ).to_be_visible()
+        size = "This file has 2.1 MB, and the editor takes at most 2.1 MB."
+        expect(page.get_by_text(size)).to_be_visible()
+        expect(page.get_by_text("NetLab accepts this model.")).to_be_visible()
         expect(button(page, "Save")).to_be_hidden()
+        # Another program breaks the file while the person looks at the results.
+        page.get_by_role("link", name="Results", exact=True).click()
+        large = project / "large.yaml"
+        large.write_text(
+            large.read_text(encoding="utf-8").replace("capacity: ", "capacity: -", 1),
+            encoding="utf-8",
+        )
+        page.go_back()
+        expect(
+            page.get_by_text("capacity must be a nonnegative number")
+        ).to_be_visible()
+        expect(button(page, "Run")).to_be_disabled()
         model_file(page, source.name)
         button(page, "Run options").click()
         options = page.get_by_role("dialog", name="Run options")

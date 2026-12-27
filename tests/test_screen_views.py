@@ -412,6 +412,10 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         "No failure",
         "cable",
     }
+    assert all(
+        json.loads(column["key"]) == ["lost", column["pivot"]["value"]]
+        for column in pivot["columns"]
+    )
     values = {
         column["pivot"]["value"]: pivot["rows"][0][column["key"]]
         for column in pivot["columns"]
@@ -685,6 +689,20 @@ def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
     measures = [column for column in grouped["columns"] if column["kind"] == "metric"]
     assert {column["summary_label"] for column in measures} == {"maximum across cases"}
     assert {type(column["pivot"]["value"]) for column in measures} == {int, str}
+    assert all(
+        json.loads(column["key"]) == ["p99", column["pivot"]["value"]]
+        for column in measures
+    )
+    pivot_options = dict(
+        options,
+        group_by=["coordinate:loss"],
+        pivot="coordinate:seed",
+        value="p99",
+    )
+    sort = [{"key": '["p99","11"]', "order": "desc"}]
+    assert table_view(study, **pivot_options, sort=sort)["sort"] == sort
+    with pytest.raises(ValueError, match="Choose a visible table column"):
+        table_view(study, **pivot_options, sort=[{"key": 'p99:"11"', "order": "desc"}])
     assert {
         row[column["key"]]["exact"]
         for row in grouped["rows"]
@@ -1834,8 +1852,8 @@ def test_parallel_failure_group_labels_are_shared_by_rows_pivots_and_csv(tmp_pat
     doc = yaml.safe_load(STATIC)
     doc.pop("study")
     doc["network"]["links"] = {
-        "east": {"ends": ["A", "B"], "capacity": 25},
-        "eastbound": {"ends": ["A", "B"], "capacity": 55},
+        "%70": {"ends": ["A", "B"], "capacity": 25},
+        "p": {"ends": ["A", "B"], "capacity": 55},
     }
     doc["demands"]["d"]["rate"] = 80
     doc["failures"]["cable"] = {"links": "**", "any": 1}
@@ -1844,7 +1862,7 @@ def test_parallel_failure_group_labels_are_shared_by_rows_pivots_and_csv(tmp_pat
     assert run.status == "completed", run.issues
     study = ScreenStudy.from_runs([run])
     request = {"selection": {"question": "placed", "study": "cable"}}
-    labels = {"A – B · east": "11/16", "A – B · eastbound": "5/16"}
+    labels = {"A – B · %70": "11/16", "A – B · p": "5/16"}
     by_group = {**request, "group_by": ["failure_group"]}
     grouped = table_view(study, **by_group)
     rows = {
@@ -1866,6 +1884,7 @@ def test_parallel_failure_group_labels_are_shared_by_rows_pivots_and_csv(tmp_pat
     assert headers == {f"Delivery · {label}" for label in labels}
     headings = next(csv.reader(StringIO(table_view(study, **pivot, format="csv"))))
     assert headers <= set(headings)
+    assert len(headings) == len(set(headings))
     for label, row in rows.items():
         named = table_view(
             study, **by_group, filters=[{"key": "failure_group", "text": label}]
@@ -2065,8 +2084,21 @@ questions:
     # A filter shows the name of its group, and a name or a part of it is a filter.
     chosen = table_view(study, **one["table_query"])
     shown = {item["key"]: item["text"] for item in chosen["filters"] if "key" in item}
-    assert shown["failure_group"] == f"= {one['label']}"
-    for text in ("=east – west", "WEST"):
+    label = next(
+        row["failure_group_label"]
+        for row in grouped["rows"]
+        if row["failure_group"] == one["key"]
+    )
+    assert shown["failure_group"] == f"= {label}"
+    assert label == "east – west · first, second"
+    exact = table_view(
+        study,
+        selection=answer["selection"],
+        group_by=["failure_group"],
+        filters=[{"key": "failure_group", "text": f"={label}"}],
+    )
+    assert [row["failure_group"] for row in exact["rows"]] == [one["key"]]
+    for text in ("east – west", "WEST"):
         named = table_view(
             study,
             selection=answer["selection"],

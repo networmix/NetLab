@@ -1,4 +1,5 @@
 // The metrics of a comparison: their names, their order on the page and which of them wait behind "More metrics".
+import { readTupleKey, tupleKey } from "../../identity.js";
 import { element } from "../../frame/controls.js";
 import { metricName } from "../../metrics/metric.js";
 import { quantityText } from "../../quantity.js";
@@ -50,10 +51,16 @@ export const placeOf = (variants, key) => variants.findIndex(one => one.variant_
 
 export const same = (a, b) => a.type === b.type && a.value === b.value;
 /** A value of a study variable as a text of an address, and back. */
-export const written = ({ type, value }) => `${type}:${value}`;
+export const written = ({ type, value }) => tupleKey([type, value]);
 export function readKey(said) {
-  const at = said.indexOf(":"), type = said.slice(0, at), value = said.slice(at + 1);
-  return { type, value: type === "bool" ? value === "true" : type === "null" ? null : value };
+  const parts = readTupleKey(said);
+  if (parts?.length !== 2) return null;
+  const [type, value] = parts;
+  const valid = {
+    null: value === null, bool: typeof value === "boolean", str: typeof value === "string",
+    int: typeof value === "string" && /^(0|-?[1-9][0-9]*)$/.test(value), float: Number.isFinite(value),
+  };
+  return typeof type === "string" && Object.hasOwn(valid, type) && valid[type] ? { type, value } : null;
 }
 
 const hues = 8;

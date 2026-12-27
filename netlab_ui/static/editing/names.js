@@ -1,5 +1,6 @@
 // Which record of a model each name in its text stands for. A node and a place can share one name, so a name is
 // followed the way NetLab-Model reads an address: from the holder of the record in which it stands.
+import { tupleKey } from "../identity.js";
 import { isMap, isScalar, isSeq } from "../editor-deps.js";
 
 // What a bare name in a field stands for. The ends of a link are nodes, and those of a cable are places.
@@ -30,7 +31,7 @@ export const base = step => /^[^[]*/.exec(step)[0];
 /** The steps of an address and the "/" between them. A step can have "/" only between its brackets. */
 const stepsOf = address => address.match(/(?:[^/[]|\[[^\]]*\])+|\//g) ?? [];
 /** One text for the place of a record in the model, whatever step of a recipe adds it. */
-export const keyOf = path => path.map(step => base(String(step))).join("|");
+export const keyOf = path => tupleKey(path.map(step => base(String(step))));
 
 /** The records that the text of a model declares, and every name in it that stands for one. */
 export function readNames(draft) {
@@ -98,7 +99,7 @@ export function readNames(draft) {
 
   /** The records that an address names, each with its holders, and what each step of the address names. */
   function follow(address, kind, holder) {
-    const key = `${kind} ${holder.key} ${address}`;
+    const key = tupleKey([kind, holder.key, address]);
     if (found.has(key)) return found.get(key);
     const taken = stepsOf(address), top = kind === "nodes" || kind === "links" ? network : root, said = [];
     let chains = [[taken[0] === "/" ? top : holder]], offset = 0;

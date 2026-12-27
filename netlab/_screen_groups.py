@@ -7,8 +7,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
 from json import dumps
-from typing import TYPE_CHECKING, Any, cast
-from urllib.parse import unquote
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 if TYPE_CHECKING:
     from netlab_model import FailureAction, FailureChoice, Model
@@ -18,6 +17,24 @@ if TYPE_CHECKING:
 
 
 _Loss = tuple[Fraction, Fraction]
+_LabelKey = TypeVar("_LabelKey")
+
+
+def distinct_labels(labels: Mapping[_LabelKey, str]) -> dict[_LabelKey, str]:
+    """Give each identity a unique label, reserving every literal caption."""
+    used = set(labels.values())
+    counts = Counter(labels.values())
+    suffixes: dict[str, int] = defaultdict(int)
+    names = {}
+    for key, label in labels.items():
+        name = label
+        if counts[label] > 1:
+            while name in used:
+                suffixes[label] += 1
+                name = f"{label} ({suffixes[label]})"
+            used.add(name)
+        names[key] = name
+    return names
 
 
 def object_key(value: object) -> str:
@@ -37,7 +54,7 @@ def cause_address(cause: Object) -> str:
 
 
 def cause_label(cause: Object) -> str:
-    return unquote(cause_address(cause)) or "Unnamed element"
+    return cause_address(cause) or "Unnamed element"
 
 
 def member_label(member: Object) -> str:
@@ -47,13 +64,13 @@ def member_label(member: Object) -> str:
 def _place_labels(addresses: Sequence[str]) -> dict[str, str]:
     from ._map import labels
 
-    return dict(zip(addresses, labels([unquote(a) for a in addresses]), strict=True))
+    return dict(zip(addresses, labels(addresses), strict=True))
 
 
 def _pair_label(a: str, b: str, names: dict[str, str]) -> str:
     shown = (names[a], names[b])
     if a != b and shown[0] == shown[1]:
-        shown = unquote(a), unquote(b)
+        shown = a, b
     return " – ".join(sorted(shown))
 
 
@@ -65,7 +82,7 @@ def _selection_label(value: object, *, conjunction: str = "or") -> str:
         if len(choices) > 1:
             return f"{', '.join(choices[:-1])} {conjunction} {choices[-1]}"
         return "".join(choices)
-    return unquote(str(value))
+    return str(value)
 
 
 def failure_kind_facts(model: Model | None) -> dict[str, tuple[str, str, bool]]:
@@ -107,7 +124,7 @@ def failure_kind_facts(model: Model | None) -> dict[str, tuple[str, str, bool]]:
                     ):
                         label = f"all {label}"
                 else:
-                    label = unquote(path)
+                    label = path
                 pick = next(
                     (
                         f"{key} {rule[key]}"
@@ -131,7 +148,7 @@ def failure_kind_labels(
     labels, counts = {}, {}
     duplicates: dict[str, list[str]] = defaultdict(list)
     for path in sorted(kinds | facts.keys()):
-        options = facts.get(path, {(unquote(path), "", True)})
+        options = facts.get(path, {(path, "", True)})
         count = " or ".join(sorted({pick for _, pick, _ in options if pick}))
         selectors = " / ".join(sorted({label for label, _, _ in options}))
         numbered = count and not any(named for _, _, named in options)
@@ -147,7 +164,7 @@ def failure_kind_labels(
     for path, label in labels.items():
         if repeated[label] > 1:
             labels[path] = f"{label} · {path}"
-    return labels
+    return distinct_labels(labels)
 
 
 def combination_groups(row: Observation, indices: tuple[int, ...]) -> dict[str, Object]:
@@ -371,9 +388,9 @@ class FailureGroups:
             element = cause["element"]
             effect = "drops traffic" if cause["effect"] == "drop" else "down"
             if "from" in element:
-                effect += f" from {unquote(element['from'])}"
+                effect += f" from {element['from']}"
                 if "to" in element:
-                    effect += f" to {unquote(element['to'])}"
+                    effect += f" to {element['to']}"
             result.append(f"{caption(self.groups[key])} {effect}")
         return result
 

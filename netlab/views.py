@@ -1903,10 +1903,8 @@ def _object_label(ref: Ref) -> str:
     kind, address = ref
     if isinstance(address, str):
         return f"{kind.title()}: {address}"
-    from ._view_cases import link_name
-
     link, left, right = address
-    return f"{link_name(link)} ({left} ↔ {right})"
+    return f"{link} ({left} ↔ {right})"
 
 
 def _case_choice(
@@ -2446,6 +2444,7 @@ class RunExplorer:
         event: str | None = None,
         loads: bool = False,
         leaf: list | None = None,
+        demand: str | None = None,
         node: str | None = None,
         query: str = "",
         limit: int = 100,
@@ -2460,7 +2459,9 @@ class RunExplorer:
         A run that kept no loads has ``placement_loads`` after convergence: the
         ``question`` with the same failure and, with ``loads``, what it places.
         ``leaf`` adds the path of a demand with its changes, and its row as ``chosen``
-        of ``demands``, also when it loses nothing. ``node`` adds its FIB.
+        of ``demands``, also when it loses nothing. ``demand`` reads a whole demand
+        by name and returns the totals of its expansions in ``demands.whole``.
+        ``node`` adds its FIB.
         ``demands`` has at most ``limit`` rows, those with all the words of
         ``query`` in the name or the ends of the demand. ``healthy`` of a row is
         what the demand receives without failures. ``demands`` and ``nodes`` are
@@ -2475,6 +2476,7 @@ class RunExplorer:
             event=event,
             loads=loads,
             leaf=leaf,
+            demand=demand,
             node=node,
             query=query,
             limit=limit,
