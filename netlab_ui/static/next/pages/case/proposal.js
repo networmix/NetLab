@@ -1,6 +1,7 @@
 // The question over time that a failure needs, while the person fills in what the model leaves out. NetLab names the
 // changes at once. The simulator checks them in a second request, which ends when a value changes or the person leaves.
 import { Draft } from "../../editing/draft.js";
+import { createSeen } from "../../frame/seen.js";
 
 /** All that the pages of a failure show. A study keeps what its file asks for. */
 export const readings = { delivery: true, loads: true, recovery: true };
@@ -21,28 +22,33 @@ const unsettled = ({ changes }) => changes.map(({ path, value }) => {
 });
 
 /**
- * `body` is the question to NetLab with the text of the model, and `first` its answer. `unsaved` tells that the file has
- * another text, so that a question which the text already has needs the check too. `onChange` gets
- * { step, answer, next, problem, again }: `next` is the draft that would be saved, and `step` one of
+ * `body` is the question to NetLab with the text of the model and the files that it is read with, and `first` its answer.
+ * `unsaved` tells that the file has another text, so that a question which the text already has needs the check too.
+ * `holds()` gives the fields and the file as `createSeen` needs them, and `onReady` is called when `ready` can differ.
+ * `onChange` gets { step, answer, next, problem, code }: `next` is the draft that would be saved, and `step` one of
  *   changed   the person changes a value, and nothing that was checked holds;
  *   needed    a value is missing;
  *   asking    NetLab makes the question with the values;
  *   checking  the simulator checks it;
  *   ready     it can be saved and run;
- *   refused   it cannot, because of `problem`. With `again` the same check can still give another answer.
+ *   refused   it cannot, because of `problem`.
  */
-export function createProposal({ body, first, unsaved, request, onChange }) {
-  const { text } = body;
+export function createProposal({ body, first, unsaved, request, holds, onChange, onReady = () => {} }) {
+  const { text } = body, seen = createSeen({ holds, changed: onReady });
   let work = null, state = null;
   const set = next => { state = next; onChange(state); };
   return {
     get state() { return state; },
+    /** Whether what the fields hold was checked and is shown. */
+    get ready() { return state?.step === "ready" && seen.ready; },
+    /** The button: `run({ answer, still })` with { answer, next, body } as `answer`, where `next` was checked with `body`. */
+    act: seen.act,
     /** Ends what goes on, at the moment when a value changes. */
     change() { work?.abort(); set({ ...state, step: "changed" }); },
     /** Goes on with a value for each entry of `first.required`, where anything but a number of 0 or more is missing. */
     async fill(values) {
       work?.abort();
-      const mine = work = new AbortController(), { signal } = mine, { study } = first;
+      const { signal } = work = new AbortController(), { study } = first, asked = holds();
       const given = first.required.map(({ path }, i) => ({ path, value: values[i] }));
       const known = given.filter(({ value }) => Number.isFinite(value) && value >= 0);
       if (known.length < given.length) { set({ step: "needed", answer: first, next: written(text, { changes: [...known, ...unsettled(first)], study }) }); return; }
@@ -62,9 +68,10 @@ export function createProposal({ body, first, unsaved, request, onChange }) {
           signal.throwIfAborted();
         }
         set({ step: "ready", ...now });
+        seen.take(asked, { ...now, body });
       } catch (error) {
         // Another value or the end of the dialog has taken its place.
-        if (!signal.aborted) set({ step: "refused", ...now, problem: error.message, again: ["busy", "cancelled", "timeout"].includes(error.code) });
+        if (!signal.aborted) set({ step: "refused", ...now, problem: error.message, code: error.code });
       }
     },
     end() { work?.abort(); },

@@ -50,7 +50,7 @@ export function segmented(label, choices, chosen, choose) {
  * A form whose problems appear above the buttons. The action returns a message when it cannot go on, and until then
  * the form cannot be sent again.
  */
-export function form(className, children, submit, buttons, action) {
+export function form(className, children, submit, buttons, action, ready = () => true) {
   const problem = element("p", { class: "problem", role: "alert", hidden: "" }), send = element("button", { type: "submit", class: "primary" }, submit);
   const node = element("form", { class: className, novalidate: "" }, ...children, problem,
     element("div", { class: "buttons" }, send, ...buttons));
@@ -60,7 +60,7 @@ export function form(className, children, submit, buttons, action) {
     if (send.disabled) return;
     send.disabled = true;
     let said;
-    try { said = await action(); } finally { send.disabled = false; }
+    try { said = await action(); } finally { send.disabled = !ready(); }
     problem.textContent = said ?? "";
     problem.hidden = !said;
   });
