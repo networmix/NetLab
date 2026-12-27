@@ -834,20 +834,6 @@ def _within(
     )
 
 
-def _measured_runs(rows: Iterable[Observation], metric: str) -> int:
-    """How many records have a case with a weight and this reading."""
-    return len(
-        {
-            row.ref.record_revision
-            for row in rows
-            if row.weight
-            and (metric != "loss" or not _no_traffic(row))
-            and (reading := row.readings.get(metric)) is not None
-            and reading.value is not None
-        }
-    )
-
-
 def _series(
     snapshot: str,
     selection: Object,
@@ -855,6 +841,7 @@ def _series(
     limits: Sequence[Limit],
     observations: list[Observation],
     kind: str,
+    planned: int | None,
 ) -> Object:
     with_traffic = [
         row for row in observations if metric != "loss" or not _no_traffic(row)
@@ -864,10 +851,12 @@ def _series(
     points: dict[Unit, defaultdict[Fraction, Fraction]] = defaultdict(
         lambda: defaultdict(Fraction)
     )
+    measured_runs: set[str] = set()
     for row in with_traffic:
         reading = row.readings.get(metric)
         if reading is not None and reading.value is not None and row.weight:
             points[reading.unit][reading.value] += row.weight
+            measured_runs.add(row.ref.record_revision)
     if len(points) > 1:
         raise ValueError(f"{metric} has more than one unit; select comparable records")
     unit, weights = next(iter(points.items()), (None, {}))
@@ -887,8 +876,13 @@ def _series(
         )
         remaining -= weight
     judgments: dict[bool | None, Fraction] = defaultdict(Fraction)
+    # A decision contributes even when the case has only a recorded minimum.
+    decided_runs: set[str] = set()
     for row in with_traffic:
-        judgments[_past(row, limits)] += row.weight
+        past = _past(row, limits)
+        judgments[past] += row.weight
+        if row.weight and past is not None:
+            decided_runs.add(row.ref.record_revision)
     unresolved = judgments[None]
     share = _past_share(judgments[True], total, unresolved)
     if unresolved and not any(row.ref.timed for row in observations):
@@ -903,11 +897,21 @@ def _series(
         unmeasured_weight=_quantity(total - measured),
         unmeasured_share=_share(total - measured, total),
         points=result,
+        **(
+            {"runs": runs_view(len(measured_runs), planned)}
+            if planned is not None
+            else {}
+        ),
         past=dict(
             weight=_quantity(judgments[True]),
             unmeasured_weight=_quantity(judgments[None]),
             unmeasured_share=_share(judgments[None], total),
             share=share,
+            **(
+                {"runs": runs_view(len(decided_runs), planned)}
+                if planned is not None
+                else {}
+            ),
             table_query=_jump(
                 snapshot, selection, observations, _past_filters(observations, limits)
             ),
@@ -1679,12 +1683,13 @@ def study_view(
                 variant_key=_key(variant),
                 seed=seed,
                 **_series(
-                    study.snapshot, narrowed, metric, active_limits, rows, key[-1]
-                ),
-                **(
-                    {"runs": runs_view(_measured_runs(rows, metric), planned[key[0]])}
-                    if seed is None
-                    else {}
+                    study.snapshot,
+                    narrowed,
+                    metric,
+                    active_limits,
+                    rows,
+                    key[-1],
+                    planned[key[0]] if seed is None else None,
                 ),
             )
         )

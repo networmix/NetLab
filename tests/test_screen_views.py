@@ -1648,7 +1648,9 @@ def test_incomplete_timed_case_bounds_the_volume_but_does_not_rank(
         )
         (series,) = answer["distribution"]["series"]
         assert all(point["value"]["exact"] != "250/1" for point in series["points"])
+        assert series["runs"] == {"used": 0, "planned": 1}
         past = series["past"]
+        assert past["runs"] == {"used": int(proven), "planned": 1}
         assert past["weight"]["approx"] == int(proven)
         assert past["unmeasured_weight"]["approx"] == int(not proven)
         (group,) = answer["failure_kinds"]

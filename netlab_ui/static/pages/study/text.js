@@ -82,6 +82,7 @@ export const text = {
   left: { title: "Left out of the comparison", records: { "record-foreign": "The record is not the one that the study saved", "record-missing": "Record not found", "record-not-published": "Not finished" }, damaged: "The record cannot be read", run: "Run", metrics: "Metrics", reason: "Reason", all: "All" },
   curve: { title: "Available bandwidth", cases: "Share of cases", at: share => `At least ${share} of cases`, other: name => `${name}, other run`, off: amount => `Values are within ${amount} of the exact curve` },
   cases: { metric: "Metric", limit: "Limit", noLimit: "none", number: "Write a plain number", failed: "Failed", all: "All", none: "No case has a value", unknown: "Not recorded", inside: "Failed elements", nobody: "No case of this kind is over the limit", intact: "Nothing failed in these cases", own: "Of its cases", ownTip: "The share of the cases in which this failed that are over the limit.", missing: (name, share) => `${name}: no value in ${share} of cases`,
+    measuredRuns: (used, all) => `${used} of ${all} runs with measured values`,
     undecided: "Threshold undecided", undecidedShare: (name, share) => `${name}: threshold undecided in ${share} of cases`,
     noTraffic: "No traffic offered", noTrafficShare: (name, share) => `${name}: no traffic offered in ${share} of cases`,
     kinds: { occurrences: "By draws", chance: "By probability" } },

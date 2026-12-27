@@ -139,10 +139,12 @@ export function mount(host, app) {
     const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
     async function showRows(answer) {
-      if (!isRowsTab(state.tab) || !answer?.question || answer.missing_selection || state.unanswered
+      if (!isRowsTab(state.tab) || !answer?.question || state.unanswered
         || !parts(answer, state.tab).some(one => one.id === state.tab && !one.reading)) return;
       const design = state.variant === "all" ? null : designOf(answer.variants, state.variant, readKey, same);
       const request = { ...target, ...rowsQuery(state, answer, design), study_rows: true };
+      // An empty selection can lack the timed columns the previous seed sorted by.
+      if (answer.missing_selection) request.sort = [];
       try {
         const rows = await visit.request(tableEndpoint, request);
         const download = rows.progress.running ? null : () => saveCsv({ ...request, snapshot: rows.snapshot });
@@ -362,7 +364,7 @@ export function mount(host, app) {
         download: saveCsv })] }[tab];
     const reading = list.find(one => one.id === tab).reading;
     const content = pending || reading ? [element("p", { class: "note", role: "status" }, text.readingTab)]
-      : answer.missing_selection
+      : answer.missing_selection && !isRowsTab(tab)
         ? [element("p", { class: "note", role: "status" }, text.noSelectedRecords(answer.missing_selection))]
       : unanswered && tab !== "equipment" && (tab !== "overview" || !variants.length)
         ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
@@ -402,6 +404,7 @@ export function mount(host, app) {
     function readingRows() {
       if (rowError) return [element("p", { role: "alert" }, rowError),
         button(text.studyRows.reload, () => app.move(resetRows))];
+      if (answer.missing_selection && rows) return [element("p", { class: "note", role: "status" }, text.noSelectedRecords(rows.runs.planned))];
       return [element("section", { class: "study-list" }, ...rowsPanel(rows, state, {
         timed: currentQuestion?.panel === "time",
         narrow: roomOf() < 600,
