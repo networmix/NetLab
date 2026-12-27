@@ -295,7 +295,12 @@ def test_the_state_before_an_event_holds_until_something_else_changes(solve):
         moment = explorer.failure_moment("edge", run=0, at=at, leaf=["left", 0])
         assert (moment["demands"]["chosen"]["healthy"] is not None) == known
     # Another link fails while the routes still follow the first.
-    _, found = reference(100, ("one", 100), ("two", 130))
+    explorer, found = reference(100, ("one", 100), ("two", 130))
+    assert found["loss"] is None  # At the end of this part nobody knows it.
+    after = explorer.failure_moment(
+        "edge", run=0, at="after", event="100", leaf=["gold", 0]
+    )
+    assert after["demands"]["chosen"]["healthy"] is None
     assert found["until"] == {"at": 130, "kind": "changed"}
     assert [one["end"] for one in found["course"]] == [130]
     _, found = reference(150, ("one", 100), ("two", 150))

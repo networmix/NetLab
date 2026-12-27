@@ -1,3 +1,4 @@
+import { sourceFieldLabel } from "../../editing/source-labels.js";
 // What differs between the runs of a model: a field with a value for each variant, the panel of a comparison with its
 // variants or values, and the metrics that the runs are compared by.
 import { button, choose, dialog, element, field, form, input, select } from "../../frame/controls.js";
@@ -82,7 +83,7 @@ export function createCompare(desk) {
   /** Every field of the file that has one value: [its path, the value, its name for a person]. */
   function open() {
     const found = [], draft = read(), take = (path, value, label) => { if (scalar(value) && value !== undefined && !study.variableOf(value)) found.push([path, value, label]); };
-    const called = (path, key) => desk.schema?.specOf([...path, key])?.label ?? text.words(key);
+    const called = (path, key) => sourceFieldLabel(desk.schema, [...path, key]);
     const inside = (path, record, label) => { for (const [key, one] of Object.entries(record ?? {})) if (one && typeof one === "object" && !Array.isArray(one)) inside([...path, key], one, `${label}, ${called(path, key)}`); else take([...path, key], one, `${label}: ${called(path, key)}`); };
     (draft.value(["recipe"]) ?? []).forEach((one, i) => { for (const [name, facts] of Object.entries(one ?? {})) if (name !== "add" && facts && typeof facts === "object") inside(["recipe", i, name], facts, text.record.step(i + 1)); });
     for (const part of ["links", "nodes"]) for (const [name, one] of Object.entries(draft.value(["network", part]) ?? {})) inside(["network", part, name], one, name);

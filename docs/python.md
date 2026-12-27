@@ -419,6 +419,14 @@ time run both the writer and the reader compare the horizon, the quiet time and 
 precision with the model. A valid partial time run can be read for the period that it
 covers, but has no reuse key.
 
+Use `run.model_text` to read the exact authored text of a saved run. For a study
+use `plan.model_text(row)` for a named row or `plan.model_text()` when there is
+one archived source. The plan archives a file-backed SDK model from its
+published record. These methods return `None` when no archived text is
+available for the requested source. `model_text_changes(recorded, current)`
+accepts text or UTF-8 bytes and returns the differing written values with their
+paths. It ignores presentation such as line endings and comments.
+
 A file that `read_run` or `read_header` refuses raises `RecordError`, a `ValueError` whose `issue` has
 the reason as a code in `rule`:
 
@@ -835,6 +843,11 @@ demand, head and tail. The plan and the summary both use `pair_requested` and
 `pair_planned` for the totals of all demands on these LSPs. `lsps` and `lsps_up`
 give the number of LSPs and how many are up. See [how a controller lays
 LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
+
+For a `loss_over_time` question `shown` is the run that the line describes, and
+`largest_loss` the greatest loss of all runs as a [combined
+reading](#combine-readings-when-some-are-unknown), with the run as `ref`. If some runs
+stopped early, its `bound` is `at_least`.
 
 A maximum scale states `fit`: `largest`, `at_least`, `none` or `every_multiple`. Its
 `bottleneck` is `None` if no step of the search stopped the healthy network. Otherwise
@@ -1520,17 +1533,23 @@ each. `coverage` counts for each metric the pairs that have a difference.
 
 An answer has the status of both sides, `metrics` and, where available, readings by
 case. A reading has `before`, `after`, `delta` and `reason`, and exact values are
-fractions as text with a unit. Check `delta` before you use it: it is null if [the two
+fractions as text with a unit. A value with `"bound": "at_least"` is only a lower bound,
+because a run stopped early or a case has no answer. Check `delta` before you use it: it is null if [the two
 values cannot be subtracted](cli.md#when-there-is-no-difference), and a missing answer
-never counts as zero.
+never counts as zero. `compared_cases` counts the cases in
+which at least one result has a difference, 0 included, as `known` of `total`. The weight of
+a case is not a result.
 
 A `placement` has the largest reading over its failures as `largest.lost_share`,
 `largest.excused`, `largest.path_stretch` and, if nothing is lost and the loads were
-kept, `largest.utilization`. A `loss_over_time` question has `largest.during.lost_share`,
-the greatest loss at any moment while routes change, and `largest.end.lost_share`, that
-at the end of the runs whose routes came to rest. Its `cases` are the runs with one
-failure from start to end. They are matched by what fails, or by the number of the draw
-if the demand is drawn. A run is left out if another one of the question fails the same.
+kept, `largest.utilization`. A `loss_over_time` question has
+`largest.during.lost_share`, the greatest loss at any moment while routes change, and
+`largest.end.lost_share`, that at the end of the runs whose routes came to rest.
+`largest.convergence` is the longest time from an event until the last change of a route
+that it caused, and a run in which no route changed has none. With several events in a
+run it needs `recovery` in the record. Its `cases` are the runs with one failure from
+start to end. They are matched by what fails, or by the number of the draw if the demand
+is drawn. A run is left out if another one of the question fails the same.
 
 Two files that you name are compared whatever they are called. If you have both runs
 open, `netlab.views.compared_failures(before, after)` puts the same readings at the

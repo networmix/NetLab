@@ -10,7 +10,7 @@ import { readAddress } from "../../frame/address.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf } from "../../map/network.js";
-import { savedFileLabels } from "../results/labels.js";
+import { nameSavedFiles, savedFileLabels } from "../results/labels.js";
 import { comparePicker } from "../study/compare-picker.js";
 import { lossChart, lossLegend, timeOnAxis } from "./chart.js";
 import { text } from "./text.js";
@@ -475,14 +475,18 @@ export function mount(host, app) {
       try {
         const { files } = await visit.request("/results", { model: null });
         if (files.some(one => one.name === address.record)) {
-          const names = savedFileLabels(files, { stem: true });
-          const options = files.filter(one => one.name !== address.record)
-            .map(one => [one.name, names.get(one.name) ?? one.name]);
           const failures = data.studies.find(item => item.index === data.study)?.name || null;
-          compare.replaceChildren(comparePicker(options, null, versus => {
-            if (versus) app.open("study", { record: address.record, revision: data.revision,
-              question: address.question, failures, versus });
-          }));
+          const nameOptions = differences => {
+            const names = savedFileLabels(files, { stem: true, differences });
+            const options = files.filter(one => one.name !== address.record)
+              .map(one => [one.name, names.get(one.name) ?? one.name]);
+            compare.replaceChildren(comparePicker(options, null, versus => {
+              if (versus) app.open("study", { record: address.record, revision: data.revision,
+                question: address.question, failures, versus });
+            }));
+          };
+          nameOptions();
+          nameSavedFiles(visit, files, nameOptions);
         }
       } catch (error) {
         if (error.name === "AbortError" || error.code === "record_changed") throw error;

@@ -66,6 +66,7 @@ text and `approx` a number for display.
 | --- | --- |
 | `lost 250 Mb, stable from 50 ms` | The final stable interval starts at 50 ms. Stable forwarding can still lose traffic. |
 | `no loss` | Every run reached its horizon without loss. Traffic is excused and not lost while its own source or destination is down. |
+| `no loss, all traffic excused`, `no traffic offered` | No run had traffic that it could lose. The run needs its recorded delivery to say so. |
 | `lost 200 Mb by 40 ms, no stable interval` | The run reached its horizon of 40 ms with status `deadline_exceeded`. The loss is complete, but forwarding was still changing or had not been stable for `quiet_time`. |
 | `no answer: lost 250 Mb by 50 of 100 ms, then budget_exceeded` | The run stopped early. The volume covers only the first 50 ms. |
 | `no answer: nothing covered, gate_refused` | The run stopped before it covered any time. |
@@ -74,7 +75,9 @@ If the question has several runs, the line describes the one that lost the most 
 names it, as in `(worst: case 1 under all, link A-B down)`. The names after the case are
 its failures, including outages and random faults during the run. A control run does not
 count. If any run stopped early, the worst one is not known. The line then says how many
-are incomplete and describes the first of them. The average over the runs is not
+are incomplete and describes the first of them. If another run is known to have lost more,
+a line such as `the worst run lost at least 775 Mb (case 3, link bc down)` follows. It
+counts what each stopped run lost until it stopped. The average over the runs is not
 printed, but Python has it as `TimeStudy.weighted_loss`.
 
 The next line says how long traffic was lost:
@@ -84,6 +87,7 @@ The next line says how long traffic was lost:
 | `lost for 50 ms, at most 5 Gb/s` | The run recorded its delivery. The time is that in which any demand lost traffic, and the rate is the greatest of all demands together. |
 | `lost for 2 s` | Only one demand lost traffic. The answer has no rate, because the delivery was not recorded. |
 | `2 demands lost traffic, gold the longest: 15 s` | The answer has the time of each demand. Recording delivery gives the time and the rate for all of them together. |
+| `lost for 50 ms until then, at most 5 Gb/s` | The run stopped early. What came after that is not known. |
 
 `TimeRun.short_time` has the time of each demand.
 

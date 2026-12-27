@@ -7,7 +7,7 @@ import netlab_model as nm
 import pytest
 import yaml
 
-from netlab import run
+from netlab import TimeSelection, run
 from netlab._view_summary import loss_text, time_run_lines
 from netlab.results import TimeRun
 from netlab.views import _number, outcome_view, summary_view
@@ -155,25 +155,36 @@ def test_a_time_run_does_not_deny_its_planned_maintenance():
 
 
 @pytest.mark.parametrize(
-    ("budget", "changes", "where"),
+    ("budget", "changes", "where", "known"),
     [
-        (6, {}, ""),
+        (6, {}, "", []),
         # The larger loss of all links is complete after nine events.
         (
             9,
             TWO_FAILURES,
             " (1 of 2 runs incomplete, first: case 1 under node, node B down)",
+            [
+                "the worst run lost at least 1000 Mb (case 1 under all, "
+                "link A-B down, link A-C down, link B-D down and 1 more)"
+            ],
         ),
     ],
 )
-def test_an_incomplete_run_leaves_no_answer(monkeypatch, budget, changes, where):
+def test_an_incomplete_run_leaves_no_answer(monkeypatch, budget, changes, where, known):
     solve = frontend.run
     monkeypatch.setattr(
         frontend, "run", lambda *a, **options: solve(*a, event_budget=budget, **options)
     )
     text = "no answer: lost 250 Mb by 50 of 100 ms, then budget_exceeded"
     result = answered("timed_loads", changes)
-    assert answer_text(result, "timed") == [text + where, "lost for 50 ms"]
+    lines = [text + where, "lost for 50 ms until then", *known]
+    assert answer_text(result, "timed") == lines
+    (question,) = summary_view(result)["questions"]
+    largest = question["largest_loss"]
+    assert largest["bound"] == "at_least" and not largest["complete"]
+    assert largest["known"] == len(known) and largest["total"] == len(known) + 1
+    assert largest["value"]["approx"] == (1000 if known else 250)
+    assert largest["reason"] == "1 stopped at 50 of 100 ms (budget_exceeded)"
     view = outcome_view(result["timed"], detail=True)
     study, run = view["shown_run"].values()
     assert not view["time_studies"][study]["runs"][run]["complete"]
@@ -281,3 +292,26 @@ def test_the_line_of_several_runs_states_its_role_and_causes():
     shown, text = question["shown"], question["text"][0]
     assert (len(shown["causes"]), shown["causes_omitted"]) == (3, 3)
     assert f"{', '.join(shown['causes'])} and 3 more)" in text
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"demands/d/rate": 0}, "no traffic offered"),
+        ({"failures/cut": {"nodes": "A"}}, "no loss, all traffic excused"),
+        ({f"{ASKED}/failures": None}, "no loss"),
+        # Only one of the two runs has all of its traffic excused.
+        (
+            {
+                "network/links/A-C/metric": 5,
+                "failures/a": {"nodes": "A"},
+                "failures/spare": {"links": "A-C"},
+                f"{ASKED}/failures": ["a", "spare"],
+            },
+            "no loss",
+        ),
+    ],
+)
+def test_no_loss_says_whether_traffic_was_offered(changes, expected):
+    result = answered("timed_loads", changes, time_outputs=TimeSelection(delivery=True))
+    assert answer_text(result, "timed") == [expected]

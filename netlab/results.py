@@ -2688,6 +2688,17 @@ class Run(Mapping[str, Outcome]):
         return None if self._record is None else self._record["content_sha256"]
 
     @property
+    def model_text(self) -> str | None:
+        """The exact UTF-8 source of the run, when retained in its record."""
+        from .run_record import _model_text
+
+        return (
+            None
+            if self._record is None
+            else _model_text(self._record.get("provenance", {}))
+        )
+
+    @property
     def provenance(self) -> Mapping[str, object] | None:
         """Recorded provenance metadata, without the embedded model and table bodies."""
         if self._record is None or "provenance" not in self._record:

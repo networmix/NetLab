@@ -1,6 +1,7 @@
 // The frame around the pages: the header with the file, the sections and the actions of the page, the notice and the
 // status line. It turns an address into a page and its state. See dev/ARCHITECTURE.md for what a page gives back.
 import { tupleKey } from "../identity.js";
+import { chosenFileAddress } from "../pages/model/inputs.js";
 import { savedFileLabels } from "../pages/results/labels.js";
 import { button, dialog, element, focusOn, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
@@ -42,9 +43,10 @@ export async function openFrame(root, { transport, files, pages }) {
       const now = resultAction();
       if (now?.disabled && (now.waits ?? now.about)) say(now.waits ?? now.about); else press("run");
     },
+    restore: restoreRunModel, say,
   });
   const recordNotices = element("div", { class: "record-notices" }, replacement, inputVersions.root);
-  const showsVersions = new Set(["results", "case", "study"]);
+  const showsVersions = new Set(["results", "case", "study", "run"]);
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
   const runSeconds = element("span", { role: "timer" });
   let ticker = null;
@@ -586,6 +588,32 @@ export async function openFrame(root, { transport, files, pages }) {
     const sheet = dialog(text.leave.title, explanation ? element("div", {}, element("p", {}, explanation), buttons) : buttons);
     if (keep) sheet.addEventListener("cancel", event => { event.preventDefault(); stay(); });
     return sheet;
+  }
+
+  function restoreRunModel(visit, saved) {
+    if (visit !== stage.visit) return;
+    leaving(() => attempt(async () => {
+      if (visit !== stage.visit) return;
+      const name = saved.source?.id && !/\.json$/i.test(saved.source.name) ? saved.source.name : null;
+      if (name) {
+        const inputs = chosenFileAddress(saved.source.read, files.beside(name));
+        await go("model", { file: name, left: "yaml", ...inputs }, { again: true, discard: true });
+        if (stage.page !== "model" || draft.file !== name) return;
+      }
+      if (!name || draft.size !== null) {
+        if (saved.source?.folder_source && !files.project.launch_file) {
+          await files.openFolder(saved.source.folder_source, visit);
+          if (stage.visit !== visit) return;
+        }
+        draft.start();
+        const inputs = chosenFileAddress(saved.source?.read, files.beside(null));
+        await go("model", { left: "yaml", ...inputs }, { again: true, discard: true });
+        if (stage.page !== "model" || draft.file !== null) return;
+      }
+      model.restoreRunText(saved.text);
+      if (saved.changed_inputs.length) say(saved.changed_inputs.map(one => one.current === null
+        ? text.record.inputUnavailable(one.name) : text.record.inputChanged(one.name)).join(" · "));
+    }));
   }
 
   // Keys -----------------------------------------------------------------------------------------------------

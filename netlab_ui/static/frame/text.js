@@ -23,6 +23,8 @@ export const text = {
   },
   record: {
     modelChanged: "The model has changed since this run.", sameModel: "Open the run of this model", again: "Run again",
+    restore: "Use the model of this run", inputChanged: name => `${name} has changed since this run`,
+    inputUnavailable: name => `${name} is unavailable`,
     changed: "Records changed after this link was made", current: "Show current records",
     status: { refused: "Run refused", timeout: "Run timed out", failed: "Run failed", not_answered: "Run not answered" },
     noQuestions: "The model has no questions.", addQuestion: "Add a question", whereToAdd: "To add a question, open the model and use + in Questions.", model: "Open the model",

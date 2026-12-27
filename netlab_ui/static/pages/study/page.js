@@ -8,7 +8,7 @@ import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
-import { runLabels, savedFileLabels } from "../results/labels.js";
+import { nameSavedFiles, savedFileLabels, watchRunLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
 import { apart, comparison, least, leftOut, pairedReadings, readingTable, updateNetworkDifferences } from "./compare.js";
 import { comparePicker } from "./compare-picker.js";
@@ -190,7 +190,9 @@ export function mount(host, app) {
     }
     try {
       const { files: savedFiles } = await visit.request("/results", { model: null });
-      draw({ ...drawn, savedNames: savedFileLabels(savedFiles, { stem: true }) });
+      const nameSaved = differences => draw({ ...drawn, savedNames: savedFileLabels(savedFiles, { stem: true, differences }) });
+      nameSaved();
+      nameSavedFiles(visit, savedFiles, nameSaved);
     } catch (error) {
       if (error.name === "AbortError" || error.code === "record_changed") throw error;
     }
@@ -218,14 +220,7 @@ export function mount(host, app) {
       if (tab !== "overview" || !visit.record.source?.name) return;
       try {
         const { files: saved } = await visit.request("/results", { model: visit.record.source.name });
-        let marked = null;
-        const name = () => draw({ ...drawn, runNames: new Map(runLabels(saved, marked)) });
-        name();
-        // The frame reads the model on disk, again when the person comes back to the window. The numbers do not wait.
-        visit.modelRead = now => {
-          const model = now(saved);
-          if (model !== marked) { marked = model; name(); }
-        };
+        watchRunLabels(visit, saved, names => draw({ ...drawn, runNames: new Map(names) }));
       } catch (error) {
         if (error.name === "AbortError") throw error;
       }

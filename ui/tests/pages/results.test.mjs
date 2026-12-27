@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { recordedDifference } from "../../../netlab_ui/static/editing/source-labels.js";
 import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/address.js";
 import { createInputVersions, recordNotice, recordNotices, recordStatus } from "../../../netlab_ui/static/frame/record.js";
 import { createVisit } from "../../../netlab_ui/static/frame/visit.js";
@@ -1020,6 +1021,16 @@ test("a run of an earlier model says so and leads to the run of the model as it 
   assert.match((await notice([change("a.yaml", null)])).line, /^a\.yaml · .* unavailable$/);
   assert.match((await notice([change("map.csv", "sha256:now")])).line, /^map\.csv · /);
   assert.deepEqual(runLabels(saved, "sha256:now").map(([name, label]) => [name, label.endsWith("as the model is now")]), [["new/plan.json", true], ["old/plan.json", false]]);
+  const libraryChanged = runLabels([{ ...saved[0], id: "new" }], "sha256:now", new Map([["new", "parts.yaml changed"]]));
+  assert.match(libraryChanged[0][1], /^parts\.yaml changed · /);
+});
+
+test("saved run names use Model's wording for failures and sizing in a recipe", () => {
+  const changed = (path, recorded) => recordedDifference(null, { path, recorded, status: "changed" });
+  assert.equal(changed(["recipe", 7, "add", "failures", "mix", "modes", 3, "failures", 0, "links"], "*"),
+    "mix: Links fail whole");
+  assert.equal(changed(["recipe", 4, "sizing", "headroom"], 1.5), "Headroom 1.5");
+  assert.equal(changed(["study", "vars", "cap"], [8, 10, 16]), "cap: 8, 10, 16");
 });
 
 test("each check of the inputs tells the page which model is on disk, and none is marked while nobody knows", async () => {
