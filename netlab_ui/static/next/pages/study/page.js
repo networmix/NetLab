@@ -14,12 +14,7 @@ export function mount(host, app) {
   async function show(state, visit) {
     host.replaceChildren(upLink(app, up(without(state, "variant")), text.back),
       element("h1", {}, state.record ?? text.none), tabs(app, "study", list, { label: text.parts }));
-    if (!await visit(openRecord(app, host, state.record, visit)) || !state.record) return;
-    const { missing_publications: paths } = await visit.request("/screens/study", { selection: {} });
-    if (paths?.length) host.append(element("details", { class: "note" },
-      element("summary", {}, text.missingPublications(paths.length)),
-      element("p", {}, text.lookedBeside),
-      element("ul", {}, ...paths.map(path => element("li", {}, element("code", {}, path))))));
+    await visit(openRecord(app, host, state.record, visit));
   }
   return { show, up };
 }
