@@ -412,11 +412,15 @@ An action acts on what the person sees. `frame/seen.js` keeps the last answer th
 fields, the text and the file revision that it was asked about. `ready` compares them with what the page holds at that
 moment, so a page asks it at the event that changed a field and switches its buttons off there. `take` refuses an answer
 about earlier fields. `drop` ends an answer whose library or other file has changed on disk. A button calls
-`act(run)`: a press while the action is off does nothing, also later, and one action runs at a time.
+`act(run)`: a press while the action is off does nothing, also later, and one action runs at a time. An action that needs
+no check gives `itself()`, and what the page holds at the press is then the answer. The model page has one of each: Run
+waits for the check, and Save needs only the whole text and its file, so that a person can always keep their work.
 
 `frame/send.js` is the only way of a page to save or run a model, as `app.save` and `app.run`. Both take what `act` gave
-to the action. They send the text of the shown answer and the versions of the files that it was read with, and nothing
-when the page holds something else by then. The server compares the versions once more before it writes.
+to the action. They send the text of that answer, with the versions of the files that it was read with when it was
+checked, and nothing when the page holds something else by then. The server compares the versions once more before it
+writes. A save asks with `check: false`: the server writes the text without building it, and the request does not queue
+behind a check. A check that was under way then names the version before the save, and `check.js` asks again.
 
 `app.draft` is the open model with its text, for every page. Only the model page changes
 it, and saves it with `draft.save`, which keeps what was written or opened in the

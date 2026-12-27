@@ -21,7 +21,7 @@ test("a save and a run send the checked text and the versions of the check", asy
   draft.edit("b");
   seen.take(holds(), { text: "b", read });
   await seen.act(async mine => { await send.save(mine); await send.run(mine, { study: false, settings: { questions: [] } }); })();
-  assert.deepEqual(sent, [["/save", { id: "A", text: "b", revision: "1", ...read }], ["/jobs", { model: { id: "A", revision: "2", ...read, questions: [] } }]]);
+  assert.deepEqual(sent, [["/save", { id: "A", text: "b", revision: "1", ...read, check: false }], ["/jobs", { model: { id: "A", revision: "2", ...read, questions: [] } }]]);
   assert.equal(draft.changed, false);
   assert.equal(seen.ready, true);
 });
@@ -72,6 +72,6 @@ test("a new file gets the checked text and its own address", async () => {
   const { sent, draft, seen, holds, send } = await page(() => ({ id: "B", path: "B.yaml", revision: "9" }));
   seen.take(holds(), { text: "a", read });
   await seen.act(mine => send.save(mine, { name: "B.yaml" }))();
-  assert.deepEqual(sent, [["/save", { name: "B.yaml", text: "a", new_model_prefix: "p" }]]);
+  assert.deepEqual(sent, [["/save", { name: "B.yaml", text: "a", new_model_prefix: "p", check: false }]]);
   assert.deepEqual([draft.file, draft.id, seen.ready], ["B.yaml", "B", true]);
 });

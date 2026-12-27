@@ -5,8 +5,11 @@ import { readWith } from "./inputs.js";
 
 /** How many runs of a study are built after each change. */
 const most = 40;
-/** What an answer depends on, without the list of files that may serve it. */
-export const subjectOf = ({ text, id, revision, row, upto, chosen, opening }) => ({ text, id, revision, row, upto, chosen, opening });
+/**
+ * What an answer depends on, without the list of files that may serve it. A save gives the file another version and keeps
+ * the text, so the answer stays. Another program that changes the file is noticed by the server.
+ */
+export const subjectOf = ({ text, id, row, upto, chosen, opening }) => ({ text, id, row, upto, chosen, opening });
 /** What tells one question from another. */
 export const keyOf = question => JSON.stringify(subjectOf(question));
 const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
@@ -18,12 +21,23 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  * { issues, read } for a text that NetLab refuses, with the versions of the files that it was read with, and the question. `onWait` is called when a question begins or ends,
  * and `onStale` when one of those files has another version now. The other runs of a study are built one after another, and
  * so is the whole of a recipe that stops after a step. `onRow(row, issue)` tells of each, with null for a good one. The server stops
- * such a build when anything else is asked, and then it is asked for again.
+ * such a build when anything else is asked, and then it is asked for again. `saving()` is the save that is under way, or null.
  */
-export function createCheck(request, question, { onAnswer, onWait, onRow, onStale }) {
+export function createCheck(request, question, { onAnswer, onWait, onRow, onStale, saving = () => null }) {
   let round = 0, read = null, wanted = null, answered = null, timer = null, busy = false;
 
-  async function ask({ text, id, revision, row, upto, files, chosen }, path = "/preview/drawing") {
+  /**
+   * Asks about a text, with the version that its file has now. A save during the reading gives the file another version, and
+   * NetLab then refuses the reading, which says nothing about the text. So the same is asked again.
+   */
+  async function ask(asked, path) {
+    const { revision } = question(), said = await answerTo({ ...asked, revision }, path);
+    if (!said.issues) return said;
+    await saving()?.catch(() => {});
+    return question().revision !== revision && keyOf(asked) === keyOf({ ...question(), row: asked.row, upto: asked.upto }) ? ask(asked, path) : said;
+  }
+
+  async function answerTo({ text, id, revision, row, upto, files, chosen }, path = "/preview/drawing") {
     if (blank(text)) return { answer: emptyAnswer(), read: null };
     let read = null;
     try {

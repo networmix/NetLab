@@ -58,7 +58,7 @@ export function createWork(host, app) {
   const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
-  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, options = standard;  // `wanted` is what a change selects once it is drawn.
+  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, saving = null, options = standard;  // `wanted` is what a change selects once it is drawn.
   const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
 
   const source = createSource(textHost, said => {
@@ -160,9 +160,12 @@ export function createWork(host, app) {
   /** The routes over cables between two places. `known` gives those that need no waiting. */
   desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [] };
   /** Whether a field of the panel has a value that is not in the text. */
-  const unfinished = () => changing > 0 || forms.asking || Boolean(typing?.isConnected) || side.querySelector(":invalid") !== null;
-  const seen = createSeen({ holds: () => subjectOf(question()), unfinished, changed: () => app.refresh() });
+  const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || forms.asking || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
+  const seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || unfinished(), changed: () => app.refresh() });
+  // A save needs only the whole text and its file, so that a person can always keep their work.
+  const written = () => ({ text: draft.text, id: draft.id, opening: draft.opening }), kept = createSeen({ holds: written, unfinished: () => seen.acting || halfway(), changed: () => app.refresh(), itself: () => ({ text: draft.text, read: null }) });
   const check = createCheck(app.request, question, {
+    saving: () => saving,
     onStale() { ways.forget(); forms.close(); seen.drop(); },
     onWait: () => app.refresh(),
     onRow(at, issue) { built.set(at, issue); if (issue && !desk.partial) paint(); else app.refresh(); },
@@ -319,15 +322,20 @@ export function createWork(host, app) {
 
   /** What a button does with the model that is checked and on the page. The server refuses a version of a file that is not the one of the check, and then the page checks again. */
   const act = run => seen.act(async (mine, visit) => {
-    try { await run(mine, visit); } catch (error) {
+    try { await (saving = run(mine, visit)); } catch (error) {
       const changed = error.code === "conflict" ? await check.look() : [];
       throw changed.length ? new Error(text.run.changed(changed.join(", "))) : error;
-    } finally {
-      // The text was changed while it was saved, and its check was asked with the version of the file before.
-      if (!mine.still({ id: draft.id, revision: draft.revision })) check.start();
     }
   });
-  const onSave = act((mine, visit) => save(app, mine, visit)), onRun = act((mine, visit) => run(app, mine, options, visit)), onCopy = act((mine, visit) => saveCopy(app, mine, visit));
+  const onRun = act((mine, visit) => run(app, mine, options, visit));
+  /** Saves the text on the page. A field that is being typed in is left first, so that its value is in the text. */
+  const keep = run => visit => {
+    typing?.blur();
+    if (kept.ready) return saving = kept.act(run)(visit);
+    if (!kept.acting && !seen.acting) app.say(text.held.field);
+    return undefined;
+  };
+  const onSave = keep((mine, visit) => save(app, mine, visit)), onCopy = keep((mine, visit) => saveCopy(app, mine, visit));
 
   const rowName = at => { const { coordinates, name } = desk.view.rows[at]; return Object.values(coordinates).join(", ") || name; };
   /** The state of the runs that are not on the screen. */
@@ -340,13 +348,13 @@ export function createWork(host, app) {
 
   return {
     show,
-    menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: onCopy, disabled: !seen.ready }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],
+    menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: onCopy, disabled: !kept.ready }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],
     actions() {
       const { answer } = seen, waits = answer ? null : unfinished() ? text.held.field : text.held.check, problem = answer ? obstacle(answer) : waits, some = answer && !answer.study && chosen(answer, options);
       return [
         { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo"), run: source.undo },
         { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
-        { id: "save", label: text.actions.save, disabled: !draft.changed || !answer, waits: draft.changed ? waits : null, about: draft.changed ? waits : null, run: onSave },
+        { id: "save", label: text.actions.save, disabled: !(draft.changed || typed()) || !kept.ready, waits: halfway() ? text.held.field : null, run: onSave },
         {
           id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true,
           about: problem ?? (some ? text.run.some(some.length, answer.questions.length) : text.run.tip), disabled: app.running || problem !== null, waits, run: onRun,

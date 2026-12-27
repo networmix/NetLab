@@ -2504,22 +2504,26 @@ blueprints:
     links: {up: {ends: [leaf, spine], capacity: 10}}
 """
 
+ACTIONS_OTHER = "network: {nodes: {a: {}}}\n"
+
 
 def check_model_actions(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
-    """No action of the model page starts from what the page does not show yet."""
+    """Run waits for the check of what the page shows, and Save needs only its text."""
     for width in (1280, 390):
         project = root / f"model-actions-{width}"
         project.mkdir()
         (project / "m.yaml").write_text(ACTIONS_MODEL, encoding="utf-8")
         (project / "lib.yaml").write_text(ACTIONS_LIBRARY, encoding="utf-8")
+        (project / "other.yaml").write_text(ACTIONS_OTHER, encoding="utf-8")
         with workspace(
             browser,
             entrypoint,
             root / f"model-actions-{width}-home",
             project,
-            refusals=("/api/v1/save", "/api/v1/preview/drawing"),
+            # A check that a save overtakes names the version before it.
+            refusals=("/api/v1/save", *["/api/v1/preview/drawing"] * 2),
             address="/next#/model?file=m.yaml&libraries=lib.yaml&left=yaml",
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
@@ -2551,9 +2555,9 @@ def model_actions(page: Page, project: Path) -> None:
     def hold(path: str) -> None:
         holding.add(path)
 
-    def wait_held() -> None:
+    def wait_held(count: int = 1) -> None:
         for _ in range(WAIT // 50):
-            if held:
+            if len(held) >= count:
                 return
             page.wait_for_timeout(50)
         raise AssertionError("The page did not ask for a check")
@@ -2564,17 +2568,16 @@ def model_actions(page: Page, project: Path) -> None:
             held.pop(0).continue_()
 
     def press_nothing() -> None:
-        """Press every action while the check is held, and release its answer."""
+        """Press Run while the check is held, and release its answer."""
         wait_held()
         before = len(sent)
-        for action in actions.values():
-            expect(action).to_be_disabled()
-            action.evaluate("node => node.click()")
-        page.keyboard.press("ControlOrMeta+s")
+        expect(actions["run"]).to_be_disabled()
+        actions["run"].evaluate("node => node.click()")
+        expect(actions["save"]).to_be_enabled()
         page.locator("[data-action=file]").click()
         expect(
             page.get_by_role("menuitem", name="Save a copy", exact=True)
-        ).to_be_disabled()
+        ).to_be_enabled()
         page.keyboard.press("Escape")
         release()
         expect(status).not_to_contain_text("Checking")
@@ -2591,6 +2594,65 @@ def model_actions(page: Page, project: Path) -> None:
     page.keyboard.insert_text("# one\n")
     press_nothing()
 
+    # Save writes the text of the page while its check is held.
+    file, other = project / "m.yaml", project / "other.yaml"
+    before = len(sent)
+    hold(drawing)
+    editor.click()
+    page.keyboard.press("ControlOrMeta+Home")
+    page.keyboard.insert_text("# two\n")
+    wait_held()
+    with page.expect_response("**/api/v1/save"):
+        actions["save"].click()
+    written = "# two\n# one\n" + ACTIONS_MODEL
+    assert file.read_text(encoding="utf-8") == written
+    expect(status).to_contain_text("Saved")
+    expect(status).to_contain_text("Checking")
+    expect(actions["run"]).to_be_disabled()
+    editor.click()
+    page.keyboard.press("ControlOrMeta+Home")
+    page.keyboard.insert_text("# [\n")
+    with page.expect_response("**/api/v1/save"):
+        page.keyboard.press("ControlOrMeta+s")
+    written = "# [\n# two\n# one\n" + ACTIONS_MODEL
+    assert file.read_text(encoding="utf-8") == written
+    page.evaluate(
+        """() => {
+          window.errorsShown = [];
+          new MutationObserver(() => {
+            const said = document.querySelector(".issues").textContent;
+            if (said) window.errorsShown.push(said);
+          }).observe(document.querySelector(".issues"), { childList: true });
+        }"""
+    )
+    release()
+    expect(actions["run"]).to_be_enabled()
+    # The held check named the version of the file before the save, and the page asks
+    # again without showing that refusal.
+    assert page.evaluate("() => window.errorsShown") == []
+    assert sent[before:] == ["save", "save"], sent[before:]
+
+    # Another file is being opened: nothing is saved, neither there nor here.
+    editor.click()
+    page.keyboard.press("ControlOrMeta+Home")
+    page.keyboard.insert_text("# three\n")
+    expect(actions["save"]).to_be_enabled()
+    hold("/api/v1/source")
+    page.evaluate("() => { location.hash = '#/model?file=other.yaml&left=yaml'; }")
+    page.get_by_role("button", name="Discard them", exact=True).click()
+    wait_held()
+    expect(actions["save"]).to_be_disabled()
+    actions["save"].evaluate("node => node.click()")
+    page.keyboard.press("ControlOrMeta+s")
+    release()
+    expect(editor).to_contain_text("nodes: {a: {}}")
+    expect(status).to_contain_text("1 node")
+    page.wait_for_timeout(300)
+    assert sent[before:] == ["save", "save"], sent[before:]
+    assert file.read_text(encoding="utf-8") == written
+    assert other.read_text(encoding="utf-8") == ACTIONS_OTHER
+    file.write_text(ACTIONS_MODEL, encoding="utf-8")
+
     base = page.url.split("#", 1)[0]
     page.evaluate(
         "address => { location.hash = address; }",
@@ -2600,11 +2662,24 @@ def model_actions(page: Page, project: Path) -> None:
     expect(rate).to_have_value("3")
     expect(actions["run"]).to_be_enabled()
     rate.fill("4")
-    for action in actions.values():
-        expect(action).to_be_disabled()
+    expect(actions["run"]).to_be_disabled()
     hold(drawing)
     rate.press("Tab")
     press_nothing()
+    # Save takes the value of the field that is open.
+    rate.fill("6")
+    hold(drawing)
+    hold("/api/v1/save")
+    page.keyboard.press("ControlOrMeta+s")
+    wait_held(2)
+    with page.expect_response("**/api/v1/save"):
+        held.pop(0).continue_()
+    assert "rate: 6" in file.read_text(encoding="utf-8")
+    release()
+    expect(actions["run"]).to_be_enabled()
+    rate.fill("4")
+    rate.press("Tab")
+    expect(actions["run"]).to_be_enabled()
 
     hold(drawing)
     changed = ACTIONS_LIBRARY.replace("count: 2", "count: 1")
@@ -2615,12 +2690,13 @@ def model_actions(page: Page, project: Path) -> None:
     press_nothing()
     expect(status).to_contain_text("2 nodes")
 
-    # The library changes and the page has not noticed: the server refuses the save.
+    # The library changes and the page has not noticed: the server refuses the run.
+    written = file.read_text(encoding="utf-8")
     (project / "lib.yaml").write_text(ACTIONS_LIBRARY, encoding="utf-8")
     hold(drawing)
-    actions["save"].click()
+    actions["run"].click()
     expect(page.locator(".notice")).to_contain_text("lib.yaml changed")
-    assert (project / "m.yaml").read_text(encoding="utf-8") == ACTIONS_MODEL
+    assert file.read_text(encoding="utf-8") == written
     press_nothing()
 
     # The text changes while Run saves it.
@@ -2632,25 +2708,14 @@ def model_actions(page: Page, project: Path) -> None:
     with page.expect_response("**/api/v1/input"):
         rate.fill("5")
         rate.press("Tab")
-    page.wait_for_timeout(200)  # The page asks for its check, which waits for the save.
-    page.evaluate(
-        """() => {
-          window.errorsShown = [];
-          new MutationObserver(() => {
-            const said = document.querySelector(".issues").textContent;
-            if (said) window.errorsShown.push(said);
-          }).observe(document.querySelector(".issues"), { childList: true });
-        }"""
-    )
+    # The check of the new text ends before the save does.
+    expect(status).not_to_contain_text("Checking")
     release()
     expect(page.locator(".notice")).to_contain_text("has changed")
     expect(actions["run"]).to_be_enabled()
     expect(actions["save"]).to_be_enabled()
     page.wait_for_timeout(300)
     assert sent[before:] == ["save"], sent[before:]
-    # The check of the new text named the version of the file before the save, and
-    # the page asks again without showing that refusal.
-    assert page.evaluate("() => window.errorsShown") == []
 
     before = len(sent)
     actions["run"].evaluate("node => { node.click(); node.click(); }")

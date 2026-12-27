@@ -99,7 +99,8 @@ export function createTransport(token) {
     const preview = path === "/preview" || path === "/preview/drawing";
     const id = signal && (preview || cancellablePaths.has(path)) && !body?.example ? crypto.randomUUID() : null;
     const payload = JSON.stringify(id && !preview ? { ...body, operation: id } : body);
-    if (!readerSlotPaths.has(path)) {
+    // A text that is only written needs no reader, so it does not wait for a check.
+    if (!readerSlotPaths.has(path) || path === "/save" && body.check === false) {
       onDispatch?.();
       return requestNow(path, payload, signal);
     }

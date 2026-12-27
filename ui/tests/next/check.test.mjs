@@ -72,6 +72,23 @@ test("the whole recipe is checked after the network of a chosen step", async () 
   assert.deepEqual(rows, [[0, null]]);
 });
 
+test("a save during the check asks again, and the refusal of the old version is not shown", async () => {
+  const question = { text: "network: {}\n", id: "a", revision: "1", row: 0, opening: 1, files: [], chosen: { libraries: [], results: [] } }, asked = [], said = [];
+  let saved, first;
+  const saving = new Promise(done => { saved = () => { question.revision = "2"; done(); }; });
+  const request = (path, body) => { asked.push(body.revision); return body.revision === "1" ? new Promise((_, fail) => { first = () => fail(Object.assign(new Error("changed"), { issues: [{ message: "changed" }] })); }) : Promise.resolve({ nodes: [], rows: null }); };
+  const check = createCheck(request, () => question, { onAnswer: one => said.push(one), onWait() {}, onRow() {}, onStale() {}, saving: () => saving });
+  check.start();
+  while (!first) await new Promise(done => setTimeout(done, 2));
+  first();  // The server has written the file, and its answer to the save is still on the way.
+  await new Promise(done => setTimeout(done, 5));
+  assert.equal(said.length, 0);
+  saved();
+  while (check.waiting) await new Promise(done => setTimeout(done, 2));
+  assert.deepEqual(asked, ["1", "2"]);
+  assert.deepEqual(said.map(one => Boolean(one.issues)), [false]);
+});
+
 test("a run does not start when the model has changed while it was saved", async () => {
   const { check, seen, question, quiet } = page();
   check.start();

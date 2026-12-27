@@ -83,6 +83,18 @@ test("after a save of the same text the next action is possible at once", async 
   assert.equal(one.seen.ready, false);
 });
 
+test("an action that needs no check acts on what the page holds at the press", async () => {
+  const page = { text: "a", id: "A" }, sent = [];
+  let half = false;
+  const kept = createSeen({ holds: () => ({ ...page }), unfinished: () => half, itself: () => page.text });
+  page.text = "b";
+  half = true;
+  assert.equal(kept.ready, false);
+  half = false;
+  await kept.act(mine => { sent.push(mine.answer, mine.still()); page.id = "B"; sent.push(mine.still()); })();
+  assert.deepEqual(sent, ["b", true, false]);
+});
+
 test("one action at a time, and a failed one leaves the next possible", async () => {
   const one = page(), wait = later(), sent = [];
   one.seen.take(one.fields, "drawn");
