@@ -92,7 +92,7 @@ def test_a_list_can_be_searched_and_cut(small):
     assert (found["found"], len(found["rows"])) == (1, 1)
     cut = small.failures(limit=1)["list"]
     assert (cut["found"], len(cut["rows"]), cut["rest"]) == (4, 1, 1)
-    with pytest.raises(ValueError, match="Unknown list"):
+    with pytest.raises(ValueError, match="growth has no failures"):
         small.failures(question="growth")
 
 
@@ -400,8 +400,15 @@ def test_a_failure_that_no_run_followed_says_what_to_ask(tmp_path, small):
         one["element"] for one in explorer._run["static"].cases[view["case"]].causes
     ]
     assert (view["stretch_share"], view["source"]["row"]) == (0.99, "failures")
-    with pytest.raises(ValueError, match="1.25|no failures"):
-        explorer.failure("growth")
+    for asked in ({}, {"case": 0}):
+        with pytest.raises(ValueError, match="1.25|no failures"):
+            explorer.failure("growth", **asked)
+    # These questions have failures, but not at this address.
+    for question, asked in (("static", {"study": 9}), ("timed", {"case": 0})):
+        with pytest.raises(ValueError, match="Unknown list of failures"):
+            small.failure(question, **asked)
+    with pytest.raises(ValueError, match="Unknown list of failures"):
+        small.failure("static", study=9, case=0)
     assert small.failure("timed")["time"]["question"] == "timed"
     assert small.failure("static")["ask"] is None
     assert small.failures()["lists"][0]["summary"]["stretch"] is None

@@ -466,7 +466,24 @@ class Failures:
         for listed in self.lists:
             if listed.question == question and listed.study == study:
                 return listed
-        raise ValueError("Unknown list of failures")
+        raise self._missing(question)
+
+    def _missing(self, question: object) -> ValueError:
+        """Why there is no list: the question has no failures, or not at this address."""
+        listed = any(
+            question == one.question
+            or any(
+                question == each.question
+                for failure in one.failures
+                for each in (failure.timed, *failure.others)
+                if each is not None
+            )
+            for one in self.lists
+        )
+        if listed or not isinstance(question, str) or question not in tuple(self.run):
+            return ValueError("Unknown list of failures")
+        said = messages(self.run[question])
+        return ValueError("\n".join(said) or f"{question} has no failures")
 
     def _find(
         self, question: object, study: object, case: object, run: object
@@ -502,10 +519,7 @@ class Failures:
                     if each is not None
                 ):
                     return listed, one
-        if isinstance(question, str) and question in tuple(self.run):
-            said = messages(self.run[question])
-            raise ValueError("\n".join(said) or f"{question} has no failures")
-        raise ValueError("Unknown list of failures")
+        raise self._missing(question)
 
     def _course(self, failure: Failure | None, at: str | None = None) -> Course | None:
         """The run of a failure. Of a run with several events, the part around a time."""
