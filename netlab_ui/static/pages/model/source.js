@@ -1,7 +1,7 @@
 // The text of the model in its editor. A change that is made by drawing or with a form is one step of Undo there.
 // `onChange` gets the new text and the kind of change. `onStep` is asked before each step of Undo or
 // Redo, and returns true when it has done something else instead.
-import { EditorView, Transaction, isolateHistory, redo, undo } from "../../editor-deps.js";
+import { EditorView, StateEffect, Transaction, isolateHistory, redo, undo } from "../../editor-deps.js";
 import { sourceText } from "../../editor-line-endings.js";
 import { createModelEditor } from "../../model-editor.js";
 import { Draft } from "../../editing/draft.js";
@@ -12,6 +12,11 @@ export function createSource(host, onChange, onStep, keepChoices) {
   const steps = { undo, redo };
   let read = null;
   const dispatch = (change, by = "edit") => { kind = by; try { code.dispatch(change); } finally { kind = "typing"; } };
+  const replay = (command, state) => {
+    let result;
+    command({ state, dispatch: transaction => { result = transaction; } });
+    return result;
+  };
   const step = name => {
     if (code.state.readOnly || onStep()) return;
     steps[name]({ state: code.state, dispatch(transaction) {
@@ -68,10 +73,27 @@ export function createSource(host, onChange, onStep, keepChoices) {
       dispatch({ changes: draft.changes, selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }), annotations: isolateHistory.of("full") });
     },
     /** Finishes the current edit without creating another step or moving the selection. */
-    amend(draft) {
-      if (!draft.changes || draft.origin !== this.text || !this.can("undo") || this.can("redo")) return;
+    amend(draft, retarget) {
+      if (!draft.changes || draft.origin !== this.text || !this.can("undo")) return;
       // CodeMirror joins a composition to its preceding change even after a selection change or its normal history delay.
-      dispatch({ changes: draft.changes, userEvent: "input.type.compose", annotations: isolateHistory.of("after") }, "amend");
+      const amendment = code.state.update({ changes: draft.changes, userEvent: "input.type.compose", annotations: isolateHistory.of("after") });
+      const transactions = [amendment];
+      let state = amendment.state, mapping = amendment.changes.desc, count = 0;
+      // Rebase the Redo steps over the amendment. Apply and undo them in one view update so only the amended draft is seen.
+      for (let next = replay(redo, code.state); next; next = replay(redo, next.state)) {
+        const changes = next.changes.map(mapping);
+        mapping = mapping.mapDesc(next.changes, true);
+        const moved = state.update({ changes, selection: next.newSelection.map(mapping), effects: StateEffect.mapEffects(next.effects, mapping),
+          annotations: isolateHistory.of("full"), filter: false });
+        if (!moved.changes.empty || moved.effects.length) { transactions.push(moved); state = moved.state; count += 1; }
+        retarget(sourceText(next.state, next.newDoc.toString()), sourceText(state, state.doc.toString()));
+      }
+      for (let i = 0; i < count; i += 1) {
+        const back = replay(undo, state);
+        transactions.push(back);
+        state = back.state;
+      }
+      dispatch(transactions, "amend");
     },
     /** Puts another text in place of all of it, as one step of Undo. */
     write(text) { dispatch({ changes: { from: 0, to: code.state.doc.length, insert: text }, annotations: isolateHistory.of("full") }); },

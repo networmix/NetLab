@@ -146,13 +146,11 @@ export function createWork(host, app) {
   cut.append(stepName, showWhole);
 
   const off = new Set();
-  let metricsWanted = null, metricsReading = null, metricsUndone = null, metricBindings = {};
+  const pendingMetrics = new Set();
+  let metricsWanted = null, metricsReading = null, metricBindings = {};
   const source = createSource(textHost, (said, kind) => {
     if (!ready) return;
-    // Undo restores the recorded bytes. Redo of an edit whose reply was discarded can ask for its suggestions again.
-    if (kind === "undo" && metricsWanted) metricsUndone = draft.text;
-    if (kind === "undo" || kind === "redo") metricsWanted = null;
-    if (kind === "typing" || kind === "edit") metricsUndone = null;
+    if (metricsWanted && (kind === "typing" || kind === "edit")) pendingMetrics.add(said);
     // The page knows where its own change puts the record of the panel, and nobody knows it of another one.
     if (["typing", "undo", "redo"].includes(kind)) {
       if (kind === "typing" && off.size) {
@@ -163,10 +161,8 @@ export function createWork(host, app) {
     }
     draft.edit(said);
     if (kind !== "amend") forms.close();
-    if (metricsWanted || (kind === "redo" && said === metricsUndone)) {
-      metricsUndone = null;
-      readMetrics();
-    }
+    if (pendingMetrics.has(said)) readMetrics();
+    else metricsWanted = null;
     check.start(150);
     app.refresh();
   }, () => giveBack().length > 0, restored => {
@@ -192,6 +188,7 @@ export function createWork(host, app) {
 
   /** Only the newest text gets its report suggestions. The edit and its card are already on the page. */
   function readMetrics() {
+    pendingMetrics.add(source.text);
     metricsWanted = { key: metricsKey(), draft: source.draft };
     if (metricsReading) return;
     metricsReading = Promise.resolve().then(readNewestMetrics);
@@ -202,14 +199,17 @@ export function createWork(host, app) {
       while (metricsWanted) {
         const asked = metricsWanted;
         const { available } = await metricsFor(asked.draft);
-        if (asked !== metricsWanted) continue;
+        if (asked.key !== metricsWanted?.key) continue;
         if (asked.key !== metricsKey()) { readMetrics(); continue; }
+        pendingMetrics.delete(asked.draft.origin);
         metricsWanted = null;
         if (!available) continue;
         metricBindings = available;
         const amended = new Draft(asked.draft.origin);
         suggestMetrics(amended, available, off);
-        source.amend(amended);
+        source.amend(amended, (before, after) => {
+          if (pendingMetrics.has(before)) pendingMetrics.add(after);
+        });
       }
     } finally { metricsReading = null; app.refresh(); }
   }
@@ -647,7 +647,8 @@ export function createWork(host, app) {
       // The same file was read again, and its records can stand elsewhere.
       if (ready && shownFile === file) sayLost(giveBack());
       ready = false;
-      metricsWanted = metricsUndone = null;
+      pendingMetrics.clear();
+      metricsWanted = null;
       source.open(draft.text, json() ? "json" : "yaml", recording());
       ready = true;
       desk.view = modelView(emptyAnswer(), new Draft(""));

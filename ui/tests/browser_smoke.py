@@ -865,12 +865,21 @@ def check_model_immediate_edit(
 ) -> None:
     project = root / f"immediate-{action}"
     project.mkdir()
+    model = IMMEDIATE_MODEL
+    if action == "undo-typing":
+        others = "".join(
+            f"  {name}: {{type: placement, demands: flow}}\n"
+            for name in ("backup", "reserve")
+        )
+        model = model.replace("components:\n", others + "components:\n")
     original = "".join(
         line.replace("\n", "\r\n") if number % 2 == 0 else line
-        for number, line in enumerate(IMMEDIATE_MODEL.splitlines(keepends=True))
+        for number, line in enumerate(model.splitlines(keepends=True))
     ).rstrip("\r\n")
     file = project / "model.yaml"
-    address = "failures/mix" if action == "kinds" else "components/Spare"
+    address = {"kinds": "failures/mix", "undo-typing": "questions/delivery"}.get(
+        action, "components/Spare"
+    )
     pattern = "**/api/v1/preview/metrics"
 
     def exercise(page: Page, width: int) -> None:
@@ -935,9 +944,41 @@ def check_model_immediate_edit(
             with page.expect_request(re.compile(r"/api/v1/preview/metrics$")) as asked:
                 if action == "kinds":
                     delete_kind("ab")
+                elif action == "undo-typing":
+                    button(card, "Actions").click()
+                    page.get_by_role("menuitem", name=re.compile("^Delete question")).click()
+                    sheet = page.get_by_role("dialog", name=re.compile("^Delete question"))
+                    if sheet.is_visible():
+                        button(sheet, "Delete").click()
                 else:
                     duplicate()
             first = source()
+            if action == "undo-typing":
+                assert "delivery:" not in first and "placement: delivery" not in first
+                open_yaml(page)
+                editor = page.locator(".cm-content")
+                editor.press("ControlOrMeta+End")
+                page.keyboard.insert_text("\n# temporary comment")
+                assert "# temporary comment" in source()
+                undo.click()
+                assert source() == first
+                expect(page.locator("[data-action=run]")).to_be_disabled()
+                release(first)
+                wait_checked()
+                amended = source()
+                assert "placement: backup" in amended
+                assert "temporary comment" not in amended
+                expect(page.locator("[data-action=run]")).to_be_enabled()
+                redo.click()
+                assert "temporary comment" in source() and "placement: backup" in source()
+                undo.click()
+                assert source() == amended
+                undo.click()
+                assert source() == original
+                redo.click()
+                assert source() == amended
+                print(f"PASS Undo and Redo keep the right report bindings at {width} px", flush=True)
+                return
             if action == "save":
                 assert "Spare-2:" in first
                 run = page.locator("[data-action=run]")
@@ -4564,6 +4605,9 @@ SECTIONS = {
         *args, "duplicates"
     ),
     "model-immediate-undo": lambda *args: check_model_immediate_edit(*args, "undo"),
+    "model-immediate-undo-typing": lambda *args: check_model_immediate_edit(
+        *args, "undo-typing"
+    ),
     "model-immediate-save": lambda *args: check_model_immediate_edit(*args, "save"),
     "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
