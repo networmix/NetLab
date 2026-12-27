@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from netlab_model import fraction_text, read_fraction
 
 from ._draws import Draws, compare_draws, demand_draws, failure_draws, summarize_draws
+from ._planned import _UnavailableDemand
 from ._screen_data import runs_view
 from .metrics.distributions import common_points, middle_value
 from .metrics.losses import DrawShare, draw_share, study_losses
@@ -66,7 +67,7 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
         if outcome.type != "placement" or outcome.status != "answered":
             continue
         for study in outcome.static_studies:
-            if not study.iterations:
+            if not study.iterations or not study.judged_cases:
                 continue
             facts: Object = {
                 "question": outcome.name,
@@ -82,15 +83,20 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
                     }
                     for scale in outcome.drawn_scales
                 ],
-                "demand": demand_draws(outcome, study.judged_cases),
             }
             found.append(facts)
+            try:
+                facts["demand"] = demand_draws(outcome, study.judged_cases)
+            except _UnavailableDemand as error:
+                facts["demand_reason"] = str(error)
             try:
                 losses = study_losses(outcome, study)
             except ValueError as error:
                 facts["unavailable"] = str(error)
                 continue
-            assert losses is not None
+            if losses is None:
+                facts["unavailable"] = "The study has no weighted cases"
+                continue
             facts["classes"] = [
                 {
                     "priority": item.priority,
@@ -144,7 +150,9 @@ def _chosen(row: ScreenRow | None, selection: Mapping[str, Any]) -> Object | Non
     return found[0] if len(found) == 1 else None
 
 
-def _draws(row: ScreenRow, facts: Object) -> Draws:
+def _draws(row: ScreenRow, facts: Object) -> Draws | None:
+    if "demand" not in facts:
+        return None
     drawn = [
         entry
         for entry in row.observations
@@ -400,7 +408,14 @@ def _notes(
     from ._screen_study import _key
     from ._view_summary import confidence_text
 
-    notes = []
+    notes = list(
+        dict.fromkeys(
+            f"The offered demand is unknown: {facts['demand_reason']}"
+            for entries in rows.values()
+            for _, _, facts in entries
+            if "demand_reason" in facts
+        )
+    )
     if text := _uncertain(
         [facts["uncertain"] for r in rows.values() for *_, facts in r]
     ):

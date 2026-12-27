@@ -1,7 +1,7 @@
 """One fixed time failure has the same settled delivery as its static case."""
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from fractions import Fraction
 
 import pytest
@@ -15,6 +15,7 @@ from netlab import (
     run,
     run_jobs,
 )
+from netlab.results import _refusal_issues
 from netlab.views import RunExplorer
 
 
@@ -641,6 +642,46 @@ def test_simulators_refusal_is_returned_by_the_separate_check(defect, message):
     assert repeated.exists
     with pytest.raises(Refused, match=message):
         check_failure_over_time(edited, repeated)
+
+
+def test_a_check_counts_its_failures_and_a_refusal_names_its_own(tmp_path, monkeypatch):
+    monkeypatch.setattr("netlab._failure_over_time._CHECKED_TOGETHER", 2)
+    document = _network("link")
+    document["failures"] = {"one": {"links": "**", "any": 1}}
+    document["questions"]["fit"]["failures"] = "one"
+
+    def checked():
+        model, seen = build_model(document), []
+        proposal = failure_over_time(model, "fit")
+        try:
+            check_failure_over_time(model, proposal, progress=lambda *n: seen.append(n))
+        except Refused as error:
+            return seen, proposal, error
+        return seen, proposal, None
+
+    seen, proposal, refused = checked()
+    assert (proposal.runs, refused) == (3, None)
+    assert seen == [(0, 3), (1, 3), (3, 3)]
+
+    # The path through X carries 8, so only the cut of ab leaves too little.
+    document["demands"]["d"]["rate"] = 9
+    document["domains"]["net"]["forwarding"]["admission"] = "controlled"
+    seen, proposal, refused = checked()
+    cause = {"failure": "one", "effect": "down", "element": {"link": "ab"}}
+    assert (seen, refused.causes) == ([(0, 3)], (cause,))
+    message = refused.refusals[0].message
+    assert message.startswith("With 'ab' failed: ")
+
+    (added,) = proposal.changes
+    document["questions"][added.address] = added.after
+    explorer = _recorded(tmp_path, document)
+    (issue,) = explorer._run[proposal.question].issues
+    assert (issue["message"], issue["causes"]) == (message, [cause])
+    # Only what the failure led to has it, and not a fact that the model lacks.
+    both = [refused.refusals[0], replace(refused.refusals[0], rule="missing-fact")]
+    issues = _refusal_issues(type(refused)(both, refused.causes))
+    assert [one.get("causes") for one in issues] == [[cause], None]
+    assert explorer._run["fit"].status == "answered"
 
 
 def test_separate_check_still_checks_the_healthy_control():

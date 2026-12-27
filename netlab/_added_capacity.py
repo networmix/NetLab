@@ -22,7 +22,7 @@ from netlab_model import QUESTION_LIMITS, display_number, fraction_text, read_fr
 
 from ._draws import demand_difference, demand_draws
 from ._failure_laws import law_difference, read_law
-from ._planned import demand_ends, planned_rates
+from ._planned import demand_ends, demand_reference, planned_rates
 from .metrics.distributions import middle_value
 from .metrics.model import (
     _case_groups,
@@ -211,7 +211,7 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
         "study": study,
         "value": fraction_text(delivery.amount),
         "unit": delivery.unit,
-        "demands": _demands(model, cases[0]),
+        "demands": _demands(model, demand_reference(cases)),
         "settings": settings,
         "law": read_law(model, study),
         "draws": None

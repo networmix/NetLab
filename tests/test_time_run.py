@@ -23,6 +23,7 @@ from netlab import ModelJob, PublicationError, TimeSelection, read_run, run, run
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.results import Quantity, _read_time_settings, _time_settings, _time_study
+from netlab.views import screen_summary
 from tests.record_samples import answer_text, reusable, with_wheel_identities
 
 
@@ -1103,6 +1104,12 @@ def test_stopped_time_answer_is_published_but_not_reusable(
         else Quantity(Fraction(loss), (reopened["timed"].rate_unit, "s"))
     )
     assert reopened["static"].cases[0].delivered["gold"].amount == 2
+    facts = screen_summary(reopened)["question_facts"]["timed"]
+    (shown,) = facts["readings"]
+    assert shown["basis"] == "first_incomplete" and not shown["complete"]
+    assert Fraction(shown["covered"][1]["exact"]) == covered_end
+    measured = shown["values"]["lost_volume"]
+    assert (None if measured is None else Fraction(measured["exact"])) == loss
     assert (
         reading.worst_loss
         is reading.weighted_loss

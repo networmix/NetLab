@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from ._failure_laws import _digest
+from ._planned import _UnavailableDemand
 from ._question_definition import definition, demand_facts, same_definition
 from ._view_summary import answer_readings
 
@@ -50,7 +51,7 @@ def question_facts(run: Run, report: Mapping) -> tuple[Object, Object]:
                 if study.name is not None
                 and (selected is None or study.name == selected)
             ]
-            if len(studies) == 1:
+            if len(studies) == 1 and studies[0].judged_cases:
                 study = studies[0]
                 try:
                     curve, *_ = _placement_availability(study.judged_cases, curve=True)
@@ -62,9 +63,15 @@ def question_facts(run: Run, report: Mapping) -> tuple[Object, Object]:
                     availability_scope = json_value(
                         [study.name, study.state, study.judged_cases[0].weight_kind]
                     )
+        demand_reason = None
+        try:
+            demand = demand_facts(model, outcome, report)
+        except _UnavailableDemand as error:
+            demand, demand_reason = None, str(error)
         questions[name] = {
             "definition": effective,
-            "demand": demand_facts(model, outcome, report),
+            "demand": demand,
+            **({"demand_reason": demand_reason} if demand_reason else {}),
             "link_roster": link_roster,
             "sampled": any(
                 study.iterations
@@ -128,6 +135,8 @@ def same_point(
 
 
 def demand_difference(own: Object, other: Object) -> str | None:
+    if reason := own.get("demand_reason") or other.get("demand_reason"):
+        return f"The offered demand is unknown: {reason}"
     a, b = own.get("demand"), other.get("demand")
     if a is None or b is None:
         return None
@@ -182,7 +191,7 @@ def describe(
         for name in variant["names"]:
             row = ready.get(name)
             facts = {} if row is None else row.question_facts.get(question, {})
-            reason = facts.get("reason")
+            reason = facts.get("reason") or facts.get("demand_reason")
             if not facts.get("readings") and reason is None:
                 reason = missing_reading(study, name, row, "reading for this question")
             rows.append(
