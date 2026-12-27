@@ -304,9 +304,7 @@ the work under `if __name__ == "__main__"`.
 ```python
 from pathlib import Path
 
-from netlab import StaticSelection
-
-from netlab import ModelJob, read_run, run_jobs
+from netlab import ModelJob, StaticSelection, read_run, run_jobs
 
 if __name__ == "__main__":
     source = Path("tests/data/models/placement_diamond.yaml")
@@ -591,9 +589,10 @@ tier from names, demands or roles.
 its own pair of coordinates, `inherited_from` is null. If it has neither key, NetLab
 looks in the `site` of a node, or the `holder` of a physical object, and then further up
 to the nearest place with coordinates. `inherited_from` is the address of that place,
-even if it is not in the view. A single key, a value that is not a number or one out of
-range makes the declaration invalid. The object, and those that would inherit from it,
-then have `null` and not the pair of a place further up.
+even if it is not in the view. A node also has `source`, which is `own` or `place`. A
+single key, a value that is not a number or one out of range makes the declaration
+invalid. The object, and those that would inherit from it, then have `null` and not the
+pair of a place further up.
 
 `navigation.attributes` counts the whole model in both modes, with `available` and
 `total` for each field: nodes for `role` and `tier`, and physical objects with an own or
@@ -618,7 +617,7 @@ model = build_model({
 view = preview_topology_view(model)
 leaf = view["topology"]["nodes"][1]
 print(leaf["role"], leaf["tier"], leaf["geo_location"])
-# spine 1 {'latitude': 39.74, 'longitude': -104.99, 'inherited_from': 'denver'}
+# spine 1 {'latitude': 39.74, 'longitude': -104.99, 'inherited_from': 'denver', 'source': 'place'}
 print(view["navigation"]["attributes"]["tier"])
 # {'available': 1, 'total': 2}
 print([item["field"] for item in view["navigation"]["attributes"]["rejected"]])
@@ -817,30 +816,31 @@ from pathlib import Path
 from netlab import ModelJob, TimeSelection, read_run, run_jobs
 from netlab.views import RunExplorer
 
-job = ModelJob(
-    "arpanet",
-    Path("tests/data/models/arpanet.yaml"),
-    Path("arpanet.run.json"),
-    time_outputs=TimeSelection(delivery=True, loads=True, recovery=True),
-    workers=1,
-)
-run_jobs([job])
-explorer = RunExplorer(read_run(job.output))
-(row,) = explorer.failures()["list"]["rows"]
-assert round(row["during"]["share"], 3) == 0.309
-assert round(row["after"]["share"], 3) == 0.224
-assert row["settled"] == 12
+if __name__ == "__main__":
+    job = ModelJob(
+        "arpanet",
+        Path("tests/data/models/arpanet.yaml"),
+        Path("arpanet.run.json"),
+        time_outputs=TimeSelection(delivery=True, loads=True, recovery=True),
+        workers=1,
+    )
+    run_jobs([job])
+    explorer = RunExplorer(read_run(job.output))
+    (row,) = explorer.failures()["list"]["rows"]
+    assert round(row["during"]["share"], 3) == 0.309
+    assert round(row["after"]["share"], 3) == 0.224
+    assert row["settled"] == 12
 
-time = explorer.failure("loss-one-link", case=row["case"])["time"]
-update = time["last_updates"][0]  # the FIB update that ended a loss last
-view = explorer.failure_moment(
-    "loss-one-link",
-    case=row["case"],
-    at=time["instants"][0]["exact"],
-    leaf=update["leaf"],
-    node=update["node"],
-)
-assert "blackhole" in [way["outcome"] for way in view["path"]["ways"]]
+    time = explorer.failure("loss-one-link", case=row["case"])["time"]
+    update = time["last_updates"][0]  # the FIB update that ended a loss last
+    view = explorer.failure_moment(
+        "loss-one-link",
+        case=row["case"],
+        at=time["instants"][0]["exact"],
+        leaf=update["leaf"],
+        node=update["node"],
+    )
+    assert "blackhole" in [way["outcome"] for way in view["path"]["ways"]]
 ```
 
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the end
@@ -1172,8 +1172,10 @@ outcome = run(model, outputs=StaticSelection(loads=True))["probe"]
 view = case_view(outcome, 1, include_topology=True)
 print(view["navigation"]["effects"]["down"])
 # {'total': 102, 'shown': 18, 'outside': 84}
-print([(group["label"], group["members"]) for group in view["groups"]])
-# [('spine', {'total': 2, 'shown': 2}), ('leaf', {'total': 100, 'shown': 16})]
+for group in view["groups"]:
+    print(group["label"], group["members"])
+# spine {'total': 2, 'shown': 2, 'down': 1, 'causes': 1}
+# leaf {'total': 100, 'shown': 16, 'down': 0, 'causes': 0}
 (peers,) = view["parallels"]
 print(peers["ends"], peers["wires"], peers["down"])
 # ['spine[1]', 'spine[2]'] {'total': 2, 'shown': 2} 2

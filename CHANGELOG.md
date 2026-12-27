@@ -320,7 +320,7 @@ edits, each run is saved to a new directory, and time questions with
   names of their failures. `Case.fullest` has the fullest direction with its exact load.
 - `read_study` checks saved study publications and keeps missing, foreign and
   damaged rows with their reasons. `compare` can use the available pairs.
-- **Model page** at `/next`: draw a network on a map or as a diagram, and edit every part
+- **Model page**: draw a network on a map or as a diagram, and edit every part
   of a model from its outline, the drawing, one page with all settings or the text. Each
   change keeps the comments and the order of the file. All variants of a study are built
   after a change, and the ones that NetLab refuses are marked. **Save** writes the text at
