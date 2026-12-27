@@ -68,3 +68,41 @@ def test_routes_report_shared_cables_and_match_ends_inside_places():
     assert alternative.cables == ("ab", "bd", "dc")
     assert primary.shared == ((), ("ab",))
     assert alternative.shared == (("ab",), ())
+
+
+@pytest.mark.parametrize("detour", [False, True])
+def test_routes_cross_overlapping_end_sets_in_both_directions(detour):
+    physical = {
+        "R": {"physical": {"a": {}, "b": {}}},
+        "X": {},
+        "wire": {"ends": ["R", "R/b"], "length": 4},
+    }
+    if detour:
+        physical.update(
+            ax={"ends": ["R/a", "X"], "length": 10},
+            bx={"ends": ["R/b", "X"], "length": 20},
+        )
+    model = build_model({"units": {"length": "m"}, "physical": physical})
+    for source, target, alternative in (
+        ("R/a", "R/b", ("ax", "bx")),
+        ("R/b", "R/a", ("bx", "ax")),
+    ):
+        routes = cable_routes(model, source, target)
+        assert [route.length.amount for route in routes] == ([4, 30] if detour else [4])
+        assert routes[0].cables == ("wire",)
+        if detour:
+            assert routes[1].cables == alternative
+            assert routes[1].through == ("X",)
+
+
+def test_contained_place_terminal_path_still_uses_a_cable():
+    model = build_model(
+        {
+            "physical": {
+                "R": {"physical": {"a": {}, "b": {}}},
+                "wire": {"ends": ["R/a", "R/b"], "length": 0},
+            }
+        }
+    )
+    assert cable_routes(model, "R", "R/b")[0].cables == ("wire",)
+    assert cable_routes(model, "R/b", "R")[0].cables == ("wire",)

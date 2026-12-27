@@ -36,6 +36,8 @@ class CableRoute:
 
 _Cost = tuple[int, int, Fraction]
 _Edge = tuple[str, str, _Cost]
+_Stop = tuple[str, str]
+_Arrival = tuple[_Stop, str, _Cost]
 
 
 def _meets(a: str, b: str) -> bool:
@@ -51,19 +53,29 @@ def _shortest(
 ) -> tuple[_Cost, CableRoute] | None:
     order = count()
     zero = (0, 0, Fraction(0))
-    best: dict[str, _Cost] = dict.fromkeys(starts, zero)
-    previous: dict[str, tuple[str, str, _Cost]] = {}
-    queue: list[tuple[_Cost, int, str]] = [(zero, next(order), start) for start in starts]
+    # A vertex cannot finish a route that started there. Two origins are
+    # enough at every vertex because a destination can exclude only itself.
+    origins_needed = 1 if ends.isdisjoint(starts) else 2
+    arrived: dict[str, set[str]] = defaultdict(set)
+    previous: dict[_Stop, _Arrival] = {}
+    queue: list[tuple[_Cost, int, _Stop, _Arrival | None]] = [
+        (zero, next(order), (start, start), None) for start in starts
+    ]
     while queue:
-        cost, _, at = heappop(queue)
-        if cost != best[at]:
+        cost, _, stop, arrival = heappop(queue)
+        at, origin = stop
+        settled = arrived[at]
+        if origin in settled or len(settled) == origins_needed:
             continue
-        if at in ends and at in previous:
+        settled.add(origin)
+        if arrival is not None:
+            previous[stop] = arrival
+        if at in ends and at != origin:
             cables, through, estimated, unknown = [], [], [], []
-            while at in previous:
-                at, cable, evidence = previous[at]
+            while stop in previous:
+                stop, cable, evidence = previous[stop]
                 cables.append(cable)
-                through.append(at)
+                through.append(stop[0])
                 if evidence[0]:
                     unknown.append(cable)
                 if evidence[1]:
@@ -76,17 +88,23 @@ def _shortest(
                 tuple(reversed(unknown)),
             )
         for destination, cable, evidence in graph[at]:
-            if cable == blocked:
+            reached = arrived[destination]
+            if cable == blocked or origin in reached or len(reached) == origins_needed:
                 continue
             candidate = (
                 cost[0] + evidence[0],
                 cost[1] + evidence[1],
                 cost[2] + evidence[2],
             )
-            if destination not in best or candidate < best[destination]:
-                best[destination] = candidate
-                previous[destination] = at, cable, evidence
-                heappush(queue, (candidate, next(order), destination))
+            heappush(
+                queue,
+                (
+                    candidate,
+                    next(order),
+                    (destination, origin),
+                    (stop, cable, evidence),
+                ),
+            )
     return None
 
 
