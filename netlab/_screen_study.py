@@ -25,6 +25,7 @@ from ._screen_data import (
     shared_source,
     source_view,
     summarize,
+    time_part,
     unpack_summary,
     valid_inputs,
 )
@@ -42,11 +43,44 @@ from ._screen_groups import (
     size_note,
 )
 from .metrics.distributions import common_points, middle_value, weighted_median
-from .results import Run
+from .results import Quantity, Run
 
 OPERATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
 OPPOSITE = {"eq": "ne", "ne": "eq", "lt": "ge", "le": "gt", "gt": "le", "ge": "lt"}
 _HIGHER_IS_BETTER = frozenset({"delivery", "scale"})
+
+
+def _compare_reading(
+    value: Fraction, op: str, limit: Fraction, *, lower_bound: bool
+) -> bool | None:
+    result = OPERATORS[op](value, limit)
+    if not lower_bound:
+        return result
+    if op in ("eq", "ne"):
+        return op == "ne" if value > limit else None
+    if result == (op in ("gt", "ge")):
+        return result
+    return None
+
+
+def _loss_reading(row: Observation) -> tuple[Reading | None, bool]:
+    """The timed loss useful for a threshold, and whether it is only a minimum."""
+    if not row.ref.timed:
+        return row.readings.get("loss"), False
+    part, reason = time_part(row, "loss")
+    if isinstance(part.value, Quantity):
+        return Reading(part.value.amount, part.value.unit), part.gap is not None
+    if part.value is not None:
+        return Reading(Fraction(part.value)), part.gap is not None
+    return Reading(None, reason=reason), False
+
+
+def _no_traffic(row: Observation) -> bool:
+    # Completed timed observations can store a numerical zero with this reason.
+    return row.ref.timed and (
+        (reading := row.readings.get("loss_share")) is not None
+        and reading.reason == "no-offered-traffic"
+    )
 
 
 def _key(value: object) -> str:
@@ -655,14 +689,21 @@ class Limit:
         except (ValueError, ZeroDivisionError) as error:
             raise ValueError("Expected an exact threshold as text") from error
 
-    def test(self, reading: Reading | None) -> bool | None:
+    def test(self, row: Observation) -> bool | None:
+        reading, lower_bound = (
+            _loss_reading(row)
+            if self.metric == "loss"
+            else (row.readings.get(self.metric), False)
+        )
         if reading is None or reading.value is None:
             return None
         if reading.unit != self.unit:
             raise ValueError(
                 f"{self.metric} uses {reading.unit!r}, threshold uses {self.unit!r}"
             )
-        return OPERATORS[self.operator](reading.value, self.value)
+        return _compare_reading(
+            reading.value, self.operator, self.value, lower_bound=lower_bound
+        )
 
     def view(self, counted: str) -> Object:
         from netlab_model import number_display
@@ -716,7 +757,7 @@ class Limit:
 
 
 def _judgment(observation: Observation, limits: Sequence[Limit]) -> bool | None:
-    match = [limit.test(observation.readings.get(limit.metric)) for limit in limits]
+    match = [limit.test(observation) for limit in limits]
     if False in match:
         return False
     return None if None in match else True
@@ -745,6 +786,8 @@ def _jump(
 def _count(observations: list[Observation], limits: Sequence[Limit]) -> Object:
     weights: dict[bool | None, Fraction] = defaultdict(Fraction)
     for row in observations:
+        if any(limit.metric == "loss" for limit in limits) and _no_traffic(row):
+            continue
         weights[_judgment(row, limits)] += row.weight
     total = sum(weights.values(), Fraction())
     judged = total - weights[None]
@@ -769,6 +812,17 @@ def _judged_share(part: Fraction, judged: Fraction, total: Fraction) -> Object:
     return _share(part, total)
 
 
+def _past_share(part: Fraction, total: Fraction, unresolved: Fraction) -> Object:
+    if not unresolved:
+        return _share(part, total)
+    reading = (
+        _share(part, total)
+        if part
+        else Reading(None, reason="threshold-undecided").view()
+    )
+    return {**reading, "bound": "at_least" if part else None}
+
+
 def _within(
     snapshot: str, selection: Object, rows: list[Observation], limits: Sequence[Limit]
 ) -> Object:
@@ -787,6 +841,7 @@ def _measured_runs(rows: Iterable[Observation], metric: str) -> int:
             row.ref.record_revision
             for row in rows
             if row.weight
+            and (metric != "loss" or not _no_traffic(row))
             and (reading := row.readings.get(metric)) is not None
             and reading.value is not None
         }
@@ -801,11 +856,15 @@ def _series(
     observations: list[Observation],
     kind: str,
 ) -> Object:
-    total = sum((row.weight for row in observations), Fraction())
+    with_traffic = [
+        row for row in observations if metric != "loss" or not _no_traffic(row)
+    ]
+    total = sum((row.weight for row in with_traffic), Fraction())
+    without_traffic = sum((row.weight for row in observations), Fraction()) - total
     points: dict[Unit, defaultdict[Fraction, Fraction]] = defaultdict(
         lambda: defaultdict(Fraction)
     )
-    for row in observations:
+    for row in with_traffic:
         reading = row.readings.get(metric)
         if reading is not None and reading.value is not None and row.weight:
             points[reading.unit][reading.value] += row.weight
@@ -828,11 +887,18 @@ def _series(
         )
         remaining -= weight
     judgments: dict[bool | None, Fraction] = defaultdict(Fraction)
-    for row in observations:
+    for row in with_traffic:
         judgments[_past(row, limits)] += row.weight
+    unresolved = judgments[None]
+    share = _past_share(judgments[True], total, unresolved)
+    if unresolved and not any(row.ref.timed for row in observations):
+        share = _judged_share(judgments[True], total - unresolved, total)
+        if "exact" in share:
+            share["bound"] = "at_least"
     return dict(
         weight_kind=kind,
         total_weight=_quantity(total),
+        no_traffic_share=_share(without_traffic, total + without_traffic),
         measured_weight=_quantity(measured),
         unmeasured_weight=_quantity(total - measured),
         unmeasured_share=_share(total - measured, total),
@@ -840,7 +906,8 @@ def _series(
         past=dict(
             weight=_quantity(judgments[True]),
             unmeasured_weight=_quantity(judgments[None]),
-            share=_judged_share(judgments[True], total - judgments[None], total),
+            unmeasured_share=_share(judgments[None], total),
+            share=share,
             table_query=_jump(
                 snapshot, selection, observations, _past_filters(observations, limits)
             ),
@@ -858,8 +925,10 @@ def _past(row: Observation, limits: Sequence[Limit]) -> bool | None:
     if limits:
         result = _judgment(row, limits)
         return None if result is None else not result
-    loss = row.readings.get("loss")
-    return loss.value > 0 if loss is not None and loss.value is not None else None
+    loss, lower_bound = _loss_reading(row)
+    if loss is None or loss.value is None:
+        return None
+    return _compare_reading(loss.value, "gt", Fraction(), lower_bound=lower_bound)
 
 
 def _past_filters(rows: list[Observation], limits: Sequence[Limit]) -> list[Object]:
@@ -892,25 +961,36 @@ def _attribution(
     from netlab_model import read_fraction
 
     groups: dict[tuple[str, ...], Fraction] = defaultdict(Fraction)
+    unresolved_groups: dict[tuple[str, ...], Fraction] = defaultdict(Fraction)
     unknown = Fraction()
+    unresolved_cause = Fraction()
     causes: dict[str, Object] = {}
-    beyond_limits, exposed = Participation(), Participation()
+    beyond_limits, exposed, unresolved = (
+        Participation(),
+        Participation(),
+        Participation(),
+    )
     uncertain: set[str] = set()
     uncertain_all = False
     worst: dict[str, tuple[Reading, CaseRef]] = {}
     worse = lt if metric in _HIGHER_IS_BETTER else gt
-    total = sum((row.weight for row in rows), Fraction())
+    total = sum(
+        (row.weight for row in rows if metric != "loss" or not _no_traffic(row)),
+        Fraction(),
+    )
     weight_kind = rows[0].weight_kind
     filters = _past_filters(rows, limits)
     focus_kinds = None if focus is None else focus["kinds"]
     unavailable = Reading(None, reason="cause-weights-unpublished").view()
     for row in rows:
-        if not row.weight:
+        if not row.weight or (metric == "loss" and _no_traffic(row)):
             continue
         past = _past(row, limits)
         if row.cause_weights is None:
             if past:
                 unknown += row.weight
+            elif past is None:
+                unresolved_cause += row.weight
             if focus_kinds is not None:
                 if row.causes:
                     uncertain.update(
@@ -922,16 +1002,18 @@ def _attribution(
         for _, kinds, combination, weight in combinations(row):
             if past:
                 groups[tuple(kinds)] += weight
+            elif past is None:
+                unresolved_groups[tuple(kinds)] += weight
             if focus_kinds is None:
                 continue
             exposed.add(combination, weight)
-            if kinds != focus_kinds or not past:
+            if kinds != focus_kinds or past is False:
                 continue
-            beyond_limits.add(combination, weight)
+            (beyond_limits if past else unresolved).add(combination, weight)
             for key, cause in combination.items():
                 causes.setdefault(key, cause)
                 reading = row.readings.get(metric)
-                if reading is None or reading.value is None:
+                if not past or reading is None or reading.value is None:
                     continue
                 previous = worst.get(key)
                 previous_value = None if previous is None else previous[0].value
@@ -939,9 +1021,16 @@ def _attribution(
                     worst[key] = reading, row.ref
     part_rows = []
     for key, cause in causes.items():
-        weight = beyond_limits.whole[key]
+        weight = beyond_limits.whole.get(key, Fraction())
         alone = beyond_limits.alone.get(key, Fraction())
         parts = {"alone": alone, "with_others": weight - alone, "past": weight}
+        pending = unresolved.whole.get(key, Fraction())
+        pending_alone = unresolved.alone.get(key, Fraction())
+        undecided = {
+            "alone": pending_alone,
+            "with_others": pending - pending_alone,
+            "past": pending,
+        }
         reading, ref = worst.get(key, (None, None))
         group = (facts or {}).get(key)
         members = {} if group is None else group["members"]
@@ -966,13 +1055,16 @@ def _attribution(
                 "length": None,
                 **{name: _quantity(part) for name, part in parts.items()},
                 "shares": {
-                    **{name: _share(part, total) for name, part in parts.items()},
+                    **{
+                        name: _past_share(part, total, undecided[name])
+                        for name, part in parts.items()
+                    },
                     "exposed": _share(exposed.whole[key], total)
                     if complete
                     else unavailable,
                 },
                 "exposed": _quantity(exposed.whole[key]) if complete else unavailable,
-                "past_share": _share(weight, exposed.whole[key])
+                "past_share": _past_share(weight, exposed.whole[key], pending)
                 if complete
                 else unavailable,
                 "table_query": _jump(snapshot, selection, rows, beyond),
@@ -1011,7 +1103,9 @@ def _attribution(
         )
     part_rows.sort(key=lambda row: (-read_fraction(row["past"]["exact"]), row["label"]))
 
-    def cell(kinds: tuple[str, ...] | None, weight: Fraction) -> Object:
+    def cell(
+        kinds: tuple[str, ...] | None, weight: Fraction, pending: Fraction
+    ) -> Object:
         keys = None if kinds is None else list(kinds)
         return dict(
             variant=variant,
@@ -1022,7 +1116,7 @@ def _attribution(
             if kinds is None
             else _failure_label(kinds, labels),
             weight=_quantity(weight),
-            share=_share(weight, total),
+            share=_past_share(weight, total, pending),
             table_query=_jump(
                 snapshot,
                 selection,
@@ -1031,14 +1125,17 @@ def _attribution(
             ),
         )
 
-    cells = [cell(kinds, weight) for kinds, weight in sorted(groups.items())]
-    if unknown:
-        cells.append(cell(None, unknown))
+    cells = [
+        cell(kinds, groups[kinds], unresolved_groups[kinds])
+        for kinds in sorted(groups.keys() | unresolved_groups.keys())
+    ]
+    if unknown or unresolved_cause:
+        cells.append(cell(None, unknown, unresolved_cause))
     focused = {}
     if focus is not None:
         if focus["kinds"] is None:
             focused = dict(
-                cell(None, unknown),
+                cell(None, unknown, unresolved_cause),
                 status="unavailable",
                 reason=unavailable["reason"],
                 message=unavailable["message"],
@@ -1049,7 +1146,7 @@ def _attribution(
         else:
             kinds = tuple(focus["kinds"])
             focused = dict(
-                cell(kinds, groups.get(kinds, Fraction())),
+                cell(kinds, groups[kinds], unresolved_groups[kinds]),
                 focus=focus,
                 total_weight=_quantity(total),
                 rows=part_rows,
@@ -1695,7 +1792,7 @@ def study_view(
             kind = candidates[0]["weight_kind"]
             cell = max(
                 (row for row in candidates if row["weight_kind"] == kind),
-                key=lambda row: read_fraction(row["share"]["exact"]),
+                key=lambda row: read_fraction(row["share"].get("exact", "0/1")),
             )
         if cell is not None:
             narrowed, group = attributed[cell["variant_key"], cell["weight_kind"]]

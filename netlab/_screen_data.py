@@ -76,6 +76,7 @@ _READING_MESSAGES = {
     "placement-unavailable": "This case has no measured placement.",
     "solver-refused": "The solver did not return a measurement for this case.",
     "no-weight": "The selection has no weighted draws.",
+    "threshold-undecided": "The recorded values do not settle the threshold.",
     "no-measured-draws": "No weighted draws have the required measurements.",
     "loss-unavailable": "Loss over the measured window is unavailable.",
     "equipment-prices-unavailable": "This run has no published equipment prices.",

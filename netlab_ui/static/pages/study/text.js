@@ -27,6 +27,7 @@ export const text = {
     baseline: "A Study address must give the baseline type and value together.",
   },
   title: "Study", back: "Results", none: "No study is open", current: "Current study", noRecord: "The run ended without a record", parts: "Parts of the study",
+  noSelectedRecords: count => `0 of ${count} runs · ${count === 1 ? "Run record missing" : "Run records missing"} for this selection`,
   tabs: { overview: "Overview", cases: "Cases", demands: "Demands", equipment: "Equipment", growth: "Growth", distribution: "Distribution", loss: "Loss" }, tables: "Tables", otherPages: "Study details",
   questionTabs: { healthy: "Network without failures", placement: "Traffic under failures", time: "Network over time", growth: "Traffic growth", unanswered: "Unanswered" },
   studyRows: {
@@ -81,6 +82,8 @@ export const text = {
   left: { title: "Left out of the comparison", records: { "record-foreign": "The record is not the one that the study saved", "record-missing": "Record not found", "record-not-published": "Not finished" }, damaged: "The record cannot be read", run: "Run", metrics: "Metrics", reason: "Reason", all: "All" },
   curve: { title: "Available bandwidth", cases: "Share of cases", at: share => `At least ${share} of cases`, other: name => `${name}, other run`, off: amount => `Values are within ${amount} of the exact curve` },
   cases: { metric: "Metric", limit: "Limit", noLimit: "none", number: "Write a plain number", failed: "Failed", all: "All", none: "No case has a value", unknown: "Not recorded", inside: "Failed elements", nobody: "No case of this kind is over the limit", intact: "Nothing failed in these cases", own: "Of its cases", ownTip: "The share of the cases in which this failed that are over the limit.", missing: (name, share) => `${name}: no value in ${share} of cases`,
+    undecided: "Threshold undecided", undecidedShare: (name, share) => `${name}: threshold undecided in ${share} of cases`,
+    noTraffic: "No traffic offered", noTrafficShare: (name, share) => `${name}: no traffic offered in ${share} of cases`,
     kinds: { occurrences: "By draws", chance: "By probability" } },
   maps: { loss: design => `Loss on the map · ${design}`, growth: "Growth on the map", tooLarge: "The network has too many elements to draw at once.", noGeometry: "None of these elements has a position on this map.",
     coverage: (shown, total) => `${shown} of ${total} participants on the map · A shared mark shows the largest participation`,
