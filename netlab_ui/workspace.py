@@ -1310,8 +1310,6 @@ class Workspace:
             key not in self._rows
             and len(self._rows.keys() - published) >= MAX_OPENED_ROWS
         ):
-            if self._single is None or self._single.kind != "plan":
-                raise WorkspaceError("Too many open run records.")
             oldest = next(row for row in self._rows if row not in published)
             del self._rows[oldest]
         opened = key not in published

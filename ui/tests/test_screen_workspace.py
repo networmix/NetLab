@@ -260,6 +260,41 @@ def test_opening_a_new_revision_replaces_the_same_path_only(tmp_path):
         workspace.close()
 
 
+def test_reopen_record_addresses_after_opening_more_than_32_files(tmp_path, monkeypatch):
+    _, record, run = publish_study(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    names = [f"{index:02}.run.json" for index in range(1, 34)]
+    for name in names:
+        copyfile(record, project / name)
+
+    with closing(open_workspace(project)) as workspace:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        header = _inspection._record_header(run)
+        revision = digest(record.read_bytes())
+
+        def open_copy(reader, artifact, **options):
+            # The numbered files are byte-for-byte copies of the checked record.
+            assert artifact.read() == revision
+            return {**header, "_file_sha256": revision}
+
+        with monkeypatch.context() as copies:
+            copies.setattr(_inspection.RunReader, "open", open_copy)
+            for name in names:
+                opened = workspace.open_file({"id": files[name]})
+                assert opened["record_revision"] == run.content_sha256
+                assert name in {row["record"] for row in opened["rows"]}
+        assert [row["record"] for row in opened["rows"]] == names[1:]
+
+        by_address = {item["name"]: item["id"] for item in opened["inventory"]}
+        for address in (names[0], names[-1]):
+            key = by_address[address]
+            assert key == files[address]
+            opened = workspace.open_file({"id": key})
+            assert opened["record_revision"] == run.content_sha256
+            assert address in {row["record"] for row in opened["rows"]}
+
+
 @pytest.fixture
 def open_record(tmp_path):
     source, record, original = publish_study(tmp_path)
