@@ -546,6 +546,7 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def _events(self, job_id: str) -> None:
+        """Send all rows on connect, then changed rows only, even when the job ends."""
         if not self._service.streams.acquire(blocking=False):
             self._error(503, "busy", "Progress streams are busy")
             return

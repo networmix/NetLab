@@ -16,7 +16,8 @@ from math import isfinite
 from os import fsencode
 from os.path import join, normpath
 from pathlib import Path
-from secrets import token_bytes, token_urlsafe
+from re import compile as compile_pattern
+from secrets import token_bytes, token_hex, token_urlsafe
 from shlex import quote
 from threading import Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
@@ -76,6 +77,7 @@ _DRAFT = frozenset({"id", "text", "revision"})
 _ROUTE_ENDS = frozenset({"source", "destination"})
 _COMPARE_INPUT_BYTES = 128 * 1024
 _COMPARE_INPUT_LINES = 4000
+_RESULT_PATH = compile_pattern(r"(results-[0-9a-f]{16})/([1-9][0-9]*)\.run\.json")
 
 
 def _unknown(what: str) -> WorkspaceError:
@@ -502,6 +504,7 @@ class Workspace:
         self._visible: list[dict] = []
         self._folder_depth_limited = False
         self._rows: dict[str, _Row] = {}
+        self._result_folders: dict[str, int] = {}
         self._screen_plan: dict | None = None
         # The person opened records after the last run, so the study is of them.
         self._screen_opened = False
@@ -601,6 +604,7 @@ class Workspace:
             self._declared.clear()
             self._declared_dirty = False
             self._rows.clear()
+            self._result_folders.clear()
             self._screen_plan = None
             self._screen_opened = False
             self._screen_rows.clear()
@@ -633,21 +637,28 @@ class Workspace:
             "kind": entry.kind,
         }
 
+    def _result_path(self, path: str) -> Relative | None:
+        if (match := _RESULT_PATH.fullmatch(path)) is not None:
+            folder, number = match.groups()
+            if int(number) <= self._result_folders.get(folder, 0):
+                return folder, f"{number}.run.json"
+        return None
+
     def _entry(self, value: object, *kinds: str) -> _Entry:
         key = _text(value)
         if self._declared_dirty and self._entries.get(key) in self._declared:
             self._refresh_declared_inputs()
         entry = self._entries.get(key)
-        if entry is None and (row := self._rows.get(key)) is not None:
-            entry = _Entry(row.path, "run")
-            if not kinds or entry.kind in kinds:
-                # The job already keeps this handle. Browsing its results should
-                # not register every published row as a separate file.
-                return entry
+        if entry is None:
+            if (row := self._rows.get(key)) is not None:
+                entry = _Entry(row.path, "run")
+            elif (path := self._result_path(key)) is not None:
+                entry = _Entry(path, "run")
         if entry is None or (kinds and entry.kind not in kinds):
             raise _unknown("file")
-        self._entries.pop(key)
-        self._entries[key] = entry
+        if key in self._entries:
+            self._entries.pop(key)
+            self._entries[key] = entry
         return entry
 
     def _list(self, folder: Relative) -> None:
@@ -1001,9 +1012,12 @@ class Workspace:
 
         A folder that has a plan is a study, and the plan stands for its records. The
         plan of the running study changes with every row, so it waits for the end.
+        A path asks for one run published from this workspace, including past jobs.
         """
-        _body(body, frozenset())
+        request = _body(body, frozenset(), {"path"})
         with self._changed:
+            if "path" in request:
+                return self._find_result(_text(request["path"]))
             if self._single is not None:
                 return {"files": [], "truncated": False}
             with self._progress:
@@ -1035,31 +1049,28 @@ class Workspace:
                 if len(found) + len(folders) > MAX_INVENTORY:
                     truncated = True
                     break
-            job = self._job
-            active_files = (
-                {
-                    row.path: view["id"]
-                    for view in job.rows.values()
-                    if (row := self._rows.get(view["id"])) is not None
-                }
-                if job is not None
-                else {}
-            )
             return {
                 "files": [
-                    {
-                        "id": active_files[entry.relative],
-                        "name": "/".join(entry.relative),
-                        "kind": entry.kind,
-                    }
-                    if entry.kind == "run"
-                    and entry.relative in active_files
-                    and entry not in self._entry_ids
-                    else self._entry_view(entry, "/".join(entry.relative))
-                    for entry in found[:MAX_INVENTORY]
+                    self._result_file_view(entry) for entry in found[:MAX_INVENTORY]
                 ],
                 "truncated": truncated,
             }
+
+    def _find_result(self, path: str) -> dict:
+        files = []
+        if (relative := self._result_path(path)) is not None:
+            try:
+                if self._project.kind(relative) == "run":
+                    files.append(self._result_file_view(_Entry(relative, "run")))
+            except (WorkspaceError, FileNotFoundError):
+                pass
+        return {"files": files, "truncated": False}
+
+    def _result_file_view(self, entry: _Entry) -> dict:
+        path = "/".join(entry.relative)
+        if entry.kind == "run" and self._result_path(path) is not None:
+            return {"id": path, "name": path, "kind": entry.kind}
+        return self._entry_view(entry, path)
 
     def open_file(self, body: object) -> dict:
         if isinstance(body, dict) and "example" in body:
@@ -2004,7 +2015,7 @@ class Workspace:
             artifact = self._artifact(project, entry.relative)
 
         def check_current() -> None:
-            if project is not self._project or self._entries.get(key) != entry:
+            if project is not self._project or self._entry(key, "run") != entry:
                 raise _unknown("file")
             self._check_artifact(project, artifact, run=True)
 
@@ -3392,35 +3403,41 @@ class Workspace:
 
         if not jobs:
             raise WorkspaceError("Choose at least one source to run.")
+        folder_name = f"results-{token_hex(8)}"
+        location = self._project.path / folder_name
+        pending = tuple(
+            replace(item, output=location / f"{index}.run.json")
+            for index, item in enumerate(jobs, 1)
+        )
         view = _Job(
             {
                 j.row: {
-                    "id": token_urlsafe(),
+                    "id": f"{folder_name}/{j.output.name}",
                     "name": j.row,
                     "coordinates": dict(j.coordinates),
                     "stage": None,
                     "state": "pending",
                     "status": None,
                 }
-                for j in jobs
+                for j in pending
             },
-            # The results folder appends a 16-character token. Check its reply
-            # before creating the folder or replacing the current job.
-            str(self._project.path / ("results-" + "0" * 16)),
+            str(location),
             screen_report=screen_report(
                 report or {}, coordinates={job.row: job.coordinates for job in jobs}
             ),
         )
         snapshot = view.snapshot()
         require_editor_reply(snapshot)
-        folder = self._project.new_directory("results")
+        folder = self._project.create_directory(folder_name)
         try:
             if self._single is None:
                 self._list(self._folder)
         except BaseException:
             folder.close()
             raise
-        snapshot["location"] = view.location = str(folder.path)
+        # Retain one grant per launched batch. A published row keeps its file
+        # handle after subsequent launches clear the rows of the current job.
+        self._result_folders[folder_name] = len(pending)
         self._rows.clear()
         if self._screen_current is not None:
             self._screen_previous = replace(self._screen_current, running=False)
@@ -3433,7 +3450,7 @@ class Workspace:
             target=self._run,
             args=(
                 view,
-                jobs,
+                pending,
                 inputs,
                 # Each row of a study resolves the report of its own file.
                 report if study is None else None,
@@ -3475,13 +3492,9 @@ class Workspace:
         status, reason = "failed", "The local batch stopped before completion."
         try:
             output_parent = folder.identity
-            pending = tuple(
-                replace(item, output=folder.path / f"{index + 1}.run.json")
-                for index, item in enumerate(jobs)
-            )
-            outputs = {item.row: item.output.name for item in pending}
+            outputs = {item.row: item.output.name for item in jobs}
             with run_batch(
-                pending,
+                jobs,
                 inputs,
                 report,
                 build_timeout,

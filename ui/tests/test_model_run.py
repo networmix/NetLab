@@ -55,7 +55,10 @@ def finished(service, job):
         for frame in body.split(b"\n\n")
         if frame.startswith(b"data: ")
     ]
-    return frames[-1]
+    rows = {row["id"]: row for row in frames[0]["rows"]}
+    for frame in frames[1:]:
+        rows.update((row["id"], row) for row in frame["changed_rows"])
+    return {**frames[-1], "rows": list(rows.values())}
 
 
 def test_model_job_publishes_the_selected_questions_for_cli(service, tmp_path):
@@ -93,6 +96,19 @@ def test_model_job_publishes_the_selected_questions_for_cli(service, tmp_path):
         assert row["record"]["name"] == record.name
         path = record.relative_to(tmp_path).as_posix()
         assert row["record"]["path"] == path
+        status, failure = post(
+            service,
+            "screens/record",
+            {
+                "id": row["id"],
+                "revision": row["record"]["content_sha256"],
+                "view": "failure",
+                "question": "impact",
+                "case": 1,
+            },
+        )
+        assert status == 200, failure
+        assert failure["case"] == 1
         (listed,) = [
             one for one in workspace.project_view()["inventory"] if one["name"] == path
         ]
