@@ -376,7 +376,8 @@ this is for the keyboard only.
 `mount` runs once, when the page is opened for the first time, and the page then stays,
 so that it keeps what a person has not saved. It returns `show(state, visit, { again })`,
 which draws the page for an address, where `again` asks to read the file again, and if needed `actions()` for the header, `status()` for the status
-line, `menu()` for its own entries in the file menu and `up(state)`, the address one level
+line, `menu()` for its own entries in the file menu, `drawing()`, the map that it shows, for
+the first control of the page, which leads there, and `up(state)`, the address one level
 up for Escape. An action has `id`, `label`
 and `run`, and `icon`, `disabled`, `primary` and `about` if it needs them. The keys for
 save, undo and redo press the actions `save`, `undo` and `redo`.

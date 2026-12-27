@@ -491,5 +491,5 @@ export function mount(host, app) {
     map.select(selection);
     map.measure(current);
   }
-  return { show, up };
+  return { show, up, drawing: () => map?.node };
 }

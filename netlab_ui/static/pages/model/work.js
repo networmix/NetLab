@@ -709,6 +709,7 @@ export function createWork(host, app) {
 
   return {
     show,
+    drawing: () => drawing.hidden ? null : drawing,
     watchRun: signal => check.watch(signal),
     runAction,
     menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: onCopy, disabled: !kept.ready }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],

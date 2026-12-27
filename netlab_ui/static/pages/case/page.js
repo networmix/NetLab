@@ -583,5 +583,5 @@ export function mount(host, app) {
   }
   /** The failure or the event before this one (-1) or after it (1), for the arrow keys. */
   const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href ? readAddress(new URL(link.href).hash) : null; };
-  return { show, beside: next, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
+  return { show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
 }

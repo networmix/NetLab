@@ -47,6 +47,13 @@ export async function openFrame(root, { transport, files, pages }) {
   }
   let followed = null, loading = false;
   const settleFocus = watchFocus(document.body, { shown: () => [...host.children].find(node => !node.hidden) ?? null, whole: () => !loading && !host.inert });
+  // The first control of the page, seen only while it has the focus.
+  const drawn = () => {
+    const map = current?.drawing?.();
+    return map?.checkVisibility() ? map.querySelector(".chosen[data-key]") ?? map.querySelector("[data-key][tabindex]") : null;
+  };
+  const skip = button(text.skip, () => drawn()?.focus(), { class: "skip", hidden: "" });
+  document.addEventListener("keydown", event => { if (event.key === "Tab") skip.hidden = !drawn(); }, true);
   let switching = false, refusal = null;
 
   const app = {
@@ -575,7 +582,7 @@ export async function openFrame(root, { transport, files, pages }) {
   });
 
   watchTips();
-  root.append(header, recordNotices, notice, host, footer);
+  root.append(skip, header, recordNotices, notice, host, footer);
   if (files.project.startup_notice) say(files.project.startup_notice);
   const launch = files.project.launch_file;
   if (!location.hash && launch) {

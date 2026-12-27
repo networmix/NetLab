@@ -59,7 +59,7 @@ export function mount(host, app, { work: make = createWork } = {}) {
     return null;
   }
   return {
-    show, up, menu: () => problem ? [] : part().menu(), actions: () => problem ? [] : part().actions(),
+    show, up, drawing: () => problem ? null : part().drawing?.(), menu: () => problem ? [] : part().menu(), actions: () => problem ? [] : part().actions(),
     status: () => problem ? [] : part().status(),
     runAction: () => problem ? null : part().runAction?.(),
     watchRun: signal => { if (!problem) part().watchRun?.(signal); },
