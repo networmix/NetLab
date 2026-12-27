@@ -523,9 +523,10 @@ def _swapped_losses(monkeypatch):
     delivered = results.Case.delivered.fget
 
     def swapped(case):
-        half = Fraction(1, 2)
-        if [Fraction(x["chance"]) for x in case._study["cases"]] == [half, half]:
-            case = replace(case, _index=1 - case.index)
+        chances = [Fraction(x["chance"]) for x in case._study["cases"]]
+        same = [i for i, x in enumerate(chances) if x and x == chances[case.index]]
+        if len(same) == 2:
+            case = replace(case, _index=sum(same) - case.index)
         return delivered(case)
 
     monkeypatch.setattr(results.Case, "delivered", property(swapped))
