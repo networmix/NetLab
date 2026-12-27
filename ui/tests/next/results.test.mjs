@@ -6,7 +6,9 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/next/metrics/values.js";
 import { up } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
-import { simulate, written } from "../../../netlab_ui/static/next/pages/case/simulate.js";
+import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
+import { simulate, undo, written } from "../../../netlab_ui/static/next/pages/case/simulate.js";
+import { save } from "../../../netlab_ui/static/next/pages/model/save.js";
 import "./document.mjs";
 
 test("a small loss is not zero, and an almost full link is not full", () => {
@@ -135,4 +137,60 @@ test("Simulate leaves another draft alone, and says why NetLab refuses a questio
   const gone = desk({}, () => assert.fail("nothing is asked"));
   await simulate(gone.app, { ...failure, source: { id: null, row: "a" } }, "A – B", gone.visit);
   assert.deepEqual(gone.said, ["The model of this record is not in the project"]);
+});
+
+/** A project on disk with the draft of a page, whose files are { id: { name, text } }. `wait` runs while a file that a model names is read. */
+function project(disk, wait = () => {}) {
+  const draft = createDraft(), said = [], revision = id => `r:${disk[id].text}`;
+  const app = {
+    draft, files: { beside: () => [{ id: "t", name: "table.csv", kind: "input" }] }, say: (...words) => said.push(words),
+    async request(path, body) {
+      if (path === "/source") return { text: disk[body.id].text, revision: revision(body.id) };
+      if (path === "/input") { await wait(); return { revision: "t" }; }
+      assert.equal(path, "/save");
+      if (body.revision !== revision(body.id)) throw new Error("The source changed");
+      disk[body.id].text = body.text;
+      return { id: body.id, revision: revision(body.id) };
+    },
+  };
+  return { app, said, open: id => draft.open({ id }, disk[id].name, app) };
+}
+const asked = "a: 1\nquestions: {}\n", first = { file: "a.yaml", id: "a", revision: `r:${asked}` };
+
+test("Undo writes the old text into the file that Simulate has saved", async () => {
+  const disk = { a: { name: "a.yaml", text: asked } }, { app, said, open } = project(disk);
+  await open("a");
+  await undo(app, first, asked, "a: 1\n");
+  assert.equal(disk.a.text, "a: 1\n");
+  assert.equal(said.at(-1)[0], "a.yaml is as it was before");
+});
+
+test("Undo leaves a copy of that file alone, also when the text is the same", async () => {
+  const disk = { a: { name: "a.yaml", text: asked }, b: { name: "copy.yaml", text: asked } }, { app, said, open } = project(disk);
+  await open("b");
+  await undo(app, first, asked, "a: 1\n");
+  assert.deepEqual([disk.a.text, disk.b.text, app.draft.text], [asked, asked, asked]);
+  assert.match(said.at(-1)[0], /a\.yaml/);
+});
+
+test("Undo leaves a file alone that has changed since, on the page or on disk", async () => {
+  const later = `${asked}# later\n`;
+  for (const change of [app => app.draft.edit(later), async (app, disk, open) => { disk.a.text = later; await open("a"); app.draft.edit(asked); }, (app, disk) => { disk.a.text = later; }]) {
+    const disk = { a: { name: "a.yaml", text: asked } }, { app, open } = project(disk);
+    await open("a");
+    await change(app, disk, open);
+    const { text } = app.draft, kept = disk.a.text;
+    await undo(app, first, asked, "a: 1\n");
+    assert.deepEqual([disk.a.text, app.draft.text], [kept, text]);
+  }
+});
+
+test("a save goes into the file whose text it has, also when another one is opened meanwhile", async () => {
+  const disk = { a: { name: "a.yaml", text: "a: table.csv\n" }, b: { name: "b.yaml", text: "b: 1\n" } };
+  const { app, open } = project(disk, () => open("b"));
+  await open("a");
+  app.draft.edit("a: table.csv\nc: 2\n");
+  const saved = await save(app, app);
+  assert.deepEqual([disk.a.text, disk.b.text, app.draft.text], ["a: table.csv\nc: 2\n", "b: 1\n", "b: 1\n"]);
+  assert.deepEqual([saved.file, saved.id], ["a.yaml", "a"]);
 });

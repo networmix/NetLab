@@ -41,13 +41,15 @@ function name(app, visit, { title, label, first }) {
   });
 }
 
-/** Saves the text, and resolves when it is saved or the person has gone back. `label` is on the button of a new file. */
+/** Saves the text into its own file, and resolves with { file, id, revision } when it is saved, or with nothing when a new one has its name or the person has gone back. `label` is on the button of a new file. */
 export async function save(app, visit, label = text.actions.save) {
   const { draft } = app;
-  if (!draft.id) { await name(app, visit, { title: text.save.title, label, first: text.save.first }); return; }
-  await draft.save(async content => {
-    const inputs = await inputsOf(app, content, draft.id, visit), saved = await visit.request("/save", { id: draft.id, text: content, revision: draft.revision, inputs });
-    return { file: draft.file, id: draft.id, revision: saved.revision };
+  // Another file can be open by the time the server answers.
+  const { file, id, revision } = draft;
+  if (!id) { await name(app, visit, { title: text.save.title, label, first: text.save.first }); return null; }
+  return draft.save(async content => {
+    const inputs = await inputsOf(app, content, id, visit), saved = await visit.request("/save", { id, text: content, revision, inputs });
+    return { file, id, revision: saved.revision };
   });
 }
 

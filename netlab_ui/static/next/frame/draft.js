@@ -28,11 +28,12 @@ export function createDraft() {
     edit(text) { if (text !== state.text) set({ text }); },
     /**
      * Saves the text with `send(text)`, which gives the file, id and revision that it has then. The person can go on
-     * writing, or open another file, before the server has answered.
+     * writing, or open another file, before the server has answered. Resolves with what `send` gave.
      */
     async save(send) {
       const mine = turn, { text } = state, { file, id, revision } = await send(text);
       if (mine === turn) set({ file, id, revision, saved: text });
+      return { file, id, revision };
     },
   };
 }
