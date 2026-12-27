@@ -3,8 +3,9 @@
 // after or an exact time of the run), event (a time of the event that before and after mean, in a run with several),
 // tab, node (its forwarding table), demand (its path, by name:number or by its name), failure_group (its elements are
 // marked), link, layer (the color of the map), loads (compute them), find (words to look for in the tables), all (every
-// demand that loses traffic).
+// demand that loses traffic), from (the address of the page above, such as a table of a study).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
+import { readAddress } from "../../frame/address.js";
 import { openRecord } from "../../frame/record.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
@@ -17,7 +18,7 @@ import { text } from "./text.js";
 import { createTimeline } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
-const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label })), own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "loads", "find", "all"];
+const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label })), own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "loads", "find", "all", "from"];
 
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
@@ -27,11 +28,15 @@ const runOf = state => {
 };
 /** One level up: from a node or a link to all of them, from a moment of a run to the run, and from another case to the results. */
 export const up = state => state.node || state.link ? { page: "case", state: without(state, "node", "link") }
+  : back(state) ? back(state)
   : state.run !== undefined && state.at ? runOf(state)
   : { page: "results", state: without(state, "case", "run", ...own) };
 
+/** The page that opened this case, when its address says so: a table or a study with all that is chosen there. */
+const back = state => state.from ? readAddress(state.from) : null;
+
 /** What stays chosen on the way to the next failure. */
-const kept = ["tab", "layer", "node", "link", "demand", "find", "all"];
+const kept = ["from", "tab", "layer", "node", "link", "demand", "find", "all"];
 const nameOf = causes => causes.map(one => one.ends ? text.between(...one.ends) : one.address).join(" + ");
 /** What changes in a part of a run with several events, in the order of time. */
 const eventsOf = (course, unit) => course.events.map(one => [nameOf([one]), text.changes[one.event]].filter(Boolean).join(" ")).join(", ") || text.event(time(course.start, unit));
@@ -94,13 +99,17 @@ export function mount(host, app) {
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now), units.time)), walk(1, "›", text.later)) : "");
   }
 
+  /** What the run tells of the time in the address, when it has not kept its parts. */
+  const told = ({ history: { rows } }) => rows.filter(one => app.state.at && !isWord(app.state.at) && exactNumber(one.at) === exactNumber(app.state.at)).map(one => one.text).join(", ");
+
   // The parts --------------------------------------------------------------------------------------------------------
   function head() {
     const { row, rank, failures, previous, next, is_healthy: healthy } = known.failure;
     const go = (to, sign, label) => to ? element("a", { class: "go", href: app.href("case", { record: app.state.record, ...place(to), ...Object.fromEntries(kept.map(name => [name, app.state[name]])) }), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
-    const title = element("h1", {}, known.failure.time?.part ? eventsOf(known.failure.time, known.failure.units.time) : several() ? text.runName(known.failure.time.run) : healthy ? text.healthy : text.title(nameOf(row.causes), row.causes.length));
+    const title = element("h1", {}, known.failure.time?.part ? eventsOf(known.failure.time, known.failure.units.time) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : healthy ? text.healthy : text.title(nameOf(row.causes), row.causes.length));
     const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
-    return [upLink(app, results(), results().page === "run" ? text.run : text.back), mark, element("div", { class: "head" }, title,
+    const above = back(app.state) ?? results();
+    return [upLink(app, above, text.from[above.page] ?? text.back), mark, element("div", { class: "head" }, title,
       rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back }, go(previous, "‹", text.previous), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next)))];
   }
   /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
@@ -113,7 +122,7 @@ export function mount(host, app) {
     if (whole) return element("div", { class: "figures" }, metric("loss_healthy", after ? percent(after.share) : text.notRecorded), ...placed);
     return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
       metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: button(text.simulate.run, follow) } : {}),
-      course ? metric("convergence", settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.end - course.start, units.time)) }) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
+      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.end - course.start, units.time)) }) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
       // While traffic is still lost at the end, the volume only tells how long the simulation is.
       course?.volume > 0 && !(after?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", ...placed);
   }
@@ -273,5 +282,5 @@ export function mount(host, app) {
     }));
     draw(state, now);
   }
-  return { show, up: state => state.node || state.link || !known.failure ? up(state) : results() };
+  return { show, up: state => state.node || state.link || state.from || !known.failure ? up(state) : results() };
 }

@@ -30,6 +30,7 @@ from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
 from ._view_moment import Moments
 from ._view_summary import _flow, _scale
+from ._view_work import member_text
 from .results import Quantity
 
 if TYPE_CHECKING:
@@ -935,6 +936,8 @@ class Failures:
             event = part.run.events[place]
             if "element" in event:
                 element = cause_view({**event, "effect": "down"}, self.topology)
+                if isinstance(element["address"], tuple):  # A task or a group.
+                    element["address"] = member_text(element["address"])
                 found.append(
                     {
                         "at": instant(event["instant"].amount),

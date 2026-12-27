@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/address.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/next/metrics/values.js";
 import { up } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
@@ -39,6 +40,15 @@ test("up leaves the link or the node first, and then the case", () => {
   assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
   assert.deepEqual(up({ ...state, link: "a-b" }), { page: "case", state });
   assert.deepEqual(up(state), { page: "results", state: { record: "a.run.json", question: "loss" } });
+});
+
+test("a case that a table has opened leads back to that table as it was", () => {
+  const table = writeAddress("tables", { record: "s/plan.json", table: "cases", filter: "loss>0" }), state = { record: "a.run.json", question: "loss", case: "3", from: table };
+  const address = writeAddress("case", state);
+  assert.deepEqual(readAddress(address).state, state);
+  assert.deepEqual(up(state), { page: "tables", state: { record: "s/plan.json", table: "cases", filter: "loss>0" } });
+  assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
+  assert.equal(up({ ...state, from: "https://example.org" }).page, "results");
 });
 
 test("a moment of a run leads back to the run at that time", () => {

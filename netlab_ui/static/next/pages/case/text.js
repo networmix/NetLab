@@ -3,8 +3,9 @@ const many = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ?
 
 export const text = {
   group: { title: "Failure group", clear: "Clear", members: n => many(n, "failure") },
-  back: "All failures", run: "Run", none: "No case is chosen", healthy: "No failure", parts: "Parts of the case",
-  event: time => `Events at ${time}`, changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers" },
+  back: "All failures", none: "No case is chosen", healthy: "No failure", parts: "Parts of the case",
+  event: time => `Events at ${time}`, changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers", task_start: "starts", task_end: "ends" },
+  from: { tables: "Tables", study: "Study", results: "All failures", run: "Run" },
   title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`,
   runName: n => `Run ${n}`,
   simulated: time => `${time} simulated`,
