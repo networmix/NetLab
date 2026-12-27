@@ -13,6 +13,7 @@ import { studyFields } from "./compare.js";
 import { createLists } from "./lists.js";
 import { mix, whatFails } from "./failures.js";
 import { clean, unitChoices, unused } from "./parts.js";
+import { askTimes } from "./times.js";
 import { choice, control, raw } from "./values.js";
 import { text } from "./text.js";
 
@@ -180,6 +181,7 @@ export function createRecord(desk) {
         desk.edit(one => one.put([section, next], value));
         desk.select({ kind: "record", address: `${section}/${next}` });
       }) : "",
+      value?.type === "loss_over_time" ? button(text.times.open, () => askTimes(desk)) : "",
       path.length > 1 ? drop() : "");
   }
 

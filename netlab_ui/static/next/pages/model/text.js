@@ -56,6 +56,11 @@ export const text = {
     with: names => `With ${names}`, gone: name => `${name} is not in the folder of this model.`,
   },
   settings: { none: "None", values: "Values", runs: "Runs", baseline: "Compare with", empty: "This model has no settings yet." },
+  times: {
+    title: "Times", open: "Times…", intro: "The values are examples.", notice: "Failure detection", compute: "SPF delay", decide: "BGP decision process", period: "Controller period", apply: "Controller delay", install: "FIB update",
+    follow: "Simulated time", repair: "Local repair", missing: n => `Link delay, ${count(n, "link")} without it`, own: (n, one) => `${count(n, one)} with another value`, go: "Use",
+    admission: "Traffic that does not fit is dropped at the full link, so answers without time can change.", need: "Enter zero or more.",
+  },
   warnings: { title: "To check", count: n => `To check: ${n}`, tip: "Settings that NetLab takes but that look like a slip." },
   changes: {
     title: "Changes", tip: "What differs from the saved file.", none: "The model is the same.", fresh: "The saved file does not have this variant.", more: n => `and ${n.toLocaleString("en-US")} more`, unset: "not set",
