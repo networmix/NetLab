@@ -17,10 +17,10 @@ from os import fsencode
 from os.path import join, normpath
 from pathlib import Path
 from secrets import token_bytes, token_urlsafe
-from threading import BoundedSemaphore, Condition, Event, Lock, RLock, Thread
+from threading import Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
-from ._inspection import SCREEN_MEMORY, SCREEN_SECONDS, inspect
+from ._inspection import SCREEN_MEMORY, SCREEN_SECONDS, ScreenReaders, inspect
 from ._job_runner import run_batch
 from ._project_files import (
     MAX_DEPTH,
@@ -405,7 +405,7 @@ class Workspace:
         self._screen_rows: dict[_ScreenRecord, dict] = {}
         self._screen_reading_report: dict = {}
         self._screen_reader: Thread | None = None
-        self._screen_slots = BoundedSemaphore(_SCREEN_READERS)
+        self._screen_readers = ScreenReaders(_SCREEN_READERS)
         self._screen_population_lock = Lock()
         self._screen_population_workers = ThreadPoolExecutor(
             max_workers=_SCREEN_READERS
@@ -705,7 +705,13 @@ class Workspace:
                 self._screen_plan = None
                 self._screen_opened = False
                 artifact = self._artifact(project, path)
-            result = inspect("plan", artifact, closing=self._closing, cancel=stop)
+            result = inspect(
+                "plan",
+                artifact,
+                closing=self._closing,
+                cancel=stop,
+                readers=self._screen_readers,
+            )
             with self._changed:
                 self._check_artifact(project, artifact)
                 self._screen_plan = {
@@ -946,17 +952,17 @@ class Workspace:
             ):
                 return
         try:
-            with self._screen_slots:
-                row = inspect(
-                    "screen_summary",
-                    entry.artifact,
-                    entry.file_sha256,
-                    entry.receipt,
-                    report,
-                    closing=self._closing,
-                    seconds=60,
-                    memory=PROCESS_MEMORY,
-                )
+            row = inspect(
+                "screen_summary",
+                entry.artifact,
+                entry.file_sha256,
+                entry.receipt,
+                report,
+                closing=self._closing,
+                seconds=60,
+                memory=PROCESS_MEMORY,
+                readers=self._screen_readers,
+            )
             if row["revision"] != entry.receipt:
                 raise WorkspaceError("The record does not match the plan receipt.")
             if row["row"] != entry.name:
@@ -1096,6 +1102,7 @@ class Workspace:
                 closing=self._closing,
                 seconds=SCREEN_SECONDS,
                 memory=SCREEN_MEMORY,
+                readers=self._screen_readers,
             )
         with self._changed:
             check_current()
@@ -1177,16 +1184,16 @@ class Workspace:
                     for entry in row["observations"]
                 ],
             }
-            with self._screen_slots:
-                return inspect(
-                    "screen_composition",
-                    artifact,
-                    file_sha256,
-                    revision,
-                    summary,
-                    closing=self._closing,
-                    seconds=SCREEN_SECONDS,
-                )
+            return inspect(
+                "screen_composition",
+                artifact,
+                file_sha256,
+                revision,
+                summary,
+                closing=self._closing,
+                seconds=SCREEN_SECONDS,
+                readers=self._screen_readers,
+            )
 
         result = {}
         pending = {}
@@ -2214,7 +2221,9 @@ class Workspace:
         )
         if artifact.parent != parent:
             raise changed
-        result = inspect("plan", artifact, closing=self._closing)
+        result = inspect(
+            "plan", artifact, closing=self._closing, readers=self._screen_readers
+        )
         if result["revision"] != sha256:
             raise changed
         with self._changed:
@@ -2299,6 +2308,7 @@ class Workspace:
             if self._job is not None:
                 self._job.stop.set()
             self._progress.notify_all()
+        self._screen_readers.close()
         if self._thread is not None:
             self._thread.join()
         if self._screen_reader is not None:

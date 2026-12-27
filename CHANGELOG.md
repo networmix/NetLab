@@ -11,6 +11,9 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Changed
 
+- **Study workspace**: opening plans and reading study views reuses a bounded
+  pool of local readers. A reader that fails or exceeds a limit is discarded.
+
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
