@@ -15,7 +15,7 @@ import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
 import { createSend } from "./send.js";
 import { createStage } from "./stage.js";
-import { hideTip, tip, watchTips } from "./tips.js";
+import { dropDetachedTips, hideTip, tip, watchTips } from "./tips.js";
 import { createVisit, patient } from "./visit.js";
 
 const folder = new URL("../pages/", import.meta.url);
@@ -344,6 +344,7 @@ export async function openFrame(root, { transport, files, pages }) {
     const fileStatus = loading || switching ? text.loading : kept;
     footer.classList.toggle("model-status", page === "model");
     keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : ""));
+    dropDetachedTips();
     if (jobs.running && ticker === null) ticker = setInterval(showSeconds, 250);
     if (!jobs.running && ticker !== null) { clearInterval(ticker); ticker = null; }
     document.title = [stage.shown?.record?.source?.name ?? state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
@@ -556,6 +557,7 @@ export async function openFrame(root, { transport, files, pages }) {
   /** Goes on at once, or asks first when that would lose changes of the draft. */
   function leaving(run, { explanation = null, keep = null } = {}) {
     if (!draft.changed) { run(); return; }
+    model?.cancelQueuedRun?.();
     const stay = () => { sheet.close(); keep?.(); };
     const buttons = element("div", { class: "buttons" },
       button(text.leave.stay, stay, { class: "primary" }),

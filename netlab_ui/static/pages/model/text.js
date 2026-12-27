@@ -28,7 +28,7 @@ export const text = {
     other: "NetLab is building the map of another model.", first: "Build the map first.",
   },
   status: {
-    nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: name => `After: ${name}`, whole: "Show the whole network", before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}`,
+    nodes: n => count(n, "node"), links: n => count(n, "link"), check: seconds => `Checking, ${seconds} s`, previous: "Previous drawing", previousTip: "This drawing is from before the latest change.", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: name => `After: ${name}`, whole: "Show the whole network", before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}`,
     totals: { nodes: "Nodes", links: "Links", capacity: "Total capacity", traffic: "Total traffic" },
     wholeBlocked: (message, step) => step ? `${step}. ${message}` : message,
     editTotals: "Edit totals", modelStatus: "Model status", moreTotals: n => `and ${n.toLocaleString("en-US")} more`,
@@ -77,6 +77,7 @@ export const text = {
   },
   run: {
     label: frameText.run.start, save: "Save and run", saved: name => `${name} is saved`, tip: "Saves the model and runs it.", ask: "Add a question to run the model.", mend: "Correct the errors to run the model.", changed: names => `Stopped, because ${names} changed after the model was checked.`,
+    queued: "Run after check", queue: "Runs the model after the check.", cancelQueue: "Press again to cancel the run after this check.",
     options: "Run options", questions: "Questions", some: (n, all) => `Runs ${n} of ${count(all, "question")}.`, solve: "Time limit of one run", build: "Time limit to build the network", seconds: "s", most: n => `At most ${n}`, needLimit: n => `Enter a time up to ${n} s.`, needQuestion: "Choose a question.",
     keep: "Keep in the results", loads: "Load of every link", delivery: "Delivered traffic over time", recovery: "Recovery steps",
     timeLoads: "Load of every link over time", keepTip: "For large networks and long runs, delivery and recovery readings can make the record larger.",
@@ -124,8 +125,10 @@ export const text = {
     baseline: "Baseline", baselineTip: "The other variants are compared with this one.", none: "None", show: "Show this variant", variants: n => count(n, "variant"),
   },
   metricChoice: {
-    title: metric => `Choose a question for ${metric}`, question: "Study question", change: "Change question and add metric",
-    unavailable: "No study question fits this metric and the selected metrics in every variant.",
+    title: metric => `Choose a question for ${metric}`, question: "Study question", add: "Apply question and add metric", apply: "Apply binding",
+    all: "Use suggested metrics", repair: metric => `Repair binding for ${metric}`,
+    defaults: "Study compares its default readings until you choose metrics.", visible: "Metrics and bindings available in the displayed variant.",
+    unavailable: "No study question fits this metric and the selected metrics in the displayed variant.",
   },
   metrics: {
     bac: ["Available bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],

@@ -211,10 +211,10 @@ test("a list of values that a person sees is read again as the same values", () 
 });
 
 const sample = { type: "placement", demands: "d", failures: "mix", iterations: 3, seed: 1 };
-const suggest = async (draft, off = new Set()) => {
+const suggest = async draft => {
   const { metrics, refused } = await reportChoices(draft.file);
   assert.equal(refused, undefined, `${refused}\n${draft.file}`);
-  suggestMetrics(draft, metrics, off);
+  suggestMetrics(draft, metrics);
   await rows(draft);
 };
 
@@ -230,32 +230,28 @@ test("adding sampled metrics offers a different question without changing the ex
   const { metrics } = await reportChoices(draft.file);
   const { fit, alternatives } = metricChoices(draft, metrics, "bac");
   assert.deepEqual(fit, []);
-  assert.deepEqual(alternatives, [["sample", "mix"]]);
+  assert.deepEqual(alternatives, [["sample", null]]);
   bindMetric(draft, metrics.bac, alternatives[0]);
   setMetrics(draft, [...chosenMetrics(draft), "bac"]);
   await rows(draft);
   assert.equal(draft.value(["study", "placement"]), "sample");
 });
 
-test("a metric taken off stays off when sampling disappears and comes back", async () => {
-  const draft = new Draft(plain), off = new Set(["bac"]);
+test("applying suggestions preserves the chosen metric and adds compatible defaults", async () => {
+  const draft = new Draft(plain);
   vary(draft, capacity, 10, { options: ["Now", "Later"] });
   draft.put(["questions", "sample"], { ...sample, failures: "cut" });
-  await suggest(draft);
-  assert.deepEqual(chosenMetrics(draft), ["bac", "draw_losses"]);
-  setMetrics(draft, ["draw_losses"]);
-  draft.clear(["questions", "sample", "iterations"]);
-  draft.clear(["questions", "sample", "seed"]);
-  await suggest(draft, off);
-  draft.put(["questions", "sample", "iterations"], 5);
-  draft.put(["questions", "sample", "seed"], 1);
-  await suggest(draft, off);
-  assert.deepEqual(chosenMetrics(draft), ["draw_losses"]);
-  draft.remove(["questions", "sample"]);
-  await suggest(draft, off);
-  draft.put(["questions", "sample"], { ...sample, failures: "cut" });
-  await suggest(draft, off);
-  assert.deepEqual(chosenMetrics(draft), ["draw_losses"]);
+  draft.put(["study", "placement"], "sample");
+  setMetrics(draft, ["delivered"]);
+  const { metrics } = await reportChoices(draft.file);
+  assert.deepEqual(chosenMetrics(draft), ["delivered"]);
+  assert.deepEqual([...suggestMetrics(draft, metrics)], [
+    ["bac", ["sample", null]], ["draw_losses", ["sample", null]],
+  ]);
+  assert.deepEqual(chosenMetrics(draft), ["bac", "draw_losses", "delivered"]);
+  assert.equal(draft.value(["study", "placement"]), "sample");
+  assert.equal(suggestMetrics(draft, metrics).size, 0);
+  await rows(draft);
 });
 
 test("defaults use the effective question and failure bindings of every variant", async () => {

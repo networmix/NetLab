@@ -2,7 +2,7 @@
 // variants or values, and the metrics that the runs are compared by.
 import { button, choose, dialog, element, field, form, input, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
-import { chosenMetrics, studyMetrics } from "../../editing/metrics.js";
+import { chosenMetrics, metricChoices, studyMetrics } from "../../editing/metrics.js";
 import * as study from "../../editing/vary.js";
 import { line, listed, scalar, typed } from "./values.js";
 import { entry } from "./entry.js";
@@ -162,30 +162,48 @@ export function createCompare(desk) {
     ];
   }
 
-  /** The metrics that a person can choose, each with a box to mark. */
-  function metrics() {
-    const chosen = chosenMetrics(read());
-    return element("div", { class: "ticks" }, ...studyMetrics.filter(one => desk.view.studyMetrics.includes(one) || chosen.includes(one)).map(one => {
-      const box = element("input", { type: "checkbox", checked: chosen.includes(one) ? "" : null }), [label, about] = text.metrics[one] ?? [one];
-      box.addEventListener("change", async () => {
-        const enabled = box.checked;
-        box.checked = chosen.includes(one);
-        box.disabled = true;
-        try {
-          const { problem, alternatives, apply } = await desk.chooseMetric(one, enabled);
-          if (problem) desk.say(problem);
-          if (!alternatives) return;
-          const words = text.metricChoice, options = alternatives.map(([question, part], i) => [String(i), part ? `${question} / ${part}` : question]);
-          const question = select(options, options[0][0]);
-          const sheet = dialog(words.title(label), form("", [field(words.question, question)], words.change, [button(text.cancel, () => sheet.close())], async () => {
-            const problem = await apply(alternatives[Number(question.value)]);
-            if (!problem) sheet.close();
-            return problem;
-          }));
-        } finally { box.disabled = false; }
-      });
-      return tip(element("label", { class: "mark-one" }, box, label), about ?? "");
+  const bindingName = ([question, part]) => part ? `${question} / ${part}` : question;
+
+  function chooseMetric(metric, label, enabled, repair = false) {
+    const { problem, alternatives, apply } = desk.chooseMetric(metric, enabled, repair);
+    if (problem) desk.say(problem);
+    if (!alternatives) return;
+    const words = text.metricChoice, options = alternatives.map((binding, i) => [String(i), bindingName(binding)]);
+    const question = select(options, options[0][0]);
+    const sheet = dialog(words.title(label), form("", [field(words.question, question)], repair ? words.apply : words.add, [button(text.cancel, () => sheet.close())], () => {
+      const problem = apply(alternatives[Number(question.value)]);
+      if (!problem) sheet.close();
+      return problem;
     }));
+  }
+
+  /** Offers the readings and bindings of the checked variant on the page. */
+  function metrics() {
+    const draft = read(), chosen = chosenMetrics(draft), available = desk.metricOptions, words = text.metricChoice;
+    const suggested = desk.editable ? desk.suggestedMetrics() : null;
+    // When a binding is missing, NetLab can point to the study that needs it.
+    const needsBinding = desk.problems(["study"]).some(({ places }) => places?.some(({ key_path }) => key_path?.length === 1));
+    const rows = studyMetrics.filter(one => available?.[one]?.choices.length || chosen.includes(one)).map(one => {
+      const active = chosen.includes(one), [label, about] = text.metrics[one] ?? [one];
+      const { fit, alternatives } = available ? metricChoices(draft, available, one) : { fit: [], alternatives: [] };
+      const binding = suggested?.bindings.get(one) ?? fit[0];
+      const repair = active && desk.editable && alternatives.length && (!fit.length || needsBinding && fit.length > 1);
+      const box = element("input", { type: "checkbox", checked: active ? "" : null, disabled: available && desk.editable ? null : "" });
+      box.addEventListener("change", () => {
+        const enabled = box.checked;
+        box.checked = active;
+        chooseMetric(one, label, enabled);
+      });
+      return element("div", {},
+        tip(element("label", { class: "mark-one" }, box, label), about ?? ""),
+        binding && !repair ? element("div", { class: "note" }, bindingName(binding)) : "",
+        repair ? button(words.repair(label), () => chooseMetric(one, label, true, true), { class: "quiet" }) : "");
+    });
+    return element("div", {},
+      chosen.length ? "" : element("p", { class: "note" }, words.defaults),
+      available && rows.length ? element("p", { class: "note" }, words.visible) : "",
+      rows.length ? element("div", { class: "ticks" }, ...rows) : "",
+      suggested ? button(words.all, suggested.apply) : "");
   }
 
   return {
