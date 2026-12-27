@@ -22,3 +22,4 @@ Each tab is a set of failures that a question asks about, or an answer without f
 - The address keeps the versions of both runs. If one of the files is replaced, the page says so and offers the current version.
 ## Saved results
 Results opens with the newest results of the open model. The list Saved results beside the tabs has the earlier ones, with the time when they were saved and how they ended. The file menu opens a saved run or the plan of a study. A plan lists its runs with their states. Study compares them, and Tables has their rows.
+- A run of the model file as it is now says so in the list. If the model has changed since the run that you see, a line at the top leads to the newest run of the present model, or runs it again.
