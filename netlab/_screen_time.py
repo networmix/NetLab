@@ -10,7 +10,7 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast
 
-from netlab_model import fraction_text, read_fraction
+from netlab_model import fraction_text, number_display, read_fraction
 
 from ._screen_data import Object
 from ._screen_study import _quantity
@@ -33,7 +33,6 @@ from ._view_work import (
 from .results import Quantity, TimeRun
 from .views import (
     _is_long,
-    _number,
     _time_reason,
     _time_text,
     _unit_text,
@@ -238,8 +237,9 @@ def _event_text(event: Mapping[str, Any], action: _Phase, run: TimeRun) -> str |
 
 def number_text(value: Fraction, digits: int = 4) -> str:
     """Write a number exactly if 12 digits allow it, or rounded as the axis does."""
-    if not (text := _number(value)).startswith("about "):
-        return text
+    reading = number_display(value)
+    if reading.exact:
+        return reading.text
     context = Context(prec=max(digits, len(fraction_text(int(abs(value))))))
     top, bottom = Decimal(value.numerator), Decimal(value.denominator)
     number = context.divide(top, bottom).normalize(context)

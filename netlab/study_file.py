@@ -481,6 +481,7 @@ class StudyFile:
                 inputs=self._inputs,
                 input_max_bytes=self._input_max_bytes,
                 source=self._source if isinstance(job.model, Path) else None,
+                _locate_coordinates=False,
             )
         except InputError as error:
             _locate(self.document, job, error.issues)
@@ -595,14 +596,13 @@ class _StudyOrigins(Origins):
         return Refused(tuple(issues))
 
 
-def _locate(doc: Document, job: ModelJob, issues) -> None:
+def _locate(doc: Document, job: ModelJob, issues, *, coordinates: bool = True) -> None:
+    label = (
+        coordinates_label(job.coordinates) if coordinates and job.coordinates else ""
+    )
     for issue in issues:
-        if job.coordinates and not str(issue.get("message", "")).startswith(
-            coordinates_label(job.coordinates) + ":"
-        ):
-            issue["message"] = (
-                f"{coordinates_label(job.coordinates)}: {issue.get('message') or issue['rule']}"
-            )
+        if label:
+            issue["message"] = f"{label}: {issue.get('message') or issue['rule']}"
         for place in issue.get("places", ()):
             if place["source"] in (
                 "<recipe>",

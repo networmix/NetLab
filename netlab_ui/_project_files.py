@@ -237,11 +237,13 @@ class ProjectFiles:
         with _walk(self._fd, relative) as folder, os.scandir(folder) as entries:
             for index, entry in enumerate(entries):
                 if index == MAX_ENTRIES:
+                    path = self.path.joinpath(*relative)
                     raise WorkspaceError(
-                        f"{self.path.joinpath(*relative)} exceeds the "
+                        f"{path} exceeds the "
                         f"{MAX_ENTRIES}-entry folder limit. Open a file directly.",
                         code="too_large",
                         status=413,
+                        files=(path,),
                     )
                 if not simple_name(entry.name):
                     continue

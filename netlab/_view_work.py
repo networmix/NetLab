@@ -7,10 +7,10 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from netlab_model import fraction_text, read_fraction
+from netlab_model import fraction_text, number_display, read_fraction
 
 from ._time_work import covered_time, total, unhealthy_time
-from .views import _exact, _fields, _number, _time_reason, _time_text, json_value
+from .views import _exact, _fields, _time_reason, _time_text, json_value
 
 if TYPE_CHECKING:
     from ._time_work import (
@@ -521,8 +521,8 @@ def value_text(value: Any) -> str:
     if value is None:
         return _NOT_WRITTEN
     if isinstance(value, Fraction):
-        text = _number(value)
-        return fraction_text(value) if text.startswith("about ") else text
+        reading = number_display(value)
+        return reading.text if reading.exact else fraction_text(value)
     if (
         isinstance(value, str)
         and value != _NOT_WRITTEN

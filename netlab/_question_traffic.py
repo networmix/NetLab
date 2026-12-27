@@ -61,7 +61,7 @@ def traffic_of(model: Model, question: str) -> Traffic | None:
     None if something else than its demands and failures shapes the answer: a scale, a
     given forwarding table or maintenance.
     """
-    from netlab_model import Refused, planned_demands
+    from netlab_model import Refused, model_number, planned_demands
 
     kind = stated(model, question, "type")
     if kind not in ("placement", "loss_over_time"):
@@ -83,7 +83,7 @@ def traffic_of(model: Model, question: str) -> Traffic | None:
         written = stated(model, question, "at")
         if not isinstance(written, (int, float, Fraction)):
             return None
-        at = Fraction(str(written))
+        at = Fraction(model_number(written))
     draws = None
     if demands.drawn_scales:
         seed = stated(model, question, "seed")
@@ -115,7 +115,7 @@ def traffic_share(
 
     The planned rates are exact. A record rounds each demand up to its quantum.
     """
-    from netlab_model import Refused, planned_demands
+    from netlab_model import Refused, planned_demands, read_fraction
 
     try:
         planned = planned_demands(model, question)
@@ -133,7 +133,10 @@ def traffic_share(
         offered = Fraction(0)
         for names, rate in rates.items():
             for name in names:
-                rate *= Fraction(str(factors[name]))
+                factor = factors[name]
+                rate *= read_fraction(
+                    factor if isinstance(factor, Fraction) else str(factor)
+                )
             offered += rate
         return offered / total
 

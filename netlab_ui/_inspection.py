@@ -82,6 +82,7 @@ def _snapshot(artifact: Artifact, target: Path) -> str:
             f"Could not stage {artifact.path}: {error}",
             code="snapshot_failed",
             status=503,
+            files=(artifact.path,),
         ) from error
 
 
@@ -97,8 +98,8 @@ def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
             data = target.read_bytes()
             contents = data.decode("utf-8")
         except UnicodeDecodeError as error:
-            raise WorkspaceError(
-                f"{artifact.path}: the source is not valid UTF-8."
+            raise WorkspaceError("the source is not valid UTF-8.").for_file(
+                artifact.path
             ) from error
         editable = {
             "sha256": revision,
@@ -529,7 +530,7 @@ def _screen(operation: str, values: tuple) -> dict:
             try:
                 run = _read_run(target)
             except RecordError as error:
-                message = str(error).removeprefix(f"{target}: ")
+                message = error.without_outer_location(target)
                 raise WorkspaceError(
                     message,
                     code=error.issue["rule"],
@@ -674,7 +675,13 @@ def _send_result(
     try:
         encoded = encode({"value": render()})
     except WorkspaceError as error:
-        failure = [error.message, error.code, error.issues, error.status]
+        failure = [
+            error.message,
+            error.code,
+            error.issues,
+            error.status,
+            [str(path) for path in error.files],
+        ]
     except Refused as error:
         issues = [
             {
@@ -687,16 +694,28 @@ def _send_result(
         ]
         failure = [str(error), "invalid", _issues(issues), 400]
     except (ValueError, KeyError, IndexError, OSError) as error:
-        from netlab import RecordError
+        from netlab.run_record import RecordError, _LocatedError
 
+        files = (
+            [str(part) for part in error.locations if isinstance(part, Path)]
+            if isinstance(error, _LocatedError)
+            else []
+        )
         if isinstance(error, RecordError):
-            failure = [str(error), error.issue["rule"], _issues((error.issue,)), 400]
+            failure = [
+                str(error),
+                error.issue["rule"],
+                _issues((error.issue,)),
+                400,
+                files,
+            ]
         else:
             failure = [
                 str(error),
                 "invalid",
                 _issues(getattr(error, "issues", ())),
                 400,
+                files,
             ]
     except MemoryError:
         failure = [
@@ -962,10 +981,18 @@ def _receive_reply(
 
 def _result(reply: dict, sources: dict[Path, Path] | None) -> dict:
     if "error" in reply:
-        message, code, issues, status = reply["error"]
-        for staged, original in (sources or {}).items():
+        message, code, issues, status, *files = reply["error"]
+        originals = sources or {}
+        for staged, original in originals.items():
             message = message.replace(str(staged), str(original))
-        raise WorkspaceError(message, code=code, issues=issues, status=status)
+        paths = (Path(path) for path in files[0]) if files else ()
+        raise WorkspaceError(
+            message,
+            code=code,
+            issues=issues,
+            status=status,
+            files=tuple(originals.get(path, path) for path in paths),
+        )
     return reply["value"]
 
 

@@ -173,7 +173,7 @@ def priced_totals(totals: object) -> dict[str, Fraction]:
 def _invalid(
     question: dict, field: str, problem: str = "is missing or invalid"
 ) -> ValueError:
-    return ValueError(f"Question {question.get('name')!r}: {field} {problem}")
+    return _LocatedError(f"{field} {problem}", (f"Question {question.get('name')!r}",))
 
 
 def _required(question: dict, path: str, kind: type) -> None:
@@ -724,7 +724,23 @@ def _check_elapsed(
         raise ValueError(f"{label}.{field} is missing or invalid")
 
 
-class RecordError(ValueError):
+class _LocatedError(ValueError):
+    def __init__(self, message: str, locations: tuple[str | Path, ...]) -> None:
+        self.message = message
+        self.locations = locations
+        super().__init__(": ".join((*map(str, locations), message)))
+
+    def without_outer_location(self, label: str | Path) -> str:
+        locations = (
+            self.locations[1:] if self.locations[:1] == (label,) else self.locations
+        )
+        return ": ".join((*map(str, locations), self.message))
+
+    def __reduce__(self) -> tuple:
+        return type(self), (self.message, self.locations)
+
+
+class RecordError(_LocatedError):
     """A record refusal with an issue suitable for reporting without parsing text."""
 
     def __init__(
@@ -732,14 +748,20 @@ class RecordError(ValueError):
         message: str,
         rule: str,
         details: dict[str, str | int | float | None] | None = None,
+        locations: tuple[str | Path, ...] = (),
     ) -> None:
-        super().__init__(message)
-        self.issue: Issue = {"rule": rule, "message": message}
+        super().__init__(message, locations)
+        self.issue: Issue = {"rule": rule, "message": str(self)}
         if details is not None:
             self.issue["args"] = details
 
     def __reduce__(self) -> tuple:
-        return type(self), (str(self), self.issue["rule"], self.issue.get("args"))
+        return type(self), (
+            self.message,
+            self.issue["rule"],
+            self.issue.get("args"),
+            self.locations,
+        )
 
 
 def _check_schema(schema: object) -> None:
@@ -754,24 +776,25 @@ def _check_schema(schema: object) -> None:
 
 
 @contextmanager
-def _located(label: str) -> Iterator[None]:
+def _located(label: str | Path) -> Iterator[None]:
     try:
         yield
-    except RecordError as error:
-        if str(error).startswith(f"{label}:"):
+    except _LocatedError as error:
+        if error.locations[:1] == (label,):
             raise
-        raise RecordError(
-            f"{label}: {error}", error.issue["rule"], error.issue.get("args")
-        ) from error
+        locations = (label, *error.locations)
+        if isinstance(error, RecordError):
+            raise RecordError(
+                error.message, error.issue["rule"], error.issue.get("args"), locations
+            ) from error
+        raise _LocatedError(error.message, locations) from error
     except RecursionError as error:
-        raise ValueError(f"{label}: the document is nested too deeply") from error
+        raise _LocatedError("the document is nested too deeply", (label,)) from error
     except (ValueError, KeyError, TypeError, ArithmeticError) as error:
-        if isinstance(error, ValueError) and str(error).startswith(f"{label}:"):
-            raise
         message = (
             f"missing field {error}" if isinstance(error, KeyError) else str(error)
         )
-        raise ValueError(f"{label}: {message}") from error
+        raise _LocatedError(message, (label,)) from error
 
 
 _ENVELOPE = (
@@ -1951,12 +1974,14 @@ def read_header(path: str | Path) -> RunHeader | None:
     except RecordError:
         raise
     except (ValueError, RecursionError) as error:
-        raise RecordError(f"{path}: {error}", "record-damaged") from error
+        raise RecordError(
+            str(error), "record-damaged", locations=(str(path),)
+        ) from error
 
 
 def _read_record(path: str | Path, data: BytesIO | None = None) -> dict:
     """Parse a record, or the given bytes that were read from its path."""
-    with _located(str(path)):
+    with _located(Path(path)):
         with Path(path).open("rb") if data is None else data as file:
             text = TextIOWrapper(file, encoding="utf-8").read()
         if not text.lstrip().startswith("{"):
@@ -1974,7 +1999,7 @@ def _read_published(path: Path, row: str, receipt: str) -> Run:
     from .results import _from_record
 
     record = _read_record(path)
-    with _located(str(path)):
+    with _located(Path(path)):
         if (
             not isinstance(record, dict)
             or record.get("row") != row
@@ -2001,9 +2026,13 @@ def _read_checked(path: str | Path, data: BytesIO | None = None) -> Run:
     """Check a record or consume a buffer of its already-read bytes."""
     try:
         record = _read_record(path, data)
-        with _located(str(path)):
+        with _located(Path(path)):
             return _decode_record(record)
     except RecordError:
         raise
+    except _LocatedError as error:
+        raise RecordError(
+            error.message, "record-damaged", locations=error.locations
+        ) from error
     except ValueError as error:
         raise RecordError(str(error), "record-damaged") from error

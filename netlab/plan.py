@@ -1013,7 +1013,7 @@ def read_plan(
     if inputs is None:
         raise ValueError("reading a plan requires explicit input permissions")
     structure_only = not inputs and expected_sha256 is None
-    with _located(str(path)):
+    with _located(Path(path)):
         if expected_sha256 is not None and not _RECORD_DIGEST(_text(expected_sha256)):
             raise ValueError("invalid expected plan SHA-256")
         raw = Path(path).read_bytes()

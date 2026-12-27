@@ -16,7 +16,7 @@ from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from netlab_model import display_number as _number
-from netlab_model import fraction_text, read_fraction
+from netlab_model import fraction_text, number_display, read_fraction
 
 from . import _screen_cache
 from ._limits import limit_label, limit_unit
@@ -111,19 +111,23 @@ def _is_long(amount: Fraction, unit: str) -> bool:
 
 
 def _time_text(
-    amount: Fraction, unit: str, number: Callable[[Fraction], str] = _number
+    amount: Fraction, unit: str, number: Callable[[Fraction], str] | None = None
 ) -> str:
     """Write a time as ``3 d 1 h 30 min`` from ten minutes on, or in its own unit."""
     if not _is_long(amount, unit):
-        return f"{number(amount)} {unit}"
+        text = _number(amount) if number is None else number(amount)
+        return f"{text} {unit}"
     minutes, seconds = divmod(amount / (1000 if unit == "ms" else 1), 60)
-    rest = number(seconds)
-    about, rest = rest.startswith("about "), rest.removeprefix("about ")
+    if number is None:
+        reading = number_display(seconds)
+        rest, exact = reading.text, reading.exact
+    else:
+        rest, exact = number(seconds), True
     if rest == "60":
         minutes, rest = minutes + 1, "0"
     hours, minutes = divmod(minutes, 60)
     parts = (*divmod(hours, 24), minutes, rest)
-    return ("about " if about else "") + " ".join(
+    return ("" if exact else "about ") + " ".join(
         f"{fraction_text(count) if isinstance(count, int) else count} {name}"
         for count, name in zip(parts, ("d", "h", "min", "s"), strict=True)
         if count and count != "0"

@@ -311,7 +311,7 @@ def _warning_records(
     return records
 
 
-def _warning_message(record: _Data) -> str:
+def _warning_message(record: _Data, *, include_place: bool = True) -> str:
     from netlab_model import (
         Index,
         Place,
@@ -330,37 +330,38 @@ def _warning_message(record: _Data) -> str:
             for step in place["key_path"]
         ),
     )
-    if record["code"] != "unpaired-link-ends":
-        return str(
-            QuantityWarning(
-                record["code"],
-                location,
-                record["record"],
-                read_fraction(record["amount"]),
-                read_fraction(record["limit"]),
-                record["unit"],
-                question=record.get("question"),
+    warning: QuantityWarning | UnpairedLinkEnds
+    if record["code"] == "unpaired-link-ends":
+        ends = tuple(
+            UnpairedEnd(
+                end["end"], end["unmatched"], end["total"], tuple(end["examples"])
             )
+            for end in record["ends"]
         )
-    ends = tuple(
-        UnpairedEnd(end["end"], end["unmatched"], end["total"], tuple(end["examples"]))
-        for end in record["ends"]
-    )
-    return str(
-        UnpairedLinkEnds(
+        warning = UnpairedLinkEnds(
             location,
             record["record"],
             tuple(record["variables"]),
             record["instances"],
             ends,
         )
-    )
+    else:
+        warning = QuantityWarning(
+            record["code"],
+            location,
+            record["record"],
+            read_fraction(record["amount"]),
+            read_fraction(record["limit"]),
+            record["unit"],
+            question=record.get("question"),
+        )
+    return str(warning) if include_place else warning.message
 
 
-def warnings(model: Model) -> tuple[_Data, ...]:
-    """Return the model warnings used by NetLab's check and run commands."""
+def warnings(model: Model, *, include_place: bool = True) -> tuple[_Data, ...]:
+    """Return model warnings, with their location in the message by default."""
     return tuple(
-        {**row, "message": _warning_message(row)}
+        {**row, "message": _warning_message(row, include_place=include_place)}
         for row in _warning_records(model, lambda place: place)
     )
 

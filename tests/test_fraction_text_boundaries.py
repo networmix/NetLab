@@ -16,6 +16,21 @@ def test_long_quantities_keep_exact_values_across_worker_transport():
     assert "about 0.333333333333" in repr(quantity)
 
 
+def test_decimal_readings_keep_exact_input_and_time_text():
+    from netlab._screen_study import Limit
+    from netlab._screen_time import instant_text
+    from netlab._view_work import value_text
+    from netlab.views import _time_text
+
+    third = Fraction(1, 3)
+    assert Limit("loss", "le", third, "Gb").view()["input"] == "1/3"
+    assert Limit("loss", "le", Fraction(1, 4), "Gb").view()["input"] == "0.25"
+    assert value_text(third) == "1/3"
+    assert _time_text(third, "s") == "about 0.333333333333 s"
+    assert _time_text(600 + third, "s") == "about 10 min 0.333333333333 s"
+    assert instant_text(Quantity(600 + third, "s")) == "10 min 0.3333 s"
+
+
 def _literal_exact(node):
     return isinstance(node, ast.Constant) and node.value == "exact"
 

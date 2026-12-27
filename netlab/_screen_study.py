@@ -11,7 +11,7 @@ from hashlib import sha256
 from operator import eq, ge, gt, le, lt, ne
 from typing import Any, NoReturn
 
-from netlab_model import fraction_text, read_fraction
+from netlab_model import fraction_text, number_display, read_fraction
 
 from ._losses import Participation
 from ._screen_data import (
@@ -628,13 +628,13 @@ class Limit:
         return OPERATORS[self.operator](reading.value, self.value)
 
     def view(self) -> Object:
-        from .views import _number, _rational_text
+        from .views import _rational_text
 
         quantity = _quantity(self.value, self.unit)
         value = (
             self.value * 100 if DISPLAY.get(self.metric) == "percent" else self.value
         )
-        entered = _number(value)
+        entered = number_display(value)
         return dict(
             metric=self.metric,
             op=self.operator,
@@ -642,7 +642,7 @@ class Limit:
             unit=quantity["unit"],
             approx=quantity["approx"],
             label=self.label,
-            input=_rational_text(value) if entered.startswith("about ") else entered,
+            input=entered.text if entered.exact else _rational_text(value),
         )
 
     @property
