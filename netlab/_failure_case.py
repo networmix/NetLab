@@ -15,6 +15,7 @@ from netlab_model import fraction_text, read_fraction
 
 from ._case_limits import limits_view
 from ._case_time import static_case
+from ._draws import cause_key
 from ._failure_list import (
     STRETCH_SHARE,
     Failure,
@@ -523,6 +524,7 @@ class Failures:
         self._largest: dict[tuple[str, int], FailureList | None] = {}
         self._shares: dict[str, Callable[[Mapping], Fraction] | None] = {}
         self._groups: FailureGroups | None = None
+        self._asks: dict[str, bool] = {}
 
     @cached_property
     def called(self) -> PlaceNames:
@@ -805,7 +807,11 @@ class Failures:
             ),
             "loss_recorded": one.loss_recorded,
             "stretch": None if one.stretch is None else _number(one.stretch),
-            "timed": timed is not None,
+            # Each of its `cause_sets` is a run of its own, and all have to be there.
+            "timed": one.simulated_whole,
+            "timed_sets": {"timed": sum(one.sets.values()), "total": len(one.sets)}
+            if len(one.sets) > 1
+            else None,
             "settled": None
             if timed is None or timed.settled is None
             else _number(timed.settled),
@@ -916,6 +922,9 @@ class Failures:
                     if one.healthy is None
                     else self._row(one, one.healthy, self._named(one)),
                     "summary": self._summary(one, self._named(one)),
+                    "ask": {"question": one.question}
+                    if self._all_to_follow(one)
+                    else None,
                 }
                 for one in self.lists
             ],
@@ -989,7 +998,7 @@ class Failures:
         row = self._row(listed, one, named)
         followed = (
             None
-            if one.case is None or one.timed is not None
+            if one.case is None or one.simulated_whole
             else self._to_follow(listed, one)
         )
         view = {
@@ -1067,10 +1076,40 @@ class Failures:
         assert self.run.model is not None
         return self.run.model
 
+    def _all_to_follow(self, listed: FailureList) -> bool:
+        """Whether one question over time can follow all failures of a placement.
+
+        Not if the list has the runs already.
+        """
+        from netlab_model import Refused
+
+        from ._failure_over_time import check_placement
+
+        if listed.type != "placement" or all(
+            one.simulated_whole or not one.causes for one in listed.rows
+        ):
+            return False
+        question = listed.question
+        if question not in self._asks:
+            causes = [
+                cause
+                for each in self.lists
+                if each.question == question
+                for one in each.failures
+                for cause in one.causes
+            ]
+            try:
+                check_placement(self._model, question, causes)
+            except Refused:
+                self._asks[question] = False
+            else:
+                self._asks[question] = True
+        return self._asks[question]
+
     def _to_follow(
         self, listed: FailureList, one: Failure
     ) -> tuple[list[int] | None, tuple] | None:
-        """What a question over time can follow: the likeliest set of causes that has one.
+        """What a question over time can follow: the likeliest set of causes without a run.
 
         The first part is the set by its places, or None if the failure has only one.
         ``failure_over_time`` makes the same check first. What else it refuses, such as
@@ -1088,6 +1127,8 @@ class Failures:
             return None
         for places in self._sets(one) or [None]:
             causes = one.causes if places is None else [one.causes[i] for i in places]
+            if one.sets.get((one.draw, cause_key(causes))):
+                continue
             try:
                 failure_members(self._model, causes)
                 check_placement(self._model, listed.question, causes)
