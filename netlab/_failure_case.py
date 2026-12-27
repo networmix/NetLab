@@ -952,17 +952,11 @@ class Failures:
         return model_document(self._model)
 
     @cached_property
-    def _written(self) -> list[str]:
+    def _written(self) -> tuple[str, ...]:
         """The questions of the record in the order in which the file has them."""
-        if self.run.model is None:
-            return list(self.run)
+        from ._question_choice import written_questions
 
-        def names(section: Mapping, above: str = "") -> Iterable[str]:
-            for name, written in section.items():
-                yield above + name
-                yield from names(written.get("questions", {}), f"{above}{name}/")
-
-        return [one for one in names(self._document["questions"]) if one in self.run]
+        return written_questions(self.run)
 
     def _asked(self, listed: FailureList) -> dict[str, str | None]:
         """What shapes the loss of a list, in words: the fields of its question."""
@@ -1008,15 +1002,16 @@ class Failures:
         limit: int = 50,
     ) -> dict:
         """Every question of the record, and the failures of one list, worst first."""
+        from ._question_choice import first_question
+
         _check_page(query, limit)
         order = {name: i for i, name in enumerate(self._written)}
         lists = sorted(self.lists, key=lambda one: order[one.question])
-        # A record opens with the first list that lost traffic, not with a zero of
-        # another question. If nothing was lost, the first list of failures opens.
         listed = (
-            next(
-                (one for one in lists if _loses(one)),
-                next((one for one in lists if one.rows), lists[0] if lists else None),
+            first_question(
+                lists,
+                loses=_loses,
+                has_failures_or_works=lambda one: bool(one.rows),
             )
             if question is None
             else self._list(question, study)
