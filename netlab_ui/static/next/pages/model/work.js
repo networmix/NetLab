@@ -16,9 +16,11 @@ import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
 import { drawnOf } from "../../map/objects.js";
 import { wireKey } from "../../map/network.js";
+import { axesOf, rowLike, runsOf } from "../../editing/vary.js";
 import { loadFields } from "../../editing/schema.js";
 import { createCard } from "./card.js";
 import { createCheck } from "./check.js";
+import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
 import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
@@ -50,7 +52,7 @@ export function createWork(host, app) {
   const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
-  let shownFile = "", valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null;  // `wanted` is what a change selects once it is drawn.
+  let shownFile = "", valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false;  // `wanted` is what a change selects once it is drawn.
   const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
 
   const source = createSource(textHost, said => {
@@ -93,8 +95,16 @@ export function createWork(host, app) {
     open(address, field = null) {
       forms.close();
       focus = field && [...address.split("/"), field];
+      back = left() === "outline" || back;
       app.move({ select: `record:${address}`, ...wide.matches ? {} : { left: null } }, { replace: true });
     },
+    /** Draws a variant of a comparison, with the other comparisons as they are. */
+    showVariant(axis, option) {
+      const { rows } = desk.view, wanted = { ...rows[row]?.coordinates, [axis]: option }, at = rows.findIndex(({ coordinates }) => Object.entries(wanted).every(([name, value]) => coordinates[name] === value));
+      if (at >= 0) app.move({ row: at ? String(at) : null }, { replace: true });
+    },
+    /** Closes the panel. On a narrow page this leads back to the outline that it was opened from. */
+    close() { app.move({ select: null, ...back && !wide.matches ? { left: "outline" } : {} }, { replace: true }); back = false; },
     repaint() { drawnFor = null; paint(); },
     go(at) { app.move({ at: at.join("/"), select: null }); },
     /** Shows an object at the level where it stands by itself. */
@@ -122,13 +132,14 @@ export function createWork(host, app) {
     onLayer: ({ color, hidden }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() }, { replace: true }),
     edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.close(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
   });
+  desk.compare = createCompare(desk);
   const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk), record = createRecord(desk), outline = createOutline(listHost, desk);
   const paste = button(text.paste.title, () => pasteList(desk));
   bar.append(views, finder.node, paste);
   loadFields().then(found => { desk.schema = found; desk.repaint(); }, error => app.say(error.message));
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
-  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row, upto: upto(), files: files.beside(draft.file) }), {
+  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file) }), {
     onWait: () => app.refresh(),
     onAnswer({ answer, issues: said }) {
       valid = !said;
@@ -136,7 +147,11 @@ export function createWork(host, app) {
       if (answer) {
         const first = whole || !desk.view.nodes.length && !desk.view.places.length;
         whole = false;
+        const next = held && held.row === row ? rowLike(answer.rows ?? [], held.coordinates, row) : answer.row ?? 0;
         desk.view = modelView(answer, source.draft);
+        held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
+        // The page draws the variant that a person chose, also when it has another number now.
+        if (next !== row) queueMicrotask(() => app.move({ row: next ? String(next) : null }, { replace: true }));
         desk.partial = upto() !== null;
         map.replace(answer, { whole: first });
         if (wanted) { const next = wanted; wanted = null; desk.select(next); }
@@ -157,6 +172,12 @@ export function createWork(host, app) {
   /** What a person can open in the panel: [its name there, its node]. */
   const groups = () => [...side.querySelectorAll("details")].map(node => [node.closest("[data-field]")?.dataset.field ?? node.querySelector("summary").textContent, node]);
 
+  /** The ways to begin, while there is no model yet. */
+  const starting = () => [element("h3", {}, text.start.title), element("div", { class: "start" },
+    files.project.files.some(one => ["model", "folder"].includes(one.kind)) ? button(text.start.open, () => app.choose()) : "",
+    button(text.paste.title, () => pasteList(desk)), button(text.start.steps, event => outline.addStep(event.currentTarget), { title: text.outline.tips.recipe }),
+    button(text.start.draw, () => finder.focus(), { title: text.start.drawTip }), button(text.start.help, () => app.help("model"), { class: "quiet" }))];
+
   function paintSide(key, make) {
     late = Boolean(typing?.isConnected) && key === drawnFor;
     if (late) return;
@@ -174,7 +195,7 @@ export function createWork(host, app) {
   function paintBar() {
     const { view } = desk, now = state(), diagram = now.view === "diagram", { rows } = view, inside = Boolean(now.at);
     const choices = [["map", text.bar.map], ["diagram", text.bar.diagram]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), { "aria-pressed": String(id === "diagram" === diagram) }));
-    const variant = select(rows.map((one, i) => [String(i), Object.values(one).filter(Boolean).at(0) ?? String(i + 1)]), String(view.row));
+    const variant = select(rows.map((one, i) => [String(i), Object.values(one.coordinates).join(", ") || one.name]), String(view.row));
     variant.setAttribute("aria-label", text.bar.variant);
     variant.addEventListener("change", () => app.move({ row: variant.value === "0" ? null : variant.value }));
     finder.adds(inside || diagram || !map.level.mappable && map.level.items.length > 0);
@@ -199,9 +220,11 @@ export function createWork(host, app) {
     map.select(drawn ? object : null);
     const over = drawn?.links?.flatMap(link => link.over) ?? [], held = drawn?.cables ? desk.view.links.filter(link => drawn.cables.some(cable => link.over.includes(cable.id))).map(link => link.key) : [];
     map.mark([...over, ...held]);
-    side.hidden = !drawn && !panel;
-    const close = button("×", () => desk.select(null), { class: "close", title: text.close, "aria-label": text.close });
-    paintSide(state().select, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : []);
+    const start = !drawn && !panel && valid && !readOnly() && !source.text.trim();
+    side.hidden = !drawn && !panel && !start;
+    paste.hidden ||= start;  // The start has this button too.
+    const close = button("×", () => desk.close(), { class: "close", title: text.close, "aria-label": text.close });
+    paintSide(state().select, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
     if (left() === "outline") outline.paint();
     app.refresh();
   }
@@ -218,6 +241,7 @@ export function createWork(host, app) {
       map.replace(emptyAnswer(), { whole: true });
       valid = true;
       refusals = [];
+      held = null;
       forms.close();
     }
     shownFile = file;
@@ -255,7 +279,9 @@ export function createWork(host, app) {
       },
     ],
     status() {
-      const { nodes, links } = desk.view, said = valid ? nodes.length ? [text.status.nodes(nodes.length), text.status.links(links.length)] : [] : [text.status.errors(refusals.length)];
+      const { nodes, links } = desk.view, more = desk.view.omitted, counts = nodes.length ? [text.status.nodes(nodes.length + more.nodes), text.status.links(links.length + more.wires)] : [], after = desk.partial ? [text.status.after(Number(upto() ?? 0))] : [];
+      // The drawing and its numbers are those of the last text that NetLab accepted.
+      const said = valid ? [...counts, ...counts.length ? after : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
       return [...said, ...check.waiting ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one));
     },
   };
