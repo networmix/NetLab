@@ -23,9 +23,9 @@ export function routeName(way) {
 export const routeOptions = ways => ways.map((way, i) => [String(i), routeName(way)]);
 
 export function createForms(desk) {
-  let open = null;
+  let open = null, asking = false;  // Whether the open form is about a value that stands in a field of the panel.
   const cancel = () => button(text.cancel, leave);
-  function close() { open?.remove(); open = null; }
+  function close() { open?.remove(); open = null; asking = false; desk.app.refresh(); }
   /** Closes a form without its change. The field that opened it shows the value of the model again. */
   function leave() { close(); desk.repaint(); }
 
@@ -40,7 +40,7 @@ export function createForms(desk) {
     node.addEventListener("keydown", event => { if (event.key === "Escape") { event.stopPropagation(); leave(); } });
     (node.querySelector("[data-first]") ?? node.querySelector("input, select, button"))?.focus();
   }
-  const popup = (title, children, submit, action, className = "popup") => form(className, [title ? element("h3", {}, title) : "", ...children], submit, [cancel()], action);
+  const popup = (title, children, submit, action, className = "popup", ready = undefined) => form(className, [title ? element("h3", {}, title) : "", ...children], submit, [cancel()], action, ready);
   const note = said => element("p", { class: "note" }, said);
 
   /** Tells a person why a change that has no form of its own was refused. */
@@ -57,6 +57,8 @@ export function createForms(desk) {
       copy.alone ? choice("only", words.only(copy.holder.id), apart ? words.apart(copy.holder.id) : null) : ""], text.change,
     () => desk.change(node.querySelector("[name=scope]:checked").value === "all" ? all : only));
     show(node);
+    asking = true;
+    desk.app.refresh();
   }
 
   /** Changes a number of a record, after a question when the record stands in a blueprint. */
@@ -134,14 +136,14 @@ export function createForms(desk) {
     const last = view.links.at(-1)?.capacity, capacity = input({ value: typeof last === "number" ? String(last) : "", inputmode: "decimal", "data-first": "" }), rate = unitOf(view, "rate");
     const delay = input({ inputmode: "decimal" }), time = unitOf(view, "time"), pattern = select([], ""), patternField = field(text.copy.pattern, pattern);
     const way = select([["", text.cable.none]], ""), wayField = field(text.cable.route, way), unread = element("p", { class: "note", role: "status" });
-    let ways = [], failed = null;
+    let ways = [], finding = places;  // The routes are found before the link can be added, so that the person sees which one it takes.
     wayField.hidden = true;
-    const finding = places ? desk.ways.find(a.placeId, b.placeId).then(found => {
+    if (places) desk.ways.find(a.placeId, b.placeId).then(found => {
       ways = found ?? [];
       wayField.hidden = !ways.length;
       way.prepend(...routeOptions(ways).map(([value, label]) => element("option", { value }, label)));
       if (ways.length) way.value = "0";
-    }, error => { unread.textContent = failed = error.message; }) : null;
+    }, error => { unread.textContent = error.message; }).finally(() => { finding = false; node.update(); });
     const paired = () => {
       const m = left.sizes.get(from.value) ?? 1, n = right.sizes.get(to.value) ?? 1;
       patternField.hidden = m === 1 && n === 1;
@@ -149,10 +151,8 @@ export function createForms(desk) {
     };
     for (const node of [from, to]) node.addEventListener("change", paired);
     paired();
-    show(popup(title, [kinds, element("div", { class: "pair" }, field(words.from, from), field(words.to, to)), patternField,
+    const node = popup(title, [kinds, element("div", { class: "pair" }, field(words.from, from), field(words.to, to)), patternField,
       field(words.capacity, capacity, null, rate), field(words.delay, delay, null, time), wayField, unread], words.go, async () => {
-      await finding;
-      if (failed) { const said = failed; failed = null; return said; }  // The next press adds the link without a cable.
       const stated = delay.value.trim() !== "";
       if (!(amount(capacity.value) > 0) || stated && !(amount(delay.value) >= 0)) return text.needNumber;
       const link = { a: from.value, b: to.value, capacity: amount(capacity.value), delay: stated ? amount(delay.value) : null, unit: chosenUnit(rate), same: !patternField.hidden && pattern.value === "same" };
@@ -172,7 +172,8 @@ export function createForms(desk) {
         const name = make(draft, link);
         if (way.value) setRoute(draft, { path: ["network", "links", name], cables: ways[Number(way.value)].cables });
       });
-    }), middle(a, b));
+    }, "popup", () => !finding);
+    show(node, middle(a, b));
     capacity.select();
   }
 
@@ -258,5 +259,5 @@ export function createForms(desk) {
     }));
   }
 
-  return { close, leave, get open() { return open !== null; }, refused, scope, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
+  return { close, leave, get open() { return open !== null; }, get asking() { return asking; }, refused, scope, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
 }
