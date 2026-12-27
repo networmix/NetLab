@@ -4628,7 +4628,7 @@ def check_workbench(
         button(page, "Run options").click()
         options = page.get_by_role("dialog", name="Run options")
         build = options.get_by_role("textbox", name="Time limit to build the network")
-        expect(build).to_have_attribute("placeholder", "At most 30")
+        expect(build).to_have_attribute("placeholder", "At most 60")
         timeout = options.get_by_role("textbox", name="Time limit of one run")
         limit = int((timeout.get_attribute("placeholder") or "").split()[-1])
         timeout.fill(str(limit + 1))
