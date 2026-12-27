@@ -273,7 +273,7 @@ test("side-by-side readings keep each number under its own case and plan", () =>
   assert.match(second.textContent, /Second plan.*wide-100.*case 49$/);
   const values = result.find("tbody")[0].find("td");
   assert.deepEqual(values.map(one => one.textContent), ["237 kb/s", "144 kb/s"]);
-  assert.equal(result.find("caption")[0].textContent, "100Traffic rounded by 1/4 and 1 kb/s");
+  assert.equal(result.find("caption")[0].textContent, "100Amounts rounded by 1/4 and 1 kb/s");
 });
 
 test("the network comparison names different seeds and joins matching row details", () => {
@@ -319,7 +319,7 @@ test("a comparable median says once how the rows rounded their traffic", () => {
     }] }] },
   }, { wide: true, every: true, choose() {} });
   assert.match(result.textContent, /vs 7/);
-  assert.equal(result.textContent.split("Traffic rounded by 1/4 and 1/2 Gb/s").length, 2);
+  assert.equal(result.textContent.split("Amounts rounded by 1/4 and 1/2 Gb/s").length, 2);
 });
 
 test("an incomparable median stays on its own plan and both offers are visible", () => {

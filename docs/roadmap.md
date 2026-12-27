@@ -68,7 +68,8 @@ These items are not scheduled. Each entry says what the item is and why it waits
   of the added capacity. One quantum for the whole study would remove both. It has to be
   fine enough for every row and known before the first row runs, and a later row or a
   second study must not change the answers that exist. Until then a stated
-  `units.resolution` does the same.
+  `units.resolution` does the same. The variants of one study have no such note beside
+  their ratio or difference. Only the draws and the price of the added capacity say it.
 
 - **Trace the routes behind earlier participation in time loss.** Determine whether a
   previous failure or operation changed a later-lost demand's path. For example, a drain

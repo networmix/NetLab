@@ -441,11 +441,12 @@ def test_a_real_difference_stands_beside_a_moved_unit(answered):
     assert abs(delta["approx"]) > found["moved"]["approx"]
 
 
-def test_equal_offers_need_no_note_whatever_their_quantum(answered):
+def test_equal_offers_name_other_quanta_and_have_moved_nothing(answered):
     # A demand of one pair takes no part in a split, and 8 is whole in both.
     first, other = (answered(_edited(("0.0009765625", q))) for q in ("0.5", "0.25"))
-    found, answer, _ = _rounded(first, other, "static")
-    assert found is None and answer["reason"] is None
+    found, answer, text = _rounded(first, other, "static")
+    assert _quanta(found) == ["1/2", "1/4"] and found["moved"]["exact"] == "0/1"
+    assert answer["reason"] is None and "same demand matrix" in text
 
 
 def test_draws_with_another_rounding_keep_their_difference(answered):

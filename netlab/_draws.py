@@ -206,17 +206,13 @@ def _differing_demand(
     before: Offer, after: Offer, draws: int
 ) -> tuple[int, int, dict[str, Any] | None]:
     """How many of the first ``draws`` draws offer different demand, and how many the
-    same demand that was rounded in another way, with the rounding of the first."""
-    if before["key"] == after["key"] and draws_one_demand(before):
-        return 0, 0, None
+    same demand rounded by another quantum, with the rounding of the first."""
     differ, rounded, example = 0, 0, None
     pairs = zip(draw_offers(before, draws), draw_offers(after, draws), strict=True)
     for old, new in pairs:
-        if old["key"] == new["key"]:
-            continue
         if found := rounding(old, new):
             rounded, example = rounded + 1, example or found
-        else:
+        elif old["key"] != new["key"]:
             differ += 1
     return differ, rounded, example
 
