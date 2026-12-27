@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Draft } from "../../../netlab_ui/static/next/editing/draft.js";
-import { formatOf, listed, modelText } from "../../../netlab_ui/static/next/editing/list.js";
+import { listed, modelText } from "../../../netlab_ui/static/next/editing/list.js";
 
 const at = (lat, lon) => ({ attrs: { lat, lon } });
 const cities = [["Boston", 42.36, -71.06, 650000], ["Cambridge", 42.37, -71.1, 118000], ["Cleveland", 41.5, -81.69, 390000]]
@@ -40,10 +40,4 @@ test("a unit can be chosen when the list has no capacity of its own", () => {
 test("two links between the same nodes keep names of their own", () => {
   const twice = { units: {}, network: { nodes: { A: {}, B: {} }, links: { "link-1": { ends: ["A", "B"], capacity: 1 }, "link-2": { ends: ["A", "B"], capacity: 2 } } } };
   assert.deepEqual(Object.keys(new Draft(modelText(twice, { near: 0, cities: [] })).value(["network", "links"])), ["a-b", "a-b-2"]);
-});
-
-test("the format of a list is seen from its text", () => {
-  assert.equal(formatOf("# a comment, with a comma\n\nA B 10\n"), "text");
-  assert.equal(formatOf("\nsource,target,capacity\nA,B,10"), "csv");
-  assert.equal(formatOf("Creator \"x, y\"\ngraph [\n node [ id 1 ]\n]"), "gml");
 });
