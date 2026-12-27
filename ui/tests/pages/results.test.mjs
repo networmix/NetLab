@@ -553,7 +553,7 @@ async function results(answer, { state = {}, files = [], truncated = false, runn
     return lists.length ? lists.map(({ study }) => ({ question: name, study })) : [{ question: name, study: null }];
   }), ...answer };
   Object.assign(visit, { signal: new AbortController().signal, record: app.state.record ? { id: "a", kind: "run" } : undefined,
-    request: async (path, body) => { asked.push([path, body]); return path === "/results" ? { files, truncated } : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer }; } });
+    request: async (path, body) => { asked.push([path, body]); return path === "/results" ? { files, truncated } : path === "/project" ? project : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer }; } });
   await mount(host, app).show(app.state, visit);
   return { host, moves, asked, opened };
 }
@@ -704,6 +704,18 @@ test("the results of a folder are listed when no model is open", async () => {
   assert.match((await results({}, { state: { record: undefined }, files, truncated: true })).host.textContent, /The newest 2 are listed, and the file menu opens the others$/);
 });
 
+test("a run that was stopped before its first record shows its count, above the earlier results of the model", async () => {
+  const job = { id: "j", status: "cancelled", model: "net.yaml", rows: [{ name: "a" }, { name: "b" }] }, project = { job, rows: [] };
+  const files = [{ name: "results-1/1.run.json", kind: "run", model: "net.yaml", status: "completed", changed: 0 }];
+  const shown = (stopped, files) => results({}, { state: { record: undefined, file: "net.yaml", stopped }, project, files });
+  assert.equal((await shown("j", [])).host.textContent, "0 of 2 runs finished");
+  const { host, moves } = await shown("j", files);
+  assert.match(host.textContent, /^0 of 2 runs finished.*net\.yaml/);
+  assert.deepEqual([tagged(host, "tr").length, moves], [2, []]);
+  // Once the server has another run, the address leads to the newest results again.
+  assert.deepEqual((await shown("before", files)).moves[0][0], { file: null, stopped: null, record: "results-1/1.run.json" });
+});
+
 test("a model without results says so, and only its own study that is still computed has rows", async () => {
   const job = { model: "net.yaml", location: "/w/results-1", rows: [{ name: "a" }, { name: "b" }] };
   const project = { job, rows: [{ name: "a", record: "results-1/1.run.json", status: "completed" }, { name: "other", record: "old.run.json", status: "completed" }] };
@@ -716,7 +728,7 @@ test("a model without results says so, and only its own study that is still comp
 test("the results of a model open with the newest, and the earlier ones are in a list with their time and outcome", async () => {
   const files = [{ name: "b.run.json", kind: "run", status: "failed", changed: Date.UTC(2026, 11, 27, 12) }, { name: "a.run.json", kind: "run", status: "completed", changed: Date.UTC(2026, 11, 26, 12) }];
   const { moves, asked } = await results({}, { state: { record: undefined, file: "net.yaml" }, files });
-  assert.deepEqual([asked, moves], [[["/results", { model: "net.yaml" }]], [[{ file: null, record: "b.run.json" }, { replace: true }]]]);
+  assert.deepEqual([asked, moves], [[["/results", { model: "net.yaml" }]], [[{ file: null, stopped: null, record: "b.run.json" }, { replace: true }]]]);
 
   const { host, opened } = await results({ questions: [question("q")], lists: [] }, { files }), [picker] = tagged(host, "select");
   assert.deepEqual(picker.children.map(one => [one.attributes.value, one.attributes.selected !== undefined, one.textContent.replace(/\d\d:\d\d/, "time")]),

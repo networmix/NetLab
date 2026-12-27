@@ -19,8 +19,9 @@ export function outcome(job, then) {
   return { missing: mine ? null : then.row, page: shownBy(job), state: { record, revision } };
 }
 
-/** The result of a job in the frame, even when its records open elsewhere. */
+/** The result of a job in the frame, even when its records open elsewhere. A stopped one tells how much of it is there. */
 export function jobMessage(job, found) {
+  if (job.status === "cancelled") return text.run.ready(job.rows.filter(row => row.record).length, job.rows.length);
   if (job.reason != null) return job.reason;
   if (!found) return text.run.none;
   if (found.missing) return text.run.without(found.missing);

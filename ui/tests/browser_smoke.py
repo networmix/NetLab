@@ -3204,6 +3204,20 @@ def check_frame_switch(
         stop.click()
         expect(stop).to_have_count(0)
         expect(notice).to_be_hidden()
+        expect(page).to_have_url(re.compile(r"#/results\?file=old\.yaml&stopped=mine$"))
+        link(page, "Model").click()
+        expect(editor).to_have_value("old: one")
+        # Somewhere else the page stays, and a line says how the run has ended.
+        run()
+        expect(stop).to_be_visible()
+        page.evaluate("location.hash = '#/results?record=old.run.json'")
+        expect(page.get_by_role("main")).to_contain_text("old.run.json")
+        stop.click()
+        expect(notice).to_contain_text("0 of 1 run finished")
+        expect(page).to_have_url(re.compile(r"record=old\.run\.json"))
+        notice.get_by_role("button", name="Close").click()
+        link(page, "Model").click()
+        expect(editor).to_have_value("old: one")
 
         page.evaluate("frameTest.foreignRun()")
         choose("First example")
@@ -3297,6 +3311,54 @@ def check_frame_switch(
         expect(file).to_have_attribute("title", "discard.yaml")
         expect(stop).to_be_visible()
     print("PASS project frame races, run refusal and unsaved draft", flush=True)
+
+
+def check_stopped_run(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Stop keeps the runs that are ready, and shows how many of all there are."""
+    project = root / "stopped-run"
+    project.mkdir()
+    # So many runs that some are left when Stop is pressed.
+    sizes = "".join(f"      s{n}: {{cap: {n + 10}, last: 100}}\n" for n in range(60))
+    designs = GROUPED_STUDY[GROUPED_STUDY.index("      small: {") :].partition("  met")
+    source = GROUPED_STUDY.replace(designs[0], sizes).replace(
+        "design: small", "design: s0"
+    )
+    for width in WIDTHS:
+        name = f"study-{width}.yaml"
+        (project / name).write_text(source, encoding="utf-8")
+        with workspace(
+            browser, entrypoint, root / f"stopped-run-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            main = page.get_by_role("main")
+            run, stop = button(page, "Run 60"), page.locator("[data-action=stop]")
+            results = page.locator("header").get_by_role("link", name="Results")
+            none = main.get_by_text("0 of 60 runs finished", exact=True)
+
+            model_file(page, name)
+            run.click()
+            stop.click()
+            expect(none).to_be_visible(timeout=JOB_WAIT)
+            expect(results).to_have_attribute("aria-current", "page")
+            expect(button(page, name)).to_be_visible()
+            expect(page.locator("div.notice")).to_be_hidden()
+            fits(page)
+
+            # Run is still there, and what is ready at the next Stop stays.
+            run.click()
+            some = re.compile(r"\b[1-9]\d* of 60 runs finished")
+            header = page.locator("header").get_by_role("status", name="Progress")
+            expect(header).to_have_text(some, timeout=JOB_WAIT)
+            stop.click()
+            study = page.get_by_role("status", name="Study progress")
+            expect(study).to_have_text(some, timeout=JOB_WAIT)
+            expect(study).not_to_contain_text("60 of 60")
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
+            expect(page.locator("div.notice")).to_be_hidden()
+            fits(page)
+    print("PASS a stopped run shows what is ready at both widths", flush=True)
 
 
 def check_single_results(
@@ -4345,6 +4407,7 @@ SECTIONS = {
     "project-notices": check_project_notices,
     "record-header": check_record_header,
     "frame-switch": check_frame_switch,
+    "stopped-run": check_stopped_run,
     "single-results": check_single_results,
     "workbench": check_workbench,
     "keyboard": check_keyboard,

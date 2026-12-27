@@ -94,7 +94,12 @@ export async function openFrame(root, { transport, files, pages }) {
       settleEnds();
       if (refusal === job.id) clearNotice();
       const target = next, found = outcome(job, target), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
-      if (job.status === "cancelled" || job.status === "completed" && opened) return;
+      if (["cancelled", "completed"].includes(job.status) && opened) return;
+      // A run that was stopped before its first record has only its count to show.
+      if (job.status === "cancelled" && !found && here === location.hash && !draft.changed && stage.shown?.page === "model") {
+        go("results", { file: draft.file, stopped: job.id });
+        return;
+      }
       const message = jobMessage(job, found);
       say(message, ...found && !opened ? [button(text.run.open, () => { clearNotice(); results(job, target); })] : []);
     },
@@ -261,7 +266,7 @@ export async function openFrame(root, { transport, files, pages }) {
     }
     loading = false;
     if (stage.shown === target) {
-      if (draftRun(target.record)) model.watchRun(stage.place);
+      if (draftRun(target)) model.watchRun(stage.place);
       else recordRun.check(target.record, stage.place);
     }
     refresh();
@@ -335,13 +340,16 @@ export async function openFrame(root, { transport, files, pages }) {
   const iconButton = (label, sign, run) => button(sign, run, { class: "icon", title: label, "aria-label": label });
 
   /** A record of the model in the editor can run that same checked draft. */
-  function draftRun(record) {
-    return record?.source?.id && record.source.id === draft.id ? model?.runAction?.() : null;
+  /** Run of the open model, on its results and where it has none. */
+  function draftRun({ page, state, record }) {
+    const mine = record ? record.source?.id && record.source.id === draft.id
+      : known.get(page).section === "results" && state.file && state.file === draft.file;
+    return mine ? model?.runAction?.() : null;
   }
 
   function resultAction() {
     const { record } = stage.shown ?? {};
-    const action = draftRun(record);
+    const action = stage.shown && draftRun(stage.shown);
     if (action) return { ...action, status: [action.waits ?? (action.disabled && !app.running ? action.about : text.run.good),
       draft.changed ? text.unsaved : text.saved] };
     return recordRun.action(record, stage.place, draft.changed && draft.file === record?.source?.name, app.running);
