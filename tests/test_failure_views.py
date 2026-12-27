@@ -1204,6 +1204,50 @@ def test_a_demand_with_exclude_cannot_be_followed_over_time(tmp_path):
     assert offered == {"free"}
 
 
+_IGP = {"routing": "shortest_paths", "admission": "none"}
+_MESH = {
+    "demands": "**",
+    "count": 2,
+    "routing": "centralized_te",
+    "admission": "none",
+}
+
+
+@pytest.mark.parametrize(
+    ("domain", "reason"),
+    [
+        ({"forwarding": {"routing": "centralized_te"}}, "implement centralized_te"),
+        (
+            {
+                "forwarding": _IGP,
+                "meshes": {"m": _MESH | {"traffic_matrix": "forecast", "headroom": 2}},
+            },
+            "cannot read headroom",
+        ),
+        # The simulator runs these. The model only lacks the time of the controller.
+        ({"forwarding": _IGP, "meshes": {"m": _MESH}}, None),
+        ({"forwarding": _IGP | {"routing": "open_r"}, "meshes": {"m": _MESH}}, None),
+    ],
+)
+def test_a_simulation_is_offered_only_for_forwarding_that_it_can_have(
+    tmp_path, domain, reason
+):
+    model = yaml.safe_load(_MODEL)
+    model["domains"]["all"] |= domain
+    for link in model["network"]["links"].values():
+        link["delay"] = 0.001
+    del model["questions"]["timed"], model["questions"]["growth"]
+    explorer = _publish(tmp_path, model)
+    (outcome,) = explorer._run.values()
+    case = next(one for one in outcome.cases if one.causes)
+    offered = explorer.failure("static", case=case.index)["ask"]
+    assert (offered is None) == (reason is not None)
+    with pytest.raises(Refused, match=reason or "Write controller_delay") as error:
+        failure_over_time(explorer._run.model, "static", case.causes)
+    (one,) = error.value.refusals
+    assert one.places and (one.rule == "no-time-question") == (reason is not None)
+
+
 def test_the_answer_of_a_gate_is_not_that_of_the_question(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["demands"]["big"]["scale"] = _DRAWN

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import ceil, isfinite
 from typing import TYPE_CHECKING, Any, NoReturn, cast
@@ -122,33 +122,12 @@ def _one_failure(cause: Mapping[str, object], model: Model) -> dict:
 def check_placement(model: Model, question: str) -> None:
     """Refuse a question that has no counterpart over time, whatever the model states.
 
-    It reads the definition of the question alone and builds no other model.
+    NetLab-Model knows this from the question alone, and no other model is built.
     """
-    from netlab_model import ActionTargets, planned_demands
+    from netlab_model import Refused, time_question_refusal
 
-    def refuse(message: str, *elements: str) -> NoReturn:
-        _refuse(NO_TIME_QUESTION, message, question, *elements)
-
-    table = model.questions
-    row = table.row(question)
-    if (
-        not _stated(table, row, "type")
-        or table.column("type").value_at(row) != "placement"
-    ):
-        refuse("A time question can follow a computed placement")
-    for field in ("forwarding", "maintenance", "at"):
-        if _stated(table, row, field):
-            refuse(f"Cannot reproduce placement with {field}")
-    if _stated(table, row, "scale") and table.column("scale").value_at(row) != 1:
-        refuse("A time question has no placement scale field")
-    demands = planned_demands(model, question).demands
-    if demands.drawn_scales or demands.profiles:
-        refuse("A fixed static case needs constant, undrawn demand")
-    # The plan has what each chosen demand excludes, also by its set or by a rule.
-    for demand, excluded in zip(demands.rows, demands.exclude, strict=True):
-        if excluded != ActionTargets():
-            name = model.demands.addresses[int(demand)]
-            refuse(f"A time question cannot use exclude on demand {name!r}", name)
+    if (reason := time_question_refusal(model, question)) is not None:
+        raise Refused((replace(reason, rule=NO_TIME_QUESTION),))
 
 
 def failure_members(model: Model, causes: Sequence[Mapping[str, object]]) -> list[dict]:
