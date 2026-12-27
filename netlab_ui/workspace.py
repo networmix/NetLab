@@ -333,9 +333,10 @@ class _ScreenState:
         return self.snapshot, self.plan, self.running
 
     def grown_to(self, later: _ScreenState) -> bool:
-        """Whether ``later`` has the same study and only more of its rows."""
+        """Whether ``later`` has the same study, still running, and only more rows."""
         return (
             self.running
+            and later.running
             and (self.plan, self.expected, self.report, self.plan_receipts)
             == (later.plan, later.expected, later.report, later.plan_receipts)
             and all(
