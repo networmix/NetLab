@@ -234,7 +234,9 @@ export function createWork(host, app) {
     if (affected.length) {
       message.append(" ", text.record.alsoChanged);
       const most = 3;
-      affected.slice(0, most).forEach(({ name, rule, path, line }, i) => {
+      const label = ({ name, rule }) => name ?? text.record.rule(rule);
+      affected.slice(0, most).forEach((record, i) => {
+        const { path, line } = record;
         if (i) message.append(", ");
         const place = () => {
           const now = source.draft, pair = now.exact(path) ?? (path[0] === "study" ? now.exact(["study"]) : null);
@@ -242,7 +244,7 @@ export function createWork(host, app) {
           return at === undefined ? line : now.lineOf(at);
         };
         const link = element("a", { href: app.href("model", { ...state(), left: "yaml", line: place() }) },
-          name ?? text.record.rule(rule));
+          label(record));
         link.addEventListener("click", event => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
@@ -250,7 +252,8 @@ export function createWork(host, app) {
         });
         message.append(link);
       });
-      if (affected.length > most) message.append(` ${text.more(affected.length - most)}`);
+      const rest = affected.slice(most);
+      if (rest.length) message.append(" ", element("span", { title: rest.map(label).join(", ") }, text.more(rest.length)));
     }
     const hide = app.say(message, button(text.actions.undo, () => {
       if (!onModel() || mine !== draft.opening) { dismiss(); return; }

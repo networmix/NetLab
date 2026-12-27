@@ -148,8 +148,9 @@ function referencesTo(draft, path) {
   if (kind === "blueprints" || kind === "components") {
     const record = read.record(path);
     if (!record) return 0;
+    const inside = owner => owner === record || Boolean(owner?.holder && inside(owner.holder));
     const owners = read.names.filter(({ owner, chains }) =>
-      owner !== record && chains.some(chain => chain.includes(record)));
+      !inside(owner) && chains.some(chain => chain.includes(record)));
     return new Set(owners.map(({ owner, path }) => owner.key ?? id(path.slice(0, 2)))).size;
   }
   const variables = Object.keys(draft.section("vars")).map(name => ["vars", name]);

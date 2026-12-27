@@ -183,7 +183,10 @@ test("the first field after the dash of a list goes without the dash", () => {
 
 test("a direct deletion counts referring records once and leaves them in place", () => {
   const draft = new Draft(`vars: {hub: A}
-blueprints: {Site: {nodes: {router: {}}}}
+blueprints:
+  Site:
+    nodes: {router: {}, peer: {}}
+    links: {inside: {ends: [router, peer], capacity: 1}}
 components: {Basic: {capex: 10}}
 network:
   nodes:

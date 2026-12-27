@@ -133,7 +133,7 @@ export function settle(draft, { varying = false } = {}) {
   const path = ["study", "shared_through"], stated = study.shared_through;
   if (!Array.isArray(recipe) || !recipe.length || (metrics.length && !axis)) { draft.remove(path); return; }
   if (stated === "start" || (!metrics.length && !draft.pair(path))) return;
-  const comparedAxis = metrics.length && axesOf(draft).find(one => one.name === axis);
+  const comparedAxis = axesOf(draft).find(one => one.name === axis);
   const vars = comparedAxis ? comparedAxis.vars.filter(variable => {
     if (stated === undefined || varying || comparedAxis.options?.some(option => !isMap(comparedAxis.values[option]))) return true;
     const values = comparedAxis.list ?? comparedAxis.options.map(option => valueIn(draft, comparedAxis, option, variable));

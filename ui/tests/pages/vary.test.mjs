@@ -137,6 +137,24 @@ study:
   assert.equal(invalid.value(["study", "shared_through"]), "equipment");
 });
 
+test("deleting the boundary leaves the same shared prefix with or without metrics", () => {
+  const text = `recipe:
+  - ports: {ports_per_card: {}}
+  - equipment: {}
+  - add: {demands: {flow: {rate: $rate}}}
+study:
+  vars: {rate: [10, 20]}
+  baseline: {rate: 10}
+  shared_through: equipment
+`;
+  for (const metrics of ["", "  metrics: [delivered]\n"]) {
+    const draft = new Draft(text + metrics);
+    draft.remove(["recipe", 1]);
+    settle(draft);
+    assert.equal(draft.value(["study", "shared_through"]), "ports");
+  }
+});
+
 test("a report can share a step that reads a value equal in all variants", () => {
   const draft = new Draft(`recipe:
   - ports: {port_size: $size}
