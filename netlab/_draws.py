@@ -12,21 +12,13 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from hashlib import sha256
-from math import prod
 from typing import TYPE_CHECKING, Any
 
-from ._planned import (
-    Flows,
-    _UnavailableDemand,
-    case_flows,
-    demand_flows,
-    demand_reference,
-    planned_rates,
-)
+from ._planned import _UnavailableDemand, demand_reference
+from ._traffic import _digest, static_traffic, time_traffic, traffic_key
 
 if TYPE_CHECKING:
-    from netlab_model import Model, PlannedDemands
+    from netlab_model import Model
 
     from .results import Case, Outcome, TimeRun
 
@@ -36,10 +28,6 @@ draw in order. A sample of one draw is still a list."""
 
 _EXAMPLES = 20
 """The most differing pairs that one comparison lists."""
-
-
-def _digest(value: object) -> str:
-    return sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:32]
 
 
 def cause_key(causes: Iterable[Mapping[str, Any]]) -> tuple[str, ...]:
@@ -96,14 +84,14 @@ def demand_draws(
 ) -> Demand:
     """The digest of each draw's demand. Equal digests mean equal demand."""
     reference = demand_reference(cases)
-    offers = static_offers(outcome, reference, authored=authored)
+    offers = defaultdict(list)
+    for one in static_traffic(outcome, reference, authored=authored).values():
+        offers[one.drawn].append(one)
     parts: dict[tuple, str] = {}
 
     def part(keys: tuple[tuple[str, ...], ...]) -> str:
         if keys not in parts:
-            parts[keys] = _digest(
-                sorted((offer for key in keys for offer in offers[key]), key=str)
-            )
+            parts[keys] = traffic_key(one for key in keys for one in offers[key])
         return parts[keys]
 
     def draw(case: Case) -> str:
@@ -134,7 +122,7 @@ def run_demand(
 ) -> Demand:
     """The digest of what each weighted run of a time study offers over its horizon.
 
-    A demand is what `time_offers` says of it, and what draws its factor. A run records
+    A demand is its traffic at the mean and what draws its factor. A run records
     the factor at its start. A later one also follows from the seed, the draw and the
     address that states it. Runs with one demand need no more than to differ from drawn
     ones.
@@ -146,9 +134,9 @@ def run_demand(
 
     scales = planned_demands(model, question).demands.drawn_scales
     offers = defaultdict(list)
-    for drawn, demand in time_offers(model, question):
-        offers[drawn].append(demand)
-    groups = {drawn: _digest(sorted(x, key=str)) for drawn, x in offers.items()}
+    for one in time_traffic(model, question):
+        offers[one.drawn].append(one)
+    groups = {drawn: traffic_key(found) for drawn, found in offers.items()}
 
     def offer(factors: Mapping[str, Any], *draw: int | None) -> str:
         from netlab_model import read_fraction
@@ -165,99 +153,6 @@ def run_demand(
         return _digest(sorted(found, key=str))
 
     return [offer(r._row["demand_factors"], seed, r.occurrence) for r in weighted]
-
-
-def time_offers(
-    model: Model, question: str, factor: int = 1
-) -> list[tuple[tuple[int, ...], list]]:
-    """What each demand of a time question offers, and which scales draw it.
-
-    A demand is its flows after its groups are opened, each with its ends and exact
-    rate, then its priority and how its mean changes. ``factor`` converts the rates.
-    """
-    from netlab_model import model_number, planned_demands
-
-    planned = planned_demands(model, question)
-    demands = planned.demands
-    opened = demand_flows(model, question)
-    courses, found = _mean_courses(planned), []
-    for i, row in enumerate(demands.rows):
-        if not (flows := opened[int(row)]):
-            continue
-        rate = Fraction(model_number(demands.rate.value_at(i))) * factor
-        rate *= Fraction(demands.scale[i])
-        steps: list = []
-        if courses:
-            assert demands.profiles is not None
-            level, steps = courses[demands.profiles.means_by[i]]
-            rate *= level
-        drawn = demands.drawn_by[i] if demands.drawn_by else ()
-        priority = str(demands.priority.value_at(i))
-        found.append((drawn, [_flow_rates(flows, rate), priority, steps]))
-    return found
-
-
-def _flow_rates(flows: Flows, rate: Fraction) -> list[list]:
-    from netlab_model import fraction_text
-
-    return [[*ends, fraction_text(rate * share)] for *ends, share in flows]
-
-
-def planned_matrix(
-    model: Model, question: str, q: Fraction | None
-) -> tuple[str, Fraction]:
-    """The digest of what a time question offers, and the sum of its rates at the start.
-
-    Rounding to ``q`` is a part of the offer if it can change a flow.
-    """
-    from netlab_model import fraction_text, planned_demands
-
-    offers = time_offers(model, question)
-    rounded = q is not None and any(
-        drawn or steps or any(Fraction(rate) % q for *_, rate in flows)
-        for drawn, (flows, _, steps) in offers
-    )
-    matrix = sorted((offer for _, offer in offers), key=str)
-    total = sum(map(Fraction, planned_demands(model, question).rates), Fraction(0))
-    return _digest([matrix, fraction_text(q) if q and rounded else None]), total
-
-
-def _mean_courses(
-    planned: PlannedDemands,
-) -> dict[tuple[int, ...], tuple[Fraction, list[str]]]:
-    """How the mean of a demand changes, by the profiles that it follows together.
-
-    Each has its first level above zero, and a digest of the steps as shares of it. A
-    constant mean has no steps. The result is empty if no mean changes.
-    """
-    from netlab_model import fraction_text
-
-    profiles = planned.demands.profiles
-    if profiles is None or not profiles.means:
-        return {}
-    clock = planned.timeline
-    assert clock is not None
-    courses: dict[tuple[int, ...], list[tuple[Any, Fraction]]] = {
-        held: [] for held in profiles.means_by
-    }
-    at = 0
-    while at is not None:
-        factors = profiles.mean_factors(at)
-        for held, steps in courses.items():
-            value = prod((Fraction(factors[k]) for k in held), start=Fraction(1))
-            if not steps or steps[-1][1] != value:
-                steps.append((at, value))
-        at = clock.next_change(at)
-    found = {}
-    for held, steps in courses.items():
-        level = next((value for _, value in steps if value), Fraction(0))
-        shares = (
-            [[fraction_text(at), fraction_text(value / level)] for at, value in steps]
-            if level
-            else []
-        )
-        found[held] = level, [_digest(shares)] if len(shares) > 1 else []
-    return found
 
 
 def _differing_demand(before: Demand, after: Demand, draws: int) -> int:
@@ -287,33 +182,6 @@ def demand_difference(
     if different := _differing_demand(old, new, shared):
         return f"different demand in {different} of {shared} draws"
     return None if count == other else f"{count} and {other} draws of demand"
-
-
-def static_offers(
-    outcome: Outcome, case: Case, *, authored: bool = False, factor: int = 1
-) -> dict[tuple[str, ...], list]:
-    """The demands of a study, by the uncertain scales that multiply them.
-
-    Each has its flows as `time_offers` gives them, at the mean scale, and its
-    priority. A demand's name is left out.
-    """
-    scales = [
-        (scale["address"], set(scale["demands"])) for scale in outcome.drawn_scales
-    ]
-    table = case.model.demands
-    flows = case_flows(case)
-    names = sorted(flows)
-
-    planned = planned_rates(case)
-    found = defaultdict(list)
-    for name, row in zip(names, map(int, table.rows(names)), strict=True):
-        rate = planned(row) * factor
-        if not authored and case.kind != "replay":
-            rate *= outcome._applied_scale
-        priority = str(table.value("priority", row))
-        drawn_by = tuple(address for address, drawn in scales if name in drawn)
-        found[drawn_by].append([_flow_rates(flows[name], rate), priority])
-    return {key: sorted(offers, key=str) for key, offers in found.items()}
 
 
 def read_draws(outcome: Outcome, cases: Sequence[Case]) -> Draws | None:

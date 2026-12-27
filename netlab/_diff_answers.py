@@ -14,7 +14,6 @@ from ._draws import (
     demand_difference,
     demand_draws,
     draws_demand,
-    planned_matrix,
     run_demand,
 )
 from ._failure_laws import (
@@ -29,6 +28,7 @@ from ._failure_laws import (
 )
 from ._failure_list import Failure, Followed, Loss, _static_lists, _time_lists
 from ._planned import _UnavailableDemand
+from ._traffic import Traffic, static_traffic, time_traffic, traffic_key
 from ._view_summary import _amount, _total, delivery_view, drawn_text, limit_text
 from .jobs import _plain
 from .metrics.campaign import campaign_metrics
@@ -332,7 +332,7 @@ def _placement(
     metrics = item["metrics"]
     details = item["details"]
     if cases[0].failure is None:
-        details["demand_matrix"] = _offered_matrix(cases[0])
+        _static_matrix(item, outcome, cases[0])
         if view["name"] is None:
             _, item["losses"] = _delivery(cases[0])
     _delivery_metrics(metrics, "healthy", view["healthy"])
@@ -433,55 +433,23 @@ def _weight(case, draws) -> Object:
     return dict(weight=_exact(Fraction(case.weight), "chance"))
 
 
-def _offered_matrix(case: Case) -> Object:
-    """The reference includes the applied scale and rounding of each split."""
-    from netlab_model import fraction_text
+def _static_matrix(item: Object, outcome, case: Case) -> None:
+    """Add what a placement or a scale search offered, or why that is unknown."""
+    try:
+        traffic = static_traffic(outcome, case).values()
+    except _UnavailableDemand as error:
+        item["demand_reason"] = f"Offered demand is unknown: {error}"
+        return
+    if case.kind == "max_scale":
+        total = sum((one.rate for one in traffic), Fraction())
+    else:
+        total = _total(case.offered)
+    item["details"]["demand_matrix"] = _demand_matrix(traffic, total, case.rate_unit)
 
-    flows = defaultdict(list)
-    for leaf in case.leaves:
-        flows[leaf.demand].append(
-            (
-                sorted(leaf.sources),
-                sorted(leaf.destinations),
-                fraction_text(leaf.offered.amount),
-            )
-        )
-    offered = case.offered
-    demands = [
-        (fraction_text(rate.amount), sorted(flows[name]))
-        for name, rate in offered.items()
-    ]
+
+def _demand_matrix(traffic: Iterable[Traffic], total: Fraction, unit) -> Object:
     return dict(
-        sha256=_digest(sorted(demands)), total=_exact(_total(offered), case.rate_unit)
-    )
-
-
-def _matrix(case: Case) -> dict:
-    """Compare effective rates and flow endpoints even after row renumbering."""
-    from netlab_model import DemandFlow, DemandSplit
-
-    from ._bottleneck import _demands
-
-    addresses = case.model.nodes.addresses
-
-    def split(tree):
-        if isinstance(tree, DemandFlow):
-            return [
-                sorted(addresses[row] for row in side)
-                for side in (tree.sources, tree.targets)
-            ]
-        if isinstance(tree, DemandSplit):
-            return {
-                "split": sorted((split(child) for child in tree.children), key=_key)
-            }
-        return {"unplaced": str(tree.reason)}
-
-    demands = _demands(case)
-    return dict(
-        sha256=_digest(
-            sorted(((str(item.rate), split(item.tree)) for item in demands), key=_key)
-        ),
-        total=_exact(sum((d.rate for d in demands), Fraction()), case.rate_unit),
+        sha256=traffic_key(traffic, priorities=False), total=_exact(total, unit)
     )
 
 
@@ -651,13 +619,12 @@ def _question(
         time = ask(run.model, name).time if campaigns else None
         unknown = None
         try:
-            digest, total = planned_matrix(run.model, name, outcome.q)
+            traffic = time_traffic(run.model, name)
         except _UnavailableDemand as error:
             unknown = f"Offered demand is unknown: {error}"
         else:
-            base["demand_matrix"] = dict(
-                sha256=digest, total=_exact(total, outcome.rate_unit)
-            )
+            total = sum((one.rate for one in traffic), Fraction())
+            base["demand_matrix"] = _demand_matrix(traffic, total, outcome.rate_unit)
         lists = {one.study: one for one in _time_lists(name, outcome)}
         for index, timed in enumerate(outcome.time_studies):
             runs = [r for r in timed.runs if r.weight]
@@ -715,10 +682,10 @@ def _question(
             _placement(item, view, cases, levels, costs, outcome, rows)
         elif kind == "max_scale":
             worst = view["worst"] or {}
+            _static_matrix(item, outcome, cases[0])
             details.update(
                 fit=view["fit"],
                 stop_reason=worst.get("stop_reason"),
-                demand_matrix=_matrix(cases[0]),
                 bound=worst.get("bound"),
             )
             item["metrics"]["scale"] = worst.get("factor")

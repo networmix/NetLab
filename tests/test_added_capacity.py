@@ -213,25 +213,53 @@ OTHER_LAW = {
 }
 
 
-def test_an_equal_sum_over_the_same_pairs_can_have_another_split(tmp_path):
-    def design(capacity, *sites):
-        design = _design(capacity, detour=4)
-        nodes = design["network"]["nodes"]
-        nodes["D"] = {}
-        design["network"]["links"]["ad"] = {"ends": ["A", "D"], "capacity": 20}
-        for name, site in zip("BCD", sites, strict=True):
-            nodes[name]["attrs"] = {"site": site}
-        design["demands"]["d0"].update(
-            destination={"nodes": ["B", "C", "D"], "group_by": "attrs.site"},
-            mode="pairwise",
-        )
-        return design
+def _star(rate, sites, *, capex=100, resolution=1, capacity=8):
+    """A sends ``rate`` to the sites of B, C and D over a line to each."""
+    design = _design(2, rates=(rate,), capex=capex, resolution=0.125)
+    design["units"]["resolution"] = resolution
+    links = design["network"]["links"]
+    for name, site in zip("BCD", sites, strict=True):
+        design["network"]["nodes"].setdefault(name, {})["attrs"] = {"site": site}
+        links[f"a{name}".lower()] = {
+            "ends": ["A", name],
+            "capacity": 2 if name == "B" else capacity,
+            "metric": 1,
+        }
+    design["demands"]["d0"].update(
+        destination={"nodes": ["B", "C", "D"], "group_by": "attrs.site"},
+        mode="pairwise",
+    )
+    return design
 
-    pair = _pair(tmp_path / "other", design(10, 1, 2, 2), design(20, 1, 1, 2))
-    assert _status(pair, "added_limit") == ["not comparable"]
-    assert "other ends, shares, priority or exclusions" in pair["added_limit"]["reason"]
-    pair = _pair(tmp_path / "same", design(10, 1, 2, 2), design(20, 3, 1, 1))
-    assert _status(pair, "added_limit") == ["established"]
+
+def test_another_split_of_one_rate_adds_no_capacity(tmp_path):
+    fields = ("added_limit", "added_mean_delivery", "capex_per_added_limit")
+    fields += ("capex_per_added_mean_delivery",)
+    shares, priced, quarters, wider = _pairs(
+        tmp_path,
+        [
+            # 4, 2, 2 and 2, 2, 4
+            (_star(8, (1, 2, 2)), _star(8, (1, 1, 2), capex=400)),
+            # Only the names of the sites differ, but the first one gets the rest of 5:
+            # 3, 1, 1 and 2, 2, 1. Nothing was added.
+            (_star(5, (1, 2, 2)), _star(5, (3, 1, 1), capex=400)),
+            # Quarters divide 5 as it is planned, and not at each scale of the search.
+            (
+                _star(5, (1, 2, 2), resolution=0.25),
+                _star(5, (3, 1, 1), resolution=0.25, capacity=16),
+            ),
+            # The sites keep their order, so equal splits get equal rests.
+            (_star(5, (1, 2, 2)), _star(5, (2, 3, 3), capex=400, capacity=16)),
+        ],
+    )
+    for pair in (shares, priced):
+        assert _status(pair, *fields) == ["not comparable"] * 4
+        assert pair["added_limit"]["reason"] == (
+            "the rows carry different demand: 'd0' has other ends, splits, priority or "
+            "exclusions"
+        )
+    assert _status(quarters, *fields[:2]) == ["not comparable", "established"]
+    assert _status(wider, *fields[:2]) == ["established"] * 2
 
 
 def test_other_grids_laws_and_draws_are_not_comparable(tmp_path):

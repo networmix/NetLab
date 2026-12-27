@@ -193,7 +193,9 @@ def answered(tmp_path_factory):
                 "row",
                 source,
                 source.with_suffix(".run.json"),
-                time_outputs=TimeSelection(delivery=True),
+                time_outputs=TimeSelection(delivery=True)
+                if "loss_over_time" in model
+                else None,
                 workers=1,
             )
             (one,) = run_jobs((job,)).values()
@@ -282,17 +284,98 @@ def _split(b, c, d, scale="1"):
     )
 
 
-@pytest.mark.parametrize("question", ["static", "growth", "scaled", "timed"])
-def test_a_study_sees_equal_pairs_with_another_split_of_the_rate(answered, question):
-    def facts(*sites):
-        run = answered(_split(*sites))
-        assert run[question].status == "answered", run[question].reason
-        return {"demand": demand_facts(run.model, run[question], {})}
+def _whole(model, q, rate=8, profile="1"):
+    """The model with a stated quantum and another rate."""
+    edits = (
+        ("resolution: 0.0009765625", f"resolution: {q}"),
+        ("rate: 8, scale: 1", f"rate: {rate}, scale: {profile}"),
+    )
+    for old, new in edits:
+        assert model.count(old) == 1, old
+        model = model.replace(old, new)
+    return model
 
-    first = facts(1, 2, 2)
-    assert demand_difference(first, facts(1, 1, 2)) == "The runs offer different demand"
-    # The names of the sites do not matter.
-    assert demand_difference(first, facts(3, 1, 1)) is None
+
+def _facts(run, question):
+    assert run[question].status == "answered", run[question].reason
+    return {"demand": demand_facts(run.model, run[question], {})}
+
+
+_OTHER = "The runs offer different demand"
+_ASKED = ("static", "timed", "growth", "scaled")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "same"),
+    [
+        # B is alone in one model, and D in the other: 4, 2, 2 and 2, 2, 4.
+        (_split(1, 2, 2), _split(1, 1, 2), ()),
+        # Only the names of the groups differ. Their order can matter at another scale.
+        (_split(1, 2, 2), _split(3, 1, 1), ("static", "timed")),
+        # The groups have other names and keep their order.
+        (_split(1, 2, 2), _split(2, 3, 3), _ASKED),
+        # Of 5 units the first group gets 3: 3, 1, 1 and 2, 2, 1.
+        (_whole(_split(1, 2, 2), 1, 5), _whole(_split(3, 1, 1), 1, 5), ()),
+        # Quarters divide 5 without a rest: 5/2, 5/4, 5/4.
+        (
+            _whole(_split(1, 2, 2), 0.25, 5),
+            _whole(_split(3, 1, 1), 0.25, 5),
+            ("static", "timed"),
+        ),
+        # The offer is 4 and later 5, so the rest appears during the run.
+        (
+            _whole(_split(1, 2, 2), 1, 1, "{values: [4, 5], every: 10}"),
+            _whole(_split(3, 1, 1), 1, 1, "{values: [4, 5], every: 10}"),
+            (),
+        ),
+        # The first unit of a finer quantum goes elsewhere.
+        (_whole(_split(1, 2, 2), 1, 5), _whole(_split(1, 2, 2), 0.25, 5), ()),
+    ],
+    ids=["shares", "names", "order", "rest", "quarters", "later", "quantum"],
+)
+def test_two_answers_compare_if_they_offered_the_same(answered, before, after, same):
+    first, other = answered(before), answered(after)
+    asked = ("timed",) if "values" in before else _ASKED
+    for question in asked:
+        pair = _facts(first, question), _facts(other, question)
+        reason = demand_difference(*pair)
+        assert reason == (None if question in same else _OTHER), question
+    for listed in compared_failures(first, other)["lists"]:
+        items = [
+            listed["metrics"][name]
+            for name in ("during", "after")
+            if name in listed["metrics"]
+        ]
+        items += [row["after"] for row in listed["rows"][1:]]
+        for item in items:
+            assert None not in (item["before"], item["after"])
+            kept = listed["question"] in same
+            if listed["question"] == "scaled":
+                # Here both sides have found their scale, so its offers are known.
+                continue
+            assert (item["delta"] is not None) == kept, listed["question"]
+
+
+def test_an_automatic_quantum_that_differs_keeps_the_comparison(answered):
+    def design(capacity, *sites):
+        model = _split(*sites).replace("rate: 8,", "rate: 10,")
+        model = model.replace(", resolution: 0.0009765625", "")
+        model = model.replace(f"  {_TIMED}\n", "")
+        return model.replace("capacity: 6", f"capacity: {capacity}")
+
+    # A third of 10 has no end in binary, so each quantum rounds it in its own way.
+    first = answered(design(2, 1, 2, 3))
+    wide = answered(design(200, 1, 2, 3))
+    assert first["static"].q != wide["static"].q
+    other = answered(design(200, 3, 2, 1))
+    for question in ("static", "growth", "scaled"):
+        assert (
+            demand_difference(_facts(first, question), _facts(wide, question)) is None
+        )
+        assert (
+            demand_difference(_facts(first, question), _facts(other, question))
+            == _OTHER
+        )
 
 
 def test_draws_of_equal_pairs_with_another_split_differ(answered):
@@ -305,8 +388,10 @@ def test_draws_of_equal_pairs_with_another_split_differ(answered):
         return demand_draws(outcome, outcome.static_studies[0].judged_cases)
 
     first, other = draws(1, 2, 2), draws(1, 1, 2)
-    assert first == draws(3, 1, 1)
+    assert first == draws(2, 3, 3)
     assert len(first) == 12 and not set(first) & set(other)
+    # A drawn rate leaves a rest, and the first group gets it.
+    assert not set(first) & set(draws(3, 1, 1))
 
 
 def _causes(run):

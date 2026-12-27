@@ -463,10 +463,9 @@ def same_definition(left: Object, right: Object, first: Object, second: Object) 
 
 def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | None:
     """Keep the groups and loads the question actually offers."""
-    from netlab_model import planned_demands
-
-    from ._draws import _digest, demand_draws, run_demand, static_offers, time_offers
+    from ._draws import demand_draws, run_demand
     from ._screen_data import Reading
+    from ._traffic import static_traffic, time_traffic, traffic_key
 
     if outcome.status != "answered" or outcome.type == "max_flow":
         return None
@@ -474,15 +473,13 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
     scale = {"b/s": 1, "kb/s": 10**3, "Mb/s": 10**6, "Gb/s": 10**9, "Tb/s": 10**12}
     factor = scale.get(unit or "", 1)
     if outcome.type == "loss_over_time":
-        offers = [offer for _, offer in time_offers(model, outcome.name, factor)]
+        traffic = time_traffic(model, outcome.name, factor)
         timed = next(iter(outcome.time_studies), None)
         draws = (
             None
             if timed is None
             else run_demand(model, outcome.name, timed.runs, timed.seed)
         )
-        planned = planned_demands(model, outcome.name)
-        total = sum(map(Fraction, planned.rates), Fraction())
     else:
         study = next(
             (
@@ -496,19 +493,19 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
             study = next(iter(outcome.static_studies), None)
         cases = () if study is None else study.judged_cases
         case = demand_reference(cases)
-        pools = static_offers(outcome, case, authored=True, factor=factor)
-        offers = [offer for pool in pools.values() for offer in pool]
+        traffic = [
+            *static_traffic(outcome, case, authored=True, factor=factor).values()
+        ]
         draws = (
             demand_draws(outcome, cases, authored=True)
             if study is not None and study.iterations
             else None
         )
-        rates = (Fraction(rate) for flows, _ in offers for *_, rate in flows)
-        total = sum(rates, Fraction()) / factor
     return {
-        # One demand can have a flow for each pair of nodes, so a digest stands for them.
-        "ends": sorted(_digest([flow[:2] for flow in flows]) for flows, *_ in offers),
-        "rates": sorted([_digest(flows), *rest] for flows, *rest in offers),
+        "ends": sorted(one.ends for one in traffic),
+        "traffic": traffic_key(traffic),
         "draws": draws if isinstance(draws, (list, tuple)) else None,
-        "total": Reading(total, unit).view(),
+        "total": Reading(
+            sum((one.rate for one in traffic), Fraction()) / factor, unit
+        ).view(),
     }

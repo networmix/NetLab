@@ -22,7 +22,8 @@ from netlab_model import QUESTION_LIMITS, display_number, fraction_text, read_fr
 
 from ._draws import demand_difference, demand_draws
 from ._failure_laws import law_difference, read_law
-from ._planned import case_flows, demand_reference, planned_rates
+from ._planned import demand_reference
+from ._traffic import static_traffic
 from .metrics.distributions import middle_value
 from .metrics.model import (
     _case_groups,
@@ -83,20 +84,14 @@ def _settings(model: Model, question: str) -> Object:
     return {field: _plain(table.value(field, row)) for field in _SETTINGS}
 
 
-def _demands(model: Model, case: Case) -> dict[str, list[str]]:
-    """The planned rate of each demand of a case, and a digest of the rest of it."""
+def _demands(model: Model, outcome: Outcome, case: Case) -> dict[str, list[str]]:
+    """The planned rate of each demand of a case, and a digest of its traffic."""
     table = model.demands
-    flows = case_flows(case)
-    names = sorted(flows)
-
-    rate = planned_rates(case)
+    traffic = static_traffic(outcome, case)
     found = {}
-    for name, row in zip(names, map(int, table.rows(names)), strict=True):
-        rest = [
-            [[*ends, fraction_text(share)] for *ends, share in flows[name]],
-            *(table.value(f, row) for f in ("priority", "exclude")),
-        ]
-        found[name] = [fraction_text(rate(row)), _digest(rest)[:16]]
+    for name, row in zip(traffic, map(int, table.rows(list(traffic))), strict=True):
+        rest = [traffic[name].key, traffic[name].priority, table.value("exclude", row)]
+        found[name] = [fraction_text(traffic[name].rate), _digest(rest)[:16]]
     return found
 
 
@@ -147,7 +142,7 @@ def _limit(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
         "value": fraction_text(case.scale),
         "step": fraction_text(_next_scale(case, case.scale) - case.scale),
         "unit": outcome.rate_unit,
-        "demands": _demands(model, case),
+        "demands": _demands(model, outcome, case),
         "settings": settings,
     }
 
@@ -211,7 +206,7 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
         "study": study,
         "value": fraction_text(delivery.amount),
         "unit": delivery.unit,
-        "demands": _demands(model, demand_reference(cases)),
+        "demands": _demands(model, outcome, demand_reference(cases)),
         "settings": settings,
         "law": read_law(model, study),
         "draws": None
@@ -322,7 +317,7 @@ def _different_demand(before: Mapping, after: Mapping) -> str | None:
     elif old[0] != new[0]:
         how = f"is {_number(old[0])} and {_number(new[0])}"
     else:
-        how = "has other ends, shares, priority or exclusions"
+        how = "has other ends, splits, priority or exclusions"
     more = f", and {len(names) - 1} more" if len(names) > 1 else ""
     return f"the rows carry different demand: {name!r} {how}{more}"
 

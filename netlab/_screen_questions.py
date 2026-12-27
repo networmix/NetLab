@@ -142,7 +142,7 @@ def demand_difference(own: Object, other: Object) -> str | None:
         return None
     if a["ends"] != b["ends"]:
         return "The offered demand has different endpoints"
-    if a["rates"] != b["rates"] or a["draws"] != b["draws"]:
+    if a["traffic"] != b["traffic"] or a["draws"] != b["draws"]:
         return "The runs offer different demand"
     return None
 
