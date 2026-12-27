@@ -55,6 +55,11 @@ def check_archives(wheel: Path, sdist: Path) -> None:
             name.startswith(("tests/", "ui/tests/")) for name in source_members
         )
         assert "ui/pyproject.toml" not in source_members
+        for path, members in ((wheel, wheel_members), (sdist, source_members)):
+            retired = sorted(
+                name for name in members if name.startswith("netlab_ui/static/next/")
+            )
+            assert not retired, f"{path}: retired UI assets {retired}"
 
         for package, launcher in (("netlab", "cli.py"), ("netlab_ui", "_launch.py")):
             expected = package_inventory(CHECKOUT / package)
@@ -80,7 +85,15 @@ def check_archives(wheel: Path, sdist: Path) -> None:
         (metadata,) = (
             name for name in wheel_members if name.endswith(".dist-info/METADATA")
         )
-        license_prefix = metadata.removesuffix("METADATA") + "licenses/"
+        metadata_prefix = metadata.removesuffix("METADATA")
+        package_prefixes = ("netlab/", "netlab_ui/")
+        extra = sorted(
+            name
+            for name in wheel_members
+            if not name.startswith((*package_prefixes, metadata_prefix))
+        )
+        assert not extra, f"{wheel}: unexpected files {extra}"
+        license_prefix = metadata_prefix + "licenses/"
         assert {
             name.removeprefix(license_prefix)
             for name in wheel_members
@@ -88,9 +101,7 @@ def check_archives(wheel: Path, sdist: Path) -> None:
         } == set(LICENSES)
 
         for name in wheel_members:
-            if name.startswith(
-                ("netlab_ui/static/", "netlab_ui/examples/", license_prefix)
-            ):
+            if name.startswith((*package_prefixes, license_prefix)):
                 relative = name.removeprefix(license_prefix)
                 expected_bytes = (CHECKOUT / relative).read_bytes()
                 assert binary.read(name) == expected_bytes, (wheel, name)
@@ -306,13 +317,19 @@ def check_run(work: Path, model: str, question: str, *, missing_sim: bool = Fals
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("default", "sim"))
+    parser.add_argument("stage", choices=("archives", "default", "sim"))
     parser.add_argument("dist", type=Path)
     args = parser.parse_args()
     dist = args.dist.resolve()
     (wheel,) = dist.glob("*.whl")
     (sdist,) = dist.glob("*.tar.gz")
     assert wheel.name.startswith("netlab-") and sdist.name.startswith("netlab-")
+
+    if args.stage in ("archives", "default"):
+        check_archives(wheel, sdist)
+        if args.stage == "archives":
+            print(f"Checked archive contents: {wheel.name}, {sdist.name}")
+            return
 
     installed = distribution("netlab")
     check_installed(installed, wheel)
@@ -323,7 +340,6 @@ def main() -> None:
         work = Path(directory)
         if args.stage == "default":
             assert find_spec("netlab_sim") is None, "Simulator was installed by default"
-            check_archives(wheel, sdist)
             completed = check_run(work, "placement_diamond", "healthy")
             assert completed.status == "completed", completed.issues
             (case,) = completed["healthy"].cases

@@ -216,6 +216,9 @@ release. The [architecture][architecture] page describes how a run is carried ou
 and what its record holds. See also the [changelog][changelog]. NetLab is
 available under the [MIT license][license].
 
+The UI acceptance checks use Chromium and Node.js 22.12 or later on Linux and
+macOS. Run them on a clean wheel installation with `make check-installed`.
+
 [cli]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/cli.md
 [python]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/python.md#run-model-jobs-in-python
 [studies]: https://github.com/networmix/NetLab/blob/v0.12.0/docs/studies.md

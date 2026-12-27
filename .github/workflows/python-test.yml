@@ -124,22 +124,38 @@ jobs:
           overwrite: true
 
   browser:
-    name: Chromium
+    name: Installed UI (${{ matrix.os }})
     needs: build
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Download the built packages
+      - name: Download the Linux wheels
+        if: runner.os == 'Linux'
         uses: actions/download-artifact@v4
         with:
           name: packages-3.12
           path: ${{ runner.temp }}/packages
+      - name: Build the macOS wheels
+        if: runner.os == 'macOS'
+        run: bash dev/check_installed.sh "$RUNNER_TEMP" packages
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test the installed UI with Node.js
+        timeout-minutes: 10
+        run: bash dev/check_installed.sh "$RUNNER_TEMP" node
       - name: Smoke-test installed NetLab UI with Chromium
+        if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: bash dev/check_installed.sh "$RUNNER_TEMP" browser
 

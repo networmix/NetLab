@@ -190,6 +190,7 @@ def test_verdict_names_the_checked_sources_and_failures(
         args.extend(["--netgraph", str(repo), "HEAD" if scenario == "local" else pin])
 
     def checks(work, version, rows):
+        assert ("node" in rows) == ("browser" in rows) == (version == "3.12")
         if scenario == "setup":
             raise RuntimeError("no space")
         for stage, row in rows.items():
@@ -197,7 +198,6 @@ def test_verdict_names_the_checked_sources_and_failures(
             row.note = ""
 
     monkeypatch.setattr(accept, "CHECKOUT", repo)
-    monkeypatch.setattr(accept, "VERSIONS", ("3.12",))
     monkeypatch.setattr(accept, "check_version", checks)
     monkeypatch.setattr(accept.signal, "signal", lambda *_: None)
     monkeypatch.setattr(sys, "argv", args)
@@ -206,7 +206,12 @@ def test_verdict_names_the_checked_sources_and_failures(
     summary = output.splitlines()[-1]
     assert "2 uncommitted paths ignored" in output
     assert "each-test-once" in output
-    assert "Linux" in output
+    assert f"Local checks on {accept.os.uname().sysname}" in output
+    assert "Unchecked here are the GitHub Actions runs on Linux and macOS." in output
+    for stage in ("node", "browser"):
+        assert [
+            line.split()[0] for line in output.splitlines() if stage in line.split()
+        ] == ["3.12"]
     if scenario == "release":
         assert summary.startswith("PASSED") and "release check" in summary
     else:
