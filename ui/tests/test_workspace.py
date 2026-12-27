@@ -1060,6 +1060,30 @@ network:
         workspace.close()
 
 
+def test_a_drawing_stops_after_the_chosen_step(tmp_path):
+    text = (
+        "physical: {A: {attrs.kind: metro}, B: {attrs.kind: metro}}\n"
+        "recipe:\n"
+        "  - sites: {pops: 1, dc_at: [A]}\n"
+        "  - sites: {pops: nothing, dc_at: []}\n"
+        "  - add: {domains: {net: {nodes: '**', forwarding: {routing: open_r}}}}\n"
+    )
+    workspace = open_workspace(tmp_path)
+    try:
+        start = workspace.preview_drawing({"text": text, "upto": 0})
+        sites = workspace.preview_drawing({"text": text, "upto": 1})
+        assert (len(start["nodes"]), sites["domains"]) == (0, [])
+        assert {node["address"] for node in sites["nodes"]} >= {"A/pop[1]", "A/dc"}
+        for upto in (None, 2):
+            asked = {"text": text} if upto is None else {"text": text, "upto": upto}
+            with pytest.raises(WorkspaceError, match="pops"):
+                workspace.preview_drawing(asked)
+        with pytest.raises(WorkspaceError):
+            workspace.preview_drawing({"text": text, "upto": -1})
+    finally:
+        workspace.close()
+
+
 def _drawn_from(view):
     """Name the files that the objects of a drawing come from."""
     items = [*view["physical"], *view["nodes"], *view["wires"]]

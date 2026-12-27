@@ -312,6 +312,10 @@ export class Draft {
   /** Puts an entry in a list, before entry `at`. A list that is not there is made. */
   insert(path, at, value) {
     const list = this.pair(path)?.value;
+    if (!isSeq(list) && path.length === 1 && !this.stepped) {  // Every step and every rule has lines of its own.
+      this.addSection(path[0], `\n  - ${item(value, 4)}`);
+      return;
+    }
     if (!isSeq(list) || !list.items.length) { this.put(path, [value]); return; }
     const next = list.items[at]?.range[0], end = this.trimmed(list.items.at(-1).range[1]);
     if (list.flow) {
