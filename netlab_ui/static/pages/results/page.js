@@ -445,20 +445,22 @@ export function mount(host, app) {
     show(compared.other);
   }
 
-  /** The earlier results of the model that this record is about, in a list beside its tabs. */
+  /**
+   * The earlier results of the model that this record is about, in a list beside its tabs. Resolves with a function that
+   * says in the list that this run has the inputs that are on disk now. The numbers do not wait for that.
+   */
   async function listEarlier(source, record, visit) {
     const { files, truncated } = source.name ? await visit.request("/results", { model: source.name }) : { files: [] };
     if (visit !== shownBy) return;
     if (files.length < 2 || !files.some(one => one.name === record)) { earlier.replaceChildren(); return; }
-    const current = await visit(inputsMatch(visit));
-    if (visit !== shownBy) return;
-    const list = select(runLabels(files, current ? record : null), record);
+    const list = select(runLabels(files), record), at = files.findIndex(one => one.name === record), shown = list.children[at];
     list.setAttribute("aria-label", text.savedResults);
     list.addEventListener("change", () => {
       const { versus, versus_revision } = app.state;
       app.open("results", { record: list.value, ...versus && versus !== list.value ? { versus, versus_revision } : {} });
     });
     earlier.replaceChildren(element("label", {}, tip(element("span", {}, text.savedResults), text.earlier), list), truncated ? element("small", {}, text.truncated(files.length)) : "");
+    return async () => { if (await visit(inputsMatch(visit))) shown.replaceChildren(runLabels(files, record)[at][1]); };
   }
 
   async function show(state, visit) {
@@ -517,8 +519,9 @@ export function mount(host, app) {
     draw(view, tables, known);
     follow(last);
     // The results are on the screen already, so what stops the list does not take them away.
-    await visit(listEarlier(view.source, record, visit).catch(() => earlier.replaceChildren()));
+    const markCurrent = await visit(listEarlier(view.source, record, visit).catch(() => earlier.replaceChildren()));
     await visit(compare(view, tables, file, state, visit));
+    await visit(markCurrent?.());
   }
   return { show };
 }

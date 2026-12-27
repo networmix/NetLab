@@ -22,7 +22,15 @@ const folder = new URL("../pages/", import.meta.url);
 const pageEntry = { netlabPage: true };
 
 export async function openFrame(root, { transport, files, pages }) {
-  const request = patient(transport.request), draft = createDraft(), known = new Map(pages.map(one => [one.id, one])), open = new Map();
+  const waits = new Set();  // The requests that wait for a server that answers later, each with its reason.
+  const waiting = { onWait(reason) {
+    const one = { reason };
+    waits.add(one);
+    refresh();
+    return () => { waits.delete(one); refresh(); };
+  } };
+  const request = patient(transport.request, waiting), download = patient(transport.download, waiting);
+  const draft = createDraft(), known = new Map(pages.map(one => [one.id, one])), open = new Map();
   const header = element("header", { class: "top" }), host = element("main", { class: "pages" });
   const recordProblem = element("section", { class: "page record-problem", hidden: "" });
   host.append(recordProblem);
@@ -58,7 +66,7 @@ export async function openFrame(root, { transport, files, pages }) {
   let switching = false, refusal = null;
 
   const app = {
-    request, download: transport.download, stream: transport.stream, files, draft,
+    request, download, stream: transport.stream, files, draft,
     /** The state of the page: texts by name. */
     get state() { return stage.state; },
     /** The signal of the shown page with its file. What an action may do ends with it, see `seen.js`. */
@@ -341,9 +349,9 @@ export async function openFrame(root, { transport, files, pages }) {
     // Whether the model is saved is not told below the name of a record.
     const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
     const status = result && usable ? result.status.map(one => element("span", {}, one)) : [];
-    const fileStatus = loading || switching ? text.loading : kept;
+    const [held] = waits, fileStatus = loading || switching ? held ? "" : text.loading : kept;
     footer.classList.toggle("model-status", page === "model");
-    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : ""));
+    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : "", held ? element("span", { role: "status" }, text.waits[held.reason]) : ""));
     dropDetachedTips();
     if (jobs.running && ticker === null) ticker = setInterval(showSeconds, 250);
     if (!jobs.running && ticker !== null) { clearInterval(ticker); ticker = null; }
@@ -498,7 +506,7 @@ export async function openFrame(root, { transport, files, pages }) {
     refresh();
     let project, problem;
     try {
-      project = await files.openExample(id);
+      project = await files.openExample(id, { request });
     } catch (error) {
       problem = error;
     } finally {

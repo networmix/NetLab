@@ -1,34 +1,33 @@
 // One opening of an address. The person can go on before an answer comes, and what comes then belongs to a page that
 // is no longer asked for. So whatever a page waits for goes through its visit, and after its end nothing goes on.
 
-/**
- * Asks again for some seconds while the server is busy. It reads one record or model at a time, and may still read for
- * a page that was closed or loaded again. `allow()` is asked before each sending, also of the same request again, and
- * throws when it must not go out any more. A request that writes has it, see `send.js`.
- */
-export const patient = (request, { tries = 20, pause = 400 } = {}) => async (path, body, options) => {
-  for (let left = tries; ; left -= 1) {
-    options?.allow?.();
-    try { return await request(path, body, options); } catch (error) {
-      if (error.code !== "busy" || !left || options?.signal?.aborted) throw error;
-      await new Promise(done => { setTimeout(done, pause); });
-    }
-  }
-};
+/** The refusals of a server that answers later: it reads something else first, or records that this answer needs. */
+const later = ["busy", "record-reading"];
 
 /**
- * Asks for an answer that the server gives after it has read the records of a study, which can take minutes. Goes on
- * until the answer comes or the visit ends. `waits()` is told before each pause.
+ * Asks again for as long as the server refuses with one of the reasons above, which can take minutes. The end of the
+ * visit ends the waiting, and so does a server that does not answer. `onWait(reason)` is called when a request has
+ * waited for `moment` milliseconds, and the function that it gives when it waits no more or for another reason.
+ * `allow()` is asked before each sending, also of the same request again, and throws when it must not go out any more. A
+ * request that writes has it, see `send.js`.
  */
-export async function whenRead(visit, path, body, { pause = 700, waits = () => {} } = {}) {
-  while (true) {
-    try { return await visit.request(path, body); } catch (error) {
-      if (error.code !== "record-reading" && error.code !== "busy") throw error;
-      waits();
-      await visit(new Promise(done => { setTimeout(done, pause); }));
+export const patient = (request, { pause = 400, moment = 1500, onWait = () => () => {} } = {}) => async (path, body, options) => {
+  const began = performance.now();
+  let told = null, end = () => {};
+  try {
+    while (true) {
+      options?.allow?.();
+      try { return await request(path, body, options); } catch (error) {
+        if (!later.includes(error.code) || options?.signal?.aborted) throw error;
+        if (told !== error.code && performance.now() - began >= moment) {
+          end();
+          end = onWait(told = error.code);
+        }
+      }
+      await new Promise(done => { setTimeout(done, pause); });
     }
-  }
-}
+  } finally { end(); }
+};
 
 /**
  * `await visit(work)` gives the result of some work, or stops the caller with an AbortError when the visit is over.

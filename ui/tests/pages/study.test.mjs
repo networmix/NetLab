@@ -12,7 +12,7 @@ import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
 import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
-import { createVisit } from "../../../netlab_ui/static/frame/visit.js";
+import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
 import { up as upOfRun } from "../../../netlab_ui/static/pages/run/page.js";
 import { studyWalk } from "../../../netlab_ui/static/pages/case/study-walk.js";
 import { caseOf, csvName } from "../../../netlab_ui/static/pages/tables/page.js";
@@ -200,14 +200,13 @@ test("a copied address waits for the list of its study while the server reads th
   const table = { offset: 0, total: 1, next: null, previous: null, case_records: {}, rows: [{ case_ref: { record_revision: "r", question: "q", study_index: 0, case_index: 4 }, variant_label: "a" }] };
   const state = { record: "1.run.json", revision: "r", question: "q", case: "4", above: "#/study?record=plan.json&revision=p&snapshot=s&tab=cases", case_walk: JSON.stringify(["q", null, null, 0]) };
   const asked = [];
-  const visit = createVisit(async (path, body) => {
+  const visit = createVisit(patient(async (path, body) => {
     asked.push(body);
     if (asked.length < 3) throw Object.assign(new Error("The published records are still being read."), { code: "record-reading" });
     return table;
-  });
-  let waits = 0;
-  const walk = await studyWalk(state, visit, { href: () => "", find: async () => ({ kind: "plan", id: 1 }), waits: () => { waits += 1; }, pause: 0 });
-  assert.deepEqual([walk.rank, walk.failures, walk.variant, waits], [0, 1, "a", 2]);
+  }, { pause: 0 }));
+  const walk = await studyWalk(state, visit, { href: () => "", find: async () => ({ kind: "plan", id: 1 }) });
+  assert.deepEqual([walk.rank, walk.failures, walk.variant, asked.length], [0, 1, "a", 3]);
   assert.deepEqual(asked[2], asked[0]);
   assert.deepEqual([asked[2].snapshot, asked[2].plan_revision], ["s", "p"]);
 });
