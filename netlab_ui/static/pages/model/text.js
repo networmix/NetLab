@@ -26,8 +26,8 @@ export const text = {
   },
   status: {
     nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: name => `After: ${name}`, whole: "Show the whole network", before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}`,
-    totals: { nodes: "Nodes", links: "Links", capacity: "Capacity (first direction per link)", traffic: "Total traffic" },
-    capacity: "Adds the capacity from the first end listed under `ends` to the second, once per link.",
+    totals: { nodes: "Nodes", links: "Links", capacity: "Total capacity", traffic: "Total traffic" },
+    capacity: (from, to, both = false) => `Capacity ${from} ${both ? "↔" : "→"} ${to}`,
     change: (label, before, now) => `${label} ${before} → ${now}`,
   },
   find: { any: "Find by name", place: "Find a city, airport or node", node: "Name of a node", show: "Show", nothing: "Nothing found", airport: (code, city, area) => `${code}: ${city}, ${area}`, city: (name, area) => `${name}, ${area}` },

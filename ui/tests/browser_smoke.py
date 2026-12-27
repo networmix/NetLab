@@ -3240,7 +3240,7 @@ def check_draft_recovery(
             for label in (
                 "Nodes 2 → 3",
                 "Links 1 → 2",
-                "Capacity (first direction per link) 10 → 19 Gb/s",
+                "Total capacity 10 → 19 Gb/s",
                 "Total traffic 3 → 4 Gb/s",
                 "✓ No errors",
             ):
@@ -3249,6 +3249,58 @@ def check_draft_recovery(
     print(
         "PASS rejected draft preserves its accepted network and Undo recovers it",
         flush=True,
+    )
+
+
+def check_capacity_directions(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "capacity"
+    project.mkdir()
+    model = MODEL.replace("A, B], capacity: 10", "{ends}, capacity: {capacity}")
+    assert model != MODEL
+    for width, order in zip(WIDTHS, ("A, B]", "B, A]"), strict=True):
+        source = project / f"direction-{width}.yaml"
+        original = model.replace("{ends}", order).replace(
+            "{capacity}", "{A: 100, B: 30}"
+        )
+        source.write_text(original, encoding="utf-8")
+        with workspace(
+            browser, entrypoint, root / f"capacity-{width}", source, touch=width == 390
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            open_yaml(page)
+            editor = page.get_by_role("textbox", name="Source text")
+            status = page.locator("footer.status")
+            expect(status).to_contain_text("✓ No errors")
+            rows = status.locator("span").filter(has_text=re.compile(r"^Capacity "))
+            for capacity, expected in (
+                ("{A: 120, B: 30}", ["Capacity A → B 100 → 120 Gb/s"]),
+                ("{A: 100, B: 60}", ["Capacity B → A 30 → 60 Gb/s"]),
+                (
+                    "{A: 120, B: 60}",
+                    ["Capacity A → B 100 → 120 Gb/s", "Capacity B → A 30 → 60 Gb/s"],
+                ),
+                (
+                    "{A: 120, B: 50}",
+                    ["Capacity A → B 100 → 120 Gb/s, Capacity B → A 30 → 50 Gb/s"],
+                ),
+            ):
+                replace_source(editor, original.replace("{A: 100, B: 30}", capacity))
+                expect(rows).to_have_text(expected)
+                editor.press("ControlOrMeta+Z")
+                expect(status).to_contain_text("Saved")
+                expect(rows).to_have_count(len(expected))
+            replace_source(editor, original.replace("{A: 100, B: 30}", "50"))
+            expect(rows).to_have_text(
+                ["Capacity A → B 100 → 50 Gb/s", "Capacity B → A 30 → 50 Gb/s"]
+            )
+            replace_source(editor, original.replace("{A: 100, B: 30}", "60"))
+            expect(rows).to_have_count(0)
+            expect(status).to_contain_text("Total capacity 50 → 60 Gb/s")
+            fits(page)
+    print(
+        "PASS capacity directions follow both fields in both orders of ends", flush=True
     )
 
 
@@ -3794,6 +3846,7 @@ SECTIONS = {
     "workbench": check_workbench,
     "keyboard": check_keyboard,
     "draft-recovery": check_draft_recovery,
+    "capacity-directions": check_capacity_directions,
     "map": check_map,
     "near-links": check_near_links,
     "case-tabs": check_case_tabs,

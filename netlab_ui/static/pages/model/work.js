@@ -13,7 +13,6 @@ import { button, element, keepFocus, select } from "../../frame/controls.js";
 import { createSeen } from "../../frame/seen.js";
 import { byCheck } from "../../frame/send.js";
 import { text as frameText } from "../../frame/text.js";
-import { tip } from "../../frame/tips.js";
 import { Draft } from "../../editing/draft.js";
 import { opened } from "../../editing/levels.js";
 import { linksOver } from "../../editing/routes.js";
@@ -24,6 +23,7 @@ import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
 import { readWireKey, wireKey } from "../../map/network.js";
 import { readDrawingPath, samePath, writeDrawingPath } from "../../map/path.js";
 import { rowLike } from "../../editing/vary.js";
+import { sameDifference } from "../../quantity.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
 import { stepOf } from "../../editing/steps.js";
 import { createBuilding, unbuilt } from "./building.js";
@@ -44,6 +44,58 @@ import { paintSettings, settingsOf } from "./settings.js";
 import { createSource } from "./source.js";
 import { createWays } from "./ways.js";
 import { text } from "./text.js";
+
+const amountText = amount => amount.toLocaleString("en-US", { maximumSignificantDigits: 12 });
+const zeroCapacity = { exact: "0/1", approx: 0 };
+const capacityValue = amount => amount.approx === null ? amount.exact.replace(/\/1$/, "") : amountText(amount.approx);
+
+function wireCapacities(wires) {
+  return new Map(wires.map(({ identity: [link, a, b], directions }) => [
+    wireKey([link, ...[a, b].sort()]), a <= b ? directions : [...directions].reverse(),
+  ]));
+}
+
+/** Compare the server's rated capacities by wire and sender, even when the drawing order changes. */
+function capacityChanges(before, after) {
+  const rows = [], sameUnit = before.unit === after.unit;
+  const unchanged = (old, next) => old.exact === next.exact && (sameUnit || next.exact === "0/1");
+  const label = (name, old, next) => {
+    const oldUnit = sameUnit || old.exact === "0/1" ? "" : ` ${before.unit}`;
+    const a = capacityValue(old), b = capacityValue(next), equal = a === b && old.exact !== next.exact;
+    return text.status.change(name, `${equal ? old.exact.replace(/\/1$/, "") : a}${oldUnit}`,
+      `${equal ? next.exact.replace(/\/1$/, "") : b} ${after.unit}`);
+  };
+  let symmetric = !before.omitted && !after.omitted;
+  for (const key of new Set([...before.capacities.keys(), ...after.capacities.keys()])) {
+    const previous = before.capacities.get(key), current = after.capacities.get(key);
+    // Outside a bounded drawing, absence cannot distinguish an added wire from a hidden one.
+    if (!previous && before.omitted || !current && after.omitted) continue;
+    const directions = current ?? previous;
+    const [old, oldBack] = previous?.map(one => one.capacity) ?? [zeroCapacity, zeroCapacity];
+    const [next, nextBack] = current?.map(one => one.capacity) ?? [zeroCapacity, zeroCapacity];
+    const same = old.exact === oldBack.exact && next.exact === nextBack.exact;
+    symmetric &&= same;
+    const forward = !unchanged(old, next), back = !unchanged(oldBack, nextBack);
+    if (!forward && !back) continue;
+    const [, from, to] = directions[0].identity;
+    if (same) rows.push([key, label(text.status.capacity(from, to, true), old, next)]);
+    else {
+      const a = forward && label(text.status.capacity(from, to), old, next);
+      const b = back && label(text.status.capacity(to, from), oldBack, nextBack);
+      if (a && b && sameUnit && sameDifference(old, next, oldBack, nextBack)) rows.push([key, `${a}, ${b}`]);
+      else {
+        if (a) rows.push([key, a]);
+        if (b) rows.push([`${key}:reverse`, b]);
+      }
+    }
+  }
+  const a = before.totals.capacity, b = after.totals.capacity;
+  if (rows.length && symmetric && a != null && b != null && (a !== b || !sameUnit)) {
+    return [["capacity", text.status.change(text.status.totals.capacity,
+      amountText(a) + (!sameUnit && a !== 0 ? ` ${before.unit}` : ""), `${amountText(b)} ${after.unit}`)]];
+  }
+  return rows;
+}
 
 /** What is selected, as the address has it: an object of the drawing, or a record of the text. A mark for several objects is known by the first of them. */
 export function writeObject(object) {
@@ -256,17 +308,21 @@ export function createWork(host, app) {
         held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
         const scope = JSON.stringify([asked.opening, asked.upto, held?.coordinates ?? null, asked.chosen]);
         const unit = desk.view.units.rate, { totals } = answer;
-        if (reading?.scope === scope && reading.text !== asked.text) {
-          changes = Object.entries(totals).flatMap(([name, value]) => {
-            const rate = name === "capacity" || name === "traffic";
-            const before = reading.totals[name];
-            if (value == null || before == null || value === before && (!rate || unit === reading.unit || value === 0)) return [];
-            const shown = (n, units) => n.toLocaleString("en-US", { maximumSignificantDigits: 12 }) + (units ? ` ${units}` : "");
-            const old = shown(before, rate && unit !== reading.unit && before !== 0 ? reading.unit : null);
-            return [[name, text.status.change(text.status.totals[name], old, shown(value, rate ? unit : null))]];
-          });
-        } else if (reading?.scope !== scope || reading.unit !== unit || Object.entries(totals).some(([name, value]) => value !== reading.totals[name])) changes = [];
-        reading = { scope, text: asked.text, totals, unit };
+        const current = { scope, text: asked.text, totals, unit, capacities: wireCapacities(answer.wires), omitted: answer.omitted.wires };
+        if (reading?.scope === scope) {
+          const capacity = capacityChanges(reading, current);
+          if (reading.text !== asked.text) {
+            changes = Object.entries(totals).flatMap(([name, value]) => {
+              if (name === "capacity") return capacity;
+              const rate = name === "traffic", before = reading.totals[name];
+              if (value == null || before == null || value === before && (!rate || unit === reading.unit || value === 0)) return [];
+              const old = amountText(before) + (rate && unit !== reading.unit && before !== 0 ? ` ${reading.unit}` : "");
+              const next = amountText(value) + (rate ? ` ${unit}` : "");
+              return [[name, text.status.change(text.status.totals[name], old, next)]];
+            });
+          } else if (capacity.length || reading.unit !== unit || Object.entries(totals).some(([name, value]) => value !== reading.totals[name])) changes = [];
+        } else changes = [];
+        reading = current;
         // The page draws the variant that a person chose, also when it has another number now.
         if (next !== row) queueMicrotask(() => { if (onModel()) app.move({ row: next ? String(next) : null }, { replace: true }); });
         desk.partial = asked.upto != null;
@@ -536,7 +592,7 @@ export function createWork(host, app) {
       const besides = Object.values(chosenFiles(state())).flat();
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
       if (check.waiting || valid && desk.partial && !built.has(row)) said.push([null, text.status.check]);
-      return [...said.map(([name, value]) => tip(element("span", { class: valid || needsMap ? null : "problem" }, value), name === "capacity" ? text.status.capacity : null)),
+      return [...said.map(([, value]) => element("span", { class: valid || needsMap ? null : "problem" }, value)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
         valid && desk.view.warnings.length ? button(text.warnings.count(desk.view.warnings.length), () => showWarnings(desk.view.warnings, desk.view.source, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
