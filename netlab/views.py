@@ -2365,6 +2365,8 @@ class RunExplorer:
         loads: bool = False,
         leaf: list | None = None,
         node: str | None = None,
+        query: str = "",
+        limit: int = 100,
     ) -> dict:
         """Return the network ``before`` a failure, ``after`` convergence or at a time.
 
@@ -2385,6 +2387,8 @@ class RunExplorer:
             loads=loads,
             leaf=leaf,
             node=node,
+            query=query,
+            limit=limit,
         )
 
     def _outcome(self, question: str) -> Outcome:

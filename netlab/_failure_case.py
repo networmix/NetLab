@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from fractions import Fraction
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
+from ._case_time import static_case
 from ._failure_list import (
     Failure,
     FailureList,
@@ -24,6 +26,7 @@ from ._failure_list import (
     order,
 )
 from ._screen_groups import FailureGroups, caption
+from ._screen_time import phase_reader, timeline_facts
 from ._view_moment import Moments
 from ._view_summary import _flow, _scale
 from .results import Quantity
@@ -39,11 +42,13 @@ _FULL = "capacity"
 _ANSWERS = {"max_scale": _scale, "max_flow": _flow}
 _FLOWS = 1000
 _LOSING = 100
+_EVENTS = 200
 _ROUTES = 500
 _UPDATES = 300
 _PATHS = 64
 
 _Leaf = tuple[str, int]
+_Reader = Callable[[Iterable[tuple]], dict]
 
 
 def _ends(run: Run, question: str) -> dict[_Leaf, tuple[tuple[str, ...], ...]]:
@@ -69,6 +74,13 @@ def _exact(at: str) -> Fraction:
         raise ValueError(
             f"Write before, after or an exact time such as 12 or 1/3, not {at!r}"
         ) from error
+
+
+def _check_page(query: object, limit: object) -> None:
+    if type(limit) is not int or not 1 <= limit <= _FLOWS:
+        raise ValueError(f"limit must be a whole number from 1 to {_FLOWS}")
+    if not isinstance(query, str):
+        raise ValueError("query must be text")
 
 
 def _number(amount: Fraction | int) -> float:
@@ -129,7 +141,10 @@ class Course:
             found[leaf] = last, volume + lost * (end - start)
         return found
 
-    def flows(self) -> dict:
+    def flows(self) -> dict | None:
+        """When each demand had its route again. None if the run did not keep it."""
+        if self.timed.delivery is None:
+            return None
         losses = self._losses()
         rows = list(self.ends) if len(self.ends) <= _FLOWS else list(losses)[:_FLOWS]
         view = []
@@ -148,7 +163,20 @@ class Course:
                     "volume": _number(volume),
                 }
             )
-        return {"rows": view, "total": len(self.ends)}
+        return {"rows": view, "total": len(self.ends), "losing": len(losses)}
+
+    def events(self) -> dict:
+        """Everything that happened in the whole run, in the order of time."""
+        model = self.run.model
+        assert model is not None
+        found, _ = timeline_facts(self.timed, phase_reader(model))
+        return {
+            "rows": [
+                {"at": instant(Fraction(one["instant"]["exact"])), "text": one["text"]}
+                for one in found[:_EVENTS]
+            ],
+            "total": len(found),
+        }
 
     def last_updates(self) -> list[dict]:
         """The FIB updates that ended losses, each with the steps before it, last first."""
@@ -546,6 +574,8 @@ class Failures:
             "causes": named["causes"][one.position],
             "after": None if after is None else after.view(),
             "during": None if during is None else during.view(),
+            "loss_recorded": one.loss_recorded,
+            "stretch": None if one.stretch is None else _number(one.stretch),
             "timed": timed is not None,
             "settled": None
             if timed is None or timed.settled is None
@@ -581,8 +611,23 @@ class Failures:
         known = [at for at in settled if at is not None]
         excused = [one.after.excused for one in listed.rows if one.after is not None]
         fullest = [one for one in (named["fullest"] or {}).values() if one is not None]
+        # The rows of a list are answers to one question, which kept the same for all.
+        recorded = {one.recorded for one in timed}
+        longest = max(
+            (one for one in listed.rows if one.stretch is not None),
+            key=lambda one: cast(Fraction, one.stretch),
+            default=None,
+        )
         return {
             **view,
+            "loss_recorded": all(recorded) if recorded else None,
+            "stretch": None
+            if longest is None
+            else {
+                "most": _number(cast(Fraction, longest.stretch)),
+                "case": longest.position,
+                "causes": named["causes"][longest.position],
+            },
             "convergence": {
                 "most": _number(max(known)) if known else None,
                 "same": len(set(settled)) == 1,
@@ -607,10 +652,7 @@ class Failures:
         limit: int = 50,
     ) -> dict:
         """Every question of the record, and the failures of one list, worst first."""
-        if type(limit) is not int or not 1 <= limit <= _FLOWS:
-            raise ValueError(f"limit must be a whole number from 1 to {_FLOWS}")
-        if not isinstance(query, str):
-            raise ValueError("query must be text")
+        _check_page(query, limit)
         listed = (
             next(iter(self.lists), None)
             if question is None
@@ -723,7 +765,9 @@ class Failures:
         }
         course = self._course(one, at)
         if course is not None:
-            view["time"] = self._time_view(course)
+            view["time"] = self._time_view(course) | {
+                "static": self._static_twin(one, course)
+            }
             part = course.followed
             if part.period is not None:
                 after, during = part.after, part.during
@@ -739,6 +783,35 @@ class Failures:
                     ],
                 }
         return view
+
+    def _static_twin(self, one: Failure, course: Course) -> dict | None:
+        """The placement with what this part of a run takes down, and what it loses."""
+        part = course.followed
+        if one.case is not None or part.period is None:
+            return None
+        found = static_case(
+            self.run,
+            part.question,
+            part.study,
+            part.position,
+            course.start,
+            course.end,
+        )
+        if found is None:
+            return None
+        question, offset, _ = found
+        for listed in self.lists:
+            if listed.question != question:
+                continue
+            count = sum(1 for _ in listed.failures)
+            if offset < count:
+                twin = listed.at(offset)
+                return {
+                    **self._address(listed, twin),
+                    "after": None if twin.static is None else twin.static.view(),
+                }
+            offset -= count
+        return None
 
     def _group(self, listed: FailureList, one: Failure, key: str) -> dict:
         """The elements that fail like one of a failure, by the key of their group."""
@@ -790,10 +863,11 @@ class Failures:
             "run": part.position,
             "part": part.period is not None,
             "events": self._events(part),
+            "history": course.events(),
             "start": _number(course.start),
             "end": _number(course.end),
             "complete": course.timed.complete,
-            "volume": _number(volume) if part.traffic else None,
+            "volume": _number(volume) if part.recorded else None,
             "course": [
                 {
                     "start": _number(start),
@@ -830,13 +904,13 @@ class Failures:
                 )
         return found
 
-    def _static(self, case: Case, recompute: bool) -> dict:
+    def _static(self, case: Case, recompute: bool, demands: _Reader) -> dict:
         view: dict[str, Any] = {
             "nodes": self._nodes(
                 (leaf.destinations, leaf.offered.amount, leaf.delivered.amount)
                 for leaf in case.leaves
             ),
-            "demands": self._demands(
+            "demands": demands(
                 (
                     leaf.demand,
                     leaf.expansion,
@@ -905,11 +979,43 @@ class Failures:
             for node, (offered, delivered) in found.items()
         ]
 
+    def _whole(self, listed: FailureList) -> dict[_Leaf, Fraction]:
+        """What each leaf delivers without failures, if the record says it."""
+        one = listed.healthy
+        if one is None:
+            return {}
+        if one.case is not None:
+            return {
+                (leaf.demand, leaf.expansion): leaf.delivered.amount
+                for leaf in one.case.leaves
+            }
+        course = self._course(one)
+        assert course is not None
+        return {
+            (row.demand, row.expansion): row.delivered.amount
+            for row in course.moments.at(course.instants[-1]).rows
+        }
+
     @staticmethod
-    def _demands(leaves: Iterable[tuple]) -> dict:
+    def _demands(
+        leaves: Iterable[tuple],
+        healthy: Mapping[_Leaf, Fraction],
+        query: str,
+        limit: int,
+    ) -> dict:
         """The demands that lose traffic, the greatest loss first."""
         losing = [one for one in leaves if one[4] > one[5]]
         losing.sort(key=lambda one: (one[5] - one[4], one[0], one[1]))
+        words = query.casefold().split()
+        found = [
+            one
+            for one in losing
+            if not words
+            or all(
+                word in " ".join((one[0], *one[2], *one[3])).casefold()
+                for word in words
+            )
+        ]
         return {
             "rows": [
                 {
@@ -918,12 +1024,16 @@ class Failures:
                     "to": list(destinations),
                     "offered": _number(offered),
                     "delivered": _number(delivered),
+                    "healthy": None
+                    if (whole := healthy.get((demand, expansion))) is None
+                    else _number(whole),
                     "loss": {why: _number(rate) for why, rate in loss.items()},
                 }
-                for demand, expansion, sources, destinations, offered, delivered, loss in losing[
-                    :_LOSING
+                for demand, expansion, sources, destinations, offered, delivered, loss in found[
+                    :limit
                 ]
             ],
+            "found": len(found),
             "total": len(losing),
         }
 
@@ -955,12 +1065,16 @@ class Failures:
         loads: bool = False,
         leaf: list | None = None,
         node: str | None = None,
+        query: str = "",
+        limit: int = _LOSING,
     ) -> dict:
         """The network at one time: ``before``, ``after`` convergence or an instant.
 
         ``event`` is any time of the event that ``before`` and ``after`` mean, in a run
         with several. ``loads`` recomputes the loads that a static case did not record.
+        ``query`` keeps the losing demands with all its words, and ``limit`` cuts them.
         """
+        _check_page(query, limit)
         listed, one = self._find(question, study, case, run)
         chosen = at not in ("before", "after")
         course = self._course(one, at if chosen else event)
@@ -981,11 +1095,14 @@ class Failures:
             shown, static = calm, listed.healthy.case
             if static is None and calm is not None:
                 when = calm.instants[-1]
+        demands = partial(
+            self._demands, healthy=self._whole(listed), query=query, limit=limit
+        )
         if when is not None:
             assert shown is not None
-            view = self._followed(shown, when)
+            view = self._followed(shown, when, demands)
         elif static is not None:
-            view = self._static(static, loads)
+            view = self._static(static, loads, demands)
         else:
             raise ValueError("Routes were still changing when the run ended")
         view |= {"at": at, "path": None, "paths": None, "fib": None, "updates": None}
@@ -1010,7 +1127,7 @@ class Failures:
             view["updates"] = course.updates(node)
         return view
 
-    def _followed(self, course: Course, when: Fraction) -> dict:
+    def _followed(self, course: Course, when: Fraction, demands: _Reader) -> dict:
         moment = course.moments.at(when)
         rows = [
             (
@@ -1024,9 +1141,13 @@ class Failures:
             for row in moment.rows
         ]
         loads = self._loads_view(course.loads(when))
+        # Without its delivery a run does not say what was lost, nor that nothing was.
+        recorded = course.timed.delivery is not None
         return {
-            "nodes": self._nodes((row[3], row[4], row[5]) for row in rows),
-            "demands": self._demands(rows),
+            "nodes": self._nodes((row[3], row[4], row[5]) for row in rows)
+            if recorded
+            else None,
+            "demands": demands(rows) if recorded else None,
             "places": course.places(when),
             "loads": loads,
             "loads_recorded": loads is not None,

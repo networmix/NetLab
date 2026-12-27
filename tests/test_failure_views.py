@@ -272,3 +272,128 @@ def test_a_time_chooses_the_event_of_a_run_with_several(tmp_path):
     assert moment("before")["down"]["wires"] == []
     assert moment("after")["down"]["wires"] == [["bd", "B", "D"]]
     assert _load(moment("after"), "ac") == [[6, 6], [0, 6]]
+
+
+def test_a_run_without_its_delivery_does_not_say_what_was_lost(tmp_path, small):
+    explorer = _publish(
+        tmp_path,
+        yaml.safe_load(_MODEL),
+        outputs=_ALL["outputs"],
+        time_outputs=TimeSelection(recovery=True),
+    )
+    listed = explorer.failures()
+    row = listed["list"]["rows"][0]
+    # The loss after convergence is that of the placement, and only that.
+    assert (row["loss_recorded"], row["during"]) == (False, None)
+    assert (row["after"]["share"], row["settled"]) == (0.25, 3)
+    assert listed["lists"][0]["summary"]["loss_recorded"] is False
+    time = explorer.failure("static", case=row["case"])["time"]
+    assert (time["volume"], time["flows"], time["course"]) == (None, None, [])
+    for at in ("0", "3"):
+        view = explorer.failure_moment("static", case=row["case"], at=at)
+        assert (view["demands"], view["nodes"], view["places"]) == (None, None, None)
+        assert view["down"]["wires"] == [["ab", "A", "B"]]
+    (alone,) = [one for one in explorer.failures()["lists"]]
+    assert alone["healthy"]["loss_recorded"] in (None, False)
+    row = small.failures()["list"]["rows"][0]
+    assert row["loss_recorded"] is True
+
+
+def test_a_run_that_only_time_answers_has_no_loss_after_convergence(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    del model["questions"]["static"]
+    explorer = _publish(tmp_path, model, time_outputs=TimeSelection(recovery=True))
+    row = explorer.failures()["list"]["rows"][0]
+    assert (row["after"], row["during"], row["settled"]) == (None, None, 3)
+    assert row["loss_recorded"] is False
+
+
+def test_the_demands_of_a_case_stand_beside_the_network_without_failures(small):
+    case = small.failures()["list"]["rows"][0]["case"]
+    for at, delivered in (("before", None), ("2", 0), ("after", 6)):
+        demands = small.failure_moment("static", case=case, at=at)["demands"]
+        if delivered is None:
+            assert demands["rows"] == []
+            continue
+        (row,) = demands["rows"]
+        assert (row["healthy"], row["delivered"]) == (8, delivered)
+
+
+def test_the_demands_of_a_case_can_be_searched_and_cut(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    del model["questions"]["timed"]
+    model["demands"] = {
+        f"d{i}": {"source": "A", "destination": "D", "rate": 1 + i} for i in range(6)
+    }
+    model["questions"] = {
+        "static": model["questions"]["static"] | {"demands": "**"},
+    }
+    explorer = _publish(tmp_path, model, outputs=_ALL["outputs"])
+    case = explorer.failures()["list"]["rows"][0]["case"]
+
+    def demands(**asked):
+        return explorer.failure_moment("static", case=case, at="after", **asked)[
+            "demands"
+        ]
+
+    everything = demands()
+    assert everything["total"] == everything["found"] == len(everything["rows"]) > 2
+    assert len(demands(limit=2)["rows"]) == 2
+    name = everything["rows"][-1]["leaf"][0]
+    found = demands(query=f"{name} a", limit=2)
+    assert [one["leaf"][0] for one in found["rows"]] == [name]
+    assert (found["found"], found["total"]) == (1, everything["total"])
+    lost = sum(one["offered"] - one["delivered"] for one in everything["rows"])
+    row = explorer.failure("static", case=case)["row"]
+    assert lost == pytest.approx(row["after"]["lost"])
+
+
+def test_failures_of_several_links_are_not_named_as_one(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    del model["questions"]["timed"]
+    model["failures"]["one-link"] = {"links": ["bd", "cd"], "any": 2}
+    listed = _publish(tmp_path, model, outputs=_ALL["outputs"]).failures()["list"]
+    assert len(listed["rows"][0]["causes"]) == 2
+    assert listed["kind"] is None
+
+
+def test_a_case_has_the_stretch_of_its_paths(tmp_path, small):
+    model = yaml.safe_load(_MODEL)
+    del model["questions"]["timed"]
+    model["demands"]["big"]["rate"] = 4
+    outputs = StaticSelection(loads=True, cost_distribution=True, reference_cost=True)
+    view = _publish(tmp_path, model, outputs=outputs).failures()
+    # The way over C costs 10, and the shortest one costs 2.
+    found = {
+        name[0]: row["stretch"]
+        for name, row in zip(_named(view), view["list"]["rows"], strict=False)
+    }
+    assert found == {"A-B": 5, "B-D": 5, "A-C": 1, "C-D": 1}
+    most = view["lists"][0]["summary"]["stretch"]
+    assert (most["most"], most["causes"][0]["ends"]) == (5, ["A", "B"])
+    assert small.failures()["lists"][0]["summary"]["stretch"] is None
+
+
+def test_a_run_with_several_events_lists_them_and_its_static_case(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["failures"] = {"one": {"links": "bd"}}
+    model["questions"]["static"]["failures"] = "one"
+    del model["questions"]["timed"]
+    model["questions"]["events"] = {
+        "type": "loss_over_time",
+        "demands": "big",
+        "horizon": 60,
+        "outages": [{"failures": "one", "start": 10, "end": 30}],
+    }
+    explorer = _publish(tmp_path, model, **_ALL)
+    listed = explorer.failures(question="events")["list"]
+    run = next(row["case"] for row in listed["rows"] if row["causes"] or row["during"])
+    view = explorer.failure("events", run=run, at="12")["time"]
+    assert [(one["at"], one["text"].split(":")[0]) for one in view["history"]["rows"]]
+    assert {one["at"] for one in view["history"]["rows"]} >= {"10", "30"}
+    static = view["static"]
+    assert static["question"] == "static"
+    case = explorer.failure("static", study=static["study"], case=static["case"])
+    assert case["row"]["causes"][0]["ends"] == ["B", "D"]
+    assert static["after"]["share"] == case["row"]["after"]["share"] == 0.25
+    assert explorer.failure("events", run=run, at="30")["time"]["static"] is None

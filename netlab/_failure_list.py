@@ -9,7 +9,9 @@ from itertools import islice
 from json import dumps
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
+from .metrics.model import _published as published
 from .results import _takes_nothing
 
 if TYPE_CHECKING:
@@ -100,6 +102,10 @@ class Followed:
             self.settled = None
 
     @property
+    def recorded(self) -> bool:
+        return self.run.traffic is not None
+
+    @property
     def one_state(self) -> bool:
         """Whether the same elements are down from the start of the run to its end."""
         return len(self.steps) == 1
@@ -132,6 +138,8 @@ class Failure:
     case: Case | None = None
     static: Loss | None = None
     timed: Followed | None = None
+    stretch: Fraction | None = None
+    """The path stretch that 99% of the delivered traffic stays within, if recorded."""
 
     @property
     def after(self) -> Loss | None:
@@ -143,6 +151,14 @@ class Failure:
     @property
     def during(self) -> Loss | None:
         return None if self.timed is None else self.timed.during
+
+    @property
+    def loss_recorded(self) -> bool | None:
+        """Whether the run kept its loss over time. None without a run.
+
+        It tells a loss that nobody recorded from a run whose routes never changed.
+        """
+        return None if self.timed is None else self.timed.recorded
 
 
 @dataclass(eq=False)
@@ -190,7 +206,9 @@ def _static_loss(row: Mapping, q: Fraction) -> Loss | None:
     )
 
 
-def _static_lists(question: str, outcome: Outcome) -> list[tuple[FailureList, dict]]:
+def _static_lists(
+    question: str, outcome: Outcome, references: Sequence[int | None] | None
+) -> list[tuple[FailureList, dict]]:
     answer = outcome._inner
     assert answer is not None and outcome.q is not None
     cases, found = iter(outcome.cases), []
@@ -200,6 +218,8 @@ def _static_lists(question: str, outcome: Outcome) -> list[tuple[FailureList, di
             whole = position == 0 and _takes_nothing(study)
             one = Failure(position, row["causes"], whole, next(cases))
             one.static = _static_loss(row, outcome.q)
+            if references is not None and one.static is not None:
+                one.stretch = path_stretch(row, references).value
             rows.append(one)
             removed[_removed(row, study["drained"])] = one
         healthy = rows.pop(0) if rows and rows[0].healthy else None
@@ -274,6 +294,11 @@ def _join(listed: FailureList, removed: dict, timed: FailureList) -> bool:
 
 def gather(run: Run) -> list[FailureList]:
     """List the failures of all answered questions that say what is lost."""
+    # The cost of the shortest path of each demand without failures, if it was kept.
+    references = {
+        question["name"]: (question.get("observation") or {}).get("reference_cost")
+        for question in published(run)["questions"]
+    }
     static: list[tuple[FailureList, dict]] = []
     timed: list[FailureList] = []
     for question in run:
@@ -283,7 +308,7 @@ def gather(run: Run) -> list[FailureList]:
         if outcome.type == "loss_over_time":
             timed.extend(_time_lists(question, outcome))
         elif outcome.type == "placement":
-            static.extend(_static_lists(question, outcome))
+            static.extend(_static_lists(question, outcome, references[question]))
     apart = []
     for listed in timed:
         # Of several studies with these failures, the one with the same name comes first.
@@ -322,7 +347,9 @@ def cause_view(cause: Mapping, topology: Topology) -> dict:
 
 
 def kind_of(rows: Sequence[Sequence[Mapping]]) -> str | None:
-    """The kind of element that fails in all these failures, if there is one."""
+    """The kind of element that fails in all these failures, one in each."""
+    if any(len(causes) != 1 for causes in rows):
+        return None
     kinds = {cause["kind"] for causes in rows for cause in causes}
     return next(iter(kinds)) if len(kinds) == 1 else None
 
