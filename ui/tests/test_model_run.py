@@ -97,6 +97,9 @@ def test_model_job_publishes_the_selected_questions_for_cli(service, tmp_path):
         ]
         assert listed["kind"] == "run"
         assert workspace.project_view()["rows"][0]["id"] == row["id"]
+        view = workspace.project_view()
+        names = [entry["name"] for entry in view["inventory"]]
+        assert view["rows"][0]["record"] in names
 
     answer = subprocess.run(
         [

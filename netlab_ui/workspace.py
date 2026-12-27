@@ -570,6 +570,7 @@ class Workspace:
                     "name": self._row_label(row),
                     "status": row.status,
                     "content_sha256": row.content_sha256,
+                    "record": "/".join(row.path),
                     **({"time_record": "/".join(row.path)} if row.timed else {}),
                 }
                 for key in dict.fromkeys([*ordered, *self._rows])
