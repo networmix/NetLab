@@ -11,6 +11,7 @@ import { readTupleKey, tupleKey } from "../../identity.js";
 import { runLabels, savedFileLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
 import { apart, comparison, least, leftOut, pairedReadings, readingTable, updateNetworkDifferences } from "./compare.js";
+import { comparePicker } from "./compare-picker.js";
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
 import { equipment } from "./equipment.js";
@@ -358,7 +359,7 @@ export function mount(host, app) {
         ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
       : variants.length ? view() : state.axis_values ? [element("p", { class: "note", role: "status" }, text.noAxisRows)] : [];
     return [element("div", { class: "study-navigation" }, questionTabs(), nav,
-        axisPickers(), isRowsTab(tab) ? designPicker() : tab === "overview" ? runPicker() : "", growthOverviewOpen ? "" : seedPicker(), comparePicker()),
+        axisPickers(), isRowsTab(tab) ? designPicker() : tab === "overview" ? runPicker() : "", growthOverviewOpen ? "" : seedPicker(), compareControl()),
       progress.running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" ? ` · ${text.readingOther}` : "") : "",
       !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
@@ -441,19 +442,16 @@ export function mount(host, app) {
 
     function named(name) { return savedNames?.get(name) ?? name; }
 
-    function comparePicker() {
+    function compareControl() {
       const others = files.filter(one => one.name !== state.record);
-      const versus = select([["", text.noVersus], ...others.map(one => [one.name, named(one.name)])], state.versus ?? "");
-      versus.addEventListener("change", () => app.move({ versus: versus.value || null, versus_revision: null, other_question: null, other_variant: null }));
       const other = answer.other;
       const unmatched = other?.question && !other.matching_scopes.some(scope => questionKey(scope) === questionKey(other));
       const reason = state.versus && !others.some(one => one.name === state.versus) ? text.lost
         : other?.scope_reason ?? (other?.no_answers ? waiting ? "" : text.otherNoAnswers
           : other && !other.matching_scopes.length ? text.noMatchingQuestion
           : unmatched ? text.differentQuestion : "");
-      return element("div", { class: "study-runs study-versus" },
-        element("label", { class: "picker" }, tip(element("span", {}, text.versus), text.versusTip), versus),
-        reason ? element("p", { class: "note", role: "status" }, reason) : "");
+      return comparePicker(others.map(one => [one.name, named(one.name)]), state.versus,
+        versus => app.move({ versus, versus_revision: null, other_question: null, other_variant: null }), reason);
     }
 
     function runPicker() {
