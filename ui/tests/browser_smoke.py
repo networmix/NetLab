@@ -2223,7 +2223,9 @@ def open_study_view(page: Page, name: str) -> None:
 def open_file(page: Page, name: str) -> None:
     page.locator("button[data-action=file]").click()
     menu = page.get_by_role("menu", name="Files")
-    menu.get_by_role("menuitem", name=name, exact=True).click()
+    menu.get_by_title(name, exact=True).or_(
+        menu.get_by_role("menuitem", name=name, exact=True)
+    ).click()
 
 
 def model_file(page: Page, name: str) -> None:
@@ -2750,6 +2752,19 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             )
             link(page.get_by_role("main"), "Study").click()
             progress(page, "2 of 2 runs finished")
+            # Keep the close percentages independent of solver and model changes.
+            axis = page.evaluate("""async () => {
+              const { curves } = await import('/static/pages/study/curve.js');
+              const steps = [[0.9, 0.66676, 0.66676, 0.66676], [1, 0.66674, 0.66674, 0.66674]];
+              const chart = curves([{ name: 'close marks', at: 0, steps }], [], 300);
+              document.querySelector('main').append(chart);
+              const svg = chart.querySelector('svg'), left = svg.getBoundingClientRect().left;
+              const labels = [...svg.querySelectorAll('.axis')].map(one => [one.textContent, one.getBoundingClientRect().left - left]);
+              chart.remove();
+              return labels;
+            }""")
+            assert "66.675%" in dict(axis), axis
+            assert all(offset >= 0 for _, offset in axis), (width, axis)
             button(page, "More metrics").click()
             baseline = page.get_by_role("combobox", name="Baseline", exact=True)
             baseline.select_option(label="large")
@@ -3986,8 +4001,10 @@ def check_record_header(
                 fits(page)
             file.click()
             expect(
-                page.get_by_role("menuitem", name=record.name, exact=True)
-            ).to_be_visible()
+                page.get_by_role("menu", name="Files").get_by_title(
+                    record.name, exact=True
+                )
+            ).to_have_text(re.compile(r"^network\.yaml, "))
             page.keyboard.press("Escape")
             with page.expect_response("**/api/v1/jobs") as started:
                 run.click()
@@ -5396,20 +5413,54 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     project.mkdir()
     source = project / "one.yaml"
     source.write_text(MODEL, encoding="utf-8")
-    with workspace(browser, entrypoint, root / "refresh-ui", project) as page:
-        model_file(page, source.name)
-        page.locator("button[data-action=file]").click()
-        menu = page.get_by_role("menu", name="Files")
-        fresh = menu.get_by_role("menuitem", name="new.run.json", exact=True)
-        expect(fresh).to_have_count(0)
-        answer = run_jobs(
-            [ModelJob("new", source, project / "new.run.json", workers=1)]
-        )
-        assert answer["new"].status == "completed", answer["new"].reason
-        menu.get_by_role("menuitem", name="Read the folder again", exact=True).click()
-        expect(fresh).to_be_visible()
-        fresh.click()
-        expect(answers(page)).to_be_visible()
+    folder = project / "results-0976440000000000"
+    folder.mkdir()
+    record = folder / "1.run.json"
+    ready = run_jobs([ModelJob("saved", source, record, workers=1)])
+    assert ready["saved"].status == "completed", ready["saved"].reason
+    saved_at = 1798398120  # 27 December 2026 at 19:02 UTC
+    os.utime(record, (saved_at, saved_at))
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"refresh-ui-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, source.name)
+            page.locator("button[data-action=file]").click()
+            menu = page.get_by_role("menu", name="Files")
+            label = page.evaluate(
+                """ms => `one.yaml, ${new Date(ms).toLocaleString('en-GB', {
+              day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+            })}`""",
+                saved_at * 1000,
+            )
+            saved = menu.get_by_title(folder.name, exact=True)
+            expect(saved).to_have_text(label)
+            saved.click()
+            child = menu.get_by_title(f"{folder.name}/{record.name}", exact=True)
+            expect(child).to_have_text(label)
+            child.click()
+            expect(page).to_have_url(
+                re.compile(r"record=results-0976440000000000(?:/|%2F)1\.run\.json")
+            )
+            expect(answers(page)).to_be_visible()
+            page.locator("button[data-action=file]").click()
+            menu.get_by_role("menuitem", name="../", exact=True).click()
+            menu.get_by_role("menuitem", name=source.name, exact=True).click()
+            page.locator("button[data-action=file]").click()
+            fresh = menu.get_by_title("new.run.json", exact=True)
+            expect(fresh).to_have_count(0)
+            answer = run_jobs(
+                [ModelJob("new", source, project / "new.run.json", workers=1)]
+            )
+            assert answer["new"].status == "completed", answer["new"].reason
+            menu.get_by_role(
+                "menuitem", name="Read the folder again", exact=True
+            ).click()
+            expect(fresh).to_have_text(re.compile(r"^one\.yaml, "))
+            fresh.click()
+            expect(answers(page)).to_be_visible()
+            (project / "new.run.json").unlink()
     print(
         "PASS the file menu refresh finds and opens a new external answer", flush=True
     )

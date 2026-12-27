@@ -5,7 +5,7 @@ import { element } from "../../frame/controls.js";
 import { hue } from "./names.js";
 import { text } from "./text.js";
 
-const high = 264, left = 48, right = 12, top = 12, base = top + high;
+const high = 264, right = 12, top = 12, base = top + high;
 const percent = share => `${Number((100 * share).toFixed(4))}%`;
 const nines = share => -Math.log10(1 - share);
 
@@ -19,19 +19,28 @@ function marks(low, upper) {
   return Array.from({ length: Math.max(2, Math.ceil(upper / step - 1e-9) - from + 1) }, (_, i) => Number(((from + i) * step).toFixed(10)));
 }
 
+function axisWidth(labels) {
+  const measure = document.createElement("canvas").getContext?.("2d");
+  if (!measure) return 48;
+  const style = getComputedStyle(document.documentElement);
+  measure.font = `${style.getPropertyValue("--text-small").trim()} ${style.fontFamily}`;
+  return Math.max(48, 12 + Math.ceil(Math.max(...labels.map(label => measure.measureText(label).width))));
+}
+
 /**
  * Curves are { name, at (the place of the variant), steps, chosen, other }. `levels` are the shares that the report
  * names, `number` writes a value and `tick` a round one, and `limit` is a value with a line of its own. `thin` are the
  * curves { at, steps } of single seeds.
  */
 export function curves(lines, levels, width, { title = text.curve.title, number = percent, tick = percent, limit = null, thin = [] } = {}) {
-  const known = lines.filter(line => line.steps.length), inner = width - left - right;
+  const known = lines.filter(line => line.steps.length);
   // The scale begins where the first curve falls, and each nine has the same room.
   const full = Math.min(...known.map(({ steps }) => { const at = steps.findIndex(step => Math.abs(step[1] - steps[0][1]) > 1e-9); return at > 0 ? steps[at - 1][0] : at < 0 ? 0.95 : 0; }));
   const start = [0.95, 0.9, 0.8, 0.5, 0].find(share => share <= full + 1e-9) ?? 0, end = Math.max(0.999, ...levels.filter(level => level < 1));
-  const x = share => left + (nines(Math.min(end, Math.max(start, share))) - nines(start)) / (nines(end) - nines(start)) * inner;
   const values = [...known, ...thin].flatMap(({ steps }) => steps.filter(([cases], i) => cases >= start && (i ? steps[i - 1][0] : 0) <= end).flatMap(step => step.slice(1))).concat(limit ?? []);
   const scale = marks(Math.min(...values), Math.max(...values)), y = value => base - (value - scale[0]) / (scale.at(-1) - scale[0]) * high;
+  const labels = scale.map(tick), left = axisWidth(labels), inner = width - left - right;
+  const x = share => left + (nines(Math.min(end, Math.max(start, share))) - nines(start)) / (nines(end) - nines(start)) * inner;
   const path = (steps, column) => steps.reduce((made, step, i) => {
     const from = i ? steps[i - 1][0] : 0;
     if (step[0] < start || from > end) return made;
@@ -39,7 +48,7 @@ export function curves(lines, levels, width, { title = text.curve.title, number 
   }, []);
   const words = text.curve;
   const root = svg("svg", { class: "curves", viewBox: `0 0 ${width} ${base + 44}`, width, height: base + 44, role: "img", "aria-label": `${title}, ${known.map(one => one.name).join(", ")}` });
-  for (const mark of scale) root.append(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(mark), y2: y(mark) }), svg("text", { class: "axis", x: left - 8, y: y(mark) + 4 }, tick(mark)));
+  for (const [i, mark] of scale.entries()) root.append(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(mark), y2: y(mark) }), svg("text", { class: "axis", x: left - 8, y: y(mark) + 4 }, labels[i]));
   let last = -Infinity;
   for (const share of [...new Set([start, 0.5, 0.9, 0.95, 0.99, 0.999, end])].filter(one => one >= start && one <= end).sort((a, b) => a - b)) {
     root.append(svg("line", { class: "grid", x1: x(share), x2: x(share), y1: top, y2: base }));
