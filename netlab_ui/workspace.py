@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -1134,6 +1134,41 @@ class Workspace:
             )
         return row
 
+    def _refused_row(self, entry: _ScreenRecord, coordinates: dict, row: dict) -> dict:
+        """A record that cannot be used, at its place in the plan."""
+        artifact = entry.artifact
+        facts = repr((artifact.stamp, entry.name, entry.receipt)).encode()
+        return {
+            **row,
+            "coordinates": coordinates,
+            "revision": self._revision(artifact.relative, digest(facts)),
+        }
+
+    def _planned_records(
+        self, project: ProjectFiles, folder: Relative, planned: Iterable[tuple]
+    ) -> tuple[dict[_ScreenRecord, dict], dict[str, dict]]:
+        """The records of a plan that are beside it, and why it has no others.
+
+        A plan keeps the places where its records were written. They move with it.
+        """
+        entries, unavailable = {}, {}
+        for name, location, receipt, coordinates in planned:
+            relative = (*folder, Path(location).name)
+            if receipt is None:
+                unavailable[name] = dict(
+                    reason="record-not-published",
+                    message="The plan has no publication receipt for this record.",
+                    args={"path": str(project.path.joinpath(*relative))},
+                )
+                continue
+            try:
+                artifact = self._artifact(project, relative)
+            except (WorkspaceError, OSError) as error:
+                unavailable[name] = _record_lookup_problem(project, relative, error)
+                continue
+            entries[_ScreenRecord(name, artifact, receipt)] = coordinates
+        return entries, unavailable
+
     def _beside_screen(self, project: ProjectFiles, id: object, own: dict) -> tuple:
         """Another run of the project, to stand beside the open one: its rows and plan.
 
@@ -1152,51 +1187,44 @@ class Workspace:
             if key not in {"axis", "baseline", "claims", "family", "coordinates"}
         }
         key = project, artifact, digest(repr(report).encode())
+        folder = entry.relative[:-1]
         if kept is not None and kept[0] == key:
-            try:
-                for found in kept[1]:
-                    self._check_artifact(project, found, run=True)
-            except (WorkspaceError, OSError):
-                pass
-            else:
-                return kept[2]
-        files, receipts = [artifact], {}
+            _, planned, found, result = kept
+            with self._changed:
+                if self._planned_records(project, folder, planned) == found:
+                    return result
         if entry.kind == "plan":
             plan = inspect(
                 "plan", artifact, closing=self._closing, readers=self._screen_readers
             )["screen"]
-            report, records, planned = plan["report"], [], {}
-            for name, location, receipt, coordinates in plan["records"]:
-                receipts[name], planned[name] = receipt, coordinates
-                path = Path(normpath(location))
-                if receipt is None or not path.is_relative_to(project.path):
-                    continue
-                try:
-                    with self._changed:
-                        found = self._artifact(
-                            project, path.relative_to(project.path).parts
-                        )
-                except (WorkspaceError, OSError):
-                    continue
-                records.append(_ScreenRecord(name, found, receipt))
+            report, planned = plan["report"], plan["records"]
+            with self._changed:
+                found = self._planned_records(project, folder, planned)
+            entries, unavailable = found
             reading = screen_report(report)
             with ThreadPoolExecutor(max_workers=_SCREEN_READERS) as workers:
+                read = workers.map(
+                    lambda one: self._read_screen_row(one, reading), entries
+                )
                 rows = [
-                    {"coordinates": planned[row["row"]], **row}
-                    for row in workers.map(
-                        lambda one: self._read_screen_row(one, reading), records
+                    self._refused_row(one, coordinates, row)
+                    if row["revision"] is None
+                    else row
+                    for (one, coordinates), row in zip(
+                        entries.items(), read, strict=True
                     )
                 ]
-            files += [one.artifact for one in records]
+            receipts = {name: receipt for name, _, receipt, _ in planned}
             expected = tuple(receipts)
         else:
+            planned, found, receipts, unavailable = (), ({}, {}), {}, {}
             rows = [self._screen_summary(artifact, None, None, screen_report(report))]
             expected = (rows[0]["row"],)
         rows = tuple({**row, "demand_readings": None} for row in rows)
-        result = (rows, expected, report, receipts)
+        result = rows, expected, report, receipts, unavailable
         with self._changed:
             if project is self._project:
-                self._screen_beside = key, files, result
+                self._screen_beside = key, planned, found, result
         return result
 
     def _screen_view(
@@ -1334,6 +1362,7 @@ class Workspace:
                 state.running,
                 state.artifacts,
                 state.plan_receipts,
+                state.unavailable,
                 closing=self._closing,
                 seconds=SCREEN_SECONDS,
                 memory=SCREEN_MEMORY,
@@ -1496,39 +1525,27 @@ class Workspace:
         records = []
         plan = None
         plan_receipts = {}
-        unavailable = {}
+        unavailable: dict[str, dict] = {}
         if screen_plan is not None:
             plan = screen_plan["sha256"]
             self._check_artifact(project, screen_plan["artifact"])
             report = screen_plan["report"]
             expected = tuple(name for name, *_ in screen_plan["records"])
             folder = screen_plan["artifact"].relative[:-1]
-            for name, location, receipt, coordinates in screen_plan["records"]:
-                plan_receipts[name] = receipt
-                relative = (*folder, Path(location).name)
-                if receipt is None:
-                    unavailable[name] = dict(
-                        reason="record-not-published",
-                        message="The plan has no publication receipt for this record.",
-                        args={"path": str(project.path.joinpath(*relative))},
-                    )
-                    continue
-                try:
-                    artifact = self._artifact(project, relative)
-                except (WorkspaceError, OSError) as error:
-                    unavailable[name] = _record_lookup_problem(project, relative, error)
-                    continue
-                entry = _ScreenRecord(name, artifact, receipt)
-                entries[entry] = coordinates
+            plan_receipts = {name: one for name, _, one, _ in screen_plan["records"]}
+            entries, unavailable = self._planned_records(
+                project, folder, screen_plan["records"]
+            )
+            for entry, coordinates in entries.items():
                 summary = self._screen_rows.get(entry, {})
                 records.append(
                     dict(
-                        row=name,
+                        row=entry.name,
                         revision=summary.get("revision"),
                         coordinates=summary.get("coordinates", coordinates),
                         source=summary.get("source"),
                         identity=summary.get("identity"),
-                        publication=str(artifact.path),
+                        publication=str(entry.artifact.path),
                     )
                 )
         else:
@@ -1621,16 +1638,7 @@ class Workspace:
                     message=issue["message"],
                     args=issue["args"],
                 )
-                summaries[entry.name] = {
-                    **row,
-                    "coordinates": coordinates,
-                    "revision": self._revision(
-                        artifact.relative,
-                        digest(
-                            repr((artifact.stamp, entry.name, entry.receipt)).encode()
-                        ),
-                    ),
-                }
+                summaries[entry.name] = self._refused_row(entry, coordinates, row)
             else:
                 summaries[entry.name] = row
                 artifacts[row["revision"]] = (

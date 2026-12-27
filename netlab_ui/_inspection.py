@@ -427,15 +427,24 @@ def _screen(operation: str, values: tuple) -> dict:
                 }
             screen_cache.write_summary(file_sha256, report, packed)
             return packed
-        action, request, rows, expected, report, running, artifacts, plan_receipts = (
-            args
-        )
+        (
+            action,
+            request,
+            rows,
+            expected,
+            report,
+            running,
+            artifacts,
+            plan_receipts,
+            unavailable,
+        ) = args
         study = ScreenStudy.from_summaries(
             rows,
             expected=expected,
             report=report,
             plan_receipts=plan_receipts,
             running=running,
+            unavailable=unavailable,
         )
         current = None
 
@@ -452,9 +461,13 @@ def _screen(operation: str, values: tuple) -> dict:
             return study_view(study, load=load, **request)
         if action == "variants":
             if (beside := request.pop("other", None)) is not None:
-                rows, expected, report, plan_receipts = beside
+                rows, expected, report, plan_receipts, unavailable = beside
                 request["other"] = ScreenStudy.from_summaries(
-                    rows, expected=expected, report=report, plan_receipts=plan_receipts
+                    rows,
+                    expected=expected,
+                    report=report,
+                    plan_receipts=plan_receipts,
+                    unavailable=unavailable,
                 )
             return variants_view(study, **request)
         view = table_view(study, load=load, **request)

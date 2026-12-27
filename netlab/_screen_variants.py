@@ -43,14 +43,35 @@ def _typed(value: Any) -> _Key:
     return type(value), value
 
 
-def _absent(row: ScreenRow | None, name: str) -> ScalarReading:
+def _absent(
+    study: ScreenStudy, planned: str, row: ScreenRow | None, name: str
+) -> ScalarReading:
     """Why a planned row has no numbers."""
     if row is None:
-        return ScalarReading(None, reason="This run has no record yet")
+        known = study.unavailable.get(planned)
+        return ScalarReading(
+            None,
+            reason="This run has no record yet" if known is None else known["message"],
+        )
     message = next((issue["message"] for issue in row.issues), None)
     return ScalarReading(
         None, reason=row.unread or message or f"The record has no {name}"
     )
+
+
+def _unread(study: ScreenStudy, planned: str) -> list[Object]:
+    """The reason of a row without a record, as an issue of a record."""
+    known = study.unavailable.get(planned)
+    if known is None:
+        return []
+    return [
+        {
+            "rule": known["reason"],
+            "message": known["message"],
+            "places": [],
+            "args": known["args"],
+        }
+    ]
 
 
 # The curves
@@ -292,7 +313,7 @@ def _metrics(
         row.row: {
             name: found.scalars[name]
             if (found := ready.get(row.row)) is not None and name in found.scalars
-            else _absent(found, name)
+            else _absent(study, row.row, found, name)
             for name in names
         }
         for row in plan
@@ -680,7 +701,9 @@ def variants_view(
                         "revision": record.revision
                         if record is not None and record.identity is not None
                         else None,
-                        "issues": [] if record is None else record.issues,
+                        "issues": _unread(study, row.row)
+                        if record is None
+                        else record.issues,
                         "warnings": [] if record is None else list(record.warnings),
                     }
                     for row, record in zip(rows, records, strict=True)

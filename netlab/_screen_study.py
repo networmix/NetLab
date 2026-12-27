@@ -310,6 +310,8 @@ class ScreenStudy:
     report: Mapping[str, Any]
     snapshot: str
     running: bool
+    # Why a planned row has no summary: its reason, message and args, if they are known.
+    unavailable: Mapping[str, Object] = field(default_factory=dict, compare=False)
     _records: Mapping[str, Run] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
@@ -321,6 +323,7 @@ class ScreenStudy:
         report: Mapping[str, Any] | None = None,
         plan_receipts: Mapping[str, str | None] | None = None,
         running: bool = False,
+        unavailable: Mapping[str, Object] | None = None,
     ) -> ScreenStudy:
         headers = [_record_header(row) for row in rows]
         ready = {row.row: row for row in rows}
@@ -335,7 +338,7 @@ class ScreenStudy:
             coordinates=report.get("coordinates"),
         )
         revision = screen_snapshot(order, [row.revision for row in ordered], report)
-        return cls(ordered, order, report, revision, running)
+        return cls(ordered, order, report, revision, running, dict(unavailable or {}))
 
     @classmethod
     def from_summaries(
@@ -347,11 +350,15 @@ class ScreenStudy:
         plan_receipts: Mapping[str, str | None] | None = None,
         running: bool = False,
         failure_group: str | None = None,
+        unavailable: Mapping[str, Object] | None = None,
     ) -> ScreenStudy:
         """Read summaries returned by screen_summary, including after a JSON round trip.
 
         Set failure_group for a study request that only pages that group's members
         or composition. Such a study omits readings and other groups.
+
+        unavailable says for a planned row without a summary why it has none: its
+        reason, message and args.
         """
         return cls.from_rows(
             tuple(unpack_summary(row, group=failure_group) for row in summaries),
@@ -359,6 +366,7 @@ class ScreenStudy:
             report=report,
             plan_receipts=plan_receipts,
             running=running,
+            unavailable=unavailable,
         )
 
     @classmethod

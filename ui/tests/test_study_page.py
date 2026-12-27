@@ -1,5 +1,6 @@
 """What the page of a study asks of the workspace: the runs of a project, and two of them."""
 
+from shutil import copytree
 from threading import Event
 from time import sleep
 
@@ -99,6 +100,61 @@ def test_a_changed_record_of_the_other_run_is_read_again(project):
     assert wide["other"] == {"type": "str", "value": "wide"} and wide["reason"]
 
 
+def test_a_copied_project_reads_both_runs_from_the_copy(project, tmp_path):
+    root, _ = project
+    copy = tmp_path / "copy"
+    copytree(root, copy)
+    # The plan names the places of the first project, which has other files by now.
+    for record in root.glob("*/*.run.json"):
+        record.write_bytes(b"{}")
+    workspace = open_workspace(copy)
+    try:
+        files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+        workspace.open_file({"id": files["first/study.plan.json"]})
+        reply = ready(workspace, {"other": files["second/study.plan.json"]})
+        assert reply["progress"]["ready"] == reply["other"]["progress"]["ready"] == 2
+        assert all("difference" in one for one in area(reply["other"]))
+    finally:
+        workspace.close()
+
+
+def test_a_record_of_the_other_run_that_appears_later_is_read(project):
+    root, workspace = project
+    wide = root / "second" / "wide-10.run.json"
+    whole = wide.read_bytes()
+    wide.unlink()
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    request = {"other": files["second/study.plan.json"]}
+    _, missing = area(ready(workspace, request)["other"])
+    assert missing["median"] is None and "reason" in missing
+    wide.write_bytes(whole)
+    _, found = area(ready(workspace, request)["other"])
+    assert found["median"] is not None
+
+
+def test_a_record_that_is_still_read_says_so(project, monkeypatch):
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    go_on, read = Event(), workspace._read_screen_row
+
+    def held(entry, report):
+        assert go_on.wait(60)
+        return read(entry, report)
+
+    monkeypatch.setattr(workspace, "_read_screen_row", held)
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    try:
+        reply = workspace.screen_variants({})
+        assert reply["progress"]["ready"] == 0
+        points = [one["points"][0] for one in area(reply)]
+        assert {point["reason"] for point in points} == {
+            "The published record is still being read."
+        }
+    finally:
+        go_on.set()
+
+
 def test_missing_foreign_and_damaged_records_say_so(project):
     root, workspace = project
     files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
@@ -116,12 +172,13 @@ def test_missing_foreign_and_damaged_records_say_so(project):
     damaged = rows()["wide-10"]
     for row in (foreign, damaged):
         assert row["status"] == "refused" and row["revision"] is None
-    assert foreign["issues"][0]["rule"] == "conflict"
-    assert damaged["issues"][0]["rule"] != "conflict"
+    assert foreign["issues"][0]["rule"] == "record-foreign"
+    assert damaged["issues"][0]["rule"] == "record-damaged"
 
     wide.unlink()
     found = rows()
     assert found["wide-10"]["status"] is None
+    assert found["wide-10"]["issues"][0]["rule"] == "record-missing"
     assert found["thin-10"]["status"] == "completed"
 
 
