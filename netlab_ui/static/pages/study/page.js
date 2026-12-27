@@ -281,6 +281,7 @@ export function mount(host, app) {
       ...sectionLinks(secondary), element("a", { href: app.href("tables", {
         record: state.record, ...tableOf(state),
       }) }, text.tables));
+    const runs = variants.flatMap(one => one.rows);
     const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
     const said = progress.running ? text.reading(progress.ready, progress.total)
       : [text.finished(runStatus.completed, progress.total), ...counts].join(" · ");
@@ -419,8 +420,8 @@ export function mount(host, app) {
       ];
       const plot = curve(answer.availability, variants, answer.bw_levels, split ? room - table - 32 : room,
         { chosen, overlaid: other?.availability, other: state.versus });
-      const parts = element("div", { class: "overview" }, element("div", {}, controls, heading, ...body), plot);
-      if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
+      const parts = element("div", { class: "overview", style: split ? `grid-template-columns: ${table}px minmax(0, 1fr)` : null },
+        element("div", {}, controls, heading, ...body), plot);
       const differences = element("div", { class: "study-network-differences" });
       if (other) updateNetworkDifferences(differences, other, state.record, state.versus);
       return [other ? differences : "", parts, profile(answer, chosen, room), mapRoom(false), other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
