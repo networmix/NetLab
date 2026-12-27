@@ -1350,7 +1350,12 @@ def preview(
                         issue: Issue = {
                             "rule": "timeout",
                             "message": f"Preview exceeded its {limit:g} s limit{where}",
-                            "args": {"step": "Preview", "seconds": limit},
+                            "args": {
+                                "step": "Preview"
+                                if watch.active is None
+                                else watch.active.name,
+                                "seconds": limit,
+                            },
                         }
                         raise InputError((issue,)) from None
                 if failed is None:
@@ -1359,3 +1364,15 @@ def preview(
                 model, failed, trace, unused, warnings = _preview_job(
                     prepared, build, model_overlay, options=options, partial=partial
                 )
+    if failed is not None:
+        if failed["status"] == "failed":
+            raise RuntimeError(failed["issues"][0]["message"])
+        raise InputError(failed["issues"])
+    assert model is not None
+    if _traces is not None and trace is not None:
+        _traces[job.row] = trace
+    if _unused is not None and unused is not None:
+        _unused.append(unused)
+    if _warnings is not None:
+        _warnings.extend(warnings)
+    return model

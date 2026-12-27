@@ -162,6 +162,21 @@ each time study.
 
 ## See where traffic was lost
 
+`netlab.losses(timed, by="failure", within=(1, 5))` summarizes a `TimeRun`
+with recorded delivery. The window includes its start and excludes its end,
+in the run's time unit. The result gives volumes and durations, and
+`unanswered` counts any time without delivery coverage. Each participating
+failure receives the full loss for its intervals. During reconvergence, an
+earlier failure participates if traffic was already lost immediately before
+the period started. That check uses the whole network, including traffic
+excluded by `where`. After convergence, every active failure participates.
+
+Use `by="period"` with recorded recovery to group by convergence period.
+The `worst` interval of a row is the first period with its largest loss
+volume, clipped to `within`. A run with delivery but without recovery can
+still report measured volumes, with unknown failure participation when the
+record cannot establish when recovery settled.
+
 Add `--loads` to record the delivery of every demand and the traffic of every link over
 time. The command then also prints the greatest losses of the run that the line
 describes.
