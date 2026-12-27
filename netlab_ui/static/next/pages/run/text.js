@@ -1,5 +1,21 @@
-// The words of the page of a run over time.
 export const text = {
-  back: "All runs", title: number => `Run ${number}`, none: "No run is chosen", parts: "Lost volume by",
-  tabs: { failures: "Failures", as: "AS", nodes: "Nodes", demands: "Demands" },
+  back: "All runs", title: number => `Run ${number}`, none: "Choose a timed run in Results.",
+  loading: "Reading the run…", question: "Question", study: "Time study", unnamed: "Study",
+  tabs: { events: "Events", work: "Maintenance" }, parts: "Run details",
+  loss: "Lost traffic", share: "Share lost", timeWithLoss: "Time with loss",
+  peak: "Peak loss rate", covered: "Time covered", interval: "Selected interval", stable: "Stable from",
+  incomplete: "The run stopped before its horizon.", noTraffic: "Traffic over time was not saved.",
+  range: "Time range", from: "From", to: "To", zoom: "Show interval", reset: "Show whole run",
+  drag: "Drag over the graph or enter a time range.", causes: "Loss by cause",
+  cause: { capacity: "Congestion", no_route: "No route", path: "No route", loop: "Micro-loop", down: "Blackhole", drop: "Drop" },
+  time: "Time", events: "Events", eventTable: "Events over time",
+  during: "During convergence", after: "After convergence", lost: "Lost volume",
+  periods: (events, periods, convergence) =>
+    `${events} ${events === 1 ? "event" : "events"}, ${periods} ${convergence ? "convergence " : ""}${periods === 1 ? "period" : "periods"}`,
+  pages: "Pages", previous: "Previous", next: "Next", whole: "Whole run",
+  concurrent: "Most concurrent works", by: "Finish by", late: "Late by",
+  stage: number => `Stage ${number}`, pending: "Did not start",
+  stageGate: (share, hold) => `Waits for ${share} healthy targets from the previous stage for ${hold}`,
+  scheduled: time => `Scheduled for ${time}`,
+  plan: "Work", element: "Element", status: "Status", phases: "Phases", waits: "Waited for",
 };

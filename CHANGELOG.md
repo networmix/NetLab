@@ -19,6 +19,9 @@ edits, each run is saved to a new directory, and time questions with
   loss before and after each convergence, and the peak direction in the
   selected loads. `Run.loads_of(case)` can also recover omitted loads from a
   checked static case. Maintenance metrics give the peak of simultaneous work.
+- Results opens timed runs on a loss chart with exact lost volumes for each
+  period. The event links open Case at the recorded instant. Maintenance shows
+  simultaneous work, rollout stages and what work waited for.
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and

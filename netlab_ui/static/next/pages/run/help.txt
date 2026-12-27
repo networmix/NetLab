@@ -1,5 +1,6 @@
 # A run over time {run}
 A run follows failures, repairs and planned work as they come one after another.
-- Drag over the time axis to see one part of the run. The figures, the lists and the map then show the same part.
-- Events that come before the routes are at rest again belong to one convergence period.
-- Select an event to see it step by step, down to the forwarding table of a node.
+- Drag over the graph or enter a time range. The selection covers whole periods.
+- The graph keeps the highest loss in each column. The legend and the event table give lost volumes.
+- Events that come before the routes are at rest again belong to one convergence period when recovery was saved.
+- Follow an event to see the case at that moment. Maintenance shows work phases and their waits.

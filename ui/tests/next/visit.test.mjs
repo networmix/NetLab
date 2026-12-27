@@ -27,7 +27,8 @@ function workspace() {
   const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? "run" : "model" }));
   const project = rows => ({ files: inventory, inventory, examples: [], rows });
   const request = (path, { id }) => new Promise(resolve => waiting.push(() =>
-    resolve(path === "/source" ? { text: `text of ${names[id]}`, revision: id } : project([{ name: names[id], status: "completed" }]))));
+    resolve(path === "/source" ? { text: `text of ${names[id]}`, revision: id }
+      : path === "/screens/run" ? { questions: [] } : project([{ name: names[id], status: "completed" }]))));
   const draft = createDraft(), files = createFiles({ request }, project([]));
   const app = { request, files, draft, state: {}, href: () => "#", move: (...all) => said.push(all), open: (...all) => said.push(all), say: one => said.push(one), refresh() {}, leaving: run => run(), help() {} };
   return { app, waiting, said, visit: () => createVisit(request) };
@@ -51,6 +52,11 @@ for (const { id, section } of pages) {
     await settled();
     assert.deepEqual([JSON.stringify(host), app.draft.file, app.draft.text, files(app), said], [before, null, "", [], []]);
     waiting.shift()();
+    if (id === "run") {
+      await settled();
+      assert.equal(waiting.length, 1, "the page asks for the checked time run");
+      waiting.shift()();
+    }
     await shown;
     assert.equal(section === "model" ? app.draft.text : files(app)[0], section === "model" ? "text of B.yaml" : "B.run.json");
     assert.ok(!JSON.stringify(host).includes(`A.${end}`));

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from .._time_work import covered_time, unhealthy_time
+from .._time_work import covered_time, unhealthy_time, work_concurrency
 from ..results import Quantity
 from .campaign import length, named, weighted_runs
 
@@ -105,17 +104,7 @@ def maintenance_metrics(
         rows.append((row.done, left))
         waited.append(length(w.interval for task in tasks for w in task.waits))
         interrupted.append(sum(len(task.interrupted) for task in tasks))
-        changes: Counter[Fraction] = Counter()
-        for task in tasks:
-            for visit in task.visits:
-                if visit.interval is not None:
-                    start, end = visit.interval
-                    changes[start.amount] += 1
-                    changes[end.amount] -= 1
-        concurrent = 0
-        for instant in sorted(changes):
-            concurrent += changes[instant]
-            max_concurrent = max(max_concurrent, concurrent)
+        max_concurrent = max(max_concurrent, work_concurrency(tasks))
     return MaintenanceMetrics(
         mean_done=mean(done for done, _ in rows),
         mean_left=mean(left for _, left in rows),

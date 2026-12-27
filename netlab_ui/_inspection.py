@@ -471,10 +471,12 @@ def _inspect(
         )
 
 
-def _case_view(explorer: Any, options: dict) -> dict:
+def _record_view(explorer: Any, options: dict) -> dict:
     from netlab.views import ScreenConflict
 
     try:
+        if "time_run" in options:
+            return explorer.time_screen(**options["time_run"])
         return explorer.case_screen(options)
     except ScreenConflict as error:
         raise WorkspaceError(str(error), code="conflict", status=409) from error
@@ -519,6 +521,11 @@ def _read_record(
                 "coordinates": run.coordinates,
                 "source": views.screen_source_fact(run),
                 "identity": views.screen_record_identity(run),
+                "timed": any(
+                    study.runs
+                    for answer in run.values()
+                    for study in answer.time_studies
+                ),
             }
             return row if revision is None else {**row, "_file_sha256": revision}
 
@@ -531,7 +538,7 @@ def _read_record(
                 return
             _send_result(
                 send,
-                partial(_case_view, explorer, options),
+                partial(_record_view, explorer, options),
                 memory=memory,
             )
 
@@ -691,6 +698,11 @@ class RunReader:
                 )
                 raise _artifact_error(error, self._subject)
             return self._request(monotonic() + seconds, seconds, payload, cancel=cancel)
+
+    def time_run(
+        self, options: dict, *, cancel: Callable[[], bool] | None = None
+    ) -> dict:
+        return self.case({"time_run": options}, cancel=cancel)
 
     def _request(
         self,

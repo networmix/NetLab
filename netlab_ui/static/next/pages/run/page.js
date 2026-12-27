@@ -1,20 +1,137 @@
-// A run over time. Address: record, question, run, tab, from and to (the part of the time axis).
-import { element } from "../../frame/controls.js";
+// The checked run at the project-relative address shared with Case.
+import { chooser, exactText } from "../../../dom.js";
+import { nameText, quantityText, timeText, timeTexts } from "../../../quantity.js";
+import { element, input } from "../../frame/controls.js";
 import { openRecord } from "../../frame/record.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
+import { lossChart } from "./chart.js";
 import { text } from "./text.js";
 
-const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
+const sections = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
+const volume = quantity => quantityText(quantity, "number", true);
+const value = (label, amount) => element("div", { role: "group", "aria-label": label },
+  element("dt", {}, label), element("dd", { role: "status" }, amount));
+const span = bounds => timeTexts(bounds).join(" – ");
+const query = value => value == null || !/^\d+$/.test(value) ? value : Number(value);
 
-/** One level up: from a part of the time to the whole run, and from the run to the results. */
-export const up = state => state.from || state.to ? { page: "run", state: without(state, "from", "to") }
-  : { page: "results", state: without(state, "run", "tab") };
+export const up = state => state.from || state.to
+  ? { page: "run", state: without(state, "from", "to", "offset") }
+  : { page: "results", state: { record: state.record } };
+
+function grid(label, headers, rows) {
+  return element("div", { class: "run-scroll", tabindex: "0", "aria-label": label },
+    element("table", { class: "rows", "aria-label": label }, element("thead", {}, element("tr", {},
+      ...headers.map(label => element("th", { scope: "col" }, label)))),
+    element("tbody", {}, ...rows.map(cells => element("tr", {}, ...cells)))));
+}
+
+function pages(app, state, window, field) {
+  const label = (name, offset) => offset == null ? "" : element("a", {
+    href: app.href("run", { ...state, [field]: offset || null }),
+  }, name);
+  return window.previous == null && window.next == null ? "" : element("nav", { class: "run-pages", "aria-label": text.pages },
+    label(text.previous, window.previous), label(text.next, window.next));
+}
+
+function eventTable(app, address, state, events) {
+  const cell = item => element("td", { class: "run-number", title: item && exactText(item) }, volume(item));
+  const rows = events.rows.map(row => [
+    element("td", {},
+      element("a", { href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null }) },
+        span([row.start, row.end]))),
+    element("td", {}, ...row.events.map(event =>
+      element("div", {}, element("a", { href: app.href("case", { ...address, at: event.at.exact }) },
+        `${timeText(event.at)} · ${event.label}`)))),
+    ...(events.convergence ? [cell(row.during), cell(row.after)] : []), cell(row.lost),
+  ]);
+  return element("section", { class: "run-events" },
+    element("h2", {}, text.periods(events.count, events.total, events.convergence)),
+    grid(text.eventTable, [text.time, text.events, ...(events.convergence ? [text.during, text.after] : []), text.lost], rows),
+    pages(app, state, events, "offset"));
+}
+
+function maintenance(app, state, work) {
+  const { campaigns, tasks, finish } = work;
+  const items = (entries, content) => element("ul", { class: "run-items" }, ...entries.map(entry =>
+    element("li", {}, content(entry))));
+  return element("section", { class: "run-work" },
+    element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent),
+      finish ? value(text.by, `${timeText(finish.deadline)} · ${finish.status}`) : "",
+      finish?.late?.approx > 0 ? value(text.late, timeText(finish.late)) : ""),
+    ...campaigns.map(item => element("section", {},
+      element("h2", {}, `${item.campaign} · ${item.outcome}`),
+      items(item.stages, stage => element("div", {},
+        element("strong", {}, `${text.stage(stage.index)} · ${stage.start ? timeText(stage.start) : text.pending}`),
+        element("div", { class: "note" }, stage.gate ? text.stageGate(stage.gate.done, timeText(stage.gate.hold))
+          : text.scheduled(timeText(stage.scheduled))))))),
+    tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.phases, text.waits], tasks.map(task => [
+      element("td", {}, task.plan), element("td", {}, nameText(task.element)), element("td", {}, task.status),
+      element("td", {}, items(task.phases, phase => `${span([phase.start, phase.end])} · ${phase.label}`)),
+      element("td", {}, items(task.waits, wait => `${span([wait.start, wait.end])} · ${wait.label}`)),
+    ])) : "", pages(app, state, work, "work_offset"));
+}
+
+function range(app, state, data, zoom) {
+  const from = input({ value: exactText(data.start, false), name: "from" });
+  const to = input({ value: exactText(data.end, false), name: "to" });
+  const form = element("form", { class: "run-range", "aria-label": text.range },
+    element("label", {}, text.from, from), element("label", {}, text.to, to),
+    element("button", { type: "submit" }, text.zoom),
+    state.from || state.to ? element("a", { href: app.href("run", without(state, "from", "to", "offset")) }, text.reset) : "");
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    zoom(from.value.trim(), to.value.trim());
+  });
+  return form;
+}
 
 export function mount(host, app) {
   async function show(state, visit) {
-    host.replaceChildren(upLink(app, up(without(state, "from", "to")), text.back),
-      element("h1", {}, state.run ? text.title(state.run) : text.none), tabs(app, "run", list, { label: text.parts }));
-    await visit(openRecord(app, host, state.record, visit));
+    const back = upLink(app, { page: "results", state: { record: state.record } }, text.back);
+    host.replaceChildren(back);
+    if (!state.record) {
+      host.append(element("p", { class: "empty" }, text.none));
+      return;
+    }
+    host.append(element("p", { role: "status" }, text.loading));
+    if (!await visit(openRecord(app, host, state.record, visit))) return;
+    const file = await visit(app.files.find(state.record, visit));
+    const data = await visit.request("/screens/run", {
+      id: file.id, question: state.question, study: query(state.study), run: query(state.run),
+      start: state.from, end: state.to, revision: state.revision, offset: query(state.offset), work_offset: query(state.work_offset),
+    });
+    if (!data.questions.length) {
+      host.replaceChildren(back, element("p", { class: "empty" }, text.none));
+      return;
+    }
+    const address = { record: state.record, question: data.question, study: data.study, run: data.run };
+    const pinned = { ...state, ...address, revision: data.revision };
+    const change = changes => app.move({ ...address, from: null, to: null, offset: null, work_offset: null, revision: null, ...changes });
+    const zoom = (from, to) => app.move({ ...address, from: from || null, to: to || null, offset: null, revision: data.revision });
+    const work = data.work.total || data.work.campaigns.length || data.work.finish;
+    const shown = work && state.tab === "work";
+    const choices = [
+      data.questions.length > 1 ? chooser(text.question, "run-question", data.questions.map(key => [key, key]), data.question,
+        question => change({ question, study: null, run: null })) : "",
+      data.studies.length > 1 ? chooser(text.study, "run-study",
+        data.studies.map(item => [String(item.index), item.name || `${text.unnamed} ${item.index + 1}`]), String(data.study),
+        study => change({ study, run: null })) : "",
+      data.runs.length > 1 ? chooser(text.whole, "run-number", data.runs.map(item => [String(item.index), text.title(item.number)]),
+        String(data.run), run => change({ run })) : "",
+    ];
+    host.replaceChildren(back, element("h1", {}, text.title(data.number)),
+      element("div", { class: "run-choices" }, ...choices),
+      data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
+      element("dl", { class: "run-values" },
+        value(state.from || state.to ? text.interval : text.covered, span([data.start, data.end])),
+        value(text.loss, volume(data.traffic_saved ? data.chart.volume : data.lost)),
+        data.chart.share ? value(text.share, quantityText(data.chart.share, "percent")) : "",
+        data.traffic_saved ? value(text.timeWithLoss, timeText(data.chart.time_with_loss)) : "",
+        data.stable ? value(text.stable, timeText(data.stable)) : ""),
+      data.traffic_saved ? lossChart(data, zoom) : element("p", { class: "note" }, text.noTraffic),
+      range(app, pinned, data, zoom),
+      work ? tabs(app, "run", sections, { label: text.parts }) : "",
+      shown ? maintenance(app, pinned, data.work) : eventTable(app, address, pinned, data.events));
   }
   return { show, up };
 }
