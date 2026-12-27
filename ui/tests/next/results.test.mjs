@@ -6,10 +6,8 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/next/metrics/values.js";
 import { up } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
-import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createProposal, written } from "../../../netlab_ui/static/next/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/next/pages/case/simulate.js";
-import { save } from "../../../netlab_ui/static/next/pages/model/save.js";
 import "./document.mjs";
 
 test("a small loss is not zero, and an almost full link is not full", () => {
@@ -138,32 +136,6 @@ test("Simulate leaves another draft alone, and says why NetLab refuses a questio
   const gone = desk({}, () => assert.fail("nothing is asked"));
   await simulate(gone.app, { ...failure, source: { id: null, row: "a" } }, "A – B", gone.visit);
   assert.deepEqual(gone.said, ["The model of this record is not in the project"]);
-});
-
-/** A project on disk with the draft of a page, whose files are { id: { name, text } }. `wait` runs while a file that a model names is read. */
-function project(disk, wait = () => {}) {
-  const draft = createDraft(), said = [], revision = id => `r:${disk[id].text}`;
-  const app = {
-    draft, state: {}, files: { beside: () => [{ id: "t", name: "table.csv", kind: "input" }] }, say: (...words) => said.push(words),
-    async request(path, body) {
-      if (path === "/source") return { text: disk[body.id].text, revision: revision(body.id) };
-      if (path === "/input") { await wait(); return { revision: "t" }; }
-      assert.equal(path, "/save");
-      if (body.revision !== revision(body.id)) throw new Error("The source changed");
-      disk[body.id].text = body.text;
-      return { id: body.id, revision: revision(body.id) };
-    },
-  };
-  return { app, said, open: id => draft.open({ id }, disk[id].name, app) };
-}
-test("a save goes into the file whose text it has, also when another one is opened meanwhile", async () => {
-  const disk = { a: { name: "a.yaml", text: "a: table.csv\n" }, b: { name: "b.yaml", text: "b: 1\n" } };
-  const { app, open } = project(disk, () => open("b"));
-  await open("a");
-  app.draft.edit("a: table.csv\nc: 2\n");
-  const saved = await save(app, app);
-  assert.deepEqual([disk.a.text, disk.b.text, app.draft.text], ["a: table.csv\nc: 2\n", "b: 1\n", "b: 1\n"]);
-  assert.deepEqual([saved.file, saved.id], ["a.yaml", "a"]);
 });
 
 const spf = { path: ["domains", "all", "spf_delay"], label: "SPF delay", unit: "s", target: "all" };

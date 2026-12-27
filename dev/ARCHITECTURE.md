@@ -370,8 +370,8 @@ is worth having without a screen comes from NetLab and is not computed there.
 | `help.txt` | its topics of Help, one with the id of the page |
 
 `mount` runs once, when the page is opened for the first time, and the page then stays,
-so that it keeps what a person has not saved. It returns `show(state, visit)`, which draws
-the page for an address, and if needed `actions()` for the header, `status()` for the status
+so that it keeps what a person has not saved. It returns `show(state, visit, { again })`,
+which draws the page for an address, where `again` asks to read the file again, and if needed `actions()` for the header, `status()` for the status
 line, `menu()` for its own entries in the file menu and `up(state)`, the address one level
 up for Escape. An action has `id`, `label`
 and `run`, and `icon`, `disabled`, `primary` and `about` if it needs them. The keys for
@@ -404,6 +404,12 @@ which the frame keeps to itself, and `visit.request` also tells the server to st
 `run(visit)` of an action gets the visit in which it is pressed. A test starts every page
 with one file, goes on to another and only then lets the first answer come.
 
+The name in the header, the page and its actions always belong to one file. `frame/stage.js`
+changes them together, and only when the next file has been read, which `draft.open` and
+`openRecord` tell with `visit.opened()`. Until then the page is closed. A page that cannot
+open its file returns the reason from `show`. The frame then tells it and goes back to the
+file before, with its address and the changes that are not saved.
+
 An action acts on what the person sees. `frame/seen.js` keeps the last answer that a
 page has shown together with the fields, the text and the file revision that it was
 asked about. `ready` compares them with what the page holds at that moment, so a page
@@ -422,7 +428,10 @@ it, and `Simulate` of a case after it has shown the lines that it adds. Both sav
 and revision that it wrote. The frame asks before another file takes the place of changes
 that are not saved.
 `draft.opening` changes with every opening of a file. What waits for an answer compares it
-and stops when another file is open, because two files can have the same text.
+and stops when another file is open, because two files can have the same text. An answer
+of NetLab in `pages/model/check.js` belongs to an opening too, and keeps the versions of the
+libraries and other files that it was made with. A run takes these versions, so NetLab
+refuses it when one of the files has changed since the check.
 
 `Simulate` asks NetLab twice. `/preview/over-time` names the lines at once and the values that
 only a person knows, and `/preview/over-time/check` lets NetLab-Sim refuse the question. The

@@ -5,7 +5,8 @@ const list = names => new Intl.ListFormat("en").format(names);
 export const text = {
   tooLarge: "This file is too large for the editor.", list, more: n => `and ${n} more`, notListed: n => `${count(n, "object")} of a large model not listed.`,
   use: "Use", cancel: "Cancel", close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needName: "Enter a name.",
-  taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", copies: "Copies",
+  taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", wait: "Wait until the network is checked.",
+  held: { check: "Possible when the network on the page is checked.", field: "Possible when the open field is finished." }, copies: "Copies",
   actions: { undo: "Undo", redo: "Redo", save: "Save" },
   save: { title: "Save the model", copy: "Save a copy", name: "File name", first: "model.yaml", form: "End the name with .yaml.", folder: "Open a project folder to save the model." },
   bar: { source: "YAML", map: "Map", diagram: "Diagram", settings: "Settings", variant: "Variant" },
@@ -47,7 +48,7 @@ export const text = {
     },
   },
   run: {
-    one: "Run", many: n => `Run ${n.toLocaleString("en-US")}`, save: "Save and run", tip: "Saves the model and runs it.", ask: "Add a question to run the model.", mend: "Correct the errors to run the model.",
+    one: "Run", many: n => `Run ${n.toLocaleString("en-US")}`, save: "Save and run", tip: "Saves the model and runs it.", ask: "Add a question to run the model.", mend: "Correct the errors to run the model.", changed: names => `Stopped, because ${names} changed after the model was checked.`,
     options: "Run options", questions: "Questions", some: (n, all) => `Runs ${n} of ${count(all, "question")}.`, solve: "Time limit of one run", build: "Time limit to build the network", seconds: "s", most: n => `At most ${n}`, needLimit: n => `Enter a time up to ${n} s.`, needQuestion: "Choose a question.",
     keep: "Keep in the results", loads: "Load of every link", delivery: "Delivered traffic over time", timeLoads: "Load of every link over time", keepTip: "The results of a large network need more space with it.",
   },

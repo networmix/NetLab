@@ -96,7 +96,7 @@ test("a model is read with the files that it names and those that a person chose
 test("a changed input file is noticed, and the same one is not read as a change", async () => {
   let version = "1", drawn = 0;
   const files = [{ id: "7", name: "map.json", kind: "input" }], request = async path => path === "/input" ? { revision: version } : (drawn += 1, {});
-  const check = createCheck(request, () => ({ text: "file: map.json", id: "0", revision: "r", row: 0, files, chosen: chosenFiles({}) }), { onWait() {}, onAnswer() {} }), tick = () => new Promise(done => setTimeout(done, 20));
+  const check = createCheck(request, () => ({ text: "file: map.json", id: "0", revision: "r", row: 0, files, chosen: chosenFiles({}) }), { onWait() {}, onAnswer() {}, onStale() {} }), tick = () => new Promise(done => setTimeout(done, 20));
   check.start();
   await tick();
   await check.look();

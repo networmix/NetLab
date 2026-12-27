@@ -35,6 +35,7 @@ export function createFiles(transport, project) {
       if (!found) return false;
       if (found.id !== record) await visit(open({ id: found.id }, visit));
       record = found.id;
+      visit.opened();
       return true;
     },
     /** Opens an example. The server then has another project, so its answer counts even when the person has gone on. */

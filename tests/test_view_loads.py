@@ -647,6 +647,7 @@ def test_model_and_case_pages_share_one_path_and_check_arguments(tmp_path):
         }
         assert facts(model, **options) == expected
         assert explorer.facts("probe", 1, **options) == expected
+    assert topology(model).wires_partly_over("shared") == (("second", "C", "D"),)
     assert facts(
         model, section="carried_wires", focus={"kind": "physical", "id": "W"}
     ) == {

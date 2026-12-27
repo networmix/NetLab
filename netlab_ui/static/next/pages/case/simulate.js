@@ -83,7 +83,7 @@ export async function simulate(app, { ask, source, still }, title, visit) {
   const opened = JSON.stringify(model(draft)), moved = () => !still() || JSON.stringify(model(draft)) !== opened, over = new AbortController();
   if (body.text !== draft.text || !still()) return;
   const shown = element("div", {}), status = element("p", { class: "note check", role: "status" }), boxes = first.required.map(() => input({ inputmode: "decimal" }));
-  const proposal = createProposal({ body, first, disk, request: app.request, holds: () => ({ ...model(draft), still: still(), values: boxes.map(box => box.value) }), onChange, onReady: ready });
+  const proposal = createProposal({ body, first, disk, request: app.request, holds: () => ({ ...model(draft), still: still(), values: boxes.map(box => box.value) }), onChange, onReady: () => sheet.querySelector("form").update() });
   const fill = () => proposal.fill(boxes.map(box => amount(box.value)));
   const again = () => { sheet.close(); return simulate(app, { ask, source, still }, title, visit).catch(error => { if (error.name !== "AbortError") app.say(error.message); }); };
   const sheet = dialog(title, form("simulate", [...first.required.map((one, i) => field(words.required(one.label, one.target), boxes[i], words.unknown, element("span", {}, one.unit))), shown, status],
@@ -102,7 +102,6 @@ export async function simulate(app, { ask, source, still }, title, visit) {
   draft.on(() => { if (!sending && moved()) sheet.close(); }, over.signal);
 
   function end() { over.abort(); clearTimeout(typing); clearInterval(clock); proposal.end(); }
-  function ready() { send.disabled = !proposal.ready; }
   function refuse({ problem, code }) {
     status.replaceChildren(problem, " ", code === "conflict" ? button(words.again, again, { class: "quiet" }) : passing.includes(code) ? button(words.again, fill, { class: "quiet" })
       : button(words.model, () => { sheet.close(); app.open("model", { file }); }, { class: "quiet" }));
@@ -115,7 +114,6 @@ export async function simulate(app, { ask, source, still }, title, visit) {
     since = performance.now();
     if (step === "refused") refuse(state); else { tell(); status.classList.remove("problem"); }
     if (step === "checking") clock = setInterval(tell, 1000);
-    ready();
     send.textContent = next.file !== disk ? words.save : words.run;
   }
   fill();

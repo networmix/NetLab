@@ -9,6 +9,7 @@
 //   whole()              shows all of the network with the next change, as after a search has moved the map
 //   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
 import { button, element, keepFocus, select } from "../../frame/controls.js";
+import { createSeen } from "../../frame/seen.js";
 import { Draft } from "../../editing/draft.js";
 import { opened } from "../../editing/levels.js";
 import { linksOver } from "../../editing/routes.js";
@@ -21,7 +22,7 @@ import { axesOf, rowLike, runsOf } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
 import { createCard } from "./card.js";
 import { showChanges, showWarnings } from "./changes.js";
-import { createCheck } from "./check.js";
+import { createCheck, subjectOf } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
 import { chooseFiles, chosenFiles } from "./inputs.js";
@@ -57,7 +58,7 @@ export function createWork(host, app) {
   const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
-  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, options = standard;  // `wanted` is what a change selects once it is drawn.
+  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, options = standard;  // `wanted` is what a change selects once it is drawn.
   const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
 
   const source = createSource(textHost, said => {
@@ -87,7 +88,15 @@ export function createWork(host, app) {
     write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
     whole() { whole = true; },
     async change(change, then = null) {
-      const before = source.text, mine = draft.opening, next = new Draft(before), problem = change(next)?.problem ?? await check.refusal(next.file);
+      // The change is made for the network on the page, which may be that of an earlier text.
+      if (check.waiting) return text.wait;
+      const before = source.text, mine = draft.opening, next = new Draft(before);
+      let problem = change(next)?.problem;
+      if (!problem) {
+        changing += 1;
+        app.refresh();
+        try { problem = await check.refusal(next.file); } finally { changing -= 1; app.refresh(); }
+      }
       if (problem) return problem;
       if (source.text !== before || draft.opening !== mine) return text.moved;
       forms.close();
@@ -147,13 +156,17 @@ export function createWork(host, app) {
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   let built = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
-  const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()) }), ways = createWays(app.request, question);
+  const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()), opening: draft.opening }), ways = createWays(app.request, question);
   /** The routes over cables between two places. `known` gives those that need no waiting. */
   desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [] };
+  /** Whether a field of the panel has a value that is not in the text. */
+  const unfinished = () => changing > 0 || forms.asking || Boolean(typing?.isConnected) || side.querySelector(":invalid") !== null;
+  const seen = createSeen({ holds: () => subjectOf(question()), unfinished, changed: () => app.refresh() });
   const check = createCheck(app.request, question, {
+    onStale() { ways.forget(); forms.close(); seen.drop(); },
     onWait: () => app.refresh(),
-    onRow(at, issue) { built.set(at, issue); if (issue) paint(); else app.refresh(); },
-    onAnswer({ answer, issues: said }) {
+    onRow(at, issue) { built.set(at, issue); if (issue && !desk.partial) paint(); else app.refresh(); },
+    onAnswer({ answer, issues: said, read }, asked) {
       valid = !said;
       built = new Map();
       refusals = said ?? [];
@@ -171,6 +184,9 @@ export function createWork(host, app) {
       }
       map.lock(!valid || readOnly());
       paint();
+      // The network after a chosen step has no questions yet.
+      const questions = desk.partial ? Object.entries(source.draft.section("questions")).map(([name, one]) => ({ name, type: one?.type })) : desk.view.questions;
+      seen.take(subjectOf(asked), { text: asked.text, read, valid, questions, study: desk.view.study });
     },
   });
 
@@ -181,9 +197,10 @@ export function createWork(host, app) {
   const left = () => state().left ?? (wide.matches ? "outline" : "none");
 
   // A person who types in the panel keeps the field until the value is taken or left.
-  side.addEventListener("input", event => { typing = event.target; });
-  side.addEventListener("change", () => { typing = null; }, true);
-  side.addEventListener("focusout", () => { typing = null; if (late) queueMicrotask(paint); });
+  side.addEventListener("input", event => { typing = event.target; app.refresh(); });
+  const taken = () => { if (typing) { typing = null; app.refresh(); } };
+  side.addEventListener("change", taken, true);
+  side.addEventListener("focusout", () => { taken(); if (late) queueMicrotask(paint); });
 
   /** What a person can open in the panel: [its name there, its node]. */
   const groups = () => [...side.querySelectorAll("details")].map(node => [node.closest("[data-field]")?.dataset.field ?? node.querySelector("summary").textContent, node]);
@@ -293,12 +310,24 @@ export function createWork(host, app) {
     paint();
   }
 
-  // The network after a chosen step has no questions yet, and the steps after it can still fail.
-  const present = () => ({ valid, questions: desk.partial ? Object.entries(source.draft.section("questions")).map(([name, one]) => ({ name, type: one?.type })) : desk.view.questions, study: desk.view.study });
-  const checked = async () => {
-    await check.settled();
-    return !valid || !desk.partial ? present() : { ...present(), valid: await check.refusal(source.text) === null };
-  };
+  /** Why a run is not possible although the page shows what was checked, or null. The steps after the chosen one can still fail. */
+  function obstacle(answer) {
+    const problem = missing(answer);
+    if (problem || !desk.partial) return problem;
+    return built.has(row) ? built.get(row)?.message ?? null : text.held.check;
+  }
+
+  /** What a button does with the model that is checked and on the page. The server refuses a version of a file that is not the one of the check, and then the page checks again. */
+  const act = run => seen.act(async (mine, visit) => {
+    try { await run(mine, visit); } catch (error) {
+      const changed = error.code === "conflict" ? await check.look() : [];
+      throw changed.length ? new Error(text.run.changed(changed.join(", "))) : error;
+    } finally {
+      // The text was changed while it was saved, and its check was asked with the version of the file before.
+      if (!mine.still({ id: draft.id, revision: draft.revision })) check.start();
+    }
+  });
+  const onSave = act((mine, visit) => save(app, mine, visit)), onRun = act((mine, visit) => run(app, mine, options, visit)), onCopy = act((mine, visit) => saveCopy(app, mine, visit));
 
   const rowName = at => { const { coordinates, name } = desk.view.rows[at]; return Object.values(coordinates).join(", ") || name; };
   /** The state of the runs that are not on the screen. */
@@ -311,25 +340,27 @@ export function createWork(host, app) {
 
   return {
     show,
-    menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: visit => saveCopy(app, visit) }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],
-    actions: () => [
-      { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo"), run: source.undo },
-      { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
-      { id: "save", label: text.actions.save, disabled: !draft.changed, run: visit => save(app, visit) },
-      {
-        id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true,
-        about: missing(present()) ?? (chosen(present(), options) && !desk.view.study ? text.run.some(chosen(present(), options).length, present().questions.length) : text.run.tip),
-        disabled: app.running || !check.waiting && missing(present()) !== null, run: visit => run(app, checked, options, visit),
-      },
-      { id: "options", icon: "⋯", label: text.run.options, disabled: missing(present()) !== null, run: () => askOptions(app, present(), options, next => { options = next; app.refresh(); }) },
-    ],
+    menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: onCopy, disabled: !seen.ready }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],
+    actions() {
+      const { answer } = seen, waits = answer ? null : unfinished() ? text.held.field : text.held.check, problem = answer ? obstacle(answer) : waits, some = answer && !answer.study && chosen(answer, options);
+      return [
+        { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo"), run: source.undo },
+        { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
+        { id: "save", label: text.actions.save, disabled: !draft.changed || !answer, waits: draft.changed ? waits : null, about: draft.changed ? waits : null, run: onSave },
+        {
+          id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true,
+          about: problem ?? (some ? text.run.some(some.length, answer.questions.length) : text.run.tip), disabled: app.running || problem !== null, waits, run: onRun,
+        },
+        { id: "options", icon: "⋯", label: text.run.options, disabled: problem !== null, run: () => askOptions(app, answer, options, next => { options = next; app.refresh(); }) },
+      ];
+    },
     status() {
       const { nodes, links } = desk.view, more = desk.view.omitted, counts = nodes.length ? [text.status.nodes(nodes.length + more.nodes), text.status.links(links.length + more.wires)] : [], after = desk.partial ? [text.status.after(Number(upto() ?? 0))] : [];
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const said = valid ? [...counts, ...counts.length ? after : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
       const besides = Object.values(chosenFiles(state())).flat();
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
-      return [...[...said, ...check.waiting ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one)),
+      return [...[...said, ...check.waiting || valid && desk.partial && !built.has(row) ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
         valid && desk.view.warnings.length ? button(text.warnings.count(desk.view.warnings.length), () => showWarnings(desk.view.warnings, desk.view.source, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",

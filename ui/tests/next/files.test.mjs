@@ -4,8 +4,9 @@ import test from "node:test";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
 import { showChanges } from "../../../netlab_ui/static/next/pages/model/changes.js";
+import { createSeen } from "../../../netlab_ui/static/next/frame/seen.js";
+import { createSend } from "../../../netlab_ui/static/next/frame/send.js";
 import { run } from "../../../netlab_ui/static/next/pages/model/run.js";
-import { save } from "../../../netlab_ui/static/next/pages/model/save.js";
 
 const library = { id: "lib", name: "lib.yaml", kind: "model" }, model = "network: {nodes: {A: {}}}\n";
 
@@ -19,20 +20,25 @@ async function opened() {
     sent.push([path, body]);
     return Promise.resolve({ total: 0, changes: [], revision: "new" });
   };
-  const visit = createVisit(request), app = { draft, request, state: { libraries: "lib.yaml" }, files: { beside: () => [library] }, say() {}, run: async body => { started.push(body); } };
+  const visit = createVisit(request), app = { draft, request, state: { libraries: "lib.yaml" }, files: { beside: () => [library] }, say() {}, ...createSend({ request, draft, files: {}, start: async body => { started.push(body); } }) };
+  const holds = () => ({ text: draft.text, id: draft.id, revision: draft.revision, opening: draft.opening }), seen = createSeen({ holds });
   const open = name => draft.open({ id: name }, `${name}.yaml`, createVisit(request));
   await open("A");
-  return { app, draft, sent, started, visit, open, give: async () => { while (!give) await new Promise(setImmediate); give(); } };
+  return { app, draft, seen, holds, sent, started, visit, open, give: async () => { while (!give) await new Promise(setImmediate); give(); } };
 }
 
 test("a run does not start for a file that was opened after it was asked for", async () => {
-  const { app, started, visit, open, give } = await opened();
-  const asked = run(app, async () => ({ valid: true, questions: [{ name: "q", type: "placement" }], study: false }), {}, visit);
-  await new Promise(setImmediate);
-  await open("B");
-  await give();
-  await asked;
+  const { app, seen, holds, started, visit, open } = await opened();
+  seen.take(holds(), { text: model, read: null, valid: true, questions: [{ name: "q", type: "placement" }], study: false });
+  await assert.rejects(seen.act(async mine => { await open("B"); await run(app, mine, {}, visit); })(), { code: "changed" });
   assert.deepEqual(started, []);
+});
+
+test("a text that is changed while another file is read stays", async () => {
+  const { draft, open } = await opened(), reading = open("B");
+  draft.edit(`${model}# mine\n`);
+  await assert.rejects(reading);
+  assert.deepEqual([draft.file, draft.text, draft.changed], ["A.yaml", `${model}# mine\n`, true]);
 });
 
 test("the changes of a file are not those of another file with the same text", async () => {
@@ -44,12 +50,12 @@ test("the changes of a file are not those of another file with the same text", a
 });
 
 test("a text is saved only into its own file", async () => {
-  const { app, draft, sent, visit, open, give } = await opened();
+  const { app, draft, seen, holds, sent, open } = await opened();
   draft.edit(`${model}# mine\n`);
-  const asked = save(app, visit);
+  seen.take(holds(), { text: draft.text, read: null });
+  const asked = seen.act(mine => app.save(mine))();
   await open("B");
-  await give();
-  await asked.catch(() => {});
+  await asked;
   assert.deepEqual(sent.map(([, { id, revision }]) => [id, revision]), [["A", "of A"]]);
   assert.deepEqual([draft.file, draft.saved, draft.revision], ["B.yaml", model, "of B"]);
 });

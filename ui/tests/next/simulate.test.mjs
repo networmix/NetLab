@@ -40,7 +40,7 @@ async function page(text, held) {
   const app = {
     draft, request, running: false, state: { record: "r.run.json", question: "static", case: "1" },
     files: { project: { inventory: [{ id: "a", name: "a.yaml", kind: "model" }] }, beside: () => [{ id: "t", name: "table.csv", kind: "input" }] },
-    say: (...words) => said.push(words), open() {},
+    say: (...words) => said.push(words), open() {}, opened() {},
   };
   Object.assign(app, createSend({ request, draft, files: app.files, start: body => request("/jobs", body) }));
   const visit = createVisit(request), key = failureKey(app.state), sheet = () => document.body.children.at(-1);
@@ -85,8 +85,8 @@ const moved = change => async one => { one.visit.end(); Object.assign(one.app.st
 const changes = {
   field: one => one.type("4"),
   text: one => one.app.draft.edit(`${one.app.draft.text}# later\n`),
-  "other file": one => one.app.draft.open({ id: "b" }, "b.yaml", { request: async () => ({ text: one.disk.b.text, revision: "b1" }) }),
-  "same file again": one => one.app.draft.open({ id: "a" }, "a.yaml", { request: async () => ({ text: "c: 1\n", revision: "a9" }) }),
+  "other file": one => one.app.draft.open({ id: "b" }, "b.yaml", { opened() {}, request: async () => ({ text: one.disk.b.text, revision: "b1" }) }),
+  "same file again": one => one.app.draft.open({ id: "a" }, "a.yaml", { opened() {}, request: async () => ({ text: "c: 1\n", revision: "a9" }) }),
   case: moved({ case: "2" }), question: moved({ question: "other" }), study: moved({ study: "1" }), record: moved({ record: "s.run.json" }), "failure group": moved({ failure_group: "g" }),
 };
 /** What only the disk knows. The server compares the versions of the check before it writes, so one write is refused. */

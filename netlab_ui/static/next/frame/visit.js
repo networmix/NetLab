@@ -17,8 +17,9 @@ export const patient = (request, { tries = 20, pause = 400 } = {}) => async (pat
 /**
  * `await visit(work)` gives the result of some work, or stops the caller with an AbortError when the visit is over.
  * `visit.request` asks the server in the same way, and the server drops a question that nobody waits for.
+ * `visit.opened()` says that the file of the address has been read, so that its name can stand over the page.
  */
-export function createVisit(request) {
+export function createVisit(request, opened = () => {}) {
   const leave = new AbortController(), { signal } = leave;
   async function visit(work) {
     try {
@@ -30,5 +31,5 @@ export function createVisit(request) {
       throw error;
     }
   }
-  return Object.assign(visit, { signal, request: (path, body) => visit(request(path, body, { signal })), end: () => leave.abort() });
+  return Object.assign(visit, { signal, opened, request: (path, body) => visit(request(path, body, { signal })), end: () => leave.abort() });
 }

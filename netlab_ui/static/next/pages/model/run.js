@@ -1,6 +1,5 @@
 // Runs the open model. It is saved first, so that the results belong to a file.
 import { button, dialog, element, field, form, input } from "../../frame/controls.js";
-import { inputsOf } from "./inputs.js";
 import { save } from "./save.js";
 import { amount } from "./parts.js";
 import { text } from "./text.js";
@@ -26,17 +25,11 @@ export function settings(now, options) {
   return { ...limits, questions: chosen(now, options) ?? [], settings: { ...loads ? { outputs: { loads: true } } : {}, ...time } };
 }
 
-/** `checked()` waits for NetLab and gives { valid, questions, study } of the present text. */
-export async function run(app, checked, options, visit) {
-  const { draft } = app, now = await visit(checked()), problem = missing(now);
-  if (problem) { app.say(problem); return; }
-  if (draft.changed || !draft.id) await save(app, visit, words.save);
-  if (draft.changed || !draft.id) return;
-  // A new file has an address of its own, and this visit ended with the old one. The person still wants the run, unless
-  // they have opened another file.
-  const { id, revision, opening } = draft, inputs = await inputsOf(app, draft.text, id, app);
-  if (draft.opening !== opening) return;
-  await app.run({ [now.study ? "study" : "model"]: { id, revision, ...inputs, ...settings(now, options) } });
+/** Runs what the person sees: `mine` is what an action gets, with { text, read, questions, study } as its answer. */
+export async function run(app, mine, options, visit) {
+  const { draft } = app, { answer } = mine;
+  if ((draft.changed || !draft.id) && !await save(app, mine, visit, words.save)) return;
+  await app.run(mine, { study: answer.study, settings: settings(answer, options) });
 }
 
 /** Asks what a run computes, how long it may take and what it keeps. `set` gets the options. */

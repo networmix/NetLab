@@ -19,7 +19,12 @@ class Node {
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
   addEventListener(name, run) { (this.listeners[name] ??= []).push(run); }
-  async send(type) { for (let node = this; node; node = node.parent) await Promise.all((node.listeners[type] ?? []).map(run => run({ type, target: this, preventDefault() {} }))); }
+  /** Every listener runs at the event itself, as in a browser. Resolves when all of them have finished. */
+  send(type) {
+    const all = [];
+    for (let node = this; node; node = node.parent) all.push(...(node.listeners[type] ?? []).map(run => run({ type, target: this, preventDefault() {} })));
+    return Promise.all(all);
+  }
   focus() {}
   showModal() {}
   close() { if (this.parent) this.send("close"); }

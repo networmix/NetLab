@@ -54,10 +54,20 @@ demands: {d: {source: a, destination: b, rate: 1}}
   for (const what of ["places", "nodes", "links", "cables", "demands/d"]) for (const { label, object } of objectsOf(view, what)) if (object) assert.ok(drawnOf(level(index, placeOf(index, object)), object), `${what}: ${label}`);
 });
 
-test("a link over ports inside two routes partly runs over the cables of each", () => {
-  const cable = (id, segments = []) => ({ id, segments, ends: [] }), link = { id: "l", over: ["r/p1", "s/p1"] }, other = { id: "m", over: ["r/p2"] };
-  const view = { cables: [cable("c"), cable("d"), cable("r", ["c"]), cable("s", ["d", "c"]), cable("r/p1"), cable("r/p2"), cable("s/p1")], links: [link, other] }, said = id => linksOver(view, id).map(one => [one.link.id, one.whole]);
-  assert.deepEqual([said("c"), said("d"), said("r"), said("r/p2"), said("none")], [[["l", true], ["m", true]], [["l", false]], [["l", false], ["m", true]], [["m", true]], []]);
+test("a link over ports inside two routes partly runs over the cables of each", async () => {
+  const ports = `physical:
+  A: {}
+  B: {}
+  c: {ends: [A, B]}
+  d: {ends: [A, B]}
+  r: {segments: [c], ends: [A, B], physical: {p1: {}, p2: {}}}
+  s: {segments: [d], ends: [A, B], physical: {p1: {}}}
+network:
+  nodes: {a: {location: A}, b: {location: B}}
+  links: {l: {ends: [a, b], capacity: 1, via: {r/p1: 1, s/p1: 1}}, m: {ends: [a, b], capacity: 1, via: r/p2}}
+`;
+  const view = modelView(await drawing(ports), new Draft(ports)), said = id => linksOver(view, id).map(one => [one.link.id, one.whole]);
+  assert.deepEqual([said("c"), said("d"), said("r"), said("r/p2"), said("none")], [[["l", false], ["m", true]], [["l", false]], [["l", false], ["m", true]], [["m", true]], []]);
 });
 
 test("a port is named as a person reads it, and belongs to its route", () => {
