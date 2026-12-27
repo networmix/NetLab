@@ -11,8 +11,9 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import unquote
 
-from ._screen_data import Object, failure_spans
+from ._screen_data import Object
 from ._screen_study import _quantity
+from ._time_failures import failure_spans
 from ._time_work import field_value, member_key
 from ._view_summary import _element_text, _in_order, tunnel_texts
 from ._view_work import (
@@ -449,6 +450,8 @@ def _failures(run: TimeRun) -> tuple[Object | None, list[Object]]:
     covered, unit = run.covered[1], run.time_unit
     found: dict[str, list[Object]] = {}
     for cause, start, stop in failure_spans(run._row):
+        if cause is None:
+            continue
         name = _element_text(cause["element"])
         interval = (
             Quantity(start, unit),

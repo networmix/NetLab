@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from ._screen_groups import FailureGroups, failure_kind_facts, object_key
-from ._time_work import element_name
+from ._time_failures import time_causes
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
@@ -305,86 +305,6 @@ def _timed(ref: CaseRef, study: Object) -> Observation:
         groups,
         "control" if control else "run",
     )
-
-
-def _drops(event: Object, events: Sequence[Object]) -> bool:
-    """Whether a failure leaves its element up and drops the traffic there.
-
-    The change of the state has all that is down and all that drops after it. Events
-    of one instant can share it, and then one of them has it for the others.
-    """
-    element, change = event["element"], event.get("change")
-    if change is None:
-        at = event["instant"], event["batch"]
-        change = next(
-            other["change"]
-            for other in events
-            if (other["instant"], other["position"]) == at and "change" in other
-        )
-    dropped = change.get("drop", {})
-    if "node" in element:
-        return element["node"] in dropped.get("nodes", ())
-    if "link" in element:
-        return element in (*dropped.get("links", ()), *dropped.get("edges", ()))
-    # A place or a domain fails its members, and all of them the same way.
-    return any(dropped.values()) and "down" not in change
-
-
-def _failure(event: Object, events: Sequence[Object]) -> Object:
-    """The cause that a failure event gives."""
-    name, element = event["cause"], event["element"]
-    if name == element_name(element)[1]:
-        name = "random_failures"
-    effect = "drop" if _drops(event, events) else "down"
-    return {"failure": name, "effect": effect, "element": element}
-
-
-def failure_spans(
-    row: Object,
-) -> list[tuple[Object, Fraction, Fraction | None]]:
-    """Each outage and failure of a run with its start and end, or None if it lasts."""
-    found: list[tuple[Object, Fraction, Fraction | None]] = []
-    active: dict[str, int] = {}
-    for event in row["events"]:
-        kind = event["kind"]
-        if kind not in ("outage_start", "outage_end", "failed", "repaired"):
-            continue
-        key = dumps([event["element"], event.get("cause")], sort_keys=True)
-        at = Fraction(event["instant"])
-        if kind in ("outage_end", "repaired"):
-            if (place := active.pop(key, None)) is not None:
-                found[place] = (*found[place][:2], at)
-        elif kind == "failed" or "cause" in event:
-            cause = (
-                _failure(event, row["events"])
-                if kind == "failed"
-                else event["cause"]["cause"]
-            )
-            active[key] = len(found)
-            found.append((cause, at, None))
-    return found
-
-
-def time_causes(row: Object) -> tuple[Object, ...]:
-    """Every cause of this run: at its start, and each outage or failure after it.
-
-    A failure event has the name of its failure set, such as a defect of the version
-    that a campaign installs. A random failure of ``random_failures`` has the address
-    of its element there.
-    """
-    causes = list(row["case"]["causes"])
-    known = [(cause["failure"], cause["element"]) for cause in causes]
-    for event in row["events"]:
-        if event["kind"] == "outage_start" and "cause" in event:
-            causes.append(event["cause"]["cause"])
-        elif event["kind"] == "failed":
-            # The causes at the start of the run also have an event, at time 0.
-            if not Fraction(event["instant"]) and (
-                (event["cause"], event["element"]) in known
-            ):
-                continue
-            causes.append(_failure(event, row["events"]))
-    return tuple({dumps(cause, sort_keys=True): cause for cause in causes}.values())
 
 
 def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow:

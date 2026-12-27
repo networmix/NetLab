@@ -115,6 +115,20 @@ def test_the_work_of_a_plan_weighs_every_draw():
     assert found.reasons == {"mean_end": "Case 1 left 2 tasks of swap"}
 
 
+def test_peak_work_counts_overlap_with_half_open_visits():
+    overlap = {
+        **CALM,
+        "events": _events(
+            (0, "A", "start"),
+            (10, "B", "start"),
+            (20, "A", "end"),
+            (40, "B", "end"),
+        ),
+    }
+    assert maintenance_metrics(_study((3, CALM), (1, HARD))).max_concurrent == 1
+    assert maintenance_metrics(_study((3, CALM), (1, overlap))).max_concurrent == 2
+
+
 def test_the_mean_end_needs_work_that_ended_in_every_draw():
     late = {**CALM, "tasks": [_plan(2, 0, 60)]}
     found = maintenance_metrics(_study((3, CALM), (1, late)))

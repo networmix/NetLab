@@ -1000,7 +1000,7 @@ def loss_time(run: TimeRun) -> dict | None:
 
 def _time_causes(run: TimeRun) -> list[str]:
     """Name what failed at the start of the run and during it."""
-    from ._screen_data import time_causes
+    from ._time_failures import time_causes
 
     return list(dict.fromkeys(_cause_names(time_causes(run._row))))
 

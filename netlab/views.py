@@ -259,7 +259,7 @@ def decode_settings(settings: object) -> dict:
         time = settings["time_outputs"]
         if time is not None and (
             not isinstance(time, Mapping)
-            or set(time) - {"loads"} != {"delivery", "tables_at"}
+            or set(time) - {"loads", "recovery"} != {"delivery", "tables_at"}
             or not isinstance(time["tables_at"], (list, tuple))
         ):
             raise ValueError(
@@ -271,6 +271,7 @@ def decode_settings(settings: object) -> dict:
             if time is None
             else TimeSelection(
                 delivery=time["delivery"],
+                recovery=time.get("recovery", False),
                 tables_at=[_decode_offset(value) for value in time["tables_at"]],
                 loads=tuple(loads) if isinstance(loads, list) else loads,
             )
@@ -326,6 +327,7 @@ def issues_view(issues: Iterable[Mapping]) -> list[dict]:
             issue,
             "rule",
             "message",
+            "args",
             "elements",
             "missing_rule",
             "names",
