@@ -1510,6 +1510,7 @@ def variants_view(
         if answer_question in overview_questions
         else selection.get("question") or next(iter(overview_questions), None)
     )
+    growth_question = None
     if use_study_question:
         overview_question = selection.get("question")
         kind = next(
@@ -1520,6 +1521,8 @@ def variants_view(
             ),
             None,
         )
+        if kind == "max_scale":
+            growth_question = overview_question
 
         def own(metric: Object) -> bool:
             return (
@@ -1610,8 +1613,13 @@ def variants_view(
         if "question" in selection
         else None,
         "load_comparison": load_comparison,
-        "bottleneck": bottleneck_view(study, rows_asked, axis),
-        "extra_capacity": capacity_view(study, planned, axis, pair),
+        "bottleneck": bottleneck_view(
+            study, rows_asked, axis, question=growth_question
+        ),
+        "extra_capacity": capacity_view(study, planned, axis, pair)
+        if growth_question is None
+        or report.get("max_scale", growth_question) == growth_question
+        else None,
         "cost": prices
         if any(price["status"] == "ready" for price in prices.values())
         else None,

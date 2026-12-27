@@ -301,21 +301,23 @@ export function mount(host, app) {
       : [text.finished(runStatus.completed, progress.total), ...counts].join(" · ");
     const questions = answer.study_questions ?? [];
     const currentQuestion = questions.find(one => state.unanswered ? one.question === state.unanswered : questionKey(one) === questionKey(answer));
+    const unanswered = currentQuestion?.status === "unanswered";
     const view = { overview, loss, growth, cases: readingRows, demands: readingRows,
       distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }),
         download: saveCsv, table: query => app.href("tables", tableAddress(state.record, query)) })] }[tab];
     const reading = list.find(one => one.id === tab).reading;
     const content = reading ? [element("p", { class: "note", role: "status" }, text.readingTab)]
-      : currentQuestion?.status === "unanswered" && tab !== "equipment" ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
+      : unanswered && tab !== "equipment" && (tab !== "overview" || !variants.length)
+        ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
       : variants.length ? view() : [];
     return [element("div", { class: "study-navigation" }, questionTabs(), nav,
         isRowsTab(tab) ? designPicker() : tab === "overview" ? overviewPickers() : "", seedPicker()),
       progress.running || counts.length || waiting ? element("p", { class: "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" ? ` · ${text.readingOther}` : "") : "",
-      answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
+      !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
       recordNotices(app, answer.record_notices), ...content,
-      tab === "overview" && (currentQuestion?.panel === "growth" || !hasMetrics(answer)) ? metricsButton() : "",
+      tab === "overview" && !unanswered && (currentQuestion?.panel === "growth" || !hasMetrics(answer)) ? metricsButton() : "",
       !primary.has(tab) || state.metrics === "all" ? moreTabs() : "",
       element("div", { class: "choices" }, ...pickers())];
 
@@ -428,12 +430,13 @@ export function mount(host, app) {
       const growing = currentQuestion?.panel === "growth";
       const room = roomOf(), current = answer.descriptive, other = answer.other;
       const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.56));
-      const split = answer.availability?.some(one => one.steps.length) && room - needed >= 360, table = split ? needed : room;
-      const compared = comparison(answer, { wide: true, chosen, every, overview: true, choose: selectDesign });
+      const split = !unanswered && answer.availability?.some(one => one.steps.length) && room - needed >= 360, table = split ? needed : room;
+      const compared = comparison(answer, { wide: true, chosen, every, overview: true, equipmentOnly: unanswered, choose: selectDesign });
       const minimum = 118 + 112 * variants.length;
       if (compared) compared.style.minInlineSize = `${minimum}px`;
       const comparisonRoom = compared ? element("div", { class: "scroll study-overview-table",
         tabindex: minimum > table ? 0 : null, role: "region", "aria-label": text.comparison }, compared) : "";
+      if (unanswered) return [element("p", { class: "note", role: "status" }, currentQuestion.reason), comparisonRoom];
       const own = hasMetrics(answer);
       const question = current?.question;
       const controls = questions.length < 2 && !own && current?.questions.length > 1

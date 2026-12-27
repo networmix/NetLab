@@ -76,14 +76,14 @@ function offeredOf(load) {
 }
 
 /** The comparison of `answer`. `choose` gets the variant whose name was pressed. */
-export function comparison(answer, { wide, chosen, every, choose, overview = false }) {
+export function comparison(answer, { wide, chosen, every, choose, overview = false, equipmentOnly = false }) {
   const { variants } = answer, at = one => variants.findIndex(each => same(each.variant, one)), baseline = variants.find(one => one.baseline)?.label;
   const others = new Map((answer.other?.metrics ?? []).map(one => [one.metric, one]));
   const nameButton = (one, i) => element("span", { class: "variant" }, swatch(i),
     button(one.label, () => choose(one), { class: "quiet", title: one.label, "aria-pressed": String(one === chosen), "data-action": `variant-${written(one.variant)}` }), one.baseline ? element("small", {}, text.isBaseline) : "");
   const mark = (one, more = "") => [more, one === chosen ? "chosen" : ""].filter(Boolean).join(" ") || null;
   const units = metric => metric.units.length ? element("small", {}, ` ${metric.units.join(", ")}`) : "";
-  const metrics = answer.metrics.filter(has);
+  const metrics = equipmentOnly ? [] : answer.metrics.filter(has);
   const cellsOf = metric => {
     const range = rangeOf(metric);
     return metric.variants.map(cell => ({ of: variants[at(cell.variant)], i: at(cell.variant), ...cellOf(metric, cell, { baseline, range, overview, other: answer.other ? others.get(metric.metric) ?? {} : null }) }));
@@ -135,7 +135,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     }
     return [...groups];
   });
-  const offered = (!summary || every) && variants.some(one => one.healthy_load);
+  const offered = !equipmentOnly && (!summary || every) && variants.some(one => one.healthy_load);
   const offeredName = () => tip(element("span", { class: "metric-label" }, text.offered), text.offeredTip);
   const sharedLoad = variants[0]?.healthy_load;
   const shared = offered && overview && sharedLoad && answer.load_comparison?.status === "same_total" &&
@@ -147,7 +147,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   if (overview && !groups.length && !offered) return null;
   const span = variants.length + 1;
   const table = element("table", { class: `compare ${wide ? "columns" : "stacked"}`, "aria-label": text.comparison });
-  if (answer.metrics.length && answer.point_count > 1 && (!overview || every)) table.append(element("caption", { class: overview ? "note study-caption" : "note" }, text.taken.median(answer.point_label)));
+  if (!equipmentOnly && answer.metrics.length && answer.point_count > 1 && (!overview || every)) table.append(element("caption", { class: overview ? "note study-caption" : "note" }, text.taken.median(answer.point_label)));
   if (wide) {
     table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.studyRows.design), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
       ...offered ? [element("tbody", {}, element("tr", {}, element("th", { scope: "row" }, offeredName()),

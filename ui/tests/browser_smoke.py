@@ -1623,7 +1623,9 @@ def progress(page: Page, value: str) -> None:
         expect(status).to_have_text(value, timeout=JOB_WAIT)
 
 
-def publish_study(entrypoint: Path, project: Path, source_text: str) -> Path:
+def publish_study(
+    entrypoint: Path, project: Path, source_text: str, *options: str
+) -> Path:
     project.mkdir()
     source = project / "study.yaml"
     source.write_text(source_text, encoding="utf-8")
@@ -1637,6 +1639,7 @@ def publish_study(entrypoint: Path, project: Path, source_text: str) -> Path:
             str(source),
             "--output-dir",
             str(project),
+            *options,
         ],
         cwd=project,
         capture_output=True,
@@ -2583,8 +2586,29 @@ def check_study_question_scope(
         assert (
             answer["draw_losses"]["limits"][0]["traffic_share_limit"]["exact"] == "1/5"
         )
+    partial = publish_study(
+        entrypoint,
+        root / "study-question-unanswered",
+        mixed_study().replace("11, 12, 13]", "11]"),
+        "--question",
+        "west",
+    )
+    with workspace(
+        browser, entrypoint, root / "study-question-unanswered-ui", partial.parent
+    ) as page:
+        screen(page, f"study?record={partial.name}")
+        progress(page, "3 of 3 runs finished")
+        link(page, "east").click()
+        expect(link(page, "east")).to_have_attribute("aria-current", "true")
+        expect(page.get_by_text("Total cost", exact=True)).to_be_visible()
+        expect(page.get_by_text("Total power", exact=True)).to_be_visible()
+        expect(
+            page.locator('[data-metric="draw_losses.violation_rate"]')
+        ).to_have_count(0)
+        expect(page.locator(".overview svg.curves")).to_have_count(0)
     print(
-        "PASS west keeps its limit and east uses its own readings and curve", flush=True
+        "PASS west keeps its limit, east has its own readings and curve, and an unanswered question keeps equipment totals",
+        flush=True,
     )
 
 

@@ -26,7 +26,14 @@ METRICS = ["bac", "delivered", "draw_losses", "alpha_star"]
 
 
 def linked_study(
-    folder, *, unit="Gb/s", scale=1, rates=(10, 8), variants=None, **changes
+    folder,
+    *,
+    unit="Gb/s",
+    scale=1,
+    rates=(10, 8),
+    variants=None,
+    extra_growth=False,
+    **changes,
 ):
     """Two links carry the demand. Down are x in 30% of time, y in 10%, both in 10%."""
     report = {
@@ -82,6 +89,11 @@ def linked_study(
                     },
                 },
             }
+            if extra_growth:
+                document["questions"]["growth-loose"] = {
+                    **document["questions"]["growth"],
+                    "resolution": 0.1,
+                }
             name = f"{design}-{rate}"
             jobs.append(
                 ModelJob(
@@ -342,8 +354,9 @@ def test_the_added_capacity_is_of_the_asked_variants(tmp_path):
         sides(pair={"after": _coordinate("star")})
 
 
-def test_growth_has_its_own_overview(solved):
-    _, _, study = solved
+def test_growth_has_its_own_overview(tmp_path):
+    jobs, batch = linked_study(tmp_path / "growth", rates=(10,), extra_growth=True)
+    study = _screen(batch.study, jobs)
     placed = variants_view(
         study, question="placed", failures="f", use_study_question=True
     )
@@ -357,6 +370,16 @@ def test_growth_has_its_own_overview(solved):
     assert opened["descriptive"]["declared"]
     assert opened["metrics"] == [growth]
     assert opened["availability"] == []
+
+    loose = variants_view(study, question="growth-loose", use_study_question=True)
+    assert loose["descriptive"]["question"] == "growth-loose"
+    assert loose["descriptive"]["descriptions"]
+    assert loose["metrics"] == []
+    assert loose["extra_capacity"] is None
+    assert {
+        item["question"]
+        for item in loose["bottleneck"]["boundaries"] + loose["bottleneck"]["unnamed"]
+    } == {"growth-loose"}
 
 
 def _parts(view, cases):
