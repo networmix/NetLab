@@ -6,7 +6,8 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { recordNotice, recordStatus } from "../../../netlab_ui/static/frame/record.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
-import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/pages/case/panels.js";
+import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
+import { demandsPanel, limitPanel, linksPanel, lossPanel, nodesPanel } from "../../../netlab_ui/static/pages/case/panels.js";
 import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
 import { cableCard, groupOf, linkCard, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
 import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
@@ -84,13 +85,13 @@ test("the marks of an axis are round, start at zero and cover its end", () => {
 
 test("an exact time is read as a number", () => assert.deepEqual(["12", "1/4", 3].map(exactNumber), [12, 0.25, 3]));
 
-test("a demand is named with its number or by its name alone", () => {
-  const rows = [{ leaf: ["all", 7] }, { leaf: ["a:0", 0] }];
-  assert.deepEqual(readLeaf(leafKey(["all", 3]), rows), ["all", 3]);
-  assert.deepEqual(readLeaf("all", rows), ["all", 7]);
-  assert.deepEqual(readLeaf("a:0", rows), ["a:0", 0]);
-  assert.deepEqual(readLeaf("dc:pop:2", rows), ["dc:pop", 2]);
-  assert.deepEqual(readLeaf("other", rows), ["other", 0]);
+test("each demand name and expansion survives its own address", () => {
+  for (const leaf of [["gold", 0], ["gold:0", 0], ["dc:pop|gold:0", 2]]) {
+    const address = writeAddress("case", demandAddress(leaf));
+    assert.deepEqual(demandChoice(readAddress(address).state), leaf);
+  }
+  assert.deepEqual(demandChoice({ demand: "gold:0" }), ["gold:0", 0]);
+  assert.equal(demandChoice({ demand: "gold", demand_part: "-1" }), null);
 });
 
 test("up leaves the link or the node first, and then the case", () => {
@@ -115,7 +116,7 @@ test("a case that a table has opened leads back to that table as it was", () => 
 });
 
 test("a moment of a run leads back to the run at that time", () => {
-  const run = { record: "a.run.json", question: "nights", study: "1", run: "0" }, state = { ...run, at: "1800/1", tab: "nodes", layer: "loss" };
+  const run = { record: "a.run.json", question: "nights", study: "1", run: "0" }, state = { ...run, at: "1800/1", tab: "nodes", layer: "loss", ...demandAddress(["gold:0", 2]) };
   assert.deepEqual(up(state), { page: "run", state: { ...run, at: "1800/1" } });
   assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
   // A word is no time of the run. The event that it belongs to is one.
@@ -146,11 +147,15 @@ test("a demand that only congestion cuts is not without loss", () => {
 });
 
 test("the map shows the ends of a demand whose path is not recorded", () => {
-  const down = { wires: [], nodes: [], physical: [] }, demands = { rows: [], chosen: { leaf: ["bulk", 0], from: ["nyc"], to: ["den"] } };
-  assert.deepEqual(drawn({ down, demands }, "bulk:0", true), { down, path: { steps: [], ends: ["nyc", "den"] } });
-  assert.deepEqual(drawn({ down, demands: { rows: [], chosen: null } }, undefined, true), { down });
+  const down = { wires: [], nodes: [], physical: [] }, demands = {
+    chosen: { leaf: ["bulk", 0], from: ["nyc"], to: ["den"] },
+    rows: [{ leaf: ["bulk:0", 0], from: ["bwi"], to: ["den"] }],
+  };
+  assert.deepEqual(drawn({ down, demands }, ["bulk", 0], true), { down, path: { steps: [], ends: ["nyc", "den"] } });
+  assert.deepEqual(drawn({ down, demands }, ["bulk:0", 0], true), { down, path: { steps: [], ends: ["bwi", "den"] } });
+  assert.deepEqual(drawn({ down, demands }, ["bulk", 1], true), { down });
   const path = { from: "nyc", to: "den", steps: [["nyc", "chi", 1]] };
-  assert.deepEqual(drawn({ down, demands, path }, "bulk:0", true).path, { steps: path.steps, ends: ["nyc", "den"] });
+  assert.deepEqual(drawn({ down, demands, path }, ["bulk", 0], true).path, { steps: path.steps, ends: ["nyc", "den"] });
   assert.deepEqual(drawn({ down, demands, path }, undefined, false), { down });
 });
 

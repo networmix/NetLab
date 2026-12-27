@@ -2,7 +2,7 @@
 // scale names without a case or a run. A failure is shown before it, during convergence and after it. The map, the course
 // of the loss over time and the parts beside them all show the same time. Address: record, question, study, case or run (the failure), at (before,
 // after or an exact time of the run), event (a time of the event that before and after mean, in a run with several),
-// tab, node (its forwarding table), place (its nodes, or those of a group), cable (its links), demand (its path, by name:number or by its name), failure_group (its elements are
+// tab, node (its forwarding table), place (its nodes, or those of a group), cable (its links), demand and demand_part (the name and expansion of its path), failure_group (its elements are
 // marked), link, layer (the color of the map), hide and stacked (what lies over the map, as on the page of a model),
 // loads (compute them), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study).
@@ -17,7 +17,8 @@ import { wireKey } from "../../map/network.js";
 import { metric } from "../../metrics/metric.js";
 import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
 import { quantityText } from "../../quantity.js";
-import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
+import { demandAddress, demandChoice, sameDemand } from "./demand.js";
+import { demandsPanel, limitPanel, linksPanel, lossPanel, nodesPanel, pathPanel } from "./panels.js";
 import { createFinder } from "./finder.js";
 import { groupOf, isCable, sharedName } from "./objects.js";
 import { caseName, caseWord, causeName, failureName } from "../results/page.js";
@@ -28,7 +29,7 @@ import { createTimeline } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
 const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
-const own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "place", "cable", "layer", "hide", "stacked", "loads", "find", "all", "above"];
+const own = ["at", "event", "tab", "node", "demand", "demand_part", "failure_group", "link", "place", "cable", "layer", "hide", "stacked", "loads", "find", "all", "above"];
 
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
@@ -47,7 +48,7 @@ export const up = state => holds(state) ? { page: "case", state: without(state, 
 const back = state => state.above ? readAddress(state.above) : null;
 
 /** What stays chosen on the way to the next failure. */
-const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "place", "cable", "demand", "find", "all"];
+const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "place", "cable", "demand", "demand_part", "find", "all"];
 const nameOf = causes => causes.map(causeName).join(" + ");
 /** The name of an event in a draw of the demand has the number of the draw. */
 const inDraw = ({ draw }, name) => draw && draw.number !== null ? resultsText.draw.both(draw.number, name) : name;
@@ -68,7 +69,8 @@ export function beside(instants, exact, by) {
 /** What the map draws: numbers that the answer does not have are left out. `path` says whether the path is drawn. */
 export function drawn(moment, demand, path) {
   // Without paths the ends of a demand are still known.
-  const flow = !moment.path && demand && moment.demands?.chosen;
+  const picked = moment.demands?.chosen;
+  const flow = !moment.path && demand && (sameDemand(picked?.leaf, demand) ? picked : moment.demands?.rows.find(one => sameDemand(one.leaf, demand)));
   const way = flow ? { steps: [], ends: [...flow.from, ...flow.to] } : path && moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to] } : null;
   return { down: moment.down, ...moment.nodes ? { nodes: moment.nodes } : {}, ...moment.loads ? { loads: moment.loads } : {}, ...way ? { path: way } : {} };
 }
@@ -209,20 +211,23 @@ export function mount(host, app) {
   }
 
   /** The demand from a node to a destination, if the answer has one. */
-  const leaves = (from, to) => { const one = known.failure.time?.flows?.rows.find(flow => flow.from.length === 1 && flow.to.length === 1 && flow.from[0] === from && flow.to[0] === to); return one ? leafKey(one.leaf) : null; };
+  const leaves = (from, to) => known.failure.time?.flows?.rows.find(flow => flow.from.length === 1 && flow.to.length === 1 && flow.from[0] === from && flow.to[0] === to)?.leaf;
 
   function link(change) {
     const next = { ...app.state, ...change };
     if ("at" in change) next.event = null;
     // A path that is asked for is shown, whatever color the map had.
-    if (change.demand) next.layer = null;
+    if (Object.hasOwn(change, "demand")) {
+      next.demand_part = change.demand_part;
+      if (change.demand) next.layer = null;
+    }
     return app.href("case", next);
   }
 
   function panel(state, now) {
     const { failure, moment, network } = known, tab = chosenTab(partsOf(failure), state), enter = () => map.open(placeOf(map.index, { kind: "nodes", address: groupOf(network, state.place) })), all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, leaves, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
     const panels = {
-      limit: () => limitPanel({ ...all, scale: failure.scale, chosen: state.link }), loss: () => lossPanel({ ...all, chosen: state.demand, drawn: Boolean(failure.row.draw) }), demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, place: state.place, enter }),
+      limit: () => limitPanel({ ...all, scale: failure.scale, chosen: state.link }), loss: () => lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) }), demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, place: state.place, enter }),
       links: () => linksPanel({ ...all, chosen: state.link, cable: state.cable, either: failure.row.cause_sets && failureName(failure.row), compute: () => app.move({ loads: 1 }) }),
     };
     return panels[tab]();
@@ -255,7 +260,7 @@ export function mount(host, app) {
       onStep: by => step(by, known.now),
       onPick(update) {
         // The network that the update ended. The next event can end a loss of this one, and its time is not in this part.
-        app.move({ demand: leafKey(update.leaf), tab: "path", layer: null, at: (beside(instants(), update.at, -1) ?? instants()[0]).exact, event: null });
+        app.move({ ...demandAddress(update.leaf), tab: "path", layer: null, at: (beside(instants(), update.at, -1) ?? instants()[0]).exact, event: null });
       },
     }) : null;
     scene = { top: element("div", {}), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }) };
@@ -267,7 +272,7 @@ export function mount(host, app) {
     waits(false);
     const { failure, moment } = known, list = partsOf(failure), tab = chosenTab(list, state);
     known.now = now;
-    known.update = failure.time?.last_updates.find(one => moment.path && leafKey(one.leaf) === leafKey(moment.path.leaf)) ?? null;
+    known.update = failure.time?.last_updates.find(one => sameDemand(one.leaf, moment.path?.leaf)) ?? null;
     keepFocus(host, () => {
       scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures());
       scene.phases.replaceChildren(phases(now));
@@ -276,7 +281,8 @@ export function mount(host, app) {
     });
     timeline?.show(onAxis(now), known.update);
     map.mark([...failure.group?.wires ?? [], ...limiting(failure)].map(wireKey));
-    map.show(drawn(moment, state.demand, tab === "path" || Boolean(state.demand)));
+    const demand = demandChoice(state);
+    map.show(drawn(moment, demand, tab === "path" || Boolean(demand)));
     looks = { layer: state.layer ?? null, hide: state.hide ?? null, stacked: state.stacked ?? null };
     map.overlays({ hidden: state.hide?.split(",") ?? [], stacked: state.stacked === "1" });
     map.layer(state.layer === "none" ? null : state.layer);
@@ -358,7 +364,7 @@ export function mount(host, app) {
       build();
     }
     const now = state.at ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
-    const leaf = state.demand ? readLeaf(state.demand, known.failure.time?.flows?.rows ?? known.network.demands.map(one => ({ leaf: [one.address, 0] }))) : routed && tab === "path" ? known.failure.time.last_updates[0]?.leaf ?? null : null;
+    const leaf = demandChoice(state) ?? (!state.demand && routed && tab === "path" ? known.failure.time.last_updates[0]?.leaf : undefined);
     try { known.moment = await visit(ask("failure_moment", {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && tab === "nodes" ? { node: state.node } : {},
     })); } catch (error) {

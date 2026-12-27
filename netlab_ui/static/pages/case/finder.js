@@ -2,7 +2,8 @@
 // demands are asked for, because a page only has those that lose traffic.
 import { button, element, input } from "../../frame/controls.js";
 import { groupOf, isCable, linkName } from "./objects.js";
-import { leafKey, flowName } from "./panels.js";
+import { demandAddress } from "./demand.js";
+import { flowName } from "./panels.js";
 import { text } from "./text.js";
 
 const few = 4, words = typed => typed.toLowerCase().split(/\s+/).filter(Boolean);
@@ -47,7 +48,7 @@ export function createFinder({ network, demands, choose }) {
       let found;
       try { found = await demands(typed, few); } catch (error) { if (own === asked && error.name !== "AbortError") list(near, error.message); return; }
       if (own !== asked) return;
-      const all = [...near, ...found.rows.map(one => [flowName(one), text.finder.demand(one.leaf[0]), { tab: null, demand: leafKey(one.leaf) }])];
+      const all = [...near, ...found.rows.map(one => [flowName(one), text.finder.demand(one.leaf[0]), { tab: null, ...demandAddress(one.leaf) }])];
       list(all, all.length ? found.found > found.rows.length ? text.finder.more(found.found - found.rows.length) : "" : text.nothing);
     }, 200);
   }

@@ -3,18 +3,12 @@ import { button, element } from "../../frame/controls.js";
 import { metricName } from "../../metrics/metric.js";
 import { quantityText } from "../../quantity.js";
 import { amount, exactNumber, percent, time } from "../../metrics/values.js";
+import { demandAddress, sameDemand } from "./demand.js";
 import { causeLook, causeName, lookOf, swatch } from "./timeline.js";
 import { cableCard, groupOf, linkCard, placeHead } from "./objects.js";
 import { text } from "./text.js";
 
 const most = 300;
-/** A demand in the address: its name and its number among those of the same name. */
-export const leafKey = ([name, number]) => `${name}:${number}`;
-/** The demand that an address names. A name without a number is the first demand of that name. */
-export function readLeaf(key, rows) {
-  const first = rows.find(one => one.leaf[0] === key), at = key.lastIndexOf(":"), number = Number(key.slice(at + 1));
-  return first ? first.leaf : at > 0 && Number.isInteger(number) ? [key.slice(0, at), number] : [key, 0];
-}
 const list = names => names.join(", ");
 export const flowName = one => text.flow(list(one.from), list(one.to));
 const note = said => element("p", { class: "note" }, said);
@@ -33,7 +27,7 @@ const whyOf = loss => Object.keys(loss).map(causeName).join(Object.values(loss).
 /** The demand that a person has chosen, when it is not in the list of those that lose traffic. */
 function chosenDemand({ demands }, units) {
   const one = demands?.chosen;
-  if (!one || demands.rows.some(row => leafKey(row.leaf) === leafKey(one.leaf))) return [];
+  if (!one || demands.rows.some(row => sameDemand(row.leaf, one.leaf))) return [];
   return [element("h3", {}, flowName(one)), element("p", {}, one.lost > 0 ? text.loss.of(amount(one.delivered), amount(one.offered, units.rate), amount(one.lost)) : text.loss.whole(amount(one.offered, units.rate)))];
 }
 /** Whether some texts together hold all the words that are looked for. */
@@ -53,8 +47,8 @@ export function lossPanel({ moment, units, course, link, chosen, find, drawn }) 
       opens(false, element("td", {}, element("a", { href: link(one.node ? { tab: "nodes", node: one.node } : { tab: "links", link: one.link }) }, name(one))),
         element("td", {}, swatch(causeLook(one.cause)), causeName(one.cause)), number("td", amount(one.lost))))),
     element("h3", {}, text.loss.demands, units.rate ? `, ${units.rate}` : ""), find(demands.found, demands.total),
-    rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", drawn ? text.loss.mean : text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(chosen === leafKey(one.leaf) || chosen === one.leaf[0],
-      element("td", {}, element("a", { href: link({ tab, demand: leafKey(one.leaf) }), title: one.leaf[0] }, flowName(one))), ...whole ? [number("td", one.healthy === null ? "" : amount(one.healthy))] : [], number("td", amount(one.delivered)),
+    rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", drawn ? text.loss.mean : text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(sameDemand(chosen, one.leaf),
+      element("td", {}, element("a", { href: link({ tab, ...demandAddress(one.leaf) }), title: one.leaf[0] }, flowName(one))), ...whole ? [number("td", one.healthy === null ? "" : amount(one.healthy))] : [], number("td", amount(one.delivered)),
       number("td", amount(one.lost)), ...known ? [element("td", {}, whyOf(one.loss))] : []))) : "",
     demands.found > rows.length ? element("p", { class: "note" }, `${text.loss.more(demands.found - rows.length)} `, element("a", { href: link({ all: 1 }) }, text.all)) : "",
   ];
@@ -85,7 +79,7 @@ export function demandsPanel({ course, units, link, chosen, find, words }) {
   const { rows, total, losing } = course.flows, late = Math.max(0, ...rows.map(one => one.recovery_time ?? 0));
   const said = one => one.lasting ? text.demands.lasting : one.recovery_time === null ? one.volume > 0 ? text.demands.full : text.demands.none : time(one.recovery_time, units.time);
   const look = one => one.lasting ? "lasting" : one.recovery_time === null ? one.volume > 0 ? "full" : "" : `late-${Math.max(1, Math.ceil(one.recovery_time / late * shades))}`;
-  const cell = one => element("a", { class: `cell ${look(one)}`, href: link({ tab: "path", demand: leafKey(one.leaf) }), "aria-current": leafKey(one.leaf) === chosen ? "true" : null, title: `${flowName(one)}: ${said(one)}`, "aria-label": `${flowName(one)}: ${said(one)}` });
+  const cell = one => element("a", { class: `cell ${look(one)}`, href: link({ tab: "path", ...demandAddress(one.leaf) }), "aria-current": sameDemand(one.leaf, chosen) ? "true" : null, title: `${flowName(one)}: ${said(one)}`, "aria-label": `${flowName(one)}: ${said(one)}` });
   const single = rows.every(one => one.from.length === 1 && one.to.length === 1), pairs = new Map(rows.map(one => [`${one.from[0]}|${one.to[0]}`, one]));
   const sorted = key => [...new Set(rows.map(one => one[key][0]))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   const head = element("h3", {}, metricName("recovery"), units.time ? `, ${units.time}` : "");
@@ -98,8 +92,8 @@ export function demandsPanel({ course, units, link, chosen, find, words }) {
       element("tbody", {}, ...sorted("from").map(from => element("tr", {}, element("th", { scope: "row" }, from), ...to.map(name => { const one = pairs.get(`${from}|${name}`); return element("td", {}, one ? cell(one) : ""); })))))), legend];
   }
   const ordered = rows.filter(one => has(words, one.leaf[0], ...one.from, ...one.to));
-  return [head, find(ordered.length, rows.length), table(text.tabs.demands, heads(text.demands.from, text.demands.to, number("th", metricName("recovery"))), ordered.slice(0, most).map(one => opens(leafKey(one.leaf) === chosen,
-    element("td", {}, element("a", { href: link({ tab: "path", demand: leafKey(one.leaf) }) }, list(one.from))), element("td", {}, list(one.to)), number("td", said(one))))), ordered.length > most ? note(text.loss.more(ordered.length - most)) : "", legend];
+  return [head, find(ordered.length, rows.length), table(text.tabs.demands, heads(text.demands.from, text.demands.to, number("th", metricName("recovery"))), ordered.slice(0, most).map(one => opens(sameDemand(one.leaf, chosen),
+    element("td", {}, element("a", { href: link({ tab: "path", ...demandAddress(one.leaf) }) }, list(one.from))), element("td", {}, list(one.to)), number("td", said(one))))), ordered.length > most ? note(text.loss.more(ordered.length - most)) : "", legend];
 }
 
 const way = (nodes, outcome) => `${nodes.join(" ")}${text.path.ends[outcome] ? `, ${text.path.ends[outcome]}` : ""}`;
@@ -107,8 +101,8 @@ const way = (nodes, outcome) => `${nodes.join(" ")}${text.path.ends[outcome] ? `
 export function pathPanel({ course, moment, units, link, now }) {
   if (!course?.routes) return [note(text.path.none)];
   if (!moment.path) return [note(text.path.choose)];
-  const { path, paths } = moment, update = course.last_updates.find(one => leafKey(one.leaf) === leafKey(path.leaf));
-  const flow = course.flows.rows.find(one => leafKey(one.leaf) === leafKey(path.leaf));
+  const { path, paths } = moment, update = course.last_updates.find(one => sameDemand(one.leaf, path.leaf));
+  const flow = course.flows?.rows.find(one => sameDemand(one.leaf, path.leaf));
   return [
     element("h3", {}, text.flow(path.from, path.to)),
     flow?.recovered ? element("p", {}, metricName("recovery"), ` ${time(flow.recovery_time, units.time)}`) : flow?.lasting ? element("p", {}, text.demands.lasting) : "",
@@ -143,7 +137,7 @@ export function nodesPanel({ moment, network, units, link, node, place, enter, c
   return [back, element("h3", {}, node), note(fib.changed ? text.fib.changed(fib.changed, fib.total) : text.nodes.routes(fib.total)),
     table(text.fib.title, heads(text.fib.destination, text.fib.next, text.fib.protocol, number("th", text.fib.update)), fib.rows.map(row => {
       const leaf = leaves(node, row.to);
-      return element("tr", { class: row.was ? "changed" : null }, element("td", {}, leaf ? element("a", { href: link({ demand: leaf, tab: "path" }) }, row.to) : row.to, row.mesh ? element("small", {}, ` ${row.mesh}`) : ""),
+      return element("tr", { class: row.was ? "changed" : null }, element("td", {}, leaf ? element("a", { href: link({ ...demandAddress(leaf), tab: "path" }) }, row.to) : row.to, row.mesh ? element("small", {}, ` ${row.mesh}`) : ""),
         element("td", {}, ...ways(row), row.was ? element("small", { class: "was" }, text.fib.was(plain(row.was))) : ""), element("td", {}, text.fib.protocols[row.protocol] ?? row.protocol ?? ""),
         number("td", row.next ? element("a", { href: link({ at: row.next }) }, time(exactNumber(row.next))) : ""));
     })),
