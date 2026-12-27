@@ -572,7 +572,8 @@ def variants_view(
     elements with the largest shares.
 
     ``pair`` names the variants ``before`` and ``after`` that ``extra_capacity``
-    compares, in the same form as ``baseline``, which is ``before`` if that is left out.
+    compares, in the same form as ``baseline``. Left out, ``before`` is the baseline and
+    ``after`` the first other variant.
 
     ``other`` is another run. Its medians stand beside those of the variants with the
     same name, with a difference where unit, horizon and points are the same.
@@ -608,13 +609,25 @@ def variants_view(
         base = planned if planned in groups else None
     if base is not None:
         groups = {base: groups[base], **groups}
-    if pair is not None:
-        sides = {side: _typed(decode_coordinate(value)) for side, value in pair.items()}
-        first = base or next((key for key in groups if key != sides["after"]), None)
-        sides = {"before": first, **sides}
-        if any(side not in groups for side in sides.values()):
-            raise ValueError("The study has no such variants to compare")
-        pair = {side: key[1] for side, key in sides.items()}
+    asked = {
+        side: _typed(decode_coordinate(value)) for side, value in (pair or {}).items()
+    }
+    if asked.keys() - {"before", "after"} or any(
+        k not in groups for k in asked.values()
+    ):
+        raise ValueError("The study has no such variants to compare")
+    # The baseline of the page is the first of the pair, and nothing compares with itself.
+    before = asked.get("before", base)
+    if before is None:
+        before = next((key for key in groups if key != asked.get("after")), None)
+    after = asked.get("after")
+    if after is None or after == before:
+        after = next((key for key in groups if key != before), None)
+    pair = (
+        None
+        if before is None or after is None
+        else {"before": addresses[before], "after": addresses[after]}
+    )
     if "placement" in report:
         selection["question"] = report["placement"]
         if "failure_study" in report:

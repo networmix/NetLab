@@ -298,6 +298,11 @@ def test_the_added_capacity_is_of_the_asked_variants(tmp_path):
     assert sides(pair={"after": _coordinate("ring")}) == ("thin", "ring")
     chosen = {"before": _coordinate("ring"), "after": _coordinate("wide")}
     assert sides(pair=chosen) == ("ring", "wide")
+    # Another baseline is the first of the pair at once, and never both of them.
+    wide = _coordinate("wide")
+    assert sides(baseline=wide) == ("wide", "thin")
+    assert sides(baseline=wide, pair={"after": wide}) == ("wide", "thin")
+    assert sides(baseline=wide, pair={"after": _coordinate("ring")}) == ("wide", "ring")
     with pytest.raises(ValueError, match="no such variants"):
         sides(pair={"after": _coordinate("star")})
 
