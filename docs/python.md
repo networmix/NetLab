@@ -989,6 +989,29 @@ What a run did not record is `None` and never taken from another answer. Without
 `delivery`, `row["during"]` and `view["demands"]` are `None` and `row["loss_recorded"]`
 is `False`. It is `None` if nobody simulated the failure.
 
+`readings` of a row says how far each number can be trusted. It has the `value`, the
+`bound`, which is `at_least` if the run ended too early, and a `gap` with the `kind` of
+what is missing. In `failure()` it also has the `convergence`, and `time["volume"]` is
+such a reading. If the next event came as soon as the routes were at rest, the loss
+after convergence has the gap `no_time`.
+
+`time["after_at"]` is the exact time of the last change of the network, and `after` the
+time from which it is at rest. Both are `None` if no time is left after convergence.
+`complete` says whether the run reached its `horizon`.
+
+`reference` in `failure()` is the loss of the same network at the same time without this
+failure: `loss` at the end of the part, and its `course` over time. `kind` says where it
+comes from: `static`, the placement without failures, `control`, the run without
+failures, `outages`, `works` or `outages_works`, that run with the outages and works of
+the question still in it, or `before`, the state that a later event of a run found. The
+last one is known only if the routes were at rest and the demands offer the same.
+`base` of a row is the loss without the failure at the time of its own loss, and `base`
+in the summary of a list is that number if it is the same for all rows. In a moment,
+`reference` has the kind, and `healthy` of a demand what it receives then.
+
+In `time["flows"]`, `recovery_time` counts from the event that took the route.
+`unknown` is `not_reached` or `no_time` if the part ended before the demand had one.
+
 In `failure()`, `weight` is the number of draws or the chance of the case among all of
 its study, and `same_loss` counts the other failures that lose as much and names the
 `next`. If several failures leave the same network, a row has `cause_sets`, in which

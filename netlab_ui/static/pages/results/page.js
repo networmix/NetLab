@@ -356,7 +356,7 @@ export function mount(host, app) {
   };
 
   function table(list, view, other) {
-    const { rows } = list, base = Math.max(0, ...rows.map(row => row.base)), apiece = list.summary.after.base === null && base > 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
+    const { rows } = list, base = Math.max(0, ...rows.map(row => row.base)), apiece = view.summary.after.base === null && base > 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
     const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), apart = whyApart(second, other?.name);
     const said = second && new Map(second.rows.map(row => [row.case, row.their_after]));
     const theirs = row => second ? [element("td", { class: "number other" }, !full && said.get(row.case) ? tip(element("span", {}, readingText(said.get(row.case), lostShare)), apart ?? "") : matched.get(row.case) ? reading(matched.get(row.case), ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")] : [];
@@ -369,7 +369,7 @@ export function mount(host, app) {
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
         ...full ? [element("td", {}, row.fullest ? text.between(row.fullest.from, row.fullest.to) : ""), element("td", { class: "number strong" }, row.fullest?.share == null ? "–" : percent(row.fullest.share)), ...theirs(row),
           element("td", { class: "bars" }, svg("svg", { class: "bar room", "aria-hidden": "true" }, svg("rect", { class: "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
-          : [...timed ? [cell(row, "during", view.units.time, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, { strong: row.after?.share > row.base, end: row.simulated, calm: apiece ? calmName(list) : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base, end))] : []]);
+          : [...timed ? [cell(row, "during", view.units.time, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, { strong: row.after?.share > row.base, end: row.simulated, calm: apiece ? calmName(view) : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base, end))] : []]);
       node.addEventListener("click", event => { if (event.target !== link) link.click(); });
       return node;
     };
@@ -377,7 +377,7 @@ export function mount(host, app) {
     const heads = full ? [element("th", {}, text.fullest), element("th", { class: "number" }, metricName("utilization")), ...theirName, element("th", { class: "bars" })]
       : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], element("th", { class: "number" }, metricName("loss_after")), ...theirName, ...bars ? [element("th", { class: "bars" }, scale)] : []];
     const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, row.base));
-    const keys = [...base > 0 ? [key("common", calmName(list))] : [], ...rows.some(row => row.after?.share > row.base) ? [key("after", base > 0 ? text.key.added : text.key.after)] : [],
+    const keys = [...base > 0 ? [key("common", calmName(view))] : [], ...rows.some(row => row.after?.share > row.base) ? [key("after", base > 0 ? text.key.added : text.key.after)] : [],
       ...more ? [key("more", text.key.more)] : [], ...timed ? [key("dot", text.key.during)] : []];
     return [
       element("div", { class: "scroll" }, element("table", { class: `rows losses${second ? " two" : ""}`, "aria-label": text.kinds[kindOf(view)](view.failures) }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...traffic ? [element("th", { class: "number" }, text.draw.traffic)] : [], ...heads)), element("tbody", {}, ...rows.map(line)))),

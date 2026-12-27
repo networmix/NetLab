@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property
 from itertools import islice
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 from netlab_model import fraction_text
 
@@ -194,8 +194,16 @@ class Followed:
         """The end of a stopped run, if this part reaches to it."""
         return self.run.gap if self.end == self.run.covered[1].amount else None
 
-    def over_periods(self, shares: list[Fraction], recorded: bool) -> PartReading:
-        """The greatest of the shares that the periods of convergence of the run lost."""
+    def over_periods(
+        self,
+        shares: list[Fraction],
+        recorded: bool,
+        empty: Literal["no_change", "no_time"],
+    ) -> PartReading:
+        """The greatest of the shares that the periods of convergence of the run lost.
+
+        ``empty`` says why a run that came to rest has no time of this phase.
+        """
         if not recorded or not self.recorded:
             return PartReading(None, ReadingGap("not_recorded"))
         if self.traffic and not any(row[2].offered for row in self.traffic):
@@ -203,7 +211,7 @@ class Followed:
         gap = self.unsettled
         if shares:
             return PartReading(max(shares), gap)
-        return PartReading(None, gap or ReadingGap("not_reached"))
+        return PartReading(None, gap or ReadingGap(empty))
 
     @property
     def convergence(self) -> PartReading:

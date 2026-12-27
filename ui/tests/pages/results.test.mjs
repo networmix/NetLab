@@ -639,6 +639,18 @@ test("the loss at the end of a run stands apart only where it reads as another",
   assert.deepEqual([await names(0.25), await names(0.25001), await names(0.5)], [[false, "25.0%"], [false, "25.0%"], [true, "25.0%50.0% at the end"]]);
 });
 
+test("the loss with outages only is one figure if all rows have it, and else stands in each row", async () => {
+  const names = async (...bases) => {
+    const same = new Set(bases).size === 1 ? bases[0] : null, plain = list("lost", "link", 2);
+    const links = { ...plain, healthy: { held: "outages" }, summary: { ...plain.summary, after: read(0.5, 2, { losing: 2, higher: 1, base: same }) } };
+    const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, summary: undefined, rows: bases.map(base => ({ ...lost("a-b", 0.5), base })), found: 2, rest: null } });
+    const figure = classed(host, "metric").find(one => one.attributes["data-metric"] === "loss_outages");
+    return [figure?.children[1].textContent ?? null, ...classed(host, "losses")[0].children[1].children.map(row => row.children[1].textContent)];
+  };
+  assert.deepEqual(await names(0.25, 0.25), ["25.0%", "50.0%", "50.0%"]);
+  assert.deepEqual(await names(0.25, 0), [null, "50.0%25.0% with outages only", "50.0%0% with outages only"]);
+});
+
 test("one list of failures has no tabs", async () => {
   const links = list("lost-traffic", "link", 1);
   const { host } = await results({ questions: [question("lost-traffic")], lists: [links], list: { ...links, rows: [lost("a-b", 0.25)], found: 1, rest: null } });

@@ -157,7 +157,8 @@ export function mount(host, app) {
   /** The time to look at when the address names none: after convergence, or the greatest loss when it heals. */
   function usual() {
     const { row, time: course, is_healthy: healthy } = known.failure;
-    if (healthy) return "before";
+    // A run that was stopped at its start shows only the network that the failure finds.
+    if (healthy || course && !instants().length) return "before";
     // A run that ended before convergence has nothing after it, and an event can come as soon as the routes are at rest.
     if (course && !course.after_at) return row.during?.lost > 0 ? worst() : instants().at(-1).exact;
     const last = row.simulated ?? row.after;
@@ -187,7 +188,7 @@ export function mount(host, app) {
     if (healthy) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? crowded() ? text.when.beforePeriod : text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
+    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? crowded() ? text.when.beforePeriod : text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence && instants().length ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.after_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now) - origin(), units.time)), walk(1, "›", text.later)) : "");
@@ -285,7 +286,7 @@ export function mount(host, app) {
     const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) }, readingText(course.volume, one => volume(one, units.rate, units.time)))) : "";
     return element("div", { class: "figures" }, course?.whole_run ? lost : "", metric("loss_after", readingText(readings.after, percent)),
       stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : readingText(readings.during, percent)),
-      differs(row) ? metric("loss_simulated", percent(simulated.share)) : "",
+      differs(row) ? metric("loss_simulated", readingText(readings.simulated, percent)) : "",
       course ? metric("convergence", several() && !course.part ? text.notRecorded : readingText(readings.convergence, one => time(one, units.time))) : "", placed, base > 0 ? metric(least, percent(base)) : "",
       course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", app.state.case_walk ? frequency(known.walk?.often) : "");
   }
@@ -313,7 +314,7 @@ export function mount(host, app) {
       ...row.stretch ? [[metricName("case_stretch", { share }), text.times(row.stretch)]] : [],
       ...row.during?.interval ? [[metricName("loss_before"), span(row.during.interval)]] : [],
       ...row.after?.interval ? [[metricName("loss_after"), span(row.after.interval)]] : [],
-      ...row.simulated && !differs(row) ? [[metricName("loss_simulated"), percent(row.simulated.share)]] : [],
+      ...row.simulated && !differs(row) ? [[metricName("loss_simulated"), readingText(row.readings.simulated, percent)]] : [],
       ...course ? [[text.simulatedTime, course.complete ? time(simulated(course), units.time) : text.ofTime(time(simulated(course), units.time), time(course.horizon, units.time))]] : [],
       ...course?.static?.after ? [[text.when.after, element("a", { href: app.href("case", { record: app.state.record, ...place(course.static), ...pick(app.state, compared) }) }, text.twin(course.static.question, percent(course.static.after.share)))]] : [],
       ...factors?.total === 1 ? [[text.factors.demand, text.factors.of(factors.rows[0].address, quantityText(factors.rows[0].factor, "ratio"))]] : row.draw?.traffic ? [[text.factors.demand, text.factors.traffic(quantityText(row.draw.traffic, "ratio"))]] : [],

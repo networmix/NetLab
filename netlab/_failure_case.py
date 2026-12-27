@@ -976,6 +976,10 @@ class Failures:
         followed = None if failure is None else failure.timed
         if followed is None:
             return None
+        assert failure is not None
+        if failure.case is not None and followed.start == followed.end:
+            # The run stopped before it covered any time, and the placement answers.
+            return None
         periods = followed.run.convergence_periods
         place = None
         if periods and len(periods) > 1 and not whole:
@@ -1159,6 +1163,7 @@ class Failures:
             },
             # What is lost at the time of its last loss without the failure.
             "base": _number(self._base(listed, one, "after")),
+            "held": self._held_without(one) if one.healthy else None,
             "loss_recorded": one.loss_recorded,
             "stretch": None if one.stretch is None else _number(one.stretch),
             # Each of its `cause_sets` is a run of its own, and all have to be there.
@@ -1422,7 +1427,9 @@ class Failures:
                         for period in periods
                         if (value := period.get(f"peak_{phase}")) is not None
                     ]
-                    curve[one.position] = one.timed.over_periods(shares, recorded)
+                    curve[one.position] = one.timed.over_periods(
+                        shares, recorded, "no_time" if phase == "after" else "no_change"
+                    )
         volumes = {
             one.position: PartReading(quantity, one.timed.run.gap)
             if quantity is not None
@@ -1592,8 +1599,7 @@ class Failures:
             "units": {"rate": listed.rate_unit, "time": listed.time_unit},
             "healthy": None
             if listed.healthy is None
-            else self._row(listed, listed.healthy, named)
-            | {"held": self._held_without(listed.healthy)},
+            else self._row(listed, listed.healthy, named),
             "rows": [self._row(listed, one, named) for one in found[:limit]],
             "found": len(found),
             "rest": combine_readings("largest", rest).view() if rest else None,
@@ -1649,8 +1655,7 @@ class Failures:
             "row": {**row, "fullest": fullest_view(one.case, self.topology)},
             "healthy": None
             if listed.healthy is None
-            else self._row(listed, listed.healthy, named)
-            | {"held": self._held_without(listed.healthy)},
+            else self._row(listed, listed.healthy, named),
             "is_healthy": one.healthy,
             "limits": None
             if one.case is None or listed.type != "placement"
@@ -2351,7 +2356,7 @@ class Failures:
         healthy = listed.healthy
         if one.healthy:
             return None
-        if course is None:
+        if course is None or not course.instants:
             return None if healthy is None else Reference("static", healthy=healthy)
         calm = self._control(listed, one)
         if calm is not None:

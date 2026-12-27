@@ -1107,10 +1107,10 @@ def time_run_view(
         windows = routing_periods(chosen, chosen.recovery) if unfinished else ()
         latest = {start: at for start, at, *_ in windows or () if at > start}
         lasted = [
-            at - item["start"].amount
+            rested - item["start"].amount
             for item in window
             if (
-                at := item["settled"].amount
+                rested := item["settled"].amount
                 if item["settled"]
                 else latest.get(item["start"].amount)
             )

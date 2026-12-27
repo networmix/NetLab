@@ -35,6 +35,8 @@ demands:
 failures:
   cut: {links: "**", any: 1}
   hub: {links: bc}
+  one: {links: ab}
+  two: {links: cd}
 questions:
   timed:
     type: loss_over_time
@@ -50,8 +52,9 @@ _KEPT = TimeSelection(delivery=True, recovery=True)
 def solve(tmp_path, monkeypatch):
     """Publish a model, with runs that stop after ``budget`` events."""
 
-    def solved(budget=None, kept=_KEPT, quiet=False, **questions):
+    def solved(budget=None, kept=_KEPT, quiet=False, demands=None, **questions):
         model = yaml.safe_load(_MODEL)
+        model["demands"] |= demands or {}
         model["questions"] = questions or model["questions"]
         if quiet:
             for demand in model["demands"].values():
@@ -206,3 +209,93 @@ def test_a_comparison_says_what_the_second_run_knows_and_whose_window_is_short(s
     assert theirs["during"]["bound"] == "at_least"
     kinds = {_said(row["their_after"])[2] for row in listed["rows"] if row["case"]}
     assert kinds == {None, "stopped"}
+
+
+def _outages(*events, horizon=400):
+    return {
+        "type": "loss_over_time",
+        "demands": "**",
+        "horizon": horizon,
+        "outages": [{"failures": name, "start": at} for name, at in events],
+    }
+
+
+def test_a_case_is_compared_with_the_same_moment_without_its_failure(solve):
+    explorer = RunExplorer(solve())
+    listed = explorer.failures(question="timed")["list"]
+    assert listed["healthy"]["held"] == "outages"
+    case = listed["rows"][0]["case"]
+    # The outage at 150 ms is no part of this failure, and nothing is lost before it.
+    first = explorer.failure("timed", run=case, at="0")
+    assert (first["reference"]["kind"], first["reference"]["loss"]["share"]) == (
+        "control",
+        0,
+    )
+    assert first["reference"]["course"] == [{"start": 0, "end": 150, "share": 0}]
+    second = explorer.failure("timed", run=case, at="150")
+    assert second["reference"]["kind"] == "before"
+    moment = explorer.failure_moment("timed", run=case, at="after", event="150")
+    assert moment["reference"] == "before"
+
+
+def test_the_loss_of_a_list_without_failures_is_that_at_the_time_of_each_row(solve):
+    run = solve()
+    summary = RunExplorer(run).failures(question="timed")["lists"][0]["summary"]
+    control = next(one for one in run["timed"].time_studies[0].runs if one.control)
+    last = control.traffic[-1]
+    share = float(sum(one.amount for one in last.loss.values()) / last.offered.amount)
+    assert summary["after"]["base"] == pytest.approx(share) and share > 0
+    # The greatest losses of the rows come at different times, so no one number holds.
+    assert summary["during"]["base"] is None
+
+
+def test_recovery_counts_from_the_event_that_took_the_route(solve):
+    run = solve(
+        demands={"bronze": {"source": "C", "destination": "D", "rate": 1}},
+        crowd=_outages(("one", 100), ("two", 130)),
+    )
+    time = RunExplorer(run).failure("crowd", run=0, at="100")["time"]
+    recovery = {one["leaf"][0]: one["recovery_time"] for one in time["flows"]["rows"]}
+    assert (recovery["bronze"], recovery["gold"]) == (50, 80)
+
+
+def test_an_event_right_after_convergence_leaves_no_time_after_it(solve):
+    explorer = RunExplorer(solve(edge=_outages(("one", 100), ("two", 150))))
+    first = explorer.failure("edge", run=0, at="100")
+    readings, time = first["row"]["readings"], first["time"]
+    assert readings["convergence"]["value"] == first["row"]["settled"] == 50
+    assert readings["after"]["gap"]["kind"] == "no_time"
+    assert (time["after_at"], time["after"]) == (None, None)
+    assert {one["unknown"] for one in time["flows"]["rows"]} == {"no_time"}
+    with pytest.raises(ValueError, match="next event"):
+        explorer.failure_moment("edge", run=0, at="after", event="100")
+    # The run says the same of that period, and an interval that cuts it says so.
+    whole = explorer.time_screen(question="edge", run=0, event_order="time")
+    rows = {row["start"]["exact"]: row for row in whole["events"]["rows"]}
+    row = rows["100/1"]
+    assert (row["gaps"]["after"], row["peak_after"]) == ("no_time", None)
+    assert row["duration"]["approx"] == 50
+    part = explorer.time_screen(question="edge", run=0, start="250", end="300")
+    (row,) = part["events"]["rows"]
+    assert row["gaps"] == {"during": "outside", "after": None}
+
+
+def test_the_network_after_convergence_begins_where_its_loss_stays(solve):
+    # Without an outage of its own, the link that fails later is a second event.
+    run = solve(edge=_outages(("one", 100), ("two", 250)))
+    time = RunExplorer(run).failure("edge", run=0, at="100")["time"]
+    assert time["settled"] == time["after"] == 150
+    assert float(Fraction(time["after_at"])) <= time["after"]
+
+
+def test_run_and_case_have_one_convergence_time(solve):
+    for horizon in (300, 45):
+        explorer = RunExplorer(solve(timed=_timed(horizon)))
+        rows = explorer.failures(question="timed")["list"]["rows"]
+        for row in rows:
+            case = explorer.failure("timed", run=row["case"])
+            screen = explorer.time_screen(question="timed", run=row["case"])
+            found, said = case["row"]["readings"]["convergence"], screen
+            lasted = said["convergence_time"]
+            assert found["value"] == (None if lasted is None else lasted["approx"])
+            assert (found["bound"] == "exact") != said["convergence_at_least"]

@@ -242,7 +242,7 @@ def test_an_address_of_a_run_opens_that_run_and_a_case_says_which_it_took(tmp_pa
         assert moment["at"] == "0"
         if question == "both" and found["row"]["causes"]:
             assert found["time"]["settled"] is not None
-            settled = found["time"]["settled_at"]
+            settled = found["time"]["after_at"]
             assert explorer.failure_moment(**asked, at=settled)["at"] == settled
         for place in (found["previous"], found["next"]):
             assert place is None or (place["question"], place["study"]) in (

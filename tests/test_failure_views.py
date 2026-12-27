@@ -143,11 +143,11 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
         (0, 3, {"down": 8}),
         (3, 20, {"capacity": 2}),
     ]
-    assert time["volume"] == 3 * 8 + 17 * 2
+    assert time["volume"] == {"value": 58, "bound": "exact", "gap": None}
     assert time["whole_run"] is None
     assert time["duration"] == 20 and time["has_convergence"]
     assert time["worst_at"] == "0"
-    assert time["settled_at"] == "3"
+    assert (time["after_at"], time["after"]) == ("3", 3)
     assert [(part["share"], part["loss_shares"]) for part in time["course"]] == [
         (1, {"down": 1}),
         (0.25, {"capacity": 0.25}),
@@ -467,7 +467,8 @@ def test_a_run_without_its_delivery_does_not_say_what_was_lost(tmp_path, small):
     assert (row["after"]["share"], row["settled"]) == (0.25, 3)
     assert listed["lists"][0]["summary"]["loss_recorded"] is False
     time = explorer.failure("static", case=row["case"])["time"]
-    assert (time["volume"], time["flows"], time["course"]) == (None, None, [])
+    assert (time["volume"]["value"], time["flows"], time["course"]) == (None, None, [])
+    assert time["volume"]["gap"]["kind"] == "not_recorded"
     for at in ("0", "3"):
         view = explorer.failure_moment("static", case=row["case"], at=at)
         assert (view["demands"], view["nodes"], view["places"]) == (None, None, None)
