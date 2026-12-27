@@ -176,7 +176,7 @@ def drawing(
 
     `names` has the file of each source that was read from a copy.
     """
-    from netlab_model import failure_policy
+    from netlab_model import failure_policy, fraction_text
 
     from netlab import topology
     from netlab.views import (
@@ -233,7 +233,11 @@ def drawing(
             forward, reverse = network.wire_summary(wire).directions
             if compare_capacity:
                 capacities.append(
-                    (*wire, str(forward.capacity.amount), str(reverse.capacity.amount))
+                    (
+                        *wire,
+                        fraction_text(forward.capacity.amount),
+                        fraction_text(reverse.capacity.amount),
+                    )
                 )
             yield forward.capacity.amount
 
