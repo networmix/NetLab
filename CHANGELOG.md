@@ -377,6 +377,11 @@ and with `random_failures` over time.
   records](docs/python.md#run-model-jobs-in-python).
 - **Report of a running study**: the `published` event of `run_jobs` has the `report` of
   the study with the questions that its metrics read.
+- **Selections**: `netlab.views.selection_counts` gives the number of elements that the
+  selections of domains, demands, failures, questions and health policies take, and
+  `attribute_value_counts` the texts and flags in the attributes of a network with their
+  frequencies. See [Inspect a prepared
+  topology](docs/python.md#inspect-a-prepared-topology).
 - **Recipe preview**: `preview` can build through a selected step, reuse completed steps,
   report progress and cancel a running build. See [Build a recipe prefix and resume
   it](docs/python.md#build-a-recipe-prefix-and-resume-it).
