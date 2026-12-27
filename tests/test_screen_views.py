@@ -24,6 +24,7 @@ from netlab._screen_data import (
     unpack_summary,
 )
 from netlab._screen_study import ScreenConflict, ScreenRecordConflict, ScreenStudy
+from netlab._screen_table import Column, _summary
 from netlab._view_topology import record_links
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
@@ -817,6 +818,26 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         table_view(
             study, selection=selection, cursor=page["next"], sort=[{"key": "lost"}]
         )
+
+
+def test_demand_mean_counts_only_runs_with_a_weighted_reading():
+    column = Column("offered", "Offered", "metric", "mean_per_run")
+    rows = [
+        {
+            "row": run,
+            "offered": Reading(Fraction(offered), "Gb/s"),
+            "weight": Reading(Fraction(weight)),
+            "weight_kind": "occurrences",
+        }
+        for run, offered, weight in [("a", 6, 3), ("b", 5, 1), ("c", 99, 0)]
+    ]
+    average = _summary(rows, [column], run_count=6)["offered"]
+    assert average.value == Fraction(11, 2)
+    assert average.recording_label() == "2 of 6 runs"
+    zero = {**rows[1], "offered": Reading(Fraction(0), "Gb/s")}
+    average = _summary([rows[0], zero], [column], run_count=6)["offered"]
+    assert average.value == 3
+    assert average.recording_label() == "2 of 6 runs"
 
 
 def test_table_aggregates_report_incomplete_readings(checked):

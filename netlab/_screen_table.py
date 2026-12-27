@@ -11,9 +11,11 @@ from fractions import Fraction
 from functools import lru_cache
 from hashlib import sha256
 from io import StringIO
+from itertools import chain, repeat
 from statistics import median
-from typing import Any
+from typing import Any, cast
 
+from ._combined import PartReading, ReadingGap, combine_readings
 from ._link_label import link_label
 from ._screen_data import (
     DISPLAY,
@@ -1189,6 +1191,7 @@ def _summary(
                 excluded.add(reading.reason)
             else:
                 missing[reading.reason or "reading-unavailable"] += 1
+        per_run = column.aggregate == "mean_per_run"
         recording = (
             (len(readings), len(readings) + sum(missing.values())) if missing else None
         )
@@ -1196,6 +1199,8 @@ def _summary(
             tuple(sorted(missing.items())) if missing.keys() != {"not-recorded"} else ()
         )
         if not readings:
+            if per_run:
+                recording = (0, run_count)
             units = _units_in(rows, column.key)
             reasons = missing or excluded
             reason = None
@@ -1209,6 +1214,7 @@ def _summary(
                 reason=reason,
                 recording=recording,
                 omissions=omissions,
+                recording_unit="runs" if per_run else None,
             )
             continue
         units = {unit for unit, _, _ in readings}
@@ -1276,11 +1282,18 @@ def _summary(
                         )
                         / weight
                     )
-            value = (
-                sum(values_by_run, Fraction()) / run_count
-                if values_by_run and run_count
-                else None
+            known = combine_readings(
+                "mean",
+                chain(
+                    map(PartReading, values_by_run),
+                    repeat(
+                        PartReading(None, ReadingGap("not_recorded")),
+                        run_count - len(values_by_run),
+                    ),
+                ),
             )
+            value = cast(Fraction | None, known.value)
+            recording = known.known, known.total
         else:
             value = median(values)
         output[column.key] = Reading(
@@ -1293,6 +1306,7 @@ def _summary(
                 (row[column.key].digits or 0 for _, _, row in readings), default=0
             )
             or None,
+            recording_unit="runs" if per_run else None,
         )
     return output
 
@@ -2208,6 +2222,7 @@ def table_view(
             dict(
                 choices=choices,
                 missing_count=sum(entry.get("cases", 1) for entry in missing),
+                missing_omitted=sum(entry.get("cases", 1) for entry in missing[25:]),
                 offset=offset,
                 previous=f"{tag}:{max(0, offset - limit)}" if offset else None,
             )
