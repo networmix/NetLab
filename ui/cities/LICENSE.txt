@@ -1,0 +1,14 @@
+netlab_ui/static/next/map/cities.json
+
+Cities: GeoNames, https://www.geonames.org
+Licensed under Creative Commons Attribution 4.0 International,
+https://creativecommons.org/licenses/by/4.0/
+Changed: the list has only cities with at least 15,000 inhabitants or an
+administrative seat, without parts of cities and abandoned places. Of each it
+keeps the name in ASCII letters, the region and country, the coordinates rounded
+to 0.01 degrees and the population rounded to thousands. The data come without
+any warranty.
+
+Airports: OurAirports, https://ourairports.com/data/
+Dedicated to the public domain. The list has only airports with scheduled
+flights.
