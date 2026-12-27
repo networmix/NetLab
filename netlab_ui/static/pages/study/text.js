@@ -11,7 +11,7 @@ export const text = {
   questionTabs: { healthy: "Network without failures", placement: "Traffic under failures", time: "Network over time", growth: "Traffic growth", unanswered: "Unanswered" },
   studyRows: {
     design: "Design", findCase: "Find a failure", findDemand: "Find a demand", csv: "CSV",
-    caseColumns: { name: "Failed", kind: "Kind of failure", occurrences: "Times", path_share: "Lost for lack of a route", loss_share: "Lost traffic in one case" },
+    caseColumns: { name: "Failed", kind: "Kind of failure", occurrences: "Times", path_share: "No path", loss_share: "Lost traffic in one case" },
     demandColumns: { most: "Most lost in one case", loss: "Lost on average" },
     allDemands: "All demands", noRows: "No rows match the selection", pages: "Pages", previous: "Previous", next: "Next",
     reload: "Reset table", page: (start, end, total) => `${start}–${end} of ${total}`,
@@ -57,7 +57,7 @@ export const text = {
     coverage: (shown, total) => `${shown} of ${total} participants on the map · A shared mark shows the largest participation`,
     mark: (name, part, alone) => `${name} · ${part} of all loss · ${alone} as sole cause`,
     boundary: (point, established) => [point, established ? "Established boundary" : "Possible boundary"].filter(Boolean).join(" · ") },
-  profile: { title: design => `Loss by kind and case · ${design}`, capacity: "Capacity", path: "No path", undivided: "Loss without a breakdown",
+  profile: { title: design => `Loss by kind and case · ${design}`, capacity: "Not enough capacity", path: "No path", undivided: "Loss without a breakdown",
     unanswered: share => `${share} of cases without an answer`, bar: (kinds, width, height) => `${kinds || "Other cases"} · ${width} of cases · Loss ${height}`,
     area: (share, same, runs) => `${share} of all offered traffic across ${runs} ${runs === 1 ? "run" : "runs"}${same ? "" : " · Bar heights use the mean offered traffic"}` },
   loss: { title: "What loses the traffic", noAnswer: question => `${question} has no answer about loss`, whole: (lost, offered, runs) => [`${lost} of ${offered}`, runs].filter(Boolean).join(", "), together: points => `all ${points} together`, failed: "Failed", cases: "Cases", casesTip: "The share of all cases in which this failed.", worst: "Largest loss in one case", noFailure: "Lost without failures", unknown: "Lost with an unknown cause", unanswered: "Cases without an answer",

@@ -8,6 +8,7 @@ import { apart, comparison, least, leftOut, networkDifferences, pairedReadings }
 import { added, limits } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
+import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
 import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
 import { caseOf, csvName } from "../../../netlab_ui/static/pages/tables/page.js";
@@ -274,6 +275,16 @@ test("side-by-side readings keep each number under its own case and plan", () =>
   const values = result.find("tbody")[0].find("td");
   assert.deepEqual(values.map(one => one.textContent), ["237 kb/s", "144 kb/s"]);
   assert.equal(result.find("caption")[0].textContent, "100Traffic rounded by 1/4 and 1 kb/s");
+});
+
+test("a loss in one case of a demand is not called an average", () => {
+  const columns = [{ key: "case", label: "Case" }, { key: "loss", label: "Loss", kind: "metric", unit: "Gb/s" }];
+  const amount = { exact: "5", approx: 5, unit: "Gb/s" };
+  const heads = (table, state) => rowsPanel({ table, columns, sort: [], total: 1, offset: 0, runs: { used: 1, planned: 1 }, rows: [{ case: 1, demand: "a", loss: amount }] },
+    state, { open: () => null, href: () => "#", move() {}, find() {}, save: null }).filter(one => one instanceof Node)
+    .flatMap(one => one.find("thead")).flatMap(one => one.find("th")).map(one => one.textContent);
+  assert.deepEqual(heads("demands", { tab: "demands", demand: "a" }), ["Case", "LossGb/s"]);
+  assert.deepEqual(heads("demand_summary", { tab: "demands" }), ["Lost on averageGb/s"]);
 });
 
 test("the network comparison names different seeds and joins matching row details", () => {

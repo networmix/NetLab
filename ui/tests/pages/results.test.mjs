@@ -10,6 +10,7 @@ import { metricText } from "../../../netlab_ui/static/metrics/text.js";
 import { exactNumber, percent, ticks, time, timeAtMost, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { text as caseText } from "../../../netlab_ui/static/pages/case/text.js";
+import { text as studyText } from "../../../netlab_ui/static/pages/study/text.js";
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "../../../netlab_ui/static/pages/case/panels.js";
 import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
@@ -250,7 +251,7 @@ test("a case without time names the reasons of its loss, also when only the whol
   assert.match(said, /A → D808No path or Not enough capacity/);
 });
 
-test("a cause of loss has one word on Case, on Run and among the metrics", () => {
+test("a cause of loss has one word on Case, Run and Study and among the metrics", () => {
   const { causes } = caseText, recorded = ["capacity", "down", "drop", "hard_drain", "loop", "no_route"];
   for (const cause of recorded) {
     const legend = shown([lossLegend({ causes: [{ cause, volume: { exact: "4", approx: 4, unit: "Gb" } }] }, () => "4 Gb")]);
@@ -258,6 +259,8 @@ test("a cause of loss has one word on Case, on Run and among the metrics", () =>
   }
   assert.equal(new Set(Object.values(causes)).size, Object.keys(causes).length);
   for (const id of ["lost_path", "lost_capacity"]) assert.equal(metricText(id).name, causes[id]);
+  assert.equal(studyText.studyRows.caseColumns.path_share, causes.lost_path);
+  assert.deepEqual([studyText.profile.path, studyText.profile.capacity], [causes.lost_path, causes.lost_capacity]);
 });
 
 const capacity = { exact: "60/1", approx: 60, unit: "Gb/s" }, wire = (name, a, b, ...cables) => ({ identity: [name, a, b], carriers: cables.map(address => ({ address })), directions: [{ capacity }, { capacity }] });

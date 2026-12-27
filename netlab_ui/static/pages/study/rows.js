@@ -71,7 +71,7 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
   const changePage = cursor => move({ cursor, snapshot: found.snapshot });
   const line = found.rows.length ? words.page(found.offset + 1, found.offset + found.rows.length, found.total) : words.noRows;
 
-  const labels = cases ? words.caseColumns : words.demandColumns;
+  const labels = cases ? words.caseColumns : direct ? {} : words.demandColumns;
   const maxima = Object.fromEntries(["loss_share", "loss"].map(key => [key, Math.max(0, ...found.rows.map(row => row[key]?.approx ?? 0))]));
   function cell(row, column) {
     const key = column.key, value = row[key];

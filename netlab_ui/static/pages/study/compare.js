@@ -225,7 +225,7 @@ export function leftOut(answer) {
 
 // The quantities of a question, with the run and coverage they refer to.
 const quantities = {
-  offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Demand multiplier",
+  offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Largest scale",
   lost_volume: "Lost volume", worst_loss: "Worst loss rate", time_with_loss: "Time with loss", convergence: "End of convergence",
 };
 const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };

@@ -139,15 +139,20 @@ At 150 kb/s the network delivers everything after any of the failures. At 306 kb
 average available bandwidth is 94%, and in 90% of the cases about 80% of the traffic or
 more arrives. These are medians of the five seeds.
 
-**Baseline** chooses the variant with which the others are compared, seed by seed. The
-other tabs depend on what the study asks:
+**Overview** has a column for each variant, with the ratio to the baseline beside each
+value. **More metrics** shows every metric that the study has, such as the bandwidth at
+90%, and **Baseline**, which chooses the variant with which the others are compared, seed
+by seed. The other tabs depend on what the study asks. The last three are links under
+**More metrics**:
 
 | Tab | Shows | Needs |
 | --- | --- | --- |
+| **Cases** | The failures of a variant, how often each was drawn and what it loses | A question with failures |
+| **Demands** | The demands by the traffic that they lose on average | A question with failures |
+| **Equipment** | Cost and power by part | Equipment with prices and the metric **Cost and power** |
 | **Distribution** | A metric over all cases, and the share of the cases that miss a limit | A question with failures or drawn demand |
 | **Loss** | The failed elements by the traffic that was lost with them | A question with failures |
 | **Growth** | How far the traffic can grow, and which links limit it | A question **Traffic growth limit** and its metric |
-| **Equipment** | Cost and power by part | Equipment with prices and the metric **Cost and power** |
 
 Follow a number to the rows behind it. **Tables** has all cases, demands, runs and link
 loads. You can filter and sort a column, group the rows, set one dimension as columns with
@@ -168,10 +173,10 @@ study and choose the second under **Compare with**.
 **Overview** says what differs between the networks, here `capacity of 2 links`, and
 **Differences by row** names the runs. Below each median stands that of the second study,
 with the difference of the first study from it in brackets. The larger links help at 306
-kb/s: in 90% of the cases 84.0% of the traffic or more arrives, and 79.8% without them.
-At 150 kb/s nothing was lost before either. In the chart the dashed curves are those of
-the second study. Below the comparison it has a table of its own, where **Its question**
-and **Its variant** choose what to show.
+kb/s: **More metrics** says that in 90% of the cases 84.0% of the traffic or more arrives,
+and 79.8% without them. At 150 kb/s nothing was lost before either. In the chart the
+dashed curves are those of the second study. Below the comparison it has a table of its
+own, where **Its question** and **Its variant** choose what to show.
 
 There is a difference only between answers that mean the same. The questions can have
 different names, but must have the same definition, and the runs need the same seeds,
