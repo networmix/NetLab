@@ -59,6 +59,7 @@ _POST_ROUTES = {
     "/api/v1/screens/variants": "screen_variants",
     "/api/v1/screens/case": "screen_case",
     "/api/v1/screens/record": "screen_record",
+    "/api/v1/screens/inputs": "screen_inputs",
     "/api/v1/screens/run": "screen_run",
     "/api/v1/screens/prepare-case": "prepare_case",
     "/api/v1/screens/table": "screen_table",

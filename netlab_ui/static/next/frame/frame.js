@@ -6,6 +6,7 @@ import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
 import { createJobs, outcome } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
+import { createInputVersions } from "./record.js";
 import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
 import { createSend } from "./send.js";
@@ -19,10 +20,11 @@ export async function openFrame(root, { transport, files, pages }) {
   const request = patient(transport.request), draft = createDraft(), known = new Map(pages.map(one => [one.id, one])), open = new Map();
   const header = element("header", { class: "top" }), host = element("main", { class: "pages" });
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
+  const inputVersions = createInputVersions(), showsVersions = new Set(["results", "study", "case"]);
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))]);
   const last = {};  // The address that a section showed last, so that its tab returns to it.
   const stage = createStage(request, staged);
-  let followed = null, loading = false;
+  let followed = null, loading = false, versionsPlace = null;
 
   const app = {
     request, download: transport.download, stream: transport.stream, files, draft,
@@ -125,6 +127,7 @@ export async function openFrame(root, { transport, files, pages }) {
     }
     hideTip();
     const covers = again || other || next.id !== shown?.page, target = { page: next.id, state: said.state, address: location.hash, covers };
+    if (other || !showsVersions.has(next.id)) inputVersions.clear();
     // A dialog is about the page and the file that it was opened on.
     if (covers) for (const sheet of document.querySelectorAll("dialog[open]")) sheet.close();
     if (!open.has(next.id)) open.set(next.id, load(next.id).catch(error => { open.delete(next.id); throw error; }));
@@ -137,6 +140,16 @@ export async function openFrame(root, { transport, files, pages }) {
         if (!said.state.record && !said.state.file) visit.opened();
         const refused = await visit(made.show(said.state, visit, { again }));
         if (refused && shown && !back) throw new Error(refused);
+        const path = said.state.record;
+        if (stage.place !== versionsPlace && path && showsVersions.has(next.id)) {
+          const file = files.project.inventory.find(one => one.name === path);
+          if (file?.kind === "run" || file?.kind === "plan") {
+            versionsPlace = stage.place;
+            const reading = createVisit(request);
+            versionsPlace.addEventListener("abort", reading.end, { once: true });
+            inputVersions.read(file, reading);
+          }
+        }
       });
       if (!done) return;
     } catch (error) {
@@ -301,7 +314,7 @@ export async function openFrame(root, { transport, files, pages }) {
   });
 
   watchTips();
-  root.append(header, notice, host, footer);
+  root.append(header, notice, inputVersions.root, host, footer);
   if (files.project.startup_notice) say(files.project.startup_notice);
   const launch = files.project.launch_file;
   if (!location.hash && launch) {

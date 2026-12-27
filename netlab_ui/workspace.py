@@ -9,6 +9,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from difflib import unified_diff
 from hmac import digest as keyed_digest
 from importlib import import_module
 from json import dumps
@@ -68,6 +69,7 @@ _OBJECT_OPTIONS = _PAGE | {"query", "sites", "route", "through"}
 _FACT_OPTIONS = _PAGE | {"focus"}
 _SECTION = frozenset({"section"})
 _ROUTE_ENDS = frozenset({"source", "destination"})
+_COMPARE_INPUT_BYTES = 128 * 1024
 
 
 def _unknown(what: str) -> WorkspaceError:
@@ -1909,6 +1911,168 @@ class Workspace:
                     None if path is None else self._study_source_id(project, path)
                 )
         return reply
+
+    def screen_inputs(self, body: object) -> dict:
+        """Check today's files against the inputs named by a run or study plan."""
+        request = _body(body, {"id"}, {"compare"})
+        compare = _text(request["compare"]) if "compare" in request else None
+        with self._changed:
+            project = self._project
+            entry = self._entry(request["id"], "run", "plan")
+            artifact = self._artifact(project, entry.relative)
+            plan = self._screen_plan
+        if entry.kind == "plan":
+            if compare is not None:
+                raise WorkspaceError(
+                    "The plan has input revisions without source text."
+                )
+            if plan is None or plan["artifact"] != artifact:
+                plan = inspect(
+                    "plan",
+                    artifact,
+                    closing=self._closing,
+                    readers=self._screen_readers,
+                )["screen"]
+            return self._input_changes(project, artifact, plan["input_files"])
+        with self._run_reader(project, entry.relative, artifact.parent) as opened:
+            assert opened is not None
+            session, _ = opened
+            summary = session.summary
+            revision = session.revision
+        identity = summary["identity"]
+        source = summary["source"]
+        facts = ([source] if source else []) + identity["inputs"]
+        versions = self._input_changes(
+            project, artifact, facts, model=identity["model"]
+        )
+        if compare is None:
+            return versions
+        change = next(
+            (one for one in versions["changes"] if one["name"] == compare), None
+        )
+        if change is None or not change["can_compare"]:
+            raise WorkspaceError("Recorded source text is unavailable.")
+        with self._run_reader(
+            project, entry.relative, artifact.parent, revision
+        ) as opened:
+            assert opened is not None
+            session, stop = opened
+            text = session.reader.case(
+                {
+                    "view": "recorded_input_text",
+                    "sha256": identity["model"],
+                    "limit": _COMPARE_INPUT_BYTES,
+                },
+                cancel=stop.is_set,
+            )["text"]
+        relative = tuple(compare.split("/"))
+        with self._changed:
+            self._check_artifact(project, artifact)
+            current = project.read(relative, _COMPARE_INPUT_BYTES)
+        if f"sha256:{digest(current)}" != change["current"]:
+            raise WorkspaceError(
+                "The input changed. Reopen it before comparing.",
+                code="conflict",
+                status=409,
+            )
+        try:
+            live = current.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise WorkspaceError("The current input is not UTF-8 text.") from error
+        if text is None:
+            raise WorkspaceError("Recorded source text is unavailable.")
+        # Keep detailed comparisons bounded even for files with many short lines.
+        if text.count("\n") + live.count("\n") > 4000:
+            raise WorkspaceError("The input has too many lines to compare here.")
+        return {
+            "diff": "".join(
+                line
+                if line.endswith("\n")
+                else line + "\n\\ No newline at end of file\n"
+                for line in unified_diff(
+                    text.splitlines(keepends=True),
+                    live.splitlines(keepends=True),
+                    fromfile="Recorded",
+                    tofile="Current",
+                )
+            )
+        }
+
+    def _input_changes(
+        self,
+        project: ProjectFiles,
+        record: Artifact,
+        facts: Iterable[dict],
+        *,
+        model: str | None = None,
+    ) -> dict:
+        """Bind the recorded paths to readable inputs of this project."""
+        groups: dict[Path, set[str]] = {}
+        for fact in facts:
+            if fact["sha256"] is not None:
+                path = Path(normpath(fact["path"]))
+                groups.setdefault(path, set()).add(fact["sha256"])
+        entries = []
+        with self._changed:
+            self._check_artifact(project, record)
+            for path, recorded in groups.items():
+                relative = (
+                    path.relative_to(project.path).parts
+                    if path.is_absolute() and path.is_relative_to(project.path)
+                    else path.parts
+                    if not path.is_absolute()
+                    else ()
+                )
+                kind = file_kind(relative[-1]) if relative else None
+                readable = (
+                    kind in {"model", "recipe", "input", "run"}
+                    and all(map(simple_name, relative))
+                    and (
+                        self._single is None
+                        or _Entry(relative, kind) in self._entry_ids
+                    )
+                )
+                current = None
+                if readable:
+                    with suppress(OSError, WorkspaceError):
+                        current = project.artifact(relative)
+                entries.append(("/".join(relative) or path.name, recorded, current))
+        artifacts = tuple(
+            artifact for _, _, artifact in entries if artifact is not None
+        )
+        revisions = (
+            iter(
+                inspect(
+                    "input_versions",
+                    artifacts,
+                    closing=self._closing,
+                    readers=self._screen_readers,
+                )["sha256"]
+            )
+            if artifacts
+            else iter(())
+        )
+        changes = []
+        for name, recorded, current in entries:
+            revision = next(revisions) if current is not None else None
+            if recorded == {revision}:
+                continue
+            changes.append(
+                {
+                    "name": name,
+                    "recorded": sorted(recorded),
+                    "current": revision,
+                    "can_compare": (
+                        model in recorded
+                        and revision is not None
+                        and current is not None
+                        and current.stamp[2] <= _COMPARE_INPUT_BYTES
+                    ),
+                }
+            )
+        with self._changed:
+            self._check_artifact(project, record)
+        return {"changes": changes}
 
     def prepare_case(self, body: object) -> dict:
         request = _body(body, {"snapshot", "ref"}, {"axis", "failure_group"})

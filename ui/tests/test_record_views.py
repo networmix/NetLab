@@ -6,8 +6,10 @@ from copy import deepcopy
 
 import pytest
 import yaml
+from netlab_model import build_model, write_model
 
-from netlab import ModelJob, run_jobs
+from netlab import ModelJob, run_jobs, write_plan
+from netlab.study_file import read_study_file
 from netlab_ui._inspection import _render
 from netlab_ui._project_files import digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
@@ -97,6 +99,104 @@ def test_an_unknown_file_and_the_route(workspace, service):  # noqa: F811
     status, _, reply = post(service, "/api/v1/screens/record", body)
     assert status == 200
     assert json.loads(reply)["questions"][0]["name"] == "q"
+
+
+def test_record_input_versions_follow_the_checked_sources(tmp_path, service):  # noqa: F811
+    model = tmp_path / "model.yaml"
+    original = yaml.safe_dump(_MODEL).encode()
+    model.write_bytes(original)
+    library = tmp_path / "library.yaml"
+    library.write_text("vars: {unused: 10}\n")
+    record = tmp_path / "r.run.json"
+    run_jobs(
+        (ModelJob("r", model, record, libraries=(library,), workers=1),),
+        inputs=(model, library),
+    )
+
+    with closing(open_workspace(tmp_path)) as opened:
+        service.workspace = opened
+        files = {one["name"]: one["id"] for one in opened.project_view()["files"]}
+        body = json.dumps({"id": files[record.name]}).encode()
+
+        def versions():
+            status, _, reply = post(service, "/api/v1/screens/inputs", body)
+            assert status == 200
+            return json.loads(reply)["changes"]
+
+        assert versions() == []
+        current = original + b"# edited\n"
+        model.write_bytes(current)
+        assert versions() == [
+            {
+                "name": model.name,
+                "recorded": [f"sha256:{digest(original)}"],
+                "current": f"sha256:{digest(current)}",
+                "can_compare": False,
+            }
+        ]
+        model.unlink()
+        assert versions()[0]["current"] is None
+        library.write_text("vars: {unused: 20}\n")
+        assert {change["name"] for change in versions()} == {model.name, library.name}
+
+
+def test_study_and_record_check_the_recipe_input(tmp_path):
+    source = tmp_path / "study.yaml"
+    geography = tmp_path / "map.yaml"
+    geography.write_text(yaml.safe_dump({"questions": _MODEL["questions"]}))
+    source.write_text(
+        yaml.safe_dump(
+            {name: value for name, value in _MODEL.items() if name != "questions"}
+            | {
+                "recipe": [{"add": {"file": geography.name}}],
+                "study": {"metrics": ["delivered"]},
+            }
+        )
+    )
+    study = read_study_file(source, output_dir=tmp_path)
+    jobs = tuple(study.jobs)
+    batch = run_jobs(jobs, steps=study.steps)
+    assert batch.study and batch[jobs[0].row].status == "completed"
+    plan = tmp_path / "plan.json"
+    write_plan(plan, batch.study)
+    with closing(open_workspace(tmp_path)) as opened:
+        files = {one["name"]: one["id"] for one in opened.project_view()["files"]}
+        requests = [{"id": files[path.name]} for path in (jobs[0].output, plan)]
+        for request in requests:
+            assert opened.screen_inputs(request)["changes"] == []
+        geography.write_text(geography.read_text() + "# a different map\n")
+        for request in requests:
+            assert [
+                one["name"] for one in opened.screen_inputs(request)["changes"]
+            ] == [geography.name]
+        source.write_text(source.read_text() + "# after the study\n")
+        for request in requests:
+            assert {
+                one["name"] for one in opened.screen_inputs(request)["changes"]
+            } == {source.name, geography.name}
+
+
+def test_compare_uses_the_embedded_text_only_at_the_recorded_revision(tmp_path):
+    model = tmp_path / "model.json"
+    original = write_model(build_model(_MODEL), compact=True)
+    model.write_text(original)
+    record = tmp_path / "r.run.json"
+    run_jobs((ModelJob("r", model, record, workers=1),), inputs=(model,))
+    model.write_text(original.replace('"capacity":10', '"capacity":8'))
+    assert model.read_text() != original
+    with closing(open_workspace(tmp_path)) as opened:
+        request = {
+            "id": next(
+                one["id"]
+                for one in opened.project_view()["files"]
+                if one["name"] == record.name
+            ),
+        }
+        (change,) = opened.screen_inputs(request)["changes"]
+        assert change["can_compare"]
+        diff = opened.screen_inputs({**request, "compare": model.name})["diff"]
+        assert '"capacity":10' in diff
+        assert '"capacity":8' in diff
 
 
 def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path):

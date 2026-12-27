@@ -2324,6 +2324,15 @@ class RunExplorer:
         """Return ``topology_view`` of the network that the record is about."""
         return topology_view(self._failure_reader().topology)
 
+    def recorded_input_text(self, sha256: str, *, limit: int) -> dict:
+        """Return source text only when the embedded model preserves that revision."""
+        assert self._run._record is not None
+        document = self._run._record.get("provenance", {}).get("model", {})
+        text = document.get("document")
+        if document.get("sha256") != sha256 or text is None or len(text) > limit:
+            return {"text": None}
+        return {"text": text if len(text.encode("utf-8")) <= limit else None}
+
     def _failure_reader(self) -> Failures:
         from ._failure_case import Failures
         from .topology import topology
