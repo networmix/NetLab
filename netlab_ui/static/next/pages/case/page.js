@@ -7,7 +7,6 @@
 // address of the page above, such as a table of a study).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { readAddress } from "../../frame/address.js";
-import { openRecord } from "../../frame/record.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { wireKey } from "../../map/network.js";
@@ -45,7 +44,7 @@ const eventsOf = (course, unit) => course.events.map(one => [nameOf([one]), text
 /** What the address says about the failure, as numbers. */
 const asks = state => ({ question: state.question, study: Number(state.study ?? 0), ...state.run !== undefined ? { run: Number(state.run) } : state.case !== undefined ? { case: Number(state.case) } : {} });
 /** Which failure an address means. What the page shows and what it does belong to one of them. */
-export const failureKey = state => JSON.stringify([state.record, asks(state), state.failure_group ?? null]);
+export const failureKey = state => JSON.stringify([state.record, state.revision, asks(state), state.failure_group ?? null]);
 const place = ({ question, study, case: one, run }) => ({ question, study: study || null, case: one, run });
 
 /** What the map draws: numbers that the answer does not have are left out. `path` says whether the path is drawn. */
@@ -266,19 +265,18 @@ export function mount(host, app) {
     if (!record || !question || Object.values(one).some(Number.isNaN)) {
       clear();
       host.replaceChildren(upLink(app, { page: "results", state: without(state, "case", "run", ...own) }, text.back), element("p", { class: "empty" }, text.none));
-      if (record) await visit(openRecord(app, host, record, visit));
       return;
     }
-    if (record !== known.record) { clear(); host.replaceChildren(); }
-    if (!await visit(openRecord(app, host, record, visit))) return;
-    const { id } = await visit(app.files.find(record, visit)), ask = (view, more) => visit.request("/screens/record", { id, view, ...more });
+    const { id, revision } = visit.record;
+    if (record !== known.record || revision !== known.revision) { clear(); host.replaceChildren(); }
+    const ask = (view, more) => visit.request("/screens/record", { id, revision, view, ...more });
     const named = { question, study, ...one };
     const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
     // The server reads the record again when the file has changed or another one was open.
-    if (known.id !== id) {
+    if (known.id !== id || known.revision !== revision) {
       const network = await visit(ask("network"));
       clear();
-      Object.assign(known, { id, record, network });
+      Object.assign(known, { id, record, network, revision });
       map = createMap(element("div", {}), { view: network, onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
         const next = { layer: color === null ? "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
         if (Object.entries(next).some(([key, value]) => value !== looks[key])) app.move(next, { replace: true });

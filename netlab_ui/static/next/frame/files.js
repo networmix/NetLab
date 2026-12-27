@@ -7,9 +7,9 @@ export function fileAddress(kind, name) {
 }
 
 export function createFiles(transport, project) {
-  let record = null;  // The id of the record that the server has read last.
+  let record = null;  // The record that the server has read last.
   const known = path => project.inventory.find(one => one.name === path);
-  const open = async (body, visit) => { project = await visit.request("/open", body); };
+  const open = async (body, visit) => project = await visit.request("/open", body);
   const named = (name, kind) => project.files.find(one => one.name === name && (one.kind === "folder") === kind);
 
   return {
@@ -30,14 +30,21 @@ export function createFiles(transport, project) {
     },
     /** Shows a folder. */
     open: (id, visit) => open({ id }, visit),
-    /** Reads a record or a plan, and tells whether there is one at this path. */
-    async openRecord(path, visit) {
-      const found = await visit(this.find(path, visit));
-      if (!found) return false;
-      if (found.id !== record) await visit(open({ id: found.id }, visit));
-      record = found.id;
-      visit.opened();
-      return true;
+    /** The checked record or plan at this path, with the revision of the answer. */
+    async openRecord(path, visit, { expected, again } = {}) {
+      try {
+        const found = await visit(this.find(path, visit));
+        if (!found || !["run", "plan"].includes(found.kind)) return null;
+        if (again || found.id !== record?.id || expected && expected !== record.revision) {
+          const answer = await visit(open({ id: found.id }, visit));
+          record = { ...found, revision: answer.record_revision };
+        }
+        return record;
+      } catch (error) {
+        if (error.code !== "not_found") throw error;
+        if (record?.name === path) record = null;
+        return null;
+      }
     },
     /** Opens an example. The server then has another project, so its answer counts even when the person has gone on. */
     async openExample(id) {

@@ -150,6 +150,16 @@ class StudyPlan:
         """The paths of the records, in row order."""
         return tuple(job._inputs.base / job.output for job in self._jobs if job._inputs)
 
+    @property
+    def input_files(self) -> tuple[dict, ...]:
+        """Recorded input paths and revisions across the rows of the plan."""
+        files = {}
+        for row in self._study_plan_document["rows"]:
+            for fact in row["files"]:
+                key = fact["path"], fact["sha256"]
+                files.setdefault(key, dict(fact))
+        return tuple(files.values())
+
     def _require_representable(self) -> None:
         if self._unrepresentable:
             detail = "; ".join(self._unrepresentable)

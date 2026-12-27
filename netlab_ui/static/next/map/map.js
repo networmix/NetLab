@@ -139,8 +139,9 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
 
   /** A cable lies beside the links, so that both can be seen and picked. */
   function cable(group) {
-    const said = look.cable(group), thin = now.cables.length > 40, beside = isStacked() ? 0 : thin ? 3.5 : 7, parts = aside(lineOf(group.a, group.b, stack().routes), beside);
-    return pickable({ class: classes("cable", thin && "thin", isChosen(group) && "chosen", said.failed && "failed", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, said.said,
+    const said = look.cable(group), thin = now.cables.length > 40, offset = thin ? 3.5 : 7;
+    const beside = said.gap ? -offset : isStacked() ? 0 : offset, parts = aside(lineOf(group.a, group.b, stack().routes), beside);
+    return pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, said.said,
       svg("path", { class: "line", d: pathOf(parts) }), ...said.failed ? [cross(pointAt(parts, length(parts) / 2))] : []);
   }
   const drawnCables = () => showsCables() ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];

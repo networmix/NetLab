@@ -4,6 +4,7 @@ import test from "node:test";
 import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/address.js";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createFiles, fileAddress } from "../../../netlab_ui/static/next/frame/files.js";
+import { currentRecord, recordAddress } from "../../../netlab_ui/static/next/frame/record.js";
 import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
 import { up as upFromCase } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { up as upFromRun } from "../../../netlab_ui/static/next/pages/run/page.js";
@@ -32,6 +33,47 @@ test("the launch file has the same address as a file selected in the project", (
 
 test("a session key and other fragments are no addresses", () => {
   for (const fragment of ["", "#", `#${"a".repeat(43)}`, "#edit", "#/Model", "#/model/x"]) assert.equal(readAddress(fragment), null);
+});
+
+test("links within one record keep its revision and recovery opens the current file", () => {
+  const from = { record: "a.run.json", revision: "old", question: "q", case: 2, above: "#/study?record=x" };
+  for (const page of ["results", "case", "run", "study", "tables"]) {
+    const next = recordAddress({ record: from.record, question: "r" }, from);
+    assert.equal(readAddress(writeAddress(page, next)).state.revision, "old");
+    const current = currentRecord(page, from);
+    assert.equal(current.page, page === "case" ? "results" : page);
+    assert.deepEqual(readAddress(writeAddress(current.page, recordAddress(current.state, from))).state, { record: from.record });
+  }
+  assert.equal(recordAddress({ record: "b.run.json" }, from).revision, undefined);
+  assert.equal(recordAddress({ record: from.record, revision: "new" }, from).revision, "new");
+  const compared = { record: "study.plan.json", revision: "own", versus: "other.plan.json", versus_revision: "other" };
+  assert.deepEqual(currentRecord("study", compared, true), { page: "study", state: { ...compared, versus_revision: null } });
+});
+
+test("an opening reports the checked revision and can read the same path again", async () => {
+  const entry = { id: "file", name: "same.run.json", kind: "run" };
+  const project = { files: [entry], inventory: [entry] };
+  let version = "first", reads = 0;
+  const request = async (path, body) => {
+    assert.equal(path, "/open");
+    assert.deepEqual(body, { id: "file" });
+    reads++;
+    if (!version) throw Object.assign(new Error("The selected file is unavailable"), { code: "not_found" });
+    return { ...project, record_revision: version };
+  };
+  const files = createFiles({ request }, project), visit = createVisit(request);
+  assert.equal((await files.openRecord(entry.name, visit)).revision, "first");
+  assert.equal((await files.openRecord(entry.name, visit, { expected: "first" })).revision, "first");
+  assert.equal(reads, 1);
+  version = "second";
+  assert.equal((await files.openRecord(entry.name, visit, { again: true })).revision, "second");
+  assert.equal(reads, 2);
+  assert.equal((await files.openRecord(entry.name, visit, { expected: "first" })).revision, "second");
+  assert.equal(reads, 3);
+  version = null;
+  assert.equal(await files.openRecord(entry.name, visit, { expected: "second", again: true }), null);
+  assert.equal(await files.openRecord(entry.name, visit, { expected: "second" }), null);
+  assert.equal(reads, 5);
 });
 
 test("each level leads one level up and keeps the rest of the address", () => {

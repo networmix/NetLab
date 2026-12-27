@@ -5,6 +5,7 @@ import test from "node:test";
 import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/address.js";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/next/frame/files.js";
+import { readRecord } from "../../../netlab_ui/static/next/frame/record.js";
 import { createVisit, patient } from "../../../netlab_ui/static/next/frame/visit.js";
 import { pages } from "../../../netlab_ui/static/next/pages/index.js";
 
@@ -23,11 +24,15 @@ function workspace(results = "run", readTable = table, source = "model") {
     if (path === "/screens/table") resolve(readTable(names[plan]));
     else if (path === "/screens/run") resolve({ questions: [] });
     else if (path === "/source") resolve({ text: `text of ${names[id]}`, revision: id });
-    else resolve(project([{ name: names[id], status: "completed" }]));
+    else resolve({ ...project([{ name: names[id], status: "completed" }]), record_revision: id });
   }));
   const draft = createDraft(), files = createFiles({ request }, project([]));
   const app = { request, files, draft, state: {}, href: () => "#", move: (...all) => said.push(all), open: (...all) => said.push(all), say: one => said.push(one), refresh() {}, leaving: run => run(), help() {} };
-  return { app, waiting, said, visit: () => createVisit(request) };
+  const open = show => async (state, visit) => {
+    if (state.record) await readRecord(files, state, visit);
+    return visit(show(state, visit));
+  };
+  return { app, waiting, said, open, visit: () => createVisit(request) };
 }
 const table = label => ({
   table: "cases", tables: [{ key: "cases", label, available: true }],
@@ -41,8 +46,8 @@ const settled = () => new Promise(done => setTimeout(done, 5));
 for (const { id, section } of pages) {
   test(`${id}: the answer about A comes after the person has asked for B`, async () => {
     const results = id === "tables" ? "plan" : "run";
-    const { app, waiting, said, visit } = workspace(results, table, id === "input" ? "input" : "model"), mount = mounts.get(id), host = new Node("section");
-    const { show } = mount(host, app, { work }), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : `${results}.json`;
+    const { app, waiting, said, open, visit } = workspace(results, table, id === "input" ? "input" : "model"), mount = mounts.get(id), host = new Node("section");
+    const show = open(mount(host, app, { work }).show), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : `${results}.json`;
     const first = visit(), second = visit();
     const gone = assert.rejects(first(show({ [key]: `A.${end}` }, first)), { name: "AbortError" });
     await settled();
@@ -76,8 +81,8 @@ for (const { id, section } of pages) {
 const files = app => app.files.project.rows.map(row => row.name);
 
 test("tables: an old query cannot replace the table of the current plan", async () => {
-  const { app, waiting, said, visit } = workspace("plan"), { mount } = await import(page("tables")), host = new Node("section");
-  const { show, actions } = mount(host, app), first = visit(), second = visit();
+  const { app, waiting, said, open, visit } = workspace("plan"), { mount } = await import(page("tables")), host = new Node("section");
+  const tables = mount(host, app), { actions } = tables, show = open(tables.show), first = visit(), second = visit();
   const gone = assert.rejects(first(show({ record: "A.plan.json" }, first)), { name: "AbortError" });
   await settled();
   waiting.shift()();
@@ -100,10 +105,10 @@ test("tables: an old query cannot replace the table of the current plan", async 
 });
 
 test("tables: a response that fails to draw cannot be exported", async () => {
-  const { app, waiting, visit } = workspace("plan", name => ({ ...table(name), columns: null }));
+  const { app, waiting, open, visit } = workspace("plan", name => ({ ...table(name), columns: null }));
   const { mount } = await import(page("tables")), host = new Node("section");
   const { show, actions } = mount(host, app), current = visit();
-  const shown = show({ record: "A.plan.json" }, current);
+  const shown = open(show)({ record: "A.plan.json" }, current);
   await settled();
   waiting.shift()();
   await settled();
@@ -115,7 +120,7 @@ test("tables: a response that fails to draw cannot be exported", async () => {
 
 test("tables: a run named summary keeps its value and links back from Case to the current table", async () => {
   const names = ["first", "summary", "third", "fourth"];
-  const { app, waiting, visit } = workspace("plan", name => ({
+  const { app, waiting, open, visit } = workspace("plan", name => ({
     ...table(name), table: "runs", tables: [{ key: "runs", label: "Runs", available: true }],
     columns: [{ key: "row", label: "Run", kind: "dimension" },
       { key: "area", label: "Delivered", kind: "metric", display: "percent", summary_label: "mean of runs" }],
@@ -132,7 +137,7 @@ test("tables: a run named summary keeps its value and links back from Case to th
     filters: '[{"key":"area","text":"> 50%"}]', sort: '[{"key":"row","direction":"desc"}]',
     snapshot: "checked", cursor: "second/page",
   };
-  const shown = mount(host, app).show(state, current);
+  const shown = open(mount(host, app).show)(state, current);
   await settled();
   waiting.shift()();
   await settled();
@@ -147,6 +152,7 @@ test("tables: a run named summary keeps its value and links back from Case to th
   const { page: target, state: destination } = readAddress(links[1].attributes.href);
   assert.equal(target, "case");
   assert.equal(destination.record, "summary.run.json");
+  assert.equal(destination.revision, "summary");
   assert.equal(destination.case, "0");
   assert.deepEqual(readAddress(destination.above), { page: "tables", state });
   assert.equal(body.children[1].children[1].textContent, "50.00%");

@@ -3,7 +3,6 @@
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
 import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
-import { openRecord } from "../../frame/record.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { tableAddress } from "../tables/page.js";
@@ -32,7 +31,7 @@ export const parts = answer => Object.entries(text.tabs).map(([id, label]) => ({
 export function mount(host, app) {
   let drawn = null, followed = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
   const after = ({ tab, variant }) => tab === "growth" && variant ? variant : null;  // What the growth is compared with.
-  const keyOf = state => JSON.stringify([state.record, state.baseline, state.versus, state.failed, after(state)]);
+  const keyOf = state => JSON.stringify([state.record, state.revision, state.baseline, state.versus, state.versus_revision, state.failed, after(state)]);
   const asked = state => ({ ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
 
   const follow = record => { followed = record; app.move({ record }, { replace: true }); };
@@ -60,13 +59,17 @@ export function mount(host, app) {
 
   async function show(state, visit) {
     const title = [upLink(app, up(without(state, "variant")), text.back), element("h1", {}, state.record ?? text.none)];
-    const key = keyOf(state), kept = drawn?.key === key;
+    const key = keyOf(state), kept = drawn?.key === key && !drawn.answer.other_revision;
     if (kept) draw({ ...drawn, state, title });  // Another tab of the same answer is there at once.
-    else if (drawn?.state.record !== state.record && state.record !== followed) { drawn = null; host.replaceChildren(...title); }
+    else if (drawn?.answer.other_revision || (drawn?.state.record === state.record ? drawn?.state.revision !== state.revision : state.record !== followed)) {
+      drawn = null;
+      host.replaceChildren(...title);
+    }
     if (!state.record) { await visit(current(title, visit)); return; }
-    if (!await visit(openRecord(app, host, state.record, visit))) return;
     const { files } = await visit.request("/results", {});
     if (followPlan(state, files)) return;
+    const plan_revision = visit.record.kind === "plan" ? visit.record.revision : undefined;
+    const query = { ...asked(state), plan_revision };
     const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
     const before = drawn?.state.record === state.record ? null : drawn?.answer;  // The same study, before its plan stood.
@@ -79,17 +82,19 @@ export function mount(host, app) {
         await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
       }
       const began = performance.now();
-      answer = await visit.request("/screens/variants", asked(state));
+      answer = await visit.request("/screens/variants", query);
       took = performance.now() - began;
       if (!behind(before, answer)) draw({ key, state, title, files, answer, waiting: Boolean(beside) });
     }
     if (waited && followPlan(state, (await visit.request("/results", {})).files)) return;
-    if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", askedCases(state, drawn.answer)) });
+    if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), plan_revision }) });
     if (!beside) return;
     try {
-      answer = await visit.request("/screens/variants", { ...asked(state), other: beside.id });
+      answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: state.versus_revision });
+      if (!state.versus_revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
+      if (answer.other_revision) visit.compared = { ...beside, revision: answer.other_revision };
     } finally {
-      if (!visit.signal.aborted) draw({ ...drawn, answer: answer ?? drawn.answer, waiting: false });
+      if (!visit.signal.aborted) draw({ ...drawn, key: keyOf(state), answer: answer ?? drawn.answer, waiting: false });
     }
   }
 
@@ -114,7 +119,7 @@ export function mount(host, app) {
       const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], base ? written(base.variant) : "");
       baseline.addEventListener("change", () => app.move({ baseline: baseline.value }));
       const others = files.filter(one => one.name !== state.record), versus = select([["", text.noVersus], ...others.map(one => [one.name, one.name])], state.versus ?? "");
-      versus.addEventListener("change", () => app.move({ versus: versus.value || null }));
+      versus.addEventListener("change", () => app.move({ versus: versus.value || null, versus_revision: null }));
       const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
       // A choice stands only on the tabs whose numbers it changes.
       const compares = tab === "overview" && answer.metrics.length;
@@ -154,7 +159,7 @@ export function mount(host, app) {
 
     function link(ref) {
       const found = runs.find(row => row.revision === ref.record_revision)?.record;
-      return found ? app.href("case", { record: found, question: ref.question, study: ref.study_index || null, case: ref.case_index, above: app.href("study", state) }) : null;
+      return found ? app.href("case", { record: found, revision: ref.record_revision, question: ref.question, study: ref.study_index || null, case: ref.case_index, above: app.href("study", state) }) : null;
     }
 
     function growth() {

@@ -22,7 +22,7 @@ from time import monotonic
 from typing import Any
 
 from ._editor_reply import MAX_VIEW_BYTES, editor_json
-from ._project_files import MAX_SOURCE, Artifact, digest, file_kind
+from ._project_files import MAX_SOURCE, Artifact, ProjectFiles, digest, file_kind
 from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
 
@@ -434,6 +434,7 @@ def _render(operation: str, values: tuple) -> dict:
         revision = _snapshot(artifact, target)
         plan = read_plan(target)
         screen = {
+            "input_files": plan.input_files,
             "report": screen_report(
                 plan.report,
                 title=artifact.path.parent.name,
@@ -463,6 +464,34 @@ def _render(operation: str, values: tuple) -> dict:
         }
     if operation == "revisions":
         return {"sha256": [artifact.read() for artifact in values[0]]}
+    if operation == "input_versions":
+        revisions = []
+        for artifact, text_limit in values[0]:
+            revision = lines = None
+            try:
+                if text_limit and artifact.stamp[2] <= text_limit:
+                    files = ProjectFiles(artifact.root)
+                    try:
+                        if files.identity == artifact.identity:
+                            data = files.read(
+                                artifact.relative, text_limit, parent=artifact.parent
+                            )
+                            revision = digest(data)
+                            try:
+                                lines = len(data.decode("utf-8").splitlines())
+                            except UnicodeDecodeError:
+                                pass
+                    finally:
+                        files.close()
+                else:
+                    revision = artifact.read()
+                artifact.check()
+            except (OSError, WorkspaceError):
+                revision = lines = None
+            revisions.append(
+                (None if revision is None else f"sha256:{revision}", lines)
+            )
+        return {"versions": revisions}
 
     raise WorkspaceError("Unknown inspection operation.")
 

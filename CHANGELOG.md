@@ -15,6 +15,9 @@ edits, each run is saved to a new directory, and time questions with
   the rated capacity of wires carried in full, and the counts in an imported
   list. Study responses give cumulative case shares and run counts, with exact
   values for editable limits.
+- **Recorded inputs**. Results, Study and Case show which input files have
+  changed since the calculation. A comparison is available when the record
+  preserves the exact source text.
 
 - **Run**. Read the loss chart and event volumes over whole convergence periods.
   The breakdown by failed elements, AS, nodes or demands follows the time selection.

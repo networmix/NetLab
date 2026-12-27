@@ -9,6 +9,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
+from difflib import unified_diff
 from hmac import digest as keyed_digest
 from importlib import import_module
 from json import dumps
@@ -68,6 +69,8 @@ _OBJECT_OPTIONS = _PAGE | {"query", "sites", "route", "through"}
 _FACT_OPTIONS = _PAGE | {"focus"}
 _SECTION = frozenset({"section"})
 _ROUTE_ENDS = frozenset({"source", "destination"})
+_COMPARE_INPUT_BYTES = 128 * 1024
+_COMPARE_INPUT_LINES = 4000
 
 
 def _unknown(what: str) -> WorkspaceError:
@@ -80,6 +83,17 @@ def _changed_run() -> WorkspaceError:
         code="conflict",
         status=409,
     )
+
+
+def _check_record_revision(
+    expected: str | None, actual: str | None, *, code: str = "record_changed"
+) -> None:
+    if expected is not None and expected != actual:
+        raise WorkspaceError(
+            "The records changed after this link was made.",
+            code=code,
+            status=409,
+        )
 
 
 def _record_lookup_problem(
@@ -886,7 +900,7 @@ class Workspace:
 
     def _open_plan(
         self, project: ProjectFiles, path: Relative, operation: object
-    ) -> None:
+    ) -> str:
         with self._reading(operation) as stop:
             self._close_run_reader()
             with self._changed:
@@ -909,6 +923,7 @@ class Workspace:
                     "sha256": result["revision"],
                     **result["screen"],
                 }
+                return result["revision"]
 
     def _check_run_grant(self, project: ProjectFiles, job: _Job | None) -> None:
         if (
@@ -1089,8 +1104,11 @@ class Workspace:
             project = self._project
             if entry.kind == "folder":
                 self._list(entry.relative)
+        record_revision = None
         if entry.kind == "plan":
-            self._open_plan(project, entry.relative, request.get("operation"))
+            record_revision = self._open_plan(
+                project, entry.relative, request.get("operation")
+            )
         if entry.kind == "run":
             with self._changed:
                 if project is not self._project:
@@ -1102,9 +1120,14 @@ class Workspace:
                 parent,
                 cancellation=request.get("operation"),
                 remember_open=True,
-            ):
-                pass
-        return self.project_view()
+            ) as opened:
+                assert opened is not None
+                session, _ = opened
+                record_revision = session.summary["content_sha256"]
+        view = self.project_view()
+        if record_revision is not None:
+            view["record_revision"] = record_revision
+        return view
 
     def _remember_opened_run(
         self,
@@ -1281,7 +1304,13 @@ class Workspace:
             entries[_ScreenRecord(name, artifact, receipt)] = coordinates
         return entries, unavailable
 
-    def _beside_screen(self, project: ProjectFiles, id: object, own: dict) -> tuple:
+    def _beside_screen(
+        self,
+        project: ProjectFiles,
+        id: object,
+        own: dict,
+        expected_revision: str | None,
+    ) -> tuple[tuple, str]:
         """Another run of the project, to stand beside the open one: its rows and plan.
 
         A record of its own has no plan, so it is read as the open plan reads its rows.
@@ -1301,14 +1330,21 @@ class Workspace:
         key = project, artifact, digest(repr(report).encode())
         folder = entry.relative[:-1]
         if kept is not None and kept[0] == key:
-            _, planned, found, result = kept
+            _, planned, found, result, revision = kept
+            _check_record_revision(
+                expected_revision, revision, code="comparison_changed"
+            )
             with self._changed:
                 if self._planned_records(project, folder, planned) == found:
-                    return result
+                    return result, revision
         if entry.kind == "plan":
-            plan = inspect(
+            checked = inspect(
                 "plan", artifact, closing=self._closing, readers=self._screen_readers
-            )["screen"]
+            )
+            revision, plan = checked["revision"], checked["screen"]
+            _check_record_revision(
+                expected_revision, revision, code="comparison_changed"
+            )
             report, planned = plan["report"], plan["records"]
             with self._changed:
                 found = self._planned_records(project, folder, planned)
@@ -1331,13 +1367,17 @@ class Workspace:
         else:
             planned, found, receipts, unavailable = (), ({}, {}), {}, {}
             rows = [self._screen_summary(artifact, None, None, screen_report(report))]
+            revision = rows[0]["revision"]
+            _check_record_revision(
+                expected_revision, revision, code="comparison_changed"
+            )
             expected = (rows[0]["row"],)
         rows = tuple({**row, "demand_readings": None} for row in rows)
         result = rows, expected, report, receipts, unavailable
         with self._changed:
-            if project is self._project:
-                self._screen_beside = key, planned, found, result
-        return result
+            self._check_artifact(project, artifact)
+            self._screen_beside = key, planned, found, result, revision
+        return result, revision
 
     def _screen_view(
         self,
@@ -1349,6 +1389,17 @@ class Workspace:
     ) -> dict:
         from netlab.views import check_screen_request
 
+        plan_revision = other_revision = None
+        if (
+            action in {"study", "variants", "table"}
+            and isinstance(body, dict)
+            and "plan_revision" in body
+        ):
+            body = body.copy()
+            plan_revision = _text(body.pop("plan_revision"), limit=128)
+        if action == "variants" and isinstance(body, dict) and "other_revision" in body:
+            body = body.copy()
+            other_revision = _text(body.pop("other_revision"), limit=128)
         try:
             request = check_screen_request(
                 "case" if action == "prepare" else action, body
@@ -1357,7 +1408,9 @@ class Workspace:
             raise WorkspaceError(str(error)) from error
         while True:
             try:
-                return self._screen_answer(action, request, abandoned, plan_path)
+                return self._screen_answer(
+                    action, request, abandoned, plan_path, plan_revision, other_revision
+                )
             except _ScreenSelectionChanged:
                 if request.get("snapshot") is not None:
                     raise
@@ -1368,25 +1421,36 @@ class Workspace:
         request: dict,
         abandoned: Callable[[], bool] | None,
         plan_path: Relative | None,
+        plan_revision: str | None,
+        other_revision: str | None,
     ) -> dict:
         prepare = action == "prepare"
         revision = (
             request["ref"]["record_revision"] if action in {"case", "prepare"} else None
         )
+
+        def current_plan() -> dict | None:
+            plan = self._screen_plan
+            if plan_path is not None and (
+                plan is None or plan["artifact"].relative != plan_path
+            ):
+                raise WorkspaceError(
+                    "The open study changed", code="conflict", status=409
+                )
+            _check_record_revision(
+                plan_revision, None if plan is None else plan["sha256"]
+            )
+            return plan
+
         while True:
             with self._changed, self._progress:
                 project = self._project
                 job = self._job
-                screen_plan = self._screen_plan
-                if plan_path is not None and (
-                    screen_plan is None or screen_plan["artifact"].relative != plan_path
-                ):
-                    raise WorkspaceError(
-                        "The open study changed", code="conflict", status=409
-                    )
+                screen_plan = current_plan()
                 previous = self._screen_previous
                 if (
                     plan_path is None
+                    and plan_revision is None
                     and previous is not None
                     and request.get("snapshot") == previous.snapshot
                 ):
@@ -1427,16 +1491,7 @@ class Workspace:
                 # The caller holds _changed, so selection and publication share
                 # the same lock as updates from the job and the record reader.
                 with self._progress:
-                    if plan_path is not None and (
-                        self._screen_plan is None
-                        or self._screen_plan["artifact"].relative != plan_path
-                    ):
-                        raise WorkspaceError(
-                            "The open study changed", code="conflict", status=409
-                        )
-                    current = self._collect_screen(
-                        project, self._job, self._screen_plan
-                    )
+                    current = self._collect_screen(project, self._job, current_plan())
                     if (
                         state.identity != current.identity
                         or state.unavailable != current.unavailable
@@ -1446,6 +1501,7 @@ class Workspace:
                         raise _ScreenSelectionChanged()
             return True
 
+        compared_revision = None
         with self._changed:
             if request.get("snapshot") not in (None, state.snapshot):
                 raise WorkspaceError("Records changed", code="conflict", status=409)
@@ -1462,7 +1518,9 @@ class Workspace:
             if request.get("table") != "demands":
                 summaries = ({**row, "demand_readings": None} for row in summaries)
             if (other := request.get("other")) is not None:
-                beside = self._beside_screen(project, other, state.report)
+                beside, compared_revision = self._beside_screen(
+                    project, other, state.report, other_revision
+                )
                 request = {**request, "other": beside}
             reply = inspect(
                 "screen_view",
@@ -1508,6 +1566,8 @@ class Workspace:
                     for key in revisions & state.artifacts.keys()
                 }
             if action == "variants":
+                if compared_revision is not None:
+                    reply["other_revision"] = compared_revision
                 for row in (row for one in reply["variants"] for row in one["rows"]):
                     found = state.artifacts.get(row["revision"])
                     row["record"] = found and "/".join(found[0].relative)
@@ -1878,7 +1938,10 @@ class Workspace:
         view = body.get("view") if isinstance(body, dict) else None
         if not isinstance(view, str) or view not in _RECORD_VIEWS:
             raise WorkspaceError("Unknown view of a record.")
-        options = _body(body, {"id", "view"}, _RECORD_VIEWS[view]).copy()
+        options = _body(body, {"id", "view"}, _RECORD_VIEWS[view] | {"revision"}).copy()
+        expected = (
+            _text(options.pop("revision"), limit=128) if "revision" in options else None
+        )
         for name in ("question", "at", "event", "node"):
             if name in options:
                 _text(options[name])
@@ -1900,6 +1963,7 @@ class Workspace:
         ) as opened:
             assert opened is not None
             session, stop = opened
+            _check_record_revision(expected, session.summary["content_sha256"])
             reply = session.reader.case(options, cancel=stop.is_set)
         if view == "failure":
             path = reply["source"].pop("path")
@@ -1909,6 +1973,203 @@ class Workspace:
                     None if path is None else self._study_source_id(project, path)
                 )
         return reply
+
+    def screen_inputs(self, body: object) -> dict:
+        """Check today's files against the inputs named by a run or study plan."""
+        request = _body(body, {"id"}, {"revision", "compare"})
+        expected = (
+            _text(request["revision"], limit=128) if "revision" in request else None
+        )
+        compare = None
+        if "compare" in request:
+            compare = _body(request["compare"], {"name", "on_disk"})
+            _text(compare["name"])
+            _text(compare["on_disk"], limit=128)
+            if expected is None:
+                raise WorkspaceError("Choose the revision of the record to compare.")
+        with self._changed:
+            project = self._project
+            entry = self._entry(request["id"], "run", "plan")
+            artifact = self._artifact(project, entry.relative)
+            plan = self._screen_plan
+        if entry.kind == "plan":
+            if compare is not None:
+                raise WorkspaceError(
+                    "The plan has input revisions without source text."
+                )
+            if plan is None or plan["artifact"] != artifact:
+                answer = inspect(
+                    "plan",
+                    artifact,
+                    closing=self._closing,
+                    readers=self._screen_readers,
+                )
+                plan = {**answer["screen"], "sha256": answer["revision"]}
+            _check_record_revision(expected, plan["sha256"])
+            return {
+                "revision": plan["sha256"],
+                "changes": self._input_changes(project, artifact, plan["input_files"]),
+            }
+        with self._run_reader(project, entry.relative, artifact.parent) as opened:
+            assert opened is not None
+            session, stop = opened
+            summary = session.summary
+            revision = summary["content_sha256"]
+            _check_record_revision(expected, revision)
+            identity = summary["identity"]
+            source = summary["source"]
+            facts = ([source] if source else []) + identity["inputs"]
+            model = identity["model"]
+            embedded = None
+            if model is not None and any(fact["sha256"] == model for fact in facts):
+                embedded = session.reader.case(
+                    {
+                        "view": "recorded_input_text",
+                        "sha256": model,
+                        "limit": _COMPARE_INPUT_BYTES,
+                        "metadata": compare is None,
+                    },
+                    cancel=stop.is_set,
+                )
+
+        def versions() -> dict:
+            return {
+                "revision": revision,
+                "changes": self._input_changes(
+                    project, artifact, facts, model=model, embedded=embedded
+                ),
+            }
+
+        reply = versions()
+        if compare is None:
+            return reply
+        name, on_disk = compare["name"], compare["on_disk"]
+        matching = next((one for one in reply["changes"] if one["name"] == name), None)
+        if (
+            matching is None
+            or matching["current"] != on_disk
+            or not matching["can_compare"]
+        ):
+            return reply
+        with self._changed:
+            self._check_artifact(project, artifact)
+            try:
+                current = project.read(tuple(name.split("/")), _COMPARE_INPUT_BYTES)
+            except (OSError, WorkspaceError):
+                current = None
+        if current is None or f"sha256:{digest(current)}" != on_disk:
+            return versions()
+        assert embedded is not None and embedded["text"] is not None
+        return {
+            **reply,
+            "diff": "".join(
+                line
+                if line.endswith("\n")
+                else line + "\n\\ No newline at end of file\n"
+                for line in unified_diff(
+                    embedded["text"].splitlines(keepends=True),
+                    current.decode("utf-8").splitlines(keepends=True),
+                    fromfile="Recorded",
+                    tofile="On disk",
+                )
+            ),
+        }
+
+    def _input_changes(
+        self,
+        project: ProjectFiles,
+        record: Artifact,
+        facts: Iterable[dict],
+        *,
+        model: str | None = None,
+        embedded: dict | None = None,
+    ) -> list[dict]:
+        """Bind the recorded paths to readable inputs of this project."""
+        groups: dict[Path, set[str]] = {}
+        for fact in facts:
+            if fact["sha256"] is not None:
+                path = Path(normpath(fact["path"]))
+                groups.setdefault(path, set()).add(fact["sha256"])
+        entries = []
+        with self._changed:
+            self._check_artifact(project, record)
+            for path, recorded in groups.items():
+                relative = (
+                    path.relative_to(project.path).parts
+                    if path.is_absolute() and path.is_relative_to(project.path)
+                    else path.parts
+                    if not path.is_absolute()
+                    else ()
+                )
+                kind = file_kind(relative[-1]) if relative else None
+                readable = (
+                    kind in {"model", "recipe", "input", "run"}
+                    and all(map(simple_name, relative))
+                    and (
+                        self._single is None
+                        or _Entry(relative, kind) in self._entry_ids
+                    )
+                )
+                current = None
+                if readable:
+                    with suppress(OSError, WorkspaceError):
+                        current = project.artifact(relative)
+                entries.append(("/".join(relative) or path.name, recorded, current))
+        artifacts = tuple(
+            (current, _COMPARE_INPUT_BYTES if embedded and model in recorded else 0)
+            for _, recorded, current in entries
+            if current is not None
+        )
+        revisions = (
+            iter(
+                inspect(
+                    "input_versions",
+                    artifacts,
+                    closing=self._closing,
+                    readers=self._screen_readers,
+                )["versions"]
+            )
+            if artifacts
+            else iter(())
+        )
+        changes = []
+        for name, recorded, current in entries:
+            revision, lines = next(revisions) if current is not None else (None, None)
+            if recorded == {revision}:
+                continue
+            comparison = (
+                embedded if model in recorded and revision is not None else None
+            )
+            too_large = bool(
+                comparison
+                and current is not None
+                and (
+                    comparison["too_large"]
+                    or current.stamp[2] > _COMPARE_INPUT_BYTES
+                    or (
+                        lines is not None
+                        and comparison["lines"] is not None
+                        and lines + comparison["lines"] > _COMPARE_INPUT_LINES
+                    )
+                )
+            )
+            changes.append(
+                {
+                    "name": name,
+                    "recorded": sorted(recorded),
+                    "current": revision,
+                    "can_compare": bool(
+                        comparison
+                        and comparison["lines"] is not None
+                        and lines is not None
+                        and not too_large
+                    ),
+                    **({"comparison_too_large": True} if too_large else {}),
+                }
+            )
+        with self._changed:
+            self._check_artifact(project, record)
+        return changes
 
     def prepare_case(self, body: object) -> dict:
         request = _body(body, {"snapshot", "ref"}, {"axis", "failure_group"})
@@ -1954,6 +2215,7 @@ class Workspace:
             _text(request[key], limit=256)
         if "participant" in request:
             _text(request["participant"], limit=2048)
+        expected = request.pop("revision", None)
         with self._changed:
             project = self._project
             entry = self._entry(_text(request.pop("id")), "run")
@@ -1963,6 +2225,7 @@ class Workspace:
         ) as opened:
             assert opened is not None
             session, stop = opened
+            _check_record_revision(expected, session.summary["content_sha256"])
             return session.reader.time_run(
                 request, cancel=lambda: stop.is_set() or bool(abandoned and abandoned())
             )
