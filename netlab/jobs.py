@@ -102,6 +102,7 @@ class ModelJob:
     build_input_files: tuple[Mapping[str, object], ...] = ()
     time_seed: int | None = None
     max_rows: int | None = None
+    _default_time_outputs: bool = field(default=False, kw_only=True, repr=False)
     _read_refusal: tuple = field(default=(), kw_only=True, repr=False)
     _study: dict | None = field(default=None, kw_only=True, repr=False)
     _written_step_paths: Mapping[tuple[int, str], str] = field(
@@ -470,6 +471,36 @@ def _table_inputs(
     return tuple(tables), snapshots, files
 
 
+def _time_defaults(job: ModelJob, model: Model) -> ModelJob:
+    """Keep the ordinary command's time readings when it selects a time question."""
+    from netlab_model import Refused
+
+    from ._planned import run_order
+    from .results import TimeSelection
+
+    names = (job.names,) if isinstance(job.names, str) else job.names
+    try:
+        selected = run_order(model, names)
+    except Refused:
+        return job  # The solve reports the invalid selection in the usual way.
+    kinds = model.questions.column("type")
+    if any(
+        kinds.value_at(int(row)) == "loss_over_time"
+        for row in model.questions.rows(selected)
+    ):
+        outputs = job.time_outputs or TimeSelection()
+        return replace(
+            job,
+            time_outputs=TimeSelection(
+                delivery=True,
+                recovery=True,
+                tables_at=outputs.tables_at,
+                loads=outputs.loads,
+            ),
+        )
+    return job
+
+
 def _price_model(job: ModelJob, model: Model, provenance: dict) -> None:
     from netlab_model import fraction_text
 
@@ -568,6 +599,8 @@ def _run_job(
         provenance["tables"] = snapshots
         provenance["results_count"] = len(job.results)
         provenance["input_files"].extend(files)
+        if job._default_time_outputs:
+            job = _time_defaults(job, model)
         if previous is not None and (
             not job.build_steps or previous.build_packages is not None
         ):
@@ -1112,6 +1145,7 @@ def _normalize_job(
         start,
         job.output,
         recipe=job.recipe,
+        _default_time_outputs=job._default_time_outputs,
         _inputs=job._inputs,
         _study=deepcopy(job._study),
         _document=job._document,
