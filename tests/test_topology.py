@@ -84,6 +84,7 @@ def test_readme_duct(variant, capacity, carrier, wires_over_duct):
     assert view.wires_over("south-route") == (
         () if variant == "rerouted" else (("b", "DC1", "PoP2"),)
     )
+    assert view.wires_partly_over("duct") == ()
     assert view.physical["duct"] == Physical(
         address="duct",
         ends=("West", "Junction"),

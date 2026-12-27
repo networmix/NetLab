@@ -112,10 +112,12 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
 
     `names` has the file of each source that was read from a copy.
     """
+    from netlab import topology
     from netlab.views import questions_view, short_elements, topology_view
 
     names = names or {}
-    view = topology_view(model)
+    network = topology(model)
+    view = topology_view(network)
     if names:
         name_sources(view, names)
     domains = model.domains
@@ -130,6 +132,8 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         row = stones[item["address"]]
         item["kind"] = _value(model.physical, "attrs.kind", row)
         item["name"] = _value(model.physical, "attrs.name", row)
+        partly = network.wires_partly_over(item["address"]) if item["wires"] else ()
+        item["partly"] = [list(wire) for wire in partly]
     lengths = {
         item["address"]: item["fields"]["length"]["places"] for item in view["physical"]
     }

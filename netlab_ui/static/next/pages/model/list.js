@@ -14,13 +14,13 @@ export function pasteList(desk) {
   const capacity = input({ size: 8, inputmode: "decimal" }), unit = unitOf(blank, "rate"), stated = element("span", { hidden: "" }), near = input({ value: "30", size: 5, inputmode: "numeric" });
   const capacityField = field(words.capacity, capacity, null, element("span", {}, unit, stated)), nearField = field(words.near, near, null, "km");
   let read = null, turn = 0, timer = null;
-  const options = () => ({ near: amount(near.value) ?? 0, cities: desk.cities?.cities ?? [] });
+  const options = () => ({ cities: desk.cities?.cities ?? [] }), within = () => near.value.trim() ? amount(near.value) : 0;
 
   function describe() {
-    const found = read && listed(read.document, options());
-    capacityField.hidden = !found?.without.capacity;
-    nearField.hidden = !found?.places.length;
+    const found = read && listed(read, options());
     if (!found) return;
+    capacityField.hidden = !found.without.capacity;
+    nearField.hidden = !found.places.length;
     // A list with some capacities of its own has a unit already.
     const own = found.without.capacity < found.links;
     unit.hidden = own;
@@ -32,13 +32,14 @@ export function pasteList(desk) {
 
   /** Reads what is in the box now. An answer about an older list is of no use. */
   async function readList() {
-    const mine = turn += 1, list = box.value;
+    const mine = turn += 1, list = box.value, km = within();
     clearTimeout(timer);
     read = null;
     said.textContent = "";
-    if (!list.trim()) { describe(); return null; }
+    if (!list.trim()) { capacityField.hidden = nearField.hidden = true; return null; }
+    if (!(km >= 0)) return null;
     try {
-      const answer = await desk.app.request("/import-list", { text: list });
+      const answer = await desk.app.request("/import-list", { text: list, near_km: km });
       if (mine !== turn) return null;
       read = answer;
     } catch (error) {
@@ -58,18 +59,17 @@ export function pasteList(desk) {
     await readList();
   });
   const body = form("paste", [field(words.label, box), sample, capacityField, nearField, said], desk.source.text.trim() ? words.replace : words.create, [button(text.cancel, () => sheet.close())], async () => {
+    if (box.value.trim() && !(within() >= 0)) return words.needNear;
     const found = read ?? await readList();
     if (!found) return box.value.trim() ? null : words.need;
-    const { without, links } = listed(found.document, options()), rate = amount(capacity.value);
+    const { without, links } = listed(found, options()), rate = amount(capacity.value);
     if (without.capacity && !(rate > 0)) return words.needCapacity;
-    if (!(options().near >= 0)) return words.needNear;
-    desk.write(modelText(found.document, { ...options(), capacity: rate, unit: without.capacity === links ? chosenUnit(unit) : undefined }));
+    desk.write(modelText(found, { ...options(), capacity: rate, unit: without.capacity === links ? chosenUnit(unit) : undefined }));
     sheet.close();
     return null;
   });
-  box.addEventListener("input", () => { clearTimeout(timer); read = null; turn += 1; timer = setTimeout(readList, 250); });
-  near.addEventListener("input", describe);
-  describe();
+  for (const one of [box, near]) one.addEventListener("input", () => { clearTimeout(timer); read = null; turn += 1; timer = setTimeout(readList, 250); });
+  capacityField.hidden = nearField.hidden = true;
   const sheet = dialog(words.title, body, { onClose: () => { turn += 1; clearTimeout(timer); } });
   box.focus();
 }

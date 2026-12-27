@@ -300,6 +300,18 @@ class Topology:
         """
         return self._wires_over(address)[1]
 
+    def wires_partly_over(self, address: str) -> tuple[WireID, ...]:
+        """Select from `wires_over` the wires with circuits that bypass the element."""
+        covered, wires = self._wires_over(address)
+        return tuple(
+            wire
+            for wire in wires
+            if any(
+                carrier.address not in covered
+                for carrier in self.wire_summary(wire).carriers
+            )
+        )
+
     def _wires_over(self, address: str) -> tuple[set[str], tuple[WireID, ...]]:
         """Return the carrier addresses and the wires using one of them."""
         pending = [address]
