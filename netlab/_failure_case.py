@@ -1211,7 +1211,9 @@ class Failures:
             "loads_recorded": case.has_loads,
             "can_compute_loads": loads is None,
             "placement_loads": None,
-            "down": self._down(self.topology.with_case(case), case.causes),
+            "down": self._down(
+                self.topology.with_case(case), case.causes, self._sets(one)
+            ),
         }
 
     @staticmethod
@@ -1406,19 +1408,35 @@ class Failures:
         }
 
     @staticmethod
-    def _down(state: Topology, causes: Iterable[Mapping]) -> dict:
-        """What is out of service, with the wires that failed elements take down."""
+    def _down(
+        state: Topology,
+        causes: Sequence[Mapping],
+        sets: Sequence[Sequence[int]] | None = None,
+    ) -> dict:
+        """What is out of service, with the wires that failed elements take down.
+
+        Only one of several ``sets`` of causes is down. What all of them have is in
+        ``physical``, and ``either`` has the rest of each.
+        """
+        failed = [
+            {
+                causes[place]["element"]["physical"]: None
+                for place in found
+                if "physical" in causes[place]["element"]
+            }
+            for found in sets or [range(len(causes))]
+        ]
+        always = [name for name in failed[0] if all(name in one for one in failed)]
         effects = state.effects
         assert effects is not None
         held = effects.down, effects.drop
         return {
             "nodes": sorted({node for one in held for node in one.nodes}),
             "wires": [list(key) for one in held for key in sorted(one.wires)],
-            "physical": [
-                cause["element"]["physical"]
-                for cause in causes
-                if "physical" in cause["element"]
-            ],
+            "physical": always,
+            "either": [[name for name in one if name not in always] for one in failed]
+            if sets
+            else [],
         }
 
     def moment(

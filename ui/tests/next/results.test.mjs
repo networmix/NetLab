@@ -168,7 +168,10 @@ test("a cable lists the links that it carries, and a link its cables and the lin
   const down = { wires: [["up-1", "chi1", "den"]], physical: ["east"], nodes: [] }, link = parts.link;
   assert.match(shown(cableCard({ network: net, down, link, name: "route" })), /EndsChicago – DenverLengthNot statedStateCut at eastSectionseast, west\|Links through it \(2\)\|chi1 – denup-1Failedchi2 – denup-2$/);
   // Of failures that leave the same network, only one is down at a time.
-  assert.match(shown(cableCard({ network: net, down, either: true, link, name: "east" })), /StateFails alone in some draws of this case/);
+  const one = { ...down, physical: [], either: [["east"], ["west"]] }, card = name => shown(cableCard({ network: net, down: one, either: "east or west", link, name }));
+  assert.match(card("east"), /StateEither east or west failed/);
+  assert.match(card("route"), /StateCut at east or westSections/);
+  assert.ok(!shown(cableCard({ network: net, down: { ...one, either: [["north"], ["south"]] }, either: "north or south", link, name: "east" })).includes("State"));
   assert.match(shown(linkCard({ network: net, down, link, name: "up-1" })), /^chi1 – den\|Nameup-1StateFailedCapacity60 Gb\/sCablesrouteBeside itchi2 – den$/);
 });
 

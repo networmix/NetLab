@@ -204,7 +204,7 @@ export function mount(host, app) {
     const { failure, moment, network } = known, tab = chosenTab(partsOf(failure), state), enter = () => map.open(placeOf(map.index, { kind: "nodes", address: groupOf(network, state.place) })), all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, leaves, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
     const panels = {
       limit: () => limitPanel({ ...all, scale: failure.scale, chosen: state.link }), loss: () => lossPanel({ ...all, chosen: state.demand }), demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, place: state.place, enter }),
-      links: () => linksPanel({ ...all, chosen: state.link, cable: state.cable, either: Boolean(failure.row.cause_sets), compute: () => app.move({ loads: 1 }) }),
+      links: () => linksPanel({ ...all, chosen: state.link, cable: state.cable, either: failure.row.cause_sets && failureName(failure.row), compute: () => app.move({ loads: 1 }) }),
     };
     return panels[tab]();
   }

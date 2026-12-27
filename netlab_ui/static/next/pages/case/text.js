@@ -39,7 +39,7 @@ export const text = {
   looks: { detection: "Detection", session: "Session setup", propagation: "Propagation", computation: "Route computation", deletion: "Delete delay", controller: "Controller", install: "FIB update" },
   finder: { label: "Find a link, node or demand", node: "Node", place: "Place", cable: "Cable", demand: name => `Demand ${name}`, asking: "Looking for demands…", more: n => `+ ${many(n, "demand")}` },
   objects: {
-    name: "Name", state: "State", failed: "Failed", either: "Fails alone in some draws of this case", section: names => `Cut at ${names}`, ends: "Ends", length: "Length", unknown: "Not stated", sections: "Sections", within: "Part of", cables: "Cables", beside: "Beside it",
+    name: "Name", state: "State", failed: "Failed", either: names => `Either ${names} failed`, section: names => `Cut at ${names}`, ends: "Ends", length: "Length", unknown: "Not stated", sections: "Sections", within: "Part of", cables: "Cables", beside: "Beside it",
     through: n => `Links through it (${n})`, allLinks: "All links", nodes: n => many(n, "node"), enter: "Show on the map",
   },
   weight: { draws: (n, all) => `${n} of ${many(all, "draw")}`, chance: share => `Chance ${share}`, tip: "How much this failure counts in the metrics over all failures of the question" },

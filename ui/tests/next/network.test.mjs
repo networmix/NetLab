@@ -72,6 +72,9 @@ test("a state tells what failed, and the fuller direction of a link decides", ()
   assert.deepEqual([bundle(links).failed, bundle(links).some], [false, "1 of 2 failed"]);
   assert.match(bundle(links).said, /r\[2\] → o: 90 of 100 Gb\/s/);
   assert.equal(cable(now.cables[0]).failed, true);
+  const one = readState({ down: { physical: [], either: [["duct"], ["other"]] } }, network), either = one.cable(now.cables[0]);
+  assert.deepEqual([either.failed, either.either, one.shows.down, one.shows.either], [false, true, false, true]);
+  assert.match(either.said, /duct: One of these failed/);
   assert.equal(loads.get("up|o|r[2]").share, 0.9000000000000001);
   assert.equal(loads.get("uneven|far|o").share, undefined);  // A direction without capacity has no share.
 });

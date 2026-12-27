@@ -52,12 +52,15 @@ export function cableCard({ network, down, either, link, name }) {
   const cable = network.physical.find(one => one.address === name), failed = new Set(down.wires.map(one => one[0]));
   if (!cable) return [back(link, { cable: null }, text.objects.allLinks), element("p", { class: "note" }, text.nothing)];
   const same = one => isCable(one) && one !== cable && one.ends && cable.ends && [...one.ends].sort().join("|") === [...cable.ends].sort().join("|"), beside = network.physical.filter(same);
-  // A cable of several sections is cut with any of them. `either` says that only one of the failed elements is down.
-  const cut = [name, ...cable.segments].filter(one => down.physical.includes(one));
+  // A cable of several sections is cut with any of them. Of alternatives only one failed: `either` names them, and the
+  // cable is down for sure if each of them cuts it.
+  const own = [name, ...cable.segments], cut = own.filter(one => down.physical.includes(one)), ways = (down.either ?? []).map(set => set.filter(one => own.includes(one)));
+  const state = cut.length ? cut[0] === name ? text.objects.failed : text.objects.section(cut.join(", "))
+    : !ways.some(one => one.length) ? null : ways.every(one => one.length) ? text.objects.section(ways.map(one => one.join(", ")).join(text.loss.or)) : text.objects.either(either);
   return [back(link, { cable: null }, text.objects.allLinks), element("h3", {}, name), facts([
     ...cable.ends ? [[text.objects.ends, text.between(...cable.ends)]] : [],
     [text.objects.length, cable.length ? quantityText(cable.length, "number", true) : text.objects.unknown],
-    ...cut.length ? [[text.objects.state, either ? text.objects.either : cut[0] === name ? text.objects.failed : text.objects.section(cut.join(", "))]] : [],
+    ...state ? [[text.objects.state, state]] : [],
     ...cable.segments.length ? [[text.objects.sections, ...list(cable.segments.map(one => cableTo(link, one)))]] : [],
     ...cable.segment_of.length ? [[text.objects.within, ...list(cable.segment_of.map(one => cableTo(link, one)))]] : [],
     ...beside.length ? [[text.objects.beside, ...list(beside.map(one => cableTo(link, one.address)))]] : [],

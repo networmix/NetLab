@@ -162,7 +162,7 @@ def test_the_network_before_during_and_after(small):
         return small.failure_moment("static", case=case, at=moment, leaf=leaf, node="A")
 
     before, during, after = at("before"), at("2"), at("after")
-    assert before["down"] == {"nodes": [], "wires": [], "physical": []}
+    assert before["down"] == {"nodes": [], "wires": [], "physical": [], "either": []}
     assert during["down"]["wires"] == after["down"]["wires"] == [["bd", "B", "D"]]
     assert _load(before, "ab") == [[8, 10], [0, 10]]
     assert _load(after, "ac") == [[6, 6], [0, 6]]
@@ -544,6 +544,12 @@ def test_failures_that_leave_the_same_network_are_one_case_with_their_weight(tmp
     assert view["weight"]["kind"] == "chance"
     assert view["weight"]["share"] == pytest.approx(2 / 3)
     # Without either link the traffic goes over C, so both cases lose the same.
+    # Only one of the two failed, whichever it is, and the link over them is down.
+    down = explorer.failure_moment("static", case=both["case"], at="after")["down"]
+    assert (down["physical"], sorted(down["either"])) == ([], [["far"], ["near"]])
+    assert [wire[0] for wire in down["wires"]] == ["ab"]
+    other = explorer.failure_moment("static", case=rows["other",]["case"], at="after")
+    assert (other["down"]["physical"], other["down"]["either"]) == (["other"], [])
     assert view["same_loss"]["failures"] == 1
     assert view["same_loss"]["next"]["case"] == rows["other",]["case"]
     whole = explorer.failure("static", case=0)
