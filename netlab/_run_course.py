@@ -10,8 +10,6 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from netlab_model import read_fraction
-
 from .results import Quantity
 
 if TYPE_CHECKING:
@@ -64,6 +62,8 @@ class DirectionPeak:
 
 
 def traffic(run: TimeRun) -> tuple[TrafficPeriod, ...] | None:
+    from netlab_model import read_fraction
+
     rows = run._row.get("delivery")
     if rows is None:
         return None
@@ -170,6 +170,8 @@ def routing_periods(
     recovery: Recovery | None,
 ) -> tuple[tuple[Fraction, Fraction, Fraction, tuple[int, ...]], ...] | None:
     """Cuts and settling instants without reading traffic or loads."""
+    from netlab_model import read_fraction
+
     if recovery is None:
         return None
     begin, finish = (bound.amount for bound in run.covered)

@@ -365,6 +365,9 @@ time run both the writer and the reader compare the horizon, the quiet time and 
 precision with the model. A valid partial time run can be read for the period that it
 covers, but has no reuse key.
 
+`record_error_files(error)` returns the `Path` locations named by a run or plan
+reader's error. It returns an empty tuple when the error has no file location.
+
 Rows that share their first recipe steps are built together, up to the longest sequence
 that they share. With three or more processes, several groups are built at once while
 finished rows are solved. Different groups can then repeat the same built-in steps. If a
@@ -1401,6 +1404,28 @@ the jobs and `rows` are `None`.
 `run_jobs` with `steps=study.steps`. If the file [declares a
 study](study_file.md#read-the-results), `batch.study` has the plan. The file and the
 inputs of its steps must not change until the rows are saved.
+
+Use `netlab.study_changes(recorded, current)` to compare the study saved with one run
+against the whole study that declares a current job. Read the recorded row with
+`read_run` and take any job from the current `StudyFile`. The comparison covers row
+count, axis definitions and order, default variables and settings such as `baseline`
+and `outputs`. It returns `None` if it finds no difference, or a dictionary with the
+changed fields. With an older record and a changed source, `definition_unavailable`
+means the record cannot establish whether the row definitions or variables changed.
+
+```python
+from pathlib import Path
+
+from netlab import read_run, study_changes
+from netlab.study_file import read_study_file
+
+recorded = read_run("records/capacity-1.run.json")
+current = read_study_file(Path("capacity.yaml"), output_dir=Path("records"))
+print(study_changes(recorded, next(current.jobs)))
+```
+
+You can pass data from `RunExplorer.recorded_study()` in place of the run.
+Pass `None` for either side when it has no study declaration.
 
 ## Compose recipe steps
 

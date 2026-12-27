@@ -24,7 +24,6 @@ from threading import Event
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from netlab_model import fraction_text
 from numpy import floating, generic, ndarray
 
 from .artifacts import (
@@ -143,6 +142,8 @@ class JobEvent:
 
 def _plain(value: Any) -> Any:
     """Materialize selected readings, never a model or engine object."""
+    from netlab_model import fraction_text
+
     if value is None or type(value) in (str, bool, int, float):
         return value
     if isinstance(value, Fraction):
@@ -470,6 +471,8 @@ def _table_inputs(
 
 
 def _price_model(job: ModelJob, model: Model, provenance: dict) -> None:
+    from netlab_model import fraction_text
+
     if job.price_equipment:
         from netlab_model import model_cost
 

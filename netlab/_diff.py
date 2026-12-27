@@ -14,8 +14,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 
-from netlab_model import fraction_text, model_number
-
 from ._diff_answers import Object, _digest, _key, answers, compare_answers, reading
 from ._screen_cost import summarize_cost
 from ._screen_data import screen_record_identity, screen_source_fact
@@ -104,7 +102,12 @@ def _plans(
 
 
 def _equipment(run: Run, costs: Object | None) -> Object:
-    from netlab_model import FailureEffects, installed_equipment
+    from netlab_model import (
+        FailureEffects,
+        fraction_text,
+        installed_equipment,
+        model_number,
+    )
 
     result: Object = {}
     if run.model is None:
@@ -373,6 +376,8 @@ def _folder(
 
 
 def _changes(a, b, path=()) -> Iterator[Object]:
+    from netlab_model import model_number
+
     if (
         type(a) in (int, float)
         and type(b) in (int, float)

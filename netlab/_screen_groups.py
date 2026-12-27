@@ -9,8 +9,6 @@ from hashlib import sha256
 from json import dumps
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from netlab_model import fraction_text, read_fraction
-
 from ._link_label import link_label
 
 if TYPE_CHECKING:
@@ -193,6 +191,8 @@ def combinations(
 
 
 def member_length(members: Object) -> Fraction | None:
+    from netlab_model import read_fraction
+
     lengths = [member["length_km"] for member in members.values()]
     if not lengths or None in lengths:
         return None
@@ -354,6 +354,8 @@ class FailureGroups:
         ]
 
     def _member(self, cause: Object, choice: FailureChoice | None) -> Object:
+        from netlab_model import fraction_text
+
         member = {"cause": cause, "ref": None, "length_km": None}
         if choice is None:
             return member
@@ -466,6 +468,8 @@ class FailureGroups:
 
 
 def population_stats(members: dict[str, str | None]) -> list[object]:
+    from netlab_model import fraction_text, read_fraction
+
     length = (
         fraction_text(sum(map(read_fraction, lengths), Fraction()))
         if members

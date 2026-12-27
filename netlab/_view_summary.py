@@ -12,8 +12,6 @@ from fractions import Fraction
 from math import inf
 from typing import TYPE_CHECKING, Any
 
-from netlab_model import fraction_text, read_fraction
-
 from ._comparison import row_reason
 from ._limits import delay_percentile, limit_label, limit_unit
 from ._time_work import element_name
@@ -68,6 +66,8 @@ _ROWS = 5
 
 def _rounded(value: Fraction, digits: int) -> str:
     """Round to some significant digits, but never inside the whole part."""
+    from netlab_model import fraction_text
+
     whole = len(fraction_text(abs(value.numerator) // value.denominator))
     context = Context(prec=max(digits, whole) if whole < 16 else digits)
     number = context.divide(Decimal(value.numerator), Decimal(value.denominator))
@@ -77,6 +77,8 @@ def _rounded(value: Fraction, digits: int) -> str:
 
 def _fixed(value: Fraction, places: int) -> str:
     """Round a number of at least zero to some decimal places."""
+    from netlab_model import fraction_text
+
     whole, part = divmod(round(value * 10**places), 10**places)
     text = fraction_text(whole)
     return f"{text}.{fraction_text(part).zfill(places)}" if places else text
@@ -92,18 +94,21 @@ def _in_order(
     values: Iterable[Fraction | float],
     digits: int,
     write: Callable[[Fraction, int], str] = _rounded,
-    read: Callable[[str], Fraction] = read_fraction,
+    read: Callable[[str], Fraction] | None = None,
 ) -> list[str]:
     """Round numbers that a reader compares, and keep their order and equality.
 
     All of them get as many digits as it takes for the texts to read in the order
     of the exact numbers. ``read`` gives the number that a text stands for.
     """
+    from netlab_model import read_fraction
+
+    parse = read_fraction if read is None else read
     exact = [Fraction(value) for value in values]
     ranks = _ranks(exact)
     while True:
         texts = [write(value, digits) for value in exact]
-        if _ranks(map(read, texts)) == ranks:
+        if _ranks(map(parse, texts)) == ranks:
             return texts
         digits += 1
 
@@ -248,6 +253,8 @@ def delivery_view(offered: Fraction, delivered: Fraction, unit: str) -> dict:
 
 
 def _amount(value: Mapping) -> Fraction:
+    from netlab_model import read_fraction
+
     return read_fraction(value["exact"])
 
 
@@ -323,6 +330,8 @@ def _verdict_text(study: StaticStudy) -> str:
 def _delay_text(
     case: Case, view: Mapping, delay: Delay, several: bool, held: bool
 ) -> str:
+    from netlab_model import fraction_text
+
     assert delay.within is not None and delay.offered is not None
     group = "" if delay.demands is None else f" for {delay.demands}"
     said = (
@@ -494,6 +503,8 @@ def _percents(values: Sequence[Fraction | float]) -> list[str]:
 
 
 def confidence_text(significance: float) -> str:
+    from netlab_model import read_fraction
+
     return _part_text(1 - read_fraction(str(significance)), 4)
 
 
@@ -578,6 +589,8 @@ def beside_limit(value: Fraction, limit: Fraction, unit: str | None) -> str:
 
 
 def level_text(probability: float) -> str:
+    from netlab_model import read_fraction
+
     return _part_text(read_fraction(str(probability)), 4)
 
 
@@ -849,6 +862,8 @@ def bottleneck_lines(view: Mapping) -> list[str]:
     """Say what holds the healthy scale, or how far the closest boundary found is."""
 
     def amount(value: Mapping) -> Fraction:
+        from netlab_model import read_fraction
+
         return read_fraction(value["exact"])
 
     boundary = view["boundary"]
@@ -886,6 +901,8 @@ def bottleneck_lines(view: Mapping) -> list[str]:
 
 def _span(values: Mapping) -> str:
     """Write the least and the greatest of several numbers, or the one they share."""
+    from netlab_model import read_fraction
+
     texts = _in_order(
         [read_fraction(values[side]["exact"]) for side in ("low", "high")], 6
     )
@@ -1435,6 +1452,8 @@ def _variant_name(variant: object) -> str:
 
 def load_comparison_text(view: Mapping) -> str:
     """Say whether compared rows offer one load, with the first loads that differ."""
+    from netlab_model import read_fraction
+
     total, different, unknown = (
         view["pairs"][key] for key in ("total", "different", "unknown")
     )
@@ -1671,6 +1690,8 @@ def _write_times(item: dict, label: str) -> None:
 
     A median next to a deadline must not read as the deadline.
     """
+    from netlab_model import read_fraction
+
     cells = [
         cell
         for cell in item["variants"]
@@ -1708,6 +1729,8 @@ def _effect_texts(
 
 
 def _claim_text(name: str, claim: Mapping, label: str) -> str:
+    from netlab_model import read_fraction
+
     text = f"{name}: {claim['variant']['value']} {label}"
     # The interval's level states alpha exactly, so p gets as many digits.
     written = Decimal(str(claim["significance"])).normalize()
@@ -1950,6 +1973,8 @@ def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
     """Write the healthy load of each variant: a range where its rows differ."""
 
     def row(label: str, name: str) -> list[str]:
+        from netlab_model import read_fraction
+
         ranges = [item[name] for item in variants]
         ends = [view[side] for view in ranges if view for side in ("low", "high")]
         units = list(dict.fromkeys(end["unit"] for end in ends))

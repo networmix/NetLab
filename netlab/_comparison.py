@@ -9,8 +9,6 @@ from fractions import Fraction
 from math import isfinite
 from typing import TYPE_CHECKING, Any, Protocol
 
-from netlab_model import fraction_text, read_fraction
-
 from .metrics.catalog import metric as metric_facts
 from .metrics.distributions import common_points, middle_value
 
@@ -266,6 +264,8 @@ def compared_metrics(
 
 
 def pack_scalar(reading: ScalarReading) -> list[Any]:
+    from netlab_model import fraction_text
+
     value = reading.value
     if isinstance(value, (int, Fraction)):
         text = fraction_text(value)
@@ -285,6 +285,8 @@ def pack_scalar(reading: ScalarReading) -> list[Any]:
 
 
 def unpack_scalar(packed: Sequence[Any]) -> ScalarReading:
+    from netlab_model import read_fraction
+
     from .results import Quantity
     from .views import _decimal_integer
 

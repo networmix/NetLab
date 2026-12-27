@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError
+from copy import deepcopy
 from dataclasses import asdict, dataclass, fields, replace
 from decimal import Decimal
 from fractions import Fraction
@@ -14,8 +15,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
-
-from netlab_model import fraction_text, read_fraction
 
 from ._draws import Draws, compare_draws, draws_demand, read_draws
 from ._study_records import StudyRecords
@@ -91,6 +90,62 @@ if TYPE_CHECKING:
     from .metrics.paired import Normalization
     from .plan import StudyPlan
     from .results import Case, Outcome, TimeSelection
+
+
+def study_changes(
+    recorded: Run | Mapping[str, Any] | None, current: ModelJob | None
+) -> dict | None:
+    """Compare a run's saved study with the study that declares the current job.
+
+    ``recorded`` may also be the data from ``RunExplorer.recorded_study()``.
+    ``current`` is any job from the current study file, or None for a plain model.
+    The result describes changes to the whole study, or None when none were found.
+    Older records may lack the evidence needed to compare row definitions.
+    """
+    saved: Mapping[str, Any] | None
+    if isinstance(recorded, Run):
+        if recorded._record is None:
+            raise ValueError("study_changes requires a published Run")
+        saved = recorded._record.get("study")
+    else:
+        saved = recorded
+    after = None if current is None else current._study
+    if saved is None and after is None:
+        return None
+    if saved is None or after is None:
+        return {"declaration": "removed" if after is None else "added"}
+
+    old, new = saved["settings"], after["settings"]
+    settings = [
+        {
+            "field": key,
+            "before": deepcopy(old.get(key)),
+            "after": deepcopy(new.get(key)),
+        }
+        for key in sorted(old.keys() | new.keys())
+        if key not in old or key not in new or not _same_typed(old[key], new[key])
+    ]
+    first, second = saved.get("definition"), after.get("definition")
+    result: dict[str, Any] = {"settings": settings} if settings else {}
+    if first is None or second is None:
+        if saved.get("sha256") != after["sha256"]:
+            result["definition_unavailable"] = True
+        return result or None
+    if first["rows"] != second["rows"]:
+        result["rows"] = {"before": first["rows"], "after": second["rows"]}
+    for key in ("axes", "vars"):
+        old, new = dict(first[key]), dict(second[key])
+        names = [
+            name
+            for name in sorted(old.keys() | new.keys())
+            if old.get(name) != new.get(name)
+        ]
+        if names:
+            result[key] = names
+    old_order, new_order = list(dict(first["axes"])), list(dict(second["axes"]))
+    if set(old_order) == set(new_order) and old_order != new_order:
+        result["axis_order"] = {"before": old_order, "after": new_order}
+    return result or None
 
 
 class StudyClaim(TypedDict):
@@ -523,6 +578,8 @@ def _measurement(
     cases: Sequence[Case],
     availability,
 ) -> tuple[Any, str | None]:
+    from netlab_model import fraction_text
+
     if metric in ("alpha_star", "delivered"):
         healthy = cases[0]
         if healthy.failure is not None:
@@ -843,6 +900,8 @@ def _check_declared_readings(record: Run, selected: StudyReadings) -> None:
 
 def _check_requested_outputs(record: Run, report: StudyReport) -> None:
     """Name the engine readings the report asks for that the record does not hold."""
+    from netlab_model import fraction_text, read_fraction
+
     held = record.outputs or {}
     wanted = _normalize_static_outputs(report.get("outputs"), publish=True)
     missing = [f"outputs {name}" for name in wanted if name not in held]
@@ -1264,6 +1323,8 @@ def _check_claim_units(
     claim_pairs: Mapping[str, list[tuple[str, str]]],
 ) -> dict[str, str | tuple[str, str] | None]:
     """Check claim units and horizons, returning units for physical differences."""
+    from netlab_model import fraction_text
+
     from .metrics.catalog import metric as metric_facts
 
     units: dict[str, str | tuple[str, str] | None] = {}

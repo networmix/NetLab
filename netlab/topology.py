@@ -11,8 +11,6 @@ from threading import Lock
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from netlab_model import read_fraction
-
 from .results import Case, Quantity
 
 if TYPE_CHECKING:
@@ -360,6 +358,8 @@ def _reference(column: Column, row: int, stated: State) -> str | None:
 
 
 def _length(column: NumericColumn, row: int, unit: str) -> Quantity:
+    from netlab_model import read_fraction
+
     value = column.value_at(row)
     return Quantity(
         read_fraction(str(value) if isinstance(value, float) else value), unit

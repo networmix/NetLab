@@ -13,8 +13,6 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Literal
 
-from netlab_model import read_fraction
-
 from ._limits import named_gate
 from .results import Quantity, _facts, _period
 
@@ -307,6 +305,8 @@ def _spans(
     row: Mapping, events: Iterable[Mapping], model: Model
 ) -> tuple[tuple[PhaseSpan, ...], tuple[WorkWait, ...]]:
     """Close each phase and each wait at the element's next change."""
+    from netlab_model import read_fraction
+
     unit = row["run"]["time_unit"]
     phases: list[PhaseSpan] = []
     waits: list[WorkWait] = []
@@ -340,6 +340,8 @@ def _spans(
 
 
 def plan_work(row: Mapping) -> tuple[PlanWork, ...] | None:
+    from netlab_model import read_fraction
+
     if "tasks" not in row:
         return None
     unit = row["run"]["time_unit"]
@@ -383,6 +385,8 @@ def _visits(
     started: tuple[Any, Mapping[str, Any] | None] | None = None
 
     def add(at: Any, outcome: Any) -> None:
+        from netlab_model import read_fraction
+
         nonlocal started
         held = [wait for wait in waiting if wait.interval[0].amount < read_fraction(at)]
         del waiting[: len(held)]
@@ -415,6 +419,8 @@ def _visits(
 
 def run_finish(row: Mapping, finish_by: Any) -> RunFinish | None:
     """Judge one run by the deadline of its question, or None without a deadline."""
+    from netlab_model import read_fraction
+
     if finish_by is None:
         return None
     unit = row["run"]["time_unit"]
@@ -439,6 +445,8 @@ def run_finish(row: Mapping, finish_by: Any) -> RunFinish | None:
 
 
 def task_work(row: Mapping, model: Model) -> tuple[TaskWork, ...] | None:
+    from netlab_model import read_fraction
+
     if "tasks" not in row:
         return None
     result = []
@@ -460,6 +468,8 @@ def task_work(row: Mapping, model: Model) -> tuple[TaskWork, ...] | None:
 
 
 def group_health(row: Mapping, model: Model) -> tuple[GroupHealth, ...] | None:
+    from netlab_model import read_fraction
+
     if "health" not in row:
         return None
     unit = row["run"]["time_unit"]
@@ -500,6 +510,8 @@ def group_health(row: Mapping, model: Model) -> tuple[GroupHealth, ...] | None:
 def campaign_courses(
     row: Mapping, stated: Iterable[Mapping]
 ) -> tuple[CampaignCourse, ...] | None:
+    from netlab_model import read_fraction
+
     if "campaigns" not in row:
         return None
     unit = row["run"]["time_unit"]
@@ -511,6 +523,8 @@ def campaign_courses(
             names += _facts(event["targets"])
 
     def moment(value: Any) -> Quantity | None:
+        from netlab_model import read_fraction
+
         return None if value is None else Quantity(read_fraction(value), unit)
 
     return tuple(
@@ -547,6 +561,8 @@ def field_value(form: Mapping) -> Any:
 
     The items of a list or a map have forms of their own.
     """
+    from netlab_model import read_fraction
+
     if "number" in form:
         return read_fraction(form["number"])
     value = form.get("value")
@@ -558,6 +574,8 @@ def field_value(form: Mapping) -> Any:
 
 
 def field_values(row: Mapping) -> tuple[FieldValues, ...] | None:
+    from netlab_model import read_fraction
+
     if "values" not in row:
         return None
     unit = row["run"]["time_unit"]

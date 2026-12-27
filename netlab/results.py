@@ -24,8 +24,6 @@ from typing import (
     overload,
 )
 
-from netlab_model import display_number, fraction_text, read_fraction
-
 from ._limits import limit_label, limits_by_key, named_gate, named_violation
 
 if TYPE_CHECKING:
@@ -120,6 +118,8 @@ class Quantity:
     unit: str | tuple[str, str]
 
     def __repr__(self) -> str:
+        from netlab_model import display_number
+
         return f"Quantity(amount={display_number(self.amount)}, unit={self.unit!r})"
 
 
@@ -172,6 +172,8 @@ class Delay:
 
 
 def _fraction(value: _Amount | None) -> Fraction | None:
+    from netlab_model import read_fraction
+
     return None if value is None else read_fraction(value)
 
 
@@ -186,6 +188,8 @@ def _facts(value: Any) -> Any:
 
 def _cause_weights(case: _Data) -> tuple[tuple[tuple[int, ...], Fraction], ...]:
     """Read each combination of a static case's causes, by position, and its weight."""
+    from netlab_model import read_fraction
+
     rows = case["cause_weights"]
     return tuple((tuple(row["causes"]), read_fraction(row["weight"])) for row in rows)
 
@@ -319,6 +323,7 @@ def _warning_message(record: _Data, *, include_place: bool = True) -> str:
         QuantityWarning,
         UnpairedEnd,
         UnpairedLinkEnds,
+        read_fraction,
     )
 
     place = record["place"]
@@ -542,6 +547,8 @@ def _normalize_time_outputs(value: object) -> TimeSelection | None:
 
 
 def _time_settings(time: TimeSelection | None) -> _Data | None:
+    from netlab_model import fraction_text
+
     if time is None:
         return None
     return {
@@ -580,6 +587,8 @@ def _read_static_settings(value: object, *, publish: bool = True) -> StaticSelec
 
 
 def _read_time_settings(value: object) -> TimeSelection:
+    from netlab_model import fraction_text, read_fraction
+
     if not isinstance(value, dict) or value.keys() - {"loads", "recovery"} != {
         "delivery",
         "tables_at",
@@ -699,6 +708,8 @@ class LspPlan:
 def _scope_loads(
     scopes: Sequence[_Data], unit: str
 ) -> dict[tuple[str, str], dict[_Direction, Quantity]]:
+    from netlab_model import read_fraction
+
     loads = {}
     for row in scopes:
         scope = row["scope"]
@@ -906,6 +917,8 @@ class Case:
 
     @property
     def weight(self) -> Fraction | int:
+        from netlab_model import read_fraction
+
         if self.weight_kind == "occurrences":
             return self._case["occurrences"]
         return read_fraction(self._case["chance"])
@@ -944,6 +957,8 @@ class Case:
         name: Literal["offered", "delivered", "excused", "lost_capacity", "lost_path"],
         *kinds: str,
     ) -> dict[str, Quantity]:
+        from netlab_model import read_fraction
+
         self._check(name, *kinds)
         if self._live is None:
             return {
@@ -1043,6 +1058,8 @@ class Case:
 
         A demand of a placement also has its loss by reason.
         """
+        from netlab_model import read_fraction
+
         if by_leaf:
             for leaf in self.leaves:
                 yield (
@@ -1119,6 +1136,8 @@ class Case:
 
     @property
     def pairs(self) -> tuple[Pair, ...]:
+        from netlab_model import read_fraction
+
         self._check("pairs", "max_flow")
         if self._live is not None:
             study = self._live.study
@@ -1261,6 +1280,8 @@ class Case:
     @property
     def fullest(self) -> Fullest | None:
         """The fullest of the recorded directions with exact rate and capacity."""
+        from netlab_model import read_fraction
+
         loads: defaultdict[_Direction, Fraction] = defaultdict(Fraction)
         for scope in self.loads.values():
             for direction, amount in scope.items():
@@ -1302,7 +1323,7 @@ def _capacities(
     model: Model, held: Mapping[str, Any], q: Fraction, unit: str
 ) -> dict[_Direction, Quantity]:
     """Read what the recorded failures, drops and hard drain leave to traffic."""
-    from netlab_model import resolved_network
+    from netlab_model import read_fraction, resolved_network
 
     network = resolved_network(model)
     left = _remaining(model, network, held, q)
@@ -1431,6 +1452,8 @@ def _load_directions(
 def _live_loads(
     live: _LiveStudy, index: int, unit: str
 ) -> dict[tuple[str, str], dict[_Direction, Quantity]]:
+    from netlab_model import read_fraction
+
     network = live.request.network
     rows = tuple(map(int, network.link_rows))
     directions = _load_directions(live.request.model, network)
@@ -1470,6 +1493,8 @@ class TableCapture:
 
 
 def _period(period: Sequence[_Amount], unit: str) -> tuple[Quantity, Quantity]:
+    from netlab_model import read_fraction
+
     start, end = period
     return Quantity(read_fraction(start), unit), Quantity(read_fraction(end), unit)
 
@@ -1601,6 +1626,8 @@ class TimeLoads:
         }
 
     def _periods(self, position: int) -> tuple[LoadPeriod, ...]:
+        from netlab_model import read_fraction
+
         run = self._row["run"]
         rate, time = run["rate_unit"], run["time_unit"]
         return tuple(
@@ -1632,6 +1659,8 @@ class TimeLoads:
         It covers the selected directions and every router. A place without a row
         lost nothing in the covered window.
         """
+        from netlab_model import read_fraction
+
         if self.status != "observed":
             return None
         rows = self._row["loads"][0]["loss"]
@@ -1659,6 +1688,8 @@ class TimeLoads:
 
         Events at the offset have taken effect.
         """
+        from netlab_model import read_fraction
+
         if type(offset) not in (int, float, Fraction) or (
             type(offset) is float and not isfinite(offset)
         ):
@@ -1749,6 +1780,8 @@ class TimeRun:
 
     @property
     def weight(self) -> Fraction | int:
+        from netlab_model import read_fraction
+
         case = self._row["case"]
         return read_fraction(case["chance"]) if "chance" in case else case["count"]
 
@@ -1771,6 +1804,8 @@ class TimeRun:
 
     @property
     def horizon(self) -> Quantity:
+        from netlab_model import read_fraction
+
         run = self._row["run"]
         return Quantity(read_fraction(run["horizon"]), run["time_unit"])
 
@@ -1796,6 +1831,8 @@ class TimeRun:
     @property
     def lost_by_demand(self) -> Mapping[str, Quantity]:
         """Each demand's loss over the covered period, all its expansions together."""
+        from netlab_model import read_fraction
+
         run = self._row["run"]
         volumes: dict[str, Fraction] = {}
         for leaf in self._row["loss"]:
@@ -1810,6 +1847,8 @@ class TimeRun:
     @property
     def short_time(self) -> Mapping[str, Quantity]:
         """How long each demand lost traffic in the covered period."""
+        from netlab_model import read_fraction
+
         run = self._row["run"]
         return {
             entry["demand"]: Quantity(
@@ -1827,6 +1866,8 @@ class TimeRun:
         zero and ``delay`` the time until routers have the answer. ``mode`` says how
         the question chose the phase: ``worst``, ``mean`` or ``given`` for a number.
         """
+        from netlab_model import read_fraction
+
         clock = self._row["run"].get("controller")
         if clock is None:
             return None
@@ -1839,6 +1880,8 @@ class TimeRun:
 
     @property
     def convergence(self) -> Quantity | None:
+        from netlab_model import read_fraction
+
         start = self._row["convergence"].get("start")
         return (
             None
@@ -1861,6 +1904,8 @@ class TimeRun:
 
     @property
     def delivery(self) -> tuple[TimeDelivery, ...] | None:
+        from netlab_model import read_fraction
+
         rows = self._row.get("delivery")
         if rows is None:
             return None
@@ -1905,6 +1950,8 @@ class TimeRun:
 
     @property
     def tables_at(self) -> tuple[TableCapture, ...] | None:
+        from netlab_model import read_fraction
+
         captures = self._row.get("tables_at")
         if captures is None:
             return None
@@ -1980,6 +2027,8 @@ class TimeRun:
 
     @property
     def events(self) -> tuple[_Data, ...]:
+        from netlab_model import read_fraction
+
         unit = self._row["run"]["time_unit"]
         events = []
         for source in self._row["events"]:
@@ -2052,6 +2101,8 @@ def _time_study(
     study_index: int = 0,
     q: Fraction | None = None,
 ) -> TimeStudy:
+    from netlab_model import read_fraction
+
     source = _load_source(study, limit)
     stated = (
         result.get("campaigns", ()),
@@ -2160,6 +2211,8 @@ class Outcome:
 
     @property
     def q(self) -> Fraction | None:
+        from netlab_model import read_fraction
+
         if self.answer is not None:
             return self.answer.q
         return None if self._inner is None else read_fraction(self._inner["q"])
@@ -2188,6 +2241,8 @@ class Outcome:
         A limit from the question's list has ``key``, its place there, and
         ``demands``, which says what it selects.
         """
+        from netlab_model import read_fraction
+
         if self._inner is not None:
             assert self._model is not None
             if not self._inner.get("violations"):
@@ -2228,6 +2283,8 @@ class Outcome:
     @property
     def _applied_scale(self) -> Fraction:
         """The factor of the question's ``scale``, also when another question gave it."""
+        from netlab_model import read_fraction
+
         if self._inner is not None:
             return read_fraction(self._inner["result"]["scale"])
         assert self.answer is not None and self.answer.request is not None
@@ -2241,6 +2298,8 @@ class Outcome:
         ``distribution``, its ``sigma`` and the ``demands`` it multiplies. A
         maximum scale uses their means.
         """
+        from netlab_model import read_fraction
+
         if self.status != "answered" or self.type == "loss_over_time":
             return ()
         if self._inner is not None:

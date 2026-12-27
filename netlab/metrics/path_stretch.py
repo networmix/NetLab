@@ -8,8 +8,6 @@ from fractions import Fraction
 from numbers import Integral
 from typing import Any
 
-from netlab_model import read_fraction
-
 from .bandwidth import draw_count, nonnegative
 from .distributions import weighted_median
 
@@ -72,6 +70,8 @@ def _portions(
     paths: list[PathObservation], references: Mapping[Hashable, float]
 ) -> list[tuple[Fraction, Fraction]] | None:
     # Exact ratios: a path at the reference cost has stretch exactly 1.
+    from netlab_model import read_fraction
+
     portions = []
     for path in paths:
         denominator = nonnegative(references.get(path.pair), "path reference")

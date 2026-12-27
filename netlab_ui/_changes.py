@@ -7,8 +7,10 @@ from collections.abc import Mapping
 from numbers import Real
 from typing import TYPE_CHECKING, Any
 
+from netlab_model import model_number
+
 if TYPE_CHECKING:
-    from netlab_model import Model
+    from netlab_model import Change, Model
 
 MAX_CHANGES = 200
 
@@ -26,9 +28,13 @@ def _plain(value: Any) -> Any:
 
 
 def model_changes(
-    before: Model, after: Model, *, omit_additions: frozenset[str] = frozenset()
+    before: Model,
+    after: Model,
+    *,
+    omit_additions: frozenset[str] = frozenset(),
+    group_fields: bool = False,
 ) -> dict:
-    """List the first changes between two models, with the number of all of them."""
+    """List changes between models, optionally grouping equal field transitions."""
     from netlab_model import changes, model_document
 
     found = tuple(
@@ -36,10 +42,11 @@ def model_changes(
         for one in changes(before, after)
         if one.status != "added" or one.kind not in omit_additions
     )
+    rows = (_group_fields(found) if group_fields else [(one, 1) for one in found])[
+        :MAX_CHANGES
+    ]
     added_demands = {}
-    if any(
-        one.kind == "demands" and one.status == "added" for one in found[:MAX_CHANGES]
-    ):
+    if any(one.kind == "demands" and one.status == "added" for one, _ in rows):
         added_demands = model_document(after).get("demands", {})
     return {
         "total": len(found),
@@ -56,10 +63,41 @@ def model_changes(
                     if one.kind == "demands" and one.status == "added"
                     else one.after
                 ),
+                **({"count": count} if count > 1 else {}),
             }
-            for one in found[:MAX_CHANGES]
+            for one, count in rows
         ],
     }
+
+
+def _value_key(value: Any) -> object:
+    if isinstance(value, Mapping):
+        return frozenset(
+            (_value_key(key), _value_key(item)) for key, item in value.items()
+        )
+    if isinstance(value, (tuple, list)):
+        return tuple(_value_key(item) for item in value)
+    return (
+        type(value) is bool,
+        model_number(value) if isinstance(value, float) else value,
+    )
+
+
+def _group_fields(found: tuple[Change, ...]) -> list[tuple[Change, int]]:
+    groups: dict[tuple[object, ...], tuple[Change, int]] = {}
+    for one in found:
+        if one.status == "changed" and one.field is not None:
+            key = (
+                one.kind,
+                one.field,
+                _value_key(one.before),
+                _value_key(one.after),
+            )
+        else:
+            key = (one.kind, one.address, one.status)
+        first, count = groups.get(key, (one, 0))
+        groups[key] = (first, count + 1)
+    return list(groups.values())
 
 
 def _demand(demands: Any, address: str) -> dict | None:
@@ -73,39 +111,3 @@ def _demand(demands: Any, address: str) -> dict | None:
         for field in ("source", "destination", "rate")
         if field in demand
     }
-
-
-def study_changes(before: dict | None, after: dict | None) -> dict | None:
-    """Compare the whole batch defined by the file using the evidence saved in the run."""
-    from netlab.run_record import _same_typed
-
-    if before is None and after is None:
-        return None
-    if before is None or after is None:
-        return {"declaration": "removed" if after is None else "added"}
-
-    old, new = before["settings"], after["settings"]
-    settings = [
-        {"field": key, "before": old.get(key), "after": new.get(key)}
-        for key in sorted(old.keys() | new.keys())
-        if key not in old or key not in new or not _same_typed(old[key], new[key])
-    ]
-    first, second = before.get("definition"), after.get("definition")
-    result: dict[str, Any] = {"settings": settings} if settings else {}
-    if first is None or second is None:
-        return {**result, "definition_unavailable": True}
-    if first["rows"] != second["rows"]:
-        result["rows"] = {"before": first["rows"], "after": second["rows"]}
-    for key in ("axes", "vars"):
-        old, new = dict(first[key]), dict(second[key])
-        names = [
-            name
-            for name in sorted(old.keys() | new.keys())
-            if old.get(name) != new.get(name)
-        ]
-        if names:
-            result[key] = names
-    old_order, new_order = list(dict(first["axes"])), list(dict(second["axes"]))
-    if set(old_order) == set(new_order) and old_order != new_order:
-        result["axis_order"] = {"before": old_order, "after": new_order}
-    return result or None

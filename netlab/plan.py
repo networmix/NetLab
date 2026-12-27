@@ -13,8 +13,6 @@ from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING, Any, cast
 
-from netlab_model import fraction_text, read_fraction
-
 from .artifacts import (
     _AtomicTarget,
     _require_output_parents,
@@ -240,6 +238,8 @@ def _path(value: object) -> Path:
 
 
 def _fraction(value: object) -> Fraction:
+    from netlab_model import fraction_text, read_fraction
+
     text = _text(value)
     try:
         fraction = read_fraction(text)
@@ -320,6 +320,8 @@ def _read_model_input(value: object) -> Any:
 
 
 def _law_record(law: DesignFailurePolicy) -> dict:
+    from netlab_model import fraction_text
+
     if not isinstance(law, DesignFailurePolicy):
         raise ValueError("failure_laws values must be DesignFailurePolicy objects")
     if not isinstance(law.modes, Sequence) or any(

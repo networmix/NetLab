@@ -57,7 +57,14 @@ from .results import (
     TimeStudy,
     warnings,
 )
-from .run_record import PublicationError, RecordError, RunHeader, read_header, read_run
+from .run_record import (
+    PublicationError,
+    RecordError,
+    RunHeader,
+    read_header,
+    read_run,
+    record_error_files,
+)
 from .simulation import run
 from .study import (
     StudyClaim,
@@ -67,6 +74,7 @@ from .study import (
     compare,
     measure,
     readings,
+    study_changes,
 )
 from .topology import Topology, topology
 
@@ -150,8 +158,10 @@ __all__ = [
     "read_run",
     "read_study",
     "readings",
+    "record_error_files",
     "run",
     "run_jobs",
+    "study_changes",
     "topology",
     "warnings",
     "write_plan",

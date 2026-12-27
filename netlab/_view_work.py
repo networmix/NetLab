@@ -7,8 +7,6 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from netlab_model import fraction_text, number_display, read_fraction
-
 from ._time_work import covered_time, total, unhealthy_time
 from .views import _exact, _fields, _time_reason, _time_text, json_value
 
@@ -500,6 +498,8 @@ def health_view(run: TimeRun) -> dict | None:
 
 def _value_form(value: Any) -> dict:
     """Write a value as answers do, so that 4.1, its text and absence differ."""
+    from netlab_model import fraction_text
+
     if value is None:
         return {"absent": True}
     if isinstance(value, Fraction):
@@ -518,6 +518,8 @@ def value_key(value: Any) -> str:
 
 def value_text(value: Any) -> str:
     """Write a value, in quotes where a text would read as another value."""
+    from netlab_model import fraction_text, number_display
+
     if value is None:
         return _NOT_WRITTEN
     if isinstance(value, Fraction):
@@ -666,6 +668,8 @@ def campaigns_view(run: TimeRun) -> dict | None:
 
 def dispute_text(run: TimeRun) -> str | None:
     """Name the instant and the members whose order nothing decides."""
+    from netlab_model import read_fraction
+
     reason = run.reason
     if run.status != "disputed" or not isinstance(reason, Mapping):
         return None

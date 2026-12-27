@@ -15,8 +15,6 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
-from netlab_model import fraction_text
-
 if TYPE_CHECKING:
     from netlab_model import LinkTable, Model, TimeRequest, ValueSource
 
@@ -36,6 +34,8 @@ _PARTS = {
 
 
 def _text(value: object) -> str:
+    from netlab_model import fraction_text
+
     return (
         fraction_text(value)
         if type(value) is int or isinstance(value, Fraction)
@@ -279,7 +279,11 @@ def _draws(
     Of the elements that fail each by itself, only ``shared`` ones count if given.
     """
 
+    from netlab_model import fraction_text
+
     def outcome(picks: Any) -> list[Any]:
+        from netlab_model import fraction_text
+
         found = []
         for pick in picks:
             names = [

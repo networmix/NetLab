@@ -12,6 +12,7 @@ from netlab_model import build_model, read_model, view_digest, write_model
 import netlab_ui.workspace as workspace_module
 from netlab import ModelJob, read_run, run_jobs, write_plan
 from netlab.study_file import read_study_file
+from netlab_ui._changes import model_changes
 from netlab_ui._inspection import _render
 from netlab_ui._project_files import digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
@@ -362,6 +363,38 @@ def _time_model():
         },
         "demands": {"d": _MODEL["demands"]["d"] | {"rate": 2}},
     }
+
+
+def test_case_groups_equal_field_changes_before_limiting_the_readings():
+    original = _time_model()
+    original["network"]["nodes"].update({f"N{i:03}": {} for i in range(201)})
+    revised = deepcopy(original)
+    revised["rules"][0]["nodes"] = [
+        name for name in revised["network"]["nodes"] if name != "A"
+    ]
+    revised["rules"][0]["set"]["detection_time"] = 2
+    revised["rules"].append(
+        {"nodes": "A", "set": revised["rules"][0]["set"] | {"detection_time": 3}}
+    )
+    revised["demands"]["d"]["rate"] = 8
+    before, after = build_model(original), build_model(revised)
+
+    grouped = model_changes(before, after, group_fields=True)
+    assert grouped["total"] == 204
+    assert grouped["counts"] == {"demands": 1, "nodes": 203}
+    assert len(grouped["changes"]) == 3
+    nodes = [one for one in grouped["changes"] if one["kind"] == "nodes"]
+    assert [(one["before"], one["after"], one.get("count")) for one in nodes] == [
+        (1, 3, None),
+        (1, 2, 202),
+    ]
+    assert nodes[0]["address"] == "A"
+    assert any(one["kind"] == "demands" for one in grouped["changes"])
+
+    ungrouped = model_changes(before, after)
+    assert ungrouped["total"] == grouped["total"]
+    assert len(ungrouped["changes"]) == 200
+    assert all("count" not in one for one in ungrouped["changes"])
 
 
 def test_time_proposal_compares_the_effective_yaml_model_with_the_record(tmp_path):

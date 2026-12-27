@@ -27,10 +27,11 @@ from netlab import (
     readings,
     run,
     run_jobs,
+    study_changes,
 )
 from netlab.cli import main
 from netlab.study_file import read_study_file
-from netlab.views import summary_text
+from netlab.views import RunExplorer, summary_text
 
 EXAMPLES = Path(__file__).parents[1] / "docs/examples/study"
 
@@ -81,6 +82,39 @@ def test_plain_file_keeps_original_variables(tmp_path):
     assert job.model == tmp_path / "input.yaml"
     assert file.preview(job).vars == {"unused": 10}
     assert file.sha256 == "sha256:" + sha256(job.model.read_bytes()).hexdigest()
+
+
+def test_study_changes_uses_the_whole_study_saved_with_one_row(tmp_path):
+    text = (EXAMPLES / "capacity.yaml").read_text()
+    jobs = tuple(replace(job, workers=1) for job in study(tmp_path, text).jobs)
+    job = jobs[0]
+    run_jobs(jobs)
+    record = read_run(job.output)
+    assert study_changes(record, job) is None
+    assert study_changes(record, None) == {"declaration": "removed"}
+    assert study_changes(None, job) == {"declaration": "added"}
+
+    changed = text.replace("[8, 10, 16]", "[8, 1]").replace(
+        "baseline: {cap: 8}", "baseline: {cap: 1}\n  outputs: {loads: true}"
+    )
+    current = next(study(tmp_path, changed).jobs)
+    expected = {
+        "axes": ["cap"],
+        "rows": {"before": 3, "after": 2},
+        "settings": [
+            {"field": "baseline", "before": 8, "after": 1},
+            {"field": "outputs", "before": None, "after": {"loads": True}},
+        ],
+    }
+    assert study_changes(record, current) == expected
+    saved = RunExplorer(record).recorded_study()
+    assert study_changes(saved, current) == expected
+    del saved["definition"]
+    assert study_changes(saved, job) is None
+    assert study_changes(saved, current) == {
+        "settings": expected["settings"],
+        "definition_unavailable": True,
+    }
 
 
 def test_product_defaults_and_parameters_are_separate_from_start(tmp_path):

@@ -7,8 +7,6 @@ from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
-from netlab_model import fraction_text
-
 from .results import Quantity
 
 if TYPE_CHECKING:
@@ -282,6 +280,8 @@ class Groups:
 
     def estimate(self, base: Topology, strings: Callable[[Iterable], int]) -> int:
         """Bound the encoded groups, parallels and node keys of the full frame."""
+
+        from netlab_model import fraction_text
 
         def key_size(key: GroupKey) -> int:
             return 48 + strings(key)

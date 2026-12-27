@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from copy import deepcopy as _deepcopy
 from dataclasses import asdict, replace
 from decimal import Decimal
 from fractions import Fraction
@@ -14,9 +15,6 @@ from math import inf, isfinite
 from pathlib import Path
 from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
-
-from netlab_model import display_number as _number
-from netlab_model import fraction_text, number_display, read_fraction
 
 from . import _screen_cache
 from ._limits import delay_percentile, limit_label, limit_unit
@@ -95,11 +93,21 @@ _T = TypeVar("_T")
 _FACT_PREVIEW_LIMIT = 96
 
 
+def _number(value: Fraction) -> str:
+    from netlab_model import display_number
+
+    return display_number(value)
+
+
 def _integer(value: int | None) -> str | None:
+    from netlab_model import fraction_text
+
     return None if value is None else fraction_text(value)
 
 
 def _rational_text(amount: Fraction) -> str:
+    from netlab_model import fraction_text
+
     return fraction_text(amount, ratio=True)
 
 
@@ -115,6 +123,8 @@ def _time_text(
     amount: Fraction, unit: str, number: Callable[[Fraction], str] | None = None
 ) -> str:
     """Write a time as ``3 d 1 h 30 min`` from ten minutes on, or in its own unit."""
+    from netlab_model import fraction_text, number_display
+
     if not _is_long(amount, unit):
         text = _number(amount) if number is None else number(amount)
         return f"{text} {unit}"
@@ -217,6 +227,8 @@ def decode_coordinates(coordinates: object) -> dict:
 
 
 def _decode_offset(value: object) -> int | float | Fraction:
+    from netlab_model import read_fraction
+
     if (
         isinstance(value, Mapping)
         and set(value) == {"type", "value"}
@@ -776,7 +788,7 @@ def _effect(elements: Mapping, window: _CaseWindow | None, field: str) -> list[d
 
 
 def _witness(item: Mapping, rate_unit: str | None) -> dict:
-    from netlab_model import QUESTION_LIMITS
+    from netlab_model import QUESTION_LIMITS, read_fraction
 
     bound = item["bound"]
     if bound not in QUESTION_LIMITS:
@@ -1054,6 +1066,8 @@ def _placement(case: Case, window: _CaseWindow | None) -> dict:
 
 def _time_reason(reason: Any, rate_unit: str | None, time_unit: str) -> Any:
     """Encode why a run waited or stopped, with the units of its amounts."""
+    from netlab_model import read_fraction
+
     if not isinstance(reason, Mapping):
         return json_value(reason)
     if reason.get("kind") != "gate":
@@ -2339,7 +2353,11 @@ class RunExplorer:
         return (
             None
             if study is None
-            else {key: study[key] for key in ("settings", "definition") if key in study}
+            else {
+                key: _deepcopy(study[key])
+                for key in ("sha256", "settings", "definition")
+                if key in study
+            }
         )
 
     def record_status(self) -> dict:

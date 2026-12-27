@@ -15,8 +15,6 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
-from netlab_model import fraction_text, read_fraction
-
 from ._planned import demand_ends, planned_rates
 
 if TYPE_CHECKING:
@@ -94,6 +92,8 @@ def demand_draws(outcome: Outcome, cases: Sequence[Case]) -> Demand:
         return parts[keys]
 
     def draw(case: Case) -> str:
+        from netlab_model import fraction_text, read_fraction
+
         factors = case._case.get("demand_factors", {})
         # Demands with one factor form one part, whichever record states it.
         equal: dict[Fraction, list[tuple[str, ...]]] = defaultdict(list)
@@ -127,7 +127,7 @@ def run_demand(
     weighted = [run for run in runs if run.weight]
     if not weighted or "demand_factors" not in weighted[0]._row:
         return "one demand"
-    from netlab_model import planned_demands
+    from netlab_model import fraction_text, planned_demands
 
     planned = planned_demands(model, question)
     demands, names = planned.demands, model.nodes.addresses
@@ -145,6 +145,8 @@ def run_demand(
     groups = {drawn: _digest(sorted(x, key=str)) for drawn, x in offers.items()}
 
     def offer(factors: Mapping[str, Any], *draw: int | None) -> str:
+        from netlab_model import fraction_text, read_fraction
+
         found = []
         for drawn, demand in groups.items():
             product, later = Fraction(1), []
@@ -164,6 +166,8 @@ def _mean_steps(planned: PlannedDemands) -> list[list[str]]:
 
     The list is empty if no mean changes.
     """
+    from netlab_model import fraction_text
+
     profiles = planned.demands.profiles
     if profiles is None or not profiles.means:
         return []
@@ -215,6 +219,8 @@ def _offers(outcome: Outcome, case: Case) -> dict[tuple[str, ...], list]:
     Each has its ends, its priority and its exact rate at the mean scale, before
     exclusions and rounding. A demand's name is left out.
     """
+    from netlab_model import fraction_text
+
     scales = [
         (scale["address"], set(scale["demands"])) for scale in outcome.drawn_scales
     ]

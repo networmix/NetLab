@@ -262,7 +262,7 @@ def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
     limits = {name: options[name] for name in ("build_timeout", "built")}
     model, _ = _draft(job, inputs, text, row, **limits)
     found = failure_over_time(model, options["question"], options["causes"])
-    return model, found, None if jobs is None else jobs[row]._study
+    return model, found, None if jobs is None else jobs[row]
 
 
 def _place(section: str, address: str, field: str | None) -> list[str]:
@@ -272,13 +272,15 @@ def _place(section: str, address: str, field: str | None) -> list[str]:
     return [section, *inner, name, *(field.split(".") if field else ())]
 
 
-def _recorded_changes(model: Any, study: dict | None, options: dict) -> dict:
+def _recorded_changes(model: Any, job: Any, options: dict) -> dict:
     from netlab_model import build_model, read_document
 
-    from ._changes import model_changes, study_changes
+    from netlab import study_changes
+
+    from ._changes import model_changes
 
     compared = (
-        {"_study_changes": study_changes(options["recorded_study"], study)}
+        {"_study_changes": study_changes(options["recorded_study"], job)}
         if "recorded_study" in options
         else {}
     )
@@ -290,7 +292,10 @@ def _recorded_changes(model: Any, study: dict | None, options: dict) -> dict:
     return {
         **compared,
         "_effective_changes": model_changes(
-            before, model, omit_additions=frozenset({"questions", "failures"})
+            before,
+            model,
+            omit_additions=frozenset({"questions", "failures"}),
+            group_fields=True,
         ),
     }
 
@@ -718,13 +723,9 @@ def _send_result(
         ]
         failure = [str(error), "invalid", _issues(issues), 400]
     except (ValueError, KeyError, IndexError, OSError) as error:
-        from netlab.run_record import RecordError, _LocatedError
+        from netlab import RecordError, record_error_files
 
-        files = (
-            [str(part) for part in error.locations if isinstance(part, Path)]
-            if isinstance(error, _LocatedError)
-            else []
-        )
+        files = [str(path) for path in record_error_files(error)]
         if isinstance(error, RecordError):
             failure = [
                 str(error),

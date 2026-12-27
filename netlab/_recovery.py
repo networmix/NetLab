@@ -10,8 +10,6 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
-from netlab_model import fraction_text, read_fraction
-
 from .results import Quantity
 
 if TYPE_CHECKING:
@@ -141,6 +139,8 @@ class Recovery:
         }
 
     def _check_instant(self, at: Quantity) -> None:
+        from netlab_model import fraction_text
+
         start, end = self.covered
         if at.unit != start.unit or not start.amount <= at.amount < end.amount:
             raise ValueError(
@@ -344,6 +344,8 @@ class Recovery:
 def _routes(
     rows: Sequence[Mapping[str, Any]],
 ) -> tuple[Mapping[str, Route], Mapping[tuple[str, str], Route]]:
+    from netlab_model import read_fraction
+
     plain: dict[str, Route] = {}
     meshed: dict[tuple[str, str], Route] = {}
     for row in rows:
@@ -391,6 +393,8 @@ def recovery(run: TimeRun) -> Recovery | None:
         return None
 
     def time(value: int | float | str) -> Quantity:
+        from netlab_model import read_fraction
+
         return Quantity(read_fraction(value), run.time_unit)
 
     initial: defaultdict[str, list[Mapping[str, Any]]] = defaultdict(list)

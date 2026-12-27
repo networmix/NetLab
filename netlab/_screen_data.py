@@ -10,8 +10,6 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from netlab_model import fraction_text, read_fraction
-
 from ._comparison import (
     ScalarReading,
     curve_facts,
@@ -356,6 +354,8 @@ def _p99(
 
 
 def _scale(case: Object) -> Reading:
+    from netlab_model import read_fraction
+
     from ._bottleneck import refused_scale
     from ._view_summary import scale_digits
 
@@ -369,6 +369,8 @@ def _scale(case: Object) -> Reading:
 def _static(
     answer: Object, observation: Object, ref: CaseRef, study: Object
 ) -> Observation:
+    from netlab_model import read_fraction
+
     case = study["cases"][ref.index]
     weight_kind = "occurrences" if "occurrences" in case else "chance"
     weight = read_fraction(case[weight_kind])
@@ -424,6 +426,8 @@ def _static(
 def _timed(
     ref: CaseRef, study: Object, model: Model, maintenance_plan: str | None
 ) -> Observation:
+    from netlab_model import read_fraction
+
     row = study["runs"][ref.index]
     run, case, context = row["run"], row["case"], row["context"]
     kind = "chance" if "chance" in case else "occurrences"
@@ -600,6 +604,8 @@ def unpack_failure_group(group: Object, wires: Sequence[list[str]]) -> Object:
 
 def pack_summary(row: ScreenRow) -> Object:
     """Write a summary as compact JSON data, for another process or for the cache."""
+    from netlab_model import fraction_text
+
     groups, wires = _pack_failure_groups(row.failure_groups)
     return dict(
         row=row.row,
@@ -735,6 +741,8 @@ def complete_summary(row: Object) -> bool:
 
 def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
     """Read a packed summary back, with its exact numbers."""
+    from netlab_model import read_fraction
+
     from ._screen_study import ScreenRecordConflict
 
     # The workspace can assign a revision to a rejected file even though

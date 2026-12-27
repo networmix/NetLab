@@ -8,8 +8,6 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import Any
 
-from netlab_model import fraction_text, read_fraction
-
 from ._draws import demand_difference, demand_draws, draws_demand, run_demand
 from ._failure_laws import (
     element,
@@ -77,7 +75,7 @@ _CLOCKS = ("time_to_failure", "time_to_repair")
 
 def _duration(table, row, field):
     """Resolve the default distribution even when a process never fired."""
-    from netlab_model import model_number
+    from netlab_model import fraction_text, model_number
 
     value = table.value(field, row)
     return {
@@ -295,6 +293,8 @@ def _weight(case, draws) -> Object:
 
 def _offered_matrix(case: Case) -> Object:
     """The reference includes the applied scale and rounding of each split."""
+    from netlab_model import fraction_text
+
     flows = defaultdict(list)
     for leaf in case.leaves:
         flows[leaf.demand].append(
@@ -345,7 +345,7 @@ def _matrix(case: Case) -> dict:
 
 def _settings(table, name, defaults: Object) -> Object:
     """Read resolved fields without asking or solving the question again."""
-    from netlab_model import model_number
+    from netlab_model import fraction_text, model_number
 
     row = table.row(name)
     result = {}
@@ -409,6 +409,8 @@ def _campaign_readings(study: TimeStudy) -> Object:
 
 def _work_readings(study: TimeStudy) -> Object:
     """The readings of every maintenance plan and of every health policy."""
+    from netlab_model import read_fraction
+
     first = next((run for run in study.runs if run.weight), None)
     if first is None:
         return {}
@@ -447,6 +449,8 @@ def _question(
     levels,
     costs,
 ) -> None:
+    from netlab_model import fraction_text
+
     name, kind = question["name"], question["type"]
     outcome = run[name]
     base = dict(status=question["status"], reason=question["reason"])

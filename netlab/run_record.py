@@ -16,8 +16,6 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, TypedDict
 
-from netlab_model import fraction_text, read_fraction
-
 from .artifacts import fingerprint
 
 if TYPE_CHECKING:
@@ -155,6 +153,8 @@ def _file_inputs(sources: Iterable[Source], kind: str) -> list[dict]:
 
 def priced_totals(totals: object) -> dict[str, Fraction]:
     """The exact CAPEX and power of a priced row, as the worker writes them."""
+    from netlab_model import fraction_text
+
     if not isinstance(totals, Mapping) or totals.keys() != {"capex", "power"}:
         raise ValueError("provenance.equipment_totals must give capex and power")
     amounts = {}
@@ -200,6 +200,8 @@ def _study_seeds(question: dict, answer: dict) -> bool:
 
 def _exact(value: str) -> Fraction | None:
     """Read the exact amount written as a string in the record."""
+    from netlab_model import read_fraction
+
     try:
         return read_fraction(value)
     except (ValueError, ZeroDivisionError):
@@ -317,6 +319,8 @@ def _time_runs(observation: dict):
 
 
 def _complete_time_window(row: dict) -> bool:
+    from netlab_model import read_fraction
+
     run = row["run"]
     return run["status"] in {"converged", "deadline_exceeded"} and tuple(
         map(read_fraction, run["covered"])
@@ -625,6 +629,8 @@ def _check_time_answer(
     timing: Mapping[str, Fraction],
     answer_model: Mapping[str, str],
 ) -> tuple[list, bool]:
+    from netlab_model import fraction_text, read_fraction
+
     from .metrics.time import TIME_METRICS_VERSION, _study_metrics
 
     observation, expected = question["observation"], question["expected"]
@@ -762,6 +768,13 @@ class RecordError(_LocatedError):
             self.issue.get("args"),
             self.locations,
         )
+
+
+def record_error_files(error: BaseException) -> tuple[Path, ...]:
+    """Return the file locations reported by a record or plan reader."""
+    if not isinstance(error, _LocatedError):
+        return ()
+    return tuple(part for part in error.locations if isinstance(part, Path))
 
 
 def _check_schema(schema: object) -> None:
@@ -1308,9 +1321,11 @@ def _check_answers(
 ) -> tuple[list, bool, bool]:
     from netlab_model import (
         State,
+        fraction_text,
         model_number,
         question_dependencies,
         question_order,
+        read_fraction,
         resolved_network,
         write_model,
     )

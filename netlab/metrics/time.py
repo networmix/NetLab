@@ -6,8 +6,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 
-from netlab_model import read_fraction
-
 TIME_METRICS_VERSION = "1"
 Exact = int | Fraction
 
@@ -22,11 +20,15 @@ class TimeMetrics:
 
 
 def _exact(value: int | str) -> Exact:
+    from netlab_model import read_fraction
+
     return value if isinstance(value, int) else read_fraction(value)
 
 
 def _covered_loss(row: dict) -> Fraction | None:
     """Sum each leaf's loss for the observed period of a checked time run."""
+    from netlab_model import read_fraction
+
     run = row["run"]
     if run.get("status") == "incomplete_baseline":
         return None
@@ -62,6 +64,8 @@ def time_metrics(document: Mapping[str, object]) -> dict[str, list[TimeMetrics]]
 
 def _study_metrics(study: dict) -> TimeMetrics:
     """Reduce one checked time study, using only full-window loss."""
+    from netlab_model import read_fraction
+
     weight_total = Fraction(0)
     weighted = Fraction(0)
     worst: Exact = 0

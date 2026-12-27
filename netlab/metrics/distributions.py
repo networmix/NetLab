@@ -7,11 +7,11 @@ from fractions import Fraction
 from math import ceil, inf
 from typing import TypeVar
 
-from netlab_model import read_fraction
-
 
 def survival_rank(count: int, probability: float | Fraction) -> int:
     """The position, in ascending order, of the value that this share reaches or exceeds."""
+    from netlab_model import read_fraction
+
     if not 0 < probability <= 1:
         raise ValueError("probability must be in (0, 1]")
     return count - ceil(count * read_fraction(str(probability)))

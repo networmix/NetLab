@@ -11,8 +11,6 @@ from hashlib import sha256
 from operator import eq, ge, gt, le, lt, ne
 from typing import Any, NoReturn
 
-from netlab_model import fraction_text, number_display, read_fraction
-
 from ._losses import Participation
 from ._screen_data import (
     DISPLAY,
@@ -62,6 +60,8 @@ def _key(value: object) -> str:
 
 
 def _quantity(value: Fraction | int, unit: Unit = None) -> Object:
+    from netlab_model import read_fraction
+
     return Reading(read_fraction(value), unit).view()
 
 
@@ -607,6 +607,8 @@ class Limit:
 
     @classmethod
     def parse(cls, row: Mapping[str, Any]) -> Limit:
+        from netlab_model import read_fraction
+
         metric, op = row.get("metric"), row.get("op")
         if metric not in METRICS or op not in OPERATORS:
             raise ValueError("Choose a known metric and comparison operator")
@@ -631,6 +633,8 @@ class Limit:
         return OPERATORS[self.operator](reading.value, self.value)
 
     def view(self, counted: str) -> Object:
+        from netlab_model import number_display
+
         from .views import _rational_text
 
         quantity = _quantity(self.value, self.unit)
@@ -650,6 +654,8 @@ class Limit:
 
     def label(self, counted: str) -> str:
         """The limit as a text. ``counted`` is what the shares are of: draws or cases."""
+        from netlab_model import fraction_text
+
         from ._view_summary import _in_order
 
         operators = {"eq": "=", "ne": "≠", "lt": "<", "le": "≤", "gt": ">", "ge": "≥"}
@@ -851,6 +857,8 @@ def _attribution(
     labels: Mapping[str, str],
     facts: Mapping[str, Object] | None = None,
 ) -> tuple[list[Object], Object, Fraction]:
+    from netlab_model import read_fraction
+
     groups: dict[tuple[str, ...], Fraction] = defaultdict(Fraction)
     unknown = Fraction()
     causes: dict[str, Object] = {}
@@ -1167,6 +1175,8 @@ def _composition(
     populations: Object,
     seeds: Mapping[str, Any],
 ) -> Object:
+    from netlab_model import read_fraction
+
     parts = []
     present = set()
     for revision, contexts in models.items():
@@ -1233,6 +1243,8 @@ def _member_page(
     options: Object,
     facts: Object,
 ) -> Object:
+    from netlab_model import read_fraction
+
     if (
         not isinstance(options, dict)
         or set(options) - {"block", "group", "limit", "cursor"}
@@ -1357,6 +1369,8 @@ def study_view(
     populations: Callable[[set[str]], Object] | None = None,
 ) -> Object:
     """Build the answer of the Study screen for one selection."""
+    from netlab_model import read_fraction
+
     from ._screen_capacity import capacity_view
     from ._screen_claims import apply_plan_claims, apply_value_ratios
     from ._screen_cost import cost_view

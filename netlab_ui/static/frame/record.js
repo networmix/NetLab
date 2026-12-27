@@ -39,7 +39,8 @@ const versions = ({ file, change, paired }) => [
 /** The recorded and chosen input versions shown before an action on an answer. */
 export function launchInputVersions(changes) {
   if (!changes.length) return "";
-  const field = one => [one.kind, one.address, one.field].filter(Boolean).join(" / ");
+  const field = one => (one.count ? [`${one.count} ${one.kind}`, one.field]
+    : [one.kind, one.address, one.field]).filter(Boolean).join(" / ");
   const value = one => one === null ? "unset" : typeof one === "string" ? one : JSON.stringify(one);
   const describe = one => {
     if (one.status === "changed") return `${field(one)} changed from ${value(one.before)} to ${value(one.after)}`;
@@ -59,6 +60,14 @@ export function launchInputVersions(changes) {
     return element("details", { open: true }, element("summary", {}, "Study changes"),
       element("ul", {}, ...lines.filter(Boolean).map(line => element("li", {}, line))));
   };
+  const modelDetails = fields => {
+    const shown = fields.changes.reduce((total, one) => total + (one.count ?? 1), 0);
+    return element("details", { open: true },
+      element("summary", {}, "Effective model changes"),
+      element("p", {}, Object.entries(fields.counts ?? {}).map(([kind, count]) => `${kind} ${count}`).join(" · ")),
+      element("ul", {}, ...fields.changes.map(one => element("li", {}, describe(one)))),
+      shown < fields.total ? element("p", {}, `Showing ${shown} of ${fields.total} changes`) : "");
+  };
   return element("section", { "aria-label": "Recorded input versions" },
     element("p", { class: "note" }, "Inputs differ from the recorded calculation. This run uses the versions shown here."),
     element("ul", { class: "input-versions-list" }, ...changes.map(change =>
@@ -66,12 +75,7 @@ export function launchInputVersions(changes) {
         change.comparison_too_large ? element("span", {}, "Too large to compare") : "",
         change.comparison_unavailable ? element("span", {}, "Effective model comparison unavailable") : "",
         change.study ? studyDetails(change.study) : "",
-        change.fields ? element("details", { open: true },
-          element("summary", {}, "Effective model changes"),
-          element("p", {}, Object.entries(change.fields.counts ?? {}).map(([kind, count]) => `${kind} ${count}`).join(" · ")),
-          element("ul", {}, ...change.fields.changes.map(one => element("li", {}, describe(one)))),
-          change.fields.total > change.fields.changes.length
-            ? element("p", {}, `Showing ${change.fields.changes.length} of ${change.fields.total} changes`) : "") : ""))));
+        change.fields ? modelDetails(change.fields) : ""))));
 }
 
 async function askInputs(visit, file, more) {

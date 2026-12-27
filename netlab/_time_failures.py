@@ -7,8 +7,6 @@ from fractions import Fraction
 from json import dumps
 from typing import Any
 
-from netlab_model import read_fraction
-
 from ._time_work import element_name
 
 Object = dict[str, Any]
@@ -59,6 +57,8 @@ def failure_spans(
     row: Object,
 ) -> list[tuple[Object | None, Fraction, Fraction | None]]:
     """Each outage and failure of a run with its start and end, or None if it lasts."""
+    from netlab_model import read_fraction
+
     found: list[tuple[Object | None, Fraction, Fraction | None]] = []
     active: dict[str, int] = {}
     events = row["events"]
@@ -90,6 +90,8 @@ def time_causes(row: Object) -> tuple[Object, ...]:
     that a campaign installs. A random failure of ``random_failures`` has the address
     of its element there.
     """
+    from netlab_model import read_fraction
+
     causes = list(row["case"]["causes"])
     known = [(cause["failure"], cause["element"]) for cause in causes]
     events = row["events"]

@@ -14,8 +14,6 @@ from io import StringIO
 from statistics import median
 from typing import Any
 
-from netlab_model import fraction_text, read_fraction
-
 from ._link_label import link_label
 from ._screen_data import (
     DISPLAY,
@@ -228,6 +226,8 @@ def _equal_to(key: str, value: Any) -> Object:
 def _parse_filters(
     filters: Sequence[Object], columns: Sequence[Object]
 ) -> list[Object]:
+    from netlab_model import fraction_text, read_fraction
+
     fields = {column["key"]: column for column in columns}
     fields.update(
         row={"label": "Run"},
@@ -335,6 +335,8 @@ def _parse_filters(
 
 
 def _filter_text(value: Any, display: str | None) -> str:
+    from netlab_model import read_fraction
+
     if isinstance(value, dict) and "exact" in value:
         from .views import _number
 
@@ -420,6 +422,8 @@ def _names_group(expression: Mapping[str, Any], key: str, label: str) -> bool:
 
 
 def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
+    from netlab_model import read_fraction
+
     if "any" in expression:
         return any(_predicate(row, clause) for clause in expression["any"])
     key, op, expected = expression["key"], expression["op"], expression["value"]
@@ -714,6 +718,8 @@ class _LoadCase:
     amounts: Mapping[str, str]
 
     def row(self, position: int) -> Object:
+        from netlab_model import read_fraction
+
         link, sender, receiver = self.directions[position]
         amount = self.amounts.get(str(position))
         capacity = self.capacities[self.state][position]
@@ -933,6 +939,8 @@ def _load_summary(
     witnesses: Sequence[Object],
     selected_runs: int,
 ) -> Object:
+    from netlab_model import read_fraction
+
     # Parse each capacity state once. Only the recorded (sparse) load entries
     # can contribute a measured load or a utilization with an open capacity.
     exact = lru_cache(maxsize=4096)(read_fraction)

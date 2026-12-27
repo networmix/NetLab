@@ -9,8 +9,6 @@ from heapq import heappop, heappush
 from itertools import count
 from typing import TYPE_CHECKING
 
-from netlab_model import read_fraction
-
 from ._geography import Point, distance_km
 from ._view_attributes import Attributes, Location
 from .results import Quantity
@@ -137,6 +135,8 @@ def cable_routes(
 def route_reading(
     model: Model, source: str, destination: str
 ) -> tuple[tuple[CableRoute, ...], Quantity | None]:
+    from netlab_model import read_fraction
+
     base = topology(model)
     unit = model.units.effective_length
     attributes = Attributes(base)
@@ -154,6 +154,8 @@ def route_reading(
 def _straight_length(
     first: Point | None, last: Point | None, unit: str
 ) -> Fraction | None:
+    from netlab_model import read_fraction
+
     if first is None or last is None:
         return None
     km = distance_km(first, last)

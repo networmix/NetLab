@@ -9,8 +9,6 @@ from fractions import Fraction
 from json import dumps
 from typing import TYPE_CHECKING, Any, Literal
 
-from netlab_model import display_number, model_number
-
 if TYPE_CHECKING:
     from netlab_model import Model
 
@@ -164,6 +162,8 @@ class LossBreakdown:
 
 
 def _weight_repr(weight: Fraction | int | None) -> str:
+    from netlab_model import display_number
+
     if weight is None:
         return repr(weight)
     try:
@@ -390,6 +390,8 @@ def losses(
     ``where``. If the run lacks recovery, it cannot group by period and may
     report unknown participation during physical changes.
     """
+    from netlab_model import model_number
+
     from .results import TimeRun
 
     timed = isinstance(source, TimeRun)
