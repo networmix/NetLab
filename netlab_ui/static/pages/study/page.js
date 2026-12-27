@@ -1,4 +1,4 @@
-// A study: its variants side by side. Address: record (without it, the study that the server computes), tab, variant (the one that the curve and the losses show),
+// A study: its variants side by side. Address: record (without it, the study that the server computes, of the model `file`), tab, variant (the one that the curve and the losses show),
 // question and failures (whose losses are shown, instead of those of the plan), demand and list (the one that is shown, and how the list stood that it was opened from), seed (the only one that is shown),
 // baseline (instead of the one of the plan), versus (the record beside it), metrics and failed ("all" of them), shows
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
@@ -20,7 +20,7 @@ import { often, profile, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
 import { drawing, mapTarget, readMap } from "./maps.js";
 import { over, readKey, same, written } from "./names.js";
-import { behind, fileOf, isStudy, planOf } from "./running.js";
+import { behind, fileOf, holds, isStudy, planOf } from "./running.js";
 import { designOf, isRowsTab, listOf, rowsPanel, rowsQuery } from "./rows.js";
 import { text } from "./text.js";
 
@@ -66,18 +66,23 @@ export function mount(host, app) {
     ...isRowsTab(state.tab) ? [state.tab, state.variant, ...Object.keys(resetRows).map(name => state[name])] : []]);
   const asked = state => ({ ...state.question ? questionAddress({ question: state.question, study: state.failures ?? null }) : {}, ...state.seed ? { seed_keys: [state.seed] } : {}, ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
 
-  const follow = record => { followed = record; app.move({ record }, { replace: true }); };
+  const follow = record => { followed = record; app.move({ record, file: null }, { replace: true }); };
 
-  /** Opens the study that the server computes, as soon as it has a record. */
-  async function current(title, visit) {
+  /** Opens the study that the server computes, of the model `model` if it is given, as soon as it has a record. */
+  async function current(model, title, visit) {
     while (true) {
       const { job } = await visit.request("/project");
+      if (model && !(isStudy(job) && job.model === model)) { app.open("results", { file: model }, { replace: true }); return; }
       if (!isStudy(job)) return;
       const file = fileOf(job, (await visit.request("/results", {})).files);
       if (file) { follow(file.name); return; }
       const running = job.status === "running" || job.status === "cancelling";
-      host.replaceChildren(title[0], element("h1", {}, text.current), element("p", { role: "status", "aria-label": text.progress }, running ? text.reading(0, job.rows.length) : job.reason ?? text.noRecord));
+      const said = (name, words) => element("p", { class: name, role: "status", "aria-label": text.progress }, words);
+      host.replaceChildren(...running || job.status === "cancelled" ? [said("solving", text.finished(0, job.rows.length))]
+        : [title[0], element("h1", {}, text.current), said(null, job.reason ?? text.noRecord)]);
+      visit.opened();
       if (!running) return;
+      visit.waits();
       await visit(new Promise(done => { setTimeout(done, pause[0]); }));
     }
   }
@@ -109,7 +114,7 @@ export function mount(host, app) {
     else if (drawn && (isRowsTab(state.tab) || isRowsTab(drawn.state.tab))) {
       draw({ ...drawn, key, state, title, rows: null, saveCsv: null, saveRows: null, rowError: null, map: null });
     }
-    if (!state.record) { await visit(current(title, visit)); return; }
+    if (!state.record) { await visit(current(state.file, title, visit)); return; }
     const { files } = await visit.request("/results", {});
     if (followPlan(state, files)) return;
     const notice = await visit(recordStatus(visit));
@@ -166,6 +171,7 @@ export function mount(host, app) {
       // An answer takes the place of a record that could be read, so a long one is asked for less often.
       if (answer) {
         waited = true;
+        if (app.running && holds(app.job, state.record)) visit.waits();
         await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
       }
       const began = performance.now();
@@ -301,7 +307,8 @@ export function mount(host, app) {
       }) }, text.tables));
     const runs = variants.flatMap(one => one.rows);
     const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
-    const said = progress.running ? text.reading(progress.ready, progress.total)
+    const solving = app.running && holds(app.job, state.record);
+    const said = progress.running ? (solving ? text.finished : text.reading)(progress.ready, progress.total)
       : [text.finished(runStatus.completed, progress.total), ...counts].join(" · ");
     const questions = answer.study_questions ?? [];
     const currentQuestion = questions.find(one => state.unanswered ? one.question === state.unanswered : questionKey(one) === questionKey(answer));
@@ -317,7 +324,7 @@ export function mount(host, app) {
       : variants.length ? view() : [];
     return [element("div", { class: "study-navigation" }, questionTabs(), nav,
         isRowsTab(tab) ? designPicker() : tab === "overview" ? overviewPickers() : "", seedPicker()),
-      progress.running || counts.length || waiting ? element("p", { class: "note", role: "status", "aria-label": text.progress }, said,
+      progress.running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" ? ` · ${text.readingOther}` : "") : "",
       !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
       recordNotices(app, answer.record_notices), ...content,

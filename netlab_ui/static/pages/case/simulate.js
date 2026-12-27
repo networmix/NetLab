@@ -1,6 +1,6 @@
 // Follows the failure of a case over time: writes the question into the model, saves it and runs it. NetLab says what
 // the question is and what it needs. Nothing is written before the person has seen it.
-import { button, dialog, element, form } from "../../frame/controls.js";
+import { button, changePreview, dialog, element, form } from "../../frame/controls.js";
 import { changedLines, Draft } from "../../editing/draft.js";
 import { modelView } from "../../editing/view.js";
 import { timesForm } from "../model/times.js";
@@ -26,8 +26,7 @@ function preview({ answer, next, step }, needs, disk, unsaved) {
     !times.length ? "" : element("table", { class: "facts", "aria-label": words.times }, element("thead", {}, element("tr", {}, element("th", {}, words.time), element("th", {}, words.of), element("th", { class: "number" }, words.value), element("th", {}, words.from))),
       element("tbody", {}, ...times.map(one => element("tr", {}, element("td", {}, one.label), element("td", {}, one.count > one.targets.length ? words.many(one.count) : one.targets.join(", ")),
         element("td", { class: "number" }, value(one)), element("td", {}, one.stated ? words.file : words.standard))))),
-    lines.length ? element("h3", {}, words.adds) : "",
-    lines.length ? element("pre", { class: "added", tabindex: 0, "aria-label": words.adds }, ...lines.map(one => element("div", { class: one.added ? "new" : "old" }, element("span", { class: "line" }, `${one.added ? "+" : "−"} ${one.number}`), one.text))) : "",
+    ...changePreview(words.adds, lines),
     answer.exists ? element("p", {}, words.exists(answer.question)) : "",
     unsaved ? element("p", { class: "note" }, words.unsaved) : "",
   ];

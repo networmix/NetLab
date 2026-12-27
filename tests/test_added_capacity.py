@@ -286,7 +286,55 @@ def test_a_gain_with_another_rounding_has_no_price(tmp_path):
     assert "rounding" not in equal["added_limit"]
     summary = summarize_pairs([rounded])
     assert summary["added_limit"]["median"] is not None
-    assert "traffic rounded by 1/4 and 1 Gb/s" in summary["added_limit"]["reasons"]
+    assert "amounts rounded by 1/4 and 1 Gb/s" in summary["added_limit"]["reasons"]
+
+
+def test_equal_offers_have_no_price_if_the_quanta_differ(tmp_path):
+    def star(q, spare=2, capex=100, rate=12, lines=(2, 8, 8)):
+        """Lines of A to three sites, and one to E that gets no traffic."""
+        design = _star(rate, (1, 2, 3), resolution=q, capex=capex, capacity=8)
+        links = design["network"]["links"]
+        for name, capacity in zip(("ab", "ac", "ad"), lines, strict=True):
+            links[name]["capacity"] = capacity
+        design["network"]["nodes"]["E"] = {}
+        links["ae"] = {"ends": ["A", "E"], "capacity": spare, "metric": 1}
+        return design
+
+    def parallel(q, spare=1, capex=100):
+        """One pair over three equal paths, of which the middle one is full."""
+        design = star(q, spare, capex)
+        links = design["network"]["links"]
+        for name, capacity in zip(("ab", "ac", "ad"), (8, 3, 8), strict=True):
+            links[name] = {"ends": ["A", "B"], "capacity": capacity, "metric": 1}
+        design["demands"] = {"d0": {"source": "A", "destination": "B", "rate": 10}}
+        design["domains"]["net"]["forwarding"]["admission"] = "none"
+        return design
+
+    step = 1 / 8192
+    pairs = _pairs(
+        tmp_path,
+        [
+            # Nothing but the quantum differs, and it alone delivers one unit more.
+            (parallel(step), parallel(2 * step)),
+            (parallel("auto"), parallel("auto", spare=2, capex=400)),
+            (parallel(step), parallel(step, spare=2, capex=400)),
+            # Four whole Gb/s go to each site, and the line to B really grows.
+            (star(1 / 4), star(1 / 2, capex=400, lines=(4, 8, 8))),
+        ],
+    )
+    only, auto, same, gain = pairs
+    prices = ("capex_per_added_limit", "capex_per_added_mean_delivery")
+    for pair in (only, auto, gain):
+        added = pair["added_mean_delivery"]
+        assert added["value"].amount > 0
+        assert added["rounding"]["moved"].amount == 0
+        assert pair[prices[1]]["status"] == "not established"
+        assert "units.resolution" in pair[prices[1]]["reason"]
+    for pair in (auto, gain):
+        assert pair[prices[0]]["status"] == "not established"
+    assert only["added_mean_delivery"]["value"] == auto["added_mean_delivery"]["value"]
+    assert _status(same, *prices) == ["no gain"] * 2
+    assert "rounding" not in same["added_mean_delivery"]
 
 
 def test_other_grids_laws_and_draws_are_not_comparable(tmp_path):

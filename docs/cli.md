@@ -362,9 +362,10 @@ reason why it does not subtract them:
   All of them also need the same demand matrix, because equal totals can hide traffic
   that moved to another destination. That is what each flow offered after groups are
   opened and amounts are rounded to `resolution`, and in a time question at each change
-  of the demand. If the runs only rounded one traffic by different quanta, as
-  `resolution: auto` can, the difference stays, and a note gives both quanta and how much
-  traffic went to other pairs.
+  of the demand. If the traffic is the same and the runs only used different quanta, as
+  with `resolution: auto`, the difference stays, and a note gives both quanta and how
+  much traffic went to other pairs. A quantum also rounds the capacities and how a flow
+  divides over its paths, so a part of the difference can come from it even if that is 0.
 - A maximum scale needs the same search grid and the same demand matrix, with the groups
   of each demand in the same order. The first groups get what is left over when an amount
   is divided, so at some scales another order offers other traffic.

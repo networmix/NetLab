@@ -794,7 +794,7 @@ test("another run stands below each figure and in a column of the list", async (
 
 test("two runs without a difference say why, and keep the readings that they have", async () => {
   const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25), saved("c.run.json", "old/net.yaml", 25)], reason = "different offered traffic";
-  const reply = more => () => ({ other_revision: "two", warnings: [], changes: [], lists: [{ question: "lost", study: 0, reason: null, warnings: [], added: 0, ...more }] });
+  const reply = more => () => ({ other_revision: "two", warnings: [], changes: [], lists: [{ question: "lost", study: 0, reason: null, unanswered: [], warnings: [], added: 0, ...more }] });
   const said = async (versus, more) => {
     const { host, asked } = await results(two(), { files, state: { versus, versus_revision: "two" }, compared: reply(more) });
     assert.equal(asked.at(-1)[1].other_revision, "two");
@@ -804,10 +804,18 @@ test("two runs without a difference say why, and keep the readings that they hav
   // A difference that stands beside another rounding of the traffic says so.
   const quantum = ["1/8192", "1/4096"].map(exact => ({ exact, approx: 0.0002, unit: "Gb/s" })), moved = { exact: "1/8192", approx: 0.0001220703125, unit: "Gb/s" };
   assert.deepEqual((await said("b.run.json", { rounding: { quantum, moved, text: "unused" }, metrics: { after: reading(0.25, 0.1) }, rows: [] }))[0],
-    ["Traffic rounded by 1/8192 and 1/4096 Gb/s, which moved 0.0001221 Gb/s to other pairs"]);
+    ["Amounts rounded by 1/8192 and 1/4096 Gb/s, which moved 0.0001221 Gb/s to other pairs"]);
   // A model of the same name in another folder is called by its path.
-  assert.deepEqual(await said("c.run.json", { reason: "missing or unanswered question", metrics: { after: reading(0.25, null, "missing or unanswered question") }, rows: [] }),
-    [["No comparison: missing or unanswered question"], ["old/net.yaml: –"]]);
+  // Which of the two has no answer is said by its name on the page.
+  const lacking = async (versus, ...unanswered) => {
+    const [[line], [figure]] = await said(versus, { reason: "of the API", unanswered, metrics: { after: reading(0.25, null, "of the API") }, rows: [] });
+    return [line.replace("No comparison: ", ""), figure];
+  };
+  assert.deepEqual(await lacking("c.run.json", { run: "after", lacks: "answers", reason: "did not find expected key." }), ["old/net.yaml has no answers: did not find expected key", "old/net.yaml: –"]);
+  assert.deepEqual(await lacking("b.run.json", { run: "after", lacks: "question", reason: null }), ["other run does not ask this question", "other run: –"]);
+  assert.deepEqual(await lacking("b.run.json", { run: "after", lacks: "study", reason: null }), ["other run answers this question only for other failures or states", "other run: –"]);
+  assert.deepEqual(await lacking("b.run.json", { run: "before", lacks: "answer", reason: "too many cases" }), ["this run has no answer to this question: too many cases", "other run: –"]);
+  assert.deepEqual(await lacking("b.run.json", ...["before", "after"].map(run => ({ run, lacks: "answer", reason: null }))), ["neither run has an answer to this question", "other run: –"]);
 });
 
 test("results that cannot be compared leave this record on the screen", async () => {

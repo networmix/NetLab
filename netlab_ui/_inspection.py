@@ -567,13 +567,14 @@ def _render(operation: str, values: tuple) -> dict:
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}
         row = options.pop("row", 0)
+        upto = options.pop("upto", None)
         model, rows = _draft(
             job,
             inputs,
             text,
             row,
             build_timeout=options.pop("build_timeout"),
-            upto=options.pop("upto", None),
+            upto=upto,
             built=options.pop("built"),
         )
         if operation == "validate":
@@ -588,9 +589,12 @@ def _render(operation: str, values: tuple) -> dict:
             files = [str(path) for path in (job.model, *job.libraries)]
             names = _source_names(model, files)
             if operation == "validate_row":
+                from netlab.views import fabric_optics_view
+
                 return {
                     "study": rows["rows"] is not None,
                     "warnings": editor_warnings(model, names),
+                    "fabric_optics": fabric_optics_view(model),
                 }
             return {
                 **drawing(model, names),

@@ -443,7 +443,7 @@ Each field has the `status` `established` and a `value`, or another `status` and
 | `no added cost` | The network gains and the priced equipment costs the same. |
 | `no prices` | Neither model prices any equipment. The gains and the reconnected lines are shown without a price. If the rows have no gain either, the printed table leaves this part out. |
 | `no answer` | One of the rows was refused or failed. |
-| `not established` | One of the values is missing. The reason names it: a price, a question or its answer. A gain has no price either if the rows rounded the traffic by different quanta, because the rounding alone can give a gain. State one `units.resolution` in both rows to get the price. |
+| `not established` | One of the values is missing. The reason names it: a price, a question or its answer. A gain has no price either if the rows used different quanta, even for equal offers, because the rounding alone can give a gain. State one `units.resolution` in both rows to get the price. |
 
 Over several seeds, the price in the summary is the median of the prices of the pairs
 that have one, because the quotient of two medians would belong to no pair. The summary

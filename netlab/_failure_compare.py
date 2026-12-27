@@ -50,6 +50,7 @@ class _Compared:
 
     def __init__(self, before: Run, after: Run) -> None:
         left, right = project(before), project(after)
+        self.answered = bool(left["answers"] and right["answers"])
         self.group = compare_projected(left, right)
         self.before, self.after = before, after
         self.pairs = {
@@ -174,6 +175,7 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
         "study": listed.study,
         "after_study": match[2],
         "reason": pair.reason,
+        "unanswered": pair.unanswered,
         "rounding": rounding and rounding_view(rounding),
         "warnings": compared.warnings[key],
         "metrics": metrics,
@@ -190,6 +192,7 @@ def compared_failures(before: Run, after: Run) -> Object:
     compared = _Compared(before, after)
     return {
         "changes": compared.group["changes"],
-        "warnings": compared.group["pairs"][0]["warnings"],
+        # They tell why two answers may differ, so there have to be two.
+        "warnings": compared.group["pairs"][0]["warnings"] if compared.answered else [],
         "lists": [_list(listed, compared) for listed in gather(before)],
     }

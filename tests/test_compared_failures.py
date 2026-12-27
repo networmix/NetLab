@@ -7,6 +7,7 @@ import pytest
 import netlab
 from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run_jobs
 from netlab._diff import compare_projected, project
+from netlab._diff_answers import _lacking
 from netlab._diff_text import _context
 from netlab._draws import compare_draws, demand_draws, read_draws
 from netlab._question_definition import demand_facts
@@ -116,9 +117,39 @@ def test_a_failure_that_only_the_other_run_has_is_counted(runs):
     assert _exact(rows["ad"]["after"]) == ["0/1", None, None]
 
 
+def test_a_run_without_an_answer_is_named_with_the_reason(runs, tmp_path):
+    def solved(name, text):
+        source = tmp_path / f"{name}.yaml"
+        source.write_text(text)
+        target = tmp_path / f"{name}.run.json"
+        run_jobs([ModelJob(name, source, target, workers=1)])
+        return read_run(target)
+
+    broken = solved("broken", _MODEL + "\n  : [")
+    assert broken.status == "refused" and broken.reason
+    found = compared_failures(runs["first"], broken)
+    assert found["warnings"] == []
+    for listed in found["lists"]:
+        lacks = {"run": "after", "lacks": "answers", "reason": broken.reason}
+        assert listed["unanswered"] == [lacks]
+        assert listed["reason"].startswith("the second run has no answers: ")
+
+    healthy = _MODEL.replace("demands: big, failures: one-link}", "demands: big}", 1)
+    other = solved("other", healthy)
+    (listed,) = compared_failures(runs["first"], other)["lists"]
+    assert listed["unanswered"] == [{"run": "after", "lacks": "study", "reason": None}]
+    assert "only for other failures or states" in listed["reason"]
+    assert (
+        compared_failures(runs["first"], runs["wider"])["lists"][0]["unanswered"] == []
+    )
+
+
 def test_a_question_that_the_other_run_lacks_has_no_comparison(runs):
     (listed,) = compared_failures(runs["first"], runs["renamed"])["lists"]
-    assert listed["reason"] == "missing or unanswered question"
+    assert listed["reason"] == "the second run does not ask this question"
+    assert listed["unanswered"] == [
+        {"run": "after", "lacks": "question", "reason": None}
+    ]
     assert _exact(listed["metrics"]["after"]) == ["1/4", None, None]
     # The run over time has the same name in both.
     assert _exact(listed["metrics"]["during"])[2] == "0/1"
@@ -441,11 +472,12 @@ def test_a_real_difference_stands_beside_a_moved_unit(answered):
     assert abs(delta["approx"]) > found["moved"]["approx"]
 
 
-def test_equal_offers_need_no_note_whatever_their_quantum(answered):
+def test_equal_offers_name_other_quanta_and_have_moved_nothing(answered):
     # A demand of one pair takes no part in a split, and 8 is whole in both.
     first, other = (answered(_edited(("0.0009765625", q))) for q in ("0.5", "0.25"))
-    found, answer, _ = _rounded(first, other, "static")
-    assert found is None and answer["reason"] is None
+    found, answer, text = _rounded(first, other, "static")
+    assert _quanta(found) == ["1/2", "1/4"] and found["moved"]["exact"] == "0/1"
+    assert answer["reason"] is None and "same demand matrix" in text
 
 
 def test_draws_with_another_rounding_keep_their_difference(answered):
@@ -526,3 +558,15 @@ def test_sampled_failures_of_one_demand_are_matched_by_their_causes(answered):
         for row in rows:
             assert _exact(row["after"])[2] == _exact(row["during"])[2] == "0/1"
         assert listed["added"] == 0
+
+
+@pytest.mark.parametrize("study", [None, "one-link"])
+def test_a_question_without_an_answer_says_why_whatever_its_failures(study):
+    refused = {"details": {"status": "not_answered", "reason": "too many cases"}}
+    run = {"answers": {("static", "placement", None, "[]"): refused}, "reason": None}
+    missing = {"details": {"status": "missing"}}
+    answer = missing if study else refused
+    assert _lacking(run, ("static", "placement", study, "[]"), answer) == {
+        "lacks": "answer",
+        "reason": "too many cases",
+    }

@@ -34,6 +34,7 @@ export async function whenRead(visit, path, body, { pause = 700, waits = () => {
  * `await visit(work)` gives the result of some work, or stops the caller with an AbortError when the visit is over.
  * `visit.request` asks the server in the same way, and the server drops a question that nobody waits for.
  * `visit.opened()` says that the file of the address has been read, so that its name can stand over the page.
+ * `visit.waits()` says that everything there is has been drawn, and that the page now waits for more of a run.
  */
 export function createVisit(request, opened = () => {}) {
   const leave = new AbortController(), { signal } = leave;

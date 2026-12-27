@@ -5,7 +5,8 @@
 - YAML beside Outline has the text of the model. A change in the text is seen on the screen, and a change on the screen keeps the comments and the order of the file.
 ## Changes and mistakes
 - Undo and Redo in the header work for every change, on the map, in the panel and in the text. If a field of the panel is not finished, they first take back what you typed there.
-- Deleting something also deletes what cannot be without it, for example the links of a node and the demands that name it. The button or the line of the `⋯` menu says what else goes, and Undo brings all of it back. If a demand or a failure names what you delete, a dialog first shows these lines of the file.
+- Deleting something also deletes what cannot be without it, for example the links of a node and the demands that name it. The button or the line of the `⋯` menu says what else goes. After the deletion a notice names the records that stayed but lost a part, with links to their lines in the file. Undo in the notice brings everything back.
+- A component, a blueprint or a variable goes alone. The line of the menu says how many records still refer to it, and these need another value.
 - `⋯` beside a field removes its value, varies it between runs or shows its line.
 - When NetLab refuses a value, the problem is written at the field, and the part in the outline gets a red mark. The network from before the refused step stays on the screen.
 - A value that cannot be used, such as an unfinished number, stays in its field with the reason. Save and Run wait until you correct it or press Restore.

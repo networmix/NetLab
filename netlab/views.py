@@ -2357,7 +2357,11 @@ def compared_failures(before: Run, after: Run) -> dict:
     `RunExplorer.failures` has for ``before``. ``changes`` and ``warnings`` are those of
     the two runs. Each entry of ``lists`` has the ``question`` and the ``study`` of its
     list, and ``after_study``, the name of the study in ``after``. ``reason`` says why
-    the two answers have no comparison, and is ``None`` if they have one.
+    the two answers have no comparison, and is ``None`` if they have one. If an answer is
+    not there, ``unanswered`` has the ``run`` without it, ``before`` or ``after``, what
+    that run ``lacks`` and the ``reason`` if one is recorded. It lacks all ``answers``, the
+    ``question``, its ``answer``, or the ``study``, if it answers the question only for
+    other failures or states.
 
     ``metrics`` has the figures of the list by the names in its ``summary``, and
     ``healthy``, the loss without failures. Each has ``before``, ``after`` and their

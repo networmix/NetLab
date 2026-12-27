@@ -4,7 +4,7 @@ Two answers compare only if they carried the same traffic. A demand rounds up on
 whole units of the quantum and then divides over its flows, where the first flows get
 the rest. So two models with equal rates and pairs can still offer different traffic.
 All comparisons take the offers of this module. Equal keys mean equal traffic. With
-equal splits only another quantum tells two offers apart, and `rounding` says by how much.
+equal splits only another quantum tells two offers apart. `rounding` names the quanta.
 """
 
 from __future__ import annotations
@@ -107,39 +107,34 @@ def offer(
 
 
 def rounding(before: Offer | None, after: Offer | None) -> dict[str, Any] | None:
-    """How two answers rounded one traffic, or None if nothing but that differs.
+    """How two answers rounded one traffic by different quanta, or None.
 
     ``quantum`` has the quantum of each answer. ``moved`` is the traffic that went to
     other pairs, or None if the amounts change, as in the search of a scale. It does
-    not bound what the rounding changed in the answers.
+    not bound what the rounding changed in the answers: a quantum also rounds the
+    capacities and how a flow divides over its paths, so equal offers can differ in it.
     """
     from .results import Quantity
 
-    if before is None or after is None or before["key"] == after["key"]:
+    if before is None or after is None:
         return None
-    if before["split"] != after["split"] or None in (
-        before["quantum"],
-        after["quantum"],
-    ):
+    if before["quantum"] is None or after["quantum"] is None:
         return None
-    quanta = [
-        Quantity(Fraction(one["quantum"]), one["unit"]) for one in (before, after)
-    ]
-    moved = None
-    if before["units"] is not None and after["units"] is not None:
-        first, second = (
-            quantum.amount * one["factor"]
-            for quantum, one in zip(quanta, (before, after), strict=True)
-        )
-        amount = sum(
-            (
-                _moved(a, b, first, second)
-                for a, b in zip(before["units"], after["units"], strict=True)
-            ),
-            Fraction(),
-        )
-        moved = Quantity(amount / before["factor"], before["unit"])
-    return {"quantum": quanta, "moved": moved}
+    offers = before, after
+    first, second = (Fraction(one["quantum"]) * one["factor"] for one in offers)
+    alike = before["key"] == after["key"]
+    if first == second or not (alike or before["split"] == after["split"]):
+        return None
+    amount = Fraction() if alike else None
+    if not alike and before["units"] is not None and after["units"] is not None:
+        pairs = zip(before["units"], after["units"], strict=True)
+        amount = sum((_moved(a, b, first, second) for a, b in pairs), Fraction())
+    return {
+        "quantum": [Quantity(Fraction(one["quantum"]), one["unit"]) for one in offers],
+        "moved": None
+        if amount is None
+        else Quantity(amount / before["factor"], before["unit"]),
+    }
 
 
 def _moved(before: list, after: list, first: Fraction, second: Fraction) -> Fraction:
@@ -185,7 +180,7 @@ def rounding_text(found: Mapping[str, Any]) -> str:
 
     from .views import _unit_text, json_value
 
-    text = f"traffic rounded by {quanta_text(json_value(found))}"
+    text = f"amounts rounded by {quanta_text(json_value(found))}"
     if (moved := found["moved"]) is None:
         return text
     amount = f"{display_number(moved.amount)} {_unit_text(moved.unit)}"

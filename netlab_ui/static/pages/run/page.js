@@ -1,6 +1,6 @@
 // The checked run at the project-relative address shared with Case.
 import { chooser, exactText } from "../../dom.js";
-import { atLeastMinute, isLong, nameText, quantityText, readableQuantities, readableQuantityFormatter, timeText, timeTexts, unitText } from "../../quantity.js";
+import { atLeastMinute, isLong, nameText, numberFormat, quantityText, readableQuantities, readableQuantityFormatter, timeText, timeTexts, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
 import { percent } from "../../metrics/values.js";
 import { button, element, focusOn, input, segmented } from "../../frame/controls.js";
@@ -15,8 +15,9 @@ import { text } from "./text.js";
 const sections = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
 const volume = quantity => readableQuantities([quantity])[0];
 const recordedVolume = quantity => quantity == null ? text.notRecorded : volume(quantity);
-const reading = (amount, shown, tooltip = null) => amount
-  ? element("span", { title: tooltip ?? exactText(amount) }, amount.approx === 0 ? "0" : shown) : text.notRecorded;
+const reading = (amount, shown) => amount
+  ? element("span", { title: exactText(amount) }, amount.approx === 0 ? "0" : shown) : text.notRecorded;
+const smallPercent = numberFormat({ style: "percent", maximumSignificantDigits: 3 });
 const precise = (label, ...args) => value(label, reading(...args));
 const value = (label, amount) => element("div", { role: "group", "aria-label": label },
   element("dt", {}, label), element("dd", { role: "status" }, amount));
@@ -409,9 +410,7 @@ export function mount(host, app) {
         shown ? maintenance(app, pinned, data.work, showVolume) : table()) : table());
     const share = data.chart.share;
     const zoomed = Boolean(state.from || state.to);
-    const smallShare = share?.approx > 0 && share.approx < 0.00005;
-    const shareText = smallShare ? `${Number((share.approx * 100).toPrecision(2))}%` : percent(share?.approx);
-    const shareInVolume = !zoomed && smallShare && !isSchedule;
+    const shareText = share?.approx > 0 && share.approx < 0.001 ? smallPercent(share.approx) : percent(share?.approx);
     const lead = several || state.above ? toList(app, pinned) : "";
     const chart = lossChart(data, zoom, choose, axis, visit.signal);
     const course = isSchedule ? schedule(data, choose) : null;
@@ -422,13 +421,12 @@ export function mount(host, app) {
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
       zoomed ? element("p", { class: "note" }, `${text.interval} · ${span([data.start, data.end])}`) : "",
       element("div", { class: "figures" },
-        metric("lost_volume", reading(data.lost, showVolume(data.lost),
-          shareInVolume ? `${exactText(data.lost)} · ${text.share} ${shareText}` : null)),
+        metric("lost_volume", reading(data.lost, showVolume(data.lost))),
         ...isSchedule ? [data.work.finish ? metric("work_finish", data.work.finish.late?.approx > 0
           ? text.lateBy(timeText(data.work.finish.late))
           : data.work.finish.slack?.approx > 0 ? text.earlyBy(timeText(data.work.finish.slack))
             : text.finishStatus[data.work.finish.status], { label: text.by }) : ""] : [
-        shareInVolume ? "" : metric("run_loss", reading(share, shareText), { label: zoomed ? text.intervalShare : text.share }),
+        metric("run_loss", reading(share, shareText), { label: zoomed ? text.intervalShare : text.share }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0])),
         metric("convergence", reading(data.convergence_time, data.convergence_time
           ? (data.convergence_at_least ? text.atLeast : text.upTo)(readableQuantities([data.convergence_time])[0]) : ""))]),

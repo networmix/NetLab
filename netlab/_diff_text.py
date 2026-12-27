@@ -150,7 +150,7 @@ def _context(answer):
                 if drawn
                 else "demand matrix"
             )
-            if field == "demand_matrix" and answer["rounding"]:
+            if field == "demand_matrix" and a != b and answer["rounding"]:
                 yield f"{label} rounded by {quanta_text(answer['rounding'])}"
             elif a == b:
                 total = (

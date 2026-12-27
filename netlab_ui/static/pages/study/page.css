@@ -1,6 +1,7 @@
 /* The page of a study. */
 .study { padding: var(--space-6) var(--space-8); }
 .study h1 { overflow-wrap: anywhere; }
+.study .solving { margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-4); border-radius: var(--round); background: var(--accent-light); font-weight: 600; }
 .study section { margin-top: var(--space-6); }
 .study h2 { margin-bottom: var(--space-2); }
 .study :is(h2 + .few, tbody th > .few) { display: block; }
