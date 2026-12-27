@@ -95,6 +95,14 @@ function follow() {
   if (seen) place(node, box);
 }
 
+/** Goes with the node that has the focus. A scroll moves it, and so does what is drawn above it. */
+function watch(tooltip, was = null) {
+  if (focused !== tooltip) return;
+  const { left, top } = tooltip.node.getBoundingClientRect(), at = `${left} ${top}`;
+  if (at !== was) follow();
+  requestAnimationFrame(() => watch(tooltip, at));
+}
+
 /** Closes the tooltip of the mouse. */
 function leave() {
   clearTimeout(timer);
@@ -138,7 +146,7 @@ export function watchTips() {
     if (pointed || focused) hideTip();
     if (node !== event.target || !node?.matches(":focus-visible")) return;
     focused = open(node, "tip-focus");
-    follow();
+    watch(focused);
   });
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape" || !pointed && (!focused || focused.box.style.visibility === "hidden")) return;

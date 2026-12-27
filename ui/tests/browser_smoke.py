@@ -4579,7 +4579,11 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     """The explanation of the number with the focus stays when the page scrolls."""
     window = page.viewport_size
     assert window is not None
+    page.locator("table.compare").evaluate("node => { node.dataset.wide = ''; }")
     page.set_viewport_size({"width": 390, "height": 450})
+    # The page is drawn again for its width, and the focus then brings the number into sight.
+    expect(page.locator("[data-wide]")).to_have_count(0)
+    other.focus()
     number.focus()
     tooltip = page.get_by_role("tooltip")
     words = tooltip.inner_text().split()
@@ -4612,6 +4616,18 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     expect(number).to_have_accessible_description(" ".join(words))
     scroll(-1000)
     expect(tooltip).to_be_visible()
+    # More can be drawn above the number without a scroll.
+    number.evaluate(
+        """node => new Promise(done => {
+          const more = document.createElement("div");
+          more.style.blockSize = "24px";
+          more.className = "more";
+          node.closest("section.page").prepend(more);
+          requestAnimationFrame(() => requestAnimationFrame(done));
+        })"""
+    )
+    beside()
+    page.locator("section.page > .more").evaluate("node => node.remove()")
     # One that the mouse has opened closes, and gives way to that of the focus.
     other.hover()
     expect(page.locator("#tip")).to_be_visible()
