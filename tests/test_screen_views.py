@@ -13,6 +13,7 @@ import yaml
 from netlab_model import read_fraction
 
 from netlab import ModelJob, TimeSelection, read_run, readings, run_jobs
+from netlab._place_names import PlaceNames
 from netlab._screen_case import _cause_statement
 from netlab._screen_claims import _ratio_texts
 from netlab._screen_data import Reading, demand_address, pack_summary, unpack_summary
@@ -1022,7 +1023,8 @@ def test_parallel_links_keep_distinct_labels_in_link_loads(tmp_path):
         "link:C:D:2": "2 · C ↔ D",
     }
     assert run.model is not None
-    inventory = record_links(topology(run.model), "", 0)
+    network = topology(run.model)
+    inventory = record_links(network, PlaceNames(network), "", 0)
     assert {row[0]: row[-1] for row in inventory["rows"]} == labels
 
 
