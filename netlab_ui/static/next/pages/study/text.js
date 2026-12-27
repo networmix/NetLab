@@ -18,6 +18,6 @@ export const text = {
   loss: { title: "What loses the traffic", whole: (lost, offered, runs) => [`${lost} of ${offered}`, runs].filter(Boolean).join(", "), together: points => `all ${points} together`, failed: "Failed", cases: "Cases", casesTip: "The share of all cases in which this failed.", worst: "Largest loss in one case", noFailure: "Lost without failures", unknown: "Lost with an unknown cause", unanswered: "Cases without an answer",
     open: name => `Open the case with the largest loss of ${name}`, first: (shown, all) => `${shown} of ${all}`, every: "Show all", none: "This variant loses no traffic", noCause: "No failed element is recorded for this loss", answered: "The cases with an answer lose no traffic", often: "How often traffic is lost", priority: at => `priority ${at}`, level: at => `at ${at}` },
   growth: { limits: "Tightest links", allow: "These links allow", allowTip: "How many times the traffic can grow before these links are full.", capacity: "Capacity", needed: "Needed for the next step", unknown: "Not established",
-    added: (after, before) => `${after} against ${before}`, corridors: "Between" },
+    added: (after, before) => `${after} against ${before}`, corridors: "Between", healthy: "Case without failures" },
   equipment: { cost: "Cost", power: "Power", part: "Part", total: "Total", median: "Median", shown: "What to show", at: point => `Parts at ${point}`, partsTip: "The total of the run whose parts are shown, which can differ from the median of an even number of runs." },
 };

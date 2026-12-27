@@ -8,6 +8,9 @@ import { text } from "./text.js";
 
 const words = text.cases;
 
+/** The least width in which the kinds of failure have a column for each variant. */
+export const least = variants => 100 + 90 * variants.length;
+
 /** A typed limit as an exact fraction, or null. A percentage is a share of one. */
 export function readLimit(said, display) {
   const [, whole, rest = ""] = /^\s*(\d+)(?:[.,](\d+))?\s*%?\s*$/.exec(said) ?? [];
@@ -27,7 +30,7 @@ export function stepsOf({ points, measured_weight: total }, curve) {
   return list.map(([cases, value]) => [cases, value, value, value]);
 }
 
-export function distribution(found, variants, { width, move }) {
+export function distribution(found, variants, { width, move, table }) {
   const { distribution: shown, limits, metrics, failure_kinds: failures } = found;
   if (!shown?.series.length) return element("p", {}, found.message ?? words.none);
   const { display, unit } = shown, limit = limits[shown.limit], at = one => variants.findIndex(each => each.label === String(one.variant));
@@ -52,20 +55,27 @@ export function distribution(found, variants, { width, move }) {
     const series = pooled.filter(one => one.weight_kind === kind), lines = series.map(one => ({ at: at(one), name: variants[at(one)].label, steps: stepsOf(one, shown.curve) }));
     const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, words.missing(variants[at(one)].label, quantityText(one.unmeasured_share, "percent"))));
     return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "legend" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, partOf(variants[at(one)]) ? element("small", {}, ` ${partOf(variants[at(one)])}`) : ""))),
-      lines.some(one => one.steps.length) ? curves(lines, [], width, { title: shown.label, number, tick, limit: limit?.approx }) : "", ...missing, limit ? beyond(kind, series) : "");
+      lines.some(one => one.steps.length) ? curves(lines, [], width, { title: shown.label, number, tick, limit: limit?.approx }) : "", ...missing, shown.past.label ? beyond(kind, series) : "");
   };
+
+  const linked = (share, query, more = "") => element("a", { href: table(query) }, more + quantityText(share, "percent"));
 
   function beyond(kind, series) {
     const rows = failures.filter(one => one.weight_kind === kind), key = one => JSON.stringify(one.kinds), kinds = new Map(rows.map(one => [key(one), one.label]));
     // A kind that a variant does not list has none of its cases, unless a value or a cause of some is not recorded.
     const share = (one, id) => {
       const own = rows.filter(row => String(row.variant) === String(one.variant)), cell = own.find(row => key(row) === id);
-      return cell ? quantityText(cell.share, "percent") : absent(one.past.share) || one.past.unmeasured_weight.approx || own.some(row => !row.kinds) ? words.unknown : "0%";
+      return cell ? linked(cell.share, cell.table_query) : absent(one.past.share) || one.past.unmeasured_weight.approx || own.some(row => !row.kinds) ? words.unknown : "0%";
     };
-    const line = (label, value, options = {}) => element("tr", options, element("th", { scope: "row" }, label), ...series.map(one => element("td", { class: "number" }, value(one))));
-    return element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": shown.past.label }, element("caption", {}, shown.past.label),
-      element("thead", {}, element("tr", {}, element("th", { scope: "col" }, words.failed), ...series.map(one => element("th", { scope: "col", class: "number" }, swatch(at(one)), variants[at(one)].label)))),
-      element("tbody", {}, ...[...kinds].map(([id, label]) => line(label, one => share(one, id))), line(words.all, one => absent(one.past.share) ? words.unknown : `${one.past.unmeasured_weight.approx ? "≥ " : ""}${quantityText(one.past.share, "percent")}`, { class: "sum" }))));
+    const name = one => [swatch(at(one)), variants[at(one)].label];
+    const lines = [...[...kinds].map(([id, label]) => ({ label, value: one => share(one, id) })), { label: words.all, class: "sum",
+      value: one => absent(one.past.share) ? words.unknown : linked(one.past.share, one.past.table_query, one.past.unmeasured_weight.approx ? "≥ " : "") }];
+    const table = element("table", { class: "rows", "aria-label": shown.past.label }, element("caption", {}, shown.past.label));
+    if (least(series) <= width) table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, words.failed), ...series.map(one => element("th", { scope: "col", class: "number" }, ...name(one))))),
+      element("tbody", {}, ...lines.map(line => element("tr", { class: line.class }, element("th", { scope: "row" }, line.label), ...series.map(one => element("td", { class: "number" }, line.value(one)))))));
+    else table.append(...lines.map(line => element("tbody", { class: line.class }, element("tr", {}, element("th", { scope: "rowgroup", colspan: 2 }, line.label)),
+      ...series.map(one => element("tr", {}, element("th", { scope: "row", class: "place" }, ...name(one)), element("td", { class: "number" }, line.value(one)))))));
+    return element("div", { class: "scroll" }, table);
   }
 
   return element("div", {}, element("div", { class: "tools" }, picker(words.metric, metric), picker(words.limit, box, element("span", {}, name)), problem), ...weights.map(part));

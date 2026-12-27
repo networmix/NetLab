@@ -701,7 +701,7 @@ def variants_view(
         "axis": axis,
         "point_label": points.label,
         "point_count": points.total,
-        "question": selection.get("question"),
+        "question": selection.get("question", report.get("loss_over_time")),
         "study": selection.get("study"),
         "variants": variants,
         "metrics": metrics,

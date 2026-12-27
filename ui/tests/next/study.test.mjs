@@ -1,7 +1,7 @@
 // What the page of a study makes of the answer: rounded numbers, and one line for all runs that are left out alike.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { asked, readLimit, stepsOf } from "../../../netlab_ui/static/next/pages/study/cases.js";
+import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/next/pages/study/cases.js";
 import { stepAt } from "../../../netlab_ui/static/next/pages/study/curve.js";
 import { apart, least, leftOut } from "../../../netlab_ui/static/next/pages/study/compare.js";
 import { described, effectText, medianOf, partOf, readKey, written } from "../../../netlab_ui/static/next/pages/study/names.js";
@@ -91,6 +91,17 @@ test("a distribution becomes steps from the best case to the worst", () => {
   const short = curve => stepsOf(series, curve).map(([cases, low]) => [Number(cases.toFixed(6)), low]);
   assert.deepEqual(short("at_or_above"), [[0.6, 9], [0.9, 5], [1, 2]]);
   assert.deepEqual(short("above"), [[0.1, 2], [0.4, 5], [1, 9]]);
+});
+
+test("the kinds of failure have rows for the variants where columns do not fit", () => {
+  const share = approx => ({ exact: String(approx), approx, unit: null }), variant = ["a", "b", "c", "d"], variants = variant.map(label => ({ label, rows: [] }));
+  const series = variant.map(one => ({ variant: one, seed: null, weight_kind: "chance", points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.25), unmeasured_weight: share(one === "d" ? 0.5 : 0), table_query: one } }));
+  const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
+    failure_kinds: [{ variant: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }] };
+  const drawn = width => distribution(found, variants, { width, move() {}, table: query => `#${query}` });
+  assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.00%0%0%Not recorded", "All25.00%25.00%25.00%≥ 25.00%"]);
+  assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.00%", "b0%", "c0%", "dNot recorded", "All", "a25.00%", "b25.00%", "c25.00%", "d≥ 25.00%"]);
+  assert.equal(drawn(800).find("a")[0].attributes.href, "#cut a");
 });
 
 test("the reasons for no difference are those of the metrics on the page", () => {

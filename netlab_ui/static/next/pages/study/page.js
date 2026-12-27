@@ -5,6 +5,7 @@ import { button, element, keepFocus, segmented, select } from "../../frame/contr
 import { openRecord } from "../../frame/record.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
+import { tableAddress } from "../tables/page.js";
 import { apart, comparison, least, leftOut } from "./compare.js";
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
@@ -68,7 +69,7 @@ export function mount(host, app) {
     nav.append(element("a", { href: app.href("tables", { record: state.record }) }, text.tables));
     const runs = variants.flatMap(one => one.rows), refused = runs.filter(row => row.status === "refused").length;
     const said = progress.running ? text.reading(progress.ready, progress.total) : [text.finished(runs.filter(row => row.status === "completed").length, progress.total), ...refused ? [text.refused(refused)] : []].join(" · ");
-    const view = { overview, loss, growth, distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), move: change => app.move(change) }) : element("p", {}, text.wait)],
+    const view = { overview, loss, growth, distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }) })] }[tab];
     return [...title, element("div", { class: "tools" }, element("p", { role: "status", "aria-label": text.progress }, said, waiting && tab === "overview" ? ` · ${text.readingOther}` : ""), ...pickers()),
       answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "", nav, ...variants.length ? view() : []];
@@ -113,14 +114,17 @@ export function mount(host, app) {
       return element("div", { class: "bar-line" }, segmented(text.variant, list.map(each => ({ id: written(each.variant), label: each.label })), written(one.variant), variant => app.move({ variant })));
     }
 
+    function link(ref) {
+      const found = runs.find(row => row.revision === ref.record_revision)?.record;
+      return found ? app.href("case", { record: found, question: ref.question, study: ref.study_index || null, case: ref.case_index }) : null;
+    }
+
     function growth() {
       const rest = variants.filter(one => !one.baseline), after = rest.find(one => one.label === String(answer.extra_capacity?.after)) ?? rest[0];
-      return [limits(answer), added(answer, choiceOf(rest, after))];
+      return [limits(answer, link), added(answer, choiceOf(rest, after))];
     }
 
     function loss() {
-      const records = new Map(variants.flatMap(one => one.rows).map(row => [row.revision, row.record]));
-      const link = ref => records.get(ref.record_revision) ? app.href("case", { record: records.get(ref.record_revision), question: ref.question, study: ref.study_index || null, case: ref.case_index }) : null;
       return [choiceOf(variants, chosen), sources(answer, chosen, link, () => app.move({ failed: "all" })), often(answer)];
     }
   }

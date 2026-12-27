@@ -2,12 +2,15 @@
 - Every row is a metric and every column a variant. Where the columns do not fit, the variants stand in rows below each metric. Point at the name of a metric to read what it means, and at a value to see it in every run.
 - A value is the median of the runs that every variant has. The dots under it are the single runs.
 - The effect against the baseline is taken seed by seed, because one seed gives the same traffic to every variant. It has a color when its interval leaves out no difference, and only an effect that the study declared before the run has an interval.
-- Runs that are left out of the comparison are named with the reason.
+- Runs that are left out of the comparison are named with the reason. A number that does not stand on all runs or pairs says on how many it stands.
 - Available bandwidth shows how much of the healthy delivery is left in at least a given share of the cases. The band is the range over the runs of the variant that you select in the head of the table.
+## Setting a limit
+- Distribution shows one value of every case: how large it is in each share of the cases, over all runs of a variant. Type a limit to see in which share of the cases it is broken, by the kind of failure.
+- Click a share to open its cases in Tables. The metric and the limit stay in the address.
 ## From the summary to one failure
 1. Open Loss and select a variant. Each failed element has the whole loss of the cases in which it failed, so the shares can add up to more than 100%. Sole cause is the part in which nothing else had failed.
 2. Click the largest loss of an element to open that case.
-- Growth shows how far the traffic can grow and which links limit it. Not established means that NetLab did not find them.
+- Growth shows how far the traffic can grow and which links limit it. Not established means that NetLab did not find them. Below it is what the capacity of a variant adds to the baseline, and at what cost.
 - Equipment divides the cost and the power among the parts.
 ## Comparing two runs
 - Compare with puts the numbers of another run under those of this run. Variants are matched by name.

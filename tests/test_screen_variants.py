@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from fractions import Fraction
+from pathlib import Path
 from random import Random
 
 import pytest
@@ -299,6 +300,26 @@ def test_the_added_capacity_is_of_the_asked_variants(tmp_path):
     assert sides(pair=chosen) == ("ring", "wide")
     with pytest.raises(ValueError, match="no such variants"):
         sides(pair={"after": _coordinate("star")})
+
+
+def test_a_study_in_time_names_its_question(tmp_path):
+    pytest.importorskip("netlab_sim.frontend")
+    report = {"metrics": ["time_metrics"], "loss_over_time": "timed"}
+    job = ModelJob(
+        "time",
+        Path(__file__).parent / "data/models/timed_outage.yaml",
+        tmp_path / "time.json",
+        names=("timed",),
+        workers=1,
+        **readings(report),
+    )
+    run_jobs([job])
+    settings = screen_report(report)
+    summary = screen_summary(read_run(job.output), report=settings)
+    view = variants_view(ScreenStudy.from_summaries([summary], report=settings))
+    assert (view["question"], view["study"]) == ("timed", None)
+    (worst,) = _metric(view, "time_metrics.worst_loss")["variants"]
+    assert worst["median"]["approx"] == 4 and view["sources"] == []
 
 
 def test_another_run_differs_only_where_its_numbers_compare(solved, tmp_path):

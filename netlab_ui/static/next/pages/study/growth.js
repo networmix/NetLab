@@ -8,14 +8,14 @@ import { text } from "./text.js";
 const words = text.growth;
 const times = value => quantityText(value, "ratio"), amount = value => quantityText(value, "number", true);
 
-export function limits({ bottleneck, axis, variants }) {
+export function limits({ bottleneck, axis, variants }, link) {
   if (!bottleneck) return "";
   const named = bottleneck.boundaries.flatMap(group => group.rows.map(row => ({ ...row, name: group.name }))), rows = [...named, ...bottleneck.unnamed];
   const place = row => Object.entries(row.coordinates).filter(([name]) => name !== axis).map(([name, value]) => `${name} ${value}`).join(", ");
   const order = new Map(variants.map((one, i) => [one.label, i])), rank = row => order.get(String(row.variant)) ?? order.size;
   const unknown = row => row.status === "established" ? "" : element("p", { class: "unknown" }, row.text[0][0].toUpperCase() + row.text[0].slice(1));
   const corridor = one => element("li", {}, `${one.ends.join(" – ")}: ${quantityText(one.load)} / ${amount(one.capacity)}`);
-  const tight = ({ boundary, name }) => boundary ? element("details", {}, element("summary", {}, name), element("ul", { "aria-label": words.corridors }, ...boundary.corridors.map(corridor))) : "";
+  const tight = ({ boundary, name, ref }) => boundary ? element("details", {}, element("summary", {}, name), element("ul", { "aria-label": words.corridors }, ...boundary.corridors.map(corridor)), ref && link(ref) ? element("a", { href: link(ref) }, words.healthy) : "") : "";
   const names = [text.variant, "", metricName("alpha_star"), metricName("boundary"), tip(element("span", { class: "metric-label" }, words.allow), words.allowTip), words.capacity, words.needed];
   return element("section", {}, element("h2", {}, words.limits), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.limits },
     element("thead", {}, element("tr", {}, ...names.map(one => element("th", { scope: "col" }, one)))),

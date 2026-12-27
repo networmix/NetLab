@@ -25,7 +25,8 @@ function request(state, plan) {
   };
 }
 
-function tableAddress(record, query) {
+/** The address of a table request that an answer of a study has ready. */
+export function tableAddress(record, query) {
   return {
     record, table: query.table, selection: serial(query.selection), snapshot: query.snapshot,
     filters: serial(query.filters.map(sent)), load: query.load_ref && serial(query.load_ref),
