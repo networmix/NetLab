@@ -1638,7 +1638,12 @@ def test_incomplete_timed_case_bounds_the_volume_but_does_not_rank(
             selection={"question": "timed", "study": failed.study},
             metric="loss",
             limits=[
-                {"metric": "loss", "op": "le", "exact": f"{threshold}/1", "unit": "Mb"}
+                {
+                    "metric": "loss",
+                    "op": "le",
+                    "exact": f"{threshold}/1",
+                    "unit": failed.readings["loss"].unit,
+                }
             ],
         )
         (series,) = answer["distribution"]["series"]
@@ -1658,7 +1663,9 @@ def test_incomplete_timed_case_bounds_the_volume_but_does_not_rank(
                 == participant["past_share"]["reason"]
                 == "threshold-undecided"
             )
-        matches = table_view(study, **group["table_query"])["rows"]
+        matched = table_view(study, **group["table_query"])
+        assert isinstance(matched, dict)
+        matches = matched["rows"]
         if proven:
             assert matches[0]["recorded_loss"]["exact"] == "250/1"
         assert [row["case_ref"] for row in matches] == (
