@@ -152,11 +152,11 @@ export function mount(host, app) {
     return element("details", { class: "warnings" }, element("summary", {}, text.warnings(list.length)), element("ul", {}, ...list.map(one => element("li", {}, one))));
   }
 
-  function draw(view) {
+  function draw(view, tables) {
     const { list } = view, chosen = view.lists.find(one => isShown(one, list));
     // The rows of a question that only a run over time answers are its runs.
     if (list) list.time_only = view.questions.find(one => one.name === list.question).type === "loss_over_time";
-    keepFocus(host, () => host.replaceChildren(recordNotice(app, view.notice),
+    keepFocus(host, () => host.replaceChildren(tables, recordNotice(app, view.notice),
       warnings(view.notice ? view.warnings : [...view.warnings, ...view.issues]), view.notice?.empty ? "" : questions(view),
       ...chosen ? [element("section", { class: "failures" }, element("h2", {}, text.kinds[kindOf(chosen)](chosen.failures)), ...chosen.several_events ? histories(list, chosen) : [figures(chosen, chosen.units),
         ...chosen.failures ? [search(list, chosen), ...table(list, chosen)] : [element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, list.healthy ? caseName(list.healthy) : text.healthy)]])] : []));
@@ -175,9 +175,13 @@ export function mount(host, app) {
       host.replaceChildren(...parts.length ? [element("nav", { class: "parts" }, ...parts)] : [], runs());
       return;
     }
+    const tables = element("nav", { class: "parts" }, element("a", {
+      href: app.href("tables", { record }),
+    }, text.tables));
+    if (!host.firstChild) host.append(tables);
     draw(await visit.request("/screens/record", {
       id: file.id, revision: file.revision, view: "failures", limit: all ? every : first, ...find ? { query: find } : {}, ...question ? { question, study: Number(study ?? 0) } : {},
-    }));
+    }), tables);
   }
   return { show };
 }
