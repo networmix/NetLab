@@ -376,22 +376,6 @@ time run both the writer and the reader compare the horizon, the quiet time and 
 precision with the model. A valid partial time run can be read for the period that it
 covers, but has no reuse key.
 
-`read_header` reads only the first fields of a record, so it takes the same short time
-for a record of any size. Use it to list the records of a folder:
-
-```python
-from pathlib import Path
-
-from netlab import read_header
-
-for path in Path("records").glob("*.run.json"):
-    header = read_header(path)
-    print(path.name, header.row, header.status, header.source)
-```
-
-It does not check the rest of the file. Open the record with `read_run` before you use
-its answers.
-
 A file that `read_run` or `read_header` refuses raises `RecordError`, a `ValueError` whose `issue` has
 the reason as a code in `rule`:
 
@@ -411,6 +395,24 @@ shared sequence contains a step of your own, one worker does all shared builds. 
 worker that builds dies, its current row fails and another worker repeats the shared
 steps from the checked inputs. The batch and the plan keep the order in which you gave
 the jobs.
+
+## List the records of a folder
+
+`read_header` reads only the first fields of a record, so it takes the same short time
+for a record of any size:
+
+```python
+from pathlib import Path
+
+from netlab import read_header
+
+for path in Path("records").glob("*.run.json"):
+    header = read_header(path)
+    print(path.name, header.row, header.status, header.source)
+```
+
+It does not check the rest of the file. Open the record with `read_run` before you use
+its answers.
 
 ## Choose how to publish
 

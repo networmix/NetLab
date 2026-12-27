@@ -358,6 +358,9 @@ and with `random_failures` over time.
   `None`. `failure_demands`, `record_links`, `record_map` and `record_status` read large
   records in parts. See [List
   failures](docs/python.md#list-failures-and-follow-one-over-time).
+- **Records of a folder**: `read_header` gives the row, the status and the model file of a
+  record without reading its answers, in the same short time for a record of any size. See
+  [List the records of a folder](docs/python.md#list-the-records-of-a-folder).
 - **Results of `compare`**: `metrics` has the median, all points and the paired effect of
   each variant, and says which points are left out and why. `compare` also takes the rows of
   a study plan under another report, for example with another baseline, and marks the result
