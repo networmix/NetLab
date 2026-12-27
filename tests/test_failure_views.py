@@ -1204,6 +1204,118 @@ def test_a_demand_with_exclude_cannot_be_followed_over_time(tmp_path):
     assert offered == {"free"}
 
 
+_IGP = {"routing": "shortest_paths", "admission": "none"}
+_MESH = {
+    "demands": "**",
+    "count": 2,
+    "routing": "centralized_te",
+    "admission": "none",
+}
+
+
+@pytest.mark.parametrize(
+    ("domain", "reason"),
+    [
+        ({"forwarding": {"routing": "centralized_te"}}, "implement centralized_te"),
+        (
+            {
+                "forwarding": _IGP,
+                "meshes": {"m": _MESH | {"traffic_matrix": "forecast", "headroom": 2}},
+            },
+            "cannot read headroom",
+        ),
+        # The simulator runs these. The model only lacks the time of the controller.
+        ({"forwarding": _IGP, "meshes": {"m": _MESH}}, None),
+        ({"forwarding": _IGP | {"routing": "open_r"}, "meshes": {"m": _MESH}}, None),
+    ],
+)
+def test_a_simulation_is_offered_only_for_forwarding_that_it_can_have(
+    tmp_path, domain, reason
+):
+    model = yaml.safe_load(_MODEL)
+    model["domains"]["all"] |= domain
+    for link in model["network"]["links"].values():
+        link["delay"] = 0.001
+    del model["questions"]["timed"], model["questions"]["growth"]
+    explorer = _publish(tmp_path, model)
+    (outcome,) = explorer._run.values()
+    case = next(one for one in outcome.cases if one.causes)
+    offered = explorer.failure("static", case=case.index)["ask"]
+    assert (offered is None) == (reason is not None)
+    with pytest.raises(Refused, match=reason or "Write controller_delay") as error:
+        failure_over_time(explorer._run.model, "static", case.causes)
+    (one,) = error.value.refusals
+    assert one.places and (one.rule == "no-time-question") == (reason is not None)
+
+
+def test_no_simulation_is_offered_where_a_whole_domain_drops_traffic(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["domains"]["pair"] = {"nodes": ["B"], "failure": {}}
+    model["failures"] = {
+        name: {"domains": "pair", "effect": name} for name in ("down", "drop")
+    }
+    asked = {"type": "placement", "demands": "big"}
+    model["questions"] = {name: asked | {"failures": name} for name in ("down", "drop")}
+    explorer = _publish(tmp_path, model)
+    for question, outcome in explorer._run.items():
+        case = next(one for one in outcome.cases if one.causes)
+        offered = explorer.failure(question, case=case.index)["ask"] is not None
+        assert offered == (question == "down")
+        if offered:
+            failure_over_time(explorer._run.model, question, case.causes)
+            continue
+        with pytest.raises(Refused, match="cannot drop domain 'pair'") as error:
+            failure_over_time(explorer._run.model, question, case.causes)
+        assert [one.rule for one in error.value.refusals] == ["no-time-question"]
+
+
+@pytest.mark.parametrize(
+    ("weights", "effects", "followed"),
+    [
+        # The domain is likelier, and no time question can drop it. Node B can follow.
+        ({"whole": 3, "node": 2}, ("drop", "drop"), ("node", [1])),
+        ({"whole": 1, "node": 2}, ("drop", "drop"), ("node", [0])),
+        ({"whole": 3, "node": 2}, ("down", "down"), ("whole", [0])),
+        ({"whole": 3, "other": 2}, ("drop", "drop"), None),
+    ],
+)
+def test_a_simulation_follows_the_likeliest_failure_that_can_have_one(
+    tmp_path, weights, effects, followed
+):
+    model = yaml.safe_load(_MODEL)
+    whole, node = effects
+    model["domains"] |= {
+        name: {"nodes": ["B"], "failure": {}} for name in ("one", "two")
+    }
+    model["failures"] = {
+        "whole": {"domains": "one", "effect": whole},
+        "other": {"domains": "two", "effect": whole},
+        "node": {"nodes": "B", "effect": node},
+        "cut": {
+            "modes": [
+                {"weight": weight, "failures": [name]}
+                for name, weight in weights.items()
+            ]
+        },
+    }
+    model["questions"] = {
+        "static": {"type": "placement", "demands": "big", "failures": "cut"}
+    }
+    explorer = _publish(tmp_path, model)
+    (case,) = [one for one in explorer._run["static"].cases if one.causes]
+    assert len(case.causes) == 2
+    view = explorer.failure("static", case=case.index)
+    if followed is None:
+        assert (view["ask"], view["asked_set"]) == (None, None)
+        return
+    name, position = followed
+    (cause,) = view["ask"]["causes"]
+    assert cause["failure"] == name
+    assert view["asked_set"] == view["row"]["cause_sets"][position[0]]
+    assert view["asked_set"] == [list(case.causes).index(cause)]
+    failure_over_time(explorer._run.model, "static", view["ask"]["causes"])
+
+
 def test_the_answer_of_a_gate_is_not_that_of_the_question(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["demands"]["big"]["scale"] = _DRAWN

@@ -251,7 +251,7 @@ def test_refuses_a_placement_scale_and_unresolved_effects():
     raw["questions"]["fit"]["scale"] = 2
     model = build_model(raw)
     causes = ({"effect": "down", "element": {"link": "ab"}},)
-    with pytest.raises(Refused, match="placement scale"):
+    with pytest.raises(Refused, match="has no scale"):
         failure_over_time(model, "fit", causes)
     del raw["questions"]["fit"]["scale"]
     model = build_model(raw)
