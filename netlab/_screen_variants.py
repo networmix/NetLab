@@ -581,6 +581,21 @@ def _other_run(
     }
 
 
+def _only_question(study: ScreenStudy) -> Object:
+    """The question of a study that declares no metrics, if its records leave no choice."""
+    asked = {
+        (entry.ref.question, entry.study)
+        for row in study.rows
+        for entry in row.observations
+        if not entry.ref.timed
+    }
+    under_failures = {pair for pair in asked if pair[1] is not None}
+    if len(found := under_failures or asked) != 1:
+        return {}
+    ((question, failures),) = found
+    return {"question": question, **({"study": failures} if failures else {})}
+
+
 def variants_view(
     study: ScreenStudy,
     *,
@@ -666,6 +681,8 @@ def variants_view(
         selection["question"] = report["placement"]
         if "failure_study" in report:
             selection["study"] = report["failure_study"]
+    elif "metrics" not in report:
+        selection.update(_only_question(study))
     ready = {row.row: row for row in study.rows}
     points = StudyPoints(
         {

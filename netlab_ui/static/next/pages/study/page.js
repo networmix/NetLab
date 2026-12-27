@@ -15,7 +15,7 @@ import { added, limits } from "./growth.js";
 import { often, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
 import { over, readKey, same, written } from "./names.js";
-import { fileOf, isStudy, planOf } from "./running.js";
+import { behind, fileOf, isStudy, planOf } from "./running.js";
 import { text } from "./text.js";
 
 const most = 1000;  // The failed elements that one answer can name.
@@ -69,6 +69,7 @@ export function mount(host, app) {
     if (followPlan(state, files)) return;
     const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
+    const before = drawn?.state.record === state.record ? null : drawn?.answer;  // The same study, before its plan stood.
     let answer = null, took = 0, waited = false;
     // The other run can take long to read, so the page shows this one first.
     while (!(kept && beside) && (!answer || answer.progress.running)) {
@@ -80,7 +81,7 @@ export function mount(host, app) {
       const began = performance.now();
       answer = await visit.request("/screens/variants", asked(state));
       took = performance.now() - began;
-      draw({ key, state, title, files, answer, waiting: Boolean(beside) });
+      if (!behind(before, answer)) draw({ key, state, title, files, answer, waiting: Boolean(beside) });
     }
     if (waited && followPlan(state, (await visit.request("/results", {})).files)) return;
     if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", askedCases(state, drawn.answer)) });
@@ -116,7 +117,8 @@ export function mount(host, app) {
       versus.addEventListener("change", () => app.move({ versus: versus.value || null }));
       const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
       // A choice stands only on the tabs whose numbers it changes.
-      return [variants.length > 1 && ["overview", "growth"].includes(tab) ? picker(text.baseline, baseline) : "", others.length && tab === "overview" ? picker(text.versus, versus, text.versusTip) : ""];
+      const compares = tab === "overview" && answer.metrics.length;
+      return [variants.length > 1 && (compares || tab === "growth") ? picker(text.baseline, baseline) : "", others.length && compares ? picker(text.versus, versus, text.versusTip) : ""];
     }
 
     function roomOf() {
@@ -129,7 +131,7 @@ export function mount(host, app) {
       const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.6)), beside = room - needed >= 360, table = beside ? needed : room;
       const all = button(every ? text.fewer : text.more, () => app.move({ metrics: every ? null : "all" }), { class: "quiet", "data-action": "metrics" });
       const compared = comparison(answer, { wide: least(variants) <= room, chosen, every, choose: one => app.move({ variant: written(one.variant) }) });
-      const parts = element("div", { class: "overview" }, element("div", {}, apart(answer), compared, all), curve(beside ? room - table - 32 : room));
+      const parts = element("div", { class: "overview" }, element("div", {}, answer.metrics.length ? "" : element("p", { class: "note" }, text.noMetrics), apart(answer), compared, answer.metrics.length ? all : ""), curve(beside ? room - table - 32 : room));
       if (beside) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       return [parts, leftOut(answer)];
     }
@@ -156,7 +158,7 @@ export function mount(host, app) {
     }
 
     function growth() {
-      const rest = variants.filter(one => !one.baseline), after = rest.find(one => one.label === String(answer.extra_capacity?.after)) ?? rest[0];
+      const rest = variants.filter(one => !one.baseline), after = rest.find(one => one.label === answer.extra_capacity?.after_label) ?? rest[0];
       return [limits(answer, link), added(answer, choiceOf(rest, after))];
     }
 

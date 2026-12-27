@@ -171,7 +171,7 @@ def cost_rows(study: ScreenStudy, selection: Object) -> Iterator[Object]:
 
 
 def cost_view(study: ScreenStudy, selection: Object, points: StudyPoints) -> Object:
-    from ._screen_study import _key
+    from ._screen_study import _key, variant_label
 
     metric = selection.get("cost_metric", "capex")
     if metric not in {"capex", "power"}:
@@ -198,6 +198,7 @@ def cost_view(study: ScreenStudy, selection: Object, points: StudyPoints) -> Obj
         middle.append(
             dict(
                 variant=lower["variant"],
+                variant_label=variant_label(lower["variant"]),
                 total=Reading((low.value + high.value) / 2, low.unit).view(),
                 runs=runs_view(len(group), planned[_key(lower["variant"])]),
                 bounds=[

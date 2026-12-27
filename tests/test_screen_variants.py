@@ -10,7 +10,7 @@ from random import Random
 import pytest
 
 from netlab import ModelJob, compare, losses, read_run, readings, run_jobs
-from netlab._screen_study import ScreenStudy
+from netlab._screen_study import ScreenStudy, study_view
 from netlab._screen_variants import _thin
 from netlab.views import screen_report, screen_summary, summary_view, variants_view
 
@@ -305,6 +305,53 @@ def test_the_added_capacity_is_of_the_asked_variants(tmp_path):
     assert sides(baseline=wide, pair={"after": _coordinate("ring")}) == ("wide", "ring")
     with pytest.raises(ValueError, match="no such variants"):
         sides(pair={"after": _coordinate("star")})
+
+
+def _names(view, cases):
+    """The names of the variants in every part of a study's page."""
+    pair = view["extra_capacity"]
+    rows = [
+        *view["bottleneck"]["unnamed"],
+        *(row for group in view["bottleneck"]["boundaries"] for row in group["rows"]),
+    ]
+    return [
+        {one["label"] for one in view["variants"]},
+        {pair["before_label"], pair["after_label"]},
+        {row["variant_label"] for row in rows},
+        {one["variant_label"] for one in cases["distribution"]["series"]},
+        {one["variant_label"] for one in cases["failure_kinds"]},
+    ]
+
+
+def test_a_variant_has_one_name_in_every_answer(tmp_path):
+    # JSON does not tell 10.0 from 10, so a reader cannot name the variant itself.
+    variants = {10.0: (6, 4), 20.5: (10, 10)}
+    jobs, batch = linked_study(
+        tmp_path / "numbers", rates=(10,), variants=variants, baseline=10.0
+    )
+    study = _screen(batch.study, jobs)
+    view = variants_view(study)
+    cases = study_view(study, selection={"question": "placed", "study": "f"})
+    assert _names(view, cases) == [{"10.0", "20.5"}] * 5
+
+
+def test_a_study_without_metrics_shows_what_its_records_have(solved):
+    jobs, _, whole = solved
+    settings = {"coordinates": whole.report["coordinates"]}
+    study = ScreenStudy.from_summaries(
+        [screen_summary(read_run(job.output), report=settings) for job in jobs],
+        expected=whole.expected,
+        report=settings,
+    )
+    view = variants_view(study)
+    assert view["metrics"] == [] and view["axis"] is None
+    assert not any(one["baseline"] for one in view["variants"])
+    # Every record answers one question under failures, so there is nothing to choose.
+    assert (view["question"], view["study"]) == ("placed", "f")
+    cases = study_view(study, selection={"question": "placed", "study": "f"})
+    names = {one["label"] for one in view["variants"]}
+    assert len(names) == len(whole.rows)
+    assert _names(view, cases)[3] == names
 
 
 def test_a_study_in_time_names_its_question(tmp_path):

@@ -920,6 +920,7 @@ def _attribution(
         keys = None if kinds is None else list(kinds)
         return dict(
             variant=variant,
+            variant_label=variant_label(variant),
             kinds=keys,
             weight_kind=weight_kind,
             label="Cause not recorded"
@@ -1468,6 +1469,7 @@ def study_view(
         distribution.append(
             dict(
                 variant=variant,
+                variant_label=variant_label(variant),
                 seed=seed,
                 **_series(
                     study.snapshot, narrowed, metric, active_limits, rows, key[-1]

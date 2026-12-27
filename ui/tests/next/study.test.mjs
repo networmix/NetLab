@@ -7,7 +7,7 @@ import { apart, least, leftOut } from "../../../netlab_ui/static/next/pages/stud
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/next/pages/study/names.js";
 import { parts } from "../../../netlab_ui/static/next/pages/study/page.js";
 import { often } from "../../../netlab_ui/static/next/pages/study/loss.js";
-import { fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/next/pages/study/running.js";
+import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/next/pages/study/running.js";
 
 class Node {
   constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, style: {} }); }
@@ -66,9 +66,9 @@ test("runs that are left out for one reason take one line", () => {
 
 test("a record that cannot be used has a short reason", () => {
   const row = (name, rule, revision = null) => ({ row: name, status: "refused", revision, issues: [{ rule, message: `${name} at length` }] });
-  const rows = [row("r1", "conflict"), row("r2", "json"), row("r3", "question", "abc"), { row: "r4", status: "completed", issues: [] }];
+  const rows = [row("r1", "record-foreign"), row("r2", "record-damaged"), row("r3", "question", "abc"), { ...row("r5", "record-missing"), status: null }, { ...row("r6", "record-reading"), status: null }, { row: "r4", status: "completed", issues: [] }];
   assert.deepEqual(leftOut({ variants: [{ rows }], metrics: [] }).find("tr").slice(1).map(one => one.children[1].textContent),
-    ["The record is not the one that the study saved", "The record cannot be read", "r3 at length"]);
+    ["The record is not the one that the study saved", "The record cannot be read", "r3 at length", "Record not found", "r6 at length"]);
 });
 
 test("a number says over how many of the planned runs it stands", () => {
@@ -96,9 +96,9 @@ test("a distribution becomes steps from the best case to the worst", () => {
 
 test("the kinds of failure have rows for the variants where columns do not fit", () => {
   const share = approx => ({ exact: String(approx), approx, unit: null }), variant = ["a", "b", "c", "d"], variants = variant.map(label => ({ label, rows: [] }));
-  const series = variant.map(one => ({ variant: one, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.25), unmeasured_weight: share(one === "d" ? 0.5 : 0), table_query: one } }));
+  const series = variant.map(one => ({ variant: one, variant_label: one, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.25), unmeasured_weight: share(one === "d" ? 0.5 : 0), table_query: one } }));
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
-    failure_kinds: [{ variant: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }] };
+    failure_kinds: [{ variant: "a", variant_label: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }] };
   const drawn = width => distribution(found, variants, { width, move() {}, table: query => `#${query}` });
   assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.00%0%0%Not recorded", "All25.00%25.00%25.00%≥ 25.00%"]);
   assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.00%", "b0%", "c0%", "dNot recorded", "All", "a25.00%", "b25.00%", "c25.00%", "d≥ 25.00%"]);
@@ -106,8 +106,8 @@ test("the kinds of failure have rows for the variants where columns do not fit",
 });
 
 test("a kind of failure opens its elements, and says when there are more", () => {
-  const share = approx => ({ exact: String(approx), approx, unit: null }), kinds = ["cut"], cell = variant => ({ variant, kinds, weight_kind: "chance", label: "cut", share: share(0.5), table_query: "cut" });
-  const variants = ["a", "b"].map(label => ({ label, rows: [] })), series = ["a", "b"].map(variant => ({ variant, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.5), unmeasured_weight: share(0), table_query: "all" } }));
+  const share = approx => ({ exact: String(approx), approx, unit: null }), kinds = ["cut"], cell = variant => ({ variant, variant_label: variant, kinds, weight_kind: "chance", label: "cut", share: share(0.5), table_query: "cut" });
+  const variants = ["a", "b"].map(label => ({ label, rows: [] })), series = ["a", "b"].map(variant => ({ variant, variant_label: variant, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.5), unmeasured_weight: share(0), table_query: "all" } }));
   const rows = Array.from({ length: 21 }, (_, i) => ({ label: i ? `A – ${i}` : "A – 1", address: `x${i}`, failed_count: 1, shares: { past: share(0.25), alone: share(0) }, past_share: share(1), table_query: `row ${i}` }));
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
     failure_kinds: ["a", "b"].map(cell), participants: { ...cell("b"), focus: { variant: "b", weight_kind: "chance", kinds }, rows } };
@@ -115,6 +115,14 @@ test("a kind of failure opens its elements, and says when there are more", () =>
   assert.deepEqual([inside(false).length, inside(true).length], [20, 21]);
   assert.deepEqual(inside(false).slice(0, 3).map(one => one.textContent), ["A – 1 x025.00%0%100%", "A – 1 x125.00%0%100%", "A – 225.00%0%100%"]);
   assert.deepEqual(asked({ kind: JSON.stringify(["b", "chance", kinds]) }, { question: "q" }).focus, found.participants.focus);
+});
+
+test("cases without a failure say that nothing failed, not that they keep the limit", () => {
+  const share = approx => ({ exact: String(approx), approx, unit: null }), cell = { variant: "a", variant_label: "a", kinds: [], weight_kind: "chance", label: "No failure", share: share(0.75), table_query: "none" };
+  const series = [{ variant: "a", variant_label: "a", seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.75), unmeasured_weight: share(0), table_query: "all" } }];
+  const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }], failure_kinds: [cell], participants: { label: "No failure", focus: { variant: "a", weight_kind: "chance", kinds: [] }, rows: [] } };
+  const said = distribution(found, [{ label: "a", rows: [] }], { width: 800, move() {}, table: query => query }).textContent;
+  assert.ok(said.endsWith("Nothing failed in these cases"), said);
 });
 
 test("the reasons for no difference are those of the metrics on the page", () => {
@@ -140,6 +148,14 @@ test("a study leads to its first record until its plan stands for the records", 
   assert.equal(planOf("results-1/a.run.json", [run("results-1/a.run.json"), other]), null);
   assert.equal(planOf("results-1/a.run.json", [other, plan]), "results-1/plan.json");
   assert.equal(planOf("results-1/plan.json", [other, plan]), null);
+});
+
+test("the plan of a study does not take back the runs that the page shows", () => {
+  const at = (ready, running) => ({ progress: { ready, total: 2, running } });
+  assert.equal(behind(at(1, true), at(0, true)), true);
+  assert.equal(behind(at(1, true), at(1, true)), false);
+  assert.equal(behind(at(1, true), at(0, false)), false, "a finished answer stands, whatever it lost");
+  assert.equal(behind(null, at(0, true)), false);
 });
 
 test("a limit that only some draws have says how many", () => {

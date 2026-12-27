@@ -42,7 +42,7 @@ export function stepsOf({ points, measured_weight: total }, curve) {
 export function distribution(found, variants, { width, move, table, every }) {
   const { distribution: shown, limits, metrics, failure_kinds: failures } = found;
   if (!shown?.series.length) return element("p", {}, found.message ?? words.none);
-  const { display, unit } = shown, limit = limits[shown.limit], at = one => variants.findIndex(each => each.label === String(one.variant));
+  const { display, unit } = shown, limit = limits[shown.limit], at = one => variants.findIndex(each => each.label === one.variant_label);
   const number = value => quantityText({ approx: value }, display), tick = value => `${Number((display === "percent" ? 100 * value : value).toPrecision(6)).toLocaleString("en-US")}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
   const name = unitText(unit) || (display === "percent" ? "%" : display === "ratio" ? "×" : "");
   const pooled = shown.series.filter(one => one.seed === null), weights = [...new Set(pooled.map(one => one.weight_kind))];
@@ -79,7 +79,7 @@ export function distribution(found, variants, { width, move, table, every }) {
     const shares = [[words.failed, null], [shown.past.label, row => linked(row.shares.past, row.table_query)], [metricName("sole"), row => quantityText(row.shares.alone, "percent")], [tip(element("span", { class: "metric-label" }, words.own), words.ownTip), row => quantityText(row.past_share, "percent")]];
     return element("section", { class: "inside" }, element("h2", {}, label ?? words.unknown), over(own.runs), choice, rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.inside },
       element("thead", {}, element("tr", {}, ...shares.map(([one, value]) => element("th", { scope: "col", class: value ? "number" : null }, one)))),
-      element("tbody", {}, ...rows.slice(0, every ? rows.length : few).map(row => element("tr", {}, element("th", { scope: "row" }, ...elementName(row, rows)), ...shares.slice(1).map(([, value]) => element("td", { class: "number" }, value(row)))))))) : element("p", {}, message ?? words.nobody),
+      element("tbody", {}, ...rows.slice(0, every ? rows.length : few).map(row => element("tr", {}, element("th", { scope: "row" }, ...elementName(row, rows)), ...shares.slice(1).map(([, value]) => element("td", { class: "number" }, value(row)))))))) : element("p", {}, message ?? (focus.kinds?.length === 0 ? words.intact : words.nobody)),
       !every && rows.length > few ? element("p", { class: "note" }, `${text.loss.first(few, rows.length)} `, button(text.loss.every, () => move({ objects: "all" }), { class: "quiet", "data-action": "objects" })) : "");
   }
 
@@ -88,7 +88,7 @@ export function distribution(found, variants, { width, move, table, every }) {
     const open = id => found.participants?.focus?.weight_kind === kind && key(found.participants.focus) === id;
     // A kind that a variant does not list has none of its cases, unless a value or a cause of some is not recorded.
     const share = (one, id) => {
-      const own = rows.filter(row => String(row.variant) === String(one.variant)), cell = own.find(row => key(row) === id);
+      const own = rows.filter(row => row.variant_label === one.variant_label), cell = own.find(row => key(row) === id);
       return cell ? linked(cell.share, cell.table_query) : absent(one.past.share) || one.past.unmeasured_weight.approx || own.some(row => !row.kinds) ? words.unknown : "0%";
     };
     const name = one => [swatch(at(one)), variants[at(one)].label, over(one.runs)];

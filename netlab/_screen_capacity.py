@@ -90,7 +90,7 @@ def capacity_view(
     Rows pair by the coordinates that they share. A pair with a row still being
     computed is not compared yet.
     """
-    from ._screen_study import _key
+    from ._screen_study import _key, variant_label
     from .views import json_value
 
     variants: dict[str, Any] = {}
@@ -150,6 +150,8 @@ def capacity_view(
         "label": "What does the extra capacity buy?",
         "before": variants[before],
         "after": variants[after],
+        "before_label": variant_label(variants[before]),
+        "after_label": variant_label(variants[after]),
         "fields": _fields(
             json_value(summarize_pairs(found)),
             sum(before in point and after in point for _, point in points.values()),

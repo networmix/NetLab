@@ -285,6 +285,42 @@ study:
         workspace.close()
 
 
+def test_a_study_without_metrics_opens_as_a_study_the_next_day(tmp_path):
+    (tmp_path / "study.yaml").write_text("""
+network:
+  nodes: {a: {}, b: {}}
+  links: {ab: {ends: [a, b], capacity: $capacity}}
+domains:
+  net: {nodes: "**", forwarding: {routing: shortest_paths}}
+demands: {main: {source: a, destination: b, rate: 10}}
+questions: {placed: {type: placement, demands: main}}
+study: {vars: {capacity: [6, 10]}}
+""")
+    workspace = open_workspace(tmp_path)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        draft = workspace.source({"id": entry["id"]})
+        job = workspace.start(
+            {"study": {key: draft[key] for key in ("id", "revision")}}
+        )
+        while workspace.job_snapshot(job["id"])["status"] == "running":
+            sleep(0.05)
+    finally:
+        workspace.close()
+
+    workspace = open_workspace(tmp_path)
+    try:
+        (plan,) = workspace.result_files({})["files"]
+        assert plan["kind"] == "plan"
+        workspace.open_file({"id": plan["id"]})
+        reply = ready(workspace, {})
+        assert reply["progress"] == {"ready": 2, "total": 2, "running": False}
+        assert [v["label"] for v in reply["variants"]] == ["capacity 6", "capacity 10"]
+        assert (reply["question"], reply["metrics"]) == ("placed", [])
+    finally:
+        workspace.close()
+
+
 def test_a_run_of_no_project_file_is_refused(project):
     _, workspace = project
     files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}

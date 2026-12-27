@@ -110,7 +110,7 @@ export function leftOut(answer) {
   for (const one of answer.variants) for (const row of one.rows) for (const issue of row.issues) if (![...found.values()].some(each => each.run === row.row && each.reason === issue.message)) add(row.row, issue.message, null);
   if (!found.size) return "";
   // A record that cannot be used has a short reason, and the whole one is its explanation.
-  const short = new Map(answer.variants.flatMap(one => one.rows).filter(row => row.status === "refused" && !row.revision).flatMap(row => row.issues).map(one => [one.message, one.rule === "conflict" ? words.foreign : words.damaged]));
+  const short = new Map(answer.variants.flatMap(one => one.rows).filter(row => !row.revision).flatMap(row => row.issues.map(one => [one.message, words.records[one.rule] ?? (row.status === "refused" ? words.damaged : one.message)])));
   const reasonOf = said => short.has(said) ? tip(element("span", {}, short.get(said)), said) : said;
   const lines = new Map(), total = answer.variants.flatMap(one => one.rows).length;
   for (const one of found.values()) {
