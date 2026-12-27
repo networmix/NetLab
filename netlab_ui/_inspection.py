@@ -11,7 +11,7 @@ from base64 import b64decode, b64encode
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from functools import partial
 from importlib import import_module
 from multiprocessing import get_context, parent_process
@@ -21,7 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Lock, Thread
 from time import monotonic
-from typing import Any, cast
+from typing import Any
 from zlib import compress, decompress
 
 from ._editor_reply import MAX_VIEW_BYTES, editor_json
@@ -235,42 +235,19 @@ def _draft_model(
 
 def _study_metrics(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     """Keep only report bindings that NetLab accepts in every expanded variant."""
-    from netlab import builtin_steps
-    from netlab.study_file import _metric_choices, read_study_file
+    from netlab.views import study_metric_choices_view
 
-    study = read_study_file(
-        job.model,
-        output_dir=job.output.parent,
-        inputs=inputs,
-        steps=builtin_steps(),
-        source=text,
-        _without_report=True,
-    )
-    root = cast(Mapping, study.document.data())
-    report = cast(Mapping, root.get("study", {}))
-    found = None
-    for row in study.jobs:
-        plain = isinstance(row.model, Path)
-        selected = (
-            job if plain else replace(row, libraries=job.libraries, results=job.results)
-        )
-        model = _draft_model(
+    def prepare(selected: Any, source: bytes | None) -> Any:
+        return _draft_model(
             selected,
             inputs,
-            text if plain else None,
+            source,
             options["build_timeout"],
             None,
             options["built"],
         )
-        choices = _metric_choices(study.document, model, report)
-        if found is None:
-            found = choices
-            continue
-        for metric, what in found.items():
-            for key in ("choices", "defaults"):
-                allowed = set(choices[metric][key])
-                what[key] = [choice for choice in what[key] if choice in allowed]
-    return {"metrics": found or {}}
+
+    return study_metric_choices_view(job, inputs=inputs, source=text, prepare=prepare)
 
 
 def _build(text: bytes, job: Any, inputs: Any, options: dict) -> dict:

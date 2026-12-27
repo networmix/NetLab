@@ -221,21 +221,21 @@ export function createWork(host, app) {
     get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
     problems(path) { const at = source.draft.home(path) ?? path; return refusals.filter(one => about(at, one)); },
     get onMap() { return map.level.mappable && !["diagram", "settings"].includes(state().view); },
-    /** Changes the text. `apart` tells that records have other addresses now, so that the open card is about the text before. */
-    edit(change, { apart = false } = {}) {
+    /** Changes the text. `apart` marks the old card stale. `after` runs once the edit is in the draft. */
+    edit(change, { apart = false, after } = {}) {
       if (metricEdit) {
         const mine = draft.opening, turn = given;
-        return metricEdit.then(() => mine === draft.opening && turn === given ? desk.edit(change, { apart }) : false);
+        return metricEdit.then(() => mine === draft.opening && turn === given ? desk.edit(change, { apart, after }) : false);
       }
       const current = source.draft, next = new Draft(current.origin), result = change(next);
       if (!next.changes || result?.problem) return result;
-      if (!reportChanged(current, next)) { commit(next, apart); return result; }
+      const apply = () => { commit(next, apart); after?.(); return result; };
+      if (!reportChanged(current, next)) return apply();
       const mine = draft.opening, turn = given;
       metricEdit = checkEdit(async () => {
         await suggest(next);
         if (mine !== draft.opening || turn !== given || next.origin !== source.text) return false;
-        commit(next, apart);
-        return result;
+        return apply();
       }).finally(() => { metricEdit = null; });
       return metricEdit;
     },

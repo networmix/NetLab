@@ -83,8 +83,7 @@ export function createForms(desk) {
         desk.app.say(text.moved);
         return;
       }
-      desk.edit(draft => { removal(draft, view, paths).remove(); }, { apart: true });
-      after();
+      desk.edit(draft => { removal(draft, view, paths).remove(); }, { apart: true, after });
     };
     if (!namedLines.length) { apply(); return; }
     const sheet = dialog(label, element("div", {}, ...referenceLines(before, namedLines),

@@ -145,15 +145,15 @@ export function createRecord(desk) {
 
   function title(path, taken) {
     const [section, name] = path, node = input({ value: name, class: "title", "aria-label": text.place.name });
-    return entry(node, () => {
+    return entry(node, async () => {
       const next = clean(node.value);
       if (next === name) { node.value = name; return null; }
       if (!next || taken.includes(next)) return next ? text.taken(next) : text.needName;
-      let lines = [];
-      desk.edit(draft => { lines = renameRecord(draft, path, next); });
-      if (lines.length) return text.mixed(name, text.list(lines.map(String)));
-      desk.follow({ kind: "record", address: `${section}/${next}` });
-      return null;
+      const result = await desk.edit(draft => {
+        const lines = renameRecord(draft, path, next);
+        return lines.length ? { problem: text.mixed(name, text.list(lines.map(String))) } : null;
+      }, { after: () => desk.follow({ kind: "record", address: `${section}/${next}` }) });
+      return result === false ? false : result?.problem ?? null;
     });
   }
 
@@ -169,8 +169,9 @@ export function createRecord(desk) {
         element("span", {}, [name, part.capex, part.power === undefined ? undefined : `${part.power} W`].filter(one => one !== undefined).join(" · ")),
         button(optics.change, () => {
           if (!desk.checked || !desk.editable || Object.hasOwn(read().section("components"), name)) return;
-          desk.edit(draft => draft.add(["components"], name, part.definition));
-          desk.open(`components/${name}`, "capex");
+          desk.edit(draft => {
+            if (!Object.hasOwn(draft.section("components"), name)) draft.add(["components"], name, part.definition);
+          }, { after: () => desk.open(`components/${name}`, "capex") });
         }, { class: "quiet", "aria-label": optics.changePart(name) }))));
   }
 
@@ -182,13 +183,13 @@ export function createRecord(desk) {
     const [, at] = path, recipe = read().value(["recipe"]), entry = Array.isArray(recipe) ? recipe[at] : null;
     if (!entry) return null;
     const spec = stepOf(entry), inner = [...path, spec.name], value = entry[spec.name] ?? {};
-    const move = to => { desk.edit(draft => draft.shift(["recipe"], at, to)); desk.follow({ kind: "record", address: `recipe/${to}` }); };
+    const move = to => desk.edit(draft => draft.shift(["recipe"], at, to), { after: () => desk.follow({ kind: "record", address: `recipe/${to}` }) });
     const equipment = spec.name === "equipment", hasFabric = equipment && Object.keys(desk.view.fabric.pairs).length > 0;
     const specs = fieldsFor(spec, value).map(one => hasFabric && one.name === "fabric_optics" ? { ...one, common: true } : one);
     return [actions(spec.label, [
       [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))],
       ...at > 0 ? [[words.earlier, () => move(at - 1)]] : [], ...at < recipe.length - 1 ? [[words.later, () => move(at + 1)]] : [],
-      [words.remove, () => { desk.edit(draft => draft.remove(path)); desk.select(null); }],
+      [words.remove, () => desk.edit(draft => draft.remove(path), { after: () => desk.select(null) })],
     ]), element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
       ...spec.fields.length && isMap(value) ? fields(specs, inner, value, { after: equipment ? { fabric_optics: prices() } : {} }) : [whole(value, next => put(inner, next ?? {}))]];
   }
@@ -216,13 +217,12 @@ export function createRecord(desk) {
     const [section, name] = path, draft = read(), pair = draft.pair(path), counted = !["components", "blueprints", "vars", "rules", "units"].includes(section);
     const found = counted && path.length > 1 && !desk.partial ? removal(draft, desk.view, [path]) : null;
     const label = found ? deleteLabel(section, found) : words.remove, close = () => desk.select(null);
-    const drop = found ? () => desk.forms.remove(label, [path], close) : () => { desk.edit(one => one.remove(path)); close(); };
+    const drop = found ? () => desk.forms.remove(label, [path], close) : () => desk.edit(one => one.remove(path), { after: close });
     return actions(String(path.at(-1)), [
       ...pair ? [[words.yaml, () => desk.reveal(draft.lineOf(pair.key?.range[0] ?? pair.value.range[0]))]] : [],
       ...path.length > 1 && section !== "rules" ? [[words.duplicate, () => {
         const next = free(name, new Set(Object.keys(draft.section(section))));
-        desk.edit(one => one.put([section, next], value));
-        desk.select({ kind: "record", address: `${section}/${next}` });
+        desk.edit(one => one.put([section, next], value), { after: () => desk.select({ kind: "record", address: `${section}/${next}` }) });
       }]] : [],
       ...path.length > 1 && (found || !counted) ? [[label, drop]] : [],
     ]);

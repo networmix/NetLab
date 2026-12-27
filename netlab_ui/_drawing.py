@@ -103,10 +103,18 @@ def name_sources(topology: dict, names: Mapping[str, str]) -> None:
 def editor_warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
     """The warnings of a model, each with its place apart from its words."""
     from netlab import warnings
-    from netlab.views import platform_advice_view
+    from netlab.views import platform_advice_view, short_elements
 
+    short = (
+        {"code": "short-element", "message": item["text"], "place": item["place"]}
+        for item in short_elements(model, include_place=True)
+    )
     found = []
-    for row in (*warnings(model, include_place=False), *platform_advice_view(model)):
+    for row in (
+        *warnings(model, include_place=False),
+        *platform_advice_view(model),
+        *short,
+    ):
         place = row["place"]
         if place is not None:
             place = {**place, "source": names.get(place["source"], place["source"])}
@@ -128,14 +136,13 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     from netlab_model import failure_policy
 
     from netlab import topology
-    from netlab.study import _REQUIRED, _metric_question
     from netlab.views import (
         attribute_value_counts,
         fabric_optics_view,
         json_value,
         questions_view,
         selection_counts,
-        short_elements,
+        study_metric_kinds,
         topology_view,
     )
 
@@ -164,17 +171,6 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
             if item["wires"] and (item["ends"] is not None or item["segments"])
             else None
         )
-    lengths = {
-        item["address"]: item["fields"]["length"]["places"] for item in view["physical"]
-    }
-    short = [
-        {
-            "code": "short-element",
-            "message": found["text"],
-            "place": next(iter(lengths.get(found["name"], ())), None),
-        }
-        for found in short_elements(model)
-    ]
     demands = {name: row for row, name in enumerate(model.demands.addresses)}
     for item in view["demands"]:
         item["rate"] = _value(model.demands, "rate", demands[item["address"]])
@@ -208,7 +204,6 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
                 json_value(Fraction(weight) / total) for weight in weights
             ]
     questions = questions_view(model)
-    question_types = {question["type"] for question in questions}
     return {
         **view,
         "totals": totals,
@@ -218,10 +213,8 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         "selections": selection_counts(model),
         "attributes": attribute_value_counts(model),
         "questions": questions,
-        "study_metrics": [
-            metric for metric in _REQUIRED if _metric_question(metric) in question_types
-        ],
-        "warnings": [*editor_warnings(model, names), *short],
+        "study_metrics": study_metric_kinds(question["type"] for question in questions),
+        "warnings": editor_warnings(model, names),
         "fabric_optics": fabric_optics_view(model),
         "times": {
             **{

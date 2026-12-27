@@ -736,6 +736,105 @@ def check_model_words(
     print("PASS words of the model page at 1280 and 390 px", flush=True)
 
 
+def check_model_short_cable(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "model-short-cable"
+    project.mkdir()
+    (project / "cable.yaml").write_text(
+        """\
+units: {length: km}
+physical:
+  West: {attrs.lat: 40.0, attrs.lon: -75.0}
+  Junction: {}
+  South: {attrs.lat: 41.0, attrs.lon: -80.0}
+  duct: {ends: [West, Junction], length: 3}
+  tail: {ends: [Junction, South], length: 22}
+  route: {ends: [West, South], segments: [duct, tail]}
+network:
+  nodes: {A: {location: West}, B: {location: South}}
+  links: {ab: {ends: [A, B], via: route, capacity: $cap}}
+study:
+  vars:
+    design: {Near: {cap: 10}, Mid: {cap: 20}, Far: {cap: 30}}
+""",
+        encoding="utf-8",
+    )
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-short-cable-{width}",
+            project,
+            touch=width == 390,
+            address="/#/model?file=cable.yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            expect(page.locator("footer")).to_contain_text("No errors")
+            button(page, "To check: 1").click()
+            warning = page.get_by_role("dialog", name="To check").get_by_role(
+                "listitem"
+            )
+            expect(warning).to_have_count(1)
+            expect(warning).to_contain_text(
+                "length 25 km, but its ends are 437.074 km apart"
+            )
+            expect(warning).to_contain_text("Near, Mid, Far")
+    print(
+        "PASS all three variants share the short-cable warning at both widths",
+        flush=True,
+    )
+
+
+def check_model_optic_price(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "model-optic-price"
+    project.mkdir()
+    (project / "optic.yaml").write_text(
+        """\
+units: {rate: Gb/s}
+network:
+  nodes: {A: {attrs.role: pop}, B: {attrs.role: pop}}
+  links: {ab: {ends: [A, B], capacity: $cap, attrs.kind: inter_metro_corridor}}
+recipe:
+  - wiring: {pop: clos_l16_s4}
+  - equipment: {}
+  - add:
+      domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+      demands: {flow: {source: 'A/leaf[1]', destination: 'B/leaf[1]', rate: 10}}
+      questions: {delivery: {type: placement, demands: flow}}
+study:
+  metrics: [delivered]
+  placement: delivery
+  vars:
+    design: {Small: {cap: 3200}, Large: {cap: 6400}}
+""",
+        encoding="utf-8",
+    )
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-optic-price-{width}",
+            project,
+            touch=width == 390,
+            address="/#/model?file=optic.yaml&select=record:recipe/1",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            change = button(page.locator(".optic-prices"), "Change 800G-DR4")
+            with page.expect_response(re.compile(r"/api/v1/preview/metrics$")):
+                change.click()
+            price = page.locator('.side [data-field="components/800G-DR4/capex"] input')
+            expect(price).to_be_visible()
+            expect(price).to_have_value(re.compile(r"^3,?000$"))
+            expect(price).to_be_focused()
+    print(
+        "PASS Change opens the optic price after the metric check at both widths",
+        flush=True,
+    )
+
+
 def check_model_warning_places(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -4221,6 +4320,8 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 SECTIONS = {
     "model-actions": check_model_actions,
     "model-words": check_model_words,
+    "model-short-cable": check_model_short_cable,
+    "model-optic-price": check_model_optic_price,
     "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
     "model-frame": check_model_frame,
