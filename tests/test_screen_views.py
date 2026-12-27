@@ -214,6 +214,57 @@ def test_study_summaries_keep_typed_designs_separate(tmp_path):
         }
 
 
+def test_study_summary_csv_keeps_question_coordinates_and_contributing_runs(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+    points = {
+        row.row: {"design": "Cedar", "seed": 11},
+        "cedar-12": {"design": "Cedar", "seed": 12},
+        "cedar-13": {"design": "Cedar", "seed": 13},
+        "oak-12": {"design": "Oak", "seed": 12, "lane": "backup"},
+    }
+    study = ScreenStudy.from_rows(
+        [
+            replace(row, row=name, coordinates=points[name])
+            for name in (row.row, "cedar-12")
+        ],
+        expected=list(points),
+        report={"axis": "design", "coordinates": points},
+        running=True,
+    )
+    provenance = {
+        "question": "placed",
+        "study": "cable",
+        "coordinate:design": "Cedar",
+        "coordinate:seed": "12",
+        "coordinate:lane": "",
+        "runs": "1",
+    }
+
+    for table in ("case_summary", "demand_summary"):
+        for chosen, fields in (
+            ({"seeds": [12]}, provenance),
+            ({}, {**provenance, "coordinate:seed": "", "runs": "2"}),
+            ({"seeds": [12], "variants": ["Oak"]}, None),
+        ):
+            options = {"table": table, "selection": {**selection, **chosen}}
+            csv_rows = csv.DictReader(
+                StringIO(table_view(study, **options, format="csv"))
+            )
+            header = csv_rows.fieldnames
+            start = header.index("variant") + 1
+            assert header[start : start + len(provenance)] == list(provenance)
+            assert "limit" not in header
+            exported = list(csv_rows)
+            if fields is None:
+                assert exported == []
+            else:
+                assert exported
+                assert all(
+                    {key: item[key] for key in fields} == fields for item in exported
+                )
+
+
 def test_study_questions_use_their_own_offered_traffic(checked):
     _, _, study, _ = checked
     (row,) = study.rows

@@ -11,6 +11,7 @@ from ._screen_cost import equipment_rows
 from ._screen_data import Object, Reading, Unit, runs_view
 from ._screen_study import ScreenStudy, _key, only_variant, page_start
 from ._screen_table import (
+    _COORDINATE,
     Column,
     LoadRun,
     _base_rows,
@@ -57,9 +58,12 @@ _EQUIPMENT = (
 )
 
 
-def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
+def _cases(
+    study: ScreenStudy, selection: Object
+) -> tuple[list[Object], dict[tuple[str, str], set[str]]]:
     groups: dict[str, Object] = {}
     totals: dict[tuple[str, str], Fraction] = defaultdict(Fraction)
+    runs: dict[tuple[str, str], set[str]] = defaultdict(set)
     for row in _base_rows(
         study,
         selection,
@@ -74,6 +78,7 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
         variant = _key(row["variant"])
         kind = row["weight_kind"]
         totals[variant, kind] += weight
+        runs[variant, kind].add(row["row"])
         loss = row["loss_share"]
         if loss.value is None:
             loss = row["lost"]
@@ -143,7 +148,7 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
                 total_occurrences=Reading(None),
                 chance=Reading(weight.value / total.value),
             )
-    return list(groups.values())
+    return list(groups.values()), runs
 
 
 @dataclass
@@ -283,6 +288,32 @@ def _demand_view(
     }
 
 
+def _csv_coordinates(
+    study: ScreenStudy, selection: Object, axis: str | None
+) -> tuple[tuple[Column, ...], dict[str, Object]]:
+    names = tuple(
+        dict.fromkeys(
+            name
+            for _, _, coordinates, _, _ in study.selected_rows({}, axis)
+            for name in coordinates
+        )
+    )
+    values: dict[str, dict[str, Object]] = defaultdict(lambda: defaultdict(dict))
+    for _, _, coordinates, variant, _ in study.selected_rows(selection, axis):
+        point = values[_key(variant)]
+        for name in names:
+            value = coordinates.get(name)
+            point[name][_key(value)] = value
+    return tuple(Column(_COORDINATE + name, name) for name in names), {
+        variant: {
+            _COORDINATE + name: next(iter(choices.values()))
+            for name, choices in point.items()
+            if len(choices) == 1
+        }
+        for variant, point in values.items()
+    }
+
+
 def study_table(
     study: ScreenStudy,
     selection: Object,
@@ -299,14 +330,12 @@ def study_table(
         raise ValueError("Choose a page size from 1 to 500")
     if format not in {"json", "csv"}:
         raise ValueError("Use JSON or CSV table format")
-    selection, _ = study.observation_selection(selection)
+    selection, options = study.observation_selection(selection)
     axis = study.axis(selection.get("axis"))
+    case_runs: dict[tuple[str, str], set[str]] = {}
     if table == "case_summary":
-        rows, layout, default_order = (
-            _cases(study, selection),
-            _CASES,
-            ("loss_share", "desc"),
-        )
+        rows, case_runs = _cases(study, selection)
+        layout, default_order = _CASES, ("loss_share", "desc")
     elif table == "demand_summary":
         rows, layout, default_order = (
             _demands(study, selection, load),
@@ -355,6 +384,33 @@ def study_table(
                 }
             )
         exported = [{**row, "variant": variants[_key(row["variant"])]} for row in rows]
+        if table != "equipment_summary":
+            axes, coordinates = _csv_coordinates(study, selection, axis)
+            columns = (
+                *layout[:2],
+                Column("question", "Question"),
+                Column("study", "Failure study"),
+                *axes,
+                Column("runs", "Runs"),
+                *layout[2:],
+            )
+            question = selection.get("question")
+            failures = {
+                option["study"] for option in options if option["question"] == question
+            }
+            failure_study = selection.get(
+                "study", next(iter(failures)) if len(failures) == 1 else None
+            )
+            for row, item in zip(rows, exported, strict=True):
+                variant = _key(row["variant"])
+                item.update(
+                    coordinates.get(variant, {}),
+                    question=question,
+                    study=failure_study,
+                    runs=len(case_runs[variant, row["weight_kind"]])
+                    if table == "case_summary"
+                    else row["runs"]["used"],
+                )
         return _csv(exported, columns, rows, None)
     tag = sha256(
         _key([study.snapshot, selection, table, filters, order]).encode()
