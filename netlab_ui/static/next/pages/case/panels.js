@@ -27,24 +27,27 @@ function opens(on, ...cells) {
   return node;
 }
 
+/** Why a demand loses traffic. A reason without an amount is one of those that its record gives for all its parts. */
+const whyOf = loss => Object.keys(loss).map(causeName).join(Object.values(loss).includes(null) ? text.loss.or : ", ");
 /** Whether some texts together hold all the words that are looked for. */
 const has = (words, ...texts) => { const all = texts.join(" ").toLowerCase(); return words.every(one => all.includes(one)); };
 
 export function lossPanel({ moment, units, course, link, chosen, find }) {
-  const { places, demands } = moment, name = one => one.node ?? text.flow(one.from, one.to);
+  const { places, demands, reasons } = moment, name = one => one.node ?? text.flow(one.from, one.to);
   if (!demands) return [note(text.loss.notRecorded)];
   if (!demands.total) return [note(text.loss.none)];
   // An answer can be without the reasons, and a record without the network that has no failures.
   const { rows } = demands, known = rows.some(one => Object.keys(one.loss).length), whole = rows.some(one => one.healthy !== null), tab = course?.routes ? "path" : "loss";
   return [
     element("h3", {}, text.loss.places),
+    ...reasons ? [element("p", {}, Object.entries(reasons).map(([why, rate]) => `${causeName(why)} ${amount(rate, units.rate)}`).join(", "))] : [],
     places === null ? note(text.loss.unknown) : table(text.loss.places, heads(text.loss.place, text.loss.cause, number("th", `${text.loss.lost}, ${units.rate ?? ""}`)), places.map(one =>
       opens(false, element("td", {}, element("a", { href: link(one.node ? { tab: "nodes", node: one.node } : { tab: "links", link: one.link }) }, name(one))),
         element("td", {}, swatch(causeLook(one.cause)), causeName(one.cause)), number("td", amount(one.lost))))),
     element("h3", {}, text.loss.demands, units.rate ? `, ${units.rate}` : ""), find(demands.found, demands.total),
     rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(chosen === leafKey(one.leaf) || chosen === one.leaf[0],
       element("td", {}, element("a", { href: link({ tab, demand: leafKey(one.leaf) }), title: one.leaf[0] }, flowName(one))), ...whole ? [number("td", one.healthy === null ? "" : amount(one.healthy))] : [], number("td", amount(one.delivered)),
-      number("td", amount(one.lost)), ...known ? [element("td", {}, list(Object.keys(one.loss).map(causeName)))] : []))) : "",
+      number("td", amount(one.lost)), ...known ? [element("td", {}, whyOf(one.loss))] : []))) : "",
     demands.found > rows.length ? element("p", { class: "note" }, `${text.loss.more(demands.found - rows.length)} `, element("a", { href: link({ all: 1 }) }, text.all)) : "",
   ];
 }

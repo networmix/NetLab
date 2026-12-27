@@ -9,6 +9,7 @@
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { readAddress } from "../../frame/address.js";
 import { openRecord } from "../../frame/record.js";
+import { tip } from "../../frame/tips.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { wireKey } from "../../map/network.js";
@@ -16,7 +17,7 @@ import { metric } from "../../metrics/metric.js";
 import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
 import { quantityText } from "../../../quantity.js";
 import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
-import { causeName } from "../results/page.js";
+import { causeName, failureName } from "../results/page.js";
 import { text as resultsText } from "../results/text.js";
 import { simulate } from "./simulate.js";
 import { text } from "./text.js";
@@ -134,12 +135,17 @@ export function mount(host, app) {
   // The parts --------------------------------------------------------------------------------------------------------
   function head() {
     const { row, rank, failures, previous, next, is_healthy: healthy } = known.failure;
-    const go = (to, sign, label) => to ? element("a", { class: "go", href: app.href("case", { record: app.state.record, ...place(to), ...Object.fromEntries(kept.map(name => [name, app.state[name]])) }), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
-    const title = element("h1", {}, known.failure.time?.part ? eventsOf(known.failure.time, known.failure.units.time) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : known.failure.scale ? resultsText.scale(quantityText(known.failure.scale.factor, "ratio"), known.failure.scale.fit) : healthy ? text.healthy : text.title(nameOf(row.causes), row.causes.length));
+    const to = one => app.href("case", { record: app.state.record, ...place(one), ...Object.fromEntries(kept.map(name => [name, app.state[name]])) });
+    const go = (one, sign, label) => one ? element("a", { class: "go", href: to(one), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
+    const title = element("h1", {}, known.failure.time?.part ? eventsOf(known.failure.time, known.failure.units.time) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : known.failure.scale ? resultsText.scale(quantityText(known.failure.scale.factor, "ratio"), known.failure.scale.fit) : healthy ? text.healthy : text.title(failureName(row), row.cause_sets ? 1 : row.causes.length));
     const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const above = back(app.state) ?? results();
+    const { weight, same_loss: same } = known.failure, counts = [
+      ...weight ? [tip(element("span", {}, weight.kind === "occurrences" ? text.weight.draws(weight.amount, weight.total) : text.weight.chance(percent(weight.share))), text.weight.tip)] : [],
+      ...same?.next ? [element("a", { href: to(same.next) }, text.sameLoss(same.failures))] : [],
+    ];
     return [upLink(app, above, known.failure.scale && above.page === "results" ? text.scale.back : text.from[above.page] ?? text.back), mark, element("div", { class: "head" }, title,
-      rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back }, go(previous, "‹", text.previous), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next)))];
+      rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back }, go(previous, "‹", text.previous), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next))), counts.length ? element("p", { class: "note counts" }, ...counts.flatMap((one, i) => i ? [" · ", one] : [one])) : ""];
   }
   /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
   const results = () => known.failure.scale ? { page: "results", state: { record: app.state.record } } : several() || app.state.run !== undefined && app.state.at ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
@@ -159,7 +165,7 @@ export function mount(host, app) {
   function follow() {
     const { key } = known, still = () => key === failureKey(app.state);
     if (!still()) return null;
-    return simulate(app, { ...known.failure, still }, `${text.simulate.run}: ${nameOf(known.failure.row.causes)}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
+    return simulate(app, { ...known.failure, still }, `${text.simulate.run}: ${failureName(known.failure.row)}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
   }
   const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: course ? text.at(text.flow(one.from, one.to), text.when.after.toLowerCase()) : text.flow(one.from, one.to) }) : "";
 

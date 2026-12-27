@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from fractions import Fraction
@@ -41,11 +41,11 @@ from ._view_summary import (
     boundary_name,
 )
 from ._view_work import member_text
-from .results import Quantity
+from .results import Quantity, _cause_weights
 
 if TYPE_CHECKING:
     from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route
-    from .results import Case, Run
+    from .results import Case, Leaf, Run, TimeRun
     from .topology import Topology
 
 # A full link drops traffic that still has its route. Every other loss is one of the
@@ -651,6 +651,7 @@ class Failures:
         return {
             "case": one.position,
             "causes": named["causes"][one.position],
+            "cause_sets": self._sets(one),
             "after": None if after is None else after.view(),
             "during": None if during is None else during.view(),
             "peak_share": max(
@@ -715,6 +716,7 @@ class Failures:
                 "most": _number(cast(Fraction, longest.stretch)),
                 "case": longest.position,
                 "causes": named["causes"][longest.position],
+                "cause_sets": self._sets(longest),
             },
             "convergence": {
                 "most": _number(max(known)) if known else None,
@@ -846,6 +848,8 @@ class Failures:
             "scale": self._scale_of(listed, one),
             "rank": rank,
             "failures": len(listed.rows),
+            "weight": self._weight(listed, one),
+            "same_loss": self._same_loss(listed, one),
             "group": None
             if failure_group is None
             else self._group(listed, one, failure_group),
@@ -909,6 +913,65 @@ class Failures:
                 "name": None if boundary is None else boundary_name(boundary),
                 "text": bottleneck_lines(held),
             },
+        }
+
+    @staticmethod
+    def _sets(one: Failure) -> list[list[int]] | None:
+        """The causes that failed together, the likeliest first, by their place.
+
+        Several sets can leave the same network. Each of them is this failure alone.
+        """
+        if one.case is None:
+            return None
+        weights = [found for found in _cause_weights(one.case._case) if found[0]]
+        if len(weights) < 2:
+            return None
+        return [list(found) for found, _ in sorted(weights, key=lambda one: -one[1])]
+
+    @staticmethod
+    def _weight(listed: FailureList, one: Failure) -> dict | None:
+        """How much the failure counts among all of its study: draws or a chance."""
+
+        def basis(failure: Failure) -> Case | TimeRun | None:
+            if failure.case is not None or failure.timed is None:
+                return failure.case
+            run = failure.timed.run
+            return None if run.control else run
+
+        own = basis(one)
+        if own is None or listed.type == "max_scale":
+            return None
+        kind = own.weight_kind
+        total = sum(
+            Fraction(other.weight)
+            for failure in listed.failures
+            if (other := basis(failure)) is not None and other.weight_kind == kind
+        )
+        return (
+            total
+            and {
+                "kind": kind,
+                "amount": _number(Fraction(own.weight)),
+                "total": _number(total),
+                "share": _number(own.weight / total),
+            }
+            or None
+        )
+
+    def _same_loss(self, listed: FailureList, one: Failure) -> dict | None:
+        """The other failures that lose as much after convergence, and the next one."""
+        if one.healthy or listed.several_events or not (one.after and one.after.lost):
+            return None
+        same = [
+            place
+            for place, row in enumerate(listed.rows)
+            if row is one or (row.after is not None and row.after == one.after)
+        ]
+        at = next(i for i, place in enumerate(same) if listed.rows[place] is one)
+        following = listed.rows[same[(at + 1) % len(same)]]
+        return {
+            "failures": len(same) - 1,
+            "next": None if following is one else self._address(listed, following),
         }
 
     @staticmethod
@@ -1090,6 +1153,18 @@ class Failures:
         case = one.case
         assert case is not None
         leaves = one.leaves
+        reasons = self._reasons(case)
+        losing = Counter(
+            leaf.demand for leaf in leaves if leaf.offered != leaf.delivered
+        )
+
+        def why(leaf: Leaf) -> dict[str, Fraction | None]:
+            """The record splits the loss by reason for a whole demand only."""
+            found = reasons.get(leaf.demand, {})
+            if len(found) == 1:
+                return dict.fromkeys(found, leaf.offered.amount - leaf.delivered.amount)
+            return dict(found if losing[leaf.demand] == 1 else dict.fromkeys(found))
+
         view: dict[str, Any] = {
             "nodes": self._nodes(
                 (leaf.destinations, leaf.offered.amount, leaf.delivered.amount)
@@ -1103,11 +1178,17 @@ class Failures:
                     leaf.destinations,
                     leaf.offered.amount,
                     leaf.delivered.amount,
-                    {},
+                    why(leaf),
                 )
                 for leaf in leaves
             ),
             "places": None,
+            "reasons": {
+                name: _number(sum(found.get(name, 0) for found in reasons.values()))
+                for name in sorted(
+                    {name for found in reasons.values() for name in found}
+                )
+            },
         }
         loads = self._case_loads(case) if case.has_loads or recompute else None
         return view | {
@@ -1117,6 +1198,18 @@ class Failures:
             "placement_loads": None,
             "down": self._down(self.topology.with_case(case), case.causes),
         }
+
+    @staticmethod
+    def _reasons(case: Case) -> dict[str, dict[str, Fraction]]:
+        """What each demand of a placement loses for want of a path and of capacity."""
+        if case.kind != "placement":
+            return {}
+        found: defaultdict[str, dict[str, Fraction]] = defaultdict(dict)
+        for name in ("lost_path", "lost_capacity"):
+            for demand, rate in getattr(case, name).items():
+                if rate.amount:
+                    found[demand][name] = rate.amount
+        return found
 
     def _case_loads(self, case: Case) -> list[dict] | None:
         """The loads of a placement, computed again if the record has none."""
@@ -1251,7 +1344,10 @@ class Failures:
                     "healthy": None
                     if (whole := healthy.get((demand, expansion))) is None
                     else _number(whole),
-                    "loss": {why: _number(rate) for why, rate in loss.items()},
+                    "loss": {
+                        why: None if rate is None else _number(rate)
+                        for why, rate in loss.items()
+                    },
                 }
                 for demand, expansion, sources, destinations, offered, delivered, loss in found[
                     :limit
@@ -1398,6 +1494,7 @@ class Failures:
             else None,
             "demands": demands(rows) if recorded else None,
             "places": course.places(when),
+            "reasons": None,
             "loads": loads,
             "loads_recorded": loads is not None,
             "can_compute_loads": False,

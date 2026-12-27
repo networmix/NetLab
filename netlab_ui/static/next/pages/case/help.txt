@@ -22,7 +22,10 @@ A question about traffic growth has no single failure to show. Growth and Tables
 - Path: the way of one demand at this time and each change of it. In a loop each path is split by the same weights as all other traffic.
 - Nodes: what each node receives. A click on a node opens its forwarding table at this time and the load of its links.
 - Links: what failed, and the load of each link in both directions. When the run kept no loads, Loads after convergence come from the placement answer, and the map does not show them.
+- Under the name of a failure stands how much it counts among all failures of the question, and how many others lose as much. Failures that the model gives no weight count equally. The link goes to the next of these.
+- Two names with "or" are different failures that leave the same network, so one case answers for both.
 ## Reasons of loss
+- Without a simulation over time there are two reasons. No path: the failure has left no way to the destination. Not enough capacity: a way is left, but the links on it are full.
 - Blackhole: a router still sends traffic to an element that is down.
 - Micro-loop: routers with old and new routes send traffic to each other.
 - No route: a router has no route to the destination.

@@ -447,6 +447,80 @@ def test_a_failure_that_no_run_followed_says_what_to_ask(tmp_path, small):
     assert small.failures()["lists"][0]["summary"]["stretch"] is None
 
 
+def test_a_case_without_time_says_why_traffic_is_lost(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["demands"]["big"] = {
+        "source": "A",
+        "destination": ["B", "D"],
+        "rate": 16,
+        "mode": "pairwise",
+    }
+    model["failures"] = {"one-link": {"links": "**", "any": 2}}
+    del model["questions"]["timed"], model["questions"]["growth"]
+    explorer = _publish(tmp_path, model)
+    listed = explorer.failures()["list"]["rows"]
+    found = {
+        frozenset(cause["address"] for cause in row["causes"]): row["case"]
+        for row in listed
+    }
+
+    def lost(*links):
+        view = explorer.failure_moment(
+            "static", case=found[frozenset(links)], at="after"
+        )
+        rows = {row["to"][0]: row["loss"] for row in view["demands"]["rows"]}
+        return view["reasons"], rows
+
+    # A is cut off, and nothing reaches either of the two.
+    assert lost("ab", "ac") == (
+        {"lost_path": 16},
+        {"B": {"lost_path": 8}, "D": {"lost_path": 8}},
+    )
+    # B is cut off, and D has only the way over C. The record has one split for both.
+    unsplit = {"lost_path": None, "lost_capacity": None}
+    assert lost("ab", "bd") == (
+        {"lost_capacity": 2, "lost_path": 8},
+        {"B": unsplit, "D": unsplit},
+    )
+
+
+def test_failures_that_leave_the_same_network_are_one_case_with_their_weight(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["physical"] = {
+        "P": {},
+        "Q": {},
+        "R": {},
+        "near": {"ends": ["P", "Q"], "length": 1},
+        "far": {"ends": ["Q", "R"], "length": 1},
+        "other": {"ends": ["P", "R"], "length": 1},
+        "way": {"ends": ["P", "R"], "segments": ["near", "far"]},
+    }
+    model["units"]["length"] = "km"
+    for name, place in {"A": "P", "B": "R", "D": "P"}.items():
+        model["network"]["nodes"][name] = {"location": place}
+    for name, via in {"ab": "way", "bd": "other"}.items():
+        del model["network"]["links"][name]["delay"]
+        model["network"]["links"][name]["via"] = via
+    model["failures"] = {"one-link": {"physical": ["near", "far", "other"], "any": 1}}
+    del model["questions"]["timed"], model["questions"]["growth"]
+    explorer = _publish(tmp_path, model)
+    rows = {
+        tuple(sorted(cause["address"] for cause in row["causes"])): row
+        for row in explorer.failures()["list"]["rows"]
+    }
+    assert rows["other",]["cause_sets"] is None
+    both = rows["far", "near"]
+    assert sorted(both["cause_sets"]) == [[0], [1]]
+    view = explorer.failure("static", case=both["case"])
+    assert view["weight"]["kind"] == "chance"
+    assert view["weight"]["share"] == pytest.approx(2 / 3)
+    # Without either link the traffic goes over C, so both cases lose the same.
+    assert view["same_loss"]["failures"] == 1
+    assert view["same_loss"]["next"]["case"] == rows["other",]["case"]
+    whole = explorer.failure("static", case=0)
+    assert (whole["same_loss"], whole["weight"]["amount"]) == (None, 0)
+
+
 def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["questions"]["none"] = {**model["questions"]["growth"], "resolution": 3}

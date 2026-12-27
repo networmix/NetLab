@@ -9,11 +9,16 @@ import { amount, percent, ticks, time } from "../../metrics/values.js";
 import { holds, isStudy } from "../study/running.js";
 import { text } from "./text.js";
 
-const first = 30, every = 1000;
+const first = 30, every = 1000, few = 3;
 /** The name of one failed element. The nodes do not name a link that has others beside it. */
 export const causeName = one => !one.ends ? one.address : one.parallel ? `${text.between(...one.ends)} (${one.address})` : text.between(...one.ends);
-/** The name of what failed. */
-export const failureName = causes => causes.map(causeName).join(" + ") || text.healthy;
+/** The name of what failed: the elements that failed together, or each of the failures that leave the same network. */
+export function failureName({ causes, cause_sets: sets }) {
+  const together = found => found.map(causeName).join(" + ");
+  if (!sets) return together(causes) || text.healthy;
+  // Each of these failures alone leaves the same network, so they are one case.
+  return [...sets.slice(0, few).map(found => together(found.map(i => causes[i]))), ...sets.length > few ? [text.others(sets.length - few)] : []].join(text.or);
+}
 
 export function mount(host, app) {
   let asked = null, typing = null;
@@ -82,7 +87,7 @@ export function mount(host, app) {
       ...convergence ? [metric("convergence", settled(convergence, units.time), { below: convergence.unfinished ? text.unfinished(convergence.unfinished) : null })] : [],
       ...base > 0 ? [metric("loss_healthy", percent(base))] : [],
       ...fullest?.share != null ? [metric("utilization", text.upTo(percent(fullest.share)), { below: text.between(fullest.from, fullest.to) })] : [],
-      ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, failureName(stretch.causes)) : null })] : [],
+      ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, failureName(stretch)) : null })] : [],
       ...excused > 0 ? [metric("excused", text.upTo(amount(excused, units.rate)))] : []);
   }
 
@@ -101,7 +106,7 @@ export function mount(host, app) {
     const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest);
     const most = Math.max(base, ...rows.flatMap(row => [row.after?.share ?? 0, row.during?.share ?? 0])), marks = ticks(Math.max(most, 0.001), 5).filter(one => one <= 1), end = Math.max(marks.at(-1), most);
     const line = row => {
-      const link = element("a", { href: opens(list, row) }, failureName(row.causes));
+      const link = element("a", { href: opens(list, row) }, failureName(row));
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link),
         ...full ? [element("td", {}, row.fullest ? text.between(row.fullest.from, row.fullest.to) : ""), element("td", { class: "number strong" }, row.fullest?.share == null ? text.unmoved : percent(row.fullest.share)),
           element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]

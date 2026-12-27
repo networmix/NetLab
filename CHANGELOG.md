@@ -77,6 +77,8 @@ edits, each run is saved to a new directory, and time questions with
   largest scale of a `max_scale` question, with its loads and the boundary that holds it.
   Results, Growth and Tables lead to this network, and its map marks the links of the
   boundary.
+- Case says why a failure without a simulation over time loses traffic, how much the
+  failure counts among all of its question, and which other failures lose as much.
 - A failed link that has others beside it is shown with its own name, on Results and Case
   and in `RunExplorer.failures`, where `parallel` marks it. A case opened from Study or
   Tables leads back to the place it was opened from.

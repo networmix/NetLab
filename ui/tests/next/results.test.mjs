@@ -8,6 +8,7 @@ import { drawn, limiting, partsOf, up } from "../../../netlab_ui/static/next/pag
 import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
 import { createProposal, written } from "../../../netlab_ui/static/next/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/next/pages/case/simulate.js";
+import { failureName } from "../../../netlab_ui/static/next/pages/results/page.js";
 import "./document.mjs";
 
 test("a small loss is not zero, and an almost full link is not full", () => {
@@ -121,6 +122,22 @@ test("the page of the largest scale starts with the links that limit it, and say
   assert.equal(shown(limitPanel({ ...parts, scale: open })), "Scale at least 4 (max_scale)");
   assert.deepEqual(limiting({ scale: open }), []);
   assert.deepEqual([{ scale }, { scale: null }].map(one => partsOf(one)[0].id), ["limit", "loss"]);
+});
+
+test("failures that leave the same network are alternatives, and those at once are a sum", () => {
+  const causes = ["a", "b", "c", "d", "e"].map(address => ({ address, ends: null }));
+  assert.equal(failureName({ causes: causes.slice(0, 2), cause_sets: null }), "a + b");
+  assert.equal(failureName({ causes: causes.slice(0, 3), cause_sets: [[1, 2], [0]] }), "b + c or a");
+  assert.equal(failureName({ causes, cause_sets: [[0], [1], [2], [3], [4]] }), "a or b or c or 2 more");
+});
+
+test("a case without time names the reasons of its loss, also when only the whole demand has them", () => {
+  const row = (name, loss) => ({ leaf: [name, 0], from: ["A"], to: [name], healthy: 8, delivered: 0, lost: 8, loss });
+  const moment = { places: null, reasons: { lost_capacity: 2, lost_path: 8 }, demands: { total: 2, found: 2, rows: [row("B", { lost_path: 8 }), row("D", { lost_path: null, lost_capacity: null })] } };
+  const said = shown(lossPanel({ ...parts, moment, course: null }));
+  assert.match(said, /Not enough capacity 2 Gb\/s, No path 8 Gb\/s/);
+  assert.match(said, /A → B808No path/);
+  assert.match(said, /A → D808No path or Not enough capacity/);
 });
 
 const file = `failures:
