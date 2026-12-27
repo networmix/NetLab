@@ -14,6 +14,7 @@ import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
 import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
 import { up as upOfRun } from "../../../netlab_ui/static/pages/run/page.js";
+import { equipment } from "../../../netlab_ui/static/pages/study/equipment.js";
 import { studyWalk } from "../../../netlab_ui/static/pages/case/study-walk.js";
 import { caseOf, csvName } from "../../../netlab_ui/static/pages/tables/page.js";
 
@@ -187,6 +188,12 @@ test("a failure followed in time has its place in the list of the study, as a ca
   const walk = more => studyWalk({ ...state, ...more }, { request: async () => table }, from);
   const { rank, failures, previous, next, variant, seed } = await walk();
   assert.deepEqual([rank, failures, variant, seed], [1, 3, "50", 7]);
+  // What the row says of the case goes with it: its name, and how often the variant has it.
+  const number = approx => ({ exact: `${approx}/1`, approx }), none = { exact: null, approx: null };
+  Object.assign(table.rows[1], { name: "A – B + C – D", occurrences: number(2), total_occurrences: number(900), chance: none });
+  assert.deepEqual([(await walk()).name, (await walk()).often], ["A – B + C – D", { times: 2, total: 900 }]);
+  Object.assign(table.rows[1], { occurrences: none, total_occurrences: none, chance: number(0.25) });
+  assert.deepEqual((await walk()).often, { share: 0.25 });
   assert.deepEqual([previous, next].map(({ page, state: one }) => [page, one.run, one.case, JSON.parse(one.case_walk)[3]]), [["case", 3, undefined, 0], ["case", 9, undefined, 2]]);
   assert.equal(await walk({ run: undefined, case: "12" }), null);
   // A neighbour with several events has the page of a run, and that leads back to the same list.
@@ -209,6 +216,15 @@ test("a copied address waits for the list of its study while the server reads th
   assert.deepEqual([walk.rank, walk.failures, walk.variant, asked.length], [0, 1, "a", 3]);
   assert.deepEqual(asked[2], asked[0]);
   assert.deepEqual([asked[2].snapshot, asked[2].plan_revision], ["s", "p"]);
+});
+
+test("the optics of each kind of link have their own row and price", () => {
+  const value = approx => ({ exact: `${approx}/1`, approx }), part = (kind, link_kind, name, price) => ({ kind, link_kind, name, count: value(1), value: value(price) });
+  const inventory = [part("optics", "metro", "wide", 11), part("optics", null, "optic", 6), part("optics", "fabric", "wide", 5), part("platforms", null, "box", 7), part("platforms", null, "small", 1)];
+  const capex = { status: "ready", variants: [{ variant: "a", variant_key: "a", runs: { used: 1, planned: 1 }, bounds: [{ row: "r" }] }], runs: [{ row: "r", total: value(30), inventory }] };
+  const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a" }] }, { choose() {} });
+  const lines = page.find("tr").slice(1).map(row => [row.find("th")[0].textContent, row.find("td")[0].textContent]);
+  assert.deepEqual(lines, [["box", "7"], ["small", "1"], ["Optics, optic", "6"], ["Optics, fabric links: wide", "5"], ["Optics, metro links: wide", "11"], ["Total", "30"]]);
 });
 
 test("a row of a table opens the case that the page of a case can show", () => {
@@ -361,6 +377,16 @@ test("a missing network is named at its row and is not counted as matching", () 
   assert.match(details.textContent, /Second · Row exceeded its 0.0005 s limit/);
 });
 
+test("a difference of the models names one thing or several in words", () => {
+  const field = (kind, count) => ({ kind, status: "changed", field: "capex", count });
+  const [, details] = networkDifferences({
+    network_comparison: { pairs: 1, pending: 0, unavailable: 0, missing: 0 },
+    network_differences: [{ own: ["one"], other: ["one"], different_seeds: [], network: { total: 3, fields: [field("components", 2), field("components", 1)] }, selection: [] }],
+  }, "First", "Second");
+  assert.match(details.textContent, /capex of 2 components(?!s)/);
+  assert.match(details.textContent, /capex of 1 component(?!s)/);
+});
+
 
 test("a comparable median says once how the rows rounded their traffic", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 2, planned: 2 };
@@ -390,8 +416,17 @@ test("an incomparable median stays on its own plan and both offers are visible",
       offered: [{ row: "first", other_row: "second", own: offered("first", 10), other: offered("second", 8) }],
     }] }] },
   }, { wide: true, every: true, choose() {} });
-  assert.match(result.textContent, /vs –/);
+  assert.doesNotMatch(result.textContent, /vs/);
   assert.match(result.textContent, /The runs offer different demand/);
   assert.match(result.textContent, /10 Gb\/s.*8 Gb\/s/);
   assert.doesNotMatch(result.textContent, /999/);
+});
+
+test("a study opens with the bandwidth levels of 99% and more, and otherwise with its highest one", () => {
+  const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };
+  const shown = (...levels) => comparison({ variants: [{ variant, label: "a", baseline: false }], metrics: ["bac.area", ...levels.map(one => `bac.bw_at_${one}`)].map(metric => (
+    { metric, label: metric, units: [], variants: [{ variant, median: { approx: 0.5 }, text: "0.5", points: [point("first", true)], runs }] })) }, { wide: true, overview: true, choose() {} })
+    .find("tr").map(row => /BW@([\d.]+)%/.exec(row.textContent)?.[1]).filter(Boolean);
+  assert.deepEqual(shown("90", "95", "99_9", "99"), ["99", "99.9"]);
+  assert.deepEqual(shown("50", "90"), ["90"]);
 });

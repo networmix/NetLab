@@ -4,7 +4,7 @@
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
 import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
-import { inputsMatch, recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
+import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
@@ -198,7 +198,8 @@ export function mount(host, app) {
     const map = ["overview", "growth", "loss"].includes(tab) && mapTarget(shown,
       designOf(shown.variants, state.variant, readKey, same),
       tab === "growth" || question?.panel === "growth", question?.panel === "growth" ? shown.question : null, state.growth_run);
-    if (map) {
+    async function showMap() {
+      if (!map) return;
       try {
         const file = files.find(one => one.name === map.record) ?? await visit(app.files.find(map.record, visit));
         if (file) {
@@ -210,22 +211,26 @@ export function mount(host, app) {
         draw({ ...drawn, map: { error: error.message } });
       }
     }
-    let saved = [];
-    if (tab === "overview" && visit.record.source?.name) {
+    async function nameRuns() {
+      if (tab !== "overview" || !visit.record.source?.name) return;
       try {
-        ({ files: saved } = await visit.request("/results", { model: visit.record.source.name }));
-        draw({ ...drawn, runNames: new Map(runLabels(saved)) });
+        const { files: saved } = await visit.request("/results", { model: visit.record.source.name });
+        let marked = null;
+        const name = () => draw({ ...drawn, runNames: new Map(runLabels(saved, marked)) });
+        name();
+        // The frame reads the model on disk, again when the person comes back to the window. The numbers do not wait.
+        visit.modelRead = now => {
+          const model = now(saved);
+          if (model !== marked) { marked = model; name(); }
+        };
       } catch (error) {
         if (error.name === "AbortError") throw error;
       }
     }
-    /** Says that this run has the inputs that are on disk now. The numbers do not wait for that. */
-    async function markCurrent() {
-      if (saved.some(one => one.name === state.record) && await visit(inputsMatch(visit))) {
-        draw({ ...drawn, runNames: new Map(runLabels(saved, state.record)) });
-      }
-    }
-    if (!beside) { await visit(markCurrent()); return; }
+    // The numbers of a comparison do not wait for these two, and what stops them is told below, where they are awaited.
+    const extras = Promise.all([showMap(), nameRuns()]);
+    extras.catch(() => {});
+    if (!beside) { await visit(extras); return; }
     const interest = "/screens/network-interest";
     let networkVisit, gone = false;
     function leave() {
@@ -260,7 +265,7 @@ export function mount(host, app) {
           const line = host.querySelector(".study-network-differences");
           if (line && JSON.stringify([network_comparison, network_differences]) !==
               JSON.stringify([previous?.network_comparison, previous?.network_differences])) {
-            updateNetworkDifferences(line, other, state.record, drawn.savedNames?.get(state.versus) ?? state.versus);
+            updateNetworkDifferences(line, other, ...[state.record, state.versus].map(name => drawn.runNames?.get(name) ?? drawn.savedNames?.get(name) ?? name));
           }
         } else {
           shown = current;
@@ -276,7 +281,7 @@ export function mount(host, app) {
       globalThis.removeEventListener?.("pagehide", leave);
       if (!visit.signal.aborted && drawn?.waiting) draw({ ...drawn, key: keyOf(state), answer: answer ?? drawn.answer, waiting: false });
     }
-    await visit(markCurrent());
+    await visit(extras);
   }
 
   function draw(next) {
@@ -318,6 +323,8 @@ export function mount(host, app) {
   }
 
   function drawnPage({ state, title, files, answer, waiting, cases, rows, rowError, saveRows, saveCsv, map, runNames, savedNames }) {
+    /** A run by its time, or by its file while the saved results are read. */
+    const named = name => runNames?.get(name) ?? savedNames?.get(name) ?? name;
     const { variants, progress, run_status: runStatus } = answer;
     const chosen = designOf(variants, state.variant, readKey, same);
     const axes = (answer.axes ?? []).filter(one => one.key !== "seed" && one.values.length > 1);
@@ -346,13 +353,15 @@ export function mount(host, app) {
     const view = { overview, loss, growth, cases: readingRows, demands: readingRows,
       distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }),
-        download: saveCsv, table: query => app.href("tables", tableAddress(state.record, query)) })] }[tab];
+        download: saveCsv })] }[tab];
     const reading = list.find(one => one.id === tab).reading;
     const content = reading ? [element("p", { class: "note", role: "status" }, text.readingTab)]
       : unanswered && tab !== "equipment" && (tab !== "overview" || !variants.length)
         ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
       : variants.length ? view() : state.axis_values ? [element("p", { class: "note", role: "status" }, text.noAxisRows)] : [];
-    return [element("div", { class: "study-navigation" }, questionTabs(), nav,
+    const grown = currentQuestion?.scaled_by && currentQuestion.panel !== "growth"
+      ? tip(element("small", { class: "note study-grown" }, text.grown), text.grownTip(currentQuestion.scaled_by)) : "";
+    return [element("div", { class: "study-navigation" }, questionTabs(), nav, grown,
         axisPickers(), isRowsTab(tab) ? designPicker() : tab === "overview" ? runPicker() : "", growthOverviewOpen ? "" : seedPicker(), compareControl()),
       progress.running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" ? ` · ${text.readingOther}` : "") : "",
@@ -434,8 +443,6 @@ export function mount(host, app) {
       return element("label", { class: "picker study-design" }, element("span", {}, text.variant), control);
     }
 
-    function named(name) { return savedNames?.get(name) ?? name; }
-
     function compareControl() {
       const others = files.filter(one => one.name !== state.record);
       const other = answer.other;
@@ -451,9 +458,8 @@ export function mount(host, app) {
     function runPicker() {
       const others = files.filter(one => one.name !== state.record);
       if (!files.length) return "";
-      const label = name => runNames?.get(name) ?? named(name);
       const menu = [[state.record, runNames?.get(state.record) ?? state.record.split("/").at(-1)],
-        ...others.filter(one => one.kind === "plan").map(one => [one.name, label(one.name)])];
+        ...others.filter(one => one.kind === "plan").map(one => [one.name, named(one.name)])];
       const record = select(menu, state.record);
       record.addEventListener("change", () => app.open("study", { record: record.value }));
       return element("div", { class: "study-runs" }, element("label", { class: "picker" }, element("span", {}, text.run), record));
@@ -515,9 +521,9 @@ export function mount(host, app) {
         "data-growth-overview": growing ? "" : null }, compared) : "";
       if (unanswered) return [element("p", { class: "note", role: "status" }, currentQuestion.reason), comparisonRoom];
       const own = hasMetrics(answer);
-      const heading = current?.question && other ? element("h2", {}, text.studyQuestion(state.record, current)) : "";
+      const heading = current?.question && other ? element("h2", {}, text.studyQuestion(named(state.record), current)) : "";
       const timed = currentQuestion?.panel === "time" && (answer.timed_overview ?? []).length;
-      const body = [apart(answer, state), ...timed ? [metricsButton(), ...timedComparison(answer.timed_overview, variants, chosen, selectDesign, answer.axis, room, link, every)] : !own ? [
+      const body = [apart(answer, { ...state, versus: named(state.versus) }), ...timed ? [metricsButton(), ...timedComparison(answer.timed_overview, variants, chosen, selectDesign, answer.axis, room, link, every)] : !own ? [
         element("p", { class: "note" }, text.netlabQuestionReadings),
         ...readingTable(current?.descriptions ?? []),
       ] : [], comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
@@ -526,9 +532,9 @@ export function mount(host, app) {
       const parts = element("div", { class: "overview" }, element("div", {}, heading, ...body), plot);
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       const differences = element("div", { class: "study-network-differences" });
-      if (other) updateNetworkDifferences(differences, other, state.record, named(state.versus));
+      if (other) updateNetworkDifferences(differences, other, named(state.record), named(state.versus));
       return [other ? differences : "", parts, ...growing ? growthOverview() : timed ? [] : [profile(answer, chosen, room), mapRoom(false)], other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
-        text.studyQuestion(state.record, current), text.studyQuestion(named(state.versus), other))] : [],
+        text.studyQuestion(named(state.record), current), text.studyQuestion(named(state.versus), other))] : [],
         ...answer.progress.running ? [] : [leftOut(answer)]];
     }
 
@@ -543,7 +549,7 @@ export function mount(host, app) {
       );
       const unmatched = other.question && !other.matching_scopes.some(scope => questionKey(scope) === questionKey(other));
       const unmatchedVariants = other.question && !unmatched ? [
-        ...variants.filter(one => !other.paired_variants.some(each => same(each, one.variant))).map(one => `${state.record} · ${one.label}`),
+        ...variants.filter(one => !other.paired_variants.some(each => same(each, one.variant))).map(one => `${named(state.record)} · ${one.label}`),
         ...other.variants.filter(one => !other.paired_variants.some(each => same(each, one.variant))).map(one => `${name} · ${one.label}`),
       ] : [];
       const selected = chosenOther ? [chosenOther] : other.variants;

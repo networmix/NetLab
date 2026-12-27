@@ -1369,7 +1369,8 @@ def _study_questions(
             if entry.basis == "control":
                 continue
             name = entry.ref.question
-            kind = row.question_facts.get(name, {}).get("type")
+            facts = row.question_facts.get(name, {})
+            kind = facts.get("type")
             panel = (
                 "growth"
                 if kind == "max_scale" or "scale" in entry.readings
@@ -1387,6 +1388,7 @@ def _study_questions(
                     loss=Reading(None),
                     lost_traffic=False,
                     has_failures_or_works=False,
+                    **{k: facts[k] for k in ("scaled_by",) if k in facts},
                 ),
             )
             item["has_failures_or_works"] |= bool(entry.causes or entry.state)

@@ -2752,7 +2752,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             first_screen(page, width)
             runs = page.get_by_label("Saved results", exact=True)
             expect(runs.locator("option")).to_have_text(
-                [re.compile(": as the model is now$"), re.compile("· completed$")]
+                [re.compile(": as the model is now$")] * 2
             )
             assert len(set(runs.locator("option").all_inner_texts())) == 2
             runs.select_option(first)
@@ -3610,6 +3610,15 @@ def check_study_comparison_labels(
         page.set_viewport_size({"width": 390, "height": 844})
         screen(page, f"study?record={before}&question=west&failures=mix&seed=12")
         progress(page, "9 of 9 runs finished")
+        records, maps = "**/api/v1/screens/record", []
+
+        def hold_map(route: Route) -> None:
+            if route.request.post_data_json.get("view") == "record_map":
+                maps.append(route)
+            else:
+                route.continue_()
+
+        page.route(records, hold_map)
         page.get_by_role("combobox", name="Compare with").select_option(
             value="after/study.plan.json"
         )
@@ -3623,6 +3632,14 @@ def check_study_comparison_labels(
             expect(loss).to_contain_text("Lost traffic")
             expect(price).to_contain_text("CAPEX/(Gb/s)")
             expect(price.locator("[data-tip]")).to_have_count(1)
+        # The numbers of both studies stand there before the map of the first one has come.
+        drawing = page.locator(".study-map-room")
+        assert maps, "nobody asked for the map"
+        expect(drawing).to_have_count(0)
+        for route in maps:
+            route.continue_()
+        expect(drawing).to_be_visible()
+        page.unroute(records, hold_map)
     print(
         "PASS each design in compact Compare with keeps names, units and tooltips",
         flush=True,

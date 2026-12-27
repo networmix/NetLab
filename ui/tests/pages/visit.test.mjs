@@ -5,7 +5,7 @@ import test from "node:test";
 import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/address.js";
 import { createDraft } from "../../../netlab_ui/static/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/frame/files.js";
-import { createInputVersions, inputsMatch, readRecord } from "../../../netlab_ui/static/frame/record.js";
+import { createInputVersions, readRecord } from "../../../netlab_ui/static/frame/record.js";
 import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
 import { pages } from "../../../netlab_ui/static/pages/index.js";
 
@@ -330,7 +330,7 @@ test("the versions of the inputs are asked for again when a record is being repl
       return { changes: reply };
     });
     visit.record = { id: "a", name: "a.run.json", revision: "r", source: { read: true } };
-    const versions = createInputVersions(() => {});
+    const versions = createInputVersions(() => {}, {});
     await versions.read(visit);
     return versions.root.hidden ? "" : versions.root.textContent;
   };
@@ -342,8 +342,9 @@ test("the versions of the inputs are asked for again when a record is being repl
     if (typeof reply === "string") throw refusal(reply);
     return reply;
   });
-  visit.record = { id: "a", revision: "r", source: { read: true } };
-  assert.equal(await inputsMatch(visit), true);
+  visit.record = { id: "a", name: "a.run.json", revision: "r", source: { read: true } };
+  await createInputVersions(() => {}, {}).read(Object.assign(visit, { modelRead: now => assert.equal(now([{ name: "a.run.json", model_sha256: "m" }]), "m") }));
+  assert.deepEqual(replies, [], "the second answer was taken");
 });
 
 

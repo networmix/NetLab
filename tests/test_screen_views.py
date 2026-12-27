@@ -2310,6 +2310,68 @@ def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
     assert [row["name"] for row in exported] == ["box", "optic"]
 
 
+def test_equipment_prices_each_component_and_the_rows_are_the_total(tmp_path):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    doc["components"] = {
+        "box": {
+            "capex": 5,
+            "power": 2,
+            "power_max": 2,
+            "components": {"card": {"capex": 2, "power": 1, "power_max": 1}},
+        },
+        "small": {"capex": 4, "power": 1, "power_max": 1},
+        "optic": {"capex": 3, "power": 1, "power_max": 1},
+        "wide": {"capex": 11, "power": 7, "power_max": 7},
+    }
+    nodes, links = doc["network"]["nodes"], doc["network"]["links"]
+    nodes["A"]["hardware"] = {"component": "box"}
+    nodes["B"]["hardware"] = {"component": "small", "count": 3}
+    # Each end of these links has another optic, so a link has one price for two parts.
+    ends = {"A": {"component": "optic"}, "B": {"component": "wide"}}
+    links["ab"].update({"attrs.kind": "metro", "hardware": ends})
+    links["other"] = {**links["ab"], "attrs.kind": "fabric"}
+    links["plain"] = {
+        "ends": ["A", "B"],
+        "capacity": 10,
+        "hardware": {"component": "optic"},
+    }
+    job = ModelJob(
+        "price", doc, tmp_path / "price.run.json", workers=1, price_equipment=True
+    )
+    run = _publish(job, _run_job(job))
+    study = ScreenStudy.from_runs(
+        [run], report={"placement": "placed", "metrics": ["cost_power"]}
+    )
+    study = ScreenStudy.from_summaries([pack_summary(study.rows[0])])
+    cost = variants_view(study, cost_normalization="total")["cost"]
+    (priced,) = cost["capex"]["runs"]
+    rows = {
+        (row["kind"], row["link_kind"], row["name"]): row["value"]["exact"]
+        for row in priced["inventory"]
+    }
+    assert rows == {
+        ("platforms", None, "box"): "7/1",
+        ("platforms", None, "small"): "12/1",
+        ("optics", "metro", "optic"): "3/1",
+        ("optics", "metro", "wide"): "11/1",
+        ("optics", "fabric", "optic"): "3/1",
+        ("optics", "fabric", "wide"): "11/1",
+        ("optics", None, "optic"): "6/1",
+    }
+    for metric in ("capex", "power"):
+        (priced,) = cost[metric]["runs"]
+        values = [read_fraction(row["value"]["exact"]) for row in priced["inventory"]]
+        assert sum(values) == read_fraction(priced["total"]["exact"])
+    query = {**priced["table_query"], "table": "equipment_summary"}
+    shown = table_view(study, **query)["rows"]
+    assert len({row["id"] for row in shown}) == len(rows)
+    exported = csv.DictReader(StringIO(table_view(study, **query, format="csv")))
+    assert {(row["name"], row["link_kind"]) for row in exported} == {
+        (name, kind or "") for _, kind, name in rows
+    }
+
+
 def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
     report = {
         "metrics": ["bac"],
