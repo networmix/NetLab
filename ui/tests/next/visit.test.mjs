@@ -104,6 +104,24 @@ test("tables: an old query cannot replace the table of the current plan", async 
   assert.deepEqual([JSON.stringify(host), files(app), said], [before, ["B.plan.json"], []]);
 });
 
+test("study shows the checked paths beside a moved plan", async () => {
+  const { mount } = await import(page("study")), host = new Node("section");
+  const { show } = mount(host, {
+    files: { openRecord: async () => true },
+    href: () => "#",
+    state: {},
+  });
+  const visit = createVisit(async (path, body) => {
+    assert.equal(path, "/screens/study");
+    assert.deepEqual(body, { selection: {} });
+    return { missing_publications: ["moved/one.run.json", "moved/two.run.json"] };
+  });
+  await show({ record: "moved/study.plan.json" }, visit);
+  assert.match(host.textContent, /2 published records unavailable/);
+  assert.match(host.textContent, /moved\/one\.run\.json/);
+  assert.match(host.textContent, /moved\/two\.run\.json/);
+});
+
 test("tables: a response that fails to draw cannot be exported", async () => {
   const { app, waiting, visit } = workspace("plan", name => ({ ...table(name), columns: null }));
   const { mount } = await import(page("tables")), host = new Node("section");
