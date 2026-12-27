@@ -888,13 +888,23 @@ def _other_run(
         grouped["own"].append(left)
         grouped["other"].append(right)
 
-    if chosen is not None and question is not None and same_axis:
+    if same_axis:
         right = {key: name for name, key in other_keys.items()}
         for name, key in keys.items():
             if key not in right or _cell_key(_coordinate(key[0][1])) not in selected:
                 continue
             other_name = right[key]
             before, after = ready.get(name), others.get(other_name)
+            if (
+                study.unavailable.get(name, {}).get("reason") == "record-reading"
+                or other.unavailable.get(other_name, {}).get("reason")
+                == "record-reading"
+            ):
+                network_status["pairs"] += 1
+                network_status["pending"] += 1
+                continue
+            if chosen is None or question is None:
+                continue
             if (
                 before is None
                 or after is None
