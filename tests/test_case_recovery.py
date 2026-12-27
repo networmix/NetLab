@@ -98,11 +98,12 @@ def test_case_refs_and_removal_across_two_causes(tmp_path):
     assert run.loads_of(run.case(healthy.ref)) == healthy.loads
 
 
+@pytest.mark.parametrize("effect", ["down", "drop"])
 @pytest.mark.parametrize(("capacity", "reason"), [(10, "failed"), (0, "closed")])
-def test_fullest_of_a_case_with_zero_capacity(tmp_path, capacity, reason):
+def test_fullest_of_a_case_with_zero_capacity(tmp_path, capacity, reason, effect):
     model = _network()
     model["network"]["links"] = {"AT": {"ends": ["A", "T"], "capacity": capacity}}
-    model["failures"] = {"cut": {"links": "AT", "effect": "down"}}
+    model["failures"] = {"cut": {"links": "AT", "effect": effect}}
     model["questions"] = {"placed": model["questions"]["placed"]}
     _, run = _publish(tmp_path, model)
     _, failed = run["placed"].cases
