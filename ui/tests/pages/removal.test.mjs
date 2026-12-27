@@ -8,6 +8,7 @@ import {
 import { Draft } from "../../../netlab_ui/static/editing/draft.js";
 import { removal } from "../../../netlab_ui/static/editing/removal.js";
 import { deleteLabel } from "../../../netlab_ui/static/editing/text.js";
+import { readWireKey } from "../../../netlab_ui/static/map/network.js";
 import { accepted, model } from "./netlab.mjs";
 
 const small = `units: {rate: Gb/s}
@@ -57,7 +58,7 @@ const plan = async (text, ...paths) => {
 test("a node goes with its links, and what names only them goes too", async () => {
   const [draft, found] = await plan(small, ["network", "nodes", "A"]);
   assert.equal(draft.text, small, "asking changes nothing");
-  assert.deepEqual([found.nodes, found.links], [["A"], ["ab|A|B"]]);
+  assert.deepEqual([found.nodes, found.links.map(readWireKey)], [["A"], [["ab", "A", "B"]]]);
   assert.deepEqual([found.demands, found.failures], [["ab"], ["cut"]]);
   assert.deepEqual([found.questions.sort(), found.rules], [["after-cut", "one"], 2]);
   assert.equal(deleteLabel("nodes", found), "Delete node, 1 link, 1 demand, 1 failure, 2 questions, 2 rules");
@@ -119,6 +120,24 @@ test("a copy goes without its blueprint, and a node of the blueprint from every 
   leaves.remove();
   assert.doesNotMatch(all.text, /leaf|up/);
   assert.match(all.text, /Seattle: \{blueprint: Site, location: Sea1\}/);
+});
+
+test("deleting the last copy leaves its blueprint links for the next copy", async () => {
+  const text = `units: {rate: Gb/s}
+blueprints:
+  Site:
+    nodes: {a: {}, b: {}}
+    links: {inside: {ends: [a, b], capacity: 1}}
+network:
+  nodes:
+    site: {blueprint: Site}
+    spare: {}
+`;
+  const [draft, found] = await plan(text, ["network", "nodes", "site"]);
+  found.remove();
+  assert.equal(draft.text, text.replace("    site: {blueprint: Site}\n", ""));
+  const next = await accepted(draft.text.replace("    spare: {}", "    next: {blueprint: Site}"));
+  assert.deepEqual(next.links.map(one => one.wire), [["next/inside", "next/a", "next/b"]]);
 });
 
 test("a name that only has the same letters stays", async () => {
