@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -26,8 +26,16 @@ def _value(table: Table, field: str, row: int) -> bool | str | float | None:
     return value if isinstance(value, (bool, str)) else float(value)
 
 
-def _stated(model: Model, table: Table, rows: Sequence[int], field: str) -> dict:
+def _stated(
+    model: Model,
+    names: Mapping[str, str],
+    table: Table,
+    rows: Sequence[int],
+    field: str,
+) -> dict:
     """List the values of a field with their places, the most common value first."""
+    from netlab_model import Index
+
     found: dict = {}
     without = []
     for row in rows:
@@ -42,9 +50,9 @@ def _stated(model: Model, table: Table, rows: Sequence[int], field: str) -> dict
     for marks, group in found.items():
         group["places"] = [
             {
-                "source": place.source,
+                "source": names.get(place.source, place.source),
                 "key_path": [
-                    key if isinstance(key, str) else {"position": key.position}
+                    {"position": key.position} if isinstance(key, Index) else key
                     for key in place.key_path
                 ],
             }
@@ -54,11 +62,43 @@ def _stated(model: Model, table: Table, rows: Sequence[int], field: str) -> dict
     return {"stated": stated, "without": without if stated else []}
 
 
-def drawing(model: Model) -> dict:
-    """Describe a model for drawing and for the forms that change it."""
+def checked_places(places: list[dict], names: Mapping[str, str]) -> list[dict]:
+    """Give places the names of their files, or none if one of the files is not known."""
+    if any(place["source"] not in names for place in places):
+        return []
+    return [{**place, "source": names[place["source"]]} for place in places]
+
+
+def name_sources(topology: dict, names: Mapping[str, str]) -> None:
+    """Give the places of a drawing the names of their files."""
+    for kind in ("nodes", "wires", "physical"):
+        for item in topology[kind]:
+            # Objects of one group share a field, so it is replaced and not changed.
+            for field, reading in item["fields"].items():
+                bound = {**reading, "places": checked_places(reading["places"], names)}
+                if "values_from" in reading:
+                    definition = reading["values_from"]
+                    places = checked_places(definition["places"], names)
+                    bound["values_from"] = {
+                        **definition,
+                        "places": sorted(
+                            places, key=lambda p: (p["source"], p["line"], p["column"])
+                        ),
+                    }
+                item["fields"][field] = bound
+
+
+def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
+    """Describe a model for drawing and for the forms that change it.
+
+    `names` has the file of each source that was read from a copy.
+    """
     from netlab.views import questions_view, topology_view
 
+    names = names or {}
     view = topology_view(model)
+    if names:
+        name_sources(view, names)
     domains = model.domains
     rows = {name: row for row, name in enumerate(domains.addresses)}
     for domain in view["domains"]:
@@ -73,15 +113,19 @@ def drawing(model: Model) -> dict:
         item["name"] = _value(model.physical, "attrs.name", row)
     nodes = {name: row for row, name in enumerate(model.nodes.addresses)}
     leaves = [nodes[node["address"]] for node in view["nodes"] if node["is_leaf"]]
+    source = model.sources[0].name if model.sources else None
     return {
         **view,
-        "source": model.sources[0].name if model.sources else None,
+        "source": source and names.get(source, source),
         "failures": list(model.failures.addresses),
         "questions": questions_view(model),
         "times": {
-            **{one: _stated(model, model.nodes, leaves, one) for one in _NODE_TIMES},
             **{
-                one: _stated(model, domains, range(len(domains)), one)
+                one: _stated(model, names, model.nodes, leaves, one)
+                for one in _NODE_TIMES
+            },
+            **{
+                one: _stated(model, names, domains, range(len(domains)), one)
                 for one in _DOMAIN_TIMES
             },
         },
