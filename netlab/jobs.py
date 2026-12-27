@@ -1448,10 +1448,12 @@ def _publish(
                 if problems:
                     raise PublicationError("; ".join(problems))
 
-    header_keys = ("schema", "row", "coordinates", "status")
-    header = {key: record[key] for key in header_keys}
+    header_keys = ("schema", "row", "coordinates", "status", "source")
+    header = {key: record[key] for key in header_keys if key in record}
     data_record = {**header, **record}
-    data = (json.dumps(data_record, allow_nan=False, separators=(",", ":")) + "\n").encode()
+    data = (
+        json.dumps(data_record, allow_nan=False, separators=(",", ":")) + "\n"
+    ).encode()
     bytes_digest = _digest(data)
     if target is None:
 

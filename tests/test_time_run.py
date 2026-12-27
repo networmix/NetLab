@@ -1139,9 +1139,11 @@ def test_sim_hint_runs_the_same_ungated_python_job(two_nodes, sim, tmp_path):
 
 def test_recovery_selection_is_checked_when_read(two_nodes, tmp_path):
     settings = TimeSelection(delivery=True, recovery=True)
+    source = tmp_path / "recovery.yaml"
+    source.write_text(yaml.safe_dump(two_nodes))
     job = ModelJob(
         "recovery",
-        two_nodes,
+        source,
         tmp_path / "recovery.run.json",
         names=("timed",),
         workers=1,
@@ -1151,7 +1153,16 @@ def test_recovery_selection_is_checked_when_read(two_nodes, tmp_path):
     opened = read_run(job.output)
     assert opened.time_outputs == settings
     wire = json.loads(job.output.read_bytes())
-    assert tuple(wire)[:4] == ("schema", "row", "coordinates", "status")
+    assert tuple(wire)[:5] == ("schema", "row", "coordinates", "status", "source")
+    assert Path(wire["source"]["name"]).name == source.name
+    assert (
+        wire["source"]["sha256"] == "sha256:" + sha256(source.read_bytes()).hexdigest()
+    )
+    wire["source"]["name"] = "different.yaml"
+    job.output.write_text(json.dumps(wire))
+    with pytest.raises(ValueError, match="source header does not match"):
+        read_run(job.output)
+    wire["source"]["name"] = wire["provenance"]["input_files"][0]["path"]
     answer = wire["questions"][0]["observation"]["document"]["answers"][0]
     row = answer["result"]["studies"][0]["runs"][0]
     initial = row["recovery"]["initial"][0]["routes"]
@@ -1161,5 +1172,7 @@ def test_recovery_selection_is_checked_when_read(two_nodes, tmp_path):
         read_run(job.output)
     wire["schema"] = "netlab-run/7"
     job.output.write_text(json.dumps(wire))
-    with pytest.raises(ValueError, match=r"expected a netlab-run/8 record.+Rerun the job"):
+    with pytest.raises(
+        ValueError, match=r"expected a netlab-run/8 record.+Rerun the job"
+    ):
         read_run(job.output)
