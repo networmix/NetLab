@@ -16,6 +16,8 @@ export function parts(view, name) {
 }
 
 const carried = new WeakMap();  // The links over each cable of a view, found once.
+/** The route or cable that a port or a wave is a part of, or null. */
+export const routeAround = (view, id) => { const up = holder(id); return up && (view.cables.find(cable => cable.id === up) ?? null); };
 const holder = id => id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : null;
 
 /**
@@ -40,6 +42,16 @@ export function linksOver(view, id) {
     carried.set(view, found);
   }
   return carried.get(view).get(id) ?? [];
+}
+
+/** The name of a cable as a person reads it. A generated name has the names of other objects in it, written for an address. */
+export function cableName(id) {
+  for (let now = id; ;) {
+    let next;
+    try { next = decodeURIComponent(now); } catch { return now; }
+    if (next === now) return now;
+    now = next;
+  }
 }
 
 /** Lays a cable between two places. A length that is not known is left out. */

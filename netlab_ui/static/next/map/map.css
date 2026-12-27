@@ -114,3 +114,10 @@
   .drawing { --text-small: 12px; --text-body: 13px; }
   .credit { bottom: 62px; }
 }
+
+.sea { fill: none; }
+.stacked .sea { fill: var(--track); }
+.stacked > .drawing { background: var(--surface); }
+.plane { fill: var(--surface); fill-opacity: .35; stroke: var(--line); pointer-events: none; }
+.upright { stroke: var(--muted); stroke-dasharray: 2 4; pointer-events: none; }
+.foot { fill: var(--cable); pointer-events: none; }
