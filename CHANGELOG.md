@@ -286,6 +286,10 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Fixed
 
+- Tables preserves why a reading is missing in groups and pivots. Case counts
+  exclude inapplicable readings and explain undefined values, including path
+  stretch when no traffic arrives. CSV includes the same reasons.
+
 - The new UI opens the file supplied to `netlab ui`. Input lists open for reading.
 
 - Pasting a link list detects CSV, text or GML when the form omits the format.

@@ -515,8 +515,13 @@ def _base_rows(
         )
         if "max_concurrent" in observation.readings:
             base["max_concurrent"] = observation.readings["max_concurrent"]
+        unavailable_metric = (
+            unavailable
+            if observation.failure
+            else Reading(None, reason="placement-unavailable")
+        )
         for key in METRICS:
-            base[key] = observation.readings.get(key, unavailable)
+            base[key] = observation.readings.get(key, unavailable_metric)
         if table == "demands" and not grouped_failures:
             groups = combination_groups(
                 observation, tuple(range(len(observation.causes)))
@@ -795,28 +800,45 @@ def _summary(
         if column.kind != "metric":
             continue
         readings = []
-        eligible = len(rows)
+        missing: Counter[str] = Counter()
+        excluded: set[str] = set()
         for row in rows:
             reading = row.get(column.key)
-            if isinstance(reading, Reading):
-                if reading.value is not None:
-                    readings.append((reading.unit, reading.value, row))
-                elif reading.reason == "closed-link":
-                    eligible -= 1
-        recording = (len(readings), eligible) if len(readings) < eligible else None
+            if not isinstance(reading, Reading):
+                missing["reading-unavailable"] += 1
+            elif reading.value is not None:
+                readings.append((reading.unit, reading.value, row))
+            elif reading.inapplicable:
+                assert reading.reason is not None
+                excluded.add(reading.reason)
+            else:
+                missing[reading.reason or "reading-unavailable"] += 1
+        recording = (
+            (len(readings), len(readings) + sum(missing.values())) if missing else None
+        )
+        omissions = (
+            tuple(sorted(missing.items())) if missing.keys() != {"not-recorded"} else ()
+        )
         if not readings:
             units = _units_in(rows, column.key)
+            reasons = missing or excluded
+            reason = None
+            if len(reasons) == 1:
+                reason = next(iter(reasons))
+            elif reasons:
+                reason = "readings-unavailable" if missing else "inapplicable"
             output[column.key] = Reading(
                 None,
                 next(iter(units)) if len(units) == 1 else None,
-                reason="not-recorded" if eligible else "closed-link" if rows else None,
+                reason=reason,
                 recording=recording,
+                omissions=omissions,
             )
             continue
         units = {unit for unit, _, _ in readings}
         if len(units) != 1:
             output[column.key] = Reading(
-                None, reason="mixed-units", recording=recording
+                None, reason="mixed-units", recording=recording, omissions=omissions
             )
             continue
         if (
@@ -824,7 +846,10 @@ def _summary(
             and len({row.get("weight_kind") for _, _, row in readings}) > 1
         ):
             output[column.key] = Reading(
-                None, reason="mixed-weight-kinds", recording=recording
+                None,
+                reason="mixed-weight-kinds",
+                recording=recording,
+                omissions=omissions,
             )
             continue
         unit = next(iter(units))
@@ -880,7 +905,7 @@ def _summary(
         else:
             value = median(values)
         output[column.key] = Reading(
-            value, unit, recording=recording, evidence=evidence
+            value, unit, recording=recording, evidence=evidence, omissions=omissions
         )
     return output
 
@@ -1070,6 +1095,12 @@ def _csv(
         ):
             extra.append("recording")
         if any(
+            isinstance(reading := row.get(column.key), Reading)
+            and reading.omission_message() is not None
+            for row in rows
+        ):
+            extra.append("reason")
+        if any(
             isinstance(reading := row.get(column.key), Reading) and reading.evidence
             for row in rows
         ):
@@ -1100,9 +1131,8 @@ def _csv(
                     else "unitless"
                     if reading.value is not None
                     else None,
-                    "recording": f"{reading.recording[0]} of {reading.recording[1]} recorded"
-                    if reading.recording
-                    else None,
+                    "recording": reading.recording_label(),
+                    "reason": reading.omission_message() if "reason" in extra else None,
                     "evidence": reading.evidence,
                 }
             else:
@@ -1176,7 +1206,11 @@ def _column_has_values(column: Column, rows: Sequence[Object]) -> bool:
             isinstance(value := row.get(column.key), Reading)
             and (
                 value.value is not None
-                or value.reason in {"not-recorded", "closed-link", "mixed-units"}
+                or value.reason in {"closed-link", "mixed-units"}
+                or (
+                    value.reason not in {None, "reading-unavailable"}
+                    and not value.inapplicable
+                )
             )
             for row in rows
         )

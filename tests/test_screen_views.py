@@ -97,8 +97,8 @@ def test_case_explains_why_a_scale_search_has_no_loads(tmp_path):
     )
     (failed,) = cases["rows"]
     assert "scale" in {column["key"] for column in cases["columns"]}
-    assert failed["scale"]["reason"] == "not-recorded"
-    assert failed["scale"]["recording"] == {"recorded": 0, "total": 1}
+    assert failed["scale"]["reason"] == "no-feasible-scale"
+    assert failed["scale"]["recording"]["label"] == "0 of 1 case"
 
 
 def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
@@ -416,7 +416,8 @@ def test_table_aggregates_report_incomplete_readings(checked):
                     readings={
                         **item.readings,
                         "p99": Reading(
-                            Fraction(amount) if amount is not None else None
+                            Fraction(amount) if amount is not None else None,
+                            reason="not-recorded" if amount is None else None,
                         ),
                     },
                 )
@@ -449,6 +450,91 @@ def test_table_aggregates_report_incomplete_readings(checked):
             not name.startswith("scale")
             for name in next(csv.reader(StringIO(exported)))
         )
+
+
+def test_table_distinguishes_unrecorded_inapplicable_and_undefined_readings(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+    values = {
+        "Measured": Reading(Fraction(3, 2)),
+        "Unrecorded": Reading(None, reason="not-recorded"),
+        "Inapplicable": Reading(None, reason="placement-unavailable"),
+        "Undefined": Reading(None, reason="no-delivered-paths"),
+    }
+    groups = []
+    for name, value in values.items():
+        groups.append(
+            replace(
+                row,
+                row=name,
+                coordinates={"state": name, "design": "Together"},
+                observations=(
+                    replace(
+                        row.observations[0],
+                        readings={**row.observations[0].readings, "p99": value},
+                    ),
+                ),
+            )
+        )
+    study = ScreenStudy.from_rows(groups)
+    request = dict(include_axes=True, selection=selection, table="cases")
+    plain = table_view(study, **request)
+    raw = {item["coordinate:state"]: item["p99"] for item in plain["rows"]}
+    assert raw["Unrecorded"]["reason"] == "not-recorded"
+    assert raw["Inapplicable"]["reason"] == "placement-unavailable"
+    assert raw["Undefined"]["reason"] == "no-delivered-paths"
+
+    def assert_partial(value):
+        assert value["exact"] == "3/2"
+        assert value["recording"]["recorded"] == 1
+        assert value["recording"]["total"] == 3
+        assert value["recording"]["label"] == "1 of 3 cases"
+        assert value["recording"]["reasons"] == {
+            "not-recorded": 1,
+            "no-delivered-paths": 1,
+        }
+        assert "No traffic reached a destination" in value["recording"]["message"]
+        assert "Not recorded" in value["recording"]["message"]
+
+    assert_partial(plain["summary"]["p99"])
+    grouping = {"group_by": ["coordinate:design"]}
+    grouped = table_view(study, **request, **grouping)
+    assert_partial(grouped["rows"][0]["p99"])
+    separate = table_view(study, **request, group_by=["coordinate:state"])
+    by_state = {row["coordinate:state"]: row["p99"] for row in separate["rows"]}
+    assert by_state["Inapplicable"] == raw["Inapplicable"]
+    assert by_state["Unrecorded"]["reason"] == "not-recorded"
+    assert by_state["Unrecorded"]["recording"] == {"recorded": 0, "total": 1}
+    assert by_state["Undefined"]["reason"] == "no-delivered-paths"
+    assert by_state["Undefined"]["recording"]["label"] == "0 of 1 case"
+
+    pivoting = {"pivot": "coordinate:design", "value": "p99"}
+    pivot = table_view(study, **request, **pivoting)
+    (column,) = pivot["columns"]
+    assert_partial(pivot["rows"][0][column["key"]])
+
+    def records(**options):
+        return list(
+            csv.DictReader(
+                StringIO(table_view(study, **request, **options, format="csv"))
+            )
+        )
+
+    csv_rows = {row["coordinate:state"]: row for row in records()}
+    assert csv_rows["Unrecorded"]["p99"] == "Not recorded"
+    assert (
+        csv_rows["Inapplicable"]["p99"] == csv_rows["Inapplicable"]["p99 reason"] == ""
+    )
+    assert csv_rows["Undefined"]["p99"] == ""
+    assert csv_rows["Undefined"]["p99 reason"] == "No traffic reached a destination."
+    for (record,), key in (
+        (records(**grouping), "p99"),
+        (records(**pivoting), column["key"]),
+    ):
+        assert record[key] == "1.5"
+        assert record[f"{key} recording"] == "1 of 3 cases"
+        assert "No traffic reached a destination" in record[f"{key} reason"]
+        assert "Not recorded" in record[f"{key} reason"]
 
 
 def test_table_refuses_a_mixed_unit_filter_and_exports_row_units(checked):
