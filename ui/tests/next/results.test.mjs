@@ -8,7 +8,7 @@ import { up } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createProposal, written } from "../../../netlab_ui/static/next/pages/case/proposal.js";
-import { agree, simulate, undo } from "../../../netlab_ui/static/next/pages/case/simulate.js";
+import { simulate } from "../../../netlab_ui/static/next/pages/case/simulate.js";
 import { save } from "../../../netlab_ui/static/next/pages/model/save.js";
 import "./document.mjs";
 
@@ -125,7 +125,7 @@ function desk(draft, reply) {
   const project = { inventory: [{ id: "7", name: "a.yaml", kind: "model" }] };
   return { said, asked, visit, app: { draft, state: {}, files: { project, beside: () => [] }, say: (...all) => said.push(all[0]), open() {} } };
 }
-const failure = { ask: { question: "static", causes: [{ element: { link: "ab" } }] }, source: { id: "7", row: "a" } };
+const failure = { ask: { question: "static", causes: [{ element: { link: "ab" } }] }, source: { id: "7", row: "a" }, still: () => true };
 
 test("Simulate leaves another draft alone, and says why NetLab refuses a question", async () => {
   const other = desk({ file: "b.yaml", changed: true, text: "mine" }, () => assert.fail("nothing is asked"));
@@ -156,36 +156,6 @@ function project(disk, wait = () => {}) {
   };
   return { app, said, open: id => draft.open({ id }, disk[id].name, app) };
 }
-const asked = "a: 1\nquestions: {}\n", first = { file: "a.yaml", id: "a", revision: `r:${asked}` };
-
-test("Undo writes the old text into the file that Simulate has saved", async () => {
-  const disk = { a: { name: "a.yaml", text: asked } }, { app, said, open } = project(disk);
-  await open("a");
-  await undo(app, first, asked, "a: 1\n");
-  assert.equal(disk.a.text, "a: 1\n");
-  assert.equal(said.at(-1)[0], "a.yaml is as it was before");
-});
-
-test("Undo leaves a copy of that file alone, also when the text is the same", async () => {
-  const disk = { a: { name: "a.yaml", text: asked }, b: { name: "copy.yaml", text: asked } }, { app, said, open } = project(disk);
-  await open("b");
-  await undo(app, first, asked, "a: 1\n");
-  assert.deepEqual([disk.a.text, disk.b.text, app.draft.text], [asked, asked, asked]);
-  assert.match(said.at(-1)[0], /a\.yaml/);
-});
-
-test("Undo leaves a file alone that has changed since, on the page or on disk", async () => {
-  const later = `${asked}# later\n`;
-  for (const change of [app => app.draft.edit(later), async (app, disk, open) => { disk.a.text = later; await open("a"); app.draft.edit(asked); }, (app, disk) => { disk.a.text = later; }]) {
-    const disk = { a: { name: "a.yaml", text: asked } }, { app, open } = project(disk);
-    await open("a");
-    await change(app, disk, open);
-    const { text } = app.draft, kept = disk.a.text;
-    await undo(app, first, asked, "a: 1\n");
-    assert.deepEqual([disk.a.text, app.draft.text], [kept, text]);
-  }
-});
-
 test("a save goes into the file whose text it has, also when another one is opened meanwhile", async () => {
   const disk = { a: { name: "a.yaml", text: "a: table.csv\n" }, b: { name: "b.yaml", text: "b: 1\n" } };
   const { app, open } = project(disk, () => open("b"));
@@ -207,7 +177,7 @@ function proposing(first, unsaved = false) {
     asked.push({ path, text: body.text, signal, ...reply });
     return reply.promise;
   };
-  const proposal = createProposal({ body: { text: file }, unsaved, first: { study: false, exists: false, required: [], times: [], ...first }, request, holds: () => "", onChange: ({ step }) => steps.push(step) });
+  const proposal = createProposal({ body: { text: file }, disk: unsaved ? `${file}# other\n` : file, first: { study: false, exists: false, required: [], times: [], ...first }, request, holds: () => "", onChange: ({ step }) => steps.push(step) });
   return { asked, steps, proposal, turn: () => new Promise(done => { setTimeout(done); }) };
 }
 
@@ -215,7 +185,7 @@ test("a proposal shows its changes at once, and is ready when the simulator has 
   const { asked, steps, proposal, turn } = proposing({ changes }), work = proposal.fill([]);
   assert.deepEqual(steps, ["checking"]);
   assert.deepEqual(proposal.state.next.value(["questions", "static-over-time", "horizon"]), 20);
-  assert.deepEqual([asked.length, asked[0].path, asked[0].text], [1, "/preview/over-time/check", file]);
+  assert.deepEqual([asked.length, asked[0].path, asked[0].text], [1, "/preview/over-time/check", proposal.state.next.file]);
   asked[0].resolve({});
   await work;
   await turn();
@@ -247,7 +217,7 @@ test("a value that only the person knows is asked for, and what follows from it 
   assert.equal(asked[0].signal.aborted, true);
   asked[1].resolve({ study: false, exists: false, required: [], times: [], changes: [changes[0], { ...changes[1], value: { ...changes[1].value, horizon: 60 } }] });
   await turn();
-  assert.deepEqual([asked[2].path, asked[2].text], ["/preview/over-time/check", asked[1].text]);
+  assert.deepEqual([asked[2].path, asked[2].text], ["/preview/over-time/check", proposal.state.next.file]);
   asked[2].resolve({});
   await work;
   const { next, step } = proposal.state;
@@ -295,91 +265,4 @@ test("the end of a proposal stops its check", async () => {
   proposal.end();
   await work;
   assert.deepEqual([asked[0].signal.aborted, steps], [true, ["checking"]]);
-});
-
-/** The dialog of Simulate without its look: fields, a model on disk with a table beside it, and a check that waits. */
-async function agreeing({ unsaved = false } = {}) {
-  const sent = [], checks = [], ran = [], said = [], disk = { a: { text: file, turn: 1 }, b: { text: "b: 1\n", turn: 1 }, t: { turn: 1 } };
-  const answer = { study: false, exists: false, required: [], times: [], changes, question: "static-over-time" }, fields = ["1"];
-  const refuse = () => { throw Object.assign(new Error("The source changed"), { code: "conflict" }); };
-  const app = {
-    draft: createDraft(), state: {}, running: false, said, files: { beside: () => [] }, say: (...words) => said.push(words),
-    async run(body, then) { sent.push("/jobs"); if (body.model.inputs[0].revision !== disk.t.turn) refuse(); ran.push([body, then]); },
-    async request(path, body, { signal } = {}) {
-      if (path === "/source") return { text: disk[body.id].text, revision: disk[body.id].turn };
-      if (path === "/preview/over-time") return answer;
-      if (path === "/preview/over-time/check") { const reply = later(); signal.addEventListener("abort", () => reply.reject(signal.reason)); checks.push(reply); return reply.promise; }
-      sent.push(path);
-      if (body.revision !== disk[body.id].turn || body.inputs?.some(one => one.revision !== disk[one.id].turn)) refuse();
-      Object.assign(disk[body.id], { text: body.text, turn: disk[body.id].turn + 1 });
-      return { id: body.id, revision: disk[body.id].turn };
-    },
-  };
-  await app.draft.open({ id: "a" }, "a.yaml", app);
-  if (unsaved) app.draft.edit(`${file}# mine\n`);
-  const { draft } = app, holds = () => ({ id: draft.id, text: draft.text, revision: draft.revision, values: [...fields] });
-  const body = { id: "a", revision: draft.revision, text: draft.text, inputs: [{ id: "t", revision: 1 }], libraries: [], results: [] };
-  const proposal = createProposal({ body, first: { ...answer, required: [spf] }, unsaved, request: app.request, holds, onChange() {} });
-  const press = () => proposal.act(mine => agree(app, mine, { row: "a", done() {} }))(), turn = () => new Promise(done => { setTimeout(done); });
-  return { app, disk, fields, proposal, press, sent, checks, ran, said, turn, fill: () => proposal.fill(fields.map(Number)) };
-}
-
-test("Save and simulate writes and runs what was checked, with the files of the check", async () => {
-  const one = await agreeing(), work = one.fill();
-  await one.turn();
-  await one.press();
-  assert.deepEqual([one.proposal.ready, one.sent], [false, []]);
-  one.checks[0].resolve({});
-  await work;
-  // The press during the check is not kept.
-  assert.deepEqual([one.proposal.ready, one.sent], [true, []]);
-  assert.equal(await one.press(), null);
-  assert.deepEqual(one.sent, ["/save", "/jobs"]);
-  assert.equal(written(one.disk.a.text, { changes: [] }).value(spf.path), 1);
-  assert.deepEqual(one.ran[0][0].model, { id: "a", revision: 2, inputs: [{ id: "t", revision: 1 }], libraries: [], results: [], settings: one.ran[0][0].model.settings });
-  assert.equal(one.said.length, 1);
-});
-
-test("nothing is written when a field, the text or the file has changed while the check was held back", async () => {
-  for (const change of [one => { one.fields[0] = "4"; }, one => one.app.draft.edit(`${file}# later\n`), one => one.app.draft.open({ id: "b" }, "b.yaml", one.app)]) {
-    const one = await agreeing(), work = one.fill(), kept = one.disk.a.text;
-    await one.turn();
-    await change(one);
-    one.checks[0].resolve({});
-    await work;
-    assert.equal(one.proposal.ready, false);
-    await one.press();
-    assert.deepEqual([one.sent, one.disk.a.text, one.disk.b.text], [[], kept, "b: 1\n"]);
-  }
-});
-
-test("a file that the model names and that has changed since the check stops the save", async () => {
-  const one = await agreeing(), work = one.fill(), kept = one.disk.a.text;
-  await one.turn();
-  one.checks[0].resolve({});
-  await work;
-  one.disk.t.turn = 2;
-  assert.equal((await one.press()).code, "conflict");
-  assert.deepEqual([one.sent, one.disk.a.text, one.app.draft.text], [["/save"], kept, file]);
-});
-
-test("a run that is refused after the save says so and leaves Undo", async () => {
-  const one = await agreeing(), work = one.fill();
-  await one.turn();
-  one.checks[0].resolve({});
-  await work;
-  one.app.run = async () => { throw new Error("Another run is in progress"); };
-  await one.press();
-  assert.match(one.said[0][0], /a\.yaml.*Another run is in progress/);
-  assert.equal(one.said[0][1].textContent, "Undo");
-});
-
-test("another file that is opened while the model is saved is neither run nor changed", async () => {
-  const one = await agreeing(), work = one.fill(), { request } = one.app;
-  await one.turn();
-  one.checks[0].resolve({});
-  await work;
-  one.app.request = async (path, ...rest) => { const reply = await request(path, ...rest); if (path === "/save") await one.app.draft.open({ id: "b" }, "b.yaml", { request }); return reply; };
-  await one.press();
-  assert.deepEqual([one.sent, one.disk.b.text, one.app.draft.text], [["/save"], "b: 1\n", "b: 1\n"]);
 });

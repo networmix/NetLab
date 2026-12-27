@@ -4,7 +4,6 @@ import { button, dialog, element, field, form, input } from "../../frame/control
 import { addedLines } from "../../editing/draft.js";
 import { inputsOf } from "../model/inputs.js";
 import { amount } from "../model/parts.js";
-import { save } from "../model/save.js";
 import { time } from "../../metrics/values.js";
 import { createSeen } from "../../frame/seen.js";
 import { createProposal, readings } from "./proposal.js";
@@ -47,39 +46,30 @@ const model = ({ id, text, revision }) => ({ id, text, revision });
 const passing = ["busy", "cancelled", "timeout"];
 
 /**
- * Saves the text that was checked, and runs it with the versions of the other files that the check had. The rest goes on
- * also when another page is opened, but not with another file. Resolves with what stands in the way, or null.
+ * Writes the text that was checked, if the file has another one, and runs it. `mine` is what `act` of `createSeen` gives.
+ * Resolves with what stands in the way before anything is written, or null.
  */
-export async function agree(app, { answer: { answer, next, body }, still }, { row, done }) {
-  const { draft } = app, { file, id, text: before, changed: unsaved } = draft, { inputs, libraries, results } = body, read = { inputs, libraries, results };
+async function agree(app, mine, { row, done }) {
   if (app.running) return { problem: words.busy };
-  let saved = { file, id, revision: draft.revision }, late = null;
-  const changed = next.file !== before;
-  if (changed || unsaved) {
-    draft.edit(next.file);
-    try {
-      saved = await draft.save(async text => ({ file, id, revision: (await app.request("/save", { id, text, revision: saved.revision, ...read })).revision }));
-    } catch (error) {
-      if (still({ text: next.file })) draft.edit(before);
-      return { problem: error.message, code: error.code };
-    }
-  }
-  if (still({ text: next.file, revision: saved.revision })) {
-    try {
-      await app.run({ [answer.study ? "study" : "model"]: { id, revision: saved.revision, ...read, ...answer.study ? {} : { settings } } },
-        { page: "case", row: answer.study ? row : null, state: { question: answer.question } });
-    } catch (error) { late = error.message; }
-  } else late = words.moved;
+  const { draft } = app, { file } = draft, { text: after, study, question } = mine.answer, old = { disk: draft.saved, draft: draft.text };
+  let saved = null, late = null;
+  if (after !== old.disk) try { saved = await app.save(mine); } catch (error) { return { problem: error.message, code: error.code }; }
+  try {
+    await app.run(mine, { study, settings: study ? {} : { settings } }, { page: "case", row: study ? row : null, state: { question } });
+  } catch (error) { late = error.message; }
   done();
-  const told = [...changed || unsaved ? [words.saved(file)] : [], ...late ? [words.idle(late)] : []].join(". ");
-  if (told) app.say(told, ...changed ? [button(words.undo, () => undo(app, saved, next.file, before))] : []);
+  const told = [...saved ? [words.saved(file)] : [], ...late ? [words.idle(late)] : []].join(". ");
+  if (told) app.say(told, ...saved ? [button(words.undo, () => undo(app, saved, after, old))] : []);
   return null;
 }
 
-/** Shows what the question over time adds to the model, and runs it when the person agrees. `title` names the failure. */
-export async function simulate(app, { ask, source }, title, visit) {
-  if (!await visit(openModel(app, source, visit))) return;
-  const { draft } = app, { id, file, text: before, changed: unsaved } = draft;
+/**
+ * Shows what the question over time adds to the model, and runs it when the person agrees. `title` names the failure, and
+ * `still()` tells whether the page shows it.
+ */
+export async function simulate(app, { ask, source, still }, title, visit) {
+  if (!still() || !await visit(openModel(app, source, visit))) return;
+  const { draft } = app, { id, file, text: before, saved: disk } = draft, unsaved = before !== disk;
   let body, first;
   try {
     body = { id, revision: draft.revision, text: before, ...await visit(inputsOf(app, before, id, visit)), name: source.row, ...ask };
@@ -89,22 +79,29 @@ export async function simulate(app, { ask, source }, title, visit) {
     app.say(error.message, button(words.model, () => app.open("model", { file })));
     return;
   }
-  let since = 0, clock = null, typing = null;
+  let since = 0, clock = null, typing = null, sending = false;
+  const opened = JSON.stringify(model(draft)), moved = () => !still() || JSON.stringify(model(draft)) !== opened, over = new AbortController();
+  if (body.text !== draft.text || !still()) return;
   const shown = element("div", {}), status = element("p", { class: "note check", role: "status" }), boxes = first.required.map(() => input({ inputmode: "decimal" }));
-  const proposal = createProposal({ body, first, unsaved, request: app.request, holds: () => ({ ...model(draft), values: boxes.map(box => box.value) }), onChange, onReady: ready });
+  const proposal = createProposal({ body, first, disk, request: app.request, holds: () => ({ ...model(draft), still: still(), values: boxes.map(box => box.value) }), onChange, onReady: ready });
   const fill = () => proposal.fill(boxes.map(box => amount(box.value)));
-  const again = () => { sheet.close(); return simulate(app, { ask, source }, title, visit).catch(error => { if (error.name !== "AbortError") app.say(error.message); }); };
+  const again = () => { sheet.close(); return simulate(app, { ask, source, still }, title, visit).catch(error => { if (error.name !== "AbortError") app.say(error.message); }); };
   const sheet = dialog(title, form("simulate", [...first.required.map((one, i) => field(words.required(one.label, one.target), boxes[i], words.unknown, element("span", {}, one.unit))), shown, status],
     words.run, [button(words.cancel, () => sheet.close())], async () => {
+      sending = true;
       const refused = await proposal.act(mine => agree(app, mine, { row: source.row, done: () => sheet.close() }))();
-      if (refused?.code === "conflict") refuse(refused);
-      return refused?.code === "conflict" ? null : refused?.problem ?? null;
+      sending = false;
+      if (refused?.code !== "conflict") return refused?.problem ?? null;
+      refuse(refused);
+      return null;
     }, () => proposal.ready), { onClose: end });
   const send = sheet.querySelector("button[type=submit]");
   for (const box of boxes) box.addEventListener("input", () => { proposal.change(); clearTimeout(typing); typing = setTimeout(fill, 400); });
-  visit.signal.addEventListener("abort", () => sheet.close(), { once: true });
+  // The dialog is about one failure and one text. Its own save changes the text too.
+  visit.signal.addEventListener("abort", () => sheet.close(), { once: true, signal: over.signal });
+  draft.on(() => { if (!sending && moved()) sheet.close(); }, over.signal);
 
-  function end() { clearTimeout(typing); clearInterval(clock); proposal.end(); }
+  function end() { over.abort(); clearTimeout(typing); clearInterval(clock); proposal.end(); }
   function ready() { send.disabled = !proposal.ready; }
   function refuse({ problem, code }) {
     status.replaceChildren(problem, " ", code === "conflict" ? button(words.again, again, { class: "quiet" }) : passing.includes(code) ? button(words.again, fill, { class: "quiet" })
@@ -119,24 +116,24 @@ export async function simulate(app, { ask, source }, title, visit) {
     if (step === "refused") refuse(state); else { tell(); status.classList.remove("problem"); }
     if (step === "checking") clock = setInterval(tell, 1000);
     ready();
-    send.textContent = next.file !== before || unsaved ? words.save : words.run;
+    send.textContent = next.file !== disk ? words.save : words.run;
   }
   fill();
 }
 
 /**
- * Writes the text from before the question again into the file that was saved: { file, id, revision }. A copy of it, and a
- * text that has changed since, stay as they are.
+ * Gives the file that was saved, { file, id, revision }, the text that it had on disk, and the draft what it had besides.
+ * A copy of the file, and a text that has changed since, stay as they are.
  */
-export async function undo(app, saved, after, before) {
-  const { draft } = app, seen = createSeen({ holds: () => model(draft) });
-  if (draft.id !== saved.id) { app.say(words.elsewhere(saved.file), button(words.undo, () => undo(app, saved, after, before))); return; }
-  if (!seen.take({ id: saved.id, text: after, revision: saved.revision }, before)) { app.say(words.moved); return; }
-  await seen.act(async ({ answer: old, still }) => {
-    draft.edit(old);
-    try { await save(app, app); app.say(words.undone(saved.file)); } catch (error) {
-      if (still({ text: old })) draft.edit(after);
-      app.say(error.message);
-    }
-  })();
+export async function undo(app, saved, after, old) {
+  const { draft } = app, { id, file, revision } = saved, seen = createSeen({ holds: () => model(draft) }), asked = { id, text: after, revision };
+  if (draft.id !== id) { app.say(words.elsewhere(file), button(words.undo, () => undo(app, saved, after, old))); return; }
+  try {
+    // The text was the file itself. The other files are read as they are now, because it does not depend on them.
+    const read = await inputsOf(app, old.disk, id, app);
+    if (!seen.take(asked, { text: old.disk, read })) { app.say(words.moved); return; }
+    await seen.act(mine => app.save(mine))();
+    if (draft.id === id && draft.text === old.disk) draft.edit(old.draft);
+    app.say(words.undone(file));
+  } catch (error) { app.say(error.message); }
 }

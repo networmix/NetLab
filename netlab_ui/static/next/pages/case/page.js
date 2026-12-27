@@ -42,11 +42,21 @@ const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "deman
 const nameOf = causes => causes.map(causeName).join(" + ");
 /** What changes in a part of a run with several events, in the order of time. */
 const eventsOf = (course, unit) => course.events.map(one => [nameOf([one]), text.changes[one.event]].filter(Boolean).join(" ")).join(", ") || text.event(time(course.start, unit));
+/** What the address says about the failure, as numbers. */
+const asks = state => ({ question: state.question, study: Number(state.study ?? 0), ...state.run !== undefined ? { run: Number(state.run) } : state.case !== undefined ? { case: Number(state.case) } : {} });
+/** Which failure an address means. What the page shows and what it does belong to one of them. */
+export const failureKey = state => JSON.stringify([state.record, asks(state), state.failure_group ?? null]);
 const place = ({ question, study, case: one, run }) => ({ question, study: study || null, case: one, run });
 
 export function mount(host, app) {
   let known = {}, map = null, timeline = null, looks = {}, waiting = null, typing = null, scene = null;
   let shown = null;  // The visit of the page as it is now. What a button asks for ends with it.
+
+  /** Whether the page shows another failure than its address says. Its action is off then. */
+  function waits(other) {
+    if (other) host.setAttribute("aria-busy", "true"); else host.removeAttribute("aria-busy");
+    if (known.follow) known.follow.disabled = other;
+  }
 
   function clear() {
     host.removeAttribute("aria-busy");
@@ -128,14 +138,16 @@ export function mount(host, app) {
     const placed = [full(fullest, course), stretch ? metric("case_stretch", text.times(stretch), { share: known.failure.stretch_share, below: course ? text.when.after : null }) : ""];
     if (whole) return element("div", { class: "figures" }, metric("loss_healthy", after ? percent(after.share) : text.notRecorded), ...placed);
     return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
-      metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: button(text.simulate.run, follow) } : {}),
+      metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: known.follow = button(text.simulate.run, follow) } : {}),
       course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.end - course.start, units.time)) }) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
       // While traffic is still lost at the end, the volume only tells how long the simulation is.
       course?.volume > 0 && !(after?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", ...placed);
   }
   /** Asks for the question over time about this failure, and shows it before anything is written. */
   function follow() {
-    return simulate(app, known.failure, `${text.simulate.run}: ${nameOf(known.failure.row.causes)}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
+    const { key } = known, still = () => key === failureKey(app.state);
+    if (!still()) return null;
+    return simulate(app, { ...known.failure, still }, `${text.simulate.run}: ${nameOf(known.failure.row.causes)}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
   }
   const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: course ? text.at(text.flow(one.from, one.to), text.when.after.toLowerCase()) : text.flow(one.from, one.to) }) : "";
 
@@ -217,7 +229,7 @@ export function mount(host, app) {
   }
 
   function draw(state, now) {
-    host.removeAttribute("aria-busy");
+    waits(false);
     const { failure, moment } = known, tab = chosenTab(list, state);
     known.now = now;
     known.update = failure.time?.last_updates.find(one => moment.path && leafKey(one.leaf) === leafKey(moment.path.leaf)) ?? null;
@@ -252,7 +264,9 @@ export function mount(host, app) {
 
   async function show(state, visit) {
     shown = visit;
-    const { record, question } = state, study = Number(state.study ?? 0), group = state.failure_group ?? null, one = state.run !== undefined ? { run: Number(state.run) } : state.case !== undefined ? { case: Number(state.case) } : {};
+    const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state);
+    // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
+    waits(Boolean(known.key) && known.key !== key);
     clearTimeout(waiting);
     if (!record || !question || Object.values(one).some(Number.isNaN)) {
       clear();
@@ -263,9 +277,7 @@ export function mount(host, app) {
     if (record !== known.record) { clear(); host.replaceChildren(); }
     if (!await visit(openRecord(app, host, record, visit))) return;
     const { id } = await visit(app.files.find(record, visit)), ask = (view, more) => visit.request("/screens/record", { id, view, ...more });
-    const named = { question, study, ...one }, key = JSON.stringify([named, group]);
-    // Until the answer comes, the page still shows another case.
-    if (known.key && known.key !== key) host.setAttribute("aria-busy", "true");
+    const named = { question, study, ...one };
     const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
     // The server reads the record again when the file has changed or another one was open.
     if (known.id !== id) {

@@ -1,0 +1,154 @@
+// Simulate and Undo act only on what was checked and is shown: every action, and every change that can come before it.
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
+import { createSend } from "../../../netlab_ui/static/next/frame/send.js";
+import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
+import { failureKey } from "../../../netlab_ui/static/next/pages/case/page.js";
+import { simulate, undo } from "../../../netlab_ui/static/next/pages/case/simulate.js";
+import "./dialog.mjs";
+
+const question = "  timed: {type: loss_over_time, demands: all, failures: cut, horizon: 6}\n";
+const plain = `demands: {all: {file: table.csv}}\ndomains:\n  net: {nodes: "**"}\nfailures: {}\nquestions:\n  static: {type: placement}\n`;
+const filled = plain.replace('"**"', '"**", spf_delay: 1') + question, study = `${filled}study:\n  vars: {load: [1, 2]}\n`;
+const spf = { path: ["domains", "net", "spf_delay"], label: "SPF delay", unit: "s", target: "net" };
+const added = [{ path: ["failures", "cut"], value: { modes: [] } }, { path: ["questions", "timed"], value: { type: "loss_over_time", demands: "all", failures: "cut", horizon: 6 } }];
+const turn = async () => { for (let i = 0; i < 12; i += 1) await new Promise(done => { setTimeout(done); }); };
+
+/** A project on disk, the server that compares versions as the workspace does, and the page of a case. `held` is the path whose reply waits. */
+async function page(text, held) {
+  const disk = { a: { name: "a.yaml", text, turn: 1 }, b: { name: "b.yaml", text: "b: 1\n", turn: 1 }, t: { name: "table.csv", text: "1", turn: 1 } };
+  const sent = [], checked = [], waiting = [], said = [], draft = createDraft(), version = one => ({ id: one, revision: `${one}${disk[one].turn}` });
+  const known = (id, revision) => { if (revision !== version(id).revision) throw Object.assign(new Error("The source changed"), { code: "conflict" }); };
+  const answer = (path, body) => {
+    if (path === "/source") return { text: disk[body.id].text, revision: version(body.id).revision };
+    if (path === "/input") return version(body.id);
+    if (path === "/save" || path === "/jobs") sent.push([path, body]);
+    const file = path === "/jobs" ? body.model ?? body.study : body;
+    known(file.id, file.revision);
+    for (const one of file.inputs) known(one.id, one.revision);
+    if (path === "/save") { Object.assign(disk[body.id], { text: body.text, turn: disk[body.id].turn + 1 }); return version(body.id); }
+    if (path === "/jobs") return {};
+    if (path === "/preview/over-time/check") { checked.push(body.text); return {}; }
+    const exists = body.text.includes("timed:"), required = body.text.includes("spf_delay") ? [] : [spf];
+    return { question: "timed", exists, study: body.text.includes("study:"), required, times: [], changes: exists ? [] : added };
+  };
+  async function request(path, body, { signal } = {}) {
+    if (path === held.path) await new Promise((done, stop) => { waiting.push(done); signal?.addEventListener("abort", () => stop(signal.reason)); });
+    return answer(path, body);
+  }
+  const app = {
+    draft, request, running: false, state: { record: "r.run.json", question: "static", case: "1" },
+    files: { project: { inventory: [{ id: "a", name: "a.yaml", kind: "model" }] }, beside: () => [{ id: "t", name: "table.csv", kind: "input" }] },
+    say: (...words) => said.push(words), open() {},
+  };
+  Object.assign(app, createSend({ request, draft, files: app.files, start: body => request("/jobs", body) }));
+  const visit = createVisit(request), key = failureKey(app.state), sheet = () => document.body.children.at(-1);
+  const failure = { ask: { question: "static", causes: [] }, source: { id: "a", row: "a" }, still: () => key === failureKey(app.state) };
+  await draft.open({ id: "a" }, "a.yaml", app);
+  return {
+    app, disk, sent, checked, said, visit, sheet, held,
+    follow: () => simulate(app, failure, "A – B", visit).catch(error => { if (error.name !== "AbortError") throw error; }),
+    type(value) { const box = sheet().querySelector("input"); box.value = value; box.send("input"); },
+    release() { held.path = null; for (const go of waiting.splice(0)) go(); },
+    async press() { await sheet()?.querySelector("form").send("submit"); await turn(); },
+  };
+}
+const pause = () => new Promise(done => { setTimeout(done, 450); });  // The field waits for the end of the typing.
+
+// A dialog that a failed test leaves open would go on counting the seconds of its check.
+afterEach(() => { for (const sheet of [...document.body.children]) sheet.close(); });
+
+const actions = {
+  "a new question is saved and run": {
+    text: plain, path: "/preview/over-time/check", field: true, requests: ["/save", "/jobs"],
+    async start(one) { await one.follow(); one.type("1"); await pause(); await turn(); },
+  },
+  "a question that the file has is saved with other edits and run": {
+    text: filled, path: "/preview/over-time/check", requests: ["/save", "/jobs"],
+    async start(one) { one.app.draft.edit(`${filled}# mine\n`); await one.follow(); await turn(); },
+  },
+  "a question that a study file has is saved with its readings and run": {
+    text: study, path: "/preview/over-time/check", requests: ["/save", "/jobs"],
+    async start(one) { await one.follow(); await turn(); },
+  },
+  "a question that the file has is run": {
+    text: filled, path: "/preview/over-time", requests: ["/jobs"],
+    async start(one) { one.follow(); await turn(); },
+  },
+  "Undo writes the old text": {
+    text: filled, path: "/input", requests: ["/save"], own: true,
+    async start(one) { undo(one.app, { file: "a.yaml", id: "a", revision: "a1" }, filled, { disk: plain, draft: plain }); await turn(); },
+  },
+};
+const moved = change => async one => { one.visit.end(); Object.assign(one.app.state, change); };
+const changes = {
+  field: one => one.type("4"),
+  text: one => one.app.draft.edit(`${one.app.draft.text}# later\n`),
+  "other file": one => one.app.draft.open({ id: "b" }, "b.yaml", { request: async () => ({ text: one.disk.b.text, revision: "b1" }) }),
+  "same file again": one => one.app.draft.open({ id: "a" }, "a.yaml", { request: async () => ({ text: "c: 1\n", revision: "a9" }) }),
+  case: moved({ case: "2" }), question: moved({ question: "other" }), study: moved({ study: "1" }), record: moved({ record: "s.run.json" }), "failure group": moved({ failure_group: "g" }),
+};
+/** What only the disk knows. The server compares the versions of the check before it writes, so one write is refused. */
+const outside = { "file on disk": one => { one.disk.a.turn += 1; }, "library on disk": one => { one.disk.t.turn += 1; } };
+
+for (const [name, action] of Object.entries(actions)) {
+  const open = async held => { document.body.children.length = 0; const one = await page(action.text, { path: held ? action.path : null }); await action.start(one); return one; };
+
+  test(`${name}, and nothing but what was checked`, async () => {
+    const one = await open(true);
+    assert.deepEqual(one.sent, []);
+    await one.press();
+    assert.deepEqual(one.sent, [], "a press during the check is not kept");
+    one.release();
+    await turn();
+    if (!action.own) { await one.press(); await one.press(); }
+    assert.deepEqual(one.sent.map(([path]) => path), action.requests);
+    const [[path, body]] = one.sent;
+    if (path === "/save" && !action.own) assert.equal(body.text, one.checked.at(-1));
+    assert.equal(document.body.children.length, 0);
+  });
+
+  for (const [what, change] of Object.entries(changes)) {
+    if (what === "field" ? !action.field : action.own && ["case", "question", "study", "record", "failure group"].includes(what)) continue;
+    test(`${name}: not after a change of ${what}, before the reply or after it`, async () => {
+      for (const late of action.own ? [false] : [false, true]) {
+        const one = await open(!late), kept = one.disk.a.text;
+        if (late) assert.equal(one.sheet().querySelector("button[type=submit]").disabled, false);
+        await change(one);
+        // At the event itself: the button is off, and the dialog about anything else is closed.
+        if (late && what === "field") assert.equal(one.sheet().querySelector("button[type=submit]").disabled, true);
+        if (what !== "field") assert.equal(document.body.children.length, 0);
+        one.release();
+        await turn();
+        await one.press();
+        assert.deepEqual([one.sent, one.disk.a.text, one.disk.b.text], [[], kept, "b: 1\n"]);
+      }
+    });
+  }
+
+  for (const [what, change] of Object.entries(outside)) {
+    test(`${name}: refused after a change of the ${what}`, async () => {
+      const one = await open(true), kept = one.disk.a.text;
+      await change(one);
+      one.release();
+      await turn();
+      await one.press();
+      assert.equal(one.disk.a.text, action.own && what === "library on disk" ? plain : kept);
+      assert.ok(one.sent.length <= 1);
+    });
+  }
+}
+
+test("a failure that the page does not show any more is not followed", async () => {
+  const one = await page(filled, { path: null });
+  one.app.state.case = "2";
+  await one.follow();
+  assert.deepEqual([one.sent, document.body.children.length], [[], 0]);
+});
+
+test("Undo gives back the file as it was on disk, and keeps the edits that were not saved", async () => {
+  const one = await page(filled, { path: null });
+  await undo(one.app, { file: "a.yaml", id: "a", revision: "a1" }, filled, { disk: plain, draft: `${plain}# mine\n` });
+  assert.deepEqual([one.disk.a.text, one.app.draft.saved, one.app.draft.text], [plain, plain, `${plain}# mine\n`]);
+});
