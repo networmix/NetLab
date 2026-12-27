@@ -12,7 +12,7 @@ from dataclasses import fields
 
 from netlab_model import Refused, build_model, changes, read_document
 
-from netlab import topology
+from netlab import cable_routes, topology
 
 NODE_TIMES = ("detection_time", "fib_update_time", "local_repair", "switchover")
 DOMAIN_TIMES = ("spf_delay", "decision_delay", "controller_period", "controller_delay")
@@ -155,7 +155,17 @@ def plain(value):
 for line in sys.stdin:
     try:
         text = json.loads(line)
-        said = network(built(text)) if isinstance(text, str) else changed(*text)
+        if isinstance(text, str):
+            said = network(built(text))
+        elif isinstance(text, dict):
+            said = [
+                route.cables
+                for route in cable_routes(
+                    built(text["text"]), text["source"], text["destination"]
+                )
+            ]
+        else:
+            said = changed(*text)
     except Refused as error:
         said = {"refused": [one.message for one in error.refusals]}
     print(json.dumps(said, default=plain), flush=True)
