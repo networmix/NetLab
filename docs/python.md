@@ -754,7 +754,8 @@ greatest loss first, and says what the other questions answered. `failure()` ope
 them and `failure_moment()` shows the network at one time. A run over time joins the case
 of a placement if both questions offer the same by their definitions and the same elements
 fail. The demands, the seed of the draws and the time of the failure must be the same, and
-equal totals are not enough. One row then has the loss `during` and `after` convergence:
+equal totals are not enough. Every placement that asks the same has the run. One row
+then has the loss `during` and `after` convergence:
 
 ```python
 from pathlib import Path

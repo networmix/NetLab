@@ -38,6 +38,9 @@ class Loss(NamedTuple):
     end: Fraction | None = None
     """The interval of a run over time with this loss. A placement has none."""
 
+    def within(self, start: Fraction, end: Fraction) -> Loss:
+        return Loss(self.offered, self.lost, self.excused, start, end)
+
     @property
     def share(self) -> Fraction:
         return self.lost / self.offered if self.offered else Fraction(0)
@@ -117,7 +120,7 @@ class Followed:
         loss, last = rows[worst][2], worst
         while last + 1 < len(rows) and rows[last + 1][2] == loss:
             last += 1
-        return loss._replace(start=rows[worst][0], end=min(rows[last][1], stop))
+        return loss.within(rows[worst][0], min(rows[last][1], stop))
 
     @property
     def after(self) -> Loss | None:
@@ -128,7 +131,7 @@ class Followed:
         while first and self.traffic[first - 1][2] == loss:
             first -= 1
         start = max(self.traffic[first][0], self.settled)
-        return loss._replace(start=start, end=self.traffic[-1][1])
+        return loss.within(start, self.traffic[-1][1])
 
 
 @dataclass(eq=False)
@@ -416,14 +419,13 @@ def gather(run: Run) -> list[FailureList]:
             static.extend(_static_lists(question, outcome, references[question]))
     model, apart = run.model, []
     for listed in timed:
-        # Of several studies with these failures, the one with the same name comes first.
-        order = sorted(static, key=lambda one: one[0].name != listed.name)
-        joined = any(
+        # Each placement with the failures of this run is answered by it, not the first.
+        joined = [
             _join(one, failing, listed)
-            for one, failing in order
+            for one, failing in static
             if model is not None and same_traffic(model, one.question, listed.question)
-        )
-        if not joined:
+        ]
+        if not any(joined):
             apart.append(listed)
     return [*(one for one, _ in static), *apart]
 

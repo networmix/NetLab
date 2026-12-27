@@ -490,6 +490,15 @@ class Course:
         ]
 
 
+def _runs_of(one: Failure) -> list[tuple[str, int, int]]:
+    """The addresses of the runs over time that followed a failure."""
+    return [
+        (each.question, each.study, each.position)
+        for each in (one.timed, *one.others)
+        if each is not None
+    ]
+
+
 class Failures:
     """All failures of one record, read once and answered in parts of limited size."""
 
@@ -548,27 +557,32 @@ class Failures:
         if case is not None:
             listed = self._list(question, study)
             return listed, listed.at(cast(int, case))
-        for listed in self.lists:
+        for listed in self._following(question, study):
             for one in listed.failures:
-                if any(
-                    (each.question, each.study, each.position) == (question, study, run)
-                    for each in (one.timed, *one.others)
-                    if each is not None
-                ):
+                if (question, study, run) in _runs_of(one):
                     return listed, one
         raise ValueError(f"{question}: study {study} has no run {run}")
 
     def _first(self, question: object, study: object) -> tuple[FailureList, Failure]:
-        for listed in self.lists:
+        for listed in self._following(question, study):
             self._named(listed)
             for one in listed.rows:
                 if (listed.question, listed.study) == (question, study) or any(
-                    (each.question, each.study) == (question, study)
-                    for each in (one.timed, *one.others)
-                    if each is not None
+                    each[:2] == (question, study) for each in _runs_of(one)
                 ):
                     return listed, one
         raise self._missing(question)
+
+    def _following(self, question: object, study: object) -> list[FailureList]:
+        """The lists, first those named as this study: several can have its runs."""
+        names = {
+            each.run.study
+            for listed in self.lists
+            for one in listed.failures
+            for each in (one.timed, *one.others)
+            if each is not None and (each.question, each.study) == (question, study)
+        }
+        return sorted(self.lists, key=lambda one: one.name not in names)
 
     def _course(self, failure: Failure | None, at: str | None = None) -> Course | None:
         """The run of a failure. Of a run with several events, the part around a time."""
