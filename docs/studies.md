@@ -239,7 +239,9 @@ exceeded the size limit, `measure` and `compare` refuse the record.
 coordinates, apart from the `axis`. In the first example the axis is `capacity`. In a
 study of designs with several seeds the axis is `design`, and rows pair by `seed`. Every
 baseline row needs a counterpart in each variant, and a missing or repeated row is an
-error. The order of the rows does not matter.
+error. The order of the rows does not matter. All of this is about one study. To see what
+changed between two of them, [set the second beside the
+first](python.md#set-a-second-study-beside-the-first).
 
 An equal seed does not guarantee equal draws, so `compare` also checks the draws of each
 pair. It compares the ends, the priority and the exact rate of every demand, and the
