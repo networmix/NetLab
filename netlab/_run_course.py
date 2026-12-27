@@ -242,6 +242,12 @@ def routing_periods(
     for origin, at in changes:
         index = bisect_right(cuts, origin) - 1
         latest[index] = max(latest.get(index, at), at)
+    if run.convergence is not None:
+        # Only the routes to destinations with traffic are recorded. The run knows when
+        # the last of all routes changed.
+        last = len(cuts) - 2
+        rest = max(cuts[last], run.convergence.amount)
+        latest[last] = max(latest.get(last, rest), rest)
 
     return tuple(
         (start, min(end, latest.get(index, start)), end, tuple(event_groups[index]))
