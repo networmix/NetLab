@@ -1,5 +1,6 @@
 """The map under a network: projection, simplified lines, routes and failures."""
 
+import json
 from fractions import Fraction
 from functools import partial
 from math import hypot, pi, radians, sin
@@ -14,7 +15,13 @@ from netlab._map import Plane, bend, labels, outline, simplified, vectors
 from netlab._view_graph import Graph
 from netlab._view_map import Geography
 from netlab.topology import topology
-from netlab.views import RunExplorer, objects, preview_sites, preview_topology_view
+from netlab.views import (
+    RunExplorer,
+    objects,
+    preview_sites,
+    preview_topology_view,
+    world_outline,
+)
 
 
 def _plane(*places):
@@ -89,6 +96,40 @@ def test_a_long_line_follows_the_great_circle():
 
 
 # Outline
+
+
+def test_the_outline_of_the_world_closes_its_rings_at_every_level():
+    world = world_outline()
+    assert json.loads(json.dumps(world)) == world
+    for lines in (world["land"], world["states"]):
+        points = [point for line in lines for point in line]
+        assert all(abs(x) <= 180 and abs(y) <= 90 and n >= 0 for x, y, n in points)
+    land = world["land"]
+    for least in (0, 40, 80):
+        lines = [[point for point in line if point[2] >= least] for line in land]
+        for ring in world["rings"]:
+            parts = [lines[n] if n >= 0 else lines[~n][::-1] for n in ring]
+            for one, following in zip(parts, parts[1:] + parts[:1], strict=True):
+                assert one[-1] == following[0]
+
+
+def test_the_outline_of_the_world_has_land_where_a_city_is():
+    world = world_outline()
+    land = world["land"]
+
+    def inside(longitude, latitude):
+        crossed = 0
+        for ring in world["rings"]:
+            line = [p for n in ring for p in (land[n] if n >= 0 else land[~n][::-1])]
+            for (ax, ay, _), (bx, by, _) in zip(line, line[1:], strict=False):
+                if (ay > latitude) != (by > latitude):
+                    at = ax + (latitude - ay) / (by - ay) * (bx - ax)
+                    crossed += at > longitude
+        return crossed % 2 == 1
+
+    assert inside(-104.99, 39.74)  # Denver
+    assert inside(133.88, -23.70)  # Alice Springs
+    assert not inside(-40, 40)  # The Atlantic
 
 
 def test_the_outline_is_the_land_around_the_network():

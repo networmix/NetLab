@@ -1354,6 +1354,37 @@ def timeline_view(
     return view
 
 
+def world_outline() -> dict:
+    """Give the outlines of land and of states that a map draws under a network.
+
+    ``land`` and ``states`` list lines of ``[longitude, latitude, level]``. The level
+    of a point says how small a detail it draws: on a map that shows details of a
+    given size in km, keep the points whose level is at least
+    ``log2(size / smallest) / step``. A ring of ``rings`` lists lines of ``land`` that
+    close an area, with ``~n`` for line ``n`` read backwards.
+    """
+    from ._map import _LEVEL_KM, LEVEL_STEP, STEPS_PER_DEGREE, _world
+
+    world = _world()
+
+    def parts(rows: list, lengths: str) -> list[list]:
+        ends = world[lengths].cumsum().tolist()
+        return [rows[start:end] for start, end in pairwise([0, *ends])]
+
+    def lines(layer: str) -> list[list]:
+        points = (world[f"{layer}_points"] / STEPS_PER_DEGREE).round(2).tolist()
+        levels = world[f"{layer}_levels"].tolist()
+        rows = [[*point, level] for point, level in zip(points, levels, strict=True)]
+        return parts(rows, f"{layer}_lengths")
+
+    return {
+        "detail": {"smallest": _LEVEL_KM, "step": LEVEL_STEP, "unit": "km"},
+        "land": lines("land"),
+        "states": lines("state"),
+        "rings": parts(world["rings"].tolist(), "ring_lengths"),
+    }
+
+
 def topology_view(topology: Topology) -> dict:
     """Serialize an ordered public topology with resolved wire and direction IDs."""
     return _topology_view(topology)
