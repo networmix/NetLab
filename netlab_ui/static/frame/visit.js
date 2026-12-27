@@ -17,6 +17,20 @@ export const patient = (request, { tries = 20, pause = 400 } = {}) => async (pat
 };
 
 /**
+ * Asks for an answer that the server gives after it has read the records of a study, which can take minutes. Goes on
+ * until the answer comes or the visit ends. `waits()` is told before each pause.
+ */
+export async function whenRead(visit, path, body, { pause = 700, waits = () => {} } = {}) {
+  while (true) {
+    try { return await visit.request(path, body); } catch (error) {
+      if (error.code !== "record-reading" && error.code !== "busy") throw error;
+      waits();
+      await visit(new Promise(done => { setTimeout(done, pause); }));
+    }
+  }
+}
+
+/**
  * `await visit(work)` gives the result of some work, or stops the caller with an AbortError when the visit is over.
  * `visit.request` asks the server in the same way, and the server drops a question that nobody waits for.
  * `visit.opened()` says that the file of the address has been read, so that its name can stand over the page.

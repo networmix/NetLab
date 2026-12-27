@@ -12,6 +12,7 @@ import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
 import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
+import { studyWalk } from "../../../netlab_ui/static/pages/case/study-walk.js";
 import { caseOf, csvName } from "../../../netlab_ui/static/pages/tables/page.js";
 
 class Node {
@@ -173,6 +174,19 @@ test("the link to the tables keeps the question and the seed", () => {
 
 test("the name of a saved table says that runs are missing", () => {
   assert.deepEqual([{ used: 6, planned: 6 }, { used: 1, planned: 6 }].map(runs => csvName("cases.csv", runs)), ["cases.csv", "cases-1-of-6-runs.csv"]);
+});
+
+test("a failure followed in time has its place in the list of the study, as a case has", async () => {
+  const row = (run_index, more) => ({ case_ref: { record_revision: "r", question: "outage", study_index: 0, run_index }, variant_label: "50", ...more });
+  const table = { offset: 0, total: 3, next: null, previous: null, case_records: { r: "1.run.json" }, rows: [row(3), row(12, { seed: 7 }), row(9)] };
+  const above = "#/study?record=plan.json&revision=p&snapshot=s&tab=cases";
+  const state = { record: "1.run.json", revision: "r", question: "outage", run: "12", above, case_walk: JSON.stringify(["outage", "one-line", "50", 1]) };
+  const from = { href: (page, values) => `#/${page}?cursor=${values.cursor ?? ""}`, find: async () => ({ kind: "plan", id: 1 }) };
+  const walk = more => studyWalk({ ...state, ...more }, { request: async () => table }, from);
+  const { rank, failures, previous, next, variant, seed } = await walk();
+  assert.deepEqual([rank, failures, variant, seed], [1, 3, "50", 7]);
+  assert.deepEqual([previous, next].map(one => [one.run, one.case, JSON.parse(one.case_walk)[3]]), [[3, undefined, 0], [9, undefined, 2]]);
+  assert.equal(await walk({ run: undefined, case: "12" }), null);
 });
 
 test("a row of a table opens the case that the page of a case can show", () => {

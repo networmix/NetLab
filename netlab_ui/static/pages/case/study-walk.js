@@ -1,6 +1,8 @@
 import { readAddress } from "../../frame/address.js";
 import { rowsQuery } from "../study/rows.js";
 
+const numberOf = value => value === undefined || value === null ? undefined : Number(value);
+
 /** Read the same checked, sorted list that opened this case. */
 export async function studyWalk(state, visit, { href, find }) {
   const above = readAddress(state.above);
@@ -19,7 +21,7 @@ export async function studyWalk(state, visit, { href, find }) {
   const index = rank - page.offset;
   const here = page.rows[index]?.case_ref;
   if (!here || here.question !== state.question || here.record_revision !== state.revision ||
-      here.study_index !== Number(state.study ?? 0) || here.case_index !== Number(state.case)) return null;
+      here.study_index !== Number(state.study ?? 0) || here.case_index !== numberOf(state.case) || here.run_index !== numberOf(state.run)) return null;
 
   async function beside(step, cursor) {
     const adjacent = index + step;
@@ -29,13 +31,14 @@ export async function studyWalk(state, visit, { href, find }) {
     const nextRank = rank + step;
     const ref = list.rows[nextRank - list.offset]?.case_ref;
     const record = ref && list.case_records?.[ref.record_revision];
-    if (!record || ref.run_index !== undefined) return null;
+    if (!record) return null;
     return {
       record, revision: ref.record_revision, question: ref.question, study: ref.study_index || null,
-      case: ref.case_index, case_walk: JSON.stringify([question, study, design, nextRank]),
+      case: ref.case_index, run: ref.run_index, case_walk: JSON.stringify([question, study, design, nextRank]),
       above: href("study", { ...from, cursor: samePage ? from.cursor : cursor }),
     };
   }
   const [previous, next] = await Promise.all([beside(-1, page.previous), beside(1, page.next)]);
-  return { rank, failures: page.total, previous, next };
+  const { variant_label: variant, seed } = page.rows[index];
+  return { rank, failures: page.total, previous, next, variant, seed };
 }

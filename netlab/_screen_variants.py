@@ -1304,6 +1304,8 @@ def _study_questions(
                     has_failures_or_works=False,
                 ),
             )
+            if entry.several_events:
+                item["several_events"] = True
             item["has_failures_or_works"] |= bool(entry.causes or entry.state)
             if not entry.weight or panel == "growth":
                 continue
@@ -1406,6 +1408,7 @@ def variants_view(
     across the study snapshot, regardless of the coordinate selection.
     ``study_questions`` keeps authored order. ``default_study_question`` identifies
     the first measured loss, or the first answered question about failures or works.
+    A question whose runs have works or failures in time says ``several_events``.
     ``use_study_question`` scopes the overview to the open question and uses that
     default when no explicit question was requested.
     The denominator is the offered traffic of the same case or full timed run.

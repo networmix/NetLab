@@ -1524,6 +1524,10 @@ def test_timed_runs_start_with_the_greatest_loss(tmp_path):
     ] == [(2, "8/1"), (1, "0/1")]
     assert first["sort"] == [{"key": "loss", "order": "desc"}]
     assert second["next"] is None
+    # Each run follows one failure, so the page of a case shows it.
+    assert not any("several_events" in row for row in first["rows"] + second["rows"])
+    asked = {one["question"]: one for one in variants_view(study)["study_questions"]}
+    assert "several_events" not in asked["timed"]
 
     exported = csv.DictReader(StringIO(table_view(study, **request, format="csv")))
     assert [row["loss (Gb)"] for row in exported] == ["8", "0"]
@@ -2486,6 +2490,12 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
     assert answer["open_case"] is None
     table = table_view(study, selection=answer["selection"])
     assert table["table"] == "runs" and table["rows"]
+    # An outage that ends is a history of events, also after the summary is packed.
+    assert all(row["several_events"] for row in table["rows"])
+    kept = unpack_summary(json.loads(json.dumps(pack_summary(study.rows[0]))))
+    assert kept.observations == study.rows[0].observations
+    asked = {one["question"]: one for one in variants_view(study)["study_questions"]}
+    assert asked["timed"]["several_events"]
     assert not {tab["key"]: tab["available"] for tab in table["tables"]}["demands"]
     (failure,) = answer["failure_kinds"]
     assert failure["kinds"] == ["cut"]
