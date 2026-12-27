@@ -3,7 +3,7 @@
 import { button, dialog, element, form } from "../../frame/controls.js";
 import { Draft, addedLines } from "../../editing/draft.js";
 import { inputsOf, save } from "../model/save.js";
-import { amount } from "../../metrics/values.js";
+import { time } from "../../metrics/values.js";
 import { text } from "./text.js";
 
 const words = text.simulate;
@@ -19,13 +19,14 @@ export function written(before, { changes, study }) {
   return draft;
 }
 
-const said = value => typeof value === "boolean" ? words.flags[value] : typeof value === "number" ? amount(value) : String(value);
+const said = (value, unit) => typeof value === "number" ? time(value, unit) : String(value);
 
 /** What the run will take from the file, and the lines that it adds there. */
 function preview(answer, lines, unsaved) {
   return [
-    element("table", { class: "facts", "aria-label": words.times }, element("thead", {}, element("tr", {}, element("th", {}, words.time), element("th", { class: "number" }, words.value), element("th", {}, words.from))),
-      element("tbody", {}, ...answer.times.map(one => element("tr", {}, element("td", {}, one.label), element("td", { class: "number" }, [said(one.value), one.unit].filter(Boolean).join(" ")), element("td", {}, one.stated ? words.file : words.standard))))),
+    element("table", { class: "facts", "aria-label": words.times }, element("thead", {}, element("tr", {}, element("th", {}, words.time), element("th", {}, words.of), element("th", { class: "number" }, words.value), element("th", {}, words.from))),
+      element("tbody", {}, ...answer.times.map(one => element("tr", {}, element("td", {}, one.label), element("td", {}, one.count > one.targets.length ? words.many(one.count) : one.targets.join(", ")),
+        element("td", { class: "number" }, one.value === null ? words.missing : said(one.value, one.unit)), element("td", {}, one.stated ? words.file : words.standard))))),
     lines.length ? element("h3", {}, words.adds) : element("p", {}, words.exists(answer.question)),
     lines.length ? element("pre", { class: "added", tabindex: 0, "aria-label": words.adds }, ...lines.map(one => element("div", {}, element("span", { class: "line" }, String(one.number)), one.text))) : "",
     unsaved ? element("p", { class: "note" }, words.unsaved) : "",

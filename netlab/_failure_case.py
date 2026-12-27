@@ -770,7 +770,7 @@ class Failures:
             "source": self._source(),
             "ask": None
             if one.healthy or one.case is None or one.timed is not None
-            else {"question": listed.question, "causes": one.causes},
+            else {"question": listed.question, "causes": self._one_set(one)},
             "row": {**row, "fullest": fullest_view(one.case, self.topology)},
             "healthy": None
             if listed.healthy is None
@@ -809,6 +809,13 @@ class Failures:
                     ],
                 }
         return view
+
+    @staticmethod
+    def _one_set(one: Failure) -> tuple:
+        """What failed at once. Several sets can leave the same network, and the likeliest counts."""
+        assert one.case is not None
+        sets = [found for found in one.case.cause_weights if found[0]]
+        return max(sets, key=lambda found: found[1])[0] if sets else one.causes
 
     def _source(self) -> dict:
         """The file and the row of a study that the record answers."""

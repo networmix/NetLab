@@ -33,6 +33,7 @@ SCREEN_MEMORY = 12 * 1024**3
 SCREEN_SECONDS = 300
 _IDLE_READER_MEMORY = 1024**3
 _MAX_COMMAND_BYTES = 64 * 1024
+_TARGETS = 3
 _PREVIEW_PAGES = {
     "preview_objects": "objects",
     "preview_facts": "facts",
@@ -259,22 +260,30 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     model, _ = _draft(job, inputs, text, row, build_timeout=options["build_timeout"])
     found = failure_over_time(model, options["question"], options["causes"])
     labels = {one.path.split(".", 1)[-1]: one.label for one in fields()}
+    # Most nodes have the same times, so each value is told once with what has it.
+    times: dict[tuple, list[str]] = {}
+    for one in found.times:
+        times.setdefault((one.field, one.value, one.unit, one.stated), []).append(
+            one.target
+        )
     return {
         "study": declared is not None,
         "question": found.question,
         "exists": found.exists,
         "changes": [
-            {"path": list(one.path), "value": _plain(one.value)}
+            {"path": [one.kind, one.address], "value": _plain(one.after)}
             for one in found.changes
         ],
         "times": [
             {
-                "label": labels.get(one.field, one.field),
-                "value": _plain(one.value),
-                "unit": one.unit,
-                "stated": one.stated,
+                "label": labels.get(field, field),
+                "value": _plain(value),
+                "unit": unit,
+                "stated": stated,
+                "targets": targets[:_TARGETS],
+                "count": len(targets),
             }
-            for one in found.times
+            for (field, value, unit, stated), targets in times.items()
         ],
     }
 

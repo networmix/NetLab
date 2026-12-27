@@ -1,8 +1,6 @@
 """The workspace answers the pages of one record by the id of its file."""
 
 import json
-from fractions import Fraction
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -95,33 +93,46 @@ def test_an_unknown_file_and_the_route(workspace, service):  # noqa: F811
     assert json.loads(reply)["questions"][0]["name"] == "q"
 
 
-def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path, monkeypatch):
-    asked = []
-
-    def failure_over_time(model, question, causes):
-        asked.append((tuple(model.questions.addresses), question, causes))
-        return SimpleNamespace(
-            question="q-over-time",
-            exists=False,
-            changes=(SimpleNamespace(path=("questions", "q-over-time"), value={}),),
-            times=(
-                SimpleNamespace(
-                    field="spf_delay", value=Fraction(1, 2), unit="s", stated=True
-                ),
-            ),
-        )
-
-    monkeypatch.setattr("netlab.failure_over_time", failure_over_time, raising=False)
+def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path):
     path = tmp_path / "model.yaml"
-    path.write_text(yaml.safe_dump(_MODEL), encoding="utf-8")
-    text = path.read_bytes()
-    job, inputs = ModelJob("preview", path, path), {path: digest(text)}
-    options = {"question": "q", "causes": [{}], "name": "model", "build_timeout": None}
-    assert _render("over_time", (text, job, inputs, options)) == {
-        "study": False,
-        "question": "q-over-time",
-        "exists": False,
-        "changes": [{"path": ["questions", "q-over-time"], "value": {}}],
-        "times": [{"label": "SPF delay", "value": 0.5, "unit": "s", "stated": True}],
+    timers = {"nodes": "**", "set": {"detection_time": 1, "fib_update_time": 1}}
+    model = _MODEL | {
+        "units": {"rate": "Gb/s", "time": "s", "resolution": 0.0009765625},
+        "rules": [timers],
+        "domains": {"all": _MODEL["domains"]["all"] | {"spf_delay": 0.5}},
     }
-    assert asked == [(("q",), "q", [{}])]
+
+    def ask(document):
+        text = yaml.safe_dump(document).encode()
+        job, inputs = ModelJob("preview", path, path), {path: digest(text)}
+        path.write_bytes(text)
+        cause = {"failure": "any", "effect": "down", "element": {"link": "one"}}
+        options = {"question": "q", "causes": [cause], "name": "model"}
+        options["build_timeout"] = None
+        return _render("over_time", (text, job, inputs, options))
+
+    found = ask(model)
+    assert (found["study"], found["exists"]) == (False, False)
+    failure, question = found["changes"]
+    assert (failure["path"][0], question["path"]) == (
+        "failures",
+        ["questions", found["question"]],
+    )
+    assert question["value"]["type"] == "loss_over_time"
+    spf = {"label": "SPF delay", "value": 0.5, "unit": "s", "stated": True}
+    assert spf | {"targets": ["all"], "count": 1} in found["times"]
+    assert [
+        (one["value"], one["targets"])
+        for one in found["times"]
+        if one["label"] == "Detection time"
+    ] == [(1, ["A", "B"])]
+    # With the changes in the file, NetLab finds the question there.
+    for change in found["changes"]:
+        section, name = change["path"]
+        model = model | {section: model[section] | {name: change["value"]}}
+    again = ask(model)
+    assert (again["question"], again["exists"], again["changes"]) == (
+        found["question"],
+        True,
+        [],
+    )

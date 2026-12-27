@@ -8,7 +8,7 @@ export const text = {
   title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`,
   runName: n => `Run ${n}`,
   simulate: {
-    run: "Simulate", save: "Save and simulate", cancel: "Cancel", times: "Times of the simulation", time: "Time", value: "Value", from: "From", file: "Model", standard: "Default", flags: { true: "Yes", false: "No" },
+    run: "Simulate", save: "Save and simulate", cancel: "Cancel", times: "Times of the simulation", time: "Time", value: "Value", from: "From", file: "Model", standard: "Default", of: "Of", many: n => `${n} places`, missing: "Not stated",
     adds: "Added to the model", exists: name => `The model already asks this in ${name}`, unsaved: "Your other changes to the model are saved too",
     noFile: "The model of this record is not in the project", other: name => `${name} has unsaved changes`, untitled: "The new model", tooLarge: "The model is too large to change here",
     model: "Open the model", busy: "Another run is in progress", moved: "The model has changed", saved: name => `${name} is saved with the question`, undo: "Undo", undone: name => `${name} is as it was before`,
