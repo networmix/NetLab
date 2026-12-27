@@ -412,9 +412,10 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
   observer.observe(canvas);
   loadLand().then(found => { land = found; draw(); }, () => {});  // Without the outline the network is still there.
 
-  /** Shows another version of the network, as after an edit. The view stays unless `whole` asks for all of it. */
-  function replace(next, { whole = false } = {}) {
-    network = networkOf(next);
+  /** Shows another version of the network, as after an edit. The view stays unless `whole` asks for all of it.
+   *  A page that has read the network already gives it, and then finds its own records in what is drawn. */
+  function replace(next, { whole = false, read = networkOf(next) } = {}) {
+    network = read;
     look = readState(state, network);
     enter();
     while (at.length && !now.items.length) { at = at.slice(0, -1); enter(); }
