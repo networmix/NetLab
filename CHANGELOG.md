@@ -314,7 +314,9 @@ and with `random_failures` over time.
   or demand for the chosen interval. Maintenance shows the work, its stages and what it
   waited for.
 - **Study** can show the runs of one seed on every tab, draw single seeds in Distribution,
-  choose one of several questions, and set a second run beside the first.
+  choose one of several questions, and set a second run beside the first. **Compare with**
+  can also open a second plan, choose its question and variant, and put compatible readings
+  together. Each plan retains its own readings for other questions and variants.
 - **Tables** pages through large studies, sets any axis of the study as columns and says
   how each total was calculated and which readings or records are missing. **Link loads** has
   the traffic and the open capacity of each direction in each case.
@@ -343,6 +345,8 @@ and with `random_failures` over time.
   a study plan under another report, for example with another baseline, and marks the result
   `post_hoc`. `netlab.metrics.catalog` lists the readings with their labels and the
   direction that is better. See [Read the result](docs/studies.md#read-the-result).
+- **Readings of an answer**: `netlab.answer_readings` reads descriptive quantities from
+  static and timed answers, including for plans without metrics.
 - **Variants side by side**: `netlab.views.variants_view` gives the medians and effects of
   `compare`, the curve of the available bandwidth and the loss by failed elements for each
   variant of a study, for all seeds or one. It can set a second run beside it, also one with

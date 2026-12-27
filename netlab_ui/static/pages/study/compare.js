@@ -29,7 +29,7 @@ function effectOf(effect, { better, share }, baseline) {
 
 function besideOf(metric, other) {
   if (!other) return "";
-  if (!other.median) return tip(element("span", { class: "beside" }, text.vs("–")), other.reason);
+  if (!other.comparable || !other.median) return tip(element("span", { class: "beside" }, text.vs("–")), other.reason);
   const change = other.difference?.text, lines = [[text.otherRun, other.text], change ? [text.difference, change] : null].filter(Boolean);
   const units = String(other.units) === String(metric.units) ? "" : ` ${other.units.join(", ")}`;
   return tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
@@ -125,4 +125,52 @@ export function leftOut(answer) {
   return element("section", { class: "left" }, element("h2", {}, words.title), element("div", { class: "scroll" }, element("table", { class: "rows" },
     element("thead", {}, element("tr", {}, ...[words.run, words.reason, words.metrics].map(one => element("th", { scope: "col" }, one)))),
     element("tbody", {}, ...[...lines.values()].map(one => element("tr", {}, element("th", { scope: "row" }, one.runs.length === total ? words.all : one.runs.join(", ")), element("td", {}, reasonOf(one.reason)), element("td", {}, names(one.metrics))))))));
+}
+
+// The quantities of a question, with the run and coverage they refer to.
+const quantities = {
+  offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Demand multiplier",
+  lost_volume: "Lost volume", worst_loss: "Worst loss rate", time_with_loss: "Time with loss", convergence: "End of convergence",
+};
+const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };
+const measured = value => value == null ? text.cases.unknown : quantityText(value, "number", true);
+const subject = item => [
+  item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`), basis[item.basis],
+  item.case == null ? null : `case ${item.case}`,
+].filter(Boolean).join(" · ");
+
+export function readingTable(variants) {
+  return variants.map(variant =>
+    element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
+      ...variant.rows.map(row => element("div", {},
+        element("h4", {}, row.row),
+        ...row.readings.length ? row.readings.map(reading =>
+          element("div", {},
+            element("p", { class: "note" }, subject(reading),
+              reading.note ? ` · ${reading.note}` : reading.complete ? "" : reading.covered
+                ? ` · Covered ${measured(reading.covered[0])} to ${measured(reading.covered[1])} of ${measured(reading.horizon)}`
+                : " · Answered cases only"),
+            element("dl", { class: "facts" }, ...Object.entries(reading.values).flatMap(([key, value]) => [
+              element("dt", {}, quantities[key]), element("dd", {}, measured(value)),
+            ])),
+          )) : [element("p", { class: "note" }, row.reason ?? text.cases.unknown)],
+      )),
+    ));
+}
+
+export function pairedReadings(paired, title, other) {
+  if (!paired?.length) return "";
+  return element("section", { class: "paired-answers" },
+    element("h2", {}, text.questionComparison),
+    ...paired.map(pair => element("table", { "aria-label": `${pair.variant} · ${subject(pair.own)}` },
+      element("caption", {}, `${pair.variant} · ${subject(pair.own)}`),
+      element("thead", {}, element("tr", {}, element("td", {}),
+        element("th", { scope: "col" }, title, element("small", {}, pair.row)),
+        element("th", { scope: "col" }, other, element("small", {}, pair.other_row)))),
+      element("tbody", {}, ...pair.keys.map(key => element("tr", {},
+        element("th", { scope: "row" }, quantities[key]),
+        element("td", {}, measured(pair.own.values[key])), element("td", {}, measured(pair.other.values[key])),
+      ))),
+    )),
+  );
 }

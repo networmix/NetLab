@@ -23,6 +23,7 @@ from ._recovery import (
 )
 from ._run_course import ConvergencePeriod, DirectionPeak, TrafficPeriod
 from ._study_records import StudyRecord, StudyRecords, read_study
+from ._view_summary import answer_readings
 from .artifacts import _capture_installation
 from .jobs import JobEvent, ModelJob, run_jobs
 from .metrics.model import StaticStudy
@@ -144,6 +145,7 @@ __all__ = [
     "cable_routes",
     "check_failure_over_time",
     "check_row",
+    "answer_readings",
     "compare",
     "diff",
     "failure_over_time",

@@ -80,11 +80,14 @@ def test_two_runs_of_a_project_stand_side_by_side(project):
         0,
     ]
 
-    # A record without a plan has one variant, and stands beside each of this run.
+    # A standalone record has readings, but its variant does not match the plan's axis.
     single = ready(workspace, {"other": files["alone/copy.run.json"]})["other"]
     assert single["progress"]["total"] == 1
     first, second = area(single)
     assert first["median"] == second["median"] is not None
+    assert all(
+        not one["comparable"] and "difference" not in one for one in (first, second)
+    )
 
 
 def test_a_changed_record_of_the_other_run_is_read_again(project):

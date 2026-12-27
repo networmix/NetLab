@@ -8,7 +8,7 @@ import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { tableAddress } from "../tables/page.js";
-import { apart, comparison, least, leftOut } from "./compare.js";
+import { apart, comparison, least, leftOut, pairedReadings, readingTable } from "./compare.js";
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
 import { equipment } from "./equipment.js";
@@ -37,7 +37,7 @@ export const parts = answer => Object.entries(text.tabs).map(([id, label]) => ({
 export function mount(host, app) {
   let drawn = null, followed = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
   const after = ({ tab, variant }) => tab === "growth" && variant ? variant : null;  // What the growth is compared with.
-  const keyOf = state => JSON.stringify([state.record, state.revision, state.question, state.failures, state.seed, state.baseline, state.versus, state.versus_revision, state.failed, after(state)]);
+  const keyOf = state => JSON.stringify([state.record, state.revision, state.question, state.failures, state.seed, state.baseline, state.versus, state.versus_revision, state.answer_question, state.other_question, state.other_variant, state.failed, after(state)]);
   const asked = state => ({ ...state.question ? { question: state.question, failures: state.failures ?? null } : {}, ...state.seed ? { seed_keys: [state.seed] } : {}, ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
 
   const follow = record => { followed = record; app.move({ record }, { replace: true }); };
@@ -89,7 +89,7 @@ export function mount(host, app) {
     }
     // A record without a plan is a study of its own, whatever else was opened before.
     const { id, kind, revision } = visit.record, target = kind === "plan" ? { plan_revision: revision } : { record: id };
-    const query = { ...asked(state), ...target };
+    const query = { ...asked(state), ...target, answer_question: state.answer_question };
     const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
     const before = drawn?.state.record === state.record ? null : drawn?.answer;  // The same study, before its plan stood.
@@ -110,7 +110,7 @@ export function mount(host, app) {
     if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), ...target }) });
     if (!beside) return;
     try {
-      answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: state.versus_revision });
+      answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: state.versus_revision, other_question: state.other_question, other_variant: state.other_variant });
       if (!state.versus_revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
       if (answer.other_revision) visit.compared = { ...beside, revision: answer.other_revision };
     } finally {
@@ -143,16 +143,16 @@ export function mount(host, app) {
       const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], base ? written(base.variant) : "");
       baseline.addEventListener("change", () => app.move({ baseline: baseline.value }));
       const others = files.filter(one => one.name !== state.record), versus = select([["", text.noVersus], ...others.map(one => [one.name, one.name])], state.versus ?? "");
-      versus.addEventListener("change", () => app.move({ versus: versus.value || null, versus_revision: null }));
+      versus.addEventListener("change", () => app.move({ versus: versus.value || null, versus_revision: null, other_question: null, other_variant: null }));
       const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
       // A choice stands only on the tabs whose numbers it changes.
-      const compares = tab === "overview" && answer.metrics.length;
+      const compares = tab === "overview" && variants.length;
       const { seeds } = answer, seed = select([["", text.everySeed], ...seeds.map(one => [one.key, String(one.value)])], state.seed ?? "");
       seed.addEventListener("change", () => app.move({ seed: seed.value || null }));
       const idOf = one => JSON.stringify([one.question, one.study]), several = one => answer.questions.filter(each => each.question === one.question).length > 1;
       const question = select(answer.questions.map(one => [idOf(one), several(one) ? `${one.question}, ${one.study}` : one.question]), idOf(answer));
       question.addEventListener("change", () => { const [name, failures] = JSON.parse(question.value); app.move({ question: name, failures, kind: null }); });
-      return [answer.questions.length > 1 && ["distribution", "loss"].includes(tab) ? picker(text.question, question) : "", seeds.length > 1 ? picker(text.seed, seed) : "", variants.length > 1 && (compares || tab === "growth") ? picker(text.baseline, baseline) : "", others.length && compares ? picker(text.versus, versus, text.versusTip) : ""];
+      return [answer.questions.length > 1 && ["distribution", "loss"].includes(tab) ? picker(text.question, question) : "", seeds.length > 1 ? picker(text.seed, seed) : "", variants.length > 1 && ((compares && answer.metrics.length) || tab === "growth") ? picker(text.baseline, baseline) : "", others.length && compares ? picker(text.versus, versus, text.versusTip) : ""];
     }
 
     function roomOf() {
@@ -160,25 +160,77 @@ export function mount(host, app) {
       return width - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight);
     }
 
-    function overview() {
-      const room = roomOf();
-      const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.6)), beside = room - needed >= 360, table = beside ? needed : room;
-      const all = button(every ? text.fewer : text.more, () => app.move({ metrics: every ? null : "all" }), { class: "quiet", "data-action": "metrics" });
-      const compared = comparison(answer, { wide: least(variants) <= room, chosen, every, choose: one => app.move({ variant: written(one.variant) }) });
-      const parts = element("div", { class: "overview" }, element("div", {}, answer.metrics.length ? "" : element("p", { class: "note" }, text.noMetrics), apart(answer, state), compared, answer.metrics.length ? all : ""), curve(beside ? room - table - 32 : room));
-      if (beside) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
-      return [parts, leftOut(answer)];
+    function pick(name, options, value, field) {
+      const control = select(options, value);
+      control.addEventListener("change", () => app.move({ [field]: control.value }));
+      return element("label", { class: "picker" }, element("span", {}, name), control);
     }
 
-    function curve(room) {
-      const lines = (found, other) => (found ?? []).map(one => ({ ...one, other, at: variants.findIndex(each => same(each.variant, one.variant)) })).filter(one => one.at >= 0)
+    function overview() {
+      const room = roomOf(), current = answer.descriptive, other = answer.other;
+      const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.6));
+      const split = room - needed >= 360, table = split ? needed : room;
+      const all = button(every ? text.fewer : text.more, () => app.move({ metrics: every ? null : "all" }), { class: "quiet", "data-action": "metrics" });
+      const compared = comparison(answer, { wide: least(variants) <= room, chosen, every, choose: one => app.move({ variant: written(one.variant) }) });
+      const own = current?.declared ?? Boolean(answer.metrics.length);
+      const question = current?.question;
+      const controls = !own && current?.questions.length > 1
+        ? pick(text.question, current.questions.map(name => [name, name]), question, "answer_question") : "";
+      const heading = question && other ? element("h2", {}, text.studyQuestion(state.record, question)) : "";
+      const body = own ? [apart(answer, state), compared, all] : [
+        element("p", { class: "note" }, text.netlabReadings),
+        ...readingTable(current?.descriptions ?? []),
+      ];
+      const plot = curve(answer.availability, variants, answer.bw_levels, split ? room - table - 32 : room,
+        { chosen, overlaid: other?.availability, other: state.versus });
+      const parts = element("div", { class: "overview" }, element("div", {}, controls, heading, ...body), plot);
+      if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
+      return [parts, other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
+        text.studyQuestion(state.record, question), text.studyQuestion(state.versus, other.question))] : [], leftOut(answer)];
+    }
+
+    function otherStudy(other, every, room) {
+      const name = state.versus, variant = state.other_variant;
+      const chosenOther = other.variants.find(one => written(one.variant) === variant);
+      const controls = element("div", { class: "choices" },
+        pick(text.itsQuestion, [["", text.chooseQuestion], ...other.questions.map(question => [question, question])], other.question ?? "", "other_question"),
+        other.variants.length > 1 ? pick(text.itsVariant, [["", text.allVariants], ...other.variants.map(one => [written(one.variant), one.label])],
+          variant ?? "", "other_variant") : "",
+      );
+      const unmatched = other.question && !other.matching.includes(other.question);
+      const unmatchedVariants = other.question && !unmatched ? [
+        ...variants.filter(one => !other.paired_variants.some(each => same(each, one.variant))).map(one => `${state.record} · ${one.label}`),
+        ...other.variants.filter(one => !other.paired_variants.some(each => same(each, one.variant))).map(one => `${name} · ${one.label}`),
+      ] : [];
+      const selected = chosenOther ? [chosenOther] : other.variants;
+      const otherMetrics = other.declared_metrics.map(metric => ({
+        ...metric, variants: metric.variants.filter(cell => selected.some(one => same(one.variant, cell.variant))),
+      }));
+      return element("section", { class: "other-study" },
+        element("h2", {}, other.question ? text.studyQuestion(name, other.question) : name),
+        controls,
+        !other.matching.length ? element("p", { class: "note" }, text.noMatchingQuestion) : unmatched ? element("p", { class: "note" }, text.differentQuestion) : "",
+        unmatchedVariants.length ? element("p", { class: "note" }, text.unmatchedVariants(unmatchedVariants.join(", "))) : "",
+        !other.question ? "" : other.declared
+          ? comparison({ ...other, other: null, metrics: otherMetrics, variants: selected },
+            { wide: least(selected) <= room, every, chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }) })
+          : element("div", {}, element("p", { class: "note" }, other.declared_metrics.length ? text.netlabQuestionReadings : text.netlabReadings),
+            ...readingTable(other.descriptions)),
+        curve(other.separate_availability, selected, other.bw_levels, room, { chosen: chosenOther, dashedOnly: true }),
+      );
+    }
+
+    function curve(found, variants, levels, room, { chosen, overlaid, other, dashedOnly = false }) {
+      const lines = (values, other) => (values ?? []).map(one => ({ ...one, other, at: variants.findIndex(each => same(each.variant, one.variant)) })).filter(one => one.at >= 0)
         .map(one => ({ ...one, name: variants[one.at].label, chosen: variants[one.at] === chosen }));
-      const all = [...lines(answer.availability, false), ...lines(answer.other?.availability, true)];
+      const own = lines(found, dashedOnly), beside = lines(overlaid, true);
+      const all = [...own, ...beside];
       if (!all.some(one => one.steps.length)) return "";
       const off = Math.max(...all.map(one => one.error));
-      return element("section", { class: "availability" }, element("h2", {}, text.curve.title), element("p", { class: "keys" }, ...lines(answer.availability, false).map(one => element("span", {}, swatch(one.at), one.name, over(one.runs))),
-          ...[...new Map((answer.other?.availability ?? []).map(one => [JSON.stringify(one.runs), one.runs])).values()].map(runs => element("span", {}, dashed(), text.otherRun, over(runs)))),
-        curves(all, answer.bw_levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(`${Number((100 * off).toPrecision(2))}%`)) : "");
+      return element("section", { class: "availability" }, element("h2", {}, text.curve.title),
+        element("p", { class: "keys" }, ...own.map(one => element("span", {}, swatch(one.at), one.name, over(one.runs))),
+          ...beside.map(one => element("span", {}, dashed(), `${other} · ${one.name}`, over(one.runs)))),
+        curves(all, levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(`${Number((100 * off).toPrecision(2))}%`)) : "");
     }
 
     function choiceOf(list, one) {

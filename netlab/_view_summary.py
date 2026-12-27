@@ -373,15 +373,31 @@ def _draw_losses(
     return view, [row["text"] for row in rows]
 
 
+def _placement_cases(
+    study: StaticStudy,
+) -> tuple[bool, list[Case], list[Case], Case | None]:
+    from .results import _takes_nothing
+
+    reference, *_ = judged = study.judged_cases
+    healthy = _takes_nothing(reference._study, reference.index)
+    weighted = [case for case in judged if case.weight > 0]
+    answered = [case for case in weighted if case.failure is None]
+    worst = (
+        max(answered, key=_lost, default=None)
+        if study.name is not None or not healthy
+        else None
+    )
+    return healthy, weighted, answered, worst
+
+
 def _placement_study(
     outcome: Outcome, study: StaticStudy, offsets: Mapping[int, int]
 ) -> tuple[dict, str]:
     from ._draws import draws_demand
     from .metrics.model import DRAWN_DEMAND, _placement_availability
-    from .results import _takes_nothing
 
     reference, *_ = judged = study.judged_cases
-    healthy_state = _takes_nothing(reference._study, reference.index)
+    healthy_state, weighted, answered, case = _placement_cases(study)
     view: dict = {
         **_fields(study, "name", "state"),
         "iterations": _integer(study.iterations),
@@ -423,12 +439,9 @@ def _placement_study(
             }
             text += _delay_text(case, worst_delay, delay, len(judged) > 1, not broken)
         parts.append(text)
-    weighted = [case for case in judged if case.weight > 0]
-    answered = [case for case in weighted if case.failure is None]
     named = study.name is not None
     # A replayed table can come from a network with failures.
     counts = named or not healthy_state
-    case = max(answered, key=_lost, default=None) if counts else None
     worst = None if case is None else _delivery(case)
     if reference.failure is not None:
         compared = [] if worst is None else [worst]
@@ -1260,6 +1273,120 @@ def _listed(part: Mapping) -> Iterator[str]:
         yield part["rest"]["text"]
 
 
+def _reported_time(outcome: Outcome) -> tuple[TimeRun | None, int, int]:
+    runs = [run for study in outcome.time_studies for run in study.runs if run.weight]
+    return _telling_run(runs), sum(not run.complete for run in runs), len(runs)
+
+
+def answer_readings(outcome: Outcome) -> list[dict]:
+    """Read the descriptive traffic measurements that NetLab reports for a question.
+
+    Each entry names its study and basis (healthy, worst, or first incomplete)
+    and carries exact quantities. None means a quantity was unavailable. Timed
+    entries also give the measured interval, horizon, and whether it is complete.
+    A question without an answer gives an empty list. No solve is performed.
+    """
+    if outcome.status != "answered":
+        return []
+    if outcome.type == "loss_over_time":
+        run, stopped, _ = _reported_time(outcome)
+        if run is None:
+            return []
+        state = _loss_state(run)
+        loss = loss_time(run)
+        zero = state["covers_time"] and not state["loses_traffic"]
+        return [
+            {
+                "study": run.study,
+                "state": [] if run.task is None else [json_value(run.task)],
+                "basis": "first_incomplete" if stopped else "worst",
+                "case": run.index,
+                "complete": run.complete,
+                **_fields(run, "covered", "horizon"),
+                "values": {
+                    "lost_volume": json_value(run.lost)
+                    if state["covers_time"]
+                    else None,
+                    "worst_loss": _exact(Fraction(0), run.rate_unit)
+                    if zero
+                    else loss and loss["most"],
+                    "time_with_loss": (
+                        _exact(Fraction(0), run.time_unit)
+                        if zero
+                        else loss["time"]
+                        if loss and loss["kind"] == "all"
+                        else None
+                    ),
+                    "convergence": json_value(run.convergence),
+                },
+            }
+        ]
+    if outcome.type == "max_flow":
+        return [
+            {
+                "study": study["name"],
+                "state": study["state"],
+                "basis": basis,
+                "complete": study["complete"],
+                "values": {"flow": item["flow"] if basis == "worst" else item},
+            }
+            for study in _flow(outcome)["studies"]
+            for basis in ("healthy", "worst")
+            if (item := study[basis]) is not None
+        ]
+    if outcome.type == "max_scale":
+        return [
+            {
+                "study": study.name,
+                **_fields(study, "state"),
+                "basis": "worst",
+                "case": None if case is None else case.index,
+                "complete": _fit(case) in {"largest", "every_multiple"},
+                "note": _scale_text(case),
+                "values": {
+                    "scale": None
+                    if case is None or case.scale is None
+                    else _exact(case.scale)
+                },
+            }
+            for study in outcome.static_studies
+            for case in (study.worst_scale_case,)
+        ]
+    if outcome.type not in {"placement", "replay"}:
+        return []
+    result = []
+    for study in outcome.static_studies:
+        if not study.judged_cases:
+            continue
+        healthy, judged, answered, worst = _placement_cases(study)
+        reference = study.judged_cases[0]
+        entries = (
+            (
+                "healthy",
+                reference if healthy and reference.failure is None else None,
+                True,
+            ),
+            ("worst", worst, len(judged) == len(answered)),
+        )
+        for basis, case, complete in entries:
+            if case is not None:
+                result.append(
+                    {
+                        "study": study.name,
+                        **_fields(study, "state"),
+                        "basis": basis,
+                        "case": case.index,
+                        "complete": complete,
+                        "values": {
+                            key: value
+                            for key, value in _delivery(case).items()
+                            if key in {"offered", "delivered", "lost"}
+                        },
+                    }
+                )
+    return result
+
+
 def _time(outcome: Outcome) -> dict:
     view, answer, details = _time_parts(outcome)
     return {**view, "text": [*answer, *details]}
@@ -1276,17 +1403,15 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[str], list[str]]:
         for study_index, study in enumerate(studies)
         for run_index, run in enumerate(study.runs)
     }
-    runs = [run for study in studies for run in study.runs if run.weight]
-    run = _telling_run(runs)
+    run, stopped, count = _reported_time(outcome)
     if run is None:
         return {"shown": None, "run_count": 0}, ["no answer: 0 draws"], []
-    stopped = [run for run in runs if not run.complete]
     line, state, names = loss_text(run), _loss_state(run), _time_causes(run)
     causes, omitted = names[:3], len(names[3:])
     role = "first_incomplete" if stopped else "worst"
-    if len(runs) > 1 and line != "no loss":
+    if count > 1 and line != "no loss":
         label = (
-            f"{len(stopped)} of {len(runs)} runs incomplete, first"
+            f"{stopped} of {count} runs incomplete, first"
             if role == "first_incomplete"
             else "worst"
         )
@@ -1334,8 +1459,8 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[str], list[str]]:
             else _fields(run.loads.limit, "reason", "value", "unit")
         ),
         "draw_seeds": [_integer(seed) for seed in outcome.failure_seeds],
-        "run_count": len(runs),
-        "incomplete_run_count": len(stopped),
+        "run_count": count,
+        "incomplete_run_count": stopped,
     }
     answer = [
         line,
