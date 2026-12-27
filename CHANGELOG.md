@@ -188,11 +188,11 @@ and with `random_failures` over time.
 - **Tables of `netlab screens`**: **BREAKING** a CSV has a column such as `p99 reason` after a
   metric that is missing in some rows, so read columns by name and not by position. The JSON
   of a table and of an export has `runs` with the number of records `used` and `planned`.
-- **Variants in a request**: **BREAKING** a selection that `netlab.views` or `netlab screens
-  study` returns names variants in `variant_keys` and leaves `variants` empty. A key keeps the
-  type of the value: `"\"20\""` is a text and `"20"` a number. Send a returned `table_query`
-  back as it is. A selection of your own can still use `variants`, but only `variant_keys`
-  tells such values apart.
+- **Variants in a request**: **BREAKING** a `table_query` that `netlab.views` or `netlab
+  screens study` returns for one variant selects it with `variant_keys`, and its `variants`
+  is empty. Send the query back as you received it. In a selection of your own `variants`
+  still works. Use `variant_keys` if your program can change the type of a value on the way,
+  as JSON in a browser turns `20.0` into `20`.
 - **Points of a distribution**: **BREAKING** Points in `distribution.series` from
   `netlab.views` and `netlab screens study` no longer have `at_or_above` and `above`. Use
   `curve_share` for the cumulative share in the direction that `distribution.curve` names,
