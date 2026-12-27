@@ -66,7 +66,7 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
   return element("section", { class: "study-equipment" },
     element("div", { class: "study-toolbar" }, ready.length > 1 ? segmented(words.shown,
       ready.map(id => ({ id, label: words[id] })), kind, choose) : "",
-    query ? button(text.studyRows.csv, () => download(query), { disabled: progress.running ? "" : null }) : ""),
+    query ? button(text.studyRows.csv, () => download(query), { disabled: progress.running || !download ? "" : null }) : ""),
     element("div", { class: "scroll" }, layout), grouped ? element("p", { class: "note" }, words.shared, " ",
       ...columns.filter(column => column.run).flatMap(column => [element("a", {
         href: table(column.run.table_query), title: words.lines,

@@ -90,14 +90,14 @@ export function mount(host, app) {
       return said;
     }
     const key = keyOf(state), kept = drawn?.key === key && !drawn.answer.other_revision;
-    if (kept) draw({ ...drawn, state, title,
+    if (kept) draw({ ...drawn, state, title, saveCsv: null, saveRows: null,
       map: state.variant === drawn.state.variant && state.tab === drawn.state.tab ? drawn.map : null });
     else if (drawn?.answer.other_revision || (drawn?.state.record === state.record ? drawn?.state.revision !== state.revision : state.record !== followed)) {
       drawn = null;
       host.replaceChildren(...title);
     }
     else if (drawn && (isRowsTab(state.tab) || isRowsTab(drawn.state.tab))) {
-      draw({ ...drawn, key, state, title, rows: null, saveRows: null, rowError: null, map: null });
+      draw({ ...drawn, key, state, title, rows: null, saveCsv: null, saveRows: null, rowError: null, map: null });
     }
     if (!state.record) { await visit(current(title, visit)); return; }
     const { files } = await visit.request("/results", {});
@@ -152,6 +152,10 @@ export function mount(host, app) {
       } catch (error) {
         if (!visit.signal.aborted) app.say(error.message);
       }
+    }
+    if (kept && beside) {
+      draw({ ...drawn, saveCsv });
+      await visit(showRows(drawn.answer));
     }
     const before = drawn?.state.record === state.record ? null : drawn?.answer;  // The same study, before its plan stood.
     let answer = null, took = 0, waited = false;
