@@ -60,8 +60,10 @@ edits, each run is saved to a new directory, and time questions with
   never taken from another answer. See
   [List failures](docs/python.md#list-failures-and-follow-one-over-time).
 - **Simulate** on the page of a case without a run over time shows the question that
-  it adds to the model, saves it after consent, runs it and opens the failure before,
-  during and after convergence with the forwarding tables. Undo restores the text.
+  it adds to the model and asks for an SPF delay that the model leaves out. When
+  NetLab-Sim has checked the question, it saves the model after consent, runs it and
+  opens the failure before, during and after convergence with the forwarding tables.
+  Undo restores the text.
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and

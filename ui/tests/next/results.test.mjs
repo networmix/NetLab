@@ -234,7 +234,7 @@ test("a refusal of the simulator is told, and a question of the file needs no ch
 
 test("a value that only the person knows is asked for, and what follows from it is asked again", async () => {
   const { asked, steps, proposal, turn } = proposing({ changes, required: [spf] });
-  await proposal.fill([NaN]);
+  await proposal.fill([undefined]);
   await proposal.fill([-1]);
   assert.deepEqual([steps, asked], [["needed", "needed"], []]);
   assert.equal(proposal.state.next.value(["domains", "all", "spf_delay"]), null);

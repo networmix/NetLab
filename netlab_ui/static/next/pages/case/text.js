@@ -11,7 +11,7 @@ export const text = {
   simulated: time => `${time} simulated`,
   simulate: {
     run: "Simulate", save: "Save and simulate", cancel: "Cancel", times: "Times of the simulation", time: "Time", value: "Value", from: "From", file: "Model", standard: "Default", of: "Of", many: n => `${n} places`, missing: "Not stated",
-    required: (label, target) => `${label} of ${target}`, unknown: "The model does not say it, and nobody else can know it", later: "–", again: "Check again",
+    required: (label, target) => `${label} of ${target}`, unknown: "The model has no value for it", later: "–", again: "Check again",
     steps: { needed: () => "Fill in what the model leaves out", asking: () => "Preparing the question…", checking: n => `The simulator checks the question… ${n} s`, ready: () => "" },
     adds: "Added to the model", exists: name => `The model already asks this in ${name}`, unsaved: "Your other changes to the model are saved too",
     noFile: "The model of this record is not in the project", other: name => `${name} has unsaved changes`, untitled: "The new model", tooLarge: "The model is too large to change here",

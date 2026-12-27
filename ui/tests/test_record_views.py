@@ -144,11 +144,13 @@ def test_a_missing_spf_delay_is_asked_for_and_the_check_is_a_request_of_its_own(
     tmp_path,
 ):
     path = tmp_path / "model.yaml"
-    timers = {"nodes": "**", "set": {"detection_time": 1, "fib_update_time": 1}}
+    times = {"detection_time": 1, "fib_update_time": 1, "local_repair": True}
+    timers = {"nodes": "**", "set": times}
     model = _MODEL | {
         "units": {"rate": "Gb/s", "time": "s", "resolution": 0.0009765625},
         "rules": [timers],
         "domains": {"group": {"domains": {"all": _MODEL["domains"]["all"]}}},
+        "demands": {"d": _MODEL["demands"]["d"] | {"rate": 3}},
     }
     cause = {"failure": "any", "effect": "down", "element": {"link": "one"}}
     path.write_text(yaml.safe_dump(model))
@@ -185,6 +187,10 @@ def test_a_missing_spf_delay_is_asked_for_and_the_check_is_a_request_of_its_own(
         again = ask(model)
         assert again["required"] == []
         assert ask(model, check=True) == {"question": again["question"]}
+        # NetLab has a question for more traffic too, and only the simulator refuses it.
+        assert ask(model | {"demands": _MODEL["demands"]})["changes"]
+        with pytest.raises(WorkspaceError, match="NetLab-Sim cannot limit traffic"):
+            ask(model | {"demands": _MODEL["demands"]}, check=True)
         workspace.cancel_inspection({"id": "left"})
         with pytest.raises(WorkspaceError, match="cancelled"):
             workspace.check_over_time(

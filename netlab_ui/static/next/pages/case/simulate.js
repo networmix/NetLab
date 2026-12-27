@@ -15,8 +15,8 @@ const settings = { outputs: { loads: true, cost_distribution: true, reference_co
 const said = (value, unit) => typeof value === "number" ? time(value, unit) : String(value);
 
 /** What the run will take from the file, and the lines that it adds there. A value that waits for the person is empty. */
-function preview({ answer, next, step }, unsaved) {
-  const lines = addedLines(next), open = step === "needed" || step === "asking";
+function preview({ answer, next }, unsaved) {
+  const lines = addedLines(next), open = answer.required.length > 0;
   const value = one => open && one.field === "horizon" && !one.stated ? words.later : one.value === null ? words.missing : said(one.value, one.unit);
   return [
     element("table", { class: "facts", "aria-label": words.times }, element("thead", {}, element("tr", {}, element("th", {}, words.time), element("th", {}, words.of), element("th", { class: "number" }, words.value), element("th", {}, words.from))),
@@ -57,7 +57,7 @@ export async function simulate(app, { ask, source }, title, visit) {
   let saved = { file, id, revision: draft.revision }, since = 0, clock = null, typing = null;
   const shown = element("div", {}), status = element("p", { class: "note check", role: "status" }), boxes = first.required.map(() => input({ inputmode: "decimal" }));
   const proposal = createProposal({ body, first, request: app.request, onChange });
-  const fill = () => proposal.fill(boxes.map(box => amount(box.value) ?? NaN));
+  const fill = () => proposal.fill(boxes.map(box => amount(box.value)));
   const sheet = dialog(title, form("simulate", [...first.required.map((one, i) => field(words.required(one.label, one.target), boxes[i], words.unknown, element("span", {}, one.unit))), shown, status],
     words.run, [button(words.cancel, () => sheet.close())], async () => {
       const { step, answer, next } = proposal.state;
@@ -86,11 +86,11 @@ export async function simulate(app, { ask, source }, title, visit) {
 
   function end() { clearTimeout(typing); clearInterval(clock); proposal.end(); }
   function onChange(state) {
-    const { step, next, problem, again } = state, tell = () => { status.textContent = words.steps[step](Math.round((Date.now() - since) / 1000)); };
+    const { step, next, problem, again } = state, tell = () => { status.textContent = words.steps[step](Math.round((performance.now() - since) / 1000)); };
     shown.replaceChildren(...preview(state, unsaved));
     clearInterval(clock);
-    since = Date.now();
-    if (step === "refused") status.replaceChildren(problem, " ", again ? button(words.again, fill, { class: "quiet" }) : ""); else tell();
+    since = performance.now();
+    if (step === "refused") status.replaceChildren(problem, " ", again ? button(words.again, fill, { class: "quiet" }) : button(words.model, () => { sheet.close(); app.open("model", { file }); }, { class: "quiet" })); else tell();
     if (step === "checking") clock = setInterval(tell, 1000);
     status.classList.toggle("problem", step === "refused");
     send.disabled = step !== "ready";

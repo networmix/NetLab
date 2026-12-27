@@ -412,6 +412,11 @@ that are not saved.
 `draft.opening` changes with every opening of a file. What waits for an answer compares it
 and stops when another file is open, because two files can have the same text.
 
+`Simulate` asks NetLab twice. `/preview/over-time` names the lines at once and the values that
+only a person knows, and `/preview/over-time/check` lets NetLab-Sim refuse the question. The
+check gives way to other reading, and the page ends it when a value changes or the dialog
+closes. `pages/case/proposal.js` keeps the order of both.
+
 `app.run(body, then)` starts a run of a saved file. The frame then follows it on every page,
 and opens the record when it is ready if the person is still where they pressed Run. `then`
 names a page to open in place of the results.
