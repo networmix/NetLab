@@ -66,7 +66,7 @@ def _named(view):
 def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     view = small.failures()
     (listed,) = view["lists"]
-    assert (listed["question"], listed["time_question"]) == ("static", "timed")
+    assert (listed["question"], listed["time_questions"]) == ("static", ["timed"])
     assert not listed["several_events"]
     assert (listed["kind"], listed["failures"]) == ("link", 4)
     assert _named(view) == [["A-B"], ["B-D"], ["A-C"], ["C-D"]]

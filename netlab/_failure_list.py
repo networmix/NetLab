@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import islice
 from json import dumps
@@ -138,6 +138,8 @@ class Failure:
     case: Case | None = None
     static: Loss | None = None
     timed: Followed | None = None
+    others: list[Followed] = field(default_factory=list)
+    """Runs of further questions with the same elements down."""
     stretch: Fraction | None = None
     """The path stretch that 99% of the delivered traffic stays within, if recorded."""
 
@@ -173,7 +175,7 @@ class FailureList:
     rate_unit: str
     healthy: Failure | None
     rows: list[Failure]
-    time_question: str | None = None
+    time_questions: list[str] = field(default_factory=list)
     time_unit: str | None = None
 
     @property
@@ -262,7 +264,7 @@ def _time_lists(question: str, outcome: Outcome) -> list[FailureList]:
                     run.rate_unit,
                     healthy,
                     [one for one in rows if one is not healthy],
-                    question,
+                    [question],
                     run.time_unit,
                 )
             )
@@ -284,11 +286,16 @@ def _join(listed: FailureList, removed: dict, timed: FailureList) -> bool:
         if start and twin.static and start.offered != twin.static.offered:
             return False
         pairs.append((twin, one.timed))
-    if not pairs:
+    # Questions about other failures of the list share its axis, one run for each.
+    if not any(twin.timed is None for twin, _ in pairs):
         return False
     for twin, followed in pairs:
-        twin.timed = followed
-    listed.time_question, listed.time_unit = timed.question, timed.time_unit
+        if twin.timed is None:
+            twin.timed = followed
+        else:
+            twin.others.append(followed)
+    listed.time_questions.append(timed.question)
+    listed.time_unit = timed.time_unit
     return True
 
 
@@ -314,8 +321,7 @@ def gather(run: Run) -> list[FailureList]:
         # Of several studies with these failures, the one with the same name comes first.
         order = sorted(static, key=lambda one: one[0].name != listed.name)
         joined = any(
-            one.time_question is None and _join(one, removed, listed)
-            for one, removed in order
+            _join(one, removed, listed) for one, removed in order
         )
         if not joined:
             apart.append(listed)

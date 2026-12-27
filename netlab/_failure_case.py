@@ -476,12 +476,11 @@ class Failures:
             return listed, listed.at(cast(int, case))
         for listed in self.lists:
             for one in listed.failures:
-                timed = one.timed
-                if timed is not None and (
-                    timed.question,
-                    timed.study,
-                    timed.position,
-                ) == (question, study, run):
+                if any(
+                    (each.question, each.study, each.position) == (question, study, run)
+                    for each in (one.timed, *one.others)
+                    if each is not None
+                ):
                     return listed, one
         raise ValueError(f"{question}: study {study} has no run {run}")
 
@@ -672,7 +671,7 @@ class Failures:
                     "type": one.type,
                     "kind": self._named(one)["kind"],
                     "failures": len(one.rows),
-                    "time_question": one.time_question,
+                    "time_questions": one.time_questions,
                     "several_events": one.several_events,
                     "units": {"rate": one.rate_unit, "time": one.time_unit},
                     "healthy": None
@@ -862,8 +861,10 @@ class Failures:
             "study": part.study,
             "run": part.position,
             "part": part.period is not None,
+            "several_events": not part.one_state,
             "events": self._events(part),
             "history": course.events(),
+            "loss_recorded": part.recorded,
             "start": _number(course.start),
             "end": _number(course.end),
             "complete": course.timed.complete,
@@ -940,6 +941,7 @@ class Failures:
         return view | {
             "loads": self._loads_view(loads),
             "loads_recorded": case.has_loads,
+            "can_compute_loads": loads is None,
             "down": self._down(self.topology.with_case(case), case.causes),
         }
 
@@ -1151,6 +1153,7 @@ class Failures:
             "places": course.places(when),
             "loads": loads,
             "loads_recorded": loads is not None,
+            "can_compute_loads": False,
             "down": self._down(moment.overlay(self.topology), moment.causes),
         }
 

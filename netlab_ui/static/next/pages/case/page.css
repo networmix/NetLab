@@ -75,6 +75,13 @@ span.go { opacity: .45; }
 .late-4 { background: color-mix(in srgb, var(--lost) 80%, var(--surface)); }
 .late-5 { background: var(--lost); }
 .lasting { background: var(--lost-more); }
+.case .full { background: var(--capacity); }
+.case .history { margin: var(--space-2) 0; }
+.case .history summary { cursor: pointer; }
+.case .history .number { width: 1%; padding-right: var(--space-4); text-align: start; white-space: nowrap; }
+.case .find { display: flex; gap: var(--space-3); align-items: center; margin-bottom: var(--space-3); }
+.case .find input { width: min(240px, 100%); }
+.case .find .note { margin: 0; }
 
 @media (max-width: 1199px) {
   .case { display: block; }

@@ -10,10 +10,11 @@ export const text = {
   runs: { name: n => `Run ${n}`, highest: "Highest loss at one time", lost: value => `${value} lost at one time` },
   healthy: "No failure", upTo: value => `up to ${value}`, lossIn: (n, all) => `in ${n} of ${many(all, "failure")}`,
   change: (more, less, all) => `higher in ${more}, lower in ${less} of ${many(all, "failure")}`,
-  unfinished: n => `${many(n, "run")} ended earlier`, notTimed: "Not simulated", unmoved: "–", unknown: "Not known",
+  unfinished: n => `${many(n, "run")} ended earlier`, notTimed: "Not simulated", notRecorded: "Not recorded", unsettled: "longer than simulated", unmoved: "–",
   loss: (after, during) => during === null ? `${after} lost` : `${after} lost, ${during} during convergence`,
   moving: (during, time) => `${during} lost during convergence, ${time}`,
   key: { healthy: "without failures", after: "after convergence", more: "added by rerouting", during: "during convergence" },
+  times: value => `${Number(Number(value).toPrecision(3))}×`,
   fullest: "Fullest link", find: "Find a failure", found: n => many(n, "failure"), nothing: "Nothing found",
   rest: (n, most) => `${many(n, "more failure")}, up to ${most}`, all: "Show all", between: (a, b) => `${a} – ${b}`,
 };
