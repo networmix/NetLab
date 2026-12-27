@@ -376,7 +376,7 @@ export function mount(host, app) {
         app.move({ ...demandAddress(update.leaf), node: update.node, tab: "path", layer: null, at: (beside(instants(), update.at, -1) ?? instants()[0]).exact, event: null });
       },
     }) : null;
-    scene = { top: element("div", {}), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }), mapRoom: element("div", { class: "map-room" }) };
+    scene = { top: element("div", { class: "case-top" }), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }), mapRoom: element("div", { class: "map-room" }) };
     host.replaceChildren(scene.top, element("div", { class: failure.time ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? "", failure.time && !failure.time.loss_recorded ? element("p", { class: "note" }, text.chart.unknown) : ""), scene.mapRoom,
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }

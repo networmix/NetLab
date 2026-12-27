@@ -1,7 +1,7 @@
 // Where the marks of a drawing stand, and what brings a line between near marks into sight.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cameraFor } from "../../../netlab_ui/static/map/geo.js";
+import { cameraFor, clearOf } from "../../../netlab_ui/static/map/geo.js";
 import { arrange } from "../../../netlab_ui/static/map/layout.js";
 
 const items = names => names.map(name => ({ key: name, name, label: name })), between = pairs => pairs.map(([a, b]) => ({ a: { key: a }, b: { key: b } }));
@@ -45,4 +45,13 @@ test("a map moves to what is chosen only when it cannot be seen", () => {
   const wide = cameraFor({ ...camera, scale: 5 }, [[0, 100], [500, 100]], 800, 400);
   assert.deepEqual([seen(wide, [0, 100])[0], seen(wide, [500, 100])[0]].map(Math.round), [60, 740], "both ends of a long line");
   assert.equal(cameraFor(camera, [[100, 100], [100, 100]], 800, 400), camera, "ends at one point stay together");
+});
+
+test("marks move away from the buttons at the bottom right", () => {
+  const boxes = [[600, 330, 790, 390]], at = (x, y) => ({ x, y, reach: 10 });
+  assert.deepEqual(clearOf([at(100, 100), at(620, 200)], boxes, 800, 400), [0, 0], "nothing is covered");
+  assert.deepEqual(clearOf([at(700, 350)], boxes, 800, 400), [0, -34], "up is the shorter way");
+  assert.deepEqual(clearOf([at(610, 380)], boxes, 800, 400), [-24, 0], "to the left is the shorter way");
+  assert.deepEqual(clearOf([at(700, 350), at(300, 20)], boxes, 800, 400), [-114, 0], "a mark at the top stays in the window");
+  assert.deepEqual(clearOf([at(900, 350)], boxes, 800, 400), [0, 0], "a mark outside the window does not move the map");
 });

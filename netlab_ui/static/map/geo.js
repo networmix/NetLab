@@ -22,6 +22,21 @@ export function cameraFor(camera, points, width, height) {
   return x === camera.x && y === camera.y ? camera : { x, y, scale };
 }
 
+/**
+ * How far to move the marks { x, y, reach } of a window, so that those in it do not lie under the boxes [left, top, right, bottom]
+ * at its bottom right. Up or to the left: the way that leaves fewer covered, then fewer outside, then the shorter one.
+ */
+export function clearOf(marks, boxes, width, height) {
+  const inside = marks.filter(({ x, y }) => x >= 0 && x <= width && y >= 0 && y <= height);
+  const covers = ({ x, y, reach }, [dx, dy]) => boxes.some(([left, top, right, bottom]) => x + dx + reach > left && x + dx - reach < right && y + dy + reach > top && y + dy - reach < bottom);
+  const hidden = inside.filter(one => covers(one, [0, 0]));
+  if (!hidden.length) return [0, 0];
+  const past = (axis, side) => Math.min(...boxes.map(box => box[side])) - Math.max(...hidden.map(one => one[axis] + one.reach)) - 4;
+  const ways = [[0, 0], [0, past("y", 1)], [past("x", 0), 0]].map(by => ({
+    by, covered: marks.filter(one => covers(one, by)).length, lost: inside.filter(({ x, y }) => x + by[0] < 0 || y + by[1] < 0).length, far: Math.abs(by[0] + by[1]) }));
+  return ways.sort((a, b) => a.covered - b.covered || a.lost - b.lost || a.far - b.far)[0].by;
+}
+
 /** Where the map begins, so that its side lies in the widest gap between the places. Zero is the usual map, from the date line. */
 export function sideOf(spots) {
   const xs = [...new Set(spots.map(spot => project(spot)[0]))].sort((a, b) => a - b);

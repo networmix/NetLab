@@ -130,7 +130,11 @@ span.go { opacity: .45; }
 }
 @media (max-width: 599px) {
   .case { padding: var(--space-3) var(--space-4); }
-  .case .figures { gap: var(--space-2) var(--space-6); }
+  .case .figures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); }
+  /* The arrows stand beside the way back. */
+  .case-top { position: relative; }
+  .case-top:has(.head .walk) > .up { min-height: var(--control); }
+  .case .head .walk { position: absolute; top: 0; right: 0; }
   .map-room, .scene.static .map-room { height: 420px; }
   .parts a { padding: 0 var(--space-2); }
 }

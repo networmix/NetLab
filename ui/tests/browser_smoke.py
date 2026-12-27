@@ -2864,13 +2864,9 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
             expect(case.locator("svg.drawing .chosen")).to_have_count(0)
             cross = case.locator("svg.drawing .broken")
             for closer in (False, True):
-                if closer and width < 600:
-                    # The buttons stand below a low map and cover nothing of it.
+                if closer:
+                    # The map moves if its middle leaves the cross under the buttons.
                     case.get_by_role("button", name="Zoom in", exact=True).click()
-                elif closer:
-                    # The button keeps the middle of the map, the wheel this point.
-                    cross.hover()
-                    page.mouse.wheel(0, -200)
                 cross.scroll_into_view_if_needed()
                 expect(cross).to_be_in_viewport(ratio=1)
                 box = cross.bounding_box()

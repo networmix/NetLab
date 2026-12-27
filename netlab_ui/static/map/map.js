@@ -6,7 +6,7 @@ import { button, element, keepFocus, openMenu } from "../frame/controls.js";
 import { svgElement as svg } from "../dom.js";
 import { placeLabels, planes, shortName } from "../network-layout.js";
 import { indexModel, level, opened } from "../editing/levels.js";
-import { arcOf, cameraFor, loadLand, onMap, outline, partsOf, project, sideOf, unproject } from "./geo.js";
+import { arcOf, cameraFor, clearOf, loadLand, onMap, outline, partsOf, project, sideOf, unproject } from "./geo.js";
 import { arrange, diagramUsesGrid, edgeStubs } from "./layout.js";
 import { coloring, colorsOf, overlaysOf } from "./layers.js";
 import { aside, length, pathOf, pointAt, trimmed } from "./lines.js";
@@ -120,6 +120,17 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     if (isLow()) return [];
     const { left, top } = viewport.getBoundingClientRect();
     return [credit, tools].map(one => one.getBoundingClientRect()).map(box => [box.left - left, box.top - top, box.right - left, box.bottom - top]);
+  }
+  /** Zooms in on the middle. The map then moves if that brought a mark or a cross under the credit or the buttons. */
+  function zoomIn() {
+    zoomBy(1.6);
+    const crosses = [...marks.querySelectorAll(".broken circle")].map(one => ({ x: Number(one.getAttribute("cx")), y: Number(one.getAttribute("cy")), reach: 10 }));
+    const [dx, dy] = clearOf([...spots.values(), ...crosses], covered(), width, height);
+    if (!dx && !dy) return;
+    camera.x -= dx / camera.scale;
+    camera.y -= dy / camera.scale;
+    clamp();
+    draw();
   }
   function fit() {
     moved = false;
@@ -367,7 +378,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const sign = (label, mark, run) => button(mark, run, { title: label, "aria-label": label });
     keepFocus(tools, () => tools.replaceChildren(
       ...colorsOf(network, state).length || overlaysOf(network).length ? [button(text.layers.title, layersMenu, { class: "layers-button", "aria-haspopup": "menu" })] : [],
-      ...map ? [sign(text.zoomIn, "+", () => zoomBy(1.6)), sign(text.zoomOut, "−", () => zoomBy(1 / 1.6)), sign(text.fit, "⤢", () => { sought = false; fit(); draw(); })] : []));
+      ...map ? [sign(text.zoomIn, "+", zoomIn), sign(text.zoomOut, "−", () => zoomBy(1 / 1.6)), sign(text.fit, "⤢", () => { sought = false; fit(); draw(); })] : []));
   }
 
   function drawCrumbs() {
