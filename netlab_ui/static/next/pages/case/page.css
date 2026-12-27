@@ -30,8 +30,8 @@ span.go { opacity: .45; }
 .timeline .update:is(:hover, :focus-visible) .row { fill: var(--hover); }
 .timeline .chosen .row { fill: var(--accent-light); }
 .timeline .tail { fill: var(--ink); font-size: var(--text-small); }
-.timeline .foot { display: flex; gap: var(--space-4); align-items: center; margin-top: var(--space-2); }
-.timeline .foot button { flex: none; white-space: nowrap; }
+.timeline .more { display: flex; gap: var(--space-4); align-items: center; margin-top: var(--space-2); }
+.timeline .more button { flex: none; white-space: nowrap; }
 .case .cause-down { fill: var(--lost); background: var(--lost); }
 .case .cause-loop { fill: var(--loop); background: var(--loop); }
 .case .cause-no_route { fill: var(--lost-path); background: var(--lost-path); }

@@ -15,7 +15,7 @@
 .warnings { margin-bottom: var(--space-4); padding: var(--space-2) var(--space-4); border: 1px solid var(--warn-line); border-radius: var(--round); background: var(--warn-light); overflow-wrap: anywhere; }
 .warnings summary { cursor: pointer; }
 .failures { margin-top: var(--space-8); }
-.figures { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-12); margin: var(--space-3) 0 var(--space-4); }
+:is(.results, .case) .figures { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-12); margin: var(--space-3) 0 var(--space-4); }
 .find { display: flex; gap: var(--space-3); align-items: center; margin-bottom: var(--space-3); }
 .find input { width: min(320px, 100%); }
 .losses .bars { width: 45%; padding-right: 0; }
@@ -38,5 +38,5 @@
   .results { padding: var(--space-4); }
   .results :is(th, td) { padding-right: var(--space-3); }
   .losses .bars { display: none; }
-  .figures { gap: var(--space-3) var(--space-6); }
+  .results .figures { gap: var(--space-3) var(--space-6); }
 }

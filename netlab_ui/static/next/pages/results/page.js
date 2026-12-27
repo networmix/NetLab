@@ -148,9 +148,9 @@ export function mount(host, app) {
     if (!await visit(openRecord(app, host, record, visit))) return;
     const file = record ? await visit(app.files.find(record, visit)) : null;
     if (file?.kind !== "run") {
-      const { job } = app.files.project, part = id => element("a", { href: app.href(id, { record }) }, text[id]);
+      const { job } = app.files.project, part = (page, name) => element("a", { href: app.href(page, { record }) }, name);
       // A study that is still computed has no plan yet.
-      const parts = file?.kind === "plan" ? [part("study"), part("tables")] : (record ? holds(job, record) : isStudy(job)) ? [part("study")] : [];
+      const parts = file?.kind === "plan" ? [part("study", text.study), part("tables", text.tables)] : (record ? holds(job, record) : isStudy(job)) ? [part("study", text.study)] : [];
       host.replaceChildren(...parts.length ? [element("nav", { class: "parts" }, ...parts)] : [], runs());
       return;
     }

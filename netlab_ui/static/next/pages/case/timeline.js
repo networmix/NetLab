@@ -62,7 +62,7 @@ export function createTimeline({ course, healthy, unit, onTime, onPick, onStep }
     root.append(marker);
     drag(reach, root);
     const looks = Object.keys(text.looks).filter(look => shown.some(update => update.steps.some(step => lookOf[step.kind] === look)));
-    keepFocus(node, () => node.replaceChildren(root, element("div", { class: "foot" }, updates.length > few ? button(all ? text.chart.fewer : text.chart.more(updates.length - few), () => { all = !all; draw(); }, { class: "quiet" }) : "",
+    keepFocus(node, () => node.replaceChildren(root, element("div", { class: "more" }, updates.length > few ? button(all ? text.chart.fewer : text.chart.more(updates.length - few), () => { all = !all; draw(); }, { class: "quiet" }) : "",
       element("p", { class: "key" }, ...used.map(cause => element("span", {}, swatch(causeLook(cause)), causeName(cause))), ...healthy > 0 ? [element("span", {}, swatch("healthy"), text.chart.healthy)] : [],
         ...looks.map(look => element("span", {}, swatch(look), text.looks[look]))))));
     place();
