@@ -541,4 +541,5 @@ def test_the_summary_names_the_largest_gap_of_a_plan(tmp_path):
     # Without meshes there is nothing to record.
     del document["domains"]["net"]["meshes"]
     path.write_text(yaml.safe_dump(document))
-    assert len(answer_text(run(nm.read_model(path), names="fit"), "fit")) == 1
+    plain = answer_text(run(nm.read_model(path), names="fit"), "fit")
+    assert not any("plan" in line for line in plain)

@@ -99,6 +99,8 @@ def _key(value: object) -> str:
 
 
 def _packages() -> dict:
+    import netgraph_core
+
     packages: dict = {"python": sys.version, "platform": sys.platform}
     for name in (
         "netlab",
@@ -129,7 +131,6 @@ def _packages() -> dict:
         "netlab_topogen",
         "ngraph",
         "netgraph_core",
-        "_netgraph_core",
     ):
         spec = find_spec(name)
         if spec is None or spec.origin is None:
@@ -147,6 +148,10 @@ def _packages() -> dict:
             )
         else:
             packages[name + "-files"] = _hash_file(root)
+    # Core's extension can lie outside its package.
+    packages["netgraph_core-extensions"] = [
+        _hash_file(Path(path)) for path in netgraph_core.import_files()[1:]
+    ]
     return packages
 
 
