@@ -248,7 +248,6 @@ def _expand(
     sources: dict,
     limit: int | None,
     owners: dict[str, _Path] | None,
-    upto: int | None,
 ) -> tuple[dict, list, dict[tuple[int, str], str]]:
     with _section_places(doc, (), sources):
         start = bind_sections({**root, "vars": values})
@@ -308,8 +307,6 @@ def _expand(
     def reference(index: int, key: str, value: str) -> str:
         written_paths[index, key] = value
         target = Path(doc.place().source).parent / value
-        if upto is not None and index >= upto:
-            return str(target)
         try:
             return str(binding.require(target))
         except _AccessError as exc:
@@ -381,7 +378,9 @@ def _settings(
         else:
             if isinstance(boundary, dict) and boundary.keys() == {"step"}:
                 boundary = settings["shared_through"] = boundary["step"]
-            if [next(iter(s)) for s in recipe].count(boundary) != 1:
+            if [
+                next(iter(s)) for s in recipe if isinstance(s, dict) and len(s) == 1
+            ].count(boundary) != 1:
                 _fail(
                     doc,
                     "Expected a unique recipe boundary",
@@ -466,6 +465,7 @@ class StudyFile:
     _inputs: _Grant | None
     _input_max_bytes: int | None
     _source: bytes
+    _recipe_partial: bool = False
 
     @property
     def jobs(self) -> Iterator[ModelJob]:
@@ -859,12 +859,18 @@ def read_study_file(
                 ),
             )
         )
-    recipe = root.pop("recipe", [])
+    full_recipe = root.pop("recipe", [])
+    if _recipe_upto is not None and _recipe_upto > len(full_recipe):
+        raise ValueError(
+            f"Step {_recipe_upto} is beyond this {len(full_recipe)}-step recipe"
+        )
+    partial = _recipe_upto is not None and _recipe_upto < len(full_recipe)
+    recipe = full_recipe[:_recipe_upto]
     _check_recipe(doc, path.stem, recipe, definitions)
     study = _mapping(doc, ("study",), root.pop("study", {}))
     defaults = _variables(doc, ("vars",), root.pop("vars", {})) if not plain else {}
     axes, owners = _axes(doc, study.pop("vars", {}), defaults)
-    settings, options = _settings(doc, study, axes, recipe)
+    settings, options = _settings(doc, study, axes, full_recipe)
 
     from .plan import _report_record
 
@@ -895,8 +901,7 @@ def read_study_file(
                         values,
                         sources,
                         max_rows,
-                        owners if number == 1 else None,
-                        _recipe_upto,
+                        owners if number == 1 and not partial else None,
                     )
             except Refused as exc:
                 if not coordinates or any(
@@ -932,5 +937,5 @@ def read_study_file(
             )
 
     return StudyFile(
-        doc, sha, definitions, settings, rows, inputs, input_max_bytes, data
+        doc, sha, definitions, settings, rows, inputs, input_max_bytes, data, partial
     )

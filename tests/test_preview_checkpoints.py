@@ -34,6 +34,26 @@ def test_preview_prefix_zero_and_grants(tmp_path):
         preview(job, inputs=(recipe,))
 
 
+def test_preview_only_checks_step_names_in_the_prefix(tmp_path):
+    recipe = tmp_path / "draft.yaml"
+    recipe.write_text(
+        "recipe:\n  - add: {network: {nodes: {A: {}}}}\n  - unfinished: {}\n"
+    )
+    job = ModelJob("draft", {}, tmp_path / "out", recipe=recipe, names=("later",))
+    assert tuple(preview(job, upto=1).nodes.addresses) == ("A",)
+    with pytest.raises(InputError, match="unfinished"):
+        preview(job, upto=2)
+
+
+def test_preview_validates_selected_questions_at_the_full_recipe(tmp_path):
+    job = ModelJob(
+        "draft", {}, tmp_path / "out", recipe=(_add("A"),), names=("absent",)
+    )
+    assert tuple(preview(job, upto=0).nodes.addresses) == ()
+    with pytest.raises(InputError, match="absent"):
+        preview(job, upto=1)
+
+
 def test_preview_reuses_only_verified_prefix(tmp_path):
     source = tmp_path / "add.yaml"
     source.write_text("network: {nodes: {B: {}}}\n")
