@@ -11,7 +11,7 @@ from shutil import copyfile
 from signal import SIGSTOP
 from subprocess import PIPE, Popen, TimeoutExpired
 from sys import executable, platform
-from threading import Event
+from threading import Event, Thread
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -1073,6 +1073,59 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
             {"c": 2, "design": "large"},
         ]
         assert view["row"] == 3
+        assert workspace.preview_row({"text": text, "row": 1}) == {"study": True}
+        made = (
+            "physical: {A: {attrs.kind: metro}}\n"
+            "recipe: [{sites: {pops: $pops, dc_at: []}}]\n"
+            "study: {vars: {pops: [1, nothing]}}\n"
+        )
+        assert workspace.preview_drawing({"text": made})["rows"]
+        assert workspace.preview_row({"text": made, "row": 0})
+        with pytest.raises(WorkspaceError, match="pops"):
+            workspace.preview_row({"text": made, "row": 1})
+    finally:
+        workspace.close()
+
+
+def test_a_row_in_the_background_gives_way_to_a_question(tmp_path):
+    workspace = open_workspace(tmp_path)
+    started, stopped = Event(), []
+
+    def background():
+        with workspace._reading(background=True) as stop:
+            started.set()
+            stopped.append(stop.wait(20))
+
+    thread = Thread(target=background)
+    try:
+        thread.start()
+        assert started.wait(5)
+        with pytest.raises(WorkspaceError) as refused:
+            workspace.preview_row({"text": "network: {nodes: {A: {}}}\n", "row": 0})
+        assert refused.value.code == "busy"
+        assert not stopped
+        text = "network: {nodes: {A: {}}}\n"
+        assert workspace.preview_drawing({"text": text})["nodes"]
+        assert stopped == [True]
+    finally:
+        thread.join(20)
+        workspace.close()
+
+
+def test_a_drawing_has_the_warnings_of_its_model(tmp_path):
+    text = "components: {R: {power: 100, power_max: 50}}\nnetwork: {nodes: {A: {}}}\n"
+    workspace = open_workspace(tmp_path)
+    try:
+        view = workspace.preview_drawing({"text": text})
+        (warning,) = view["warnings"]
+        assert warning["message"] == (
+            "Component 'R' has typical power 100 W above maximum 50 W"
+        )
+        assert warning["place"]["source"] == view["source"]
+        assert (warning["place"]["line"], warning["place"]["key_path"][-1]) == (
+            1,
+            "power_max",
+        )
     finally:
         workspace.close()
 

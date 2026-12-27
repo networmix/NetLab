@@ -58,3 +58,27 @@ test("only the answer about the newest text reaches the page", async () => {
   await tick();
   assert.equal(waiting.length, 2, "an answered text is not asked again");
 });
+
+test("the other runs of a study are built in the background, again after a stop, until the text changes", async () => {
+  const asked = [], told = [];
+  let text = "a: 1";
+  const refuse = (message, more) => Object.assign(new Error(message), more);
+  const answers = { 1: [refuse("stopped", { code: "cancelled" }), {}], 2: [refuse("bad", { issues: [{ message: "bad", places: [] }] })], 3: [new Promise(() => {})] };
+  const request = async (path, { row }) => {
+    if (path === "/preview/drawing") return { rows: [0, 1, 2, 3] };
+    asked.push([text, row]);
+    const said = text === "a: 1" ? answers[row].shift() : {};
+    if (said instanceof Error) throw said;
+    return said;
+  };
+  const check = createCheck(request, () => ({ text, id: null, revision: null, row: 0, files: [] }), { onWait() {}, onAnswer() {}, onRow: (row, issue) => told.push([text, row, issue?.message ?? null]) });
+  const tick = () => new Promise(done => setTimeout(done, 20));
+  check.start();
+  await tick();
+  assert.deepEqual(asked, [["a: 1", 1], ["a: 1", 1], ["a: 1", 2], ["a: 1", 3]]);
+  assert.deepEqual([told, check.waiting], [[["a: 1", 1, null], ["a: 1", 2, "bad"]], false]);
+  text = "a: 2";
+  check.start();
+  await tick();
+  assert.deepEqual(told.slice(2), [["a: 2", 1, null], ["a: 2", 2, null], ["a: 2", 3, null]]);
+});

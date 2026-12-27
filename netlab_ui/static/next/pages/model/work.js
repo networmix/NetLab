@@ -10,16 +10,17 @@
 //   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
 import { button, element, keepFocus, select } from "../../frame/controls.js";
 import { Draft } from "../../editing/draft.js";
-import { levelOf, opened } from "../../editing/levels.js";
+import { opened } from "../../editing/levels.js";
+import { linksOver } from "../../editing/routes.js";
 import { emptyAnswer, modelView } from "../../editing/view.js";
 import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
-import { drawnOf } from "../../map/objects.js";
+import { drawnOf, placeOf } from "../../map/objects.js";
 import { wireKey } from "../../map/network.js";
 import { axesOf, rowLike, runsOf } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
 import { createCard } from "./card.js";
-import { showChanges } from "./changes.js";
+import { showChanges, showWarnings } from "./changes.js";
 import { createCheck } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
@@ -99,6 +100,8 @@ export function createWork(host, app) {
       back = left() === "outline" || back;
       app.move({ select: `record:${address}`, ...wide.matches ? {} : { left: null } }, { replace: true });
     },
+    /** What NetLab refuses in a variant that is not on the screen, or null. */
+    refusedIn: (axis, option) => [...built].find(([at, issue]) => issue && desk.view.rows[at]?.coordinates[axis] === option)?.[1].message ?? null,
     /** Draws a variant of a comparison, with the other comparisons as they are. */
     showVariant(axis, option) {
       const { rows } = desk.view, wanted = { ...rows[row]?.coordinates, [axis]: option }, at = rows.findIndex(({ coordinates }) => Object.entries(wanted).every(([name, value]) => coordinates[name] === value));
@@ -110,7 +113,7 @@ export function createWork(host, app) {
     go(at) { app.move({ at: at.join("/"), select: null }); },
     /** Shows an object at the level where it stands by itself. */
     find(object) {
-      const path = object.kind === "node" ? map.index.byName.get(object.address).trail : object.address.split("/").map(step => `>${step}`), at = opened(map.index, levelOf(path));
+      const at = opened(map.index, placeOf(map.index, object));
       app.move({ at: at.join("/"), select: writeObject(object) });
       const spot = drawnOf(map.level, object)?.spot;
       if (spot && !at.length) map.look(spot);
@@ -130,8 +133,8 @@ export function createWork(host, app) {
       forms.close();
       if (at.join("/") !== (state().at ?? "")) desk.go(at);
     },
-    onLayer: ({ color, hidden }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() }, { replace: true }),
-    edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.close(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
+    onLayer: ({ color, hidden, stacked }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() || null, stacked: stacked ? "1" : null }, { replace: true }),
+    edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
   });
   desk.compare = createCompare(desk);
   const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk), record = createRecord(desk), outline = createOutline(listHost, desk);
@@ -140,10 +143,13 @@ export function createWork(host, app) {
   loadFields().then(found => { desk.schema = found; desk.repaint(); }, error => app.say(error.message));
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
+  let built = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
   const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file) }), {
     onWait: () => app.refresh(),
+    onRow(at, issue) { built.set(at, issue); if (issue) paint(); else app.refresh(); },
     onAnswer({ answer, issues: said }) {
       valid = !said;
+      built = new Map();
       refusals = said ?? [];
       if (answer) {
         const first = whole || !desk.view.nodes.length && !desk.view.places.length;
@@ -154,7 +160,7 @@ export function createWork(host, app) {
         // The page draws the variant that a person chose, also when it has another number now.
         if (next !== row) queueMicrotask(() => app.move({ row: next ? String(next) : null }, { replace: true }));
         desk.partial = upto() !== null;
-        map.replace(answer, { whole: first });
+        map.replace(answer, { whole: first, read: desk.view });
         if (wanted) { const next = wanted; wanted = null; desk.select(next); }
       }
       map.lock(!valid || readOnly());
@@ -219,7 +225,7 @@ export function createWork(host, app) {
     const chosen = readOnly() ? null : readObject(state().select), panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
     const object = valid && chosen?.kind !== "record" ? chosen : null, drawn = object && drawnOf(map.level, object);
     map.select(drawn ? object : null);
-    const over = drawn?.links?.flatMap(link => link.over) ?? [], held = drawn?.cables ? desk.view.links.filter(link => drawn.cables.some(cable => link.over.includes(cable.id))).map(link => link.key) : [];
+    const over = drawn?.links ? desk.view.cables.filter(cable => linksOver(desk.view, cable.id).some(({ link }) => drawn.links.includes(link))).map(cable => cable.id) : [], held = drawn?.cables?.flatMap(cable => linksOver(desk.view, cable.id).map(({ link }) => link.key)) ?? [];
     map.mark([...over, ...held]);
     const start = !drawn && !panel && valid && !readOnly() && !source.text.trim();
     side.hidden = !drawn && !panel && !start;
@@ -255,6 +261,7 @@ export function createWork(host, app) {
     page.classList.toggle("with-outline", beside === "outline");
     page.classList.toggle("with-text", beside === "yaml");
     map.layer(now.color === "none" ? null : now.color);
+    map.overlays({ hidden: now.hide?.split(",") ?? [], stacked: now.stacked === "1" });
     map.diagram(now.view === "diagram");
     map.open(now.at ? now.at.split("/") : []);
     check.start();
@@ -267,6 +274,15 @@ export function createWork(host, app) {
     await check.settled();
     return !valid || !desk.partial ? present() : { ...present(), valid: await check.refusal(source.text) === null };
   };
+
+  const rowName = at => { const { coordinates, name } = desk.view.rows[at]; return Object.values(coordinates).join(", ") || name; };
+  /** The state of the runs that are not on the screen. */
+  function variants() {
+    const all = desk.view.rows.length, bad = [...built].filter(([at, issue]) => issue && desk.view.rows[at]), left = all - 1 - built.size;
+    if (!valid || all < 2 || desk.partial) return [];
+    return [...bad.slice(0, 1).map(([at, issue]) => button(text.status.variant(rowName(at)), () => app.move({ row: at ? String(at) : null }, { replace: true }), { class: "quiet problem", title: issue.message })),
+      ...bad.length > 1 ? [element("span", { class: "problem" }, text.more(bad.length - 1))] : [], ...left > 0 ? [element("span", {}, text.status.built(built.size + 1, all))] : []];
+  }
 
   return {
     show,
@@ -288,6 +304,8 @@ export function createWork(host, app) {
       const said = valid ? [...counts, ...counts.length ? after : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
       return [...[...said, ...check.waiting ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one)),
+        ...variants(),
+        valid && desk.view.warnings.length ? button(text.warnings.count(desk.view.warnings.length), () => showWarnings(desk.view.warnings, desk.view.source, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
         draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : ""];
     },
   };

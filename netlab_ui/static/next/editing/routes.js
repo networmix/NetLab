@@ -18,6 +18,35 @@ export function parts(view, name) {
   return cable.segments.length ? cable.segments.flatMap(one => parts(view, one)) : [name];
 }
 
+const carried = new WeakMap();  // The links over each cable of a view, found once.
+/** The route or cable that a port or a wave is a part of, or null. */
+export const routeAround = (view, id) => { const up = holder(id); return up && (view.cables.find(cable => cable.id === up) ?? null); };
+const holder = id => id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : null;
+
+/**
+ * The links that run over a cable: [{ link, whole }], where `whole` tells that nothing of the link runs elsewhere. A
+ * link names what carries it: a cable, a route of cables, or a port or a wave inside of either.
+ */
+export function linksOver(view, id) {
+  if (!carried.has(view)) {
+    const cables = new Map(view.cables.map(cable => [cable.id, cable])), known = new Map(), found = new Map();
+    const through = name => {
+      if (known.has(name)) return known.get(name);
+      const all = new Set(cables.has(name) ? [name] : []);
+      known.set(name, all);
+      for (const one of [...cables.get(name)?.segments ?? [], ...holder(name) ? [holder(name)] : []]) for (const cable of through(one)) all.add(cable);
+      return all;
+    };
+    for (const link of view.links) {
+      const counts = new Map();
+      for (const name of link.over) for (const cable of through(name)) counts.set(cable, (counts.get(cable) ?? 0) + 1);
+      for (const [cable, count] of counts) found.set(cable, [...found.get(cable) ?? [], { link, whole: count === link.over.length }]);
+    }
+    carried.set(view, found);
+  }
+  return carried.get(view).get(id) ?? [];
+}
+
 // The way with the fewest cables of unknown length, and then the shortest one.
 function shortest(cables, from, to, without) {
   const meets = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
@@ -53,6 +82,16 @@ export function routes(view, from, to) {
   }
   return found.sort((a, b) => a.unknown - b.unknown || a.length - b.length).slice(0, 4)
     .map(({ path, through, length, unknown }) => ({ cables: path, through, length: unknown ? null : length }));
+}
+
+/** The name of a cable as a person reads it. A generated name has the names of other objects in it, written for an address. */
+export function cableName(id) {
+  for (let now = id; ;) {
+    let next;
+    try { next = decodeURIComponent(now); } catch { return now; }
+    if (next === now) return now;
+    now = next;
+  }
 }
 
 /** Lays a cable between two places. A length that is not known is left out. */

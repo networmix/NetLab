@@ -17,7 +17,7 @@ test("a record that describes one object is told from a family and a blueprint",
   const view = await check(plain);
   assert.deepEqual(["a", "leaf[1]", "pod/core"].map(id => find(view.nodes, id).own), [true, false, false]);
   assert.equal(find(view.holders, "pod").own, true);
-  assert.deepEqual(view.places.map(one => [one.id, one.label, one.own]), [["Berlin", "Berlin--Mitte", true], ["Bonn", null, true]]);
+  assert.deepEqual(view.places.map(one => [one.id, one.label, one.own]), [["Berlin", "Berlin–Mitte", true], ["Bonn", null, true]]);
   assert.deepEqual(view.cables.map(one => [one.kind, one.ends, one.own]), [["cable", ["Berlin", "Bonn"], true]]);
   assert.deepEqual(view.links.map(one => one.own), [false, false]);
 });

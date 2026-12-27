@@ -22,8 +22,10 @@ export function routeName(way, unit) {
 
 export function createForms(desk) {
   let open = null;
-  const cancel = () => button(text.cancel, close);
+  const cancel = () => button(text.cancel, leave);
   function close() { open?.remove(); open = null; }
+  /** Closes a form without its change. The field that opened it shows the value of the model again. */
+  function leave() { close(); desk.repaint(); }
 
   /** Opens a form beside a point of the drawing, or in its corner. */
   function show(node, point) {
@@ -33,7 +35,7 @@ export function createForms(desk) {
     canvas.append(node);
     node.style.left = `${Math.max(8, Math.min(canvas.clientWidth - node.offsetWidth - 8, x + 16))}px`;
     node.style.top = `${Math.max(8, Math.min(canvas.clientHeight - node.offsetHeight - 8, y - 30))}px`;
-    node.addEventListener("keydown", event => { if (event.key === "Escape") { event.stopPropagation(); close(); } });
+    node.addEventListener("keydown", event => { if (event.key === "Escape") { event.stopPropagation(); leave(); } });
     (node.querySelector("[data-first]") ?? node.querySelector("input, select, button"))?.focus();
   }
   const popup = (title, children, submit, action, className = "popup") => form(className, [title ? element("h3", {}, title) : "", ...children], submit, [cancel()], action);
@@ -41,7 +43,7 @@ export function createForms(desk) {
 
   /** Tells a person why a change that has no form of its own was refused. */
   function refused(said) {
-    show(element("div", { class: "popup", role: "alert" }, element("p", {}, said), element("div", { class: "buttons" }, button(text.close, close))));
+    show(element("div", { class: "popup", role: "alert" }, element("p", {}, said), element("div", { class: "buttons" }, button(text.close, leave))));
   }
 
   /** Asks whether a change goes to one copy of a blueprint or to all, and makes it. A single copy needs no question. */
@@ -237,5 +239,5 @@ export function createForms(desk) {
     }));
   }
 
-  return { close, get open() { return open !== null; }, refused, scope, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
+  return { close, leave, get open() { return open !== null; }, refused, scope, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
 }

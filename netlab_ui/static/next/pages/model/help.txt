@@ -19,6 +19,7 @@
 - Click a place, a node, a link or a cable to see its properties.
 - Paste a list turns nodes and links in CSV or GML into a model.
 - Layers colors the map by AS, capacity or delay. The delay of a link is its own value or that of its cable, and never comes from the distance on the map.
+- When the model has cables, “Links above cables” in Layers lifts the links over the map, and a dotted line leads from each place to the cables below it.
 - Places, Nodes, Links and Cables in the outline open a list to find one object.
 - A new model writes `admission: none`: traffic that does not fit is dropped at the full link. The answers without time and the simulation then follow the same rule.
 

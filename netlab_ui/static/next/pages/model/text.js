@@ -3,14 +3,14 @@ const count = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 
 const list = names => new Intl.ListFormat("en").format(names);
 
 export const text = {
-  tooLarge: "This file is too large for the editor.", list, more: n => `and ${n} more`,
+  tooLarge: "This file is too large for the editor.", list, more: n => `and ${n} more`, notListed: n => `${count(n, "object")} of a large model not listed.`,
   use: "Use", cancel: "Cancel", close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needName: "Enter a name.",
   taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", copies: "Copies",
   actions: { undo: "Undo", redo: "Redo", save: "Save" },
   save: { title: "Save the model", copy: "Save a copy", name: "File name", first: "model.yaml", form: "End the name with .yaml.", folder: "Open a project folder to save the model." },
   bar: { source: "YAML", map: "Map", diagram: "Diagram", variant: "Variant" },
-  status: { nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", after: n => `After step ${n}`, before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}` },
-  find: { place: "Find a city, airport or node", node: "Name of a node", show: "Show", nothing: "Nothing found", airport: (code, city, area) => `${code}: ${city}, ${area}`, city: (name, area) => `${name}, ${area}` },
+  status: { nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: n => `After step ${n}`, before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}` },
+  find: { any: "Find by name", place: "Find a city, airport or node", node: "Name of a node", show: "Show", nothing: "Nothing found", airport: (code, city, area) => `${code}: ${city}, ${area}`, city: (name, area) => `${name}, ${area}` },
   paste: {
     title: "Paste a list", label: "Links and coordinates, CSV or GML", sample: "BBN RAND 50\nnode BBN 42.36 -71.06", example: "ARPANET, 1971",
     capacity: "Capacity of every link without one", near: "One place for nodes within", create: "Create", replace: "Replace the model",
@@ -50,6 +50,7 @@ export const text = {
     options: "Run options", questions: "Questions", some: (n, all) => `Runs ${n} of ${count(all, "question")}.`, solve: "Time limit of one run", build: "Time limit to build the network", seconds: "s", most: n => `At most ${n}`, needLimit: n => `Enter a time up to ${n} s.`, needQuestion: "Choose a question.",
     keep: "Keep in the results", loads: "Load of every link", delivery: "Delivered traffic over time", timeLoads: "Load of every link over time", keepTip: "The results of a large network need more space with it.",
   },
+  warnings: { title: "To check", count: n => `To check: ${n}`, tip: "Settings that NetLab takes but that look like a slip." },
   changes: {
     title: "Changes", tip: "What differs from the saved file.", none: "The model is the same.", fresh: "The saved file does not have this variant.", more: n => `and ${n.toLocaleString("en-US")} more`, unset: "not set",
     said: { added: "added", removed: "deleted" }, from: (before, after) => `${before} → ${after}`,

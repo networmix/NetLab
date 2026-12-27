@@ -30,11 +30,11 @@ export function modelView(answer, draft) {
   });
   return {
     ...network, ...kinds,
-    demands: answer.demands.map(one => ({ name: one.address, from: one.sources, to: one.destinations })),
+    demands: answer.demands.map(one => ({ name: one.address, from: one.sources, to: one.destinations, rate: one.rate })),
     domains: answer.domains.map(({ address, ...one }) => ({ name: address, ...one })),
-    questions: answer.questions, failures: answer.failures,
+    questions: answer.questions, failures: answer.failures, warnings: answer.warnings,
     times: Object.fromEntries(Object.entries(answer.times).map(([field, one]) => [field, ours(one)])),
-    study: Boolean(answer.rows), rows: answer.rows ?? [], row: answer.row ?? 0,
+    source: answer.source, study: Boolean(answer.rows), rows: answer.rows ?? [], row: answer.row ?? 0,
     /** The units that the file states. Those of the network, in `units`, include what NetLab takes without them. */
     stated: Object.fromEntries(Object.entries(answer.units).map(([name, one]) => [name, one.stated])),
   };
@@ -42,7 +42,7 @@ export function modelView(answer, draft) {
 
 /** What NetLab would answer about a model without a network. */
 export const emptyAnswer = () => ({
-  physical: [], nodes: [], wires: [], demands: [], domains: [], questions: [], failures: [], times: {}, rows: null, row: 0, source: null,
+  physical: [], nodes: [], wires: [], demands: [], domains: [], questions: [], failures: [], warnings: [], times: {}, rows: null, row: 0, source: null,
   units: { rate: { effective: "Gb/s", stated: null }, time: { effective: "s", stated: null }, length: { effective: "km", stated: null } },
   omitted: { nodes: 0, wires: 0, physical: 0, demands: 0, domains: 0 },
 });
