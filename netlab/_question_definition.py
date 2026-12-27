@@ -40,6 +40,7 @@ _OPTIONS = {
         "controller_phase",
     ),
 }
+_HEALTH_OPTIONS = ("require", "for", "phases", "hold", "counts", "order")
 
 
 def _key(value: Any) -> Any:
@@ -66,12 +67,39 @@ def _select(model: Model, selection: Any) -> tuple[str, dict[str, None]]:
     return selected.kind, _members(model, selected.kind, selected.rows)
 
 
-def definition(model: Model, outcome: Outcome, inventories: Object) -> Object:
-    """Read resolved options and the membership of each selection."""
+def definition(
+    model: Model,
+    outcome: Outcome,
+    inventories: Object,
+    *,
+    dependencies: Mapping[str, tuple[str, ...]] | None = None,
+) -> Object:
+    """Read resolved options and the membership of each selection.
+
+    Policy references in FIELDS.json are questions' failures, forwarding.from,
+    scale, maintenance, campaigns and outages.failures, maintenance.gate,
+    failures.modes.failures and health.respect_limits. The campaign reader also
+    binds healthy, via and rollback.via, including the stage overrides.
+    """
+    from netlab_model import question_dependencies
+
+    if dependencies is None:
+        dependencies = question_dependencies(model)
+    return _definition(model, outcome.name, inventories, dependencies, outcome)
+
+
+def _definition(
+    model: Model,
+    name: str,
+    inventories: Object,
+    dependencies: Mapping[str, tuple[str, ...]],
+    outcome: Outcome | None = None,
+) -> Object:
     from netlab_model import State, failure_policy
 
     table = model.questions
-    row, kind = table.row(outcome.name), outcome.type
+    row = table.row(name)
+    kind = cast(str, table.value("type", row))
     options = {
         key: _key(table.value(key, row)) for key in ("iterations", *_OPTIONS[kind])
     }
@@ -79,6 +107,7 @@ def definition(model: Model, outcome: Outcome, inventories: Object) -> Object:
     if kind == "loss_over_time" or table.value("at", row) is not None:
         options["time_unit"] = model.units.effective_time
     selected: Object = {}
+    expanded_groups = []
 
     def inventory(section: str) -> None:
         if section not in inventories:
@@ -90,7 +119,18 @@ def definition(model: Model, outcome: Outcome, inventories: Object) -> Object:
         selected[label] = {"kind": section, "members": members}
         inventory(section)
 
-    expanded_groups = []
+    def question_options(address: str, slot: str) -> Object:
+        found = _definition(model, address, inventories, dependencies)
+        selected.update(
+            (f"{slot}:{label}", detail) for label, detail in found["selected"].items()
+        )
+        expanded_groups.extend(found["groups"])
+        return cast(Object, found["options"])
+
+    for i, address in enumerate(dependencies.get(name, ())):
+        options.setdefault("dependencies", []).append(
+            [address, question_options(address, f"question:{i}")]
+        )
 
     def failure_law(name: str, slot: str, follows: bool = False) -> list:
         failures = model.failures
@@ -157,14 +197,65 @@ def definition(model: Model, outcome: Outcome, inventories: Object) -> Object:
         expanded_groups.append(groups)
         return [expand, law]
 
-    names = dict.fromkeys(
-        study.name
-        for study in (*outcome.static_studies, *outcome.time_studies)
-        if study.name is not None
-    )
+    def failure_names(address: str) -> list[str]:
+        failures = model.failures
+        address = address.removeprefix("/")
+        if failures.value("failure_kind", failures.row(address)) != "group":
+            return [address]
+        return [
+            member
+            for i, member in enumerate(failures.addresses)
+            if member.startswith(f"{address}/")
+            and failures.value("failure_kind", i) != "group"
+        ]
+
+    if outcome is None:
+        written = cast("str | Sequence[str] | None", table.value("failures", row))
+        names = dict.fromkeys(
+            address
+            for item in ((written,) if isinstance(written, str) else written or ())
+            for address in failure_names(item)
+        )
+    else:
+        names = dict.fromkeys(
+            study.name
+            for study in (*outcome.static_studies, *outcome.time_studies)
+            if study.name is not None
+        )
     options["failures"] = [
         failure_law(name, f"failure:{i}") for i, name in enumerate(names)
     ]
+
+    def health_options(name: str, slot: str) -> Object:
+        body = model.health
+        at = body.row(name)
+        for section in ("nodes", "links", "domains"):
+            relation = body.get_relation(section)
+            if relation is not None and relation.state[at] == State.STATED:
+                add(slot, section, _members(model, section, relation.targets_at(at)))
+        options = {key: _key(body.value(key, at)) for key in _HEALTH_OPTIONS}
+        if limits := body.value("respect_limits", at):
+            section, members = _select(model, {"domains": limits})
+            add(f"{slot}:limits", section, members)
+            options["limits"] = {
+                address: _key(
+                    model.domains.value("max_unavailable", model.domains.row(address))
+                )
+                for address in members
+            }
+        return options
+
+    def gate_options(name: str, slot: str) -> Object:
+        address = name.removeprefix("/")
+        if address in model.health.addresses:
+            return {"health": health_options(address, slot)}
+        return {
+            "questions": {
+                member: question_options(member, f"{slot}:{i}")
+                for i, member in enumerate(table.addresses)
+                if member.startswith(f"{address}/") and not table.value("is_group", i)
+            }
+        }
 
     def task_options(name: str, slot: str) -> Object:
         at = model.maintenance.row(name)
@@ -172,7 +263,7 @@ def definition(model: Model, outcome: Outcome, inventories: Object) -> Object:
         if target is not None:
             section, members = _select(model, target)
             add(slot, section, members)
-        return {
+        options = {
             key: _key(model.maintenance.value(key, at))
             for key in (
                 "duration",
@@ -184,6 +275,12 @@ def definition(model: Model, outcome: Outcome, inventories: Object) -> Object:
                 "max_parallel",
             )
         }
+        if gates := options["gate"]:
+            options["gate"] = [
+                [gate, gate_options(gate, f"{slot}:gate:{i}")]
+                for i, gate in enumerate(gates)
+            ]
+        return options
 
     work = table.value("maintenance", row)
     if work:
@@ -199,6 +296,12 @@ def definition(model: Model, outcome: Outcome, inventories: Object) -> Object:
             task_options(name, f"work:{i}") for i, name in enumerate(names)
         ]
     if kind == "loss_over_time":
+        # Health policies with phases can change forwarding without a gate or campaign.
+        options["health"] = {
+            address: health_options(address, f"health:{address}")
+            for i, address in enumerate(model.health.addresses)
+            if model.health.value("phases", i)
+        }
         campaigns = cast(Sequence[str], table.value("campaigns", row) or ())
         options["campaigns"] = []
         for i, at in enumerate(model.campaigns.rows(campaigns)) if campaigns else ():
@@ -210,6 +313,11 @@ def definition(model: Model, outcome: Outcome, inventories: Object) -> Object:
                 key: body.value(key, at)
                 for key in ("set", "start", "healthy", "done", "hold")
             }
+            if healthy := cast("Sequence[str] | None", schedule["healthy"]):
+                schedule["healthy"] = [
+                    [name, health_options(name, f"campaign:{i}:health:{j}")]
+                    for j, name in enumerate(healthy)
+                ]
             default = {key: body.value(key, at) for key in ("via", "rollback")}
             schedule["stages"] = []
             stages = cast(Sequence[Mapping], body.value("stages", at))
@@ -247,18 +355,6 @@ def definition(model: Model, outcome: Outcome, inventories: Object) -> Object:
         options["outages"] = []
         for i, outage in enumerate(outages):
             name = cast(str, outage["failures"]).removeprefix("/")
-            failures = model.failures
-            at = failures.row(name)
-            names = (
-                [
-                    address
-                    for j, address in enumerate(failures.addresses)
-                    if address.startswith(f"{name}/")
-                    and failures.value("failure_kind", j) != "group"
-                ]
-                if failures.value("failure_kind", at) == "group"
-                else [name]
-            )
             options["outages"].append(
                 [
                     _key(
@@ -277,11 +373,12 @@ def definition(model: Model, outcome: Outcome, inventories: Object) -> Object:
                                 for key in ("while", "after", "time_to_repair")
                             ),
                         )
-                        for j, item in enumerate(names)
+                        for j, item in enumerate(failure_names(name))
                     ],
                 ]
             )
     elif kind == "max_flow":
+        assert outcome is not None
         grouped: Object = {}
         pairs = outcome.cases[0].pairs if outcome.cases else ()
         for end, groups in (
@@ -422,7 +519,11 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
         if study is None or not study.judged_cases:
             return None
         case = study.judged_cases[0]
-        offers = [item for pool in _offers(outcome, case).values() for item in pool]
+        offers = [
+            item
+            for pool in _offers(outcome, case, authored=True).values()
+            for item in pool
+        ]
         ends = [item[0] for item in offers]
         rates = sorted(
             [
@@ -431,12 +532,12 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
             ],
             key=str,
         )
-        draws = demand_draws(outcome, study.judged_cases) if study.iterations else None
-        total = (
-            sum((value.amount for value in case.offered.values()), Fraction())
-            if case.kind in {"placement", "replay"} and case.failure is None
-            else sum((Fraction(item[2]) for item in offers), Fraction())
+        draws = (
+            demand_draws(outcome, study.judged_cases, authored=True)
+            if study.iterations
+            else None
         )
+        total = sum((Fraction(item[2]) for item in offers), Fraction())
     return {
         "ends": _plain(sorted(ends, key=str)),
         "rates": _plain(rates),

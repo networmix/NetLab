@@ -179,19 +179,41 @@ export function pairedReadings(paired, title, other) {
   );
 }
 
-/** Differences of the models used for the readings above. */
-export function networkDifferences(entries, ownName, otherName) {
+/** Differences of the models used for these readings. */
+export function networkDifferences(other, ownName, otherName) {
+  const comparison = other?.network_comparison;
+  if (!comparison?.pairs) return [];
   const words = text.networkDifferences, names = { own: ownName, other: otherName };
   const kind = name => words.kinds[name] ?? name;
-  return (entries ?? []).map(entry => {
+  const seedNote = entry => words.seeds(...entry.different_seeds.map(seeds => seeds.join(", ") || "none"));
+  const entries = other.network_differences;
+  function linesOf(entry) {
     const lines = (entry.network.fields ?? []).map(({ kind: section, status, field, count }) => status === "changed"
       ? words.changed(field, count, kind(section))
       : words.only(count, kind(section), status === "added" ? otherName : ownName));
     for (const item of entry.selection) {
-      lines.push(words.also(item.addresses.join(", "), item.action, names[item.side], item.count - item.addresses.length));
+      const action = item.count === 1 ? item.action : item.action === "fails" ? "fail" : "are selected";
+      lines.push(words.also(item.addresses.join(", "), action, names[item.side], item.count - item.addresses.length));
     }
     if (entry.different_samples) lines.push(words.samples);
-    return element("details", { open: true }, element("summary", {}, words.summary(ownName, entry.own.join(", "), otherName, entry.other.join(", "))),
-      element("ul", {}, ...lines.map(line => element("li", {}, line))));
-  });
+    if (entry.different_seeds.length) lines.push(seedNote(entry));
+    return lines;
+  }
+  const changed = entries.filter(entry => entry.network.total || entry.selection.length);
+  const count = changed.reduce((total, entry) => total + entry.own.length, 0);
+  const lines = [comparison.pending ? words.pending
+    : comparison.unavailable ? words.unavailable
+      : count ? words.differ(count, comparison.pairs) : words.same];
+  if (!comparison.pending && changed.length === 1) lines.push(...linesOf(changed[0]).slice(0, 3));
+  for (const entry of entries) {
+    if (entry.different_samples) lines.push(words.samples);
+    if (entry.different_seeds.length) lines.push(seedNote(entry));
+  }
+  return [
+    element("p", { class: "note", role: "status", "aria-label": words.status }, [...new Set(lines)].join(" · ")),
+    entries.length ? element("details", {}, element("summary", {}, words.details),
+      ...entries.map(entry => element("div", {},
+        element("p", {}, words.summary(ownName, entry.own.join(", "), otherName, entry.other.join(", "))),
+        element("ul", {}, ...linesOf(entry).map(line => element("li", {}, line)))))) : "",
+  ];
 }

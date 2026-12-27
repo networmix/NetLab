@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/pages/study/cases.js";
 import { stepAt } from "../../../netlab_ui/static/pages/study/curve.js";
-import { apart, comparison, least, leftOut, pairedReadings } from "../../../netlab_ui/static/pages/study/compare.js";
+import { apart, comparison, least, leftOut, networkDifferences, pairedReadings } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
@@ -262,6 +262,23 @@ test("side-by-side readings keep each number under its own case and plan", () =>
   assert.match(second.textContent, /Second plan.*wide-100.*case 49$/);
   const values = result.find("tbody")[0].find("td");
   assert.deepEqual(values.map(one => one.textContent), ["237 kb/s", "144 kb/s"]);
+});
+
+test("the network comparison names different seeds and joins matching row details", () => {
+  const other = { network_comparison: { pairs: 2, pending: 2, unavailable: 0 }, network_differences: [] };
+  assert.equal(networkDifferences(other, "First", "Second")[0].textContent, "Comparing networks…");
+  other.network_comparison.pending = 0;
+  other.network_differences.push({
+    own: ["a", "b"], other: ["c", "d"], different_seeds: [[1], [2]],
+    network: { total: 1, fields: [{ kind: "links", status: "changed", field: "capacity", count: 1 }] },
+    selection: [{ addresses: ["w1", "w2", "w3"], count: 5, action: "fails", side: "other" }],
+  });
+  const [line, details] = networkDifferences(other, "First", "Second");
+  assert.match(line.textContent, /^Networks differ in all 2 pairs · capacity of 1 link/);
+  assert.match(line.textContent, /Draws use seeds 1 and 2/);
+  assert.equal(details.attributes.open, undefined);
+  assert.match(details.textContent, /w1, w2, w3 and 2 more also fail in Second/);
+  assert.equal(details.find("summary").length, 1);
 });
 
 test("an incomparable median stays on its own plan and both offers are visible", () => {

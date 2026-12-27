@@ -110,11 +110,18 @@ export function mount(host, app) {
     if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), ...target }) });
     if (!beside) return;
     try {
-      answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: state.versus_revision, other_question: state.other_question, other_variant: state.other_variant });
-      if (!state.versus_revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
-      if (answer.other_revision) visit.compared = { ...beside, revision: answer.other_revision };
+      let revision = state.versus_revision;
+      do {
+        answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: revision, other_question: state.other_question, other_variant: state.other_variant });
+        if (!revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
+        revision = answer.other_revision;
+        if (revision) visit.compared = { ...beside, revision };
+        draw({ ...drawn, key: keyOf(state), answer, waiting: false });
+        if (!answer.other?.network_comparison?.pending) break;
+        await visit(new Promise(done => { setTimeout(done, pause[0]); }));
+      } while (true);
     } finally {
-      if (!visit.signal.aborted) draw({ ...drawn, key: keyOf(state), answer: answer ?? drawn.answer, waiting: false });
+      if (!visit.signal.aborted && drawn?.waiting) draw({ ...drawn, key: keyOf(state), answer: answer ?? drawn.answer, waiting: false });
     }
   }
 
@@ -185,9 +192,9 @@ export function mount(host, app) {
         { chosen, overlaid: other?.availability, other: state.versus });
       const parts = element("div", { class: "overview" }, element("div", {}, controls, heading, ...body), plot);
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
-      return [parts, other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
+      return [...networkDifferences(other, state.record, state.versus), parts, other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
         text.studyQuestion(state.record, question), text.studyQuestion(state.versus, other.question))] : [],
-        ...networkDifferences(other?.network_differences, state.record, state.versus), leftOut(answer)];
+        leftOut(answer)];
     }
 
     function otherStudy(other, every, room) {
@@ -210,7 +217,7 @@ export function mount(host, app) {
       return element("section", { class: "other-study" },
         element("h2", {}, other.question ? text.studyQuestion(name, other.question) : name),
         controls,
-        !other.matching.length ? element("p", { class: "note" }, text.noMatchingQuestion) : unmatched ? element("p", { class: "note" }, text.differentQuestion) : "",
+        other.no_answers ? "" : !other.matching.length ? element("p", { class: "note" }, text.noMatchingQuestion) : unmatched ? element("p", { class: "note" }, text.differentQuestion) : "",
         ...(other.reading_notes ?? []).map(note => element("p", { class: "note" }, note)),
         unmatchedVariants.length ? element("p", { class: "note" }, text.unmatchedVariants(unmatchedVariants.join(", "))) : "",
         !other.question ? "" : other.declared

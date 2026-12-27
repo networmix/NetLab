@@ -489,6 +489,7 @@ def test_descriptive_comparison_uses_the_same_question_and_typed_points(solved):
     assert answer["matching"] == ["placed"]
     assert {pair["row"] for pair in answer["paired"]} == set(whole.expected)
     assert all(pair["own"] == pair["other"] for pair in answer["paired"])
+    assert not answer["reading_notes"]
     assert answer["availability"] and not answer["separate_availability"]
 
     another = variants_view(study, other=study, other_question="growth")["other"]
@@ -510,6 +511,7 @@ def test_descriptive_comparison_uses_the_same_question_and_typed_points(solved):
         ("ends", "The offered demand has different endpoints"),
         ("rate", "The runs offer different demand"),
         ("substitution", "The questions have different definitions"),
+        ("added_selection", "The questions have different definitions"),
         ("rules", None),
         ("extra", None),
         ("sampled", "The samples come from different link sets"),
@@ -575,6 +577,9 @@ def test_study_checks_resolved_failures_and_demand(tmp_path, change, reason):
         for model, count in ((doc, 1), (updated, 2)):
             model["vars"] = {"down": count}
             model["failures"]["f"] = {"links": "**", "any": "$down"}
+    elif change == "added_selection":
+        doc["failures"]["f"]["any"] = 1
+        updated["failures"]["f"] = {"links": ["x", "y"], "any": 1}
     elif change == "rules":
         for model, capacity in ((doc, 4), (updated, 7)):
             for link in model["network"]["links"].values():
@@ -622,27 +627,222 @@ def test_study_checks_resolved_failures_and_demand(tmp_path, change, reason):
         )
 
 
-def test_timed_campaign_compares_the_works_it_uses(tmp_path):
+@pytest.mark.parametrize(
+    "changed", ["duration", "require", "horizon", "health", "restore"]
+)
+def test_timed_campaign_compares_the_policies_it_uses(tmp_path, changed):
     import yaml
 
     source = Path(__file__).parent / "data/models/release.yaml"
     studies = []
-    for label, duration in (("first", 20), ("second", 25)):
+    amounts = []
+    for label in ("first", "second"):
         document = yaml.safe_load(source.read_text())
-        document["maintenance"]["install"]["duration"] = duration
+        if label == "second":
+            if changed == "duration":
+                document["maintenance"]["install"]["duration"] = 25
+            elif changed == "require":
+                document["maintenance"]["install"]["require"] = {"min_up": "100%"}
+            elif changed == "horizon":
+                document["questions"]["timed"]["horizon"] = 220
+            elif changed == "health":
+                document["health"]["watch"]["counts"] = ["maintenance"]
+            else:
+                document["maintenance"]["undo"]["duration"] = 15
         job = ModelJob("same", document, tmp_path / f"{label}.run.json", workers=1)
         run_jobs([job])
         run = read_run(job.output)
         assert run.status == "completed", run.issues
         assert run["timed"].status == "answered", run["timed"].issues
+        amounts.append(run["timed"].time_studies[0].worst_loss.amount)
         studies.append(ScreenStudy.from_summaries([screen_summary(run)]))
     same = variants_view(studies[0], other=studies[0])["other"]
     assert same["question"] == "timed" and same["paired"]
-    changed = variants_view(studies[0], other=studies[1], other_question="timed")[
+    if changed == "health":
+        assert amounts == [40, 160]
+    compared = variants_view(studies[0], other=studies[1], other_question="timed")[
         "other"
     ]
-    assert changed["question"] == "timed"
-    assert not changed["matching"] and not changed["paired"]
+    assert compared["question"] == "timed"
+    assert not compared["matching"] and not compared["paired"]
+
+
+def _published_pair(tmp_path, documents, report=None, **options):
+    settings = screen_report(report or {})
+    jobs = [
+        ModelJob("same", document, tmp_path / f"{i}.run.json", workers=1, **options)
+        for i, document in enumerate(documents)
+    ]
+    for job in jobs:
+        run_jobs([job])
+    runs = [read_run(job.output) for job in jobs]
+    return runs, [
+        ScreenStudy.from_summaries(
+            [screen_summary(run, report=settings)], report=settings
+        )
+        for run in runs
+    ]
+
+
+def test_expanded_failure_groups_change_the_readings(tmp_path):
+    from copy import deepcopy
+
+    from tests.test_failure_laws import _design, _policy
+
+    first = _design(law=_policy(links="upper") | {"expand_groups": True})
+    first["domains"]["together"] = {"links": ["upper", "direct"], "failure": {}}
+    second = deepcopy(first)
+    second["domains"]["together"]["links"] = ["upper"]
+    runs, (own, beside) = _published_pair(tmp_path, (first, second))
+    question = "at-plan"
+    lost = [
+        max(
+            case.offered["shipment"].amount - case.delivered["shipment"].amount
+            for case in run[question].static_studies[0].judged_cases
+        )
+        for run in runs
+    ]
+    assert lost[0] > lost[1]
+    compared = variants_view(
+        own, answer_question=question, other=beside, other_question=question
+    )["other"]
+    assert not compared["matching"] and not compared["paired"]
+
+
+def test_gate_reads_the_limits_of_its_named_questions(tmp_path):
+    from copy import deepcopy
+
+    import yaml
+
+    first = yaml.safe_load(
+        (Path(__file__).parent / "data/models/gated_upgrade.yaml").read_text()
+    )
+    second = deepcopy(first)
+    second["questions"]["operating"]["questions"]["one-more"]["max_loss"][0][
+        "limit"
+    ] = 8
+    runs, (own, beside) = _published_pair(tmp_path, (first, second))
+    assert all(run["timed"].status == "answered" for run in runs)
+    compare = variants_view(
+        own, answer_question="timed", other=beside, other_question="timed"
+    )["other"]
+    assert not compare["matching"] and not compare["paired"]
+
+
+def test_forwarding_reads_the_question_that_scales_its_source(tmp_path):
+    import yaml
+
+    source = Path(__file__).parent / "data/models/placement_diamond.yaml"
+    documents = [yaml.safe_load(source.read_text()) for _ in range(2)]
+    for model, resolution in zip(documents, (0.1, 0.2), strict=True):
+        model["questions"] = {
+            "group": {
+                "questions": {
+                    "growth": {
+                        "type": "max_scale",
+                        "demands": "d",
+                        "up_to": 1,
+                        "resolution": resolution,
+                    },
+                    "source": {"type": "placement", "demands": "d", "scale": "growth"},
+                    "replay": {
+                        "type": "placement",
+                        "demands": "d",
+                        "scale": 1,
+                        "forwarding": {"from": "source"},
+                    },
+                }
+            },
+        }
+    runs, (own, beside) = _published_pair(tmp_path, documents)
+    name = "group/replay"
+    assert all(run[name].status == "answered" for run in runs)
+    other = variants_view(own, answer_question=name, other=beside, other_question=name)[
+        "other"
+    ]
+    assert not other["matching"] and not other["paired"]
+
+
+@pytest.mark.parametrize("rate", [8, 10])
+def test_growth_compares_the_offered_rate_before_growth(tmp_path, rate):
+    from copy import deepcopy
+
+    import yaml
+
+    from tests.test_screen_views import STATIC
+
+    first = yaml.safe_load(STATIC)
+    first.pop("study")
+    first["questions"] = {
+        "growth": {"type": "max_scale", "demands": "**", "resolution": 0.01}
+    }
+    second = deepcopy(first)
+    (demand,) = first["demands"]
+    first["demands"][demand]["rate"] = 10
+    second["demands"][demand]["rate"] = rate
+    link = next(iter(second["network"]["links"]))
+    if rate == 10:
+        second["network"]["links"][link]["capacity"] += 5
+    report = {"metrics": ["alpha_star"], "max_scale": "growth"}
+    _, (own, beside) = _published_pair(tmp_path, (first, second), report)
+    (metric,) = variants_view(own, other=beside)["other"]["metrics"]
+    (cell,) = metric["variants"]
+    assert cell["comparable"] is (rate == 10)
+    if rate == 8:
+        (offer,) = cell["offered"]
+        assert (offer["own"]["approx"], offer["other"]["approx"]) == (10, 8)
+
+
+def test_a_timed_out_comparison_row_keeps_its_reason(tmp_path):
+    import yaml
+
+    from tests.test_screen_views import STATIC
+
+    document = yaml.safe_load(STATIC)
+    document.pop("study")
+    _, (own,) = _published_pair(tmp_path, [document])
+    timeout = tmp_path / "timeout"
+    timeout.mkdir()
+    (run,), (beside,) = _published_pair(timeout, [document], timeout=0.0005)
+    assert run.status == "timeout", run.issues
+    other = variants_view(own, other=beside)["other"]
+    (row,) = other["descriptions"][0]["rows"]
+    assert row["readings"] == []
+    assert "0.0005 s limit" in row["reason"]
+    assert other["reading_notes"] == [row["reason"]]
+
+
+def test_study_names_both_seeds_when_its_draws_differ(tmp_path):
+    import yaml
+
+    from tests.test_screen_views import STATIC
+
+    documents = [yaml.safe_load(STATIC) for _ in range(2)]
+    for seed, doc in enumerate(documents, 1):
+        doc.pop("study")
+        doc["questions"]["placed"].update(iterations=6, seed=seed)
+    _, (own, beside) = _published_pair(tmp_path, documents)
+    other = variants_view(own, other=beside)["other"]
+    (diff,) = other["network_differences"]
+    assert diff["different_seeds"] == [[1], [2]]
+    assert not diff["different_samples"]
+
+
+def test_changed_demand_keeps_availability_curves_apart(tmp_path):
+    import yaml
+
+    from tests.test_screen_views import STATIC
+
+    documents = [yaml.safe_load(STATIC) for _ in range(2)]
+    for doc in documents:
+        doc.pop("study")
+    documents[1]["demands"]["d"]["rate"] = 8
+    _, (own, beside) = _published_pair(tmp_path, documents)
+    same = variants_view(own, other=own)["other"]
+    assert same["availability"] and not same["separate_availability"]
+    changed = variants_view(own, other=beside)["other"]
+    assert changed["matching"] == ["placed"]
+    assert changed["separate_availability"] and not changed["availability"]
 
 
 def _recalled(solved, variants, axis=None):

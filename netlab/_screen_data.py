@@ -585,7 +585,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         None if measured is None else curve_facts(measured),
         unread,
         *question_facts(run, report or {}),
-        (doc["provenance"].get("model") or {}).get("sha256"),
+        (doc.get("provenance", {}).get("model") or {}).get("sha256"),
     )
 
 

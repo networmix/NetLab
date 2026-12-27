@@ -36,6 +36,7 @@ def model_changes(
     group_fields: bool = False,
     omit_kinds: frozenset[str] = frozenset(),
     count_fields: bool = False,
+    merge_link_members: bool = False,
 ) -> dict:
     """List changes between models, optionally grouping equal field transitions."""
     from netlab_model import changes, model_document
@@ -46,6 +47,26 @@ def model_changes(
         if one.kind not in omit_kinds
         and (one.status != "added" or one.kind not in omit_additions)
     )
+    if merge_link_members:
+        members = {one.address for one in found if one.kind == "link_members"}
+        aliases = {
+            model.links.identity(row): name
+            for model in (before, after)
+            if members
+            for row, name in enumerate(model.links.addresses)
+            if name in members
+        }
+        links = {
+            (aliases.get(one.address, one.address), one.status, one.field)
+            for one in found
+            if one.kind == "links"
+        }
+        found = tuple(
+            one
+            for one in found
+            if one.kind != "link_members"
+            or (one.address, one.status, one.field) not in links
+        )
     rows = _group_fields(found) if group_fields else [(one, 1, []) for one in found]
     if count_fields:
         counts: Counter[tuple[str, str, str]] = Counter()

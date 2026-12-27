@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import pairwise
+from json import dumps
 from typing import TYPE_CHECKING, Any
 
 from ._comparison import ScalarReading, compared_metrics
@@ -48,16 +49,9 @@ def _absent(
     study: ScreenStudy, planned: str, row: ScreenRow | None, name: str
 ) -> ScalarReading:
     """Why a planned row has no numbers."""
-    if row is None:
-        known = study.unavailable.get(planned)
-        return ScalarReading(
-            None,
-            reason="This run has no record yet" if known is None else known["message"],
-        )
-    message = next((issue["message"] for issue in row.issues), None)
-    return ScalarReading(
-        None, reason=row.unread or message or f"The record has no {name}"
-    )
+    from ._screen_questions import missing_reading
+
+    return ScalarReading(None, reason=missing_reading(study, planned, row, name))
 
 
 def _unread(study: ScreenStudy, planned: str) -> list[Object]:
@@ -557,6 +551,16 @@ def _incomparable(
     metric: Object, cell: Object, other: Object, match: Object
 ) -> str | None:
     """Why the medians of two runs do not compare, if they do not."""
+    missing = list(
+        dict.fromkeys(
+            point["reason"]
+            for item in (cell, match)
+            for point in item["points"]
+            if point["value"] is None and point.get("reason")
+        )
+    )
+    if missing:
+        return " / ".join(missing)
     for item, name in ((cell, "This run"), (match, "The other run")):
         if item["median"] is None or item["median"].get("status"):
             return f"{name} has no finite median"
@@ -667,7 +671,7 @@ def _other_run(
     chosen: str | None,
     variant: str | None,
     seed_keys: Sequence[str],
-    network_changes: Callable[[str, str], Object] | None,
+    network_changes: Callable[[str, str], Object | None] | None,
 ) -> Object:
     """Read both plans independently and name the points where their answers match."""
     from ._screen_questions import (
@@ -690,13 +694,24 @@ def _other_run(
     ready = {row.row: row for row in study.rows}
     others = {row.row: row for row in other.rows}
     report = other.report
-    questions = names(others)
     question = current["question"]
     preferred = (
         report.get("placement")
         or report.get("loss_over_time")
         or report.get("max_scale")
     )
+    questions = names(others)
+    no_answers = bool(other.expected) and not any(
+        facts["status"] == "answered"
+        for row in others.values()
+        for facts in row.question_facts.values()
+    )
+    if (
+        not questions
+        and no_answers
+        and (anticipated := preferred or question) is not None
+    ):
+        questions = [anticipated]
     matching = [
         name for name in questions if matching_question(ready, question, others, name)
     ]
@@ -705,6 +720,11 @@ def _other_run(
     )
     if chosen is None:
         chosen = default
+        if no_answers and questions:
+            chosen = next(
+                (name for name in (question, preferred) if name in questions),
+                questions[0],
+            )
     elif chosen not in questions:
         chosen = None
     own_variants = _question_variants(study, groups, axis)
@@ -791,9 +811,9 @@ def _other_run(
             "The samples come from different link sets" if changed_samples else None
         ), offers
 
-    own = current["descriptions"] or describe(ready, question, own_variants)
+    own = current["descriptions"] or describe(study, ready, question, own_variants)
     own_selected = [item for item in own if _cell_key(item["variant"]) in selected]
-    descriptions = describe(others, chosen, their_variants)
+    descriptions = describe(other, others, chosen, their_variants)
     paired, reading_notes = (
         pair_readings(
             own_selected,
@@ -806,7 +826,7 @@ def _other_run(
             other_keys,
         )
         if question is not None
-        and chosen in matching
+        and chosen is not None
         and same_axis
         and not (current["declared"] and declared_here)
         else ([], [])
@@ -856,8 +876,9 @@ def _other_run(
             )
         )
         (overlaid if shares_scale else separate).append(line)
-    differences = []
-    compared = {}
+    differences: dict[str, Object] = {}
+    compared: dict[tuple[str, str], Object | None] = {}
+    network_status = {"pairs": 0, "pending": 0, "unavailable": 0}
     if chosen is not None and question is not None:
         right = {key: name for name, key in other_keys.items() if name in others}
         for name, key in keys.items():
@@ -868,33 +889,46 @@ def _other_run(
                 continue
             if _cell_key(_coordinate(key[0][1])) not in selected:
                 continue
-            pair = before.model_digest, after.model_digest
-            if pair[0] == pair[1]:
+            if before.model_digest is None or after.model_digest is None:
                 continue
+            pair = before.model_digest, after.model_digest
+            network_status["pairs"] += 1
             if pair not in compared:
-                compared[pair] = {
-                    "own": [],
-                    "other": [],
-                    "network": network_changes(before.revision, after.revision)
-                    if network_changes is not None
-                    else {},
-                    "different_samples": different_samples(
-                        before.question_facts[question], after.question_facts[chosen]
-                    ),
-                    "selection": selections_added(
-                        before.question_facts[question]["definition"],
-                        after.question_facts[chosen]["definition"],
-                    ),
-                }
-            entry = compared[pair]
+                compared[pair] = (
+                    network_changes(*pair)
+                    if network_changes is not None and pair[0] != pair[1]
+                    else {}
+                )
+            network = compared[pair]
+            if network is None:
+                network_status["pending"] += 1
+            elif "unavailable" in network:
+                network_status["unavailable"] += 1
+            first, second = (
+                before.question_facts[question],
+                after.question_facts[chosen],
+            )
+            entry = {
+                "network": network or {},
+                "different_samples": different_samples(first, second),
+                "different_seeds": [first["seeds"], second["seeds"]]
+                if first["seeds"] != second["seeds"]
+                else [],
+                "selection": selections_added(
+                    first["definition"], second["definition"]
+                ),
+            }
             if (
                 entry["network"].get("total")
                 or entry["selection"]
                 or entry["different_samples"]
+                or entry["different_seeds"]
             ):
-                entry["own"].append(before.row)
-                entry["other"].append(after.row)
-        differences = [entry for entry in compared.values() if entry["own"]]
+                grouped = differences.setdefault(
+                    dumps(entry, sort_keys=True), {**entry, "own": [], "other": []}
+                )
+                grouped["own"].append(before.row)
+                grouped["other"].append(after.row)
     return {
         "snapshot": other.snapshot,
         "title": screen_title(report, chosen, other.expected),
@@ -902,13 +936,15 @@ def _other_run(
         "seeds": _seeds(other, other_axis),
         "questions": questions,
         "matching": matching,
+        "no_answers": no_answers,
         "question": chosen,
         "declared": declared_here,
         "variants": all_variants,
         "descriptions": descriptions if not declared_here else [],
         "paired": paired,
         "reading_notes": reading_notes,
-        "network_differences": differences,
+        "network_differences": list(differences.values()),
+        "network_comparison": network_status,
         "paired_variants": [
             item["variant"]
             for item in own_variants
@@ -979,7 +1015,7 @@ def variants_view(
     pair: Object | None = None,
     steps: int = _STEPS,
     sources: int = _SOURCES,
-    network_changes: Callable[[str, str], Object] | None = None,
+    network_changes: Callable[[str, str], Object | None] | None = None,
 ) -> Object:
     """Set the variants of a study side by side.
 
@@ -1170,7 +1206,7 @@ def variants_view(
         "descriptions": []
         if declared
         else describe(
-            ready, overview_question, _question_variants(study, groups, axis)
+            study, ready, overview_question, _question_variants(study, groups, axis)
         ),
         "availability": curves
         if declared

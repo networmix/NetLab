@@ -16,12 +16,17 @@ export const text = {
   studyQuestion: (study, question) => `${study} · ${question}`, questionComparison: "Readings side by side",
   offers: (own, ownValue, other, otherValue) => `Offered traffic in ${own}: ${ownValue} and in ${other}: ${otherValue}`,
   networkDifferences: {
+    status: "Network comparison", pending: "Comparing networks…", same: "Networks match",
+    unavailable: "Some networks could not be compared", details: "Differences by row",
+    differ: (count, pairs) => pairs === 1 ? "Networks differ" : count === pairs
+      ? `Networks differ in all ${pairs} pairs` : `Networks differ in ${count} of ${pairs} pairs`,
     summary: (own, rows, other, theirRows) => `Network differences for ${own} · ${rows} and ${other} · ${theirRows}`,
     kinds: { nodes: "node", links: "link", link_members: "link member", domains: "domain", physical: "physical element", demands: "demand" },
     changed: (field, count, kind) => `${field || "Properties"} of ${count} ${kind}${count === 1 ? "" : "s"}`,
     only: (count, kind, study) => `${count} ${kind}${count === 1 ? "" : "s"} only in ${study}`,
     also: (names, action, study, more) => `${names}${more > 0 ? ` and ${more} more` : ""} also ${action} in ${study}`,
     samples: "The samples come from different link sets.",
+    seeds: (own, other) => `Draws use seeds ${own} and ${other}`,
   },
   netlabReadings: "NetLab chose these readings because the plan declares no metrics.",
   netlabQuestionReadings: "NetLab chose these readings for this question.",

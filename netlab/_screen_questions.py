@@ -11,11 +11,14 @@ from ._view_summary import answer_readings
 
 if TYPE_CHECKING:
     from ._screen_data import Object, ScreenRow
+    from ._screen_study import ScreenStudy
     from .results import Run
 
 
 def question_facts(run: Run, report: Mapping) -> tuple[Object, Object]:
     """Keep question definitions independently of the plan's choice of metrics."""
+    from netlab_model import question_dependencies
+
     from ._comparison import curve_facts
     from .metrics.model import _placement_availability, _UnavailableReading
     from .views import json_value
@@ -25,13 +28,14 @@ def question_facts(run: Run, report: Mapping) -> tuple[Object, Object]:
         return {}, {}
     questions: Object = {}
     inventories: Object = {}
+    dependencies = question_dependencies(model)
     link_roster = _digest(
         sorted(model.links.identity(row) for row in range(len(model.links)))
     )
     for name in run:
         outcome = run[name]
         effective = (
-            definition(model, outcome, inventories)
+            definition(model, outcome, inventories, dependencies=dependencies)
             if outcome.status == "answered"
             else None
         )
@@ -65,6 +69,13 @@ def question_facts(run: Run, report: Mapping) -> tuple[Object, Object]:
             "sampled": any(
                 study.iterations
                 for study in (*outcome.static_studies, *outcome.time_studies)
+            ),
+            "seeds": sorted(
+                {
+                    study.seed
+                    for study in (*outcome.static_studies, *outcome.time_studies)
+                    if study.iterations and study.seed is not None
+                }
             ),
             "type": outcome.type,
             "status": outcome.status,
@@ -160,7 +171,7 @@ def selections_added(before: Object, after: Object) -> list[Object]:
 
 
 def describe(
-    ready: Mapping, question: str | None, variants: list[Object]
+    study: ScreenStudy, ready: Mapping, question: str | None, variants: list[Object]
 ) -> list[Object]:
     """Retain the actual row and study of every reading, with no cross-run reduction."""
     if question is None:
@@ -171,15 +182,31 @@ def describe(
         for name in variant["names"]:
             row = ready.get(name)
             facts = {} if row is None else row.question_facts.get(question, {})
+            reason = facts.get("reason")
+            if not facts.get("readings") and reason is None:
+                reason = missing_reading(study, name, row, "reading for this question")
             rows.append(
                 {
                     "row": name,
                     "readings": facts.get("readings", []),
-                    "reason": facts.get("reason"),
+                    "reason": reason,
                 }
             )
         result.append({**variant, "rows": rows})
     return result
+
+
+def missing_reading(
+    study: ScreenStudy, name: str, row: ScreenRow | None, what: str
+) -> str:
+    if row is None:
+        return (
+            study.unavailable.get(name, {}).get("message")
+            or "This run has no record yet"
+        )
+    return row.unread or next(
+        (issue["message"] for issue in row.issues), f"The record has no {what}"
+    )
 
 
 def pair_readings(
@@ -202,7 +229,14 @@ def pair_readings(
         for row in variant["rows"]:
             match = right.get(keys[row["row"]])
             if match is None:
-                reasons["Some points have no matching reading"] = None
+                reasons[row["reason"] or "Some points have no matching reading"] = None
+                continue
+            if not row["readings"] or not match["readings"]:
+                for item in (row, match):
+                    if not item["readings"]:
+                        reasons[
+                            item["reason"] or "Some points have no matching reading"
+                        ] = None
                 continue
             if not same_point(
                 ready, question, row["row"], others, chosen, match["row"]
@@ -216,22 +250,20 @@ def pair_readings(
                 others[match["row"]].question_facts[chosen],
             ):
                 reasons[why] = None
-            if not row["readings"] or not match["readings"]:
-                reasons["Some points have no matching reading"] = None
+            identity = ("study", "state", "basis")
             for left in row["readings"]:
+                matched_basis = False
                 for beside in match["readings"]:
-                    facts = (
-                        "study",
-                        "state",
-                        "basis",
-                        "complete",
-                        "covered",
-                        "horizon",
-                    )
+                    if any(left.get(key) != beside.get(key) for key in identity):
+                        continue
+                    matched_basis = True
                     if (
                         not left["complete"]
                         or not beside["complete"]
-                        or any(left.get(key) != beside.get(key) for key in facts)
+                        or any(
+                            left.get(key) != beside.get(key)
+                            for key in ("covered", "horizon")
+                        )
                     ):
                         reasons[
                             "The readings cover different cases or times, or coverage is incomplete"
@@ -264,4 +296,6 @@ def pair_readings(
                                 "keys": shared,
                             }
                         )
+                if not matched_basis:
+                    reasons["Some points have no matching reading"] = None
     return paired, list(reasons)

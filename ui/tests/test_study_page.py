@@ -51,7 +51,28 @@ def area(other):
     return found["variants"]
 
 
-def test_two_runs_of_a_project_stand_side_by_side(project):
+def test_study_names_an_added_link_once():
+    from netlab_model import build_model, read_document
+
+    from netlab_ui._changes import model_changes
+
+    document = yaml.safe_load(STATIC)
+    document.pop("study")
+    before = build_model(read_document(yaml.safe_dump(document), name="before.yaml"))
+    document["network"]["links"]["extra"] = {"ends": ["A", "B"], "capacity": 4}
+    after = build_model(read_document(yaml.safe_dump(document), name="after.yaml"))
+    for left, right, word in ((before, after, "added"), (after, before, "removed")):
+        reported = model_changes(
+            left, right, count_fields=True, merge_link_members=True
+        )
+        assert [
+            row
+            for row in reported["fields"]
+            if row["kind"] in {"links", "link_members"}
+        ] == [{"kind": "links", "status": word, "field": "", "count": 1}]
+
+
+def test_two_runs_of_a_project_stand_side_by_side(project, monkeypatch):
     _, workspace = project
     listed = workspace.result_files({})
     files = {one["name"]: one["id"] for one in listed["files"]}
@@ -72,21 +93,59 @@ def test_two_runs_of_a_project_stand_side_by_side(project):
         "first/wide-10.run.json",
     ]
 
-    both = ready(workspace, {"other": files["second/study.plan.json"]})
+    request = {"other": files["second/study.plan.json"]}
+    release = Event()
+    calls = []
+    compare = workspace._screen_network
+
+    def held(left, right):
+        calls.append((left, right))
+        assert release.wait(30)
+        return compare(left, right)
+
+    monkeypatch.setattr(workspace, "_screen_network", held)
+    try:
+        both = ready(workspace, request)
+        assert both["other"]["network_comparison"] == {
+            "pairs": 2,
+            "pending": 2,
+            "unavailable": 0,
+        }
+        assert both["metrics"] == alone["metrics"]
+        assert [
+            one["difference"]["estimate"]["approx"] for one in area(both["other"])
+        ] == [0, 0]
+        assert (
+            workspace.screen_variants(request)["other"]["network_comparison"]["pending"]
+            == 2
+        )
+    finally:
+        release.set()
+    for result in workspace._screen_network_results.values():
+        assert "unavailable" not in result.result(timeout=30)
+    both = ready(workspace, request)
     assert both["metrics"] == alone["metrics"]
     assert both["other"]["progress"] == {"ready": 2, "total": 2, "running": False}
     assert [one["difference"]["estimate"]["approx"] for one in area(both["other"])] == [
         0,
         0,
     ]
-    assert len(both["other"]["network_differences"]) == 2
+    assert both["other"]["network_comparison"]["pending"] == 0
+    assert len(both["other"]["network_differences"]) == 1
     for difference in both["other"]["network_differences"]:
+        assert difference["own"] == ["thin-10", "wide-10"]
         assert {
             "kind": "links",
             "status": "changed",
             "field": "capacity",
             "count": 2,
         } in difference["network"]["fields"]
+    assert len(calls) == 2 and len(set(calls)) == 2
+    workspace.open_file({"id": files["second/study.plan.json"]})
+    reversed_view = ready(workspace, {"other": files["first/study.plan.json"]})
+    assert reversed_view["other"]["network_comparison"]["pending"] == 0
+    assert len(calls) == 2
+    workspace.open_file({"id": files["first/study.plan.json"]})
 
     # A standalone record has readings, but its variant does not match the plan's axis.
     single = ready(workspace, {"other": files["alone/copy.run.json"]})["other"]

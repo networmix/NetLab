@@ -19,6 +19,7 @@ from pathlib import Path
 from re import compile as compile_pattern
 from secrets import token_bytes, token_hex, token_urlsafe
 from shlex import quote
+from tempfile import TemporaryDirectory
 from threading import Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
@@ -517,6 +518,9 @@ class Workspace:
         self._screen_reader: Thread | None = None
         self._screen_beside: tuple | None = None
         self._screen_readers = ScreenReaders(_SCREEN_READERS)
+        self._screen_models = TemporaryDirectory(prefix="netlab-screen-models-")
+        self._screen_network_worker = ThreadPoolExecutor(max_workers=1)
+        self._screen_network_results: dict[tuple[str, str], Future[dict]] = {}
         self._screen_population_lock = Lock()
         self._screen_population_workers = ThreadPoolExecutor(
             max_workers=_SCREEN_READERS
@@ -1302,11 +1306,35 @@ class Workspace:
             sha256,
             receipt,
             report,
+            Path(self._screen_models.name),
             closing=self._closing,
             seconds=60,
             memory=PROCESS_MEMORY,
             readers=self._screen_readers,
         )
+
+    def _screen_network(self, left: str, right: str) -> dict:
+        from netlab.views import screen_cache
+
+        key = left + right
+        found = screen_cache.read_part("network-v1", key, right)
+        if found is not None:
+            return found
+        try:
+            found = inspect(
+                "screen_network",
+                Path(self._screen_models.name),
+                left,
+                right,
+                closing=self._closing,
+                seconds=SCREEN_SECONDS,
+                memory=PROCESS_MEMORY,
+                readers=self._screen_readers,
+            )
+        except WorkspaceError as error:
+            return {"unavailable": error.message}
+        screen_cache.write_part("network-v1", key, right, found)
+        return found
 
     def _read_screen_row(self, entry: _ScreenRecord, report: dict) -> dict:
         """The summary of one record, or a refused row with the reason."""
@@ -1632,7 +1660,13 @@ class Workspace:
                 beside, compared_revision = self._beside_screen(
                     project, other, state.report, other_revision
                 )
-                request = {**request, "other": beside}
+                with self._changed:
+                    networks = {
+                        pair: result.result()
+                        for pair, result in self._screen_network_results.items()
+                        if result.done() and not result.cancelled()
+                    }
+                request = {**request, "other": beside, "_network_results": networks}
             try:
                 reply = inspect(
                     "screen_view",
@@ -1691,6 +1725,16 @@ class Workspace:
                     for artifact, _ in beside[-1].values():
                         self._check_artifact(project, artifact)
                     reply["other_revision"] = compared_revision
+                    for left, right in reply.pop("_network_pending", ()):
+                        if (
+                            (left, right) not in self._screen_network_results
+                            and not self._closing.is_set()
+                        ):
+                            self._screen_network_results[left, right] = (
+                                self._screen_network_worker.submit(
+                                    self._screen_network, left, right
+                                )
+                            )
                 for row in (row for one in reply["variants"] for row in one["rows"]):
                     found = state.artifacts.get(row["revision"])
                     row["record"] = found and "/".join(found[0].relative)
@@ -3819,6 +3863,8 @@ class Workspace:
         if self._screen_reader is not None:
             self._screen_reader.join()
         self._screen_population_workers.shutdown(cancel_futures=True)
+        self._screen_network_worker.shutdown(cancel_futures=True)
+        self._screen_models.cleanup()
         with self._reader:
             self._close_run_reader()
             if project := getattr(self, "_project", None):
