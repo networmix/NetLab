@@ -231,6 +231,23 @@ def _declares_study(text: bytes, name: str) -> bool:
     )
 
 
+def _changes(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
+    """Compare one row of a draft with the row of the same coordinates in its file."""
+    from ._changes import model_changes
+
+    seconds, row = options["build_timeout"], options.get("row", 0)
+    after, rows = _draft(job, inputs, text, row, build_timeout=seconds)
+    saved = options["before"].encode()
+    _, prepared = study_rows(job, inputs, saved)
+    ours, theirs = rows["rows"], prepared["rows"]
+    own = {} if ours is None else ours[row]["coordinates"]
+    known = [{}] if theirs is None else [one["coordinates"] for one in theirs]
+    if own not in known:
+        return {"total": None, "changes": []}
+    before, _ = _draft(job, inputs, saved, known.index(own), build_timeout=seconds)
+    return model_changes(before, after)
+
+
 def _read_topology_list(text: bytes, format: str | None) -> dict:
     from netlab_topogen import LinkImportError, read_links
 
@@ -284,6 +301,8 @@ def _render(operation: str, values: tuple) -> dict:
             else None,
             "report": prepared["report"],
         }
+    if operation == "changes":
+        return _changes(*values)
     if operation in ("validate", "preview", "drawing", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}

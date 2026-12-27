@@ -47,7 +47,7 @@ const values = {
   traffic: { rounding: 10, rounding_policy: "ceil", matrix: "own", priority_ratios: { 0: 0.5, 1: 0.5 }, samples: 1, pair_sets: false, target_crs: "EPSG:5070", coordinate_precision: 1,
     random_hose: { tilt_exponent: 0, beta: 1, min_distance: 10, carve_top_k: 2, exclude_same_metro: false }, gravity: { alpha: 1, beta: 1, min_distance: 10, max_partners_per_dc: 2, jitter_stddev: 0, exclude_same_metro: false } },
   sizing: { matrix: "own", headroom: 1.2, quantum: 800, split_over_pops: "even", dc_to_pop_factor: 1, intra_metro_factor: 1, keep_base: false }, wiring: { at: ["A", "B"], wire_capacity: 800, pop: designs[1] },
-  equipment: { platforms: { core: "Router", leaf: "Router", spine: "Router" }, unused: "allow" }, ports: { port_size: 800, ports_per_card: { Router: 32 }, unused: "allow" }, augment: { links: [{ match: { "attrs.kind": "inter_metro_corridor" }, factor: 2 }] },
+  equipment: { platforms: { core: "Router", leaf: "Router", spine: "Router" }, unused_names: "allow" }, ports: { port_size: 800, ports_per_card: { Router: 32 }, unused_names: "allow" }, augment: { links: [{ match: { "attrs.kind": "inter_metro_corridor" }, factor: 2 }] },
 };
 
 for (const model of ["random_hose", "gravity"]) {
