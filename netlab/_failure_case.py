@@ -18,6 +18,7 @@ from netlab_model import Index, fraction_text, model_number, read_fraction
 
 from ._case_limits import limits_view
 from ._case_time import static_case
+from ._combined import PartReading, ReadingGap, combine_readings
 from ._draws import cause_key
 from ._failure_list import (
     STRETCH_SHARE,
@@ -26,6 +27,7 @@ from ._failure_list import (
     Followed,
     Loss,
     cause_view,
+    combined,
     direction_view,
     fullest_view,
     gather,
@@ -37,6 +39,7 @@ from ._failure_list import (
     name_key,
     order,
     parallel_pairs,
+    reading_view,
 )
 from ._losses import _identity, losses
 from ._place_names import PlaceNames
@@ -934,14 +937,11 @@ class Failures:
             "after": None if after is None else after.view(),
             "during": None if during is None else during.view(),
             "simulated": None if simulated is None else simulated.view(),
-            "peak_share": max(
-                (
-                    _number(loss.share)
-                    for loss in (after, during, simulated)
-                    if loss is not None
-                ),
-                default=None,
-            ),
+            "readings": {
+                name: reading_view(part)
+                for name in ("after", "during", "simulated", "peak")
+                if (part := one.part(name)) is not None
+            },
             "loss_recorded": one.loss_recorded,
             "stretch": None if one.stretch is None else _number(one.stretch),
             # Each of its `cause_sets` is a run of its own, and all have to be there.
@@ -963,41 +963,25 @@ class Failures:
         view: dict[str, Any] = {}
         for name in ("after", "during", "simulated"):
             shares = [
-                loss.share
+                (cast(Fraction, part.value), part.gap)
                 for one in listed.rows
-                if (loss := getattr(one, name)) is not None
+                if (part := one.part(name)) is not None and part.value is not None
             ]
-            view[name] = (
-                {
-                    "most": _number(max(shares)),
-                    "known": len(shares),
-                    "losing": sum(share > 0 for share in shares),
-                    "higher": sum(share > base for share in shares),
-                    "lower": sum(share < base for share in shares),
-                }
-                if shares
-                else None
-            )
-        if view["simulated"] is not None:
-            view["simulated"]["differs"] = sum(
-                one.simulated is not None
-                and one.after is not None
-                and one.simulated.share != one.after.share
-                for one in listed.rows
-            )
-        if view["after"] is not None and (
-            unreached := sum(
-                one.after is None
-                and one.timed is not None
-                and one.timed.settled is None
-                for one in listed.rows
-            )
-        ):
-            view["after"]["unreached"] = unreached
+            view[name] = {
+                **combined(listed.rows, [name]).view(),
+                "losing": sum(share > 0 for share, _ in shares),
+                "higher": sum(share > base for share, _ in shares),
+                # What a run lost until it stopped can still grow.
+                "lower": sum(share < base for share, gap in shares if gap is None),
+            }
+        view["simulated"]["differs"] = sum(
+            one.simulated is not None
+            and one.after is not None
+            and one.simulated.share != one.after.share
+            for one in listed.rows
+        )
         timed = [one.timed for one in listed.rows if one.timed is not None]
-        settled = [one.settled for one in timed]
-        known = [at for at in settled if at is not None]
-        cut = [one.end - one.start for one in timed if one.settled is None]
+        lasted = {one.convergence.value for one in timed}
         excused = [one.after.excused for one in listed.rows if one.after is not None]
         fullest = [one for one in (named["fullest"] or {}).values() if one is not None]
         # The rows of a list are answers to one question, which kept the same for all.
@@ -1009,10 +993,7 @@ class Failures:
         )
         return {
             **view,
-            "peak_share": max(
-                (summary["most"] for summary in view.values() if summary is not None),
-                default=None,
-            ),
+            "peak": combined(listed.rows, ["peak"]).view(),
             "loss_recorded": all(recorded) if recorded else None,
             "stretch": None
             if longest is None
@@ -1026,10 +1007,8 @@ class Failures:
                 "standing": self._standing(listed, longest),
             },
             "convergence": {
-                "most": _number(max(known)) if known else None,
-                "same": len(set(settled)) == 1,
-                "unfinished": len(cut),
-                "lower_bound": _number(max([*known, *cut])) if cut else None,
+                **combined(listed.rows, ["convergence"]).view(),
+                "same": len(lasted) == 1,
             }
             if timed
             else None,
@@ -1161,11 +1140,12 @@ class Failures:
         from ._view_work import finish_view
         from .views import json_value
 
+        followed = [one for one in listed.rows if one.timed is not None]
+        if not followed and listed.healthy is not None and listed.healthy.timed:
+            followed = [listed.healthy]
         measured = [
-            (one, one.timed.run.lost) for one in listed.rows if one.timed is not None
+            (one, one.timed.run.lost) for one in followed if one.timed is not None
         ]
-        if not measured and listed.healthy is not None and listed.healthy.timed:
-            measured = [(listed.healthy, listed.healthy.timed.run.lost)]
         measured.sort(
             key=lambda item: -item[1].amount if item[1] is not None else float("inf")
         )
@@ -1186,31 +1166,29 @@ class Failures:
             if largest is not None
             else 0
         )
-        curves: dict[str, list[dict]] = {"during": [], "after": []}
-        readings: dict[int, dict] = {}
+        curves: dict[str, dict[int, PartReading]] = {"during": {}, "after": {}}
         if schedule and len(measured) > 1:
             for one, _ in measured:
                 assert one.timed is not None
                 run = one.timed.run
                 traffic = run.traffic or ()
-                known, periods = _periods(run, traffic)
-                if not known or not traffic:
-                    continue
-                _period_readings(periods, traffic, run)
-                for phase in curves:
-                    share = max(
-                        (
-                            value
-                            for period in periods
-                            if (value := period[f"peak_{phase}"]) is not None
-                        ),
-                        default=None,
-                    )
-                    if share is not None:
-                        curves[phase].append({"run": one.position, "share": share})
-                        readings.setdefault(one.position, {})[phase] = share
-            for curve in curves.values():
-                curve.sort(key=lambda point: point["share"], reverse=True)
+                recorded, periods = _periods(run, traffic)
+                if recorded and traffic:
+                    _period_readings(periods, traffic, run)
+                for phase, curve in curves.items():
+                    shares = [
+                        value
+                        for period in periods
+                        if (value := period.get(f"peak_{phase}")) is not None
+                    ]
+                    curve[one.position] = one.timed.over_periods(shares, recorded)
+        volumes = {
+            one.position: PartReading(quantity, one.timed.run.gap)
+            if quantity is not None
+            else PartReading(None, ReadingGap("not_recorded"))
+            for one, quantity in measured
+            if one.timed is not None
+        }
         return json_value(
             {
                 "rows": [
@@ -1218,7 +1196,12 @@ class Failures:
                         "run": one.position,
                         "draw": self._draw(listed, one),
                         "lost": quantity,
-                        "readings": readings.get(one.position, {}),
+                        "reading": reading_view(volumes[one.position]),
+                        "readings": {
+                            phase: reading_view(curve[one.position])
+                            for phase, curve in curves.items()
+                            if curve
+                        },
                         "bar": min(Fraction(1), quantity.amount / scale)
                         if quantity is not None and scale
                         else Fraction(),
@@ -1226,6 +1209,7 @@ class Failures:
                     }
                     for index, (one, quantity) in enumerate(measured[:limit])
                 ],
+                "lost": combine_readings("largest", volumes.values()).view(),
                 "remaining": max(0, len(measured) - limit),
                 "finish": finish_view(
                     self.run[listed.question].time_studies[listed.study]
@@ -1233,7 +1217,22 @@ class Failures:
                 if schedule
                 else None,
                 "curves": {
-                    phase: {"total": len(curve), "points": curve}
+                    phase: {
+                        **combine_readings("largest", curve.values()).view(),
+                        "points": sorted(
+                            (
+                                {
+                                    "run": run,
+                                    "share": part.value,
+                                    "reading": reading_view(part),
+                                }
+                                for run, part in curve.items()
+                                if part.value is not None
+                            ),
+                            key=lambda point: cast(Fraction, point["share"]),
+                            reverse=True,
+                        ),
+                    }
                     for phase, curve in curves.items()
                 },
             }
@@ -1344,12 +1343,7 @@ class Failures:
             if (not numbers or {one.draw} == numbers)
             and all(word in self._words(listed, one, named) for word in words)
         ]
-        rest = [
-            loss.share
-            for one in found[limit:]
-            for loss in (one.after, one.during, one.simulated)
-            if loss is not None
-        ]
+        rest = [part for one in found[limit:] if (part := one.part("peak")) is not None]
         view["list"] = {
             "question": listed.question,
             "study": listed.study,
@@ -1360,7 +1354,7 @@ class Failures:
             else self._row(listed, listed.healthy, named),
             "rows": [self._row(listed, one, named) for one in found[:limit]],
             "found": len(found),
-            "rest": _number(max(rest)) if rest else None,
+            "rest": combine_readings("largest", rest).view() if rest else None,
         }
         return view
 

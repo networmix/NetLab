@@ -6,8 +6,10 @@ import pytest
 import yaml
 
 from netlab import ModelJob, TimeSelection
+from netlab._failure_compare import compared_failures
 from netlab._failure_list import gather, reading_view
 from netlab.jobs import _publish, _run_job
+from netlab.views import RunExplorer
 
 frontend = pytest.importorskip("netlab_sim.frontend")
 
@@ -153,3 +155,54 @@ def test_a_failure_without_a_run_leaves_only_the_readings_over_time_open(solve):
     assert kinds["after"] == ["None"] * 5
     assert kinds["during"] == kinds["convergence"] == ["None"] + ["not_run"] * 4
     assert {type(one.part("after").value) for one in listed.rows} == {Fraction}
+
+
+def test_a_list_of_which_a_part_was_followed_has_bounds_and_counts(solve):
+    view = RunExplorer(solve(12, timed=_timed())).failures()
+    summary = view["lists"][0]["summary"]
+    after, during = summary["after"], summary["during"]
+    # Nothing is lost in the only run that went to its end, and four stopped.
+    assert (after["value"], after["bound"]) == (None, None)
+    assert (after["known"], after["total"], after["losing"]) == (1, 5, 0)
+    assert (during["value"]["approx"], during["bound"]) == (0.5, "at_least")
+    assert (during["known"], during["total"], during["losing"]) == (0, 4, 4)
+    assert summary["convergence"]["value"] is None
+    rows = {row["case"]: row["readings"] for row in view["list"]["rows"]}
+    assert {str(_said(one["after"])) for one in rows.values()} == {
+        "(0.0, 'exact', None)",
+        "(None, None, 'stopped')",
+    }
+
+
+def test_the_rows_that_are_not_shown_say_what_is_unknown_of_them(solve):
+    bare = solve(kept=TimeSelection(recovery=True), timed=_timed())
+    rest = RunExplorer(bare).failures(limit=2)["list"]["rest"]
+    assert (rest["value"], rest["known"], rest["total"]) == (None, 0, 3)
+    assert [gap["kind"] for gap in rest["gaps"]] == ["not_recorded"]
+
+
+def test_the_lost_volume_of_a_stopped_run_is_a_bound(solve):
+    view = RunExplorer(solve(18)).failures()
+    runs = view["course_runs"]
+    said = {
+        row["run"]: (row["lost"]["approx"], _said(row["reading"])[1:])
+        for row in runs["rows"]
+    }
+    assert said[3] == (1525, ("exact", None))
+    assert said[5] == (375, ("at_least", "stopped"))
+    # The greatest of them went to its end, and still others can have lost more.
+    assert (runs["lost"]["bound"], runs["lost"]["known"]) == ("at_least", 1)
+    whole = RunExplorer(solve()).failures()["course_runs"]
+    assert (whole["lost"]["bound"], whole["rows"][0]["run"]) == ("exact", 5)
+
+
+def test_a_comparison_says_what_the_second_run_knows_and_whose_window_is_short(solve):
+    whole, short = solve(timed=_timed()), solve(12, timed=_timed())
+    (listed,) = compared_failures(whole, short)["lists"]
+    assert listed["reason"] == "incomplete time window"
+    assert listed["stopped"] == {"before": 0, "after": 4}
+    theirs = listed["theirs"]
+    assert (theirs["after"]["value"], theirs["after"]["known"]) == (None, 1)
+    assert theirs["during"]["bound"] == "at_least"
+    kinds = {_said(row["their_after"])[2] for row in listed["rows"] if row["case"]}
+    assert kinds == {None, "stopped"}

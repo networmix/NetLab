@@ -5,8 +5,22 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ._diff import compare_projected, project
-from ._diff_answers import _key, answer_pairs, placed_key, timed_key, timed_largest
-from ._failure_list import Failure, FailureList, _time_lists, gather
+from ._diff_answers import (
+    INCOMPLETE,
+    _key,
+    answer_pairs,
+    placed_key,
+    timed_key,
+    timed_largest,
+)
+from ._failure_list import (
+    Failure,
+    FailureList,
+    _time_lists,
+    combined,
+    gather,
+    reading_view,
+)
 from ._traffic import rounding_view
 
 if TYPE_CHECKING:
@@ -143,12 +157,13 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
     )
     match, pair = compared.pairs[key]
     if over_time:
-        metrics, others = {}, compared.other_time(match)
+        metrics, others, placed = {}, compared.other_time(match), []
     else:
         whole = pair.metrics(pair.before["metrics"], pair.after["metrics"])
         metrics = _taken(whole, _PLACED)
         other = compared.others.get((match[0], *match[2:]))
         others = [] if other is None else list(other.failures)
+        placed = [one for one in others if not one.healthy]
         if not _sources(others):
             others = compared.same_runs(rows)
     rounding = pair.rounding
@@ -156,6 +171,19 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
         rounding = rounding or compared.pairs[compared.timed(source)][1].rounding
     end = "after" if over_time else "simulated"
     metrics |= compared.largest(rows, others, _TIMED | {end: _END})
+    # What the second run says itself. The comparison has only what both of them know.
+    failed = [one for one in others if not one.healthy]
+    theirs = {}
+    if over_time or placed:
+        theirs["after"] = combined(failed if over_time else placed, ["after"])
+    if _sources(failed):
+        for name in ("during", "convergence"):
+            theirs[name] = combined(failed, [name])
+        if not over_time:
+            # Without a placement, the runs have it as the loss after convergence.
+            last = "simulated" if failed[0].static is not None else "after"
+            theirs["simulated"] = combined(failed, [last])
+    twins = {timed_key(one.timed): one for one in others if one.timed is not None}
     found, known = [], set()
     for one in rows:
         row: Object = {"case": one.position}
@@ -168,6 +196,10 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
                 known.add(name)
             source = compared.timed((one.timed.question, one.timed.study))
             row |= compared.case(source, name, _RUN | {end: _RUN_END})
+            if over_time and name is not None and name in twins:
+                part = twins[name].part("after")
+                assert part is not None
+                row["their_after"] = reading_view(part)
         found.append(row)
     left, right = pair.before["cases"], pair.after["cases"]
     return {
@@ -179,6 +211,15 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
         "rounding": rounding and rounding_view(rounding),
         "warnings": compared.warnings[key],
         "metrics": metrics,
+        "theirs": {name: one.view() for name, one in theirs.items()},
+        "stopped": {
+            side: sum(
+                one.timed is not None and one.timed.run.gap is not None for one in each
+            )
+            for side, each in (("before", rows), ("after", others))
+        }
+        if pair.reason == INCOMPLETE
+        else None,
         "rows": found,
         "added": sum(
             name in right
