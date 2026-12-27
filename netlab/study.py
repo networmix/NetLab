@@ -1195,7 +1195,9 @@ def _scalar_value(
         value = value["satisfied_demand"][level]
     elif part:
         value = value[part]
-    return value.amount if isinstance(value, Quantity) else value
+    if isinstance(value, Quantity):
+        return value.amount
+    return Fraction(value) if type(value) is int else value
 
 
 def _scalar(
