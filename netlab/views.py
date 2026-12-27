@@ -2340,6 +2340,12 @@ class RunExplorer:
             "too_large": too_large,
         }
 
+    def record_status(self) -> dict:
+        """Return the record notice without opening its topology."""
+        from ._screen_data import record_notice
+
+        return {"notice": record_notice(self._run)}
+
     def _failure_reader(self) -> Failures:
         from ._failure_case import Failures
         from .topology import topology
@@ -2379,9 +2385,25 @@ class RunExplorer:
         lost its routes at no moment. ``stretch`` is the 99th percentile of the path
         stretch of a case.
         """
-        return self._failure_reader().results(
-            question=question, study=study, query=query, limit=limit
-        )
+        status = self.record_status()
+        if status["notice"] is not None and status["notice"]["empty"]:
+            from ._failure_case import _check_page
+
+            _check_page(query, limit)
+            return {
+                **status,
+                "warnings": [one["message"] for one in self._run.warnings],
+                "issues": [one["message"] for one in status["notice"]["issues"]],
+                "questions": [],
+                "lists": [],
+                "list": None,
+            }
+        return {
+            **self._failure_reader().results(
+                question=question, study=study, query=query, limit=limit
+            ),
+            **status,
+        }
 
     def failure(
         self,
@@ -3237,9 +3259,9 @@ def screen_summary(
     The returned data can round-trip through JSON. Rebuild a study with
     ScreenStudy.from_summaries.
     """
-    from ._screen_data import pack_summary, summarize
+    from ._screen_data import pack_summary, record_notice, summarize
 
-    return pack_summary(summarize(run, report=report))
+    return {**pack_summary(summarize(run, report=report)), "notice": record_notice(run)}
 
 
 def failure_population_view(run: Run, summary: Mapping[str, Any]) -> dict:

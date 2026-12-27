@@ -3,6 +3,7 @@ import { dataTable } from "../../data-table.js";
 import { chooser, exactText, redraw } from "../../dom.js";
 import { absent, nameText, quantityText, unitText } from "../../quantity.js";
 import { button, element, input } from "../../frame/controls.js";
+import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { upLink } from "../../frame/tabs.js";
 import { holds, planOf } from "../study/running.js";
 import { text } from "./text.js";
@@ -77,7 +78,8 @@ export function mount(host, app) {
         if (holds(job, state.record)) target = { job: job.id };
       }
       if (!target) {
-        redraw(host, header(state), element("p", { class: "note" }, text.none));
+        const notice = await visit(recordStatus(visit));
+        redraw(host, header(state), notice ? recordNotice(app, notice) : element("p", { class: "note" }, text.none));
         return;
       }
       scope.body = request(state, target);
@@ -258,7 +260,7 @@ export function mount(host, app) {
         return extra;
       },
     });
-    redraw(host, header(state), element("div", { class: "tables-content" }, tabs,
+    redraw(host, header(state), element("div", { class: "tables-content" }, tabs, recordNotices(app, answer.record_notices),
       element("div", { class: "tables-controls" }, answer.choices.length ? question : "", group, pivot, measure),
       form, chips, missing, element("div", { class: "tables-count note" },
         text.matched(count(answer.matched), count(answer.available)),

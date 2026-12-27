@@ -3,7 +3,6 @@ export const text = {
   sections: { model: "Model", results: "Results" },
   file: { none: "No file", menu: "Files", fresh: "New model", empty: "No files", examples: "Examples", refresh: "Read the folder again" },
   missing: { page: page => `There is no page “${page}”.`, file: path => `There is no file ${path} in this project.` },
-  record: { changed: "Records changed after this link was made", current: "Show current records" },
   theme: { title: "Theme", system: "System", light: "Light", dark: "Dark" },
   leave: { title: "Your last changes are not saved.", stay: "Keep editing", go: "Discard them", meanwhile: "The open model changed while the other file was read." },
   changed: "Not done, because the model has changed since it was checked.",
@@ -17,6 +16,12 @@ export const text = {
   run: {
     progress: "Progress", running: "Running", ready: (done, total) => `${done} of ${total} runs finished`, stop: "Stop", stopping: "Stopping",
     done: "The run has finished.", open: "Open the results", none: "The run gave no results.", without: name => `The run gave no result for ${name}.`, lost: "NetLab does not answer.",
+  },
+  record: {
+    changed: "Records changed after this link was made", current: "Show current records",
+    status: { refused: "Run refused", timeout: "Run timed out", failed: "Run failed", not_answered: "Run not answered" },
+    noQuestions: "The model has no questions.", addQuestion: "Add a question", whereToAdd: "To add a question, open the model and use + in Questions.", model: "Open the model",
+    line: (file, line) => `${file}, line ${line}`, more: (shown, total) => `${shown} of ${total} runs shown`,
   },
   help: {
     title: "Help", more: "More", find: "Search Help", nothing: "Nothing found", back: "All topics", guides: "Guides", metrics: "Metrics",

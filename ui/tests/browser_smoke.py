@@ -25,7 +25,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from traceback import extract_tb
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     Browser,
@@ -1404,6 +1404,182 @@ def check_changed_and_missing(
     )
 
 
+def check_record_status(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    model = """\
+network:
+  nodes: {a: {}, b: {}}
+  links:
+    ab: {ends: [a, b], capacity: 10}
+"""
+    questions = """\
+domains:
+  all: {nodes: '**', forwarding: {routing: shortest_paths}}
+demands:
+  load: {source: a, destination: b, rate: 1}
+questions:
+  placed: {type: placement, demands: load}
+"""
+    message = "link 'ab' capacity must be a nonnegative number"
+    for width in (1280, 390):
+        project = root / f"record-status-{width}"
+        project.mkdir()
+        for name, body, status, timeout in (
+            ("bad", model.replace("capacity: 10", "capacity: -1"), "refused", None),
+            ("slow", model, "timeout", 0.00001),
+            ("empty", model, "completed", None),
+        ):
+            source = project / f"{name}.yaml"
+            source.write_text(body, encoding="utf-8")
+            output = project / f"{name}.run.json"
+            result = run_jobs(
+                (ModelJob(name, source, output, workers=1, timeout=timeout),)
+            )
+            assert result[name].status == status, result[name].reason
+        source = project / "solve.yaml"
+        source.write_text(
+            "units: {rate: Gb/s, time: s}\n"
+            + model.replace("capacity: 10", "capacity: 10, delay: 0")
+            + questions
+            + "  moving: {type: loss_over_time, demands: load, failures: loss, horizon: 20}\n"
+            + "failures:\n  loss: {links: ab}\n",
+            encoding="utf-8",
+        )
+        report = {
+            "metrics": ["delivered"],
+            "placement": "placed",
+            "axis": "choice",
+            "baseline": "good",
+        }
+        jobs = [
+            ModelJob(
+                name,
+                project / f"{name}.yaml",
+                project / "study" / f"{name}.run.json",
+                workers=1,
+                coordinates={"choice": name},
+                **readings(report),
+            )
+            for name in ("bad", "empty")
+        ]
+        jobs.append(
+            ModelJob(
+                "good",
+                source,
+                project / "study" / "good.run.json",
+                workers=1,
+                coordinates={"choice": "good"},
+                names=("placed",),
+                **readings(report),
+            )
+        )
+        (project / "study").mkdir()
+        batch = run_jobs(jobs, report=report)
+        assert batch.study and batch["bad"].status == "refused"
+        assert batch["empty"].status == "completed"
+        write_plan(project / "study" / "batch.plan.json", batch.study)
+        with workspace(
+            browser,
+            entrypoint,
+            project / "browser",
+            project,
+            refusals=("/api/v1/preview/drawing",),
+            address="/",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            address = page.url.partition("#")[0]
+            for name, status, detail in (
+                ("bad", "Run refused", message),
+                ("slow", "Run timed out", "Row exceeded its 1e-05 s limit"),
+                ("empty", "The model has no questions.", "Add a question"),
+            ):
+                for screen in ("results", "case", "run", "study", "tables"):
+                    query = {"record": f"{name}.run.json"}
+                    if screen == "case" and name != "slow":
+                        query["question"] = "placed"
+                    page.goto(f"{address}#/{screen}?{urlencode(query)}")
+                    shown = page.locator(
+                        f"section.page.{screen}:not([hidden]) .run-status-notice"
+                    )
+                    expect(shown.get_by_text(status, exact=True)).to_be_visible()
+                    expect(shown).to_contain_text(detail)
+                    if screen == "results":
+                        expect(
+                            page.get_by_role("table", name="Questions")
+                        ).to_have_count(0)
+                if name == "bad":
+                    with page.expect_response(
+                        lambda response: urlsplit(response.url).path
+                        == "/api/v1/preview/drawing"
+                        and response.status == 400
+                    ):
+                        shown.get_by_role("link", name="bad.yaml, line 4").click()
+                    expect(page).to_have_url(
+                        re.compile(r"#/model\?.*file=bad\.yaml.*line=4")
+                    )
+                    expect(page.locator(".cm-content")).to_be_focused()
+                    selected = page.evaluate(
+                        "getSelection().anchorNode.parentElement.closest('.cm-line')?.textContent"
+                    )
+                    assert selected and "capacity: -1" in selected, selected
+                if name == "empty":
+                    shown.get_by_role("link", name="Add a question").click()
+                    add = page.locator('[data-section="questions"] .plus')
+                    expect(add).to_be_focused()
+                    add.click()
+                    expect(
+                        page.get_by_role("menuitem", name="Lost traffic", exact=True)
+                    ).to_be_visible()
+            for screen in ("study", "tables"):
+                page.goto(f"{address}#/{screen}?record=study/batch.plan.json")
+                notices = page.locator(
+                    f"section.page.{screen}:not([hidden]) .run-status-notice"
+                )
+                refused = notices.filter(has_text="Run refused")
+                expect(refused).to_contain_text(message)
+                expect(
+                    refused.get_by_role("link", name="bad.yaml, line 4")
+                ).to_be_visible()
+                expect(
+                    notices.filter(has_text="The model has no questions.")
+                ).to_contain_text("Add a question")
+            page.goto(f"{address}#/model?file=solve.yaml")
+            start = page.get_by_role("button", name="Run", exact=True)
+            expect(start).to_be_enabled()
+            start.click()
+            results = page.locator("section.page.results:not([hidden])")
+            expect(
+                results.get_by_role("row").filter(has_text="moving")
+            ).to_contain_text("Write detection_time on 'a'", timeout=JOB_WAIT)
+            page.goto(f"{address}#/model?file=solve.yaml")
+            page.get_by_role("button", name="Run options").click()
+            page.get_by_label("Time limit of one run").fill("0.00001")
+            page.get_by_role("button", name="Use", exact=True).click()
+            start.click()
+            expect(results.locator(".run-status-notice")).to_contain_text(
+                "Run timed out", timeout=JOB_WAIT
+            )
+            page.goto(f"{address}#/model?file=solve.yaml")
+            page.get_by_role("button", name="Run options").click()
+            page.get_by_label("Time limit of one run").fill("")
+            page.get_by_role("checkbox", name="moving", exact=True).uncheck()
+            page.get_by_role("checkbox", name="Delivered traffic over time").check()
+            page.get_by_role("button", name="Use", exact=True).click()
+            start.click()
+            refusal = results.locator(".run-status-notice")
+            expect(refusal.get_by_role("status")).to_have_text(
+                "Run refused", timeout=JOB_WAIT
+            )
+            expect(refusal).to_contain_text(
+                "Delivery and loads over time come only from a loss_over_time question"
+            )
+            print(
+                f"PASS notices on all five pages, study rows and live solves at {width} px",
+                flush=True,
+            )
+
+
 def check_held_run(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -1793,6 +1969,7 @@ SECTIONS = {
     "model-actions": check_model_actions,
     "tables": check_tables_address,
     "run-map": check_run_map,
+    "record-status": check_record_status,
     "cables": check_record_with_cables,
     "studies": check_studies,
     "table-export": check_table_export,
