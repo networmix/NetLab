@@ -1113,7 +1113,8 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
         workspace.close()
 
 
-def test_a_row_in_the_background_gives_way_to_a_question(tmp_path):
+@pytest.mark.parametrize("ask", ["draw", "save"])
+def test_a_row_in_the_background_gives_way_to_a_question(tmp_path, ask):
     workspace = open_workspace(tmp_path)
     started, stopped = Event(), []
 
@@ -1131,7 +1132,12 @@ def test_a_row_in_the_background_gives_way_to_a_question(tmp_path):
         assert refused.value.code == "busy"
         assert not stopped
         text = "network: {nodes: {A: {}}}\n"
-        assert workspace.preview_drawing({"text": text})["nodes"]
+        if ask == "draw":
+            assert workspace.preview_drawing({"text": text})["nodes"]
+        else:
+            prefix = workspace.project_view()["new_model_prefix"]
+            body = {"name": "new.yaml", "text": text, "new_model_prefix": prefix}
+            assert workspace.save(body)["text"] == text
         assert stopped == [True]
     finally:
         thread.join(20)
