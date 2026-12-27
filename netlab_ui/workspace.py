@@ -3041,8 +3041,11 @@ class Workspace:
 
     def preview_file(self, body: object, *, inspection: object = None) -> dict:
         """Check a saved file as it is, also one that is too large for the editor."""
-        request = _body(body, {"id", "revision"}, _AUXILIARY)
-        with self._reading(inspection) as stop:
+        request = _body(body, {"id", "revision"}, _AUXILIARY | {"background"})
+        background = request.get("background", False)
+        if type(background) is not bool:
+            raise WorkspaceError("The background field must be true or false.")
+        with self._reading(inspection, background=background) as stop:
             with self._changed:
                 project = self._project
                 entry = self._entry(request["id"], "model", "recipe")

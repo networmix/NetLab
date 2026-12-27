@@ -1224,10 +1224,14 @@ def link(page: Page | Locator, name: str | re.Pattern[str]) -> Locator:
     return page.get_by_role("link", name=name, exact=True)
 
 
-def model_file(page: Page, name: str) -> None:
+def open_file(page: Page, name: str) -> None:
     page.locator("button[data-action=file]").click()
     menu = page.get_by_role("menu", name="Files")
     menu.get_by_role("menuitem", name=name, exact=True).click()
+
+
+def model_file(page: Page, name: str) -> None:
+    open_file(page, name)
     expect(button(page, name)).to_be_visible()
 
 
@@ -1437,7 +1441,10 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             browser, entrypoint, root / f"study-{width}", plan.parent
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
-            model_file(page, plan.name)
+            open_file(page, plan.name)
+            expect(button(page, "study.yaml")).to_have_attribute(
+                "title", f"study.yaml\n{plan.name}"
+            )
             link(page.get_by_role("main"), "Study").click()
             progress(page, "2 of 2 runs finished")
             baseline = page.get_by_role("combobox", name="Baseline", exact=True)
@@ -1565,7 +1572,9 @@ def check_later_runs(
         expect(table(page, "Questions")).to_be_visible(timeout=JOB_WAIT)
         assert opened_record(page) != first
         page.goto(address, wait_until="domcontentloaded")
-        expect(button(page, first)).to_be_visible()
+        expect(button(page, "first.yaml")).to_have_attribute(
+            "title", f"first.yaml\n{first}"
+        )
         expect(loads.get_by_role("cell", name="10", exact=True).first).to_be_visible()
         expect(page).to_have_url(address)
     print("PASS a Case and recomputed loads survive a later publication", flush=True)
