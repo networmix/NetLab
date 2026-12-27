@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from difflib import unified_diff
 from hmac import digest as keyed_digest
 from importlib import import_module
-from math import isfinite
+from math import inf, isfinite
 from os import fsencode
 from os.path import join, normpath
 from pathlib import Path
@@ -464,6 +464,8 @@ class _ScreenState:
 class _Job:
     rows: dict[str, dict]
     location: str
+    model: str | None = None
+    """The model or study file that is computed, by its path in the project."""
     id: str = field(default_factory=token_urlsafe)
     revision: int = 0
     status: str = "running"
@@ -494,6 +496,7 @@ class _Job:
             "status": self.status,
             "reason": self.reason,
             "location": self.location,
+            "model": self.model,
             **rows,
         }
 
@@ -1131,48 +1134,101 @@ class Workspace:
         A folder that has a plan is a study, and the plan stands for its records. The
         plan of the running study changes with every row, so it waits for the end.
         A path asks for one run published from this workspace, including past jobs.
+        A model asks for the results of that file, the newest first, and no name for
+        those of every file.
         """
-        request = _body(body, frozenset(), {"path"})
+        request = _body(body, frozenset(), {"path", "model"})
         with self._changed:
             if "path" in request:
                 return self._find_result(_text(request["path"]))
             if self._single is not None:
                 return {"files": [], "truncated": False}
-            with self._progress:
-                job = self._job
-                changing = (
-                    None
-                    if job is None or job.status in _TERMINAL
-                    else Path(job.location).name
-                )
-            folders: deque[Relative] = deque([()])
-            found, truncated = [], False
-            while folders:
-                folder = folders.popleft()
-                try:
-                    listed, limited = self._project.entries(folder)
-                except (WorkspaceError, OSError):
-                    truncated = True
-                    continue
-                truncated |= limited
-                folders.extend((*folder, n) for n, kind in listed if kind == "folder")
-                plans = [
-                    name
-                    for name, kind in listed
-                    if kind == "plan" and folder != (changing,)
-                ]
-                names = plans or [name for name, kind in listed if kind == "run"]
-                kind = "plan" if plans else "run"
-                found.extend(_Entry((*folder, name), kind) for name in names)
-                if len(found) + len(folders) > MAX_INVENTORY:
-                    truncated = True
-                    break
+            if "model" in request:
+                model = request["model"]
+                return self._model_results(None if model is None else _text(model))
+            found, truncated = self._results(MAX_INVENTORY)
             return {
                 "files": [
-                    self._result_file_view(entry) for entry in found[:MAX_INVENTORY]
+                    self._result_file_view(entry) for entry, _ in found[:MAX_INVENTORY]
                 ],
                 "truncated": truncated,
             }
+
+    def _results(
+        self, limit: float = inf
+    ) -> tuple[list[tuple[_Entry, Relative]], bool]:
+        """Each plan or run of the project with a record that tells its model."""
+        with self._progress:
+            job = self._job
+            changing = (
+                None
+                if job is None or job.status in _TERMINAL
+                else Path(job.location).name
+            )
+        folders: deque[Relative] = deque([()])
+        found: list[tuple[_Entry, Relative]] = []
+        truncated = False
+        while folders:
+            folder = folders.popleft()
+            try:
+                listed, limited = self._project.entries(folder)
+            except (WorkspaceError, OSError):
+                truncated = True
+                continue
+            truncated |= limited
+            folders.extend((*folder, n) for n, kind in listed if kind == "folder")
+            runs = [(*folder, name) for name, kind in listed if kind == "run"]
+            plans = [
+                (*folder, name)
+                for name, kind in listed
+                if kind == "plan" and folder != (changing,)
+            ]
+            found.extend(
+                (_Entry(plan, "plan"), runs[0] if runs else plan) for plan in plans
+            )
+            if not plans:
+                found.extend((_Entry(run, "run"), run) for run in runs)
+            if len(found) + len(folders) > limit:
+                truncated = True
+                break
+        return found, truncated
+
+    def _model_results(self, model: str | None) -> dict:
+        """The results of a model or study file, or of every file, the newest first.
+
+        A record that cannot be read does not say what it is about, so it is left out.
+        """
+        from netlab import RecordError, read_header
+
+        found, truncated = self._results()
+        results = []
+        for entry, record in found:
+            try:
+                with self._project.opened(record) as file:
+                    header = read_header(self._project.path.joinpath(*record), file)
+                changed = self._project.artifact(entry.relative).stamp[3]
+            except (RecordError, WorkspaceError, OSError):
+                continue
+            path = Path(normpath(header.source or ""))
+            if path.is_absolute() and path.is_relative_to(self._project.path):
+                path = path.relative_to(self._project.path)
+            if model in (None, path.as_posix()):
+                source = path.as_posix() if header.source else None
+                status = header.status if entry.kind == "run" else None
+                results.append((changed, entry, source, status))
+        results.sort(key=lambda one: one[0], reverse=True)
+        return {
+            "files": [
+                {
+                    **self._result_file_view(entry),
+                    "changed": changed // 1_000_000,
+                    "model": source,
+                    "status": status,
+                }
+                for changed, entry, source, status in results[:MAX_INVENTORY]
+            ],
+            "truncated": truncated or len(results) > MAX_INVENTORY,
+        }
 
     def _find_result(self, path: str) -> dict:
         files = []
@@ -2470,7 +2526,7 @@ class Workspace:
         ) as (session, stop):
             _check_record_revision(expected, session.summary["content_sha256"])
             reply = session.reader.case(options, cancel=stop.is_set)
-        if view == "failure":
+        if view in {"failure", "failures"}:
             path = reply["source"].pop("path")
             with self._changed:
                 check_current()
@@ -3793,6 +3849,7 @@ class Workspace:
                 declared["report"],
                 build_timeout,
                 study=study,
+                model="/".join(entry.relative),
                 census=declared["census"],
             )
             self._close_run_reader()
@@ -3843,7 +3900,12 @@ class Workspace:
                 **settings,
             )
             result = self._launch(
-                (job,), inputs, None, build_timeout, census=checked["census"]
+                (job,),
+                inputs,
+                None,
+                build_timeout,
+                model="/".join(entry.relative),
+                census=checked["census"],
             )
             self._close_run_reader()
         return result
@@ -3861,6 +3923,7 @@ class Workspace:
         build_timeout: float,
         study: ModelJob | None = None,
         *,
+        model: str | None = None,
         census: bool = False,
     ) -> dict:
         from netlab.views import screen_report
@@ -3886,6 +3949,7 @@ class Workspace:
                 for j in pending
             },
             str(location),
+            model,
             screen_report=screen_report(
                 report or {}, coordinates={job.row: job.coordinates for job in jobs}
             ),

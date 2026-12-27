@@ -5,6 +5,7 @@
 | `run` | Answer questions in the current process, without a file |
 | `run_jobs` | Run many rows in worker processes and save a record for each |
 | `read_run` | Open a saved record |
+| `read_header` | Read the row, the status and the model file of a record without its answers |
 | `preview` | Check the inputs and build the model without solving it |
 | `warnings` | List [quantities of a model that look like a slip](#check-quantities) |
 | `cable_routes` | Suggest [ways over laid cables](#find-a-way-over-laid-cables) between two places |
@@ -375,7 +376,23 @@ time run both the writer and the reader compare the horizon, the quiet time and 
 precision with the model. A valid partial time run can be read for the period that it
 covers, but has no reuse key.
 
-A file that `read_run` refuses raises `RecordError`, a `ValueError` whose `issue` has
+`read_header` reads only the first fields of a record, so it takes the same short time
+for a record of any size. Use it to list the records of a folder:
+
+```python
+from pathlib import Path
+
+from netlab import read_header
+
+for path in Path("records").glob("*.run.json"):
+    header = read_header(path)
+    print(path.name, header.row, header.status, header.source)
+```
+
+It does not check the rest of the file. Open the record with `read_run` before you use
+its answers.
+
+A file that `read_run` or `read_header` refuses raises `RecordError`, a `ValueError` whose `issue` has
 the reason as a code in `rule`:
 
 | `rule` | The file |
@@ -849,6 +866,11 @@ both of its ends.
 greatest loss first, and says what the other questions answered. `failure()` opens one
 of them and `failure_moment()` shows the network at one time.
 
+`questions` and `lists`, the lists of failures, keep the order of the model file. If two
+lists have the same kind of failure, `apart` says what their questions ask differently,
+such as the scale of the demand. Without `question`, `list` is the first one that lost
+traffic. If none did, it is the first with failures.
+
 A run over time joins the case of a placement if both questions offer the same by their
 definitions and the same elements fail. The demands, the seed of the draws and the time
 of the failure must be the same, and equal totals are not enough. Every placement that
@@ -908,10 +930,11 @@ is true, some demands needed several updates and appear in more than one row.
 `text` of a question, and of a study of a placement, is a list of lines. Each has its
 words in `text` and, if it begins with a name from the model, that name in `name`.
 `capitalize` says whether a page can begin the line with a capital letter, which would
-change the spelling of a name.
+change the spelling of a name. `broken` has the lines about limits that the answer breaks.
 
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the
-end of the run, which differs if the demand changes with time. A loss that a run answers
+end of the run, which differs if the demand changes with time. `differs` in the summary
+of a list counts the cases for which it does. A loss that a run answers
 has the `interval` in which it held. If nobody simulated the failure and a question over
 time can follow it, `failure()` has `ask`. `failure_over_time()` can still name a time
 that the model has to state first.

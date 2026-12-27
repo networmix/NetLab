@@ -51,13 +51,13 @@ const passing = ["busy", "cancelled", "timeout"];
  * Writes the text that was checked, if the file has another one, and runs it. `mine` is what `act` of `createSeen` gives.
  * Resolves with what stands in the way before anything is written, or null.
  */
-async function agree(app, mine, { row, done }) {
+async function agree(app, mine, { row, all, done }) {
   if (app.running) return { problem: words.busy };
   const { draft, files } = app, { signal } = files, { file } = draft, { text: after, study, question } = mine.answer, old = { disk: draft.saved, draft: draft.text };
   let saved = null, late = null;
   if (after !== old.disk) try { saved = await app.save(mine); } catch (error) { return { problem: error.message, code: error.code }; }
   try {
-    await app.run(mine, { study, settings: study ? {} : { settings } }, { page: "case", row: study ? row : null, state: { question } });
+    await app.run(mine, { study, settings: study ? {} : { settings } }, all ? { page: "results", row: study ? row : null, state: { question: all } } : { page: "case", row: study ? row : null, state: { question } });
   } catch (error) { late = ["changed", "left"].includes(error.code) ? error.message : words.idle(error.message); }
   done();
   const told = [...saved ? [words.saved(file)] : [], ...late ? [late] : []].join(". ");
@@ -66,7 +66,8 @@ async function agree(app, mine, { row, done }) {
 }
 
 /**
- * Shows what the question over time adds to the model, and runs it when the person agrees. `title` names the failure, and
+ * Shows what the question over time adds to the model, and runs it when the person agrees. Without `causes`, `ask` is about
+ * all failures of its question, and the results of that question open in the end. `title` names the failure, and
  * `still()` tells whether the page shows it. A model without the times of a simulation gets the form of times from the
  * page of the model in the same dialog, and `times` asks for it also when only the simulator misses one.
  */
@@ -105,7 +106,7 @@ export async function simulate(app, { ask, source, still }, title, visit, { time
   const sheet = dialog(title, form("simulate", [launchInputVersions(first.input_changes), ...needs ? [element("h3", {}, words.asked), ...needs.nodes] : [], shown, status],
     words.run, [button(words.cancel, leave)], async () => {
       sending = true;
-      const refused = await proposal.act(mine => agree(app, mine, { row: source.row, done: () => sheet.close() }))();
+      const refused = await proposal.act(mine => agree(app, mine, { row: source.row, all: ask.causes ? null : ask.question, done: () => sheet.close() }))();
       sending = false;
       if (refused && (over.signal.aborted || moved())) { leave(); if (!signal.aborted) app.say(refused.problem); return null; }
       if (refused?.code !== "conflict") return refused?.problem ?? null;
