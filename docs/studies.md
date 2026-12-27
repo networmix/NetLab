@@ -145,9 +145,9 @@ You can also measure a live `run` before publishing it. It gives every metric ex
 |---|---|---|
 | `delivered` | `placement` question | Healthy delivered quantity and its rate unit |
 | `alpha_star` | `max_scale` question, and `max_scale_study` when the question has several studies | Scale of the healthy case where its search stopped at the question's `resolution`; not established when no scale fits, when every multiple fits (stop `unbounded`), or when the search stopped at `up_to` or at the offer range, where the scale is only a lower bound |
-| `bac` | `placement` question, `failure_study`, and `bw_levels` | Bandwidth availability curve over the [events of the study, not over time](../metrics.md#shares-of-events-and-shares-of-time), exact area and bandwidth shares, with the healthy delivery and unit. Traffic of a [failed site](../metrics.md#loss-of-a-failed-site) counts as missing. Not established for [drawn demand](uncertain_demand.md#what-the-lines-say). |
+| `bac` | `placement` question with failures, `failure_study` when it has several studies, and `bw_levels` | Bandwidth availability curve over the [events of the study, not over time](../metrics.md#shares-of-events-and-shares-of-time), exact area and bandwidth shares, with the healthy delivery and unit. Traffic of a [failed site](../metrics.md#loss-of-a-failed-site) counts as missing. Not established for [drawn demand](uncertain_demand.md#what-the-lines-say). |
 | `draw_losses` | `placement` question with failures or `iterations`, `failure_study` when it has several studies, and `bw_levels` for the demand satisfied at these levels | [How often and how much the draws lose](uncertain_demand.md), or the cases if the question lists its failures: `loss_probability`, `lost_volume_ratio`, `worst_lost_ratio`, `violation_rate` and `satisfied_at_…`, with all of them by `priority` and by limit in the value |
-| `cost_power` | `placement` question, `failure_study`, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
+| `cost_power` | `placement` question with failures, `failure_study` when it has several studies, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
 | `time_metrics` | `loss_over_time` question, and `time_study` when the question has several studies | Worst and weighted loss and the largest certified stability start. See the [time readings](time_runs.md). |
 | `campaigns` | `loss_over_time` question, `time_study` when the question has several studies, `campaign` when it has several campaigns, and `campaign_field` when they set several fields | How the runs of a study ended for one campaign, how many targets it affected, and how long its versions were mixed |
@@ -161,8 +161,11 @@ question that the report names must be in the run.
 
 If a question has several failure studies, name the one to read: `failure_study` for a
 placement, `max_scale_study` for a maximum scale and `time_study` for a time question.
-`bac` and `cost_power` need `failure_study` in any case. The name must select exactly
-one study, so a name that several maintenance states share is refused. To look at such
+For `bac` and `cost_power`, NetLab infers the name when the placement question has one
+failure study. The resolved questions and failure studies must have the same names in
+every variant. To vary a failure study, keep its name and use `vars` to change its
+contents. A name must select exactly one study, so a name that several maintenance
+states share is refused. To look at such
 states separately, read the cases by `study`, `state` and `index`. If the question
 itself was refused, its metrics are not established and give the reason of the refusal.
 The report then checks only that the named study is a failure set or policy of the

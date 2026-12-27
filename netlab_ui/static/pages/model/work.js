@@ -189,8 +189,11 @@ export function createWork(host, app) {
     draft.edit(said);
     forms.close();
     check.start(150);
-    if (onModel() && desk.shown === "metrics") paint();
-    else app.refresh();
+    if (onModel()) {
+      if (desk.shown === "metrics" || desk.shown?.startsWith("list/")) { paint(); return; }
+      if (left() === "outline") outline.paint();
+    }
+    app.refresh();
   }, () => giveBack().length > 0);
 
   async function checkEdit(read) {
@@ -295,6 +298,7 @@ export function createWork(host, app) {
         checked: designs.length, total: rows.length || 1, current: fabric?.pairs ?? {} };
     },
     get checked() { return drawingKey === keyOf(question()); },
+    get drawingStatus() { return valid ? text.status.drawingPending : text.status.drawingUnavailable; },
     get metricOptions() { return checkedMetrics?.key === keyOf(question()) ? checkedMetrics.value : null; },
     /** The address of the record that the panel shows. */
     get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
@@ -464,6 +468,7 @@ export function createWork(host, app) {
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   let built = new Map(), notesByRow = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
+  let reportMismatch = null;
   let drawingKey = null;
   let reading = null, changes = [], roster = null, clock = null;
   let selection;  // What the address selected when the drawing last showed it.
@@ -496,7 +501,7 @@ export function createWork(host, app) {
     },
     onStale() {
       drawingKey = null; checkedMetrics = null; fabricRows.clear(); roster = null; queuedRun = null; ways.forget(); forms.close(); seen.drop();
-      if (onModel()) paintBar();
+      if (onModel()) paint();
     },
     onWait() {
       if (onModel() && !check.waiting) takeWaiting(side);
@@ -510,6 +515,11 @@ export function createWork(host, app) {
     },
     allRows: asked => fabricStep(asked.upto),
     onRow(at, issue, answer) {
+      const found = answer?.report_mismatch;
+      const changed = found && (found.row !== reportMismatch?.row || found.issue.message !== reportMismatch.issue.message);
+      const current = changed && (found.row === row || reportMismatch?.row === row);
+      if (changed) reportMismatch = found;
+      if (issue?.rule === "study-report-selection") issue = null;
       built.set(at, issue);
       if (at === row && desk.partial && !issue && !answer) {
         drawingKey = null;
@@ -526,8 +536,12 @@ export function createWork(host, app) {
         checkedMetrics = answer?.metric_choices ? { key: keyOf(question()), value: answer.metric_choices } : null;
         refusals = answer?.report_issues ?? (issue ? [issue] : []);
       }
-      if (at === row) finishQueuedRun();
-      if (onModel() && (full || fabricStep(upto()) || issue && !desk.partial)) paint();
+      if (current && !full) {
+        refusals = refusals.filter(issue => issue.rule !== "study-report-selection");
+        if (reportMismatch.row === row) refusals.push(reportMismatch.issue);
+      }
+      if (at === row || changed) finishQueuedRun();
+      if (onModel() && (full || fabricStep(upto()) || current || issue && !desk.partial)) paint();
       else {
         if (onModel() && at === row) paintStepExit();
         app.refresh();
@@ -535,6 +549,7 @@ export function createWork(host, app) {
     },
     onAnswer({ answer, issues: said, read }, asked) {
       valid = !said;
+      reportMismatch = answer?.report_mismatch ?? null;
       drawingKey = answer ? keyOf(asked) : null;
       built = new Map();
       notesByRow = new Map();
@@ -593,7 +608,7 @@ export function createWork(host, app) {
       seen.take(subjectOf(asked), {
         text: asked.text, read, valid: accepted, questions, study: desk.view.study, census: answer?.census,
         /** After a chosen step NetLab has accepted the text only up to there, until the whole recipe is checked too. */
-        get proof() { return accepted && (!partial || others.get(row) === null) ? byCheck(asked.text) : null; },
+        get proof() { return accepted && !reportMismatch && (!partial || others.get(row) === null) ? byCheck(asked.text) : null; },
       });
     },
   });
@@ -814,7 +829,7 @@ export function createWork(host, app) {
 
   /** Why a run is not possible although the page shows what was checked, or null. The steps after the chosen one can still fail. */
   function obstacle(answer) {
-    const problem = unbuilt(refusals) ? text.census.first : missing(answer);
+    const problem = reportMismatch?.issue.message ?? (unbuilt(refusals) ? text.census.first : missing(answer));
     if (problem || !desk.partial) return problem;
     return built.has(row) ? built.get(row)?.message ?? null : text.held.check;
   }
@@ -826,7 +841,11 @@ export function createWork(host, app) {
       throw changed.length ? new Error(text.run.changed(changed.join(", "))) : error;
     }
   });
-  const onRun = act((mine, visit) => run(app, mine, options, visit));
+  const onRun = act((mine, visit) => {
+    const still = mine.still;
+    mine.still = more => still(more) && !reportMismatch;
+    return run(app, mine, options, visit);
+  });
   const checkNeeded = () => unfinished() ? text.held.field : text.held.check;
   const runProblem = answer => answer ? obstacle(answer) : checkNeeded();
   const checking = () => check.waiting || valid && desk.partial && !built.has(row);
@@ -834,7 +853,13 @@ export function createWork(host, app) {
   function finishQueuedRun() {
     if (!queuedRun) return;
     if (!onModel() || queuedRun.place !== modelPlace || queuedRun.key !== queuedKey()) { queuedRun = null; return; }
-    if (checkingStatus() || kept.acting) return;
+    if (checkingStatus()) return;
+    if (reportMismatch) {
+      queuedRun = null;
+      app.say(reportMismatch.issue.message);
+      return;
+    }
+    if (kept.acting) return;
     const { answer } = seen;
     if (!answer && queuedRun.unnamed && draft.id && drawingKey !== keyOf(question())) return;
     queuedRun = null;
@@ -883,10 +908,16 @@ export function createWork(host, app) {
   const rowName = at => { const { coordinates, name } = desk.view.rows[at]; return Object.values(coordinates).join(", ") || name; };
   /** The state of the runs that are not on the screen. */
   function variants() {
-    const all = desk.view.rows.length, bad = [...built].filter(([at, issue]) => issue && desk.view.rows[at]), named = ([at, issue]) => (unbuilt([issue]) ? text.census.variant : text.status.variant)(rowName(at)), left = all - 1 - built.size;
-    if (!valid || all < 2 || desk.partial) return [];
-    return [...bad.slice(0, 1).map(([at, issue]) => button(named([at, issue]), () => app.move({ row: at ? String(at) : null }, { replace: true }), { class: "quiet problem", title: issue.message })),
-      ...bad.length > 1 ? [element("span", { class: "problem" }, text.more(bad.length - 1))] : [], ...left > 0 ? [element("span", {}, text.status.built(built.size + 1, all))] : []];
+    const all = desk.view.rows.length;
+    if (!valid || all < 2) return [];
+    const checked = built.size + (desk.partial ? 0 : 1);
+    const progress = checked < all ? element("span", {}, text.status.built(checked, all)) : "";
+    const bad = desk.partial ? [] : [...built].filter(([at, issue]) => issue && desk.view.rows[at]);
+    if (reportMismatch && reportMismatch.row !== row) bad.unshift([reportMismatch.row, reportMismatch.issue]);
+    const named = ([at, issue]) => (unbuilt([issue]) ? text.census.variant : text.status.variant)(rowName(at));
+    const go = ([at, issue]) => button(named([at, issue]), () => app.move({ row: at ? String(at) : null }, { replace: true }), { class: "quiet problem", title: issue.message });
+    return [...bad.length ? [go(bad[0])] : [],
+      ...bad.length > 1 ? [element("span", { class: "problem" }, text.more(bad.length - 1))] : [], progress];
   }
 
   function syncClock(waiting) {
@@ -925,6 +956,8 @@ export function createWork(host, app) {
       const waiting = checkingStatus(), old = waiting && Boolean(reading) && !desk.checked;
       const group = (...items) => element("div", { class: "model-status-state", role: "group", "aria-label": text.status.modelStatus, tabindex: 0 }, ...items);
       drawing.classList.toggle("previous", old);
+      map.node.classList.toggle("counts-unavailable", !desk.checked);
+      finder.refresh();
       previous.hidden = !old;
       syncClock(waiting);
       if (waiting) return [group(checkClock)];
@@ -935,7 +968,7 @@ export function createWork(host, app) {
       const readings = new Map([...counts, ...otherTotals]);
       const shown = capacities.slice(0, 3), more = capacities.length - shown.length;
       const openTotals = event => showEditTotals([...capacities, ...otherTotals], event.currentTarget);
-      const good = valid && !refusals.length && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
+      const good = valid && !refusals.length && !reportMismatch && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const needsMap = unbuilt(refusals), before = needsMap ? text.census.before : text.status.before;
       const error = needsMap ? text.census.unbuilt : left() === "yaml" ? "" : text.status.errors(refusals.length);

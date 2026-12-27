@@ -218,6 +218,7 @@ def _draft(
     built: str | None = None,
     check_report: bool = False,
     metric_choices: bool = False,
+    expanded_inputs: dict | None = None,
 ) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
@@ -228,13 +229,23 @@ def _draft(
     selected = job if rows is None else rows[row]
     census = _uses_census(selected.recipe)
     model = _draft_model(
-        selected, inputs, text if rows is None else None, build_timeout, upto, built
+        selected,
+        expanded_inputs if rows is not None and expanded_inputs is not None else inputs,
+        text if rows is None else None,
+        build_timeout,
+        upto,
+        built,
     )
     report = {}
     if check_report and upto is None:
         from netlab.views import study_row_report_view
 
-        report = study_row_report_view(selected, model, include_choices=metric_choices)
+        report = study_row_report_view(
+            selected,
+            model,
+            include_choices=metric_choices,
+            include_selection=prepared.get("check_inferred_report", False),
+        )
     declared = prepared["rows"]
     return model, {
         **report,
@@ -573,6 +584,7 @@ def _render(operation: str, values: tuple) -> dict:
             built=options.pop("built"),
             check_report=operation in {"drawing", "validate_row"},
             metric_choices=operation == "drawing" or metric_choices,
+            expanded_inputs=options.pop("expanded_inputs", None),
         )
         if operation == "validate":
             return {
@@ -594,7 +606,11 @@ def _render(operation: str, values: tuple) -> dict:
                     "fabric_optics": fabric_optics_view(model),
                     **{
                         name: rows[name]
-                        for name in ("metric_choices", "report_issues")
+                        for name in (
+                            "metric_choices",
+                            "report_issues",
+                            "_report_selection",
+                        )
                         if name in rows
                     },
                 }

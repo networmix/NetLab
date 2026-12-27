@@ -81,10 +81,10 @@ def _place(doc: Document, path: _Path) -> Place:
     return doc.place()
 
 
-def _fail(doc: Document, message: str, *paths: _Path) -> Never:
-    raise Refused(
-        (Refusal("invalid-study", message, tuple(_place(doc, p) for p in paths)),)
-    )
+def _fail(
+    doc: Document, message: str, *paths: _Path, rule: str = "invalid-study"
+) -> Never:
+    raise Refused((Refusal(rule, message, tuple(_place(doc, p) for p in paths)),))
 
 
 def _mapping(doc: Document, path: _Path, value: object) -> dict:
@@ -716,6 +716,42 @@ def _model_report(job: ModelJob, model: Model) -> dict | None:
     return _report_record(report)
 
 
+def _checks_inferred_report(settings: Mapping) -> bool:
+    if "metrics" not in settings:
+        return False
+    required = {key for metric in settings["metrics"] for key in _REQUIRED[metric]}
+    return any(
+        (kind in required or kind in settings or field in settings)
+        and (kind not in settings or field not in settings)
+        for kind, field in _STUDY.items()
+    )
+
+
+def _check_report_selection(
+    selected: dict,
+    reference: dict,
+    row: str,
+    coordinates: Mapping,
+    document: Callable[[], Document],
+) -> None:
+    if _same_typed(selected, reference):
+        return
+    message = f"Row {row!r} selects different questions or failure studies. "
+    message += "Use the same question names in every variant. To vary a failure study, "
+    message += "keep one failure study name and vary its contents with vars."
+    doc = document()
+    _, _, axes, _ = _study_axes(doc, cast(dict, doc.data()))
+    paths = tuple(
+        path
+        for name, options in axes.items()
+        for coordinate, _, path in options
+        if name in coordinates and _same_typed(coordinate, coordinates[name])
+    )
+    _fail(
+        doc, message, *(paths or (("study", "metrics"),)), rule="study-report-selection"
+    )
+
+
 def _question_candidates(model: Model, kind: str) -> dict[str, list[str]]:
     questions = model.questions
     failures = model.question_studies
@@ -820,8 +856,8 @@ def _metric_choices(doc: Document, model: Model, report: Mapping) -> dict:
         choices = []
         defaults = []
         for name, failures in candidates[kind].items():
-            # The report can leave the failure unstated when NetLab can resolve it
-            # in each row, even when the inferred names differ between rows.
+            # A row can infer its sole failure study. The resolved selection
+            # must be the same in every row of the study.
             for failure in [*failures, None]:
                 settings = {"metrics": [metric], kind: name}
                 if failure is not None:

@@ -182,42 +182,49 @@ test("a single full check gives facts or issues for every variant at an equipmen
   assert.deepEqual(seen, [[0, report, "optic-0"], [1, issue, undefined], ...rows.slice(2).map((_, i) => [i + 2, null, `optic-${i + 2}`])]);
 });
 
-for (const upto of [null, 7]) {
-  const view = upto === null ? "the whole model" : "the equipment step";
-  test(`returning to ${view} asks again for the lost row and shows its refusal`, async () => {
-    const { question } = page(undefined, { upto, files: [], chosen: { libraries: [], results: [] } });
-    const first = new AbortController(), back = new AbortController();
-    const asked = [], seen = [];
-    const issue = { message: "Invalid equipment in variant 2", places: [] };
-    let lost;
-    const disconnected = new Promise(resolve => { lost = resolve; });
-    const check = createCheck(async (path, { row, upto }) => {
-      if (path === "/preview/drawing") return { row, rows: [{}, {}, {}] };
-      assert.equal(upto, undefined);
-      asked.push(row);
-      if (row !== 2) return {};
-      if (asked.filter(one => one === row).length === 1) {
-        lost();
-        throw new Error("The connection broke");
-      }
-      throw Object.assign(new Error(issue.message), { issues: [issue] });
-    }, () => question, {
-      onAnswer() {}, onWait() {}, allRows: asked => asked.upto === 7,
-      onRow(row, issue, answer) { seen.push([row, issue, answer]); },
-    });
-    check.show(first.signal);
-    await disconnected;
-    await new Promise(resolve => setImmediate(resolve));
-    const earlier = upto === null ? [1] : [0, 1];
-    assert.deepEqual(asked, [...earlier, 2]);
-    assert.deepEqual(seen, earlier.map(row => [row, null, {}]));
-    first.abort();
-    check.show(back.signal);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(asked, [...earlier, 2, 2]);
-    assert.deepEqual(seen, [...earlier.map(row => [row, null, {}]), [2, issue, undefined]]);
+test("the drawing limits background checks to the first forty variants", async () => {
+  const { question } = page(undefined, { files: [], chosen: { libraries: [], results: [] } });
+  const rows = Array.from({ length: 42 }, () => ({})), asked = [];
+  let finished;
+  const done = new Promise(resolve => { finished = resolve; });
+  const check = createCheck(async (path, { row }) => {
+    if (path === "/preview/drawing") return { row, rows, check_inferred_report: true };
+    asked.push(row);
+    return {};
+  }, () => question, {
+    onAnswer() {}, onWait() {},
+    onRow(row) { if (row === 39) finished(); },
   });
-}
+  check.start();
+  await done;
+  assert.deepEqual(asked, rows.slice(1, 40).map((_, index) => index + 1));
+});
+
+
+test("a lost background request is tried once more and an unanswered row is skipped", async () => {
+  const { question } = page(undefined, { files: [], chosen: { libraries: [], results: [] } });
+  const rows = Array.from({ length: 5 }, () => ({})), asked = [], seen = [];
+  const issue = { message: "Invalid equipment in variant 4", places: [] };
+  let finished;
+  const done = new Promise(resolve => { finished = resolve; });
+  const check = createCheck(async (path, { row }) => {
+    if (path === "/preview/drawing") return { row, rows, check_inferred_report: true };
+    asked.push(row);
+    if (row === 2 || row === 1 && asked.filter(one => one === row).length === 1) {
+      throw Object.assign(new Error("The connection broke"), { unanswered: true });
+    }
+    if (row === 1) return {};
+    if (row === 3) throw Object.assign(new Error("Build timed out."), { code: "timeout" });
+    throw Object.assign(new Error(issue.message), { issues: [issue] });
+  }, () => question, {
+    onAnswer() {}, onWait() {},
+    onRow(row, issue, answer) { seen.push([row, issue, answer]); if (row === 4) finished(); },
+  });
+  check.start();
+  await done;
+  assert.deepEqual(asked, [1, 1, 2, 2, 3, 4]);
+  assert.deepEqual(seen, [[1, null, {}], [4, issue, undefined]]);
+});
 
 for (const code of ["busy", "cancelled"]) {
   test(`leaving Model stops background row requests after ${code} and returning finishes the remaining rows`, async () => {

@@ -1090,7 +1090,7 @@ def check_model_metric_choices(
         return (
             path in {"/api/v1/preview/row", "/api/v1/preview/drawing"}
             and status == 400
-            and "mix" in body
+            and ("mix" in body or "study-report-selection" in body)
         ) or (
             path == "/api/v1/preview/drawing"
             and status == 408
@@ -1139,31 +1139,43 @@ def check_model_metric_choices(
             expect(all_metrics).to_be_visible()
             assert model_text(page) == original
 
+            expect(status).to_contain_text("No errors")
             all_metrics.click()
+            other = button(status, "Error in Large")
+            expect(other).to_have_attribute(
+                "title", re.compile("failure study name.*vars")
+            )
+            expect(run).to_be_disabled()
+            assert not any(
+                urlsplit(request.url).path == "/api/v1/jobs" for request in seen
+            )
             expect(bac).to_be_checked()
             expect(losses).to_be_checked()
             expect(binding).to_have_text("delivery")
             bulk = model_text(page)
             assert "draw_losses" in bulk and "placement: delivery" in bulk, bulk
             assert "failure_study:" not in bulk
-            variants.select_option("1")
-            expect(status).to_contain_text("No errors")
-            expect(run).to_be_enabled()
+            other.click()
+            issues = page.locator(".model .issues")
+            expect(issues).to_contain_text("one failure study name")
+            expect(button(issues, re.compile(r"Line \d+"))).to_be_visible()
+            expect(run).to_be_disabled()
             variants.select_option("0")
-            expect(status).to_contain_text("No errors")
+            expect(other).to_be_visible()
 
             # An explicit failure name works in Small and can be removed there.
             button(card, "+ Add a field").click()
             button(card, "Failures").click()
             failures = card.get_by_role("combobox", name="Failures", exact=True)
             failures.select_option(label="mix")
-            other = button(status, "Error in Large")
             expect(other).to_be_visible()
             expect(other).to_have_attribute("title", re.compile("mix"))
             expect(failures.locator("option:checked")).to_have_text("mix")
             failures.select_option(label="Not set")
-            expect(status).to_contain_text("No errors")
-            expect(other).to_be_hidden()
+            expect(other).to_have_attribute(
+                "title", re.compile("failure study name.*vars")
+            )
+            expect(run).to_be_disabled()
             assert "failure_study:" not in model_text(page)
             undo.click()
             expect(other).to_be_visible()
@@ -1173,7 +1185,6 @@ def check_model_metric_choices(
                 and response.request.post_data_json["row"] == 1
             ):
                 variants.select_option("1")
-            issues = page.locator(".model .issues")
             expect(issues).to_contain_text("mix")
             expect(button(issues, re.compile(r"Line \d+"))).to_be_visible()
             expect(run).to_be_disabled()
@@ -1186,7 +1197,7 @@ def check_model_metric_choices(
             ).to_have_count(1)
             button(dialog, "Apply binding").click()
             expect(bac).to_be_checked()
-            expect(issues).to_be_hidden()
+            expect(issues).to_contain_text("one failure study name")
             repaired = model_text(page)
             assert "failure_study:" not in repaired
 
@@ -1207,7 +1218,9 @@ def check_model_metric_choices(
             expect(bac).to_be_checked()
             expect(run).to_be_enabled()
             undo.click()
-            expect(other).to_be_hidden()
+            expect(other).to_have_attribute(
+                "title", re.compile("failure study name.*vars")
+            )
             expect(bac).to_be_checked()
             undo.click()
             expect(bac).not_to_be_checked()
@@ -1227,6 +1240,105 @@ def check_model_metric_choices(
                 f"PASS explicit metrics, repair, timeout and default Study at {width} px",
                 flush=True,
             )
+
+
+def check_model_background_rows(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    source = (
+        IMMEDIATE_MODEL.replace(
+            "questions:\n",
+            "  far: {modes: [{weight: 1, failures: [{nodes: B}]}]}\nquestions:\n",
+        )
+        .replace("failures: mix, iterations:", "failures: $events, iterations:")
+        .replace("metrics: [delivered]", "metrics: [bac]\n  bw_levels: [0.95]")
+        .replace(
+            "Small: {cap: 100}, Large: {cap: 200}",
+            "Small: {cap: 100, events: mix}, Large: {cap: 200, events: far}",
+        )
+    )
+    for width in WIDTHS:
+        for scenario in ("pending", "lost"):
+            directory = root / f"model-background-{width}-{scenario}"
+            project = directory / "project"
+            project.mkdir(parents=True)
+            (project / "model.yaml").write_text(source, encoding="utf-8")
+            held: list[Route] = []
+
+            def hold(route: Route, _request: Request, held=held) -> None:
+                held.append(route)
+
+            def prepare(page: Page, scenario=scenario, hold=hold) -> None:
+                if scenario == "pending":
+                    page.route("**/api/v1/preview/row", hold, times=1)
+                else:
+                    page.add_init_script("""(() => {
+                      const request = window.fetch;
+                      window.attempts = 0;
+                      window.fetch = (url, options) => {
+                        if (new URL(url, location.href).pathname === '/api/v1/preview/row') {
+                          window.attempts += 1;
+                          if (window.attempts <= 2) throw new TypeError('Connection lost');
+                        }
+                        return request(url, options);
+                      };
+                    })();""")
+
+            with workspace(
+                browser,
+                entrypoint,
+                directory,
+                project,
+                touch=width == 390,
+                address="/#/model?file=model.yaml",
+                prepare=prepare,
+            ) as page:
+                page.set_viewport_size({"width": width, "height": 844})
+                run = page.locator("[data-action=run]")
+                status = page.locator("footer.status")
+                if scenario == "pending":
+                    for _ in range(WAIT // 50):
+                        if held:
+                            break
+                        page.wait_for_timeout(50)
+                    assert held, "Study did not ask about Large"
+                else:
+                    for _ in range(WAIT // 50):
+                        if page.evaluate("window.attempts") == 2:
+                            break
+                        page.wait_for_timeout(50)
+                    assert page.evaluate("window.attempts") == 2
+                expect(status).to_contain_text("Checked 1 of 2 runs")
+                expect(run).to_be_enabled()
+                if scenario == "lost":
+                    # Keep Study on the live job while the first result is being opened.
+                    page.route("**/api/v1/results", hold, times=1)
+                try:
+                    with page.expect_response("**/api/v1/jobs") as started:
+                        run.click()
+                    assert started.value.ok
+                    for _ in range(JOB_WAIT // 250):
+                        job = page.evaluate("""async () => {
+                          const token = localStorage.getItem('netlab-ui-token');
+                          const response = await fetch('/api/v1/project', {
+                            headers: { Authorization: `Bearer ${token}` },
+                          });
+                          return (await response.json()).job;
+                        }""")
+                        if job and job["status"] in {"completed", "failed"}:
+                            break
+                        page.wait_for_timeout(250)
+                    reason = "selects different questions or failure studies"
+                    assert job["status"] == "failed" and reason in job["reason"], job
+                    if scenario == "lost":
+                        expect(page.locator(".notice")).to_contain_text(reason)
+                        assert page.evaluate("window.attempts") == 2
+                    else:
+                        expect(page.get_by_text(reason).first).to_be_visible()
+                finally:
+                    if held:
+                        held.pop().continue_()
+                print(f"PASS Run with the {scenario} check at {width} px", flush=True)
 
 
 def check_model_warning_places(
@@ -1811,6 +1923,93 @@ study:
             print(
                 f"PASS authored recipe boundary without metrics at {width} px",
                 flush=True,
+            )
+
+
+def check_model_outline_draft(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    original = """\
+units: {rate: Gb/s}
+network:
+  nodes: {A: {}, B: {}, C: {}}
+  links: {ab: {ends: [A, B], capacity: 7}, bc: {ends: [B, C], capacity: 10}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {gold: {source: A, destination: C, rate: 6}}
+"""
+    invalid = original.replace("destination: C, rate: 6", "destination: Zed, rate: 9")
+    repaired = invalid.replace("destination: Zed", "destination: C").replace(
+        "capacity: 10", "capacity: 12"
+    )
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)
+
+    for width in WIDTHS:
+        project = root / f"model-outline-draft-{width}"
+        project.mkdir()
+        (project / "model.yaml").write_text(original, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-outline-draft-home-{width}",
+            project,
+            address="/#/model?file=model.yaml&left=outline",
+            touch=width == 390,
+            allow_refusal=lambda path, status, body: path == "/api/v1/preview/drawing"
+            and status == 400
+            and "Zed" in body,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            outline = page.locator(".model .outline")
+            links = outline.locator('[data-address="list/links"]')
+            gold = outline.locator('[data-address="demands/gold"]')
+            network = outline.locator('[data-section="network"] .head')
+            side = page.locator(".model .side")
+            toolbar = page.locator(".model .left-tools")
+            editor = page.locator(".cm-content")
+            expect(links.locator("small")).to_have_text("2")
+            expect(gold.locator("small")).to_have_text("6")
+
+            page.route("**/api/v1/preview/drawing", hold, times=1)
+            button(toolbar, "YAML").click()
+            replace_source(editor, invalid)
+            button(toolbar, "Outline").click()
+            expect(gold.locator("small")).to_have_text("9")
+            expect(links.locator("small")).to_have_count(0)
+            expect(network).to_contain_text("Checking this draft")
+            links.click()
+            expect(side).to_contain_text("Checking this draft")
+            expect(side.locator(".menu-list")).to_have_count(0)
+            for _ in range(WAIT // 50):
+                if held:
+                    break
+                page.wait_for_timeout(50)
+            assert held, "The draft did not ask for a drawing"
+            held.pop(0).continue_()
+            expect(page.locator("footer.status")).to_contain_text(
+                "Drawing from before the error"
+            )
+            expect(links.locator("small")).to_have_count(0)
+            expect(side).to_contain_text("Unavailable for this draft")
+            expect(side.locator(".menu-list")).to_have_count(0)
+            expect(gold.locator("small")).to_have_text("9")
+
+            button(page, "Undo").click()
+            expect(side.locator(".menu-list")).to_contain_text("10 Gb/s")
+            side.locator(".close").click()
+            expect(outline).to_be_visible()
+            expect(links.locator("small")).to_have_text("2")
+
+            button(toolbar, "YAML").click()
+            replace_source(editor, repaired)
+            button(toolbar, "Outline").click()
+            links.click()
+            expect(side.locator(".menu-list")).to_contain_text("12 Gb/s")
+            expect(side.locator(".menu-list")).not_to_contain_text("10 Gb/s")
+            print(
+                f"PASS Model outline uses the checked draft at {width} px", flush=True
             )
 
 
@@ -6425,6 +6624,7 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 
 SECTIONS = {
     "model-actions": check_model_actions,
+    "model-outline-draft": check_model_outline_draft,
     "model-words": check_model_words,
     "model-short-cable": check_model_short_cable,
     "model-optic-price": check_model_optic_price,
@@ -6438,6 +6638,7 @@ SECTIONS = {
     ),
     "model-immediate-save": lambda *args: check_model_immediate_edit(*args, "save"),
     "model-metric-choices": check_model_metric_choices,
+    "model-background-rows": check_model_background_rows,
     "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
     "recipe-card": check_recipe_card,

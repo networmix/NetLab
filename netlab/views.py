@@ -3442,7 +3442,7 @@ def prepare_study_input(
     None for the jobs and rows because it does not declare its own batch.
     """
     from .plan import _report_record
-    from .study_file import coordinates_label, read_study_file
+    from .study_file import _checks_inferred_report, coordinates_label, read_study_file
 
     if not isinstance(job.model, Path):
         raise ValueError("Choose a study input file")
@@ -3459,6 +3459,7 @@ def prepare_study_input(
     if isinstance(jobs[0].model, Path):
         return None, dict(rows=None, report={})
     return jobs, dict(
+        check_inferred_report=len(jobs) > 1 and _checks_inferred_report(study.settings),
         rows=[
             dict(
                 name=row.row,
@@ -3472,7 +3473,11 @@ def prepare_study_input(
 
 
 def study_row_report_view(
-    job: ModelJob, model: Model, *, include_choices: bool = False
+    job: ModelJob,
+    model: Model,
+    *,
+    include_choices: bool = False,
+    include_selection: bool = False,
 ) -> dict:
     """Check a study's report against one already built row.
 
@@ -3486,21 +3491,24 @@ def study_row_report_view(
 
     if job._study is None:
         return {}
+    result = {}
     issues = []
     try:
-        _model_report(job, model)
+        selected = _model_report(job, model)
+        if include_selection and selected is not None:
+            result["_report_selection"] = (job.row, job.coordinates, selected)
     except Refused as error:
         if not include_choices:
             raise
         issues = [_issue(refusal) for refusal in error.refusals]
-    if not include_choices:
-        return {}
-    return {
-        "metric_choices": _metric_choices(
-            _study_document(job), model, job._study["settings"]
-        ),
-        "report_issues": issues,
-    }
+    if include_choices:
+        result.update(
+            metric_choices=_metric_choices(
+                _study_document(job), model, job._study["settings"]
+            ),
+            report_issues=issues,
+        )
+    return result
 
 
 def study_metric_choices_view(

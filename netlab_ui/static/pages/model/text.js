@@ -31,6 +31,7 @@ export const text = {
     linksShown: (shown, total) => `${shown.toLocaleString("en-US")} of ${count(total, "link")} shown`,
     visibleLinks: n => `${count(n, "link")} shown`,
     capacityChangeCount: (n, exact, coverage) => `Capacity changes: ${exact ? count(n, "link") : n ? `at least ${count(n, "link")}` : "–"} · ${coverage}`,
+    drawingPending: "Checking this draft", drawingUnavailable: "Unavailable for this draft",
     nodes: n => count(n, "node"), links: n => count(n, "link"), check: seconds => `Checking, ${seconds} s`, previous: "Previous drawing", previousTip: "This drawing is from before the latest change.", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: name => `After: ${name}`, whole: "Show the whole network", before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}`,
     totals: { nodes: "Nodes", links: "Links", capacity: "Total capacity", traffic: "Total traffic" },
     wholeBlocked: (message, step) => step ? `${step}. ${message}` : message,
