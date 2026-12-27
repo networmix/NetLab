@@ -31,6 +31,11 @@ export async function openFrame(root, { transport, files, pages }) {
   let styled = null;  // The style of the page on the screen.
   const last = {};  // The address that a section showed last, so that its tab returns to it.
   const stage = createStage(request, staged);
+  let draftCheck = new AbortController();
+  function endDraftCheck() {
+    draftCheck.abort();
+    draftCheck = new AbortController();
+  }
   let followed = null, loading = false;
   let switching = false, refusal = null;
 
@@ -40,6 +45,8 @@ export async function openFrame(root, { transport, files, pages }) {
     get state() { return stage.state; },
     /** The signal of the shown page with its file. What an action may do ends with it, see `seen.js`. */
     get place() { return stage.place; },
+    /** A check of the draft can finish while another view is shown. */
+    get draftCheck() { return draftCheck.signal; },
     /** The address of a page in a state, for a link. */
     href: (page, state = {}) => writeAddress(page, recordAddress(state, stage.state)),
     /** Changes the state of this page. With `replace` the Back button skips the state before, as for a moment that is dragged. */
@@ -152,6 +159,7 @@ export async function openFrame(root, { transport, files, pages }) {
       return;
     }
     hideTip();
+    if (next.section === "model" && (again || other)) endDraftCheck();
     const covers = stage.place.aborted || again || other || next.id !== shown?.page || said.state.revision !== shown?.state.revision;
     const target = { page: next.id, state: said.state, address: location.hash, covers };
     // A dialog is about the page and the file that it was opened on.
@@ -337,6 +345,7 @@ export async function openFrame(root, { transport, files, pages }) {
     if (switching) return;
     switching = true;
     notice.inert = host.inert = true;
+    endDraftCheck();
     stage.end();
     refresh();
     let project, problem;
@@ -369,6 +378,7 @@ export async function openFrame(root, { transport, files, pages }) {
   /** Opens a project's files and run. A retained draft opens as a new model. */
   function openProject(project, carried = null) {
     closeFiles?.();
+    endDraftCheck();
     files.replace(project);
     const first = project.launch_file ?? project.files.find(one => one.kind === "model" || one.kind === "recipe");
     const target = carried !== null ? { page: "model", state: { left: "yaml" } }

@@ -2215,7 +2215,7 @@ export function mount(host, app) {
         await app.draft.open(file, state.file, visit);
       }
       editor.value = app.draft.text;
-      check.show(app.place);
+      check.show(app.place, app.draftCheck);
     },
     actions: () => [{ id: 'save', label: 'Save', disabled: !app.draft.changed,
       run: visit => save(app, { answer: { text: app.draft.text }, still: () => true, keep() {} }, visit) }],
@@ -2325,7 +2325,7 @@ def check_frame_switch(
         page.evaluate("frameTest.external('external')")
         choose("Read the folder again")
         prompt = page.get_by_role("dialog", name="Your last changes are not saved.")
-        expect(prompt).to_contain_text("Another tab opened a different project.")
+        expect(prompt).to_contain_text("Another tab opened a different project")
         prompt.get_by_role("button", name="Keep editing").click()
         expect(file).to_have_attribute("title", "No file")
         expect(editor).to_have_value("unsaved text")

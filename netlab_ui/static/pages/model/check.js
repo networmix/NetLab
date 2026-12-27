@@ -1,5 +1,5 @@
 // What NetLab says about the text while a person changes it. Only the newest text counts: a question that is under way
-// is answered to its end while the page is open, because the reader of the server starts anew after a stop.
+// is answered to its end while the draft is open, because the reader of the server starts anew after a stop.
 import { emptyAnswer } from "../../editing/view.js";
 import { readWith } from "./inputs.js";
 
@@ -25,7 +25,7 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  * row after a refused drawing address. `saving()` is the save that is under way, or null.
  */
 export function createCheck(request, question, { onAnswer, onWait, onRow, onStale, onMissingRow, saving = () => null }) {
-  let read = null, wanted = null, answered = null, timer = null, busy = false, place = null, pending = null;
+  let read = null, wanted = null, answered = null, timer = null, busy = false, place = null, draft = null, pending = null;
   const at = (signal, allow) => (path, body) => request(path, body, { signal, allow });
 
   /**
@@ -74,19 +74,24 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
   }
 
   async function run() {
-    if (busy) return;
+    if (busy || place?.aborted) return;
     busy = true;
     pending = null;
     onWait();
     let last = null;
-    while (wanted !== null) {
+    while (wanted !== null && !place?.aborted) {
       const asked = wanted;
-      if (asked.place?.aborted) { wanted = null; continue; }
-      const said = await ask(asked.question, undefined, at(asked.place));
+      if (asked.draft?.aborted) { wanted = null; continue; }
+      const said = asked.said ?? await ask(asked.question, undefined, at(asked.draft));
       if (wanted !== asked) continue;
+      if (place?.aborted && !asked.draft?.aborted) {
+        // Keep the answer for Model, where choosing a row or opening its card can change the address.
+        if (!said.lost) asked.said = said;
+        break;
+      }
       wanted = null;
       // The person may have opened another file, and then nobody asks about this one any more.
-      if (asked.place?.aborted || asked.key !== keyOf(question())) continue;
+      if (asked.draft?.aborted || asked.key !== keyOf(question())) continue;
       if (said.missingRow && asked.question.row !== 0) { onMissingRow(); continue; }
       if (!said.lost) { answered = asked.key; read = said.read; }
       onAnswer(said, asked.question);
@@ -94,7 +99,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     }
     busy = false;
     if (!place?.aborted) onWait();
-    if (last && !last.asked.place?.aborted && (last.rows > 1 || last.whole)) {
+    if (last && !last.asked.draft?.aborted && (last.rows > 1 || last.whole)) {
       const { asked, rows, whole, shown } = last;
       // The run on the screen comes first when its network was made only up to a step.
       const remaining = Array.from({ length: Math.min(rows, most) }, (_, row) => row).filter(row => row !== shown);
@@ -106,14 +111,14 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
 
   return {
     get waiting() { return busy || wanted !== null; },
-    show(here) { place = here; this.start(); },
+    show(here, checking = null) { place = here; draft = checking; this.start(); },
     /** Asks about what the page shows now, after `delay` milliseconds without another change. */
     start(delay = 0) {
-      if (place?.aborted) return;
+      if (place?.aborted || draft?.aborted) return;
       const now = question(), asked = keyOf(now);
       if (asked === answered) { wanted = null; others(); return; }
       answered = null;
-      if (wanted?.key !== asked || wanted.place !== place) wanted = { key: asked, question: now, place };
+      if (wanted?.key !== asked || wanted.draft !== draft) wanted = { key: asked, question: now, draft };
       clearTimeout(timer);
       timer = setTimeout(run, delay);
     },

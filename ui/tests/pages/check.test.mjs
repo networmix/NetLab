@@ -39,7 +39,37 @@ test("a file that is opened again gets its answer again", async () => {
   assert.equal(answers.length, 2);
 });
 
-test("a check leaves with its page and can restart for the same draft", async () => {
+test("returning to Model uses the answer to an unchanged draft", async () => {
+  const { question } = page(undefined, { files: [], chosen: { libraries: [], results: [] } });
+  const draft = new AbortController(), first = new AbortController(), back = new AbortController();
+  const sent = [], published = [];
+  let release, started, answered;
+  const inFlight = new Promise(done => { started = done; });
+  const response = new Promise(done => { release = done; });
+  const ready = new Promise(done => { answered = done; });
+  const issue = { message: "Bad capacity", places: [] };
+  const check = createCheck(async (path, body, { signal }) => {
+    sent.push(signal);
+    started();
+    await response;
+    throw Object.assign(new Error(issue.message), { issues: [issue] });
+  }, () => question, {
+    onAnswer({ issues }) { published.push(...issues); answered(); },
+    onWait() {},
+  });
+  check.show(first.signal, draft.signal);
+  await inFlight;
+  first.abort();
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(published, []);
+  check.show(back.signal, draft.signal);
+  await ready;
+  assert.deepEqual(sent, [draft.signal]);
+  assert.deepEqual(published, [issue]);
+});
+
+test("a check leaves with its draft and can restart in another project", async () => {
   const { question } = page(undefined, { files: [], chosen: { libraries: [], results: [] } });
   const old = new AbortController(), back = new AbortController();
   const published = [], sent = [];
@@ -55,10 +85,10 @@ test("a check leaves with its page and can restart for the same draft", async ()
     onAnswer({ answer }) { published.push(answer.name); answered(); },
     onWait() {},
   });
-  check.show(old.signal);
+  check.show(old.signal, old.signal);
   await inFlight;
   old.abort();
-  check.show(back.signal);
+  check.show(back.signal, back.signal);
   release({ name: "old" });
   await ready;
   assert.deepEqual(sent, [old.signal, back.signal]);
