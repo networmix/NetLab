@@ -22,9 +22,11 @@ export function showWarnings(warnings, own, reveal) {
 
 /** Shows the changes of a draft that has a file. */
 export async function showChanges(app, row, label) {
-  const { draft } = app, asked = draft.text, inputs = await inputsOf(app, asked, draft.id, app);
-  const { total, changes } = await app.request("/preview/changes", { id: draft.id, revision: draft.revision, text: asked, before: draft.saved, row, ...inputs });
-  if (draft.text !== asked) return;  // The person has gone on.
+  const { draft } = app, { text: asked, id, revision, saved, opening } = draft, gone = () => draft.opening !== opening || draft.text !== asked;
+  const inputs = await inputsOf(app, asked, id, app);
+  if (gone()) return;
+  const { total, changes } = await app.request("/preview/changes", { id, revision, text: asked, before: saved, row, ...inputs });
+  if (gone()) return;
   const said = total === null ? words.fresh : total ? "" : words.none;
   const sheet = dialog(words.title, element("div", {},
     said ? element("p", {}, said) : element("ul", { class: "change-list" }, ...changes.map(one => element("li", {}, sentence(one, label)))),

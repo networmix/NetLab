@@ -98,6 +98,8 @@ export async function openFrame(root, { transport, files, pages }) {
     }
     visit.end();
     hideTip();
+    // A dialog is about the page and the file that it was opened on.
+    if (next !== page || next.section === "model" && (said.state.file ?? null) !== draft.file) for (const sheet of document.querySelectorAll("dialog[open]")) sheet.close();
     const mine = visit = createVisit(request);
     if (!open.has(next.id)) open.set(next.id, load(next.id).catch(error => { open.delete(next.id); throw error; }));
     try {
@@ -202,7 +204,9 @@ export async function openFrame(root, { transport, files, pages }) {
 
   function openFile(file) {
     const target = fileAddress(file.kind, files.pathOf(file));
-    go(target.page, target.state);
+    // The open file is read again, as after another program has changed it.
+    if (page.id === "model" && target.page === "model" && target.state.file === draft.file) leaving(() => { draft.start(); if (location.hash === writeAddress(target.page, target.state)) follow(); else go(target.page, target.state); });
+    else go(target.page, target.state);
   }
 
   async function openExample(id) {

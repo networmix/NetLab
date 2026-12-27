@@ -56,7 +56,7 @@ export function createWork(host, app) {
   const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
-  let shownFile = "", valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, options = standard;  // `wanted` is what a change selects once it is drawn.
+  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, options = standard;  // `wanted` is what a change selects once it is drawn.
   const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
 
   const source = createSource(textHost, said => {
@@ -86,9 +86,9 @@ export function createWork(host, app) {
     write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
     whole() { whole = true; },
     async change(change, then = null) {
-      const before = source.text, next = new Draft(before), problem = change(next)?.problem ?? await check.refusal(next.file);
+      const before = source.text, mine = draft.opening, next = new Draft(before), problem = change(next)?.problem ?? await check.refusal(next.file);
       if (problem) return problem;
-      if (source.text !== before) return text.moved;
+      if (source.text !== before || draft.opening !== mine) return text.moved;
       forms.close();
       wanted = then;
       source.apply(change);
@@ -257,8 +257,8 @@ export function createWork(host, app) {
   /** Draws the page for a state of its address. The draft has the file of that state. */
   function show(now) {
     const file = draft.file ?? "";
-    // A new model that was just saved has a name now, and the same text and steps.
-    if (!ready || source.text !== draft.text || shownFile && shownFile !== file) {
+    // The steps of Undo belong to one opening of one file. A new model that was just saved has a name now, and keeps them.
+    if (!ready || source.text !== draft.text || opening !== draft.opening || shownFile && shownFile !== file) {
       ready = false;
       source.open(draft.text, readOnly() ? "json" : "yaml");
       ready = true;
@@ -271,6 +271,7 @@ export function createWork(host, app) {
       forms.close();
     }
     shownFile = file;
+    ({ opening } = draft);
     row = /^\d+$/.test(now.row ?? "") ? Number(now.row) : 0;
     const beside = left();
     listHost.hidden = beside !== "outline";
