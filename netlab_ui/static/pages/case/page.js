@@ -209,11 +209,14 @@ export function mount(host, app) {
     const above = back(app.state) ?? results(), one = app.state.case_walk ? "case" : caseWord(failure.kind), whole = course?.whole_run, part = crowded() ? text.period : text.event;
     const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(part)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, part), [whole.next && toEvent(whole.next), "›", text.next(part)])
       : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
-    return [upLink(app, above, scale && above.page === "results" ? text.scale.back : text.from[above.page] ?? text.back[one]), mark,
+    return [upLink(app, above, scale && above.page === "results" ? text.scale.back : above.page === "study" && above.state.tab === "cases" ? text.back.case : text.from[above.page] ?? text.back[one]), mark,
       element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, longTime(event(), units.time)) : "", place_in),
+      app.state.case_walk ? ofStudy(known.walk) : "",
       ...course?.part ? [...course.events.length > 1 ? [eventList(course, units, names)] : [], ...whole ? [strip(whole, course)] : []] : [],
       limits?.verdict ? element("p", { class: `verdict ${limits.verdict}` }, verdictOf(limits)) : ""];
   }
+  /** The variant of the study that has this case, and the seed of its draws. */
+  const ofStudy = walk => { const said = [walk?.variant, walk?.seed != null && text.seed(walk.seed)].filter(Boolean).join(", "); return said ? element("p", { class: "variant" }, said) : ""; };
   /** The events of one part of a run, each with its time in the run and from the first. */
   const eventList = ({ events }, units, names) => element("ul", { class: "events", "aria-label": text.history.name }, ...events.map(one =>
     element("li", {}, element("a", { href: link({ at: one.at }), "aria-current": isSame(known.now, one.at) ? "true" : null }, eventName(one, names)), element("small", {}, longTime(one.at, units.time), exactNumber(one.at) > origin() ? ` (+${clock(one.at)})` : ""))));

@@ -206,6 +206,8 @@ class Observation:
     failure: str | None = None
     has_loads: bool = False
     group_keys: tuple[str, ...] = ()
+    # Whether a run of the same study follows several events in place of one failure.
+    several_events: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -524,6 +526,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     from ._screen_cost import summarize_cost
     from ._screen_losses import loss_facts
     from ._screen_questions import question_facts
+    from ._view_moment import steps
     from .views import issues_view
 
     doc = _published(run)
@@ -557,6 +560,10 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         (answer,) = observation["document"]["answers"]
         for index, study in enumerate(answer["result"]["studies"]):
             timed = "runs" in study
+            several = timed and any(
+                len(steps(each)) > 1
+                for each in run[question["name"]].time_studies[index].runs
+            )
             for i in range(len(study["runs" if timed else "cases"])):
                 ref = CaseRef(revision, question["name"], index, i, timed)
                 if timed:
@@ -587,7 +594,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
                             for cause in entry.causes
                         ),
                     )
-                observations.append(entry)
+                observations.append(replace(entry, several_events=several))
                 if not timed:
                     demands[demand_address(ref.question, index, i)] = [
                         answer["rate_unit"],
@@ -704,6 +711,7 @@ def pack_summary(row: ScreenRow) -> Object:
                 basis=entry.basis,
                 failure=entry.failure,
                 has_loads=entry.has_loads,
+                **({"several_events": True} if entry.several_events else {}),
                 **({"group_keys": list(entry.group_keys)} if entry.group_keys else {}),
                 cause_weights=None
                 if entry.cause_weights is None
@@ -737,7 +745,10 @@ def pack_summary(row: ScreenRow) -> Object:
 
 
 _SUMMARY_FIELDS = {item.name for item in fields(ScreenRow)} | {"failure_wires"}
-_OBSERVATION_FIELDS = {item.name for item in fields(Observation)} - {"group_keys"}
+_OBSERVATION_FIELDS = {item.name for item in fields(Observation)} - {
+    "group_keys",
+    "several_events",
+}
 
 
 def valid_inputs(identity: Object) -> bool:
@@ -861,6 +872,7 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
                 item["failure"],
                 item["has_loads"],
                 tuple(item.get("group_keys", ())),
+                item.get("several_events", False),
             )
             for item in row["observations"]
         ),

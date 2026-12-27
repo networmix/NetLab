@@ -6,6 +6,7 @@
 .case .verdict { margin: var(--space-2) 0 0; font-weight: 600; overflow-wrap: anywhere; }
 .case .head { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); align-items: center; }
 .case h1 { margin: 0; overflow-wrap: anywhere; }
+.case .variant { margin: 0; color: var(--muted); font-size: var(--text-small); overflow-wrap: anywhere; }
 .walk { display: flex; gap: var(--space-2); align-items: center; font-variant-numeric: tabular-nums; }
 .go { display: grid; place-items: center; width: var(--control); height: var(--control); border: 1px solid var(--line); border-radius: var(--round); color: var(--ink); text-decoration: none; }
 span.go { opacity: .45; }

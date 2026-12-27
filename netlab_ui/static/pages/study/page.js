@@ -533,9 +533,9 @@ export function mount(host, app) {
         answer.question, answer.study ?? null, state.variant === "all" ? null : row.variant_key,
         rows.offset + rows.rows.indexOf(row),
       ]) : null;
-      return ref.run_index === undefined
-        ? app.href("case", { ...place, case: ref.case_index, whole_demand: row?.demand ?? state.demand, case_walk: walk })
-        : app.href("run", { ...place, run: ref.run_index });
+      // A run with works or failures in time has a page of its own. One failure followed in time is a case.
+      return currentQuestion?.several_events ? app.href("run", { ...place, run: ref.run_index })
+        : app.href("case", { ...place, case: ref.case_index, run: ref.run_index, whole_demand: row?.demand ?? state.demand, case_walk: walk });
     }
 
     function growth() {

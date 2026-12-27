@@ -313,8 +313,8 @@ export function mount(host, app) {
           const ref = row.case_ref;
           const record = answer.case_records[ref.record_revision];
           const place = { record, revision: ref.record_revision, question: ref.question, study: ref.study_index };
-          extra.href = ref.run_index === undefined
-            ? app.href("case", { ...place, ...shown, whole_demand: row.demand, failure_group: row.failure_group,
+          extra.href = !row.several_events
+            ? app.href("case", { ...place, ...shown, run: ref.run_index, whole_demand: row.demand, failure_group: row.failure_group,
               above: app.href("tables", state) })
             : app.href("run", { ...place, run: ref.run_index });
         }

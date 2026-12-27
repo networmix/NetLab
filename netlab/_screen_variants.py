@@ -1302,6 +1302,8 @@ def _study_questions(
                     has_failures_or_works=False,
                 ),
             )
+            if entry.several_events:
+                item["several_events"] = True
             item["has_failures_or_works"] |= bool(entry.causes or entry.state)
             if not entry.weight or panel == "growth":
                 continue
