@@ -6,6 +6,7 @@ import { sitesOf, stepOf, steps, stepsOf } from "../../editing/steps.js";
 import { axisOf, variableOf } from "../../editing/vary.js";
 import { flow } from "../../editing/yaml.js";
 import { pathOf } from "./record.js";
+import { askTimes } from "./times.js";
 import { text } from "./text.js";
 
 const words = text.outline, asks = text.record.asks;
@@ -34,6 +35,11 @@ export function createOutline(host, desk) {
     desk.edit(draft => { name = change(draft); });
     desk.open(`${section}/${name}`, field);
   }
+  /** A question about time needs more than itself, so its form comes first. It is about the newest failures of the file. */
+  function recovery() {
+    const failures = Object.keys(read().section("failures"));
+    askTimes(desk, failures.slice(-1));
+  }
   const adding = {
     domains: () => add("domains", addDomain),
     demands: anchor => choose(anchor, words.demands, [[words.all, () => add("demands", draft => addDemand(draft, desk.view, true), "rate")], [words.one, () => add("demands", draft => addDemand(draft, desk.view, false), "source")]]),
@@ -41,7 +47,7 @@ export function createOutline(host, desk) {
       const { places, cables } = desk.view, kinds = ["link", "node", ...cables.length ? ["cable"] : [], ...places.length ? ["place"] : [], "mix"];
       choose(anchor, words.failures, kinds.map(kind => [text.fail.any[kind], () => add("failures", draft => addFailure(draft, desk.view, kind))]));
     },
-    questions: anchor => choose(anchor, words.questions, Object.keys(asks).map(type => [asks[type], () => add("questions", draft => addQuestion(draft, desk.view, type))])),
+    questions: anchor => choose(anchor, words.questions, Object.keys(asks).map(type => [asks[type], () => type === "loss_over_time" ? recovery() : add("questions", draft => addQuestion(draft, desk.view, type))])),
     rules: () => add("rules", addRule),
     compare: anchor => desk.compare.add(anchor),
     recipe: anchor => choose(anchor, words.recipe, steps.map(spec => [spec.label, () => add("recipe", draft => addStep(draft, desk.view, { spec, steps, files: desk.files(), sites: sitesOf(desk.view) }), spec.fields.find(one => one.common)?.name), spec.about])),
