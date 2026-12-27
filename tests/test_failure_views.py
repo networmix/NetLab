@@ -609,7 +609,7 @@ def test_a_scale_that_fits_never_reads_as_the_next_one(tmp_path):
         one for one in explorer.failures()["questions"] if one["name"] == "growth"
     ]
     assert question["scales"][0]["factor"] == scale["factor"] == held["scale"]
-    assert question["text"][0].startswith("scale 1.2509 ")
+    assert question["text"][0]["text"].startswith("scale 1.2509 ")
     # The server keeps what a table shows of a record as JSON.
     packed = json.dumps(
         pack_summary(summarize(read_run(tmp_path / "failures.run.json")))
@@ -1462,7 +1462,7 @@ def test_the_limits_of_a_case_have_what_breaks_them(tmp_path):
     broken = (
         "violated: max_delay 2 ms for 100% of ** · 14 of 38 Gb/s for ** within 2 ms"
     )
-    assert study["text"][0].startswith(broken)
+    assert study["text"][0]["text"].startswith(broken)
 
     limits = view.failure("near", case=0)["limits"]
     loss, group, slow = limits["rows"]
@@ -1506,7 +1506,7 @@ def test_a_limit_of_the_delay_says_how_much_has_to_arrive(tmp_path):
     source["questions"]["near"]["delay_percentile"] = 30
     view = _publish(tmp_path, source)
     (question,) = view.failures()["questions"]
-    said = question["studies"][0]["text"][0]
+    said = question["studies"][0]["text"][0]["text"]
     assert said.startswith("held · 14 of 38 Gb/s for ** within 2 ms, at least 30% need")
     limits = view.failure("near", case=0)["limits"]
     _, group, _ = limits["rows"]
@@ -1549,7 +1549,7 @@ def test_a_limit_and_the_loss_beside_it_keep_their_order(tmp_path):
     said = {
         one["name"]: one["studies"][0]["text"] for one in view.failures()["questions"]
     }
-    assert "max_loss_ratio 16.666666%" in said["tight"][0]
+    assert "max_loss_ratio 16.666666%" in said["tight"][0]["text"]
 
 
 @pytest.mark.parametrize(
@@ -1618,4 +1618,77 @@ def test_a_case_without_limits_has_no_verdict(small):
 def test_every_question_says_its_answer_in_words(small):
     said = {one["name"]: one for one in small.failures()["questions"]}
     assert all(one["text"] or one["studies"] for one in said.values())
-    assert said["growth"]["text"][0].startswith("scale 1.25")
+    assert said["growth"]["text"][0]["text"].startswith("scale 1.25")
+
+
+def test_lists_stand_by_kind_and_say_what_tells_them_apart(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    static = model["questions"]["static"]
+    model["failures"] |= {
+        "any-node": {"nodes": "B", "any": 1},
+        "some": {"links": ["ab", "bd"], "any": 1},
+    }
+    model["questions"] = {
+        "a-nodes": static | {"failures": "any-node"},
+        "b-healthy": {"type": "placement", "demands": "**"},
+        "doubled": static | {"scale": 2},
+        "one": static,
+        "one-again": static | {"max_loss": 0},
+        "part": static | {"failures": "some"},
+    }
+    view = _publish(tmp_path, model).failures()
+    assert (view["list"]["question"], view["list"]["kind"]) == ("doubled", "link")
+    lists = {one["question"]: one for one in view["lists"]}
+    assert [one["kind"] for one in view["lists"]] == [*["link"] * 4, "node", None]
+    # Only the name tells two questions about the same loss apart.
+    assert lists["one"]["apart"][0] == {"label": None, "value": "one"}
+    assert lists["a-nodes"]["apart"] == lists["b-healthy"]["apart"] == []
+
+    del model["questions"]["one-again"]
+    (tmp_path / "again").mkdir()
+    view = _publish(tmp_path / "again", model).failures()
+    assert {
+        one["question"]: [(word["label"], word["value"]) for word in one["apart"]]
+        for one in view["lists"]
+        if one["kind"] == "link"
+    } == {
+        "doubled": [("Scale", "2"), ("Failures", static["failures"])],
+        "one": [("Failures", static["failures"])],
+        "part": [("Failures", "some")],
+    }
+
+
+def test_a_record_opens_with_what_loses_the_most(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    static = model["questions"]["static"]
+    model["failures"]["any-node"] = {"nodes": "B", "any": 1}
+    model["questions"] = {
+        "a-idle": static | {"scale": 0.001},
+        "by-link": static,
+        "by-node": static | {"failures": "any-node", "scale": 3},
+    }
+    view = _publish(tmp_path, model).failures()
+    peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
+    assert peaks["a-idle"] < peaks["by-link"] < peaks["by-node"]
+    assert [one["question"] for one in view["lists"]] == [
+        "a-idle",
+        "by-link",
+        "by-node",
+    ]
+    assert view["list"]["question"] == "by-node"
+
+
+def test_an_answer_names_the_limits_that_it_breaks(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    static = model["questions"]["static"]
+    model["questions"] = {
+        "broken": static | {"max_loss": 0},
+        "kept": static | {"max_loss_ratio": 1},
+        "plain": static,
+    }
+    view = _publish(tmp_path, model).failures()
+    broken = {one["name"]: one["broken"] for one in view["questions"]}
+    assert broken["kept"] == broken["plain"] == []
+    (line,) = broken["broken"]
+    assert line["name"] is None
+    assert line["text"].startswith("violated in 2 of 5 cases: max_loss 0 ")

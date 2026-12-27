@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
@@ -11,7 +12,7 @@ from fractions import Fraction
 from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any, cast
 
-from netlab_model import fraction_text, read_fraction
+from netlab_model import Index, fraction_text, model_number, read_fraction
 
 from ._case_limits import limits_view
 from ._case_time import static_case
@@ -34,7 +35,7 @@ from ._failure_list import (
     parallel_pairs,
 )
 from ._place_names import PlaceNames
-from ._question_traffic import traffic_share
+from ._question_traffic import stated, traffic_share
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
 from ._view_moment import Moments
@@ -48,6 +49,7 @@ from ._view_summary import (
     answer_text,
     bottleneck_lines,
     boundary_name,
+    broken_limits,
     scale_quantity,
 )
 from ._view_work import member_text
@@ -59,6 +61,18 @@ if TYPE_CHECKING:
     from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route
     from .results import Case, Leaf, Outcome, Run, TimeRun
     from .topology import Topology
+
+# The kinds of failures in the order of the lists. All others come after them.
+_KIND_ORDER = {"link": 0, "node": 1, "place": 2, "cable": 3}
+# The fields of a question that change what a failure loses, and their names.
+_ASKED = {
+    "at": "At",
+    "scale": "Scale",
+    "forwarding": "Forwarding",
+    "exclude": "Exclude",
+    "iterations": "Iterations",
+    "seed": "Seed",
+}
 
 # A full link drops traffic that still has its route. Every other loss is one of the
 # route: an element that is down, a loop, or no route at all.
@@ -703,6 +717,7 @@ class Failures:
             "status": outcome.status,
             "messages": messages(outcome),
             **self._answer(outcome),
+            "broken": broken_limits(outcome) if outcome.status == "answered" else [],
             # The page of a case shows these without failures, by question and study.
             "scales": [
                 {
@@ -870,6 +885,80 @@ class Failures:
             ),
         }
 
+    def _apart(self, lists: Sequence[FailureList]) -> dict[tuple[str, int], list[dict]]:
+        """What tells a list from the others about the same kind of failure.
+
+        That is what their questions ask differently, or else the name of the question.
+        """
+        found: dict[tuple[str, int], list[dict]] = {}
+        groups = defaultdict(list)
+        for one in lists:
+            kind = self._named(one)["kind"] if one.rows else "healthy"
+            groups[kind, one.several_events].append(one)
+        for group in groups.values():
+            asked = [self._asked(one) if len(group) > 1 else {} for one in group]
+            differ = [
+                name
+                for name in dict.fromkeys(name for one in asked for name in one)
+                if len({(name in one, one.get(name)) for one in asked}) > 1
+            ]
+            said = [
+                [{"label": name, "value": one[name]} for name in differ if name in one]
+                for one in asked
+            ]
+            if len({str(one) for one in said}) < len(group):
+                said = [
+                    [
+                        {"label": None, "value": one.question},
+                        *([{"label": None, "value": one.name}] if one.name else []),
+                    ]
+                    for one in group
+                ]
+            for one, words in zip(group, said, strict=True):
+                found[one.question, one.study] = words
+        return found
+
+    @cached_property
+    def _document(self) -> dict:
+        from netlab_model import model_document
+
+        return model_document(self._model)
+
+    def _asked(self, listed: FailureList) -> dict[str, str | None]:
+        """What shapes the loss of a list, in words: the fields of its question."""
+        from .jobs import _plain
+
+        def words(value: object) -> str:
+            if isinstance(value, (int, float, Fraction)):
+                return fraction_text(model_number(value))
+            return value if isinstance(value, str) else json.dumps(_plain(value))
+
+        found: dict[str, str | None] = {}
+        if self.run.model is not None:
+            table = self._model.questions
+            row = table.row(listed.question)
+            for name, label in _ASKED.items():
+                if (value := stated(self._model, listed.question, name)) is not None:
+                    unit = (
+                        f" {self._model.units.effective_time}" if name == "at" else ""
+                    )
+                    found[label] = f"{words(value)}{unit}"
+            selection = table.relation("demands")
+            if (place := int(selection.places[row])) >= 0:
+                written: Any = [self._document] * len(selection.pool[place])
+                for i, one in enumerate(selection.pool[place]):
+                    for key in self._model.place(one).key_path:
+                        at = key.position if isinstance(key, Index) else key
+                        written[i] = written[i][at]
+                found["Demands"] = ", ".join(map(words, written))
+        if listed.type == "loss_over_time":
+            found["Over time"] = None
+        if listed.name is not None:
+            found["Failures"] = listed.name
+        if listed.state:
+            found["Maintenance"] = _study_label(None, listed.state).strip()
+        return found
+
     def results(
         self,
         *,
@@ -880,12 +969,32 @@ class Failures:
     ) -> dict:
         """Every question of the record, and the failures of one list, worst first."""
         _check_page(query, limit)
+        lists = sorted(
+            self.lists, key=lambda one: _KIND_ORDER.get(self._named(one)["kind"], 4)
+        )
+        # The network without failures comes last.
+        lists.sort(key=lambda one: not one.rows)
+        summaries = {
+            (one.question, one.study): self._summary(one, self._named(one))
+            for one in lists
+        }
+        # A record opens with what loses the most, and not with a question that lost
+        # nothing. The first list wins a tie.
         listed = (
-            next(iter(self.lists), None)
+            max(
+                lists,
+                key=lambda one: (
+                    bool(one.rows),
+                    summaries[one.question, one.study]["peak_share"] or 0,
+                ),
+                default=None,
+            )
             if question is None
             else self._list(question, study)
         )
+        apart = self._apart(lists)
         view: dict[str, Any] = {
+            "source": self._source(),
             "warnings": [one["message"] for one in self.run.warnings],
             "issues": [
                 issue.get("message") or issue["rule"] for issue in self.run.issues
@@ -905,9 +1014,10 @@ class Failures:
                     "healthy": None
                     if one.healthy is None
                     else self._row(one, one.healthy, self._named(one)),
-                    "summary": self._summary(one, self._named(one)),
+                    "summary": summaries[one.question, one.study],
+                    "apart": apart[one.question, one.study],
                 }
-                for one in self.lists
+                for one in lists
             ],
             "list": None,
         }
