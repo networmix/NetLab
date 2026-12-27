@@ -14,7 +14,7 @@ The [outage example](../tests/data/models/timed_outage.yaml) sends 2 Gb/s over a
 that is down from 1 s to 3 s. Run it from the root of the repository:
 
 ```bash
-netlab run --loads tests/data/models/timed_outage.yaml --question timed --output-dir build/time
+netlab run tests/data/models/timed_outage.yaml --question timed --output-dir build/time
 ```
 
 ```text
