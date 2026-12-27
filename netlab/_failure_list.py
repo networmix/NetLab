@@ -253,14 +253,16 @@ def _static_lists(
     return found
 
 
-def largest_scales(question: str, outcome: Outcome) -> list[tuple[int, Case]]:
-    """Each study of a ``max_scale`` answer in which a scale fits, without failures."""
+def largest_scales(question: str, outcome: Outcome) -> list[tuple[int, Case, Fraction]]:
+    """Each study of a ``max_scale`` answer in which a scale fits, with that scale."""
     if (outcome.type, outcome.status) != ("max_scale", "answered"):
         return []
     return [
-        (index, one.case)
+        (index, one.case, scale)
         for index, (listed, _) in enumerate(_static_lists(question, outcome, None))
-        if (one := listed.healthy) and one.case and one.case.scale is not None
+        if (one := listed.healthy)
+        and one.case
+        and (scale := one.case.scale) is not None
     ]
 
 

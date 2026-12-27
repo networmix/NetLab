@@ -645,8 +645,8 @@ class Failures:
             else [],
             # The page of a case shows these without failures, by question and study.
             "scales": [
-                {"study": study, "factor": exact(case.scale), "fit": _fit(case)}
-                for study, case in largest_scales(name, outcome)
+                {"study": study, "factor": exact(scale), "fit": _fit(case)}
+                for study, case, scale in largest_scales(name, outcome)
             ],
         }
 
@@ -953,16 +953,14 @@ class Failures:
             for failure in listed.failures
             if (other := basis(failure)) is not None and other.weight_kind == kind
         )
-        return (
-            total
-            and {
-                "kind": kind,
-                "amount": _number(Fraction(own.weight)),
-                "total": _number(total),
-                "share": _number(own.weight / total),
-            }
-            or None
-        )
+        if not total:
+            return None
+        return {
+            "kind": kind,
+            "amount": _number(Fraction(own.weight)),
+            "total": _number(total),
+            "share": _number(own.weight / total),
+        }
 
     def _same_loss(self, listed: FailureList, one: Failure) -> dict | None:
         """The other failures that lose as much after convergence, and the next one."""
