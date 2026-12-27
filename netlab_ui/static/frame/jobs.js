@@ -19,8 +19,15 @@ export function outcome(job, then) {
   return { missing: mine ? null : then.row, page: shownBy(job), state: { record, revision } };
 }
 
-/** The result of a job in the frame, even when its records open elsewhere. */
+/** Whether a page itself shows how much of a run is ready. Only the study of its records does. */
+export function tellsHowMuch(job, { page, state }) {
+  const folder = path => path.split("/").slice(0, -1).join("/");
+  return page === "study" && Boolean(state.record) && job.rows.some(row => row.record && folder(row.record.path) === folder(state.record));
+}
+
+/** The result of a job in the frame, even when its records open elsewhere. A stopped one tells how much of it is there. */
 export function jobMessage(job, found) {
+  if (job.status === "cancelled") return text.run.ready(job.rows.filter(row => row.record).length, job.rows.length);
   if (job.reason != null) return job.reason;
   if (!found) return text.run.none;
   if (found.missing) return text.run.without(found.missing);

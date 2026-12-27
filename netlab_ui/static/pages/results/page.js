@@ -1,10 +1,12 @@
 // The results of a record: what each failure of one element loses, the worst first. A tab is a list of failures, or a
 // question that has none. What has no answer and the limits that are broken stand on top, and all answers in words below.
-// Address: record, question and study (the list), answer (a question without a list), find (words to look for), all, and
+// Address: record, or file (the model whose newest results open) and stopped (its run that ended before a record),
+// question and study (the list), answer (a question without a list), find (words to look for), all, and
 // list, which shows the list also when its only run would open at once.
 import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
 import { exactText, svgElement as svg } from "../../dom.js";
 import { quantityText, readableQuantities } from "../../quantity.js";
+import { jobMessage } from "../../frame/jobs.js";
 import { recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric, metricName } from "../../metrics/metric.js";
@@ -364,9 +366,11 @@ export function mount(host, app) {
     // for it. Without an open model the page has all results of the folder, each with its model.
     const model = state.file ?? app.draft.file ?? null, { project } = app.files, computed = app.running && isStudy(project.job) && project.job.model === model;
     if (!record && !computed) {
-      const found = await visit.request("/results", { model });
-      if (!model) host.replaceChildren(saved(found));
-      else if (found.files.length) app.move({ file: null, record: found.files[0].name }, { replace: true });
+      const found = await visit.request("/results", { model }), job = state.stopped ? (await visit.request("/project")).job : null;
+      if (job && job.id === state.stopped) {
+        host.replaceChildren(element("p", { class: "stopped", role: "status" }, jobMessage(job, null)), found.files.length ? saved(found) : "");
+      } else if (!model) host.replaceChildren(saved(found));
+      else if (found.files.length) app.move({ file: null, stopped: null, record: found.files[0].name }, { replace: true });
       else host.replaceChildren(element("p", { class: "empty" }, text.none));
       return;
     }
