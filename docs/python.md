@@ -1400,8 +1400,10 @@ and propagation delay. The status `stated` identifies a value written on the
 wire, `default` a value obtained through a model rule, and `unknown` a missing
 reading. A node's geographic position gives its origin when known. A physical
 place's `map_point` is the pair of coordinates used to draw it. A place with
-its own coordinates uses those. A place without coordinates uses the first of
-its members when they are all within one kilometre of that point.
+its own coordinates uses those. A place without coordinates uses the spherical
+center of its members if all members are located and every pair is less than
+one kilometre apart. `map_group_chord` gives that distance as a chord on the
+unit sphere for grouping nodes in a drawing.
 Each domain lists its resolved member nodes in `domains[].nodes`. A sliced
 view reports how many members of each domain are outside the view.
 `short_elements(model)` lists the physical elements whose length is less than the

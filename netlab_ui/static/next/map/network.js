@@ -42,5 +42,5 @@ export function networkOf(view) {
     };
   });
   const units = Object.fromEntries(["rate", "time", "length"].map(name => [name, view.units[name].effective]));
-  return { places, cables, nodes, holders, links, units, omitted: view.omitted };
+  return { places, cables, nodes, holders, links, units, omitted: view.omitted, mapGroupChord: view.map_group_chord };
 }
