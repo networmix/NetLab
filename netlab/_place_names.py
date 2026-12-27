@@ -94,4 +94,5 @@ def _distinct(found: Mapping[str, Called]) -> dict[str, Called]:
         if not unclear:
             return names
         for address in unclear:
-            names[address] = names[address]._replace(text=None)
+            site, city, _ = names[address]
+            names[address] = Called(site, city, None)
