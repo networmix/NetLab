@@ -4,7 +4,7 @@ import test from "node:test";
 import { createJobs, outcome, shownBy } from "../../../netlab_ui/static/next/frame/jobs.js";
 
 const row = (n, more = {}) => ({ id: `r${n}`, name: `m-${n}`, coordinates: { load: n }, state: "pending", ...more });
-const done = n => row(n, { state: "published", record: { path: `results/${n}.run.json` } });
+const done = n => row(n, { state: "published", record: { path: `results/${n}.run.json`, content_sha256: `revision-${n}` } });
 const state = (revision, status, ...rows) => ({ id: "j", revision, status, reason: null, rows });
 const settle = () => new Promise(resolve => { setTimeout(resolve, 20); });
 /** Waits until something holds. A busy computer takes longer for it, so the time is not a part of the test. */
@@ -71,8 +71,8 @@ test("a study opens with its variants, and a plain model with its results", () =
 
 test("a study without the row that was asked for names it, and opens with the rows that it has", () => {
   const then = { page: "case", row: "m-2", state: { question: "static" } }, partial = state(3, "failed", done(1), row(2, { state: "failed" })), first = "results/1.run.json";
-  assert.deepEqual(outcome(partial, then), { missing: "m-2", page: "study", state: { record: first } });
-  assert.deepEqual(outcome(state(3, "completed", done(1), done(2)), then), { missing: null, page: "case", state: { question: "static", record: "results/2.run.json" } });
-  assert.deepEqual(outcome(partial, null), { missing: null, page: "study", state: { record: first } });
+  assert.deepEqual(outcome(partial, then), { missing: "m-2", page: "study", state: { record: first, revision: "revision-1" } });
+  assert.deepEqual(outcome(state(3, "completed", done(1), done(2)), then), { missing: null, page: "case", state: { question: "static", record: "results/2.run.json", revision: "revision-2" } });
+  assert.deepEqual(outcome(partial, null), { missing: null, page: "study", state: { record: first, revision: "revision-1" } });
   assert.equal(outcome(state(3, "failed", row(1), row(2)), then), null);
 });

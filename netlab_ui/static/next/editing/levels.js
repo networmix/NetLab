@@ -4,6 +4,8 @@ const family = name => name.replace(/\[.*?\]/g, "");
 const split = address => address.split("/");
 const above = address => address.includes("/") ? address.slice(0, address.lastIndexOf("/")) : "";
 const placed = address => split(address).map(step => `>${step}`);
+const holds = (place, end) => end === place || end.startsWith(`${place}/`);
+const meets = (a, b) => holds(a, b) || holds(b, a);
 
 /** The distance over the ground between two points, each [latitude, longitude]. */
 export function kilometres([a, b], [c, d]) {
@@ -17,6 +19,7 @@ const near = (a, b) => Boolean(a && b) && kilometres(a, b) < 1;
 /** Prepares a view of a network for its levels: each node gets its point on the map and its path. */
 export function indexModel(view) {
   const places = new Map(view.places.map(place => [place.id, place]));
+  const cables = new Map(view.cables.map(cable => [cable.id, cable]));
   const holders = new Map(view.holders.map(holder => [holder.id, holder]));
   const point = one => one?.lat != null && one.lon != null ? [one.lat, one.lon] : null;
   const placeSpot = id => id ? point(places.get(id)) ?? placeSpot(above(id)) : null;
@@ -33,7 +36,7 @@ export function indexModel(view) {
   const empty = view.places.filter(place => !used.has(place.id) && !holding.has(place.id))
     .map(place => ({ place, spot: placeSpot(place.id), path: placed(place.id) }));
   const byName = new Map(nodes.map(node => [node.id, node]));
-  return { view, places, nodes, empty, titled: view.places.some(place => place.label), byName };
+  return { view, places, cables, nodes, empty, titled: view.places.some(place => place.label), byName };
 }
 
 const under = (path, at) => at.every((step, i) => path[i] === step || family(path[i] ?? "") === step);
@@ -76,6 +79,20 @@ function described(index, [key, held], before) {
   };
 }
 
+/** Follow the segments from the given end. A bounded view can omit part of a cable. */
+function trace(cables, cable, path) {
+  const [a, b] = cable?.ends ?? [];
+  if (!a || !b) return false;
+  const start = path.at(-1), forward = meets(start, a);
+  if (!forward && !meets(start, b)) return false;
+  if (!cable.segments.length) {
+    path.push(forward ? b : a);
+    return true;
+  }
+  const segments = forward ? cable.segments : cable.segments.toReversed();
+  return segments.every(id => trace(cables, cables.get(id), path)) && meets(path.at(-1), forward ? b : a);
+}
+
 /**
  * The drawing at a path: its items, the bundles of links between them, the cables between places, and the links
  * that leave it. `mappable` tells whether the items stand at different points of a map.
@@ -107,12 +124,28 @@ export function level(index, at) {
       out.get(key).links.push(link);
     }
   }
-  const holds = (place, end) => end === place || end.startsWith(`${place}/`);
   const standing = end => items.find(item => item.placeId && holds(item.placeId, end));
   for (const cable of index.view.cables) {
-    if (cable.ends.length !== 2 || cable.segments.length) continue;
-    const [a, b] = cable.ends.map(standing);
-    if (a && b && a !== b) join(cables, "cable|", a, b, "cables", cable);
+    if (cable.ends.length !== 2) continue;
+    if (!cable.segments.length) {
+      const [a, b] = cable.ends.map(standing);
+      if (a && b && a !== b) join(cables, "cable|", a, b, "cables", cable);
+      continue;
+    }
+    const path = [cable.ends[0]];
+    if (!trace(index.cables, cable, path)) continue;
+    let from = null, missing = [];
+    for (const name of path) {
+      const place = index.places.get(name);
+      if (!place) break;  // A place left out of the view is different from one without coordinates.
+      if (!place.mapPoint) { missing.push(place.label ?? place.id); continue; }
+      const to = standing(name);
+      if (from?.spot && to?.spot && from !== to && missing.length) {
+        join(cables, "gap|", from, to, "cables", { ...cable, missing });
+      }
+      from = to;
+      missing = [];
+    }
   }
   const spots = items.map(item => item.spot).filter(Boolean), apart = spots.some(spot => !near(spot, spots[0]));
   return {

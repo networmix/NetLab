@@ -47,6 +47,20 @@ test("a step inside the shown file keeps the page in use", async () => {
   assert.equal(stage.shown.state.row, "1");
 });
 
+test("a stale address takes the page and disables its actions", async () => {
+  const stage = createStage(async () => ({}), () => {});
+  const target = { page: "tables", state: { record: "a.plan.json" }, covers: true };
+  await stage.show(target, async visit => {
+    visit.opened();
+    target.blocked = true;
+  });
+  assert.equal(stage.shown, target);
+  assert.equal(stage.usable, false);
+  assert.equal(stage.place.aborted, true);
+  await stage.show({ ...target, blocked: false }, async () => {});
+  assert.equal(stage.usable, true);
+});
+
 test("the place of an action ends with the file and the page, and not with a step inside them", async () => {
   const stage = createStage(async () => ({}), () => {});
   await stage.show(model("A"), async () => {});

@@ -32,7 +32,8 @@ export function createStage(request, changed) {
       let taken = false;
       function take() {
         if (taken || mine.signal.aborted) return;
-        taken = usable = true;
+        taken = true;
+        usable = !target.blocked;
         opening = false;
         shown = target;
         changed();
@@ -44,6 +45,10 @@ export function createStage(request, changed) {
       } else take();
       try {
         await mine(draw(mine));
+        if (target.blocked) {
+          place.abort();
+          taken = false;
+        }
         take();
         return true;
       } catch (error) {

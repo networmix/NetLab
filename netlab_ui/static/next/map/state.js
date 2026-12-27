@@ -44,7 +44,10 @@ export function readState(state, network) {
 
   function cable({ a, b, cables }) {
     const failed = cables.every(one => down.physical.has(one.id));
-    return { failed, said: [`${text.between(a.name, b.name)}, ${text.cables(cables.length)}`, ...cables.slice(0, 6).map(one => down.physical.has(one.id) ? `${one.id}: ${text.failed}` : one.id)].join("\n") };
+    const missing = [...new Set(cables.flatMap(one => one.missing ?? []))];
+    return { failed, gap: missing.length > 0, said: [`${text.between(a.name, b.name)}, ${text.cables(cables.length)}`,
+      ...missing.length ? [text.unplaced(missing.join(", "))] : [],
+      ...cables.slice(0, 6).map(one => down.physical.has(one.id) ? `${one.id}: ${text.failed}` : one.id)].join("\n") };
   }
   return { item, bundle, cable, loads, path: state?.path ?? null, shows: { down: Object.values(down).some(set => set.size), nodes: received.size > 0 } };
 }

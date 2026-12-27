@@ -17,9 +17,9 @@ const sent = ({ key, op, value, typed, any }) => any ? { any: any.map(sent) } : 
 
 export const up = ({ record }) => ({ page: "results", state: { record } });
 
-function request(state, plan) {
+function request(state, { id: plan, revision: plan_revision }) {
   return {
-    plan, include_axes: true, limit: pageSize, selection: selectionOf(state.selection),
+    plan, plan_revision, include_axes: true, limit: pageSize, selection: selectionOf(state.selection),
     table: state.table, snapshot: state.snapshot, cursor: state.cursor,
     filters: filtersOf(state.filters), sort: filtersOf(state.sort), group_by: filtersOf(state.group),
     pivot: state.pivot, value: state.value, load_ref: state.load ? JSON.parse(state.load) : undefined,
@@ -46,20 +46,20 @@ export function mount(host, app) {
     const scope = current = { state, visit, busy: true };
     host.setAttribute("aria-busy", "true");
     try {
-      if (!state.record || !host.querySelector(".tables-content") || host.dataset.record !== state.record) {
+      if (!state.record || !host.querySelector(".tables-content") || host.dataset.revision !== state.revision) {
         redraw(host, header(state), element("p", { class: "note" }, state.record ? text.loading : text.none));
       }
       if (!state.record) return;
-      const file = await visit(app.files.find(state.record, visit));
+      const file = visit.record;
       if (file?.kind !== "plan") {
         redraw(host, header(state), element("p", { class: "note" }, text.none));
         return;
       }
-      if (!await visit(app.files.openRecord(state.record, visit))) return;
-      scope.body = request(state, file.id);
+      scope.body = request(state, file);
       await visit(read(scope));
     } catch (error) {
       if (!active(scope)) return;
+      if (error.code === "record_changed") throw error;
       problem(scope, error);
     } finally {
       if (active(scope)) {
@@ -76,6 +76,7 @@ export function mount(host, app) {
     draw(scope, answer);
     scope.shown = { answer, body: scope.body };
     host.dataset.record = scope.state.record;
+    host.dataset.revision = scope.state.revision;
     if (answer.progress.running && !scope.state.snapshot) {
       timer = setTimeout(async () => {
         if (!active(scope)) return;
@@ -221,7 +222,7 @@ export function mount(host, app) {
         if (column.key === lead && row.case_ref && answer.case_records[row.case_ref.record_revision]) {
           const ref = row.case_ref;
           const record = answer.case_records[ref.record_revision];
-          const place = { record, question: ref.question, study: ref.study_index };
+          const place = { record, revision: ref.record_revision, question: ref.question, study: ref.study_index };
           extra.href = ref.run_index === undefined
             ? app.href("case", { ...place, case: ref.case_index, demand: row.demand, failure_group: row.failure_group,
               above: app.href("tables", state) })

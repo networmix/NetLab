@@ -1,10 +1,23 @@
-// The record that an address names, for every page of the results.
-import { element } from "./controls.js";
-import { text } from "./text.js";
+// A link within the same record keeps the revision of the answer it came from.
+export function recordAddress(state, from) {
+  if (state.record && state.record === from.record && !Object.hasOwn(state, "revision")) {
+    return { ...state, revision: from.revision };
+  }
+  return state;
+}
 
-/** Opens the record, so that the server can answer about it. When the project has no such file, the page says so and gets false. */
-export async function openRecord({ files }, host, path, visit) {
-  if (!path || await visit(files.openRecord(path, visit))) return true;
-  host.append(element("p", { class: "empty" }, text.missing.file(path)));
-  return false;
+/** Give a visit the checked record named by its address. */
+export async function readRecord(files, state, visit, again) {
+  const expected = state.revision;
+  const record = await visit(files.openRecord(state.record, visit, { expected, again }));
+  if (record && expected && expected !== record.revision) {
+    throw Object.assign(new Error(), { code: "record_changed" });
+  }
+  visit.record = record;
+  return record;
+}
+
+/** Goes to the current record. A case number only has meaning in the record it came from. */
+export function currentRecord(page, { record }) {
+  return { page: page === "case" ? "results" : page, state: { record, revision: null } };
 }

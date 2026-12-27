@@ -7,6 +7,7 @@ export const text = {
   title: "Network", all: "All places", noPlace: "No place", more: n => `+ ${n}`,
   between: (a, b) => `${a} – ${b}`, along: (a, b) => `${a} → ${b}`,
   nodes: n => many(n, "node"), links: n => many(n, "link"), cables: n => many(n, "cable"),
+  unplaced: names => `${text.noPlace}: ${names}`,
   omitted: ({ nodes, wires }) => `Not shown: ${many(nodes, "node")}, ${many(wires, "link")}`,
   layers: { title: "Layers", color: "Color", none: "None", as: "AS", capacity: "Link capacity", delay: "Link delay", utilization: "Link utilization", path: "Path", show: "Show" },
   overlays: { cables: "Cables", stacked: "Links above cables" },

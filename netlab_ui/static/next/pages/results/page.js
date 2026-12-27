@@ -2,7 +2,6 @@
 // Address: record, question and study (the list), find (words to look for), all (every row).
 import { element, input, keepFocus } from "../../frame/controls.js";
 import { svgElement as svg } from "../../../dom.js";
-import { openRecord } from "../../frame/record.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { amount, percent, ticks, time } from "../../metrics/values.js";
 import { holds, isStudy } from "../study/running.js";
@@ -22,8 +21,8 @@ export function mount(host, app) {
     const { rows } = app.files.project;
     return rows.length ? element("table", { class: "rows" },
       element("thead", {}, element("tr", {}, element("th", {}, text.run), element("th", {}, text.status))),
-      element("tbody", {}, ...rows.map(row => element("tr", {}, element("td", {}, element("a", { href: app.href("results", { record: row.record }) }, row.name),
-        ...row.time_record ? [" ", element("a", { class: "quiet", href: app.href("run", { record: row.time_record }) }, text.course)] : []), element("td", {}, row.status)))))
+      element("tbody", {}, ...rows.map(row => element("tr", {}, element("td", {}, element("a", { href: app.href("results", { record: row.record, revision: row.content_sha256 }) }, row.name),
+        ...row.time_record ? [" ", element("a", { class: "quiet", href: app.href("run", { record: row.time_record, revision: row.content_sha256 }) }, text.course)] : []), element("td", {}, row.status)))))
       : element("p", { class: "empty" }, text.none);
   }
 
@@ -145,10 +144,9 @@ export function mount(host, app) {
   async function show(state, visit) {
     const { record, question, study, find, all } = state;
     clearTimeout(typing);
-    if (record !== asked) host.replaceChildren();
-    asked = record;
-    if (!await visit(openRecord(app, host, record, visit))) return;
-    const file = record ? await visit(app.files.find(record, visit)) : null;
+    if (state.revision !== asked) host.replaceChildren();
+    asked = state.revision;
+    const file = visit.record;
     if (file?.kind !== "run") {
       const { job } = app.files.project, part = (page, name) => element("a", { href: app.href(page, { record }) }, name);
       // A study that is still computed has no plan yet.
@@ -157,7 +155,7 @@ export function mount(host, app) {
       return;
     }
     draw(await visit.request("/screens/record", {
-      id: file.id, view: "failures", limit: all ? every : first, ...find ? { query: find } : {}, ...question ? { question, study: Number(study ?? 0) } : {},
+      id: file.id, revision: file.revision, view: "failures", limit: all ? every : first, ...find ? { query: find } : {}, ...question ? { question, study: Number(study ?? 0) } : {},
     }));
   }
   return { show };
