@@ -136,6 +136,9 @@ edits, each run is saved to a new directory, and time questions with
 - The local UI reads CSV, text or GML link lists into a draft. It identifies
   missing link capacities and node coordinates and reports invalid rows by line.
 
+- `read_study` checks saved study publications and keeps missing, foreign and
+  damaged rows with their reasons. `compare` can use the available pairs.
+
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.
 

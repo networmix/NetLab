@@ -5,6 +5,7 @@ from importlib.metadata import PackageNotFoundError, version
 from ._diff import diff
 from ._losses import LossBreakdown, LossRow, losses
 from ._preview import PreviewStep
+from ._study_records import StudyRecord, StudyRecords, read_study
 from .artifacts import _capture_installation
 from .jobs import JobEvent, ModelJob, run_jobs
 from .metrics.model import StaticStudy
@@ -83,6 +84,8 @@ __all__ = [
     "StudyClaim",
     "StudyPlan",
     "StudyReadings",
+    "StudyRecord",
+    "StudyRecords",
     "StudyReport",
     "TableCapture",
     "TimeDelivery",
@@ -102,6 +105,7 @@ __all__ = [
     "read_header",
     "read_plan",
     "read_run",
+    "read_study",
     "readings",
     "run",
     "run_jobs",
