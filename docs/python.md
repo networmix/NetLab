@@ -5,6 +5,7 @@
 | `run` | Answer questions in the current process, without a file |
 | `run_jobs` | Run many rows in worker processes and save a record for each |
 | `read_run` | Open a saved record |
+| `read_header` | Read the row, the status and the model file of a record without its answers |
 | `preview` | Check the inputs and build the model without solving it |
 | `warnings` | List [quantities of a model that look like a slip](#check-quantities) |
 | `cable_routes` | Suggest [ways over laid cables](#find-a-way-over-laid-cables) between two places |
@@ -375,7 +376,23 @@ time run both the writer and the reader compare the horizon, the quiet time and 
 precision with the model. A valid partial time run can be read for the period that it
 covers, but has no reuse key.
 
-A file that `read_run` refuses raises `RecordError`, a `ValueError` whose `issue` has
+`read_header` reads only the first fields of a record, so it takes the same short time
+for a record of any size. Use it to list the records of a folder:
+
+```python
+from pathlib import Path
+
+from netlab import read_header
+
+for path in Path("records").glob("*.run.json"):
+    header = read_header(path)
+    print(path.name, header.row, header.status, header.source)
+```
+
+It does not check the rest of the file. Open the record with `read_run` before you use
+its answers.
+
+A file that `read_run` or `read_header` refuses raises `RecordError`, a `ValueError` whose `issue` has
 the reason as a code in `rule`:
 
 | `rule` | The file |
