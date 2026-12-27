@@ -135,6 +135,19 @@ why it is missing. The instants are in the time unit of the model and can be int
 finite floats or fractions, and `Fraction(1, 10)` is exactly a tenth. To save these
 readings in a record, pass the same selection as `ModelJob.time_outputs`.
 
+With `TimeSelection(recovery=True, delivery=True, loads=True)`, each
+`TimeRun` can show how routing recovered. `recovery.table("A", at)` gives
+the installed routes at node A, including changes at `at`. Without an
+instant it gives the initial routes. `traffic` gives the total offered,
+delivered, excused and lost rates in each interval.
+
+`convergence_periods` gives the event indices and loss volumes before and
+after forwarding settled in each half-open interval. A change at the right
+boundary can finish the preceding period when its cause belongs there. The
+volumes over both parts of all periods add up to `TimeRun.lost`. Volumes
+require the delivery series. With link loads captured, `peak` gives the
+most utilized selected direction and its load, capacity and instant.
+
 If you have an answers document of NetLab-Model and no record,
 `netlab.metrics.time.time_metrics(document)` checks it and gives the three numbers for
 each time study.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
@@ -14,7 +15,7 @@ from .campaign import length, named, weighted_runs
 if TYPE_CHECKING:
     from ..results import TimeStudy
 
-MAINTENANCE_METRICS_VERSION = "1"
+MAINTENANCE_METRICS_VERSION = "2"
 HEALTH_METRICS_VERSION = "1"
 FINISH_METRICS_VERSION = "1"
 
@@ -26,6 +27,8 @@ class MaintenanceMetrics:
     ``mean_left`` counts the tasks that never started or did not finish.
     ``mean_end`` is when the last task ended, and has a value only if every run
     finished all of them. ``mean_waited`` adds the waits of all tasks.
+    ``max_concurrent`` is the greatest number of tasks under way at the same
+    instant in a weighted run. A visit ends just before its right boundary.
     ``reasons`` says why a reading is None.
     """
 
@@ -34,6 +37,7 @@ class MaintenanceMetrics:
     mean_interrupted: Fraction
     mean_end: Quantity | None
     mean_waited: Quantity
+    max_concurrent: int
     reasons: Mapping[str, str]
 
 
@@ -88,6 +92,7 @@ def maintenance_metrics(
     unit = runs[0].time_unit
     reasons = {}
     rows, ends, waited, interrupted = [], [], [], []
+    max_concurrent = 0
     for run in runs:
         row = next(p for p in run.plans or () if p.plan == plan)
         left = row.not_started + row.not_finished
@@ -100,12 +105,24 @@ def maintenance_metrics(
         rows.append((row.done, left))
         waited.append(length(w.interval for task in tasks for w in task.waits))
         interrupted.append(sum(len(task.interrupted) for task in tasks))
+        changes: Counter[Fraction] = Counter()
+        for task in tasks:
+            for visit in task.visits:
+                if visit.interval is not None:
+                    start, end = visit.interval
+                    changes[start.amount] += 1
+                    changes[end.amount] -= 1
+        concurrent = 0
+        for instant in sorted(changes):
+            concurrent += changes[instant]
+            max_concurrent = max(max_concurrent, concurrent)
     return MaintenanceMetrics(
         mean_done=mean(done for done, _ in rows),
         mean_left=mean(left for _, left in rows),
         mean_interrupted=mean(interrupted),
         mean_end=None if reasons else Quantity(mean(ends), unit),
         mean_waited=Quantity(mean(waited), unit),
+        max_concurrent=max_concurrent,
         reasons=reasons,
     )
 
