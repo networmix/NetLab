@@ -85,6 +85,12 @@ and with `random_failures` over time.
   comparison again. If a rule stated random failures and no question stated
   `random_failures` itself, those failures had no effect. They now run. A `gate`
   question with `iterations` has draws of its own.
+- **Loss during work**: `losses(run, by="operation")` groups time losses by work,
+  drain, undrain and health-policy action. Each row gives the loss it shares
+  and the part attributed to it alone. A phase counts while it is in force
+  after routes settle, even if its start was masked by another cause. If
+  convergence began without loss, an operation takes part in that convergence
+  when its event or batch changes the network.
 - **Probabilities of failures**: **BREAKING** `build_failure_policies` could write a
   weight that the model reads as a slightly different number. It now keeps the exact
   one. Build such policies again. Their draws can differ for the same `seed`.

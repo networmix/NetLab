@@ -21,6 +21,11 @@ def _changes(events: Sequence[Object]) -> _Changes:
     }
 
 
+def batch_change(event: Object, changes: _Changes) -> Object:
+    """The recorded network change shared by this event's batch."""
+    return changes.get((event["instant"], event.get("batch", event["position"])), {})
+
+
 def _drops(event: Object, changes: _Changes) -> bool:
     """Whether a failure leaves its element up and drops the traffic there.
 

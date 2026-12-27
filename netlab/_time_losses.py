@@ -26,7 +26,7 @@ from ._losses import (
     _Traffic,
 )
 from ._run_course import routing_periods
-from ._time_failures import failure_spans
+from ._time_failures import _changes, batch_change, failure_spans
 from .results import Quantity, _facts
 
 if TYPE_CHECKING:
@@ -259,6 +259,7 @@ class _Operations(_Participants):
         maintenance = run._owner_model.maintenance
         phases: dict[str, Sequence[Mapping[str, object]]] = {}
         events = run._row["events"]
+        snapshots = _changes(events)
         run_campaigns = tuple(row["campaign"] for row in run._row.get("campaigns", ()))
         for index, event in enumerate(events):
             kind = event["kind"]
@@ -335,7 +336,12 @@ class _Operations(_Participants):
                 key["campaigns"] = names
             identity = _identity(key)
             self.values[identity] = key
-            self.entries[at].add(identity)
+            if (
+                effect not in (None, "none")
+                or batch_change(event, snapshots)
+                or traced[index]
+            ):
+                self.entries[at].add(identity)
             if kind in _STARTS:
                 running[subject] = identity
                 self.changes[at].append((identity, 1))

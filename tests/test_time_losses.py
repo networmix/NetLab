@@ -626,6 +626,47 @@ def _limited_spare():
     return doc
 
 
+def test_masked_work_end_at_start_of_work_on_another_node(tmp_path):
+    doc = _maintenance_document(phase=[{"effect": "down"}], start=15, stop=25)
+    work = doc["maintenance"]["m"]
+    work.update(
+        select={"nodes": ["Q", "X"]},
+        order=["name"],
+        max_parallel=1,
+        windows=[{"start": 15, "end": 50}],
+    )
+    doc["failures"]["Q"] = {"nodes": "Q"}
+    doc["questions"]["time"].update(
+        horizon=60, outages=[{"failures": "Q", "start": 5, "end": 55}]
+    )
+    run = _run(tmp_path, doc)
+    result = netlab.losses(run, by="operation", within=(25, 29))
+    (row,) = result.rows
+    assert row.key == {"kind": "work", "name": "m", "target": {"node": "X"}}
+    assert (result.lost.amount, row.lost.amount, row.alone.amount) == (32, 32, 32)
+
+
+def test_masked_work_end_does_not_join_running_failure_convergence(tmp_path):
+    doc = _maintenance_document(
+        phase=[{"effect": "down"}], target="Q", start=5, stop=26
+    )
+    doc["maintenance"]["m2"] = {
+        **doc["maintenance"]["m"],
+        "duration": 40,
+        "windows": [{"start": 10, "end": 50}],
+    }
+    doc["questions"]["time"].update(
+        horizon=60,
+        maintenance=["m", "m2"],
+        outages=[{"failures": "a", "start": 25, "end": 40}],
+    )
+    run = _run(tmp_path, doc)
+    result = netlab.losses(run, by="failure", within=(25, 29))
+    assert result.lost.amount == 32
+    assert _amounts(result) == {"a": (32, 32)}
+    assert netlab.losses(run, by="operation", within=(25, 29)).rows == ()
+
+
 @pytest.mark.parametrize("first", ["work", "outage", "same_batch"])
 def test_overlapping_work_keeps_its_phase_in_force(tmp_path, first):
     doc = _limited_spare()
