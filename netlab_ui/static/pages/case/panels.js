@@ -148,10 +148,10 @@ function way(nodes, outcome, names) {
   return element("span", { title: tipOf(nodes.join(" → "), called) }, called, end);
 }
 
-export function pathPanel({ course, moment, units, link, now, clock, names = addresses }) {
+export function pathPanel({ course, moment, units, link, now, clock, update, names = addresses }) {
   if (!course?.routes) return [note(text.path.none)];
   if (!moment.path) return [note(text.path.choose)];
-  const { path, paths } = moment, update = course.last_updates.find(one => sameDemand(one.leaf, path.leaf));
+  const { path, paths } = moment;
   const flow = course.flows?.rows.find(one => sameDemand(one.leaf, path.leaf));
   return [
     element("h3", { title: flowTip({ from: [path.from], to: [path.to] }, names) }, text.flow(names.node(path.from), names.node(path.to))),

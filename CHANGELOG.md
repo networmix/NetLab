@@ -307,6 +307,8 @@ and with `random_failures` over time.
   lost, which limits the case breaks, how much the failure counts and which others lose as
   much, and finds any object of the network. The network without failures opens at the
   largest scale of a `max_scale` question, with the links that hold it.
+  When a demand needs several simultaneous forwarding updates to recover,
+  each of those routers counts it.
 - **Simulate** asks for the times that the model lacks, says of each value whether it is an
   example, from the model or entered, and lists the lines of the file that will change
   before it saves them. Undo restores the text.

@@ -143,7 +143,7 @@ test("a moment of a run leads back to the run at that time", () => {
   assert.deepEqual(up(run), { page: "results", state: { record: "a.run.json", question: "nights", study: "1" } });
 });
 
-const parts = { units: { rate: "Gb/s", time: "s" }, network: { nodes: [{ address: "A" }, { address: "B" }] }, words: [], link: change => JSON.stringify(change), find: () => "", leaves: false };
+const parts = { units: { rate: "Gb/s", time: "s" }, network: { nodes: [{ address: "A" }, { address: "B" }] }, words: [], link: change => JSON.stringify(change), find: () => "", leaves: false, clock: at => `${at} s` };
 const shown = nodes => nodes.map(one => one.textContent ?? String(one)).join("|");
 
 test("a part of a case that the run did not record says so and claims no loss", () => {
@@ -295,14 +295,14 @@ test("a case calls nodes and places as the answer does and keeps the addresses i
   const course = { start: 0, routes: true, last_updates: [], flows: { rows: [{ leaf, from: ["metro-1/pop[1]"], to: ["den"], recovered: "3", recovery_time: 3, lasting: false, volume: 9 }], total: 1, losing: 1 } };
   assert.match(shown(demandsPanel({ ...all, course })), /Atlanta, GA: pop\[1\]den3 s/);
   const path = { leaf, from: "metro-1/pop[1]", to: "den", ways: [{ nodes: ["metro-1/pop[1]", "den"], outcome: "loop", share: 1 }, { nodes: ["den", "x"], outcome: "delivered", share: 1 }], ways_total: 2 }, way = pathPanel({ ...all, course, moment: { path, paths: null } });
-  // Names have spaces, so arrows stand between them. A path of addresses is written as before.
+  // Arrows stand between the nodes of a path, whose names can have spaces.
   assert.match(shown(way), /^Atlanta, GA: pop\[1\] → den\|.*Atlanta, GA: pop\[1\] → den, loop.*den → x/);
   assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den", "metro-1/pop[1] → den"]);
   const fib = { changed: 0, total: 1, demands: {}, rows: [{ to: "metro-1/pop[1]", hops: [{ to: "metro-1/pop[2]" }], tunnels: [], was: null, protocol: "igp", next: null }] };
   assert.match(shown(nodesPanel({ ...all, fib: true, node: "metro-1/pop[3]", course, moment: { fib, updates: { rows: [], total: 0 }, loads: [], path: null } })), /\|Atlanta, GA: pop\[3\]\|.*Atlanta, GA: pop\[1\]Atlanta, GA: pop\[2\]IGP/);
   const updates = { total: 1, rows: [{ at: "3", node: "metro-1/pop[1]", routes: 2, to: ["metro-1/pop[2]", "metro-2/pop[1]"] }] };
   const updated = nodesPanel({ ...all, fib: true, course, moment: { fib: null, updates, nodes: [], node_list: { names: [], total: 0 } } });
-  assert.match(shown(updated), /3 sAtlanta, GA: pop\[1\]Atlanta, GA: pop\[2\], Atlanta, GA: metro-2\/pop\[1\]\|$/);
+  assert.match(shown(updated), /3 sAtlanta, GA: pop\[1\]Atlanta, GA: pop\[2\], Atlanta, GA: metro-2\/pop\[1\]\|\|/);
   assert.deepEqual(updated.flatMap(titles), ["metro-1/pop[1]", "metro-1/pop[2]", "metro-2/pop[1]"]);
 
   // The address and the name find a node and its links, and so does a name that two cities share.
