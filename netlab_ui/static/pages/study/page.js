@@ -199,7 +199,7 @@ export function mount(host, app) {
     if (tab === "overview" && visit.record.source?.name) {
       try {
         const { files: saved } = await visit.request("/results", { model: visit.record.source.name });
-        const sameInputs = saved.some(one => one.name === state.record) && await inputsMatch(visit);
+        const sameInputs = saved.some(one => one.name === state.record) && await visit(inputsMatch(visit));
         draw({ ...drawn, runNames: new Map(runLabels(saved, sameInputs ? state.record : null)) });
       } catch (error) {
         if (error.name === "AbortError" || error.code === "record_changed") throw error;
