@@ -253,8 +253,7 @@ The screens show rounded numbers. JSON and Python have the exact fractions.
 | Operation | Limit |
 | --- | --- |
 | Solving a row | 60 seconds unless you change it, 3 GiB and one thread |
-| Building a row from a recipe | 30 seconds unless you change it, 600 seconds and 12 GiB with a map from Census data |
-| Checking a draft | 10 seconds unless you change it |
+| Building a row from a recipe in a draft or a run | 60 seconds unless you change it. A map from Census data has 600 seconds and 12 GiB |
 | Text in the editor | 2 MiB. A larger file can still be checked and run as it is |
 | Opening a record | 60 seconds and 3 GiB |
 | Reading a study or its tables | 300 seconds and 12 GiB |

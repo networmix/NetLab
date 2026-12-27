@@ -152,7 +152,7 @@ def test_model_job_refuses_stale_inputs_and_incompatible_requests(service, tmp_p
             {"model": [source, source]},
             {"model": {**source, "timeout": 61}},
             {"model": {**source, "timeout": 0}},
-            {"model": {**source, "build_timeout": 31}},
+            {"model": {**source, "build_timeout": 61}},
         ):
             status, reply = post(service, "jobs", body)
             assert (status, reply["error"]["code"]) == (400, "invalid")

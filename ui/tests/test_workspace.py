@@ -1722,7 +1722,7 @@ def test_bad_model_settings_do_not_stop_the_next_launch(tmp_path, invalid):
         {"timeout": None},
         {"timeout": 61},
         {"timeout": float("inf")},
-        {"build_timeout": 31},
+        {"build_timeout": 61},
         {"settings": {"unknown": True}},
         {"settings": {"outputs": {"unknown": 1}}},
         {
@@ -1742,7 +1742,7 @@ def test_invalid_request_does_not_dispatch_a_model(tmp_path, invalid):
         view = workspace.project_view()
         assert view["limits"] == {
             "solve_seconds": 60,
-            "build_seconds": 30,
+            "build_seconds": 60,
             "longest_build_seconds": 600,
             "rows_at_once": 1,
             "row_memory_bytes": 3 * 1024**3,
@@ -2134,8 +2134,8 @@ def write_study_without_steps(path):
     [
         ("timeout", 61, "at most 60 seconds"),
         ("timeout", "60", "finite numeric row deadline"),
-        ("build_timeout", 31, "at most 30 seconds"),
-        ("build_timeout", "30", "at most 30 seconds"),
+        ("build_timeout", 61, "at most 60 seconds"),
+        ("build_timeout", "60", "at most 60 seconds"),
     ],
 )
 def test_study_rejects_an_invalid_deadline_before_dispatch(

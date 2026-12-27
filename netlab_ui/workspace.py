@@ -62,7 +62,7 @@ MAX_INPUTS = 64
 MAX_CAUSES = 256
 _CHECK_SECONDS = 24 * 60 * 60
 """The most time to check a question. A person sees the count and can stop it earlier."""
-BUILD_SECONDS = 30
+BUILD_SECONDS = 60
 SOLVE_SECONDS = 60
 MAX_SOLVE_SECONDS = 3600
 MAX_BUILD_SECONDS = 600
@@ -561,7 +561,6 @@ class Workspace:
             )
         self._solve_seconds = solve_seconds
         self._build_seconds = BUILD_SECONDS if build_seconds is None else build_seconds
-        self._draft_seconds = 10 if build_seconds is None else build_seconds
         # A build that a person starts has more time than the usual one, unless the limit is given.
         self._longest_build = (
             MAX_BUILD_SECONDS if build_seconds is None else build_seconds
@@ -633,7 +632,7 @@ class Workspace:
                 data,
                 source.relative[-1],
                 closing=self._closing,
-                seconds=self._draft_seconds + 5,
+                seconds=self._build_seconds + 5,
             )["names"]
         except (WorkspaceError, OSError):
             return set()  # The source or preview request reports the read error.
@@ -3298,7 +3297,7 @@ class Workspace:
                 source=primary,
                 closing=self._closing,
                 cancel=stop,
-                seconds=self._draft_seconds + 5 if seconds is None else seconds,
+                seconds=self._build_seconds + 5 if seconds is None else seconds,
             )
             with self._changed:
                 _check_cancelled(stop)
@@ -3380,7 +3379,7 @@ class Workspace:
     def _draft_limits(self) -> dict:
         """How long a check may build a network, and the steps that it need not build."""
         return {
-            "build_timeout": self._draft_seconds,
+            "build_timeout": self._build_seconds,
             "built": str(self._steps.built),
         }
 
@@ -3449,7 +3448,7 @@ class Workspace:
                 source=job.output,
                 closing=self._closing,
                 cancel=stop,
-                seconds=self._draft_seconds + 5,
+                seconds=self._build_seconds + 5,
                 readers=self._screen_readers,
             )
 
@@ -3716,7 +3715,7 @@ class Workspace:
                     self._draft_limits(),
                     source=Path(name),
                     closing=self._closing,
-                    seconds=self._draft_seconds + 5,
+                    seconds=self._build_seconds + 5,
                 )["study"]
             except WorkspaceError as error:
                 if error.code != "invalid" or error.status != 400:
