@@ -3038,18 +3038,24 @@ questions:
                         kind,
                     )
     assert by_study.keys() == model["failures"].keys()
-    assert by_study["link-holder"] == {"East – West down"}
+    assert by_study["link-holder"] == {
+        "East – West · trunk down",
+        "East – West · trunk/bundle down",
+    }
     assert addresses_by_study["link-holder"] == {"trunk", "trunk/bundle"}
     assert all("(West)" not in text for text in by_study["physical-holder"])
     assert all("(all-links)" not in text for text in by_study["domain"])
-    assert by_study["single"] == {"East – West down"}
-    assert by_study["qualified"] == {"East – West down"}
+    assert by_study["single"] == {"East – West · spare down"}
+    assert by_study["qualified"] == {
+        "East – West down",
+        "East – West · trunk/bundle/lane down",
+    }
     assert len(addresses_by_study["qualified"]) == 4
     assert all(
         address.startswith("trunk/bundle/lane · A/r[")
         for address in addresses_by_study["qualified"]
     )
-    assert by_study["drop"] == {"East – West drops traffic from A/r[1]"}
+    assert by_study["drop"] == {"East – West · spare drops traffic from A/r[1]"}
 
     assert bundle_request is not None
     monkeypatch.setattr("netlab._view_sites._MAX_BREAKS", 1)

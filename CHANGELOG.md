@@ -427,6 +427,11 @@ and with `random_failures` over time.
 
 ### Fixed
 
+- **Saved results in Files**: the file menu shows the source file and save time for
+  saved results and their workspace output folders when the record names a source.
+- **Available bandwidth**: the Study axis makes room for all digits of nearby values.
+- **Python imports**: `import netlab` loads the job runner and model code only when
+  a caller uses features that need them.
 - **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
   Python and the screens with an error. Text now rounds them, and `--json` has the whole
   fraction.

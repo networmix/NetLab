@@ -1,6 +1,7 @@
 // The frame around the pages: the header with the file, the sections and the actions of the page, the notice and the
 // status line. It turns an address into a page and its state. See dev/ARCHITECTURE.md for what a page gives back.
 import { tupleKey } from "../identity.js";
+import { savedFileLabels } from "../pages/results/labels.js";
 import { button, dialog, element, focusOn, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
@@ -430,21 +431,23 @@ export async function openFrame(root, { transport, files, pages }) {
     if (switching) return;
     const anchor = header.querySelector("[data-action=file]");
     const { files: list, examples } = files.project, open = createVisit(request);  // Until the menu closes.
-    const item = (label, run, off = false) => button(label, run, { role: "menuitem", disabled: off ? "" : null });
+    const item = (label, run, off = false, title = null) => button(label, run, { role: "menuitem", disabled: off ? "" : null, title });
     const heading = label => element("p", { class: "note" }, label);
-    const record = stage.shown?.state.record;
+    const record = stage.shown?.state.record, opened = stage.shown?.record;
     const hasRecord = record && list.some(one => files.pathOf(one) === record);
+    const other = record && !hasRecord ? [{ name: record, model: opened?.source?.name, changed: opened?.changed }] : [];
+    const labels = savedFileLabels([...list, ...other]);
     const close = closeFiles = openMenu(anchor, text.file.menu, [
       item(text.file.fresh, () => { close(); leaving(() => { draft.start(); go("model", {}, { again: true }); }); }),
       ...(stage.usable && current?.menu?.() || []).map(({ label, run, disabled }) => item(label, () => { close(); attempt(() => run(stage.visit)); }, disabled)),
       element("hr"),
-      ...list.filter(one => one.kind !== "input").map(one => item(one.kind === "folder" ? `${one.name}/` : one.name, () => {
+      ...list.filter(one => one.kind !== "input").map(one => item(labels.get(one.name) ?? (one.kind === "folder" ? `${one.name}/` : one.name), () => {
         if (one.kind === "folder") attempt(async () => { await files.open(one.id, open); fileMenu(); });
         else { close(); openFile(one); }
-      })),
+      }, false, labels.has(one.name) ? files.pathOf(one) : null)),
       ...list.length ? [] : [heading(text.file.empty)],
       element("hr"),
-      ...record && !hasRecord ? [item(record, () => { close(); go("results", { record }); })] : [],
+      ...other.map(one => item(labels.get(one.name) ?? one.name, () => { close(); go("results", { record }); }, false, one.name)),
       item(text.file.refresh, () => attempt(async () => { await files.refresh(open); fileMenu(); })),
       element("hr"), heading(text.file.examples),
       ...examples.map(one => item(one.name, () => { close(); leaving(() => attempt(() => openExample(one.id))); })),
