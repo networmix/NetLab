@@ -18,11 +18,12 @@ _DOMAIN_TIMES = (
 )
 
 
-def _value(table: Table, field: str, row: int) -> Any:
+def _value(table: Table, field: str, row: int) -> bool | str | float | None:
     found = table.effective_at(field, row)
     if found is None:
         return None
-    return found[0] if isinstance(found[0], (bool, str)) else float(found[0])  # type: ignore[arg-type]
+    value: Any = found[0]
+    return value if isinstance(value, (bool, str)) else float(value)
 
 
 def _stated(model: Model, table: Table, rows: Sequence[int], field: str) -> dict:
@@ -64,6 +65,12 @@ def drawing(model: Model) -> dict:
         row = rows[domain["address"]]
         for field in ("routing", "igp", "admission"):
             domain[field] = _value(domains, f"forwarding.{field}", row)
+        domain.update({field: _value(domains, field, row) for field in _DOMAIN_TIMES})
+    stones = {name: row for row, name in enumerate(model.physical.addresses)}
+    for item in view["physical"]:
+        row = stones[item["address"]]
+        item["kind"] = _value(model.physical, "attrs.kind", row)
+        item["name"] = _value(model.physical, "attrs.name", row)
     nodes = {name: row for row, name in enumerate(model.nodes.addresses)}
     leaves = [nodes[node["address"]] for node in view["nodes"] if node["is_leaf"]]
     return {
