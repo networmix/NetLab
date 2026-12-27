@@ -2,9 +2,12 @@
 
 from dataclasses import replace
 from fractions import Fraction
+from itertools import pairwise
 from json import dumps
 from pathlib import Path
+from random import Random
 
+import netlab_model as nm
 import pytest
 import yaml
 
@@ -598,8 +601,8 @@ def test_quiet_drain_is_absent_during_later_failure_convergence(tmp_path):
     assert {row.key["kind"] for row in settled.rows} == {"drain"}
 
 
-@pytest.mark.parametrize("phase", [[], [{"effect": "down"}]])
-def test_work_without_an_effect_does_not_take_part(tmp_path, phase):
+@pytest.mark.parametrize("phase", [[], [{"effect": "down"}]], ids=["empty", "masked"])
+def test_quiet_work_does_not_enter_unrelated_convergence(tmp_path, phase):
     doc = _maintenance_document(phase=phase, target="Q")
     doc["failures"]["Q"] = {"nodes": "Q"}
     doc["questions"]["time"]["outages"] = [
@@ -609,7 +612,109 @@ def test_work_without_an_effect_does_not_take_part(tmp_path, phase):
     run = _run(tmp_path, doc)
     result = netlab.losses(run, by="failure", within=(10, 14))
     assert _amounts(result) == {"a": (32, 32)}
-    assert netlab.losses(run, by="operation").rows == ()
+    assert netlab.losses(run, by="operation", within=(10, 14)).rows == ()
+    if not phase:
+        assert netlab.losses(run, by="operation").rows == ()
+
+
+def _limited_spare():
+    doc = _maintenance_document(phase=[{"effect": "down"}], start=10, stop=30)
+    doc["network"]["links"]["ay"]["capacity"] = 5
+    doc["failures"]["X"] = {"nodes": "X"}
+    doc["failures"]["Y"] = {"nodes": "Y"}
+    doc["questions"]["time"]["horizon"] = 60
+    return doc
+
+
+@pytest.mark.parametrize("first", ["work", "outage", "same_batch"])
+def test_overlapping_work_keeps_its_phase_in_force(tmp_path, first):
+    doc = _limited_spare()
+    work = doc["maintenance"]["m"]
+    question = doc["questions"]["time"]
+    if first == "same_batch":
+        doc["maintenance"]["m2"] = work.copy()
+    else:
+        doc["maintenance"]["m2"] = {
+            **work,
+            "duration": 30,
+            "windows": [{"start": 20, "end": 50}],
+        }
+    if first == "outage":
+        del doc["maintenance"]["m"]
+        question["outages"] = [{"failures": "X", "start": 10, "end": 30}]
+    question["maintenance"] = list(doc["maintenance"])
+    run = _run(tmp_path, doc)
+    result = netlab.losses(run, by="operation")
+    assert result.lost.amount == (86 if first == "same_batch" else 146)
+    assert result.no_failure.amount == 0
+    assert {row.key["name"]: row.lost.amount for row in result.rows}["m2"] == (
+        86 if first == "same_batch" else 96
+    )
+    (period,) = [p for p in run.convergence_periods if p.start.amount == 10]
+    assert period.settled.amount > 10
+
+
+def test_no_failure_excludes_loss_with_a_phase_or_outage_in_force():
+    losses_with_cause = 0
+    for seed in range(80):
+        rng = Random(seed)
+        doc = _limited_spare()
+        targets = ("X", "Y", "a", "b", "ay")
+        works = {}
+        for index in range(rng.randint(1, 3)):
+            start = rng.choice((5, 10, 20))
+            duration = rng.choice((10, 15, 25))
+            target = rng.choice(targets)
+            works[f"m{index}"] = {
+                "select": {"nodes" if target in ("X", "Y") else "links": target},
+                "duration": duration,
+                "phases": [rng.choice(({"effect": "down"}, {"drain": "hard"}))],
+                "windows": [{"start": start, "end": start + duration}],
+            }
+        doc["maintenance"] = works
+        question = doc["questions"]["time"]
+        question["maintenance"] = list(works)
+        if rng.choice((False, True)):
+            start = rng.choice((5, 12, 20))
+            question["outages"] = [
+                {
+                    "failures": rng.choice(("X", "Y", "a", "b")),
+                    "start": start,
+                    "end": start + rng.choice((10, 15, 25)),
+                }
+            ]
+        outcome = netlab.run(
+            nm.build_model(doc),
+            workers=1,
+            time_outputs=netlab.TimeSelection(delivery=True, recovery=True),
+        )["time"]
+        assert outcome.status == "answered", (seed, outcome.issues)
+        (study,) = outcome.time_studies
+        (run,) = [row for row in study.runs if row.events]
+
+        # All generated tasks have one phase. Their recorded starts and ends
+        # determine the union of active windows independently of attribution.
+        changes = {}
+        signs = {
+            "task_start": 1,
+            "task_end": -1,
+            "outage_start": 1,
+            "outage_end": -1,
+        }
+        for event in run.events:
+            if event["kind"] in signs:
+                at = event["instant"].amount
+                changes[at] = changes.get(at, 0) + signs[event["kind"]]
+        assert changes and sum(changes.values()) == 0, seed
+        active = 0
+        for start, stop in pairwise(sorted(changes)):
+            active += changes[start]
+            assert active >= 0, (seed, start)
+            if active:
+                result = netlab.losses(run, by="operation", within=(start, stop))
+                assert result.no_failure.amount == 0, (seed, start, stop)
+                losses_with_cause += bool(result.lost.amount)
+    assert losses_with_cause >= 80
 
 
 def test_lost_tail_without_operation_trace_is_unknown(tmp_path):

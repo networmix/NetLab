@@ -26,7 +26,7 @@ from ._losses import (
     _Traffic,
 )
 from ._run_course import routing_periods
-from ._time_failures import _changes, failure_spans
+from ._time_failures import failure_spans
 from .results import Quantity, _facts
 
 if TYPE_CHECKING:
@@ -259,7 +259,6 @@ class _Operations(_Participants):
         maintenance = run._owner_model.maintenance
         phases: dict[str, Sequence[Mapping[str, object]]] = {}
         events = run._row["events"]
-        snapshots = _changes(events)
         run_campaigns = tuple(row["campaign"] for row in run._row.get("campaigns", ()))
         for index, event in enumerate(events):
             kind = event["kind"]
@@ -296,34 +295,33 @@ class _Operations(_Participants):
                     if previous is not None and self.values[previous]["kind"] == "drain"
                     else "work"
                 )
+            # A phase can be masked at its start and still affect delivery
+            # later. work_effect describes the event's immediate trace effect.
+            has_phase = (
+                health
+                or previous is not None
+                or (kind in _STARTS and bool(phases[name]))
+            )
             effect = event.get("work_effect")
-            if effect is None:
-                change = snapshots.get(
-                    (event["instant"], event.get("batch", event["position"])),
-                    {},
-                )
-                effective = bool(
-                    traced[index]
-                    or (
-                        change
-                        and (
-                            health
-                            or previous is not None
-                            or (kind in _STARTS and phases.get(name))
-                        )
+            participates = (
+                has_phase
+                or effect not in (None, "none")
+                or (
+                    effect is None
+                    and (
+                        traced[index]
+                        or (kind == "task_end" and "capacity" in event.get("set", {}))
                     )
-                    or (kind == "task_end" and "capacity" in event.get("set", {}))
                 )
-            else:
-                effective = effect != "none"
-            if previous is not None and (effective or kind in _ENDS):
+            )
+            if previous is not None:
                 self.changes[at].append((running.pop(subject), -1))
             names = (
                 campaigns.pop(subject, ())
                 if kind in _ENDS
                 else campaigns.get(subject, ())
             )
-            if not effective:
+            if not participates:
                 continue
             target = (
                 address

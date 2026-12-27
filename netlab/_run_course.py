@@ -179,11 +179,12 @@ def routing_periods(
         return ()
     raw_events = run._row["events"]
     instants = [read_fraction(event["instant"]) for event in raw_events]
+    # Redundant actions can change the network together without an individual effect.
     triggers = [
         index
         for index, event in enumerate(raw_events)
         if instants[index] < finish
-        and event.get("work_effect") != "none"
+        and (event.get("work_effect") != "none" or event.get("change"))
         and ("change" in event or "batch" in event)
     ]
 
