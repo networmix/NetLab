@@ -1,5 +1,5 @@
 // A study: its variants side by side. Address: record (without it, the study that the server computes, of the model `file`), tab, variant (the one that the curve and the losses show),
-// question and failures (whose losses are shown, instead of those of the plan), seed (the only one that is shown),
+// question and failures (whose losses are shown, instead of those of the plan), demand and list (the one that is shown, and how the list stood that it was opened from), seed (the only one that is shown),
 // baseline (instead of the one of the plan), versus (the record beside it), metrics and failed ("all" of them), shows
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
@@ -20,13 +20,13 @@ import { dashed, swatch } from "./marks.js";
 import { drawing, mapTarget, readMap } from "./maps.js";
 import { over, readKey, same, written } from "./names.js";
 import { behind, fileOf, holds, isStudy, planOf } from "./running.js";
-import { designOf, isRowsTab, rowsPanel, rowsQuery } from "./rows.js";
+import { designOf, isRowsTab, listOf, rowsPanel, rowsQuery } from "./rows.js";
 import { text } from "./text.js";
 
 const most = 1000;  // The failed elements that one answer can name.
 const pause = [700, 5000];  // Least and most, between two questions about a study that is still being read.
 const tableEndpoint = "/screens/table";
-const resetRows = { demand: null, demand_variant: null, find: null, snapshot: null, cursor: null, sort: null, order: null };
+const resetRows = { demand: null, demand_variant: null, list: null, find: null, snapshot: null, cursor: null, sort: null, order: null };
 const questionKey = one => tupleKey([one.question, one.study ?? null]);
 function readQuestionKey(key) {
   const pair = readTupleKey(key);
@@ -36,8 +36,8 @@ function readQuestionKey(key) {
 }
 const questionAddress = ({ question, study }) => ({ question, failures: study });
 
-/** One level up: from a variant to the study, and from the study to the results. */
-export const up = state => state.variant ? { page: "study", state: without(state, "variant") }
+/** One level up: from a demand to the list, from a variant to the study, and from the study to the results. */
+export const up = state => state.demand ? { page: "study", state: listOf(state) } : state.variant ? { page: "study", state: without(state, "variant") }
   : { page: "results", state: { record: state.record } };
 
 /** What Tables shows for the same choice of the question and the seed. */
@@ -95,7 +95,7 @@ export function mount(host, app) {
 
   async function show(state, visit) {
     clearTimeout(typing);
-    const title = [upLink(app, up(without(state, "variant")), text.back), element("h1", {}, state.record ? text.title : text.none)];
+    const title = [upLink(app, up({ record: state.record }), text.back), element("h1", {}, state.record ? text.title : text.none)];
     for (const field of ["variant", "baseline"]) {
       if (state[field] === undefined || (field === "variant" && state.variant === "all") || readKey(state[field])) continue;
       const said = text.badAddress[field];
@@ -384,8 +384,8 @@ export function mount(host, app) {
       const demandDesign = variants.find(one => one.variant_key === state.demand_variant);
       const current = demandDesign ? written(demandDesign.variant) : state.variant ?? written(chosen.variant);
       const control = select([["all", text.allVariants], ...variants.map(one => [written(one.variant), one.label])], current);
-      control.addEventListener("change", () => app.move({ variant: control.value, demand_variant: null, snapshot: null, cursor: null }));
-      return element("label", { class: "picker study-design" }, element("span", {}, text.studyRows.design), control);
+      control.addEventListener("change", () => app.move({ variant: control.value, demand_variant: null, list: null, snapshot: null, cursor: null }));
+      return element("label", { class: "picker study-design" }, element("span", {}, text.variant), control);
     }
 
     function overviewPickers() {
@@ -418,7 +418,7 @@ export function mount(host, app) {
       const { seeds } = answer;
       if (seeds.length < 2 && !state.seed) return "";
       const seed = select([["", text.everySeed], ...seeds.map(one => [one.key, String(one.value)])], state.seed ?? "");
-      seed.addEventListener("change", () => app.move({ seed: seed.value || null, snapshot: null, cursor: null }));
+      seed.addEventListener("change", () => app.move({ seed: seed.value || null, list: null, snapshot: null, cursor: null }));
       return element("label", { class: "picker" }, element("span", {}, text.seed), seed);
     }
 
@@ -565,5 +565,14 @@ export function mount(host, app) {
   }
 
   if (globalThis.ResizeObserver) new ResizeObserver(() => { if (drawn && !host.hidden && host.clientWidth !== width) draw(drawn); }).observe(host);
-  return { show, up };
+  return {
+    show, drawing: () => mapped?.drawing?.node,
+    /** Escape lets go of what is chosen on the map first. */
+    up(state) {
+      const map = mapped?.drawing;
+      if (!map?.chosen) return up(state);
+      map.select(null);
+      return null;
+    },
+  };
 }

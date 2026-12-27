@@ -1,9 +1,11 @@
 // The frame around the pages: the header with the file, the sections and the actions of the page, the notice and the
 // status line. It turns an address into a page and its state. See dev/ARCHITECTURE.md for what a page gives back.
 import { tupleKey } from "../identity.js";
+import { savedFileLabels } from "../pages/results/labels.js";
 import { button, dialog, element, focusOn, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
+import { acts, leaveLevel, watchFocus } from "./focus.js";
 import { createHelp } from "./help.js";
 import { active, createJobs, jobMessage, outcome, shownBy, tellsHowMuch } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
@@ -45,6 +47,14 @@ export async function openFrame(root, { transport, files, pages }) {
     draftCheck = new AbortController();
   }
   let followed = null, loading = false;
+  const settleFocus = watchFocus(document.body, { shown: () => [...host.children].find(node => !node.hidden) ?? null, whole: () => !loading && !host.inert });
+  // The first control of the page, seen only while it has the focus.
+  const drawn = () => {
+    const map = current?.drawing?.();
+    return map?.checkVisibility() ? map.querySelector(".chosen[data-key]") ?? map.querySelector("[data-key][tabindex]") : null;
+  };
+  const skip = button(text.skip, () => drawn()?.focus(), { class: "skip", hidden: "" });
+  document.addEventListener("keydown", event => { if (event.key === "Tab") skip.hidden = !drawn(); }, true);
   let switching = false, refusal = null;
 
   const app = {
@@ -61,7 +71,7 @@ export async function openFrame(root, { transport, files, pages }) {
     move(change, options) {
       const state = { ...stage.state, ...change };
       if (state.record !== stage.state.record) state.revision = change.revision;
-      go(stage.page, state, options);
+      return go(stage.page, state, options);
     },
     /** Opens a page in a state. */
     open: go,
@@ -142,12 +152,14 @@ export async function openFrame(root, { transport, files, pages }) {
     return follow({ again, discard });
   }
 
-  /** Tells something until it is closed or something else is told. Buttons can stand beside it. */
+  /** Tells something and returns a way to close that notice. Buttons can stand beside it. */
   function say(message, ...buttons) {
     refusal = null;
     const close = button("×", clearNotice, { class: "close", "aria-label": text.close });
-    notice.replaceChildren(element("span", {}, message), ...buttons, close);
+    const words = element("span", {}, message);
+    notice.replaceChildren(words, ...buttons, close);
     notice.hidden = false;
+    return () => { if (words.parentNode === notice) clearNotice(); };
   }
 
   function clearNotice() { refusal = null; notice.hidden = true; notice.replaceChildren(); }
@@ -283,6 +295,7 @@ export async function openFrame(root, { transport, files, pages }) {
       }
     }
     loading = false;
+    settleFocus();
     if (stage.shown === target) {
       if (draftRun(target)) model.watchRun(stage.place);
       else recordRun.check(target.record, stage.place);
@@ -444,21 +457,23 @@ export async function openFrame(root, { transport, files, pages }) {
     if (switching) return;
     const anchor = header.querySelector("[data-action=file]");
     const { files: list, examples } = files.project, open = createVisit(request);  // Until the menu closes.
-    const item = (label, run, off = false) => button(label, run, { role: "menuitem", disabled: off ? "" : null });
+    const item = (label, run, off = false, title = null) => button(label, run, { role: "menuitem", disabled: off ? "" : null, title });
     const heading = label => element("p", { class: "note" }, label);
-    const record = stage.shown?.state.record;
+    const record = stage.shown?.state.record, opened = stage.shown?.record;
     const hasRecord = record && list.some(one => files.pathOf(one) === record);
+    const other = record && !hasRecord ? [{ name: record, model: opened?.source?.name, changed: opened?.changed }] : [];
+    const labels = savedFileLabels([...list, ...other]);
     const close = closeFiles = openMenu(anchor, text.file.menu, [
       item(text.file.fresh, () => { close(); leaving(() => { draft.start(); go("model", {}, { again: true }); }); }),
       ...(stage.usable && current?.menu?.() || []).map(({ label, run, disabled }) => item(label, () => { close(); attempt(() => run(stage.visit)); }, disabled)),
       element("hr"),
-      ...list.filter(one => one.kind !== "input").map(one => item(one.kind === "folder" ? `${one.name}/` : one.name, () => {
+      ...list.filter(one => one.kind !== "input").map(one => item(labels.get(one.name) ?? (one.kind === "folder" ? `${one.name}/` : one.name), () => {
         if (one.kind === "folder") attempt(async () => { await files.open(one.id, open); fileMenu(); });
         else { close(); openFile(one); }
-      })),
+      }, false, labels.has(one.name) ? files.pathOf(one) : null)),
       ...list.length ? [] : [heading(text.file.empty)],
       element("hr"),
-      ...record && !hasRecord ? [item(record, () => { close(); go("results", { record }); })] : [],
+      ...other.map(one => item(labels.get(one.name) ?? one.name, () => { close(); go("results", { record }); }, false, one.name)),
       item(text.file.refresh, () => attempt(async () => { await files.refresh(open); fileMenu(); })),
       element("hr"), heading(text.file.examples),
       ...examples.map(one => item(one.name, () => { close(); leaving(() => attempt(() => openExample(one.id))); })),
@@ -561,8 +576,12 @@ export async function openFrame(root, { transport, files, pages }) {
     else if (command && key === "z" && !writes(event.target)) { event.preventDefault(); press(event.shiftKey ? "redo" : "undo"); }
     else if (key === "escape" && !writes(event.target)) {
       const up = stage.usable && current?.up?.(stage.state);
-      if (up) { event.preventDefault(); go(up.page ?? stage.page, up.state); }
-    } else if ((key === "arrowleft" || key === "arrowright") && !command && !event.altKey && !event.shiftKey && (event.target === document.body || event.target.matches?.("a, button"))) {
+      if (up) {
+        const back = leaveLevel(event.target);
+        event.preventDefault();
+        go(up.page ?? stage.page, up.state)?.then(back);
+      }
+    } else if ((key === "arrowleft" || key === "arrowright") && !command && !event.altKey && !event.shiftKey && !acts(event.target)) {
       const beside = stage.usable && current?.beside?.(key === "arrowleft" ? -1 : 1);
       if (beside) { event.preventDefault(); go(beside.page ?? stage.page, beside.state); }
     }
@@ -593,7 +612,7 @@ export async function openFrame(root, { transport, files, pages }) {
   });
 
   watchTips();
-  root.append(header, recordNotices, notice, host, footer);
+  root.append(skip, header, recordNotices, notice, host, footer);
   if (files.project.startup_notice) say(files.project.startup_notice);
   const launch = files.project.launch_file;
   if (!location.hash && launch) {

@@ -62,7 +62,7 @@ MAX_INPUTS = 64
 MAX_CAUSES = 256
 _CHECK_SECONDS = 24 * 60 * 60
 """The most time to check a question. A person sees the count and can stop it earlier."""
-BUILD_SECONDS = 30
+BUILD_SECONDS = 60
 SOLVE_SECONDS = 60
 MAX_SOLVE_SECONDS = 3600
 MAX_BUILD_SECONDS = 600
@@ -561,7 +561,6 @@ class Workspace:
             )
         self._solve_seconds = solve_seconds
         self._build_seconds = BUILD_SECONDS if build_seconds is None else build_seconds
-        self._draft_seconds = 10 if build_seconds is None else build_seconds
         # A build that a person starts has more time than the usual one, unless the limit is given.
         self._longest_build = (
             MAX_BUILD_SECONDS if build_seconds is None else build_seconds
@@ -633,7 +632,7 @@ class Workspace:
                 data,
                 source.relative[-1],
                 closing=self._closing,
-                seconds=self._draft_seconds + 5,
+                seconds=self._build_seconds + 5,
             )["names"]
         except (WorkspaceError, OSError):
             return set()  # The source or preview request reports the read error.
@@ -711,7 +710,7 @@ class Workspace:
             self._screen_networks.reset()
             with self._progress:
                 self._job = None
-            self._visible = [self._entry_view(entry) for entry in entries]
+            self._visible = [self._listed_file(entry) for entry in entries]
             if single is not None:
                 self._refresh_declared_inputs()
             self._folder_depth_limited = depth_limited
@@ -777,13 +776,36 @@ class Workspace:
                 raise
             raise updated from error
         entries = [
-            self._entry_view(_Entry((*folder, name), kind)) for name, kind in listed
+            self._listed_file(_Entry((*folder, name), kind)) for name, kind in listed
         ]
         if folder:
             entries.insert(0, self._entry_view(_Entry(folder[:-1], "folder"), ".."))
         self._folder = folder
         self._visible = entries
         self._folder_depth_limited = depth_limited
+
+    def _listed_file(self, entry: _Entry) -> dict:
+        view = self._entry_view(entry)
+        folder = entry.relative if entry.kind == "folder" else entry.relative[:-1]
+        first = (*folder, "1.run.json")
+        generated = _RESULT_PATH.fullmatch("/".join(first))
+        target = entry
+        if entry.kind == "folder" and generated:
+            plan = (*folder, "plan.json")
+            target = _Entry(first, "run")
+            with suppress(WorkspaceError, OSError):
+                self._project.artifact(plan)
+                target = _Entry(plan, "plan")
+        if target.kind == "run":
+            reading = target.relative
+        elif target.kind == "plan" and generated:
+            reading = first
+        else:
+            return view
+        if (result := self._saved_result(target, reading)) is not None:
+            _, details = result
+            view.update(details)
+        return view
 
     def _new_model_prefix(self) -> str | None:
         if self._single is None and self._project.writable(self._folder):
@@ -996,7 +1018,7 @@ class Workspace:
 
     def _open_plan(
         self, project: ProjectFiles, path: Relative, operation: object
-    ) -> tuple[str, dict | None]:
+    ) -> tuple[str, dict | None, int]:
         with self._reading(operation) as stop:
             self._close_run_reader()
             with self._changed:
@@ -1010,9 +1032,10 @@ class Workspace:
                 self._check_artifact(project, artifact)
                 self._screen_plan = plan
                 facts = plan["input_files"]
-                return plan["sha256"], self._record_header(
+                source = self._record_header(
                     project, artifact.path, self._plan_source(facts), facts
                 )
+                return plan["sha256"], source, artifact.stamp[3] // 1_000_000
 
     @staticmethod
     def _plan_source(facts: Iterable[dict]) -> dict | None:
@@ -1204,36 +1227,40 @@ class Workspace:
 
         A record that cannot be read does not say what it is about, so it is left out.
         """
-        from netlab import RecordError, read_header
-
         found, truncated = self._results()
         results = []
         for entry, record in found:
-            try:
-                with self._project.opened(record) as file:
-                    header = read_header(self._project.path.joinpath(*record), file)
-                changed = self._project.artifact(entry.relative).stamp[3]
-            except (RecordError, WorkspaceError, OSError):
+            result = self._saved_result(entry, record)
+            if result is None:
                 continue
-            path = Path(normpath(header.source or ""))
-            if path.is_absolute() and path.is_relative_to(self._project.path):
-                path = path.relative_to(self._project.path)
-            if model in (None, path.as_posix()):
-                source = path.as_posix() if header.source else None
-                status = header.status if entry.kind == "run" else None
-                results.append((changed, entry, source, status))
+            changed, details = result
+            if model in (None, details["model"]):
+                results.append((changed, entry, details))
         results.sort(key=lambda one: one[0], reverse=True)
         return {
             "files": [
-                {
-                    **self._result_file_view(entry),
-                    "changed": changed // 1_000_000,
-                    "model": source,
-                    "status": status,
-                }
-                for changed, entry, source, status in results[:MAX_INVENTORY]
+                {**self._result_file_view(entry), **details}
+                for _, entry, details in results[:MAX_INVENTORY]
             ],
             "truncated": truncated or len(results) > MAX_INVENTORY,
+        }
+
+    def _saved_result(self, entry: _Entry, record: Relative) -> tuple[int, dict] | None:
+        from netlab import RecordError, read_header
+
+        try:
+            with self._project.opened(record) as file:
+                header = read_header(self._project.path.joinpath(*record), file)
+            changed = self._project.artifact(entry.relative).stamp[3]
+        except (RecordError, WorkspaceError, OSError):
+            return None
+        path = Path(normpath(header.source or ""))
+        if path.is_absolute() and path.is_relative_to(self._project.path):
+            path = path.relative_to(self._project.path)
+        return changed, {
+            "model": path.as_posix() if header.source else None,
+            "changed": changed // 1_000_000,
+            "status": header.status if entry.kind == "run" else None,
         }
 
     def _find_result(self, path: str) -> dict:
@@ -1358,21 +1385,20 @@ class Workspace:
                 self._list(entry.relative)
         record_revision = None
         record_source = None
+        changed = None
         if entry.kind == "plan":
-            record_revision, record_source = self._open_plan(
+            record_revision, record_source, changed = self._open_plan(
                 project, entry.relative, request.get("operation")
             )
         if entry.kind == "run":
             with self._changed:
                 if project is not self._project:
                     raise _unknown("file")
-                parent = self._artifact(
-                    project, entry.relative, parent=entry.parent
-                ).parent
+                artifact = self._artifact(project, entry.relative, parent=entry.parent)
             with self._run_reader(
                 project,
                 entry.relative,
-                parent,
+                artifact.parent,
                 cancellation=request.get("operation"),
                 remember_open=True,
             ) as opened:
@@ -1380,6 +1406,7 @@ class Workspace:
                 session, _ = opened
                 record_revision = session.summary["content_sha256"]
                 summary = session.summary
+            changed = artifact.stamp[3] // 1_000_000
             with self._changed:
                 if project is not self._project:
                     raise _unknown("file")
@@ -1392,6 +1419,7 @@ class Workspace:
         if record_revision is not None:
             view["record_revision"] = record_revision
             view["record_source"] = record_source
+            view["record_changed"] = changed
         return view
 
     def _record_header(
@@ -3298,7 +3326,7 @@ class Workspace:
                 source=primary,
                 closing=self._closing,
                 cancel=stop,
-                seconds=self._draft_seconds + 5 if seconds is None else seconds,
+                seconds=self._build_seconds + 5 if seconds is None else seconds,
             )
             with self._changed:
                 _check_cancelled(stop)
@@ -3380,7 +3408,7 @@ class Workspace:
     def _draft_limits(self) -> dict:
         """How long a check may build a network, and the steps that it need not build."""
         return {
-            "build_timeout": self._draft_seconds,
+            "build_timeout": self._build_seconds,
             "built": str(self._steps.built),
         }
 
@@ -3449,7 +3477,7 @@ class Workspace:
                 source=job.output,
                 closing=self._closing,
                 cancel=stop,
-                seconds=self._draft_seconds + 5,
+                seconds=self._build_seconds + 5,
                 readers=self._screen_readers,
             )
 
@@ -3716,7 +3744,7 @@ class Workspace:
                     self._draft_limits(),
                     source=Path(name),
                     closing=self._closing,
-                    seconds=self._draft_seconds + 5,
+                    seconds=self._build_seconds + 5,
                 )["study"]
             except WorkspaceError as error:
                 if error.code != "invalid" or error.status != 400:

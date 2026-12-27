@@ -2,7 +2,7 @@
 // and what names those in turn. Where a list goes on without a name, only the name leaves it. A statement about
 // everything, such as nodes: '**', stays, because it is also about what a person adds next.
 import { isSeq } from "../editor-deps.js";
-import { readNames } from "./names.js";
+import { readNames, uses } from "./names.js";
 
 const id = path => JSON.stringify(path.map(String));
 
@@ -25,9 +25,14 @@ const named = ["domains", "demands", "failures", "questions", "maintenance", "ca
  * that were asked for are only among the nodes, links, places and cables. `remove` takes all of it out of the
  * draft as one change.
  */
-export function removal(draft, view, paths) {
+export function removal(draft, view, paths, { direct = false } = {}) {
+  if (direct) return {
+    references: referencesTo(draft, paths[0]),
+    remove: (target = draft) => { target.takeOut(paths); },
+  };
+
   const read = readNames(draft), asked = paths.map(read.record).filter(Boolean);
-  const gone = new Set(), out = new Map(), kept = new Map(), namedLines = new Set();
+  const gone = new Set(), out = new Map(), kept = new Map(), namedLines = new Set(), changed = new Map();
   const at = path => draft.exact(path)?.value;
   const take = path => out.set(id(path), path);
   const isGone = record => Boolean(record) && (gone.has(record) || isGone(record.holder));
@@ -95,6 +100,9 @@ export function removal(draft, view, paths) {
         const range = draft.exact(path)?.[isKey ? "key" : "value"]?.range;
         if (range) namedLines.add(draft.lineOf(range[0]));
       }
+      const home = owner.places.find(place => id(path.slice(0, place.length)) === id(place));
+      const key = owner.kind === "study" ? path.slice(0, 2) : home;
+      changed.set(id(key), { owner, home, key });
       if (!isKey) { dies(path, owner); continue; }
       take(path);
       for (const home of owner.places) kept.set(id(home), home);
@@ -107,14 +115,69 @@ export function removal(draft, view, paths) {
     .map(path => path.slice(-3)).filter(([domain]) => !gone.has(read.record(["domains", domain])));
   const laid = new Set(view.cables.map(one => one.id));
   const links = view.links.filter(one => nodes.has(one.a) || nodes.has(one.b) || isGone(read.record(one.path ?? [])));
+  function remove(target = draft) {
+    const affected = [...changed.values()].filter(({ owner }) => !isGone(owner)).map(({ owner, home, key }) => {
+      const pair = draft.exact(key), at = (pair?.key ?? pair?.value)?.range?.[0];
+      if (owner.kind === "study") return { name: `study: ${key[1]}`, path: key, at };
+      if (owner.kind !== "rules") return { name: owner.address, path: home, at };
+      const above = home.slice(0, -1), before = home.at(-1);
+      const index = before - [...out.values()].filter(path =>
+        path.length === home.length && path.at(-1) < before && id(path.slice(0, -1)) === id(above)).length;
+      return { rule: index + 1, path: [...above, index], at };
+    });
+    const map = target.takeOut([...out.values()], [...kept.values()]);
+    return { affected: affected.sort((a, b) => a.at - b.at).flatMap(({ at, ...record }) =>
+      target.exact(record.path) || record.path[0] === "study"
+        ? [{ ...record, line: map && at !== undefined ? target.lineOf(map.mapPos(at)) : 1 }] : []) };
+  }
   return {
     nodes: [...nodes], links: links.map(one => one.key),
     places: stones.filter(one => !laid.has(one)), cables: stones.filter(one => laid.has(one)),
     ...Object.fromEntries(named.map(kind => [kind, extra(kind)])),
     meshes: meshes.map(([domain, , mesh]) => `${domain}/${mesh}`), rules: extra("rules").length,
     namedLines: [...namedLines].sort((a, b) => a - b),
-    remove: () => draft.takeOut([...out.values()], [...kept.values()]),
+    remove,
   };
+}
+
+/** Counts distinct records that would still name a directly deleted declaration. */
+function referencesTo(draft, path) {
+  const [kind, name] = path;
+  if (!["blueprints", "components", "vars"].includes(kind)) return 0;
+  const read = readNames(draft);
+  if (kind === "blueprints" || kind === "components") {
+    const record = read.record(path);
+    if (!record) return 0;
+    const inside = owner => owner === record || Boolean(owner?.holder && inside(owner.holder));
+    const owners = read.names.filter(({ owner, chains }) =>
+      !inside(owner) && chains.some(chain => chain.includes(record)));
+    return new Set(owners.map(({ owner, path }) => owner.key ?? id(path.slice(0, 2)))).size;
+  }
+  const variables = Object.keys(draft.section("vars")).map(name => ["vars", name]);
+  const recipe = draft.exact(["recipe"])?.value;
+  const steps = isSeq(recipe) ? recipe.items.map((_, i) => ["recipe", i]) : [];
+  const rules = [[], ...draft.homes].flatMap(home => {
+    const list = [...home, "rules"];
+    const node = draft.exact(list)?.value;
+    return isSeq(node) ? node.items.map((_, i) => [...list, i]) : [];
+  });
+  const records = [
+    ...[...read.records.values()].flatMap(record => record.places.map(place => [record.key, place])),
+    ...[...variables, ...steps, ...rules, ["study"]].map(place => [id(place), place]),
+  ].flatMap(([key, place]) => {
+    const pair = draft.exact(place);
+    return pair?.value?.range ? [{ key, depth: place.length, from: (pair.key ?? pair.value).range[0], to: pair.value.range[2] }] : [];
+  }).sort((a, b) => b.depth - a.depth);
+  const owners = new Set();
+  const variable = `$${name}`;
+  for (const use of uses(draft, variable)) {
+    if (use.value === `$${variable}`) continue;
+    if (use.value !== variable) return 0;  // A variable inside an address needs the Model grammar.
+    const owner = records.find(({ from, to }) => from <= use.range[0] && use.range[1] <= to);
+    if (!owner) return 0;
+    if (owner.key !== id(path)) owners.add(owner.key);
+  }
+  return owners.size;
 }
 
 /** Tells whether a holder in the set has a node by this address. */

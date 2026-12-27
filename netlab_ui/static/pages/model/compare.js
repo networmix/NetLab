@@ -134,7 +134,7 @@ export function createCompare(desk) {
       title(option, axis.options, next => desk.edit(draft => study.renameOption(draft, axis, option, next), { after: () => desk.follow({ kind: "record", address: `compare/${axis.name}` }) }), { "aria-label": words.name }),
       button("⋯", event => choose(event.currentTarget, option, [
         [words.show, () => desk.showVariant(axis.name, option)], [text.record.duplicate, () => askOption(axis, option)],
-        ...axis.options.length > 1 ? [[text.record.remove, () => desk.edit(draft => study.removeOption(draft, axis, option))]] : [],
+        ...axis.options.length > 1 ? [[text.record.remove, () => desk.edit(draft => study.removeOption(draft, axis, option), { deleted: option })]] : [],
       ]), { class: "more", "aria-label": text.record.more(option), "aria-haspopup": "menu" }), refused(option))),
     button(`+ ${words.add}`, () => askOption(axis, axis.options.at(-1)), { class: "quiet" }));
   }
@@ -158,7 +158,7 @@ export function createCompare(desk) {
       ...axis.vars.flatMap(one => study.placesOf(draft, one).map(path => axis.list ? element("p", {}, row.label(path)) : row(path))),
       element("div", { class: "buttons" },
         button(text.record.yaml, () => desk.reveal(draft.lineOf(draft.pair(["study", "vars", name]).key.range[0]))),
-        button(words.end, () => desk.edit(one => study.removeAxis(one, name), { after: () => desk.select(null) }), { class: "danger" })),
+        button(words.end, () => desk.edit(one => study.removeAxis(one, name), { deleted: name, after: () => desk.select(null) }), { class: "danger" })),
     ];
   }
 

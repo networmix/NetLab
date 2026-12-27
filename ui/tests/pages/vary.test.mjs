@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Draft } from "../../../netlab_ui/static/editing/draft.js";
-import { addOption, addSeeds, axesOf, compareWith, fix, removeAxis, removeOption, renameAxis, renameOption, rowLike, vary } from "../../../netlab_ui/static/editing/vary.js";
+import { addOption, addSeeds, axesOf, compareWith, fix, removeAxis, removeOption, renameAxis, renameOption, rowLike, settle, vary } from "../../../netlab_ui/static/editing/vary.js";
 import { listed, typed } from "../../../netlab_ui/static/pages/model/values.js";
 import { bindMetric, chosenMetrics, dropUnusedBindings, metricChoices, setMetrics, suggestMetrics } from "../../../netlab_ui/static/editing/metrics.js";
 import { reportChoices, studied } from "./netlab.mjs";
@@ -90,6 +90,85 @@ test("a recipe says up to which step its variants are the same", async () => {
   await rows(draft);
   vary(draft, capacity, 10, { axis: axesOf(draft)[0].name });
   assert.equal(draft.value(["study", "shared_through"]), "start");
+});
+
+test("a written boundary stays until its step is no longer shared or unique", () => {
+  const model = `recipe:
+  - ports: {ports_per_card: {}}
+  - equipment: {}
+  - add: {demands: {flow: {rate: $rate}}}
+study:
+  vars: {rate: [10, 20]}
+  baseline: {rate: 10}
+  metrics: [delivered]
+`;
+  const boundary = ["study", "shared_through"];
+  for (const stated of ["ports", "{step: ports}", "start"]) {
+    const text = `${model}  shared_through: ${stated} # intended boundary\n`;
+    const draft = new Draft(text);
+    settle(draft);
+    assert.equal(draft.text, text);
+  }
+  const duplicate = new Draft(model.replace("  - equipment: {}", "  - ports: {}\n  - equipment: {}") + "  shared_through: ports\n");
+  settle(duplicate);
+  assert.equal(duplicate.value(boundary), "equipment");
+  const varied = new Draft(model.replace("ports_per_card: {}", "port_size: $rate") + "  shared_through: ports\n");
+  settle(varied);
+  assert.equal(varied.value(boundary), "start");
+});
+
+test("a boundary without metrics survives recipe edits, even without a baseline", () => {
+  const text = `recipe:
+  - ports: {ports_per_card: {}}
+  - equipment: {}
+study:
+  shared_through: {step: ports} # chosen by hand
+`;
+  for (const baseline of ["", "  vars: {rate: [10, 20]}\n  baseline: {rate: 10}\n"]) {
+    const draft = new Draft(text + baseline);
+    draft.remove(["recipe", 1]);
+    const edited = draft.text;
+    settle(draft);
+    assert.equal(draft.text, edited);
+  }
+  const invalid = new Draft(text);
+  invalid.remove(["recipe", 0]);
+  settle(invalid);
+  assert.equal(invalid.value(["study", "shared_through"]), "equipment");
+});
+
+test("deleting the boundary leaves the same shared prefix with or without metrics", () => {
+  const text = `recipe:
+  - ports: {ports_per_card: {}}
+  - equipment: {}
+  - add: {demands: {flow: {rate: $rate}}}
+study:
+  vars: {rate: [10, 20]}
+  baseline: {rate: 10}
+  shared_through: equipment
+`;
+  for (const metrics of ["", "  metrics: [delivered]\n"]) {
+    const draft = new Draft(text + metrics);
+    draft.remove(["recipe", 1]);
+    settle(draft);
+    assert.equal(draft.value(["study", "shared_through"]), "ports");
+  }
+});
+
+test("a report can share a step that reads a value equal in all variants", () => {
+  const draft = new Draft(`recipe:
+  - ports: {port_size: $size}
+  - equipment: {}
+  - add: {demands: {flow: {rate: $rate}}}
+study:
+  vars: {design: {near: {rate: 10, size: 2}, far: {rate: 20, size: 2}}}
+  baseline: {design: near}
+  metrics: [delivered]
+  shared_through: ports   # chosen by hand
+`);
+  const original = draft.text;
+  settle(draft);
+  assert.equal(draft.text, original);
 });
 
 test("the variant on the screen stays when the comparisons change", () => {

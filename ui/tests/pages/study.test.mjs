@@ -1,13 +1,15 @@
 // What the page of a study makes of the answer: rounded numbers, and one line for all runs that are left out alike.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/pages/study/cases.js";
 import { stepAt } from "../../../netlab_ui/static/pages/study/curve.js";
 import { apart, comparison, least, leftOut, networkDifferences, pairedReadings } from "../../../netlab_ui/static/pages/study/compare.js";
-import { added, limits } from "../../../netlab_ui/static/pages/study/growth.js";
+import { added, limits, noteOf } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
+import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
 import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
 import { caseOf, csvName } from "../../../netlab_ui/static/pages/tables/page.js";
@@ -18,6 +20,7 @@ class Node {
   append(...nodes) { this.children.push(...nodes); }
   addEventListener() {}
   matches() { return false; }
+  querySelectorAll() { return []; }
   find(tag) { return this.children.flatMap(one => one instanceof Node ? [...one.tag === tag ? [one] : [], ...one.find(tag)] : []); }
   get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
 }
@@ -261,6 +264,12 @@ test("Growth names the added-capacity variant against its baseline", () => {
   assert.equal(added({ extra_capacity, variants }, "").find("h2")[0].textContent, "Added capacity against Original");
 });
 
+test("a reason that names a field of the file also names it as Model does", () => {
+  const [{ label }] = readFields([{ path: "units.resolution", label: "Resolution", types: ["any"] }]).fieldsOf("units");
+  assert.equal(noteOf("one stated units.resolution in both rows gives a price"), `one stated units.resolution (${label} in Units) in both rows gives a price`);
+  assert.equal(noteOf("median of 2 of 5 pairs"), "median of 2 of 5 pairs");
+});
+
 test("side-by-side readings keep each number under its own case and plan", () => {
   const reading = (index, amount) => ({ basis: "worst", case: index, values: { delivered: { exact: String(amount), approx: amount, unit: "kb/s" } } });
   const result = pairedReadings([{
@@ -274,6 +283,16 @@ test("side-by-side readings keep each number under its own case and plan", () =>
   const values = result.find("tbody")[0].find("td");
   assert.deepEqual(values.map(one => one.textContent), ["237 kb/s", "144 kb/s"]);
   assert.equal(result.find("caption")[0].textContent, "100Amounts rounded by 1/4 and 1 kb/s");
+});
+
+test("a loss in one case of a demand is not called an average", () => {
+  const columns = [{ key: "case", label: "Case" }, { key: "loss", label: "Loss", kind: "metric", unit: "Gb/s" }];
+  const amount = { exact: "5", approx: 5, unit: "Gb/s" };
+  const heads = (table, state) => rowsPanel({ table, columns, sort: [], total: 1, offset: 0, runs: { used: 1, planned: 1 }, rows: [{ case: 1, demand: "a", loss: amount }] },
+    state, { open: () => null, href: () => "#", move() {}, find() {}, save: null }).filter(one => one instanceof Node)
+    .flatMap(one => one.find("thead")).flatMap(one => one.find("th")).map(one => one.textContent);
+  assert.deepEqual(heads("demands", { tab: "demands", demand: "a" }), ["Case", "LossGb/s"]);
+  assert.deepEqual(heads("demand_summary", { tab: "demands" }), ["Lost on averageGb/s"]);
 });
 
 test("the network comparison names different seeds and joins matching row details", () => {

@@ -4,7 +4,6 @@ import { button, dialog, element, field, form, input, select } from "../../frame
 import { changes } from "../../editing/changes.js";
 import { addCopy, copyOf, keepers, obstacle, patterns, separate, setInCopy, share } from "../../editing/copies.js";
 import { kilometres } from "../../editing/levels.js";
-import { removal } from "../../editing/removal.js";
 import { addCable, cableName, setRoute } from "../../editing/routes.js";
 import { number } from "../../editing/yaml.js";
 import { findPlaces } from "../../map/cities.js";
@@ -73,23 +72,10 @@ export function createForms(desk) {
       ...numbers.map(line => element("li", {}, `${text.status.line(line)} `, element("code", {}, lines[line - 1].trim()))))];
   }
 
-  /** Shows the named references that will change, before applying the same deletion in one edit. */
-  function remove(label, paths, after = () => {}) {
-    const before = desk.source.draft, view = desk.view;
-    if (!desk.checked) { desk.app.say(text.wait); return; }
-    const { namedLines } = removal(before, view, paths);
-    const apply = () => {
-      if (before !== desk.source.draft || view !== desk.view || !desk.checked) {
-        desk.app.say(text.moved);
-        return;
-      }
-      desk.edit(draft => { removal(draft, view, paths).remove(); }, { apart: true, after });
-    };
-    if (!namedLines.length) { apply(); return; }
-    const sheet = dialog(label, element("div", {}, ...referenceLines(before, namedLines),
-      element("div", { class: "buttons" },
-        button(text.cancel, () => sheet.close()),
-        button(text.record.remove, () => { sheet.close(); apply(); }, { class: "danger" }))));
+  /** Deletes the records and their references together. */
+  function remove(name, before, view, found, after) {
+    if (!desk.checked || before !== desk.source.draft || view !== desk.view) { desk.app.say(text.wait); return; }
+    desk.edit(found.remove, { apart: true, after, deleted: name });
   }
 
   /**
@@ -97,7 +83,7 @@ export function createForms(desk) {
    * Resolves with why it is not possible, with false when the person has gone back, and with null when it is made.
    */
   function scope(copy, { title, submit = text.change, all, only, keeps = [], apart = false, renamed = null, deleting = null }) {
-    if (copy.all.length < 2) return desk.change(all, { renamed });
+    if (copy.all.length < 2) return desk.change(all, { renamed, deleted: deleting?.name });
     const words = text.copy, choice = (value, label, help) => element("label", { class: "choice" }, element("input", { type: "radio", name: "scope", value, checked: value === "all" ? "" : null }),
       element("span", {}, label, help ? element("small", {}, help) : ""));
     const before = desk.source.draft, view = desk.view, references = element("div");
@@ -106,11 +92,16 @@ export function createForms(desk) {
     const every = () => node.querySelector("[name=scope]:checked").value === "all";
     const node = form("model", [...flags, references], submit, [cancel()], () => {
       if (deleting && (before !== desk.source.draft || view !== desk.view || !desk.checked)) return text.moved;
-      return desk.change(every() ? all : only, { renamed, apart: apart && (!every() || Boolean(deleting)) });
+      return desk.change(every() ? all : only, { renamed, apart: apart && (!every() || Boolean(deleting)), deleted: deleting?.name });
     });
     if (deleting) {
-      node.querySelector("button[type=submit]").className = "danger";
-      const reveal = () => references.replaceChildren(...referenceLines(before, every() ? deleting.all : deleting.only));
+      const button = node.querySelector("button[type=submit]");
+      button.className = "danger";
+      const reveal = () => {
+        const scope = every() ? deleting.all : deleting.only;
+        button.textContent = scope.label;
+        references.replaceChildren(...referenceLines(before, scope.lines));
+      };
       node.addEventListener("change", reveal);
       reveal();
     }
@@ -119,7 +110,7 @@ export function createForms(desk) {
   /** The same for a button, which has no place for a refusal. */
   async function ask(copy, change) {
     if (copy.all.length > 1) { scope(copy, change); return; }
-    const said = await desk.change(change.all);
+    const said = await desk.change(change.all, { deleted: change.deleting?.name });
     if (said) refused(said);
   }
 

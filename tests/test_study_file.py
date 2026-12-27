@@ -1411,6 +1411,21 @@ def test_first_difference_before_named_step(tmp_path):
     assert [p.name for p in tmp_path.glob("*.run.json")] == ["input-1.run.json"]
 
 
+@pytest.mark.parametrize(
+    ("recipe", "boundary", "message"),
+    [
+        ("[{add: {}}]", "sizing", r"shared_through.*'sizing'.*no step"),
+        ("[{add: {}}, {add: {}}]", "{step: add}", r"shared_through.*'add'.*2 steps"),
+    ],
+)
+def test_shared_through_names_missing_or_duplicate_step(
+    tmp_path, recipe, boundary, message
+):
+    with pytest.raises(Refused, match=message) as caught:
+        study(tmp_path, f"recipe: {recipe}\nstudy: {{shared_through: {boundary}}}\n")
+    assert caught.value.refusals[0].places[0].key_path == ("study", "shared_through")
+
+
 def test_literal_step_named_start(tmp_path):
     from netlab_topogen import add
 

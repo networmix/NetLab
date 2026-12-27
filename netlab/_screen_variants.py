@@ -796,6 +796,8 @@ def _answered_scopes(tabs: Sequence[Object]) -> list[QuestionScope]:
 
 def _price_ratios(price: Object, keys: Mapping, base: _Key | None) -> None:
     """Use the same typed points for the cost and power ratios as for other metrics."""
+    from netlab_model import read_fraction
+
     from ._screen_study import _key
 
     if base is None:
@@ -803,7 +805,7 @@ def _price_ratios(price: Object, keys: Mapping, base: _Key | None) -> None:
     amounts = {
         keys[run["row"]]: (
             _key(run["variant"]),
-            Fraction(run["total"]["exact"]),
+            read_fraction(run["total"]["exact"]),
             run["total"]["unit"],
         )
         for run in price["runs"]

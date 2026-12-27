@@ -53,6 +53,8 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .edit-total-pair > span { overflow: hidden; text-overflow: ellipsis; }
 .model-edit-summary .more-edit-totals { flex: none; white-space: nowrap; }
 .model-status :focus-visible { outline-offset: -2px; }
+.skip { position: fixed; z-index: 30; top: var(--space-2); left: var(--space-2); }
+.skip:not(:focus) { opacity: 0; pointer-events: none; }
 .notice { position: fixed; z-index: 20; bottom: 46px; left: 50%; transform: translateX(-50%); display: flex; gap: var(--space-3); align-items: center; width: max-content; max-width: min(640px, 100vw - 32px); padding: var(--space-2) var(--space-4); background: var(--warn-light); border: 1px solid var(--warn-line); border-radius: var(--round-panel); box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .notice .close { margin-left: auto; }
 .run-status-notice { padding: var(--space-3) var(--space-4); overflow-wrap: anywhere; }

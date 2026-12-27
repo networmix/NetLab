@@ -10,6 +10,7 @@
 // loads (compute them), late (find the demands that miss a limit of the delay), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study), versus with its revision (the record that Results sets beside this one).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
+import { enterCard, nameCard } from "../../frame/focus.js";
 import { readAddress } from "../../frame/address.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tupleKey } from "../../identity.js";
@@ -427,6 +428,11 @@ export function mount(host, app) {
   /** The time that the part below the tabs is of. The recovery of all demands is of the whole failure. */
   const said = now => known.failure.time && chosenTab(partsOf(known.failure), app.state) !== "demands" && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(time(onAxis(now) - origin(), known.failure.units.time)))] : [];
 
+  function drawPanel(state, now) {
+    scene.panel.replaceChildren(...said(now), ...panel(state, now));
+    nameCard(scene.panel);
+  }
+
   function draw(state, now) {
     waits(false);
     const { failure, moment } = known, list = partsOf(failure);
@@ -437,7 +443,7 @@ export function mount(host, app) {
       scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures(), more());
       scene.phases.replaceChildren(phases(now));
       scene.parts.replaceChildren(tabs(app, "case", list, { label: text.parts }));
-      scene.panel.replaceChildren(...said(now), ...panel(state, now));
+      drawPanel(state, now);
     });
     timeline?.show(onAxis(now), known.update);
     drawMap(state);
@@ -489,15 +495,16 @@ export function mount(host, app) {
 
   function selected(found) {
     if (!found) { move({}); return; }
-    const { kind, address } = found;
-    if (kind === "node") move({ tab: nodeTab(), node: address });
-    else if (kind === "nodes") move({ tab: "nodes", node_group: tupleKey(address) });
-    else if (kind === "wire") move({ tab: "links", ...wireAddress(address) });
-    else if (kind === "wires") move({ tab: "links", wire_group: tupleKey(address) });
-    else {
-      const physical = known.network.physical.find(one => one.address === address);
-      if (physical) move(isCable(physical) ? { tab: "links", cable: address } : { tab: "nodes", place: address });
-    }
+    const address = addressOf(found);
+    if (address) enterCard(scene.panel, move(address));
+  }
+  function addressOf({ kind, address }) {
+    if (kind === "node") return { tab: nodeTab(), node: address };
+    if (kind === "nodes") return { tab: "nodes", node_group: tupleKey(address) };
+    if (kind === "wire") return { tab: "links", ...wireAddress(address) };
+    if (kind === "wires") return { tab: "links", wire_group: tupleKey(address) };
+    const physical = known.network.physical.find(one => one.address === address);
+    return !physical ? null : isCable(physical) ? { tab: "links", cable: address } : { tab: "nodes", place: address };
   }
 
   // The answers -------------------------------------------------------------------------------------------------------
@@ -623,11 +630,11 @@ export function mount(host, app) {
           else known.detailError = error.message;
         }
       }
-      keepFocus(host, () => scene.panel.replaceChildren(...said(now), ...panel(state, now)));
+      keepFocus(host, () => drawPanel(state, now));
     }
 
   }
   /** The failure or the event before this one (-1) or after it (1), for the arrow keys. */
   const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href ? readAddress(new URL(link.href).hash) : null; };
-  return { show, beside: next, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
+  return { show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
 }

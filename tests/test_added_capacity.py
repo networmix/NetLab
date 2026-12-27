@@ -444,7 +444,7 @@ def test_reconnected_lines_are_unknown_on_other_devices(tmp_path):
     pair = _pair(tmp_path, _wired(*before), _wired(*after))
     assert pair["reconnected_lines"] == {
         "status": "not established",
-        "reason": "the later design has no node 'A/2', where an earlier line ends",
+        "reason": "the later variant has no node 'A/2', where an earlier line ends",
     }
 
 

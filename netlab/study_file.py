@@ -380,12 +380,14 @@ def _settings(
         else:
             if isinstance(boundary, dict) and boundary.keys() == {"step"}:
                 boundary = settings["shared_through"] = boundary["step"]
-            if [
+            matches = [
                 next(iter(s)) for s in recipe if isinstance(s, dict) and len(s) == 1
-            ].count(boundary) != 1:
+            ].count(boundary)
+            if matches != 1:
+                found = f"{matches} steps" if matches else "no step"
                 _fail(
                     doc,
-                    "Expected a unique recipe boundary",
+                    f"shared_through names {boundary!r}. The recipe has {found} with that name",
                     ("study", "shared_through"),
                 )
     for key, cls in (("outputs", StaticSelection), ("time_outputs", TimeSelection)):
