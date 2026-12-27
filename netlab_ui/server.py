@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import suppress
+from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -124,9 +125,12 @@ def _packaged(directory: Traversable, prefix: str = "") -> Iterator[tuple[str, b
 
 def load_assets() -> Assets:
     """Load the packaged application assets once at startup."""
+    from netlab_model import fields
+
     from netlab import builtin_steps
     from netlab.views import world_outline
 
+    language = json.dumps([asdict(one) for one in fields()], separators=(",", ":"))
     outline = json.dumps(world_outline(), separators=(",", ":")).encode("ascii")
     quantities = files("netlab").joinpath("quantity.json").read_bytes()
     steps = {
@@ -140,6 +144,7 @@ def load_assets() -> Assets:
             json.dumps(steps, separators=(",", ":")).encode("ascii"),
         ),
         "/netlab/world.json": (_ASSET_TYPES[".json"], outline),
+        "/netlab/fields.json": (_ASSET_TYPES[".json"], language.encode("ascii")),
     }
     for name, content in _packaged(files("netlab_ui").joinpath("static")):
         route = _DOCUMENTS.get(name, f"/static/{name}")

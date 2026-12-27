@@ -39,6 +39,9 @@ export async function check(text) {
   return answer.refused ? answer : modelView(answer, new Draft(text));
 }
 
+/** The fields of the model language, as the page gets them. */
+export const languageFields = () => ask({ fields: true });
+
 /** What differs between the models of two texts, as netlab_model.changes tells it, or { refused }. */
 export const compare = (before, after) => ask([before, after]);
 /** Cable sequences from the public SDK for the accepted draft. */

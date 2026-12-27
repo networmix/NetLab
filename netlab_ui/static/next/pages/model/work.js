@@ -16,37 +16,40 @@ import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
 import { drawnOf } from "../../map/objects.js";
 import { wireKey } from "../../map/network.js";
+import { loadFields } from "../../editing/schema.js";
 import { createCard } from "./card.js";
 import { createCheck } from "./check.js";
 import { createFinder } from "./finder.js";
 import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
+import { createOutline } from "./outline.js";
+import { createRecord } from "./record.js";
 import { save } from "./save.js";
 import { createSource } from "./source.js";
 import { text } from "./text.js";
 
-/** What is selected, as the address has it. A mark for several objects is known by the first of them. */
+/** What is selected, as the address has it: an object of the drawing, or a record of the text. A mark for several objects is known by the first of them. */
 export function writeObject(object) {
   if (!object) return null;
   const { kind, address } = object, one = kind === "nodes" || kind === "wires" ? address[0] : address;
   return `${kind}:${Array.isArray(one) ? wireKey(one) : one}`;
 }
 export function readObject(said) {
-  const [, kind, one] = /^(nodes?|wires?|physical):(.+)$/s.exec(said ?? "") ?? [];
+  const [, kind, one] = /^(nodes?|wires?|physical|record):(.+)$/s.exec(said ?? "") ?? [];
   if (!kind) return null;
   const address = kind.startsWith("wire") ? one.split("|") : one;
-  return { kind, address: kind.endsWith("s") ? [address] : address };
+  return { kind, address: /^(nodes|wires)$/.test(kind) ? [address] : address };
 }
 
 /** Fills a host with the drawing, the text and the panels of the open draft. */
 export function createWork(host, app) {
-  const { draft, files } = app;
-  const textHost = element("section", { class: "text", "aria-label": text.bar.source, hidden: "" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
+  const { draft, files } = app, wide = matchMedia("(min-width: 840px)");  // From this width the outline has room beside the drawing.
+  const listHost = element("nav", { class: "outline", "aria-label": text.outline.title }), textHost = element("section", { class: "text", "aria-label": text.bar.source, hidden: "" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
   const drawing = element("div", { class: "drawing-host" }), side = element("aside", { class: "side", hidden: "" }), middle = element("section", { class: "middle" }, bar, issues, drawing);
-  const page = element("div", { class: "work" }, textHost, middle, side);
+  const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
-  let shownFile = "", valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second;  // `wanted` is what a change selects once it is drawn.
+  let shownFile = "", valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null;  // `wanted` is what a change selects once it is drawn.
   const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
 
   const source = createSource(textHost, said => {
@@ -56,8 +59,14 @@ export function createWork(host, app) {
     check.start(150);
     app.refresh();
   });
+  /** Tells whether an issue of NetLab is about the part of the text at a path. */
+  const about = (path, { places }) => places?.some(({ key_path: keys }) => keys?.length && path.every((step, i) => String(keys[i]?.position ?? keys[i]?.value ?? keys[i]) === String(step)));
   const desk = {
-    app, source, cities: null, view: modelView(emptyAnswer(), new Draft("")),
+    app, source, side, schema: null, cities: null, view: modelView(emptyAnswer(), new Draft("")),
+    get editable() { return !readOnly(); },
+    /** The address of the record that the panel shows. */
+    get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
+    problems(path) { const at = source.draft.home(path) ?? path; return refusals.filter(one => about(at, one)); },
     get onMap() { return map.level.mappable && state().view !== "diagram"; },
     edit(change) { source.apply(change); },
     write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
@@ -72,6 +81,13 @@ export function createWork(host, app) {
       return null;
     },
     select(object) { app.move({ select: writeObject(object) }, { replace: true }); },
+    /** Opens the panel of a record, with the focus in one of its fields. */
+    open(address, field = null) {
+      forms.close();
+      focus = field && [...address.split("/"), field];
+      app.move({ select: `record:${address}`, ...wide.matches ? {} : { left: null } }, { replace: true });
+    },
+    repaint() { drawnFor = null; paint(); },
     go(at) { app.move({ at: at.join("/"), select: null }); },
     /** Shows an object at the level where it stands by itself. */
     find(object) {
@@ -80,7 +96,7 @@ export function createWork(host, app) {
       const spot = drawnOf(map.level, object)?.spot;
       if (spot && !at.length) map.look(spot);
     },
-    reveal(line, column) { app.move({ text: "1" }, { replace: true }); source.reveal(line, column); },
+    reveal(line, column) { app.move({ left: "yaml" }, { replace: true }); source.reveal(line, column); },
   };
   const map = desk.map = createMap(drawing, {
     view: emptyAnswer(),
@@ -98,9 +114,10 @@ export function createWork(host, app) {
     onLayer: ({ color, hidden }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() }, { replace: true }),
     edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.close(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
   });
-  const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk);
+  const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk), record = createRecord(desk), outline = createOutline(listHost, desk);
   const paste = button(text.paste.title, () => pasteList(desk));
   bar.append(views, finder.node, paste);
+  loadFields().then(found => { desk.schema = found; desk.repaint(); }, error => app.say(error.message));
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row, files: files.project.files }), {
@@ -120,6 +137,25 @@ export function createWork(host, app) {
     },
   });
 
+  /** What stands beside the drawing: "outline", "yaml" or "none". */
+  const left = () => state().left ?? (wide.matches ? "outline" : "none");
+
+  // A person who types in the panel keeps the field until the value is taken or left.
+  side.addEventListener("input", event => { typing = event.target; });
+  side.addEventListener("change", () => { typing = null; }, true);
+  side.addEventListener("focusout", () => { typing = null; if (late) queueMicrotask(paint); });
+
+  function paintSide(key, make) {
+    late = Boolean(typing?.isConnected) && key === drawnFor;
+    if (late) return;
+    drawnFor = key;
+    typing = null;
+    const top = side.scrollTop;
+    keepFocus(side, () => side.replaceChildren(...make()));
+    side.scrollTop = top;
+    if (focus) { record.focusField(focus); focus = null; }
+  }
+
   function paintBar() {
     const { view } = desk, now = state(), diagram = now.view === "diagram", { rows } = view, inside = Boolean(now.at);
     const choices = [["map", text.bar.map], ["diagram", text.bar.diagram]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), { "aria-pressed": String(id === "diagram" === diagram) }));
@@ -131,7 +167,7 @@ export function createWork(host, app) {
     paste.hidden = inside || readOnly();
     // The field stays where it is, because a person may be typing into it when an answer comes.
     keepFocus(views, () => views.replaceChildren(
-      button(text.bar.source, () => app.move({ text: now.text ? null : "1" }, { replace: true }), { "aria-pressed": String(Boolean(now.text)), class: "toggle" }),
+      element("div", { class: "segmented", role: "group" }, ...[["outline", text.outline.title], ["yaml", text.bar.source]].map(([id, label]) => button(label, () => app.move({ left: left() === id ? "none" : id }, { replace: true }), { "aria-pressed": String(left() === id) }))),
       inside || !(map.level.mappable || !map.level.items.length) ? "" : element("div", { class: "segmented", role: "group" }, ...choices),
       rows.length > 1 ? variant : ""));
   }
@@ -143,12 +179,15 @@ export function createWork(host, app) {
       const place = places?.find(one => one.line > 0);
       return element("p", {}, element("span", {}, message), place ? button(text.status.line(place.line), () => desk.reveal(place.line, place.column ?? 1)) : "");
     }));
-    const object = valid && !readOnly() ? readObject(state().select) : null, drawn = object && drawnOf(map.level, object);
+    const chosen = readOnly() ? null : readObject(state().select), panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
+    const object = valid && chosen?.kind !== "record" ? chosen : null, drawn = object && drawnOf(map.level, object);
     map.select(drawn ? object : null);
     const over = drawn?.links?.flatMap(link => link.over) ?? [], held = drawn?.cables ? desk.view.links.filter(link => drawn.cables.some(cable => link.over.includes(cable.id))).map(link => link.key) : [];
     map.mark([...over, ...held]);
-    side.hidden = !drawn;
-    keepFocus(side, () => side.replaceChildren(...drawn ? card(drawn) : []));
+    side.hidden = !drawn && !panel;
+    const close = button("×", () => desk.select(null), { class: "close", title: text.close, "aria-label": text.close });
+    paintSide(state().select, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : []);
+    if (left() === "outline") outline.paint();
     app.refresh();
   }
 
@@ -168,9 +207,12 @@ export function createWork(host, app) {
     }
     shownFile = file;
     row = /^\d+$/.test(now.row ?? "") ? Number(now.row) : 0;
-    textHost.hidden = !now.text;
-    if (now.text) source.seen();
-    page.classList.toggle("with-text", Boolean(now.text));
+    const beside = left();
+    listHost.hidden = beside !== "outline";
+    textHost.hidden = beside !== "yaml";
+    if (beside === "yaml") source.seen();
+    page.classList.toggle("with-outline", beside === "outline");
+    page.classList.toggle("with-text", beside === "yaml");
     map.layer(now.color === "none" ? null : now.color);
     map.diagram(now.view === "diagram");
     map.open(now.at ? now.at.split("/") : []);
