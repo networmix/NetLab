@@ -1,7 +1,7 @@
 // What the open text changes in the model of its saved file, as NetLab compares them.
 import { button, dialog, element } from "../../frame/controls.js";
 import { flow } from "../../editing/yaml.js";
-import { inputsOf } from "./save.js";
+import { inputsOf } from "./inputs.js";
 import { text } from "./text.js";
 
 const words = text.changes;
@@ -23,7 +23,7 @@ export function showWarnings(warnings, own, reveal) {
 /** Shows the changes of a draft that has a file. */
 export async function showChanges(app, row, label) {
   const { draft } = app, asked = draft.text, inputs = await inputsOf(app, asked, draft.id, app);
-  const { total, changes } = await app.request("/preview/changes", { id: draft.id, revision: draft.revision, text: asked, before: draft.saved, row, inputs });
+  const { total, changes } = await app.request("/preview/changes", { id: draft.id, revision: draft.revision, text: asked, before: draft.saved, row, ...inputs });
   if (draft.text !== asked) return;  // The person has gone on.
   const said = total === null ? words.fresh : total ? "" : words.none;
   const sheet = dialog(words.title, element("div", {},

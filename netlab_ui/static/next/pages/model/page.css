@@ -100,3 +100,4 @@
 .model .variant-row .problem { grid-column: 2 / -1; margin: 0; }
 .model .menu-list.tall { max-height: none; margin-top: var(--space-2); }
 .model .side .menu-list button { display: flex; gap: var(--space-3); justify-content: space-between; align-items: center; }
+dialog .menu-list .choice { padding: 0 var(--space-2); }
