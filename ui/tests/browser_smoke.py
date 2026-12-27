@@ -2105,6 +2105,33 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
         output = project / f"{name}.run.json"
         result = run_jobs((ModelJob(name, source, output, workers=1),))
         assert result[name].status == "completed", result[name].reason
+    # One of two links fails, so the pair has no cross of its own.
+    lost = project / "lost.yaml"
+    lost.write_text(
+        (project / "map.yaml")
+        .read_text(encoding="utf-8")
+        .replace("network:", "units: {rate: Gb/s, time: s, resolution: 1}\nnetwork:")
+        .replace("attrs:", "detection_time: 0.1, fib_update_time: 0.1, attrs:")
+        .replace("  links:\n", "  links:\n    beside: {ends: [a, b], capacity: 10}\n")
+        .replace("domains: {all: {", "domains: {all: {spf_delay: 0.05, ")
+        .replace(
+            "{placed: {type: placement, demands: load, failures: cut}}",
+            "{timed: {type: loss_over_time, demands: load, horizon: 4,"
+            " outages: [{failures: cut, start: 1, end: 3}]}}",
+        ),
+        encoding="utf-8",
+    )
+    job = ModelJob(
+        "lost",
+        lost,
+        project / "lost.run.json",
+        workers=1,
+        time_outputs=TimeSelection(delivery=True, recovery=True),
+    )
+    result = run_jobs((job,))
+    assert result["lost"].status == "completed", result["lost"].reason
+    above = """cross => [...cross.closest('svg').querySelectorAll('.mark, .box')].every(
+        mark => mark.compareDocumentPosition(cross) & Node.DOCUMENT_POSITION_FOLLOWING)"""
     apart = """drawing => {
         const boxes = [...drawing.querySelectorAll('.box > rect:first-of-type, .dot')]
             .map(one => one.getBoundingClientRect());
@@ -2136,6 +2163,13 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 expect(cross).to_be_in_viewport()
                 assert drawing.evaluate(apart), f"{name}: nodes cover each other"
                 fits(page)
+            page.goto(
+                f"{address}#/case?record=lost.run.json&question=timed&run=0&at=1.05"
+                "&tab=path&demand=load&demand_part=0"
+            )
+            cross = page.locator("svg.drawing:visible .way-blackhole .cross")
+            expect(cross).to_have_count(1)
+            assert cross.evaluate(above), "a node covers the cross of lost traffic"
     print("PASS a failed link between near nodes is seen and selected", flush=True)
 
 

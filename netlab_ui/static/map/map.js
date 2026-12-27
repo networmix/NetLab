@@ -203,24 +203,27 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   }
   const drawnCables = () => showsCables() ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];
 
-  /** The way of one demand. An arrow stops short of its node, and each direction of a link keeps to its own side. */
-  function ways(id) {
-    if (id !== "path" || !look.path) return [];
+  /** The way of one demand: its lines, and the crosses where its traffic is lost, which stand above the marks.
+   * An arrow stops short of its node, and each direction of a link keeps to its own side. A failed link has a cross already. */
+  function ways(id, wires) {
+    if (id !== "path" || !look.path) return { lines: [], lost: [] };
+    const lost = [], failed = (a, b) => wires.some(({ drawn, said }) => said.failed && [drawn.a, drawn.b].includes(a) && [drawn.a, drawn.b].includes(b));
     const home = new Map(now.items.flatMap(item => item.nodes.map(one => [one.id, item]))), seen = item => item && spots.has(item.key);
     const ends = [...new Set((look.path.ends ?? []).map(name => home.get(name)))].filter(seen).map(item => {
       const { x, y, width: w, height: h, reach } = spots.get(item.key);
       return w ? svg("rect", { class: "way-end", x: x - w / 2 - 4, y: y - h / 2 - 4, width: w + 8, height: h + 8, rx: 9 }) : svg("circle", { class: "way-end", cx: x, cy: y, r: reach + 5 });
     });
-    return [...ends, ...look.path.steps.flatMap(({ from, to, kind }) => {
+    const lines = look.path.steps.flatMap(({ from, to, kind }) => {
       const [a, b] = [home.get(from), home.get(to)];
       if (!seen(a) || !seen(b) || a === b) return [];
       const parts = aside(lineOf(a, b), 3), whole = length(parts), start = room(a, pointAt(parts, 0).turn), end = room(b, pointAt(parts, whole).turn) + 3;
+      if (kind === "blackhole" && !failed(a, b)) lost.push(svg("g", { class: "way way-blackhole" }, cross(middleOf(parts, a, b))));
       const line = trimmed(parts, start, end + 8);
       if (!line || whole - start - end < 12) return [];
       const { x, y, turn } = pointAt(parts, whole - end), corner = away => `${x - 11 * Math.cos(turn) - away * Math.sin(turn)} ${y - 11 * Math.sin(turn) + away * Math.cos(turn)}`;
-      return [svg("g", { class: `way way-${kind}` }, svg("path", { class: "line", d: pathOf(line) }), svg("path", { class: "head", d: `M${x} ${y}L${corner(6)}L${corner(-6)}Z` }),
-        ...kind === "blackhole" ? [cross(pointAt(parts, whole / 2))] : [])];
-    })];
+      return [svg("g", { class: `way way-${kind}` }, svg("path", { class: "line", d: pathOf(line) }), svg("path", { class: "head", d: `M${x} ${y}L${corner(6)}L${corner(-6)}Z` }))];
+    });
+    return { lines: [...ends, ...lines], lost };
   }
 
   function drawMap(paint, id) {
@@ -248,12 +251,12 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     });
     const names = placeLabels(placed.filter(item => !item.way).map(item => ({ ...spots.get(item.key), label: `${shortName(item.name, 22)}    ` })), width, height)
       .map(({ box: [left, , right], base, label }) => svg("text", { class: "name", x: (left + right) / 2, y: base }, label.trim()));
-    const wires = now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint)), cables = drawnCables(), lines = all => all.map(one => one.line);
+    const wires = now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint)), cables = drawnCables(), way = ways(id, wires), lines = all => all.map(one => one.line);
     const feet = apart ? placed.filter(item => item.nodes.length).map(item => [spots.get(item.key), onPlane(lower, toScreen(item.spot))]) : [];
     marks.replaceChildren(...apart ? [...lines(cables), ...feet.flatMap(([top, [x, y]]) => [svg("line", { class: "upright", x1: top.x, y1: top.y, x2: x, y2: y }), svg("circle", { class: "foot", cx: x, cy: y, r: 3 })]),
       svg("rect", { class: "plane", width, height, transform: `matrix(${upper.matrix.join(" ")})` }), ...lines(wires)] : [...lines(wires), ...lines(cables)],
-      ...drawn.filter((_, i) => placed[i].way), ...ways(id), ...names, ...drawn.filter((_, i) => !placed[i].way && !(sought && isChosen(placed[i]))),
-      ...drawn.filter((_, i) => !placed[i].way && sought && isChosen(placed[i])), ...crosses([...wires, ...cables]));
+      ...drawn.filter((_, i) => placed[i].way), ...way.lines, ...names, ...drawn.filter((_, i) => !placed[i].way && !(sought && isChosen(placed[i]))),
+      ...drawn.filter((_, i) => !placed[i].way && sought && isChosen(placed[i])), ...crosses([...wires, ...cables]), ...way.lost);
     // A generated map can have many places without nodes, and the outline lists them.
     const away = now.items.filter(item => !item.spot), off = away.filter(item => item.nodes.length), bare = away.length - off.length;
     tray.hidden = !away.length;
@@ -277,8 +280,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       return svg("g", { class: `stub ${stub.side}` }, svg("line", { x1: stub.from.x, y1: stub.from.y, x2: stub.x + dx, y2: stub.y + dy }),
         svg("text", { x: stub.x, y: stub.y - (beside ? 8 : 6) }, svg("tspan", { class: "far" }, stub.name === stub.far.id ? "" : shortName(stub.name, 18)), svg("tspan", { x: stub.x, dy: beside ? 22 : 14 }, shortName(stub.far.id, 18))));
     });
-    const lines = [...near.map(one => wire(one, paint)), ...plan.grid ? [] : drawnCables()];
-    marks.replaceChildren(...stubs, ...lines.map(one => one.line), ...ways(id), ...items.map(({ item, label }) => {
+    const wires = near.map(one => wire(one, paint)), lines = [...wires, ...plan.grid ? [] : drawnCables()], way = ways(id, wires);
+    marks.replaceChildren(...stubs, ...lines.map(one => one.line), ...way.lines, ...items.map(({ item, label }) => {
       const { x, y, width: w, height: h } = spots.get(item.key), said = look.item(item), paints = said.failed ? null : paint?.item(item), [only] = paints?.length === 1 ? paints : [];
       const measured = measurements?.item(item.nodes);
       return pickable({ class: classes("box", item.kind, only && only.look !== "as-none" && !only.pale && `painted ${only.look}`, isChosen(item) && "chosen", said.failed && "failed"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
@@ -286,7 +289,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
         ...measured ? [svg("circle", { class: "measure-node", cx: w / 2 - 10, cy: -h / 2 + 7, r: 3 + 7 * Math.sqrt(measured.share) })] : [],
         ...id !== "path" && said.missing > 0 ? [svg("rect", { class: "missing", x: -w / 2 + 1, y: h / 2 - 5, width: Math.max(3, (w - 2) * said.missing), height: 4 })] : [],
         svg("text", { y: 4 }, label), ...said.some ? [svg("text", { class: "some", y: h / 2 + 16 }, said.some)] : []);
-    }), ...crosses(lines));
+    }), ...crosses(lines), ...way.lost);
   }
 
   // Beside the drawing -------------------------------------------------------------------------------------------
