@@ -123,6 +123,7 @@ def earlier_answers(
                 _question_settings(current["settings"]),
             )
             or ("build" in record) != (build_packages is not None)
+            or record.get("build", {}).get("custom_steps") is True
         ):
             return None
         old = record["provenance"]

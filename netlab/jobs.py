@@ -1291,10 +1291,6 @@ def _seal_job(
             reasons.append(prior)
         if job.build_steps:
             reasons.append("Prebuilt steps do not record the producer installation")
-        if record.get("build", {}).get("custom_steps"):
-            reasons.append(
-                "Custom recipe steps do not record the producer installation"
-            )
         if conflicts:
             reasons.append(
                 f"build and solve used different installed records: {', '.join(sorted(conflicts))}"
@@ -1327,6 +1323,8 @@ def _finish_worker_record(
         run = _seal_job(job, record, checked=checked)
     except PublicationError as error:
         return _InvalidPublication(str(error))
+    if run.reuse_key is None and "answers_from" in record.get("provenance", {}):
+        return _InvalidPublication("The reused answers lost their package evidence")
     return _SealedJob(record, None if project_run is None else project_run(run))
 
 

@@ -1582,8 +1582,6 @@ def _reuse_key(record: dict, complete: bool, timed: bool) -> str | None:
     required = {"netlab", "netlab-model", "ngraph", "netgraph-core"}
     build = record.get("build")
     if build is not None:
-        if build.get("custom_steps"):
-            return None
         required.add("netlab-topogen")
         if not build.get("packages") or any(
             packages.get(name) != identity
