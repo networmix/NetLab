@@ -1,11 +1,12 @@
 // What the page of a study makes of the answer: rounded numbers, and one line for all runs that are left out alike.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/pages/study/cases.js";
 import { stepAt } from "../../../netlab_ui/static/pages/study/curve.js";
 import { apart, comparison, least, leftOut, networkDifferences, pairedReadings } from "../../../netlab_ui/static/pages/study/compare.js";
-import { added, limits } from "../../../netlab_ui/static/pages/study/growth.js";
+import { added, limits, noteOf } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
@@ -260,6 +261,12 @@ test("Growth names the added-capacity variant against its baseline", () => {
   const variants = [{ variant_key: "new", label: "Added capacity" }, { variant_key: "old", label: "Original" }];
   const extra_capacity = { before_key: "old", after_key: "new", fields: [] };
   assert.equal(added({ extra_capacity, variants }, "").find("h2")[0].textContent, "Added capacity against Original");
+});
+
+test("a reason that names a field of the file also names it as Model does", () => {
+  const [{ label }] = readFields([{ path: "units.resolution", label: "Resolution", types: ["any"] }]).fieldsOf("units");
+  assert.equal(noteOf("one stated units.resolution in both rows gives a price"), `one stated units.resolution (${label} in Units) in both rows gives a price`);
+  assert.equal(noteOf("median of 2 of 5 pairs"), "median of 2 of 5 pairs");
 });
 
 test("side-by-side readings keep each number under its own case and plan", () => {

@@ -190,7 +190,7 @@ and the `unit` of rate that the model uses.
 
 - [Run many models in Python][python] in separate worker processes, with a
   record for each.
-- [Compare designs in a study][studies] by delivery, equipment cost, power or the
+- [Compare variants in a study][studies] by delivery, equipment cost, power or the
   largest multiple of the demand that they can carry. The [metrics][metrics] page
   defines each number, and a [study plan][plan] lets you check a comparison again
   later against its original inputs.

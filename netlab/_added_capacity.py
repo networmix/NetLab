@@ -470,7 +470,7 @@ def _reconnected(before: Object, after: Object) -> Object:
     if unknown:
         return {
             "status": "not established",
-            "reason": f"the later design has no node {unknown[0]!r}, where an earlier "
+            "reason": f"the later variant has no node {unknown[0]!r}, where an earlier "
             "line ends",
         }
     left, right = by_place(gone, old), by_place(come, new)

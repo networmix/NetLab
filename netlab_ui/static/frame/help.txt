@@ -11,7 +11,7 @@ A model describes a network and the questions about it. It is one YAML file, and
 2. Choose the routing and add traffic.
 3. Say what can fail.
 4. Ask questions about the network.
-5. To compare designs, add variants, seeds and metrics.
+5. To compare variants of the network, add them together with seeds and metrics.
 6. Press Run.
 
 # Keys {keys}

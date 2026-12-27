@@ -10,7 +10,7 @@ export const text = {
   tabs: { overview: "Overview", cases: "Cases", demands: "Demands", equipment: "Equipment", growth: "Growth", distribution: "Distribution", loss: "Loss" }, tables: "Tables", otherPages: "Study details",
   questionTabs: { healthy: "Network without failures", placement: "Traffic under failures", time: "Network over time", growth: "Traffic growth", unanswered: "Unanswered" },
   studyRows: {
-    design: "Design", findCase: "Find a failure", findDemand: "Find a demand", csv: "CSV",
+    findCase: "Find a failure", findDemand: "Find a demand", csv: "CSV",
     caseColumns: { name: "Failed", kind: "Kind of failure", occurrences: "Times", path_share: "No path", loss_share: "Lost traffic in one case" },
     demandColumns: { most: "Most lost in one case", loss: "Lost on average" },
     allDemands: "All demands", noRows: "No rows match the selection", pages: "Pages", previous: "Previous", next: "Next",
@@ -63,10 +63,10 @@ export const text = {
   loss: { title: "What loses the traffic", noAnswer: question => `${question} has no answer about loss`, whole: (lost, offered, runs) => [`${lost} of ${offered}`, runs].filter(Boolean).join(", "), together: points => `all ${points} together`, failed: "Failed", cases: "Cases", casesTip: "The share of all cases in which this failed.", worst: "Largest loss in one case", noFailure: "Lost without failures", unknown: "Lost with an unknown cause", unanswered: "Cases without an answer",
     open: name => `Open the case with the largest loss of ${name}`, draws: (used, all) => `${used} of ${all} draws`, first: (shown, all) => `${shown} of ${all}`, every: "Show all", none: "This variant loses no traffic", noCause: "No failed element is recorded for this loss", answered: "The cases with an answer lose no traffic", often: "How often traffic is lost", priority: at => `priority ${at}`, level: at => `at ${at}` },
   growth: { limits: "Tightest links", allow: "These links allow", allowTip: "A limit above the achieved scale means another constraint limited growth.", capacity: "Capacity", needed: "Needed for the next step", asked: (rate, scale) => `${rate} at ${scale}`, unknown: "Not established",
-    added: (after, before) => `${after} against ${before}`, corridors: "Between" },
+    added: (after, before) => `${after} against ${before}`, corridors: "Between", step: "units.resolution (Step in Units)" },
   equipment: { cost: "Cost", power: "Power", part: "Part", quantity: "Count", shown: "What to show",
     totalPower: "Total power", pricePerDelivery: "Price per delivered unit", powerPerDelivery: "Power per delivered unit",
     parts: design => `Parts · ${design}`, at: point => `Parts at ${point}`, details: "Grouped costs", lines: "Costs by line in Tables",
-    unavailable: "This design has no recorded equipment prices.", shared: "The grouped costs include a joint price for these components.",
+    unavailable: "This variant has no recorded equipment prices.", shared: "The grouped costs include a joint price for these components.",
     partsTip: "The total of the run whose parts are shown, which can differ from the median of an even number of runs." },
 };

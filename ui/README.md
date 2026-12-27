@@ -8,7 +8,7 @@ models, records and plans. Everything stays on your machine.
 - [Start with the Shared duct example](#start-with-the-shared-duct-example)
 - [Make a model of your own](#make-a-model-of-your-own)
 - [Follow a failure over time](#follow-a-failure-over-time)
-- [Compare designs in a study](#compare-designs-in-a-study)
+- [Compare variants in a study](#compare-variants-in-a-study)
 - [Large networks and studies](#large-networks-and-studies)
 - [Reopen and share results](#reopen-and-share-results)
 - [The same answers in the CLI and Python](#the-same-answers-in-the-cli-and-python)
@@ -20,22 +20,22 @@ explains the pages and the metrics.
 ## Start with the Shared duct example
 
 [Install NetLab](../README.md#install) on macOS or Linux and run `netlab ui`. It copies
-the example to a new project under `~/NetLab Examples`, runs its three designs and opens
+the example to a new project under `~/NetLab Examples`, runs its three variants and opens
 in your browser. With `--no-browser` it only prints the address of the session. Ctrl-C in
 the terminal ends the session.
 
 Two links, `a` and `b`, carry 80 Gb/s from DC1 to DC2 over different routers. In the
-design `shared` both links run through the same duct. `upgraded` doubles the capacity of
+variant `shared` both links run through the same duct. `upgraded` doubles the capacity of
 the links, and `rerouted` moves `b` to a bypass.
 
 Choose **Open the results** when the runs have finished. **Overview** has a column for
-each design. **Average available bandwidth (BAC area)** is 0% for `shared` and
+each variant. **Average available bandwidth (BAC area)** is 0% for `shared` and
 `upgraded` and 100% for `rerouted`: twice the capacity does not help when one cut takes
 both links, and a separate route does.
 
 To see the cut itself, open the menu at the file name in the header and enter the folder
 `results-…`. It has the runs of the plan as `1.run.json` to `3.run.json`, in the order of
-the designs. Open `1.run.json`. The results have a tab for each kind of failure and begin
+the variants. Open `1.run.json`. The results have a tab for each kind of failure and begin
 with the first that lost traffic, **One cable fails (1)**. Choose **duct** in the list.
 The page of this case shows the network with the cut:
 
@@ -118,7 +118,7 @@ limit the page to the interval until the repair, or the event **A – B down** t
 network at that moment.
 [Time runs](../docs/time_runs.md) explains these questions.
 
-## Compare designs in a study
+## Compare variants in a study
 
 A study runs one model with different values and compares the answers by metrics. Take the
 ARPANET model from above and ask how much of its traffic survives a random failure of a

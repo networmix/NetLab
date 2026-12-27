@@ -3384,7 +3384,7 @@ def check_study_tables_question(
         screen(page, f"study?record={plan.name}&question=west&failures=mix")
         progress(page, "9 of 9 runs finished")
         link(page, "Demands").click()
-        page.get_by_role("combobox", name="Design", exact=True).select_option(
+        page.get_by_role("combobox", name="Variant", exact=True).select_option(
             label="Cedar"
         )
         page.get_by_role("combobox", name="Seed", exact=True).select_option(label="12")
@@ -3482,7 +3482,7 @@ def check_study_seed_picker(
         progress(page, "9 of 9 runs finished")
         study = page.locator(".page.study:not([hidden])")
         link(study, "Cases").click()
-        study.get_by_role("combobox", name="Design", exact=True).select_option(
+        study.get_by_role("combobox", name="Variant", exact=True).select_option(
             label="Cedar"
         )
         seed = study.get_by_role("combobox", name="Seed", exact=True)
