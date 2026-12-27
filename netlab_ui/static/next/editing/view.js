@@ -30,7 +30,7 @@ export function modelView(answer, draft) {
   });
   return {
     ...network, ...kinds,
-    demands: answer.demands.map(one => ({ name: one.address, from: one.sources, to: one.destinations })),
+    demands: answer.demands.map(one => ({ name: one.address, from: one.sources, to: one.destinations, rate: one.rate })),
     domains: answer.domains.map(({ address, ...one }) => ({ name: address, ...one })),
     questions: answer.questions, failures: answer.failures, warnings: answer.warnings,
     times: Object.fromEntries(Object.entries(answer.times).map(([field, one]) => [field, ours(one)])),
