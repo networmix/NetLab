@@ -9,6 +9,8 @@ import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
 import { pages } from "../../../netlab_ui/static/next/pages/index.js";
 
 const page = id => new URL(`../../../netlab_ui/static/next/pages/${id}/page.js`, import.meta.url);
+// The library of the editor looks at the document as soon as it is read, and has to find none.
+const mounts = new Map(await Promise.all(pages.map(async ({ id }) => [id, (await import(page(id))).mount])));
 
 // The little of a document that a page draws with.
 class Node {
@@ -47,13 +49,15 @@ const table = label => ({
   columns: [], available_columns: [], rows: [], group_by: [], sort: [], filters: [],
   selection: {}, choices: [], available: 0, matched: 0, progress: { running: false },
 });
+/** The editor of the model page needs a browser. The page itself opens the file. */
+const work = (host, app) => ({ show() { host.replaceChildren(app.draft.text); }, actions: () => [], status: () => [] });
 const settled = () => new Promise(done => setTimeout(done, 5));
 
 for (const { id, section } of pages) {
   test(`${id}: the answer about A comes after the person has asked for B`, async () => {
     const results = id === "tables" ? "plan" : "run";
-    const { app, waiting, said, visit } = workspace(results, table, id === "input" ? "input" : "model"), { mount } = await import(page(id)), host = new Node("section");
-    const { show } = mount(host, app), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : `${results}.json`;
+    const { app, waiting, said, visit } = workspace(results, table, id === "input" ? "input" : "model"), mount = mounts.get(id), host = new Node("section");
+    const { show } = mount(host, app, { work }), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : `${results}.json`;
     const first = visit(), second = visit();
     const gone = assert.rejects(first(show({ [key]: `A.${end}` }, first)), { name: "AbortError" });
     await settled();

@@ -46,14 +46,20 @@ export function segmented(label, choices, chosen, choose) {
     button(one.label, () => choose(one.id), { "aria-pressed": String(one.id === chosen) })));
 }
 
-/** A form whose problems appear above the buttons. The action returns a message when it cannot go on. */
+/**
+ * A form whose problems appear above the buttons. The action returns a message when it cannot go on, and until then
+ * the form cannot be sent again.
+ */
 export function form(className, children, submit, buttons, action) {
-  const problem = element("p", { class: "problem", role: "alert", hidden: "" });
+  const problem = element("p", { class: "problem", role: "alert", hidden: "" }), send = element("button", { type: "submit", class: "primary" }, submit);
   const node = element("form", { class: className, novalidate: "" }, ...children, problem,
-    element("div", { class: "buttons" }, element("button", { type: "submit", class: "primary" }, submit), ...buttons));
+    element("div", { class: "buttons" }, send, ...buttons));
   node.addEventListener("submit", async event => {
     event.preventDefault();
-    const said = await action();
+    if (send.disabled) return;
+    send.disabled = true;
+    let said;
+    try { said = await action(); } finally { send.disabled = false; }
     problem.textContent = said ?? "";
     problem.hidden = !said;
   });
