@@ -205,3 +205,43 @@ def test_import_list_locates_errors_and_defaults_to_text(service, tmp_path):
         assert not list(tmp_path.iterdir())
     finally:
         workspace.close()
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "diagnostic", "message"),
+    [
+        (
+            "too_large",
+            413,
+            "The view exceeds its display limit.",
+            "The link list is too long to display. Split it into smaller lists or save it as a file.",
+        ),
+        (
+            "timeout",
+            503,
+            "The checked view exceeded its deadline.",
+            "The link list took too long to read. Try a smaller list or save it as a file.",
+        ),
+    ],
+)
+def test_pasted_list_limits_explain_what_to_do(
+    service, tmp_path, monkeypatch, code, status, diagnostic, message
+):
+    from netlab_ui.errors import WorkspaceError
+
+    def refused(operation, *values, **options):
+        assert operation == "import_list"
+        raise WorkspaceError(diagnostic, code=code, status=status)
+
+    monkeypatch.setattr("netlab_ui.workspace.inspect", refused)
+    workspace = service.workspace = open_workspace(tmp_path)
+    try:
+        actual, _, response = post(
+            service, "/api/v1/import-list", json.dumps({"text": "A B 10"}).encode()
+        )
+        assert actual == status
+        error = json.loads(response)["error"]
+        assert (error["code"], error["message"]) == (code, message)
+        assert not list(tmp_path.iterdir())
+    finally:
+        workspace.close()
