@@ -5,7 +5,7 @@ import { addStep } from "../../../netlab_ui/static/next/editing/additions.js";
 import { Draft } from "../../../netlab_ui/static/next/editing/draft.js";
 import { designs, fieldsFor, sitesOf, stepOf, steps, stepsOf } from "../../../netlab_ui/static/next/editing/steps.js";
 import { emptyAnswer, modelView } from "../../../netlab_ui/static/next/editing/view.js";
-import { generated } from "./netlab.mjs";
+import { censusStep, generated } from "./netlab.mjs";
 
 const map = `units: {rate: Gb/s, length: km}
 components: {Router: {capex: 1, power: 1, attrs: {capacity: 102400, ports: 128}}, Optic: {capex: 1, power: 1, attrs: {capacity: 800, ports: 1}}}
@@ -81,4 +81,30 @@ test("the fields of a traffic matrix follow its model", () => {
   assert.deepEqual(names({ file: "saved.yaml" }), ["file"]);
   assert.ok(!names({ model: "uniform" }).some(one => ["gravity", "random_hose", "rounding"].includes(one)));
   assert.ok(names({ model: "$which" }).includes("gravity"));
+});
+
+test("the Census step has the parameters that NetLab-TopoGen describes", async () => {
+  const known = await censusStep(), spec = steps.find(one => one.name === "geography_from_census");
+  assert.deepEqual(spec.fields.map(one => one.name).sort(), [...known.options].sort());
+  assert.deepEqual(spec.fields.filter(one => one.types.includes("file")).map(one => one.name).sort(), [...known.files].sort());
+  const types = { integer: "integer", number: "number", string: "text", array: "texts", object: "record" };
+  const same = (fields, schema) => {
+    assert.deepEqual(Object.fromEntries(fields.map(one => [one.name, one.types[0]])), Object.fromEntries(Object.entries(schema.properties).map(([name, one]) => [name, types[one.type]])));
+    for (const one of fields) if (one.inner) same(one.inner, schema.properties[one.name]);
+  };
+  same(spec.fields.find(one => one.name === "settings").inner, known.settings);
+});
+
+test("the Census step takes the archives of the folder by their names", () => {
+  const draft = new Draft(""), names = ["cb_2024_us_state_500k.zip", "map.yaml", "tl_2020_us_uac20.zip", "tl_2024_us_primaryroads.zip"];
+  addStep(draft, modelView(emptyAnswer(), draft), { spec: steps.find(one => one.name === "geography_from_census"), steps, files: names.map(name => ({ name })) });
+  assert.deepEqual(draft.value(["recipe", 0, "geography_from_census"]), { uac_polygons: names[2], tiger_roads: names[3], conus_boundary: names[0] });
+});
+
+test("equipment for several designs may name roles that one of them does not have", () => {
+  const draft = new Draft("recipe:\n  - wiring: {pop: $design}\n");
+  addStep(draft, modelView(emptyAnswer(), draft), { spec: steps.find(one => one.name === "equipment"), steps });
+  const added = draft.value(["recipe", 1, "equipment"]), known = steps.find(one => one.name === "equipment").fields.map(one => one.name);
+  assert.deepEqual(added, { unused_names: "allow" });
+  assert.ok(Object.keys(added).every(name => known.includes(name)));
 });

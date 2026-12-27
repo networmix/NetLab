@@ -85,7 +85,9 @@ def ended(workspace):
 def refusal(workspace, request):
     with pytest.raises(WorkspaceError) as error:
         workspace.preview_drawing(request)
-    return [issue["rule"] for issue in error.value.issues]
+    (issue,) = error.value.issues
+    assert issue["message"].endswith("The map from Census data has not been built.")
+    return [issue["rule"]]
 
 
 def test_a_check_uses_the_map_that_a_person_had_built(folder):

@@ -52,6 +52,7 @@
 .model .warn { padding: var(--space-2) var(--space-3); border: 1px solid var(--warn-line); border-radius: var(--round); background: var(--warn-light); }
 
 .model .issues { grid-row: 2; max-height: 30vh; overflow: auto; padding: var(--space-2) var(--space-3); border: 1px solid var(--danger-line); border-radius: var(--round-panel); background: var(--danger-light); overflow-wrap: anywhere; }
+.model .issues.waits { border-color: var(--line); background: var(--surface); }
 .model .issues p { display: flex; gap: var(--space-3); align-items: center; justify-content: space-between; margin: 0; }
 
 .model .finder { position: relative; display: flex; flex: 1 1 220px; gap: var(--space-2); max-width: 420px; }

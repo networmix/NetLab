@@ -199,10 +199,17 @@ def _built_steps(job: Any, text: bytes | None, built: str | None) -> Iterator:
     if built is None or not _uses_census(data):
         yield None
         return
+    netlab = import_module("netlab")
     with tempfile.TemporaryDirectory() as directory:
         for path in Path(built).glob("*.zip"):
             os.link(path, Path(directory, path.name))
-        yield Path(directory)
+        try:
+            yield Path(directory)
+        except netlab.InputError as error:
+            if [issue["rule"] for issue in error.issues] != ["explicit-build"]:
+                raise
+            said = "The map from Census data has not been built."
+            raise netlab.InputError([{**error.issues[0], "message": said}]) from None
 
 
 def _draft(
