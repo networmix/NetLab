@@ -355,6 +355,7 @@ def _screen(operation: str, values: tuple) -> dict:
         screen_summary,
         study_view,
         table_view,
+        variants_view,
     )
 
     staging, *args = values
@@ -448,6 +449,13 @@ def _screen(operation: str, values: tuple) -> dict:
 
         if action == "study":
             return study_view(study, load=load, **request)
+        if action == "variants":
+            if (beside := request.pop("other", None)) is not None:
+                rows, expected, report, plan_receipts = beside
+                request["other"] = ScreenStudy.from_summaries(
+                    rows, expected=expected, report=report, plan_receipts=plan_receipts
+                )
+            return variants_view(study, **request)
         view = table_view(study, load=load, **request)
         return {"csv": view} if isinstance(view, str) else view
     except ScreenRecordConflict as error:

@@ -451,6 +451,7 @@ class Workspace:
         self._screen_rows: dict[_ScreenRecord, dict] = {}
         self._screen_reading_report: dict = {}
         self._screen_reader: Thread | None = None
+        self._screen_beside: tuple | None = None
         self._screen_readers = ScreenReaders(_SCREEN_READERS)
         self._screen_population_lock = Lock()
         self._screen_population_workers = ThreadPoolExecutor(
@@ -917,6 +918,41 @@ class Workspace:
                 self._list(self._folder)
         return self.project_view()
 
+    def result_files(self, body: object) -> dict:
+        """The plans and run records of the project, without the records of a plan.
+
+        A folder that has a plan is a study, and the plan stands for its records.
+        """
+        _body(body, frozenset())
+        with self._changed:
+            if self._single is not None:
+                return {"files": [], "truncated": False}
+            folders: deque[Relative] = deque([()])
+            found, truncated = [], False
+            while folders:
+                folder = folders.popleft()
+                try:
+                    listed, limited = self._project.entries(folder)
+                except (WorkspaceError, OSError):
+                    truncated = True
+                    continue
+                truncated |= limited
+                folders.extend((*folder, n) for n, kind in listed if kind == "folder")
+                plans = [name for name, kind in listed if kind == "plan"]
+                names = plans or [name for name, kind in listed if kind == "run"]
+                kind = "plan" if plans else "run"
+                found.extend(_Entry((*folder, name), kind) for name in names)
+                if len(found) + len(folders) > MAX_INVENTORY:
+                    truncated = True
+                    break
+            return {
+                "files": [
+                    self._entry_view(entry, "/".join(entry.relative))
+                    for entry in found[:MAX_INVENTORY]
+                ],
+                "truncated": truncated,
+            }
+
     def open_file(self, body: object) -> dict:
         if isinstance(body, dict) and "example" in body:
             request = _body(body, {"example"})
@@ -1016,17 +1052,38 @@ class Workspace:
                 or entry in self._screen_rows
             ):
                 return
+        row = self._read_screen_row(entry, report)
+        with self._changed:
+            if (
+                self._closing.is_set()
+                or project is not self._project
+                or report != self._screen_reading_report
+            ):
+                return
+            self._screen_rows[entry] = row
+
+    def _screen_summary(
+        self, artifact: Artifact, sha256: str | None, receipt: str | None, report: dict
+    ) -> dict:
+        from ._inspection import PROCESS_MEMORY
+
+        return inspect(
+            "screen_summary",
+            artifact,
+            sha256,
+            receipt,
+            report,
+            closing=self._closing,
+            seconds=60,
+            memory=PROCESS_MEMORY,
+            readers=self._screen_readers,
+        )
+
+    def _read_screen_row(self, entry: _ScreenRecord, report: dict) -> dict:
+        """The summary of one record, or a refused row with the reason."""
         try:
-            row = inspect(
-                "screen_summary",
-                entry.artifact,
-                entry.file_sha256,
-                entry.receipt,
-                report,
-                closing=self._closing,
-                seconds=60,
-                memory=PROCESS_MEMORY,
-                readers=self._screen_readers,
+            row = self._screen_summary(
+                entry.artifact, entry.file_sha256, entry.receipt, report
             )
             if row["revision"] != entry.receipt:
                 raise WorkspaceError(
@@ -1062,14 +1119,72 @@ class Workspace:
                 observations=[],
                 cost=None,
             )
+        return row
+
+    def _beside_screen(self, project: ProjectFiles, id: object, own: dict) -> tuple:
+        """Another run of the project, to stand beside the open one: its rows and plan.
+
+        A record of its own has no plan, so it is read as the open plan reads its rows.
+        The last run that was read is kept until one of its files changes.
+        """
+        from netlab.views import screen_report
+
         with self._changed:
-            if (
-                self._closing.is_set()
-                or project is not self._project
-                or report != self._screen_reading_report
-            ):
-                return
-            self._screen_rows[entry] = row
+            entry = self._entry(id, "plan", "run")
+            artifact = self._artifact(project, entry.relative)
+            kept = self._screen_beside
+        report = {
+            key: value
+            for key, value in own.items()
+            if key not in {"axis", "baseline", "claims", "family", "coordinates"}
+        }
+        key = project, artifact, digest(repr(report).encode())
+        if kept is not None and kept[0] == key:
+            try:
+                for found in kept[1]:
+                    self._check_artifact(project, found, run=True)
+            except (WorkspaceError, OSError):
+                pass
+            else:
+                return kept[2]
+        files, receipts = [artifact], {}
+        if entry.kind == "plan":
+            plan = inspect(
+                "plan", artifact, closing=self._closing, readers=self._screen_readers
+            )["screen"]
+            report, records, planned = plan["report"], [], {}
+            for name, location, receipt, coordinates in plan["records"]:
+                receipts[name], planned[name] = receipt, coordinates
+                path = Path(normpath(location))
+                if receipt is None or not path.is_relative_to(project.path):
+                    continue
+                try:
+                    with self._changed:
+                        found = self._artifact(
+                            project, path.relative_to(project.path).parts
+                        )
+                except (WorkspaceError, OSError):
+                    continue
+                records.append(_ScreenRecord(name, found, receipt))
+            reading = screen_report(report)
+            with ThreadPoolExecutor(max_workers=_SCREEN_READERS) as workers:
+                rows = [
+                    {"coordinates": planned[row["row"]], **row}
+                    for row in workers.map(
+                        lambda one: self._read_screen_row(one, reading), records
+                    )
+                ]
+            files += [one.artifact for one in records]
+            expected = tuple(receipts)
+        else:
+            rows = [self._screen_summary(artifact, None, None, screen_report(report))]
+            expected = (rows[0]["row"],)
+        rows = tuple({**row, "demand_readings": None} for row in rows)
+        result = (rows, expected, report, receipts)
+        with self._changed:
+            if project is self._project:
+                self._screen_beside = key, files, result
+        return result
 
     def _screen_view(
         self,
@@ -1185,6 +1300,9 @@ class Workspace:
             summaries = state.summaries.values()
             if request.get("table") != "demands":
                 summaries = ({**row, "demand_readings": None} for row in summaries)
+            if (other := request.get("other")) is not None:
+                beside = self._beside_screen(project, other, state.report)
+                request = {**request, "other": beside}
             reply = inspect(
                 "screen_view",
                 action,
@@ -1210,7 +1328,7 @@ class Workspace:
                 and "page" not in request
             ):
                 self._screen_current = state
-            if action == "study":
+            if action in {"study", "variants"}:
                 reply["plan"] = state.plan and {"sha256": state.plan}
             if action == "table" and "missing" in reply:
                 for item in reply["missing"]:
@@ -1226,6 +1344,10 @@ class Workspace:
                     key: "/".join(state.artifacts[key][0].relative)
                     for key in revisions & state.artifacts.keys()
                 }
+            if action == "variants":
+                for row in (row for one in reply["variants"] for row in one["rows"]):
+                    found = state.artifacts.get(row["revision"])
+                    row["record"] = found and "/".join(found[0].relative)
             if reply.get("source") is not None:
                 records = state.summaries.values()
                 if action == "case":
@@ -1663,6 +1785,9 @@ class Workspace:
             return session.reader.time_run(
                 request, cancel=lambda: stop.is_set() or bool(abandoned and abandoned())
             )
+
+    def screen_variants(self, body: object) -> dict:
+        return self._screen_view("variants", body)
 
     def screen_table(self, body: object) -> dict:
         if not isinstance(body, dict) or "plan" not in body:

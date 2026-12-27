@@ -1,0 +1,103 @@
+"""What the page of a study asks of the workspace: the runs of a project, and two of them."""
+
+import pytest
+
+from netlab import _screen_cache, write_plan
+from netlab_ui.workspace import WorkspaceError, open_workspace
+from tests.test_screen_variants import linked_study
+
+
+@pytest.fixture(autouse=True)
+def cache_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: tmp_path / "cache")
+
+
+@pytest.fixture
+def project(tmp_path):
+    """Two runs in folders of their own, the second in other units, and one record."""
+    root = tmp_path / "project"
+    root.mkdir()
+    for name, options in (("first", {}), ("second", {"unit": "Mb/s", "scale": 1000})):
+        jobs, batch = linked_study(root / name, rates=(10,), **options)
+        write_plan(root / name / "study.plan.json", batch.study)
+    (root / "alone").mkdir()
+    copied = root / "alone" / "copy.run.json"
+    copied.write_bytes(jobs[0].output.read_bytes())
+    workspace = open_workspace(root)
+    try:
+        yield root, workspace
+    finally:
+        workspace.close()
+
+
+def ready(workspace, request):
+    reply = workspace.screen_variants(request)
+    while reply["progress"]["running"]:
+        workspace._screen_reader.join(timeout=60)
+        reply = workspace.screen_variants(request)
+    return reply
+
+
+def area(other):
+    (found,) = [one for one in other["metrics"] if one["metric"] == "bac.area"]
+    return found["variants"]
+
+
+def test_two_runs_of_a_project_stand_side_by_side(project):
+    _, workspace = project
+    listed = workspace.result_files({})
+    files = {one["name"]: one["id"] for one in listed["files"]}
+    # A plan stands for its records.
+    assert files.keys() == {
+        "alone/copy.run.json",
+        "first/study.plan.json",
+        "second/study.plan.json",
+    }
+    assert listed["truncated"] is False
+
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    alone = ready(workspace, {})
+    assert alone["other"] is None and alone["progress"]["ready"] == 2
+    # A case opens in the record of its row, by the path in the project.
+    assert [row["record"] for one in alone["variants"] for row in one["rows"]] == [
+        "first/thin-10.run.json",
+        "first/wide-10.run.json",
+    ]
+
+    both = ready(workspace, {"other": files["second/study.plan.json"]})
+    assert both["metrics"] == alone["metrics"]
+    assert both["other"]["progress"] == {"ready": 2, "total": 2, "running": False}
+    assert [one["difference"]["estimate"]["approx"] for one in area(both["other"])] == [
+        0,
+        0,
+    ]
+
+    # A record without a plan has one variant, and stands beside each of this run.
+    single = ready(workspace, {"other": files["alone/copy.run.json"]})["other"]
+    assert single["progress"]["total"] == 1
+    first, second = area(single)
+    assert first["median"] == second["median"] is not None
+
+
+def test_a_changed_record_of_the_other_run_is_read_again(project):
+    root, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    request = {"other": files["second/study.plan.json"]}
+    assert ready(workspace, request)["other"]["progress"]["ready"] == 2
+    # Another record in its place does not match the plan, and the plan still says
+    # to which variant it belongs.
+    (root / "second" / "wide-10.run.json").write_bytes(
+        (root / "second" / "thin-10.run.json").read_bytes()
+    )
+    _, wide = area(ready(workspace, request)["other"])
+    assert "median" not in wide or wide["median"] is None
+    assert wide["other"] == {"type": "str", "value": "wide"} and wide["reason"]
+
+
+def test_a_run_of_no_project_file_is_refused(project):
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    with pytest.raises(WorkspaceError):
+        ready(workspace, {"other": "nothing"})
