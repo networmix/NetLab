@@ -9,11 +9,11 @@ export function lossesBlock({ draw_losses: answer, axis_label: axis }, chosen, {
   if (!answer) return "";
   const { label, notes, priorities, rows } = answer;
   const at = Math.max(0, priorities.findIndex(item => same(item, chosen ?? null)));
-  const limits = answer.limits.filter(item => item.priorities.includes(priorities[at])).map(({ text }) => text);
+  const limits = answer.limits.filter(item => item.priorities.includes(priorities[at]));
   const cellsOf = row => row.classes?.find(item => same(item.priority, priorities[at]))?.cells;
   const columns = [{ key: "variant", label: axis ?? "Variant", kind: "dimension" },
     ...answer.columns.filter(({ key }) => rows.some(row => cellsOf(row)?.[key])).map(column => ({ ...column, kind: "metric" })),
-    ...limits.map((text, index) => ({ key: `limit:${index}`, label: text, note: "draws past this limit", kind: "metric" }))];
+    ...limits.map(({ key, text }) => ({ key: `limit:${key}`, label: text, note: "draws past this limit", kind: "metric" }))];
   return element("section", { class: "losses", "aria-label": label }, element("h2", {}, label),
     element("p", { class: "screen-note" }, notes.join(" · ")),
     priorities.length > 1 ? element("div", { class: "screen-controls" }, chooser("Traffic", "losses:priority",
@@ -21,7 +21,7 @@ export function lossesBlock({ draw_losses: answer, axis_label: axis }, chosen, {
     dataTable({ label, columns, className: "losses-table", rows: rows.map((row, id) => ({ id, variant: row.label, row })),
       cell({ row }, { key }) {
         if (key === "variant") return { note: row.reason };
-        const cell = key.startsWith("limit:") ? row.limits?.[limits[key.slice(6)]] : cellsOf(row)?.[key];
+        const cell = key.startsWith("limit:") ? row.limits?.[key.slice(6)] : cellsOf(row)?.[key];
         return cell ? { text: cell.text, note: cell.note ?? undefined } : { text: "–" };
       } }));
 }

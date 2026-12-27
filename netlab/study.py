@@ -86,7 +86,7 @@ if TYPE_CHECKING:
     from netlab_model import Model
 
     from ._offers import Load
-    from .metrics.paired import Normalization, SeedValue
+    from .metrics.paired import Normalization
     from .plan import StudyPlan
     from .results import Case, Outcome, TimeSelection
 
@@ -1201,36 +1201,6 @@ def _scalar_value(
     return Fraction(value) if type(value) is int else value
 
 
-def _scalar(
-    result: dict,
-    metric: str,
-    levels: dict[str, float],
-    row: str,
-    coordinates: Mapping[str, Coordinate],
-) -> SeedValue:
-    """A scalar reading's value from one row's readings."""
-    from .metrics.paired import Unavailable
-
-    kind, _, part = metric.partition(".")
-    reading = result[kind]
-    label = f"row {row!r} {dict(coordinates)!r}"
-    if reading.get("value") is None:
-        return Unavailable(f"{label}: {reading['reason']}")
-    value = _scalar_value(result, metric, levels)
-    if isinstance(value, Fraction):
-        return value
-    # A reading that says why some of its values are missing or unbounded
-    # passes that reason to the claim.
-    try:
-        number = None if value is None else float(value)
-    except OverflowError:
-        return Unavailable(f"{label}: value exceeds the display range")
-    reason = reading.get("reasons", {}).get(part) or reading.get("reason")
-    if number is None or not isfinite(number):
-        return Unavailable(f"{label}: {reason or 'reading has no finite value'}")
-    return number
-
-
 def _power_unit(rate: str) -> str:
     return f"W/({rate})"
 
@@ -1465,7 +1435,6 @@ def _check_shared_evidence(
 @dataclass(frozen=True)
 class _FileReadings:
     model_digest: str | None
-    coordinates: Mapping[str, Coordinate]
     trace: _Trace | None
     units: dict[str, _ReadingUnits]
     values: dict[str, dict[str, Any]]
@@ -1530,7 +1499,6 @@ def _read_comparison_row(
         return name, ValueError(str(error))
     return name, _FileReadings(
         _model_digest(record),
-        record.coordinates,
         _build_trace(record),
         _reading_units(checks),
         _measurements(record, checks, report, probabilities),
@@ -1711,7 +1679,7 @@ def _compare(
     project: _Project | None = None,
 ) -> dict[str, Any]:
     """Optionally project checked publications in the same workers that measure them."""
-    from ._comparison import compared_metrics
+    from ._comparison import compared_metrics, scalar_reading
     from .metrics.paired import PairedClaim, compare_claims
     from .plan import StudyPlan
 
@@ -1815,7 +1783,6 @@ def _compare(
         loads = {name: _healthy_load(checks[name]) for name in keys}
         draws = {name: _draws(checks[name]) for name in keys}
         capacity = {name: _capacity(records[name], report) for name in keys}
-        coordinates = {name: record.coordinates for name, record in records.items()}
         if project is not None:
             projections = {row.row: project(row, records[row.row]) for row in plan}
     elif inventory is not None or (
@@ -1871,7 +1838,6 @@ def _compare(
         loads = {name: result.healthy_load for name, result in observed.items()}
         draws = {name: result.draws for name, result in observed.items()}
         capacity = {name: result.capacity for name, result in observed.items()}
-        coordinates = {name: result.coordinates for name, result in observed.items()}
         if project is not None:
             projections = {name: result.projection for name, result in observed.items()}
     else:
@@ -1879,15 +1845,19 @@ def _compare(
             "Comparison requires a mapping of row names to published Runs "
             "or a StudyPlan with a sequence of publication paths"
         )
+    names = _scalar_metrics(report["metrics"], levels)
+    scalars = {
+        row: {name: scalar_reading(found, name, levels) for name in names}
+        for row, found in values.items()
+    }
+    planned = {job.row: job for job in plan}
     claims = {}
     for name, claim in report.get("claims", {}).items():
         metric = claim["metric"]
         left_values, right_values = {}, {}
         for before, after in claim_pairs[name]:
             for dest, row in ((left_values, before), (right_values, after)):
-                dest[before] = _scalar(
-                    values[row], metric, levels, row, coordinates[row]
-                )
+                dest[before] = scalars[row][metric].paired(planned[row])
         claims[name] = PairedClaim(
             metric,
             right_values,
@@ -1926,9 +1896,8 @@ def _compare(
             plan,
             keys,
             pairs,
-            values,
-            _scalar_metrics(report["metrics"], levels),
-            levels,
+            scalars,
+            names,
             _coordinate(report.get("baseline"), "baseline"),
             report.get("significance"),
             declared,

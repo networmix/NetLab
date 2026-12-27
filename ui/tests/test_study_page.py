@@ -1,0 +1,293 @@
+"""What the page of a study asks of the workspace: the runs of a project, and two of them."""
+
+from shutil import copytree
+from threading import Event
+from time import sleep
+
+import pytest
+
+from netlab import _screen_cache, write_plan
+from netlab_ui import workspace as workspace_module
+from netlab_ui.workspace import WorkspaceError, open_workspace
+from tests.test_screen_variants import linked_study
+
+
+@pytest.fixture(autouse=True)
+def cache_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(_screen_cache, "_cache_root", lambda: tmp_path / "cache")
+
+
+@pytest.fixture
+def project(tmp_path):
+    """Two runs in folders of their own, the second in other units, and one record."""
+    root = tmp_path / "project"
+    root.mkdir()
+    for name, options in (("first", {}), ("second", {"unit": "Mb/s", "scale": 1000})):
+        jobs, batch = linked_study(root / name, rates=(10,), **options)
+        write_plan(root / name / "study.plan.json", batch.study)
+    (root / "alone").mkdir()
+    copied = root / "alone" / "copy.run.json"
+    copied.write_bytes(jobs[0].output.read_bytes())
+    workspace = open_workspace(root)
+    try:
+        yield root, workspace
+    finally:
+        workspace.close()
+
+
+def ready(workspace, request):
+    reply = workspace.screen_variants(request)
+    while reply["progress"]["running"]:
+        workspace._screen_reader.join(timeout=60)
+        reply = workspace.screen_variants(request)
+    return reply
+
+
+def area(other):
+    (found,) = [one for one in other["metrics"] if one["metric"] == "bac.area"]
+    return found["variants"]
+
+
+def test_two_runs_of_a_project_stand_side_by_side(project):
+    _, workspace = project
+    listed = workspace.result_files({})
+    files = {one["name"]: one["id"] for one in listed["files"]}
+    # A plan stands for its records.
+    assert files.keys() == {
+        "alone/copy.run.json",
+        "first/study.plan.json",
+        "second/study.plan.json",
+    }
+    assert listed["truncated"] is False
+
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    alone = ready(workspace, {})
+    assert alone["other"] is None and alone["progress"]["ready"] == 2
+    # A case opens in the record of its row, by the path in the project.
+    assert [row["record"] for one in alone["variants"] for row in one["rows"]] == [
+        "first/thin-10.run.json",
+        "first/wide-10.run.json",
+    ]
+
+    both = ready(workspace, {"other": files["second/study.plan.json"]})
+    assert both["metrics"] == alone["metrics"]
+    assert both["other"]["progress"] == {"ready": 2, "total": 2, "running": False}
+    assert [one["difference"]["estimate"]["approx"] for one in area(both["other"])] == [
+        0,
+        0,
+    ]
+
+    # A record without a plan has one variant, and stands beside each of this run.
+    single = ready(workspace, {"other": files["alone/copy.run.json"]})["other"]
+    assert single["progress"]["total"] == 1
+    first, second = area(single)
+    assert first["median"] == second["median"] is not None
+
+
+def test_a_changed_record_of_the_other_run_is_read_again(project):
+    root, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    request = {"other": files["second/study.plan.json"]}
+    assert ready(workspace, request)["other"]["progress"]["ready"] == 2
+    # Another record in its place does not match the plan, and the plan still says
+    # to which variant it belongs.
+    (root / "second" / "wide-10.run.json").write_bytes(
+        (root / "second" / "thin-10.run.json").read_bytes()
+    )
+    _, wide = area(ready(workspace, request)["other"])
+    assert "median" not in wide or wide["median"] is None
+    assert wide["other"] == {"type": "str", "value": "wide"} and wide["reason"]
+
+
+def test_a_copied_project_reads_both_runs_from_the_copy(project, tmp_path):
+    root, _ = project
+    copy = tmp_path / "copy"
+    copytree(root, copy)
+    # The plan names the places of the first project, which has other files by now.
+    for record in root.glob("*/*.run.json"):
+        record.write_bytes(b"{}")
+    workspace = open_workspace(copy)
+    try:
+        files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+        workspace.open_file({"id": files["first/study.plan.json"]})
+        reply = ready(workspace, {"other": files["second/study.plan.json"]})
+        assert reply["progress"]["ready"] == reply["other"]["progress"]["ready"] == 2
+        assert all("difference" in one for one in area(reply["other"]))
+    finally:
+        workspace.close()
+
+
+def test_a_record_of_the_other_run_that_appears_later_is_read(project):
+    root, workspace = project
+    wide = root / "second" / "wide-10.run.json"
+    whole = wide.read_bytes()
+    wide.unlink()
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    request = {"other": files["second/study.plan.json"]}
+    _, missing = area(ready(workspace, request)["other"])
+    assert missing["median"] is None and "reason" in missing
+    wide.write_bytes(whole)
+    _, found = area(ready(workspace, request)["other"])
+    assert found["median"] is not None
+
+
+def test_a_record_that_is_still_read_says_so(project, monkeypatch):
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    go_on, read = Event(), workspace._read_screen_row
+
+    def held(entry, report):
+        assert go_on.wait(60)
+        return read(entry, report)
+
+    monkeypatch.setattr(workspace, "_read_screen_row", held)
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    try:
+        reply = workspace.screen_variants({})
+        assert reply["progress"]["ready"] == 0
+        points = [one["points"][0] for one in area(reply)]
+        assert {point["reason"] for point in points} == {
+            "The published record is still being read."
+        }
+    finally:
+        go_on.set()
+
+
+def test_missing_foreign_and_damaged_records_say_so(project):
+    root, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    thin, wide = (root / "first" / f"{name}-10.run.json" for name in ("thin", "wide"))
+    whole = wide.read_bytes()
+
+    def rows():
+        workspace.open_file({"id": files["first/study.plan.json"]})
+        reply = ready(workspace, {})
+        return {row["row"]: row for one in reply["variants"] for row in one["rows"]}
+
+    wide.write_bytes(thin.read_bytes())
+    foreign = rows()["wide-10"]
+    wide.write_bytes(whole[:3000])
+    damaged = rows()["wide-10"]
+    for row in (foreign, damaged):
+        assert row["status"] == "refused" and row["revision"] is None
+    assert foreign["issues"][0]["rule"] == "record-foreign"
+    assert damaged["issues"][0]["rule"] == "record-damaged"
+
+    wide.unlink()
+    found = rows()
+    assert found["wide-10"]["status"] is None
+    assert found["wide-10"]["issues"][0]["rule"] == "record-missing"
+    assert found["thin-10"]["status"] == "completed"
+
+
+def test_an_answer_about_the_rows_so_far_is_given_while_others_are_read(
+    project, monkeypatch
+):
+    """Rows that are ready one after another do not keep the page without numbers."""
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    read, inspect = workspace._read_screen_row, workspace_module.inspect
+    first, second = Event(), Event()
+
+    def read_in_turn(entry, report):
+        if entry.name == "wide-10":
+            assert second.wait(30)
+        row = read(entry, report)
+        if entry.name == "thin-10":
+            first.set()
+        return row
+
+    def answer_late(operation, *values, **options):
+        """The other row is ready before the answer about the first one."""
+        reply = inspect(operation, *values, **options)
+        if operation == "screen_view" and not second.is_set() and values[2]:
+            second.set()
+            workspace._screen_reader.join(timeout=60)
+        return reply
+
+    monkeypatch.setattr(workspace, "_read_screen_row", read_in_turn)
+    monkeypatch.setattr(workspace_module, "inspect", answer_late)
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    workspace.screen_variants({})
+    assert first.wait(30)
+    while not workspace._screen_rows:
+        sleep(0.01)
+    reply = workspace.screen_variants({})
+    assert reply["progress"] == {"ready": 1, "total": 2, "running": True}
+    assert second.is_set()
+    assert workspace.screen_variants({})["progress"] == {
+        "ready": 2,
+        "total": 2,
+        "running": False,
+    }
+
+
+def test_a_run_of_a_study_has_its_numbers_before_the_others_end(tmp_path, monkeypatch):
+    # The study names no question. The model of a row has the only one it can read.
+    (tmp_path / "study.yaml").write_text("""
+network:
+  nodes: {a: {}, b: {}}
+  links: {ab: {ends: [a, b], capacity: $capacity}}
+domains:
+  net: {nodes: "**", forwarding: {routing: shortest_paths}}
+demands: {main: {source: a, destination: b, rate: 10}}
+questions: {placed: {type: placement, demands: main}}
+study:
+  vars: {capacity: [6, 10]}
+  metrics: [delivered]
+  baseline: {capacity: 6}
+""")
+    workspace = open_workspace(tmp_path)
+    published, go_on = Event(), Event()
+    event, read, seen = workspace._job_event, workspace._read_screen_row, []
+
+    def held(*args):
+        event(*args)
+        if args[6] == "published" and not published.is_set():
+            published.set()
+            assert go_on.wait(60)
+
+    def counted(entry, report):
+        seen.append(entry.name)
+        return read(entry, report)
+
+    monkeypatch.setattr(workspace, "_job_event", held)
+    monkeypatch.setattr(workspace, "_read_screen_row", counted)
+
+    def medians(reply):
+        (found,) = [m for m in reply["metrics"] if m["metric"] == "delivered"]
+        return [
+            [p["value"] and p["value"]["exact"] for p in one["points"]]
+            for one in found["variants"]
+        ]
+
+    try:
+        (entry,) = workspace.project_view()["files"]
+        draft = workspace.source({"id": entry["id"]})
+        chosen = {key: draft[key] for key in ("id", "revision")}
+        job = workspace.start({"study": chosen})
+        assert published.wait(60)
+        workspace.screen_variants({})
+        workspace._screen_reader.join(timeout=60)
+        during = workspace.screen_variants({})
+        assert during["progress"] == {"ready": 1, "total": 2, "running": True}
+        assert medians(during) == [["6/1"], [None]]
+        go_on.set()
+        while workspace.job_snapshot(job["id"])["status"] == "running":
+            sleep(0.05)
+        assert medians(ready(workspace, {})) == [["6/1"], ["10/1"]]
+        # The plan changes nothing in what was read before.
+        assert len(seen) == 2
+    finally:
+        go_on.set()
+        workspace.close()
+
+
+def test_a_run_of_no_project_file_is_refused(project):
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    with pytest.raises(WorkspaceError):
+        ready(workspace, {"other": "nothing"})

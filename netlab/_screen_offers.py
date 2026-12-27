@@ -8,7 +8,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from ._offers import Load, compare_offers, load_ranges
-from ._screen_data import Object, Observation, Reading, ScreenRow
+from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view
 from ._view_summary import load_text
 from .results import Quantity
 
@@ -131,6 +131,7 @@ def apply_offers(
             pairs.setdefault(pair, (shared, []))[1].append(entry)
             if entry[1] is not None:
                 loads[_key(variant)].append(entry[1])
+        planned_runs = study.planned_runs(selection, axis)
         for key, entries in loads.items():
             view: Object = {
                 "rows": len(entries),
@@ -139,7 +140,11 @@ def apply_offers(
                 "state": entries[0].state,
                 **load_ranges([_load(entry) for entry in entries]),
             }
-            variants[key]["healthy_load"] = {**view, "text": load_text(view)}
+            variants[key]["healthy_load"] = {
+                **view,
+                "text": load_text(view),
+                "runs": runs_view(len(entries), planned_runs[key]),
+            }
         summary = _compare(pairs.values())
         baseline = next(
             (item["key"] for item in variants.values() if item["baseline"]), None

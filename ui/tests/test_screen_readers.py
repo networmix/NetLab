@@ -7,6 +7,7 @@ from multiprocessing import active_children
 from pathlib import Path
 from sys import platform
 from threading import Event
+from time import sleep
 from types import SimpleNamespace
 from weakref import ref
 
@@ -28,6 +29,9 @@ def _serve(pipe, memory):
             if operation == "hang":
                 Path(values[0]).touch()
                 sleep(60)
+            if operation == "row":
+                Path(values[0]).touch()
+                sleep(0.1)
             if operation == "die":
                 os._exit(7)
             pipe.send_bytes(inspection._encode({"value": {"pid": os.getpid()}}))
@@ -112,6 +116,25 @@ def test_reaps_a_hung_worker_and_bounds_waiting_tabs(readers, tmp_path):
             hanging.result(timeout=4)
         assert error.value.code == "timeout"
     assert ask(readers, tmp_path) != pid
+
+
+def test_a_page_does_not_wait_for_all_rows_of_a_study(readers, tmp_path):
+    """Rows follow each other at once, and a page that asks meanwhile is next."""
+    order = []
+
+    def rows():
+        for name in range(12):
+            ask(readers, tmp_path, "row")
+            order.append(name)
+
+    with ThreadPoolExecutor(max_workers=2) as tabs:
+        reading = tabs.submit(rows)
+        while not (tmp_path / "entered").exists():
+            sleep(0.01)
+        ask(readers, tmp_path)
+        order.append("page")
+        reading.result(timeout=10)
+    assert order.index("page") <= 2
 
 
 def test_memory_failure_discards_the_process(readers, tmp_path, monkeypatch):

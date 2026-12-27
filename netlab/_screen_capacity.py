@@ -39,7 +39,7 @@ def _side(row: ScreenRow | None) -> Object:
     return {"scale": Reading(Fraction(limit["value"])).view(), "held": held}
 
 
-def _fields(summary: Mapping[str, Any]) -> list[Object]:
+def _fields(summary: Mapping[str, Any], planned: int) -> list[Object]:
     """Each field with its median, or the words that stand in its place."""
     rate = added_rate([summary])
     loads = summary["added_mean_delivery"].get("offered", [])
@@ -69,6 +69,8 @@ def _fields(summary: Mapping[str, Any]) -> list[Object]:
             "value": median,
             "text": text,
             "notes": notes,
+            # Pairs with a run still being computed are planned too.
+            "pairs": {"usable": entry["count"], "planned": planned},
         }
         if key.endswith("mean_delivery"):
             # The least and the greatest planned load of the pairs, if they are known.
@@ -148,7 +150,12 @@ def capacity_view(
         "label": "What does the extra capacity buy?",
         "before": variants[before],
         "after": variants[after],
-        "fields": _fields(json_value(summarize_pairs(found))) if found else [],
+        "fields": _fields(
+            json_value(summarize_pairs(found)),
+            sum(before in point and after in point for _, point in points.values()),
+        )
+        if found
+        else [],
         "rows": rows,
     }
 

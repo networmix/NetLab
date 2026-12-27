@@ -32,3 +32,8 @@ test("every name in use is set", () => {
   const known = new Set([...names.matchAll(/(--[\w-]+):/g)].map(one => one[1]));
   assert.deepEqual(sheets.flatMap(([name, text]) => [...text.matchAll(/var\((--[\w-]+)/g)].map(one => one[1]).filter(one => !known.has(one)).map(one => `${name} ${one}`)), []);
 });
+test("a page has no class that the map gives a look of its own", () => {
+  const map = rules.find(([name]) => name === "map/map.css")[1].replace(/\([^)]*\)/g, ""), own = new Set([...map.matchAll(/(?:^|[},])\s*\.([\w-]+)\s*(?=[,{])/g)].map(one => one[1]));
+  const pages = rules.filter(([name]) => name.startsWith("pages/")).flatMap(([name, text]) => [...text.matchAll(/\.([a-z][\w-]*)(?=[^{}]*\{)/g)].map(one => `${name} ${one[1]}`));
+  assert.deepEqual([...new Set(pages)].filter(one => own.has(one.split(" ")[1])), []);
+});

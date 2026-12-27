@@ -503,6 +503,42 @@ def test_merged_cases_count_each_failure_combination_in_both_comparisons(tmp_pat
     assert any("3 of 8 draws between a and b" in note for note in notes)
 
 
+def test_each_limit_counts_the_draws_that_it_judges(tmp_path):
+    # The first two differ only in the threshold, the last two in what they select.
+    limits = {3: ("gold", 0.1), 4: ("gold", 0.9), 5: ("bulk", 0.9)}
+    summaries, coordinates, broken = [], {}, {}
+    for seed, (demands, limit) in limits.items():
+        path = _run(
+            tmp_path,
+            f"asked-{seed}",
+            sigma=0.5,
+            seed=seed,
+            max_loss_ratio=[{"demands": demands, "limit": limit}],
+        )
+        run = read_run(path)
+        (one,) = placement_losses(run, "asked").limits
+        broken[seed] = one.violation_rate.count
+        coordinates[f"asked-{seed}"] = {"sigma": 0.5, "seed": seed}
+        summaries.append(json.loads(json.dumps(screen_summary(run))))
+    study = ScreenStudy.from_summaries(
+        summaries, report={"axis": "sigma", "coordinates": coordinates}
+    )
+    block = study_view(study, selection={})["draw_losses"]
+    assert [item["text"] for item in block["limits"]] == [
+        "max_loss_ratio 10% for gold",
+        "max_loss_ratio 90% for gold",
+        "max_loss_ratio 90% for bulk",
+    ]
+    (row,) = block["rows"]
+    cells = [row["limits"][item["key"]] for item in block["limits"]]
+    assert [cell["value"]["count"] for cell in cells] == list(broken.values())
+    assert [cell["value"]["draws"] for cell in cells] == [40, 40, 40]
+    assert all(
+        cell["note"].endswith("40 of 120 draws have this limit") for cell in cells
+    )
+    assert broken[3] > broken[4]
+
+
 def test_the_study_screen_gives_the_same_counts(tmp_path):
     limits = [{"demands": "gold", "limit": 0.1}, {"demands": "bulk", "limit": 0.5}]
     report = {"axis": "sigma", "baseline": 0.5, "significance": 0.05}
@@ -538,9 +574,9 @@ def test_the_study_screen_gives_the_same_counts(tmp_path):
             for item in row["classes"]
         }
         assert shares[0] < shares[None] == pooled[row["variant"]]
-    assert block["limits"] == [
-        {"text": "max_loss_ratio 10% for gold", "priorities": [None, 0]},
-        {"text": "max_loss_ratio 50% for bulk", "priorities": [None, 1]},
+    assert [(item["text"], item["priorities"]) for item in block["limits"]] == [
+        ("max_loss_ratio 10% for gold", [None, 0]),
+        ("max_loss_ratio 50% for bulk", [None, 1]),
     ]
     for row in block["rows"]:
         first, second = found[row["variant"]]
@@ -558,7 +594,7 @@ def test_the_study_screen_gives_the_same_counts(tmp_path):
             block["limits"], first.limits, second.limits, strict=True
         ):
             count = a.violation_rate.count + b.violation_rate.count
-            assert row["limits"][name["text"]]["value"]["count"] == count
+            assert row["limits"][name["key"]]["value"]["count"] == count
     assert any("40 of 40 draws between 0.5 and 0.6" in note for note in block["notes"])
     assert block["notes"][0] == "Uncertain demand: gold, bulk lognormal, sigma 0.5, 0.6"
     # Only the first seed remains in common. Its volume is the median, while

@@ -9,7 +9,7 @@ from math import inf
 import pytest
 
 from netlab import ModelJob, compare, measure, read_run, readings, run_jobs
-from netlab._comparison import compared_metrics
+from netlab._comparison import ScalarReading, compared_metrics
 from netlab._screen_study import ScreenStudy, study_view
 from netlab.metrics.catalog import catalog
 from netlab.metrics.distributions import weighted_median
@@ -28,9 +28,9 @@ def _compared(rows, baseline, significance=None, claims=()):
     ]
     found = {
         job.row: {
-            "delivered": {"status": "not established", "reason": amount}
+            "delivered": ScalarReading(None, reason=amount)
             if isinstance(amount, str)
-            else {"value": {"amount": F(amount), "rate_unit": "Gb/s"}}
+            else ScalarReading(F(amount), "Gb/s")
         }
         for job, (_, amount) in zip(jobs, rows, strict=True)
     }
@@ -42,7 +42,6 @@ def _compared(rows, baseline, significance=None, claims=()):
         pairs,
         found,
         ("delivered",),
-        {},
         (type(baseline), baseline),
         significance,
         {("delivered", (type(v), v)): ("claim", how) for v, how in claims},

@@ -177,6 +177,8 @@ edits, each run is saved to a new directory, and time questions with
   proposal in NetLab-Sim before saving.
   See [time runs](docs/time_runs.md#follow-a-static-failure-over-time).
 
+- **Report of a running study**: the `published` event of `run_jobs` has the `report` of
+  the study with the questions that its metrics read.
 - Check offered traffic, maximum component power and platform capacity with
   `netlab.warnings`. The same warnings appear in the CLI, saved runs and preview.
 - The local UI reads CSV, text or GML link lists into a draft. It identifies
@@ -237,6 +239,10 @@ edits, each run is saved to a new directory, and time questions with
 - **Outline of the world**: `netlab.views.world_outline` gives the land and the states
   that NetLab draws under a network to a program that draws a map of its own. See
   [The network by site](docs/python.md#the-network-by-site).
+- **Variants side by side**: `netlab.views.variants_view` gives the medians and effects of
+  `compare`, the curve of the available bandwidth and the loss by failed elements for each
+  variant of a study, and can set a second run beside it, also one with other units. See
+  [Read Study, Tables and Case](docs/python.md#read-study-tables-and-case).
 - **What extra capacity buys**: `run`, `compare` and the Study screen give the added
   CAPEX of a variant, the scale and mean delivery that it adds, and the price of each
   unit. A variant without a price says why. See
@@ -287,6 +293,12 @@ edits, each run is saved to a new directory, and time questions with
 - The new UI opens the file supplied to `netlab ui`. Input lists open for reading.
 
 - Pasting a link list detects CSV, text or GML when the form omits the format.
+
+- **Limits of draws on the Study screen**: if the records of a variant state other
+  limits, or for other demands, each limit now has a column of its own with the draws
+  that it judges. Their breaks were added up under the first limit.
+- **First opening of a large study**: the screens of a study showed no numbers until
+  nearly all records were read. They now show those of the records read so far.
 - **Medians on the Study screen**: if a variant had no reading for a seed or a load,
   each median used the points of its own variant, so the variants were compared on
   different points. They now use the points that all variants have, as the text of a

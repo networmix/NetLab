@@ -56,12 +56,14 @@ _JSON_TYPE = re.compile(
 )
 _POST_ROUTES = {
     "/api/v1/screens/study": "screen_study",
+    "/api/v1/screens/variants": "screen_variants",
     "/api/v1/screens/case": "screen_case",
     "/api/v1/screens/record": "screen_record",
     "/api/v1/screens/run": "screen_run",
     "/api/v1/screens/prepare-case": "prepare_case",
     "/api/v1/screens/table": "screen_table",
     "/api/v1/files": "refresh_files",
+    "/api/v1/results": "result_files",
     "/api/v1/open": "open_file",
     "/api/v1/inspection/cancel": "cancel_inspection",
     "/api/v1/source": "source",

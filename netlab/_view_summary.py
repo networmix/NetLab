@@ -12,6 +12,7 @@ from fractions import Fraction
 from math import inf
 from typing import TYPE_CHECKING, Any
 
+from ._comparison import row_reason
 from ._time_work import element_name
 from ._view_work import (
     campaigns_view,
@@ -1351,13 +1352,18 @@ def _metric_label(name: str, label: str, unit: str | tuple[str, str] | None) -> 
     return f"{label}, {_unit_text(unit)}"
 
 
-def _value_texts(metric: str, values: Sequence[Fraction | float]) -> list[str]:
-    if metric.startswith(("bac.", "draw_losses.")) or metric in (
+def is_share(metric: str) -> bool:
+    """Whether a metric is a share of traffic, of cases or of tasks."""
+    return metric.startswith(("bac.", "draw_losses.")) or metric in (
         "campaigns.finished",
         "campaigns.closed",
         "finish_by.in_time",
         "finish_by.left",
-    ):
+    )
+
+
+def _value_texts(metric: str, values: Sequence[Fraction | float]) -> list[str]:
+    if is_share(metric):
         return _shares(values, 4)
     return _in_order(values, 6 if metric == "delivered" else 4)
 
@@ -1413,7 +1419,7 @@ def _medians(
     values: dict,
     significance: float | None,
 ) -> dict:
-    """Write one metric of a comparison, with a cell for each variant."""
+    """Write one metric of a comparison with its usable pairs and pooled draws."""
     metric = found["metric"]
     usable = sum(
         _pair_difference(
@@ -1422,11 +1428,22 @@ def _medians(
         is not None
         for base, variant in pairs
     )
+    draws = [
+        _pooled_draws(metric, jobs, readings, significance) for jobs in groups.values()
+    ]
+    return {
+        **metric_view(found, draws),
+        "pairs": {"usable": usable, "planned": len(pairs)},
+    }
+
+
+def metric_view(found: Mapping, draws: Sequence[dict | None] = ()) -> dict:
+    """Write one metric of a comparison, with a cell for each variant."""
+    metric = found["metric"]
     units, horizons = found["units"], found["horizons"]
     unit = units[0] if len(units) == 1 else None
     view: dict = {
         "metric": metric,
-        "pairs": {"usable": usable, "planned": len(pairs)},
         "label": _metric_label(metric, found["label"], unit),
         "better": found["better"],
         "post_hoc": found["post_hoc"],
@@ -1446,10 +1463,16 @@ def _medians(
             "no point has a value for every variant. See the pairs in --json"
         )
     finite: list[tuple[dict, Fraction | float]] = []
-    for entry, jobs in zip(found["variants"], groups.values(), strict=True):
+    for at, entry in enumerate(found["variants"]):
         points = entry["points"]
-        missing = [point["reason"] for point in points if point["value"] is None]
-        unbounded = [point["reason"] for point in points if point["value"] == inf]
+        missing, unbounded = (
+            [
+                row_reason(point["row"], point["coordinates"], point["reason"])
+                for point in points
+                if point["value"] == value
+            ]
+            for value in (None, inf)
+        )
         item: dict = {
             "variant": _coordinate(entry["variant"]),
             "median": None,
@@ -1462,7 +1485,7 @@ def _medians(
         }
         if "effect" in entry:
             item["effect"] = _effect_facts(entry["effect"], unit)
-        pooled = _pooled_draws(metric, jobs, readings, significance)
+        pooled = draws[at] if draws else None
         if pooled is not None:
             item["draws"] = pooled
             item["notes"].append(f"{pooled['text']}, {pooled['draws']} draws")

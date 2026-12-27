@@ -5,6 +5,7 @@ import { svgElement as svg } from "../../../dom.js";
 import { openRecord } from "../../frame/record.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { amount, percent, ticks, time } from "../../metrics/values.js";
+import { holds, isStudy } from "../study/running.js";
 import { text } from "./text.js";
 
 const first = 30, every = 1000;
@@ -147,7 +148,10 @@ export function mount(host, app) {
     if (!await visit(openRecord(app, host, record, visit))) return;
     const file = record ? await visit(app.files.find(record, visit)) : null;
     if (file?.kind !== "run") {
-      host.replaceChildren(...file?.kind === "plan" ? [element("nav", { class: "parts" }, element("a", { href: app.href("tables", { record }) }, text.tables))] : [], runs());
+      const { job } = app.files.project, part = id => element("a", { href: app.href(id, { record }) }, text[id]);
+      // A study that is still computed has no plan yet.
+      const parts = file?.kind === "plan" ? [part("study"), part("tables")] : (record ? holds(job, record) : isStudy(job)) ? [part("study")] : [];
+      host.replaceChildren(...parts.length ? [element("nav", { class: "parts" }, ...parts)] : [], runs());
       return;
     }
     draw(await visit.request("/screens/record", {

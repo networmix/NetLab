@@ -13,6 +13,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from ._draws import Draws, compare_draws, demand_draws, failure_draws, summarize_draws
+from ._screen_data import runs_view
 from .metrics.distributions import common_points, middle_value
 from .metrics.losses import DrawShare, draw_share, study_losses
 
@@ -38,6 +39,13 @@ _COLUMNS = {
 def _count(share: EventShare) -> int:
     assert isinstance(share, DrawShare)
     return share.count
+
+
+def _limit_key(view: Object) -> str:
+    """A limit by its field, its exact threshold and what it selects."""
+    from ._screen_study import _key
+
+    return _key([view[name] for name in ("bound", "limit", "demands")])
 
 
 def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
@@ -96,6 +104,8 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
             ]
             facts["limits"] = [
                 {
+                    # Records can judge their draws by other limits, or for other demands.
+                    "key": _limit_key(limit_view(item)),
                     "text": limit_text(limit_view(item)),
                     "broken": _count(item.violation_rate),
                     # A limit of the utilization belongs to the links of all traffic.
@@ -155,7 +165,7 @@ def _share_cell(share: DrawShare, significance: float | None) -> Object:
 
 
 def _median_cells(
-    groups: Sequence[tuple[Object, dict[str, Fraction]]],
+    groups: Sequence[tuple[Object, dict[str, Fraction], int]],
     column: str,
     points: StudyPoints,
 ) -> None:
@@ -163,8 +173,8 @@ def _median_cells(
     from ._view_summary import _percents, _shares
     from .views import _exact
 
-    shared = common_points(values for _, values in groups)
-    for cells, values in groups:
+    shared = common_points(values for _, values, _ in groups)
+    for cells, values, planned in groups:
         if not values:
             if column not in ("bandwidth", "area"):
                 cells[column] = dict(value=None, text="none", note="nothing offered")
@@ -175,7 +185,10 @@ def _median_cells(
             show = _shares if column in ("bandwidth", "area") else _percents
             (text,) = show([middle])
             cells[column] = dict(
-                value=_exact(middle), text=text, note=points.note(len(shared))
+                value=_exact(middle),
+                text=text,
+                note=points.note(len(shared)),
+                runs=runs_view(len(shared), planned),
             )
 
 
@@ -204,6 +217,7 @@ def losses_block(
     from ._view_summary import level_text
 
     significance = study.report.get("significance")
+    planned = study.planned_runs(selection, axis)
     variants: dict[str, Any] = {}
     rows: dict[str, list[tuple[Object, ScreenRow, Object]]] = defaultdict(list)
     for _, row, coordinates, variant, _ in study.selected_rows(
@@ -219,10 +233,10 @@ def losses_block(
         return None
 
     lines, priorities = [], {}
-    limits: dict[str, list[int | None]] = {}
+    limits: dict[str, Object] = {}
     levels: dict[str, None] = {}
     columns_by_priority: dict[
-        tuple[int | None, str], list[tuple[Object, dict[str, Fraction]]]
+        tuple[int | None, str], list[tuple[Object, dict[str, Fraction], int]]
     ] = defaultdict(list)
     for key, entries in rows.items():
         found = [facts for _, _, facts in entries]
@@ -236,6 +250,7 @@ def losses_block(
             line["reason"] = reason
             continue
         line["draws"] = sum(facts["draws"] for facts in found)
+        line["runs"] = runs_view(len(found), planned[key])
         line["classes"] = []
         for at, item in enumerate(found[0]["classes"]):
             priorities.setdefault(_key(item["priority"]), item["priority"])
@@ -247,7 +262,9 @@ def losses_block(
                 line["draws"],
                 significance,
             )
-            cells = {"losing": _share_cell(losing, significance)}
+            cells = {
+                "losing": {**_share_cell(losing, significance), "runs": line["runs"]}
+            }
             line["classes"].append({"priority": priority, "cells": cells})
             names = ["volume", *(f"satisfied:{level}" for level in item["satisfied"])]
             if priority is not None:
@@ -262,19 +279,32 @@ def losses_block(
                     )
                     if value is not None:
                         readings[point] = Fraction(value)
-                columns_by_priority[priority, name].append((cells, readings))
+                columns_by_priority[priority, name].append(
+                    (cells, readings, planned[key])
+                )
         line["limits"] = {}
-        for at, item in enumerate(found[0]["limits"]):
-            touched = limits.setdefault(item["text"], [])
-            touched.extend(p for p in item["priorities"] if p not in touched)
-            line["limits"][item["text"]] = _share_cell(
-                draw_share(
-                    sum(facts["limits"][at]["broken"] for facts in found),
-                    line["draws"],
-                    significance,
-                ),
-                significance,
-            )
+        judged: dict[str, tuple[int, int, int]] = {}
+        for facts in found:
+            for item in facts["limits"]:
+                name = item["key"]
+                column = limits.setdefault(
+                    name, {"key": name, "text": item["text"], "priorities": []}
+                )
+                touched = column["priorities"]
+                touched.extend(p for p in item["priorities"] if p not in touched)
+                broken, draws, used = judged.get(name, (0, 0, 0))
+                judged[name] = (
+                    broken + item["broken"],
+                    draws + facts["draws"],
+                    used + 1,
+                )
+        for name, (broken, draws, used) in judged.items():
+            cell = _share_cell(draw_share(broken, draws, significance), significance)
+            cell["runs"] = runs_view(used, planned[key])
+            if draws < line["draws"]:
+                few = f"{draws} of {line['draws']} draws have this limit"
+                cell["note"] = " · ".join(filter(None, (cell["note"], few)))
+            line["limits"][name] = cell
     for (_, column), groups in columns_by_priority.items():
         _median_cells(groups, column, points)
     columns = {
@@ -296,9 +326,7 @@ def losses_block(
             {"key": key, "label": label, "note": note}
             for key, (label, note) in columns.items()
         ],
-        "limits": [
-            {"text": text, "priorities": touched} for text, touched in limits.items()
-        ],
+        "limits": list(limits.values()),
         "rows": lines,
     }
 

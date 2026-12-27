@@ -5,11 +5,11 @@ import "./client_page.mjs";
 import { lossesBlock } from "../../netlab_ui/static/losses.js";
 
 const cell = (text, note = null) => ({ text, note, value: null });
-const row = (variant, all, gold) => ({ variant, label: String(variant), draws: 1000, limits: { "max_loss_ratio 1%": cell("3.1%", "2.1% to 4.4%") },
+const row = (variant, all, gold) => ({ variant, label: String(variant), draws: 1000, limits: { limit: cell("3.1%", "2.1% to 4.4%") },
   classes: [{ priority: null, cells: { losing: cell(all, "6.0% to 9.4%"), volume: cell("2.5%") } },
     { priority: 0, cells: { losing: cell(gold), volume: cell("0.02%"), area: cell("0.963") } }] });
 const answer = { label: "How often and how much does the network lose?", notes: ["Uncertain demand: matrix lognormal, sigma 0.3", "1000 draws"],
-  priorities: [null, 0, 1], limits: [{ text: "max_loss_ratio 1%", priorities: [null, 0] }], rows: [row(0.1, "7.6%", "0.3%"), { variant: 0.3, label: "0.3", reason: "choose one value of headroom" }],
+  priorities: [null, 0, 1], limits: [{ key: "limit", text: "max_loss_ratio 1%", priorities: [null, 0] }], rows: [row(0.1, "7.6%", "0.3%"), { variant: 0.3, label: "0.3", reason: "choose one value of headroom" }],
   columns: [["losing", "Draws losing traffic"], ["volume", "Volume lost"], ["area", "BAC"]].map(([key, label]) => ({ key, label, note: "" })) };
 const texts = (node, selector) => selector.split(" ").reduce((found, part) => found.flatMap(item => item.querySelectorAll(part)), [node]).map(item => item.textContent);
 const block = (priority, onChoose = () => assert.fail("nothing was chosen")) => lossesBlock({ draw_losses: answer, axis_label: "Sigma" }, priority, { onChoose });

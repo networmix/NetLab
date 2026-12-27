@@ -82,6 +82,9 @@ def _execute(
             raise WorkspaceError("The publication folder changed before dispatch.")
 
         def event(update: Any) -> None:
+            if update.report is not None:
+                # The model of the row names the questions that the metrics read.
+                send.send(("report", update.report))
             send.send(
                 (
                     "event",

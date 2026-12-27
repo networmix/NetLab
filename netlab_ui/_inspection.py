@@ -8,6 +8,7 @@ import os
 import pickle
 import re
 import tempfile
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from functools import partial
@@ -475,6 +476,7 @@ def _screen(operation: str, values: tuple) -> dict:
         screen_summary,
         study_view,
         table_view,
+        variants_view,
     )
 
     staging, *args = values
@@ -545,15 +547,24 @@ def _screen(operation: str, values: tuple) -> dict:
                 }
             screen_cache.write_summary(file_sha256, report, packed)
             return packed
-        action, request, rows, expected, report, running, artifacts, plan_receipts = (
-            args
-        )
+        (
+            action,
+            request,
+            rows,
+            expected,
+            report,
+            running,
+            artifacts,
+            plan_receipts,
+            unavailable,
+        ) = args
         study = ScreenStudy.from_summaries(
             rows,
             expected=expected,
             report=report,
             plan_receipts=plan_receipts,
             running=running,
+            unavailable=unavailable,
         )
         current = None
 
@@ -568,6 +579,17 @@ def _screen(operation: str, values: tuple) -> dict:
 
         if action == "study":
             return study_view(study, load=load, **request)
+        if action == "variants":
+            if (beside := request.pop("other", None)) is not None:
+                rows, expected, report, plan_receipts, unavailable = beside
+                request["other"] = ScreenStudy.from_summaries(
+                    rows,
+                    expected=expected,
+                    report=report,
+                    plan_receipts=plan_receipts,
+                    unavailable=unavailable,
+                )
+            return variants_view(study, **request)
         view = table_view(study, load=load, **request)
         return {"csv": view} if isinstance(view, str) else view
     except ScreenRecordConflict as error:
@@ -1065,6 +1087,9 @@ class ScreenReaders:
         self._changed = Condition()
         self._idle: list[_WarmReader] = []
         self._active = 0
+        # Requests in the order they came. Without it the next row of a study takes a
+        # worker as soon as the last one is read, and the page waits for all rows.
+        self._waiting: deque[object] = deque()
         self._closed = False
 
     def exchange(
@@ -1083,14 +1108,20 @@ class ScreenReaders:
             return self._closed or closing()
 
         with self._changed:
-            while True:
-                _check_closing(stopping)
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise _view_timeout(seconds)
-                if self._active < self._workers:
-                    break
-                self._changed.wait(min(remaining, 0.1))
+            place = object()
+            self._waiting.append(place)
+            try:
+                while True:
+                    _check_closing(stopping)
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise _view_timeout(seconds)
+                    if self._active < self._workers and self._waiting[0] is place:
+                        break
+                    self._changed.wait(min(remaining, 0.1))
+            finally:
+                self._waiting.remove(place)
+                self._changed.notify_all()
             self._active += 1
             index = next(
                 (i for i, reader in enumerate(self._idle) if reader.memory == memory),

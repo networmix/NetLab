@@ -4,19 +4,90 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass
+from fractions import Fraction
+from math import isfinite
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from .metrics.catalog import metric as metric_facts
 from .metrics.distributions import common_points, middle_value
 
 if TYPE_CHECKING:
-    from .jobs import ModelJob
     from .metrics.paired import Normalization, SeedValue
+    from .results import Quantity
+    from .study import StudyReport
 
 _Pairs = Sequence[tuple[str, str]]
 
 _ESTIMATE = ("estimate", "exact_estimate")
 _TEST = ("ci_low", "ci_high", "p")
+
+
+class PlannedRow(Protocol):
+    """A row of a study by its name and its place in the grid."""
+
+    @property
+    def row(self) -> str: ...
+    @property
+    def coordinates(self) -> Mapping[str, Any]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ScalarReading:
+    """One number of one row. ``reason`` says why it is missing or unbounded.
+
+    ``basis`` says whether a share of losses counts ``draws`` or ``cases``.
+    """
+
+    value: Fraction | float | None
+    unit: str | tuple[str, str] | None = None
+    horizon: Quantity | None = None
+    reason: str | None = None
+    post_hoc: bool = False
+    basis: str | None = None
+
+    def absence(self) -> str | None:
+        """Why the reading is not a number that compares, if it is not one."""
+        if isinstance(self.value, Fraction):
+            return None
+        try:
+            finite = self.value is not None and isfinite(float(self.value))
+        except OverflowError:
+            return "value exceeds the display range"
+        return None if finite else self.reason or "reading has no finite value"
+
+    def paired(self, row: PlannedRow) -> SeedValue:
+        """The value as one side of a pair, or why it cannot be one."""
+        from .metrics.paired import Unavailable
+
+        if (absence := self.absence()) is not None:
+            return Unavailable(row_reason(row.row, row.coordinates, absence))
+        assert self.value is not None
+        return self.value if isinstance(self.value, Fraction) else float(self.value)
+
+
+def row_reason(row: str, coordinates: Mapping[str, Any], reason: str) -> str:
+    """A reason that names its row, for a text about several rows."""
+    return f"row {row!r} {dict(coordinates)!r}: {reason}"
+
+
+def scalar_reading(
+    measured: dict[str, dict], metric: str, levels: dict[str, float]
+) -> ScalarReading:
+    """Take one number from the readings that ``measure`` gives for a row."""
+    from .study import _reading_unit, _scalar_value
+
+    kind, _, part = metric.partition(".")
+    reading = measured[kind]
+    value = reading.get("value")
+    return ScalarReading(
+        _scalar_value(measured, metric, levels),
+        _reading_unit(measured, metric),
+        reading.get("horizon"),
+        reading.get("reasons", {}).get(part) or reading.get("reason"),
+        reading.get("post_hoc", False),
+        value["losses"].basis if kind == "draw_losses" and value is not None else None,
+    )
 
 
 def _effect(
@@ -81,21 +152,13 @@ def _effect(
     return result
 
 
-def _lists_cases(readings: Mapping[str, dict], plan: Sequence[ModelJob]) -> bool:
-    """Whether the loss shares are exact chances of cases and not counts of draws."""
-    found = [readings[job.row]["draw_losses"].get("value") for job in plan]
-    known = {value["losses"].basis for value in found if value is not None}
-    return known == {"cases"}
-
-
 def compared_metrics(
-    plan: Sequence[ModelJob],
+    plan: Sequence[PlannedRow],
     keys: Mapping[str, tuple],
     pairs: _Pairs,
-    readings: Mapping[str, dict],
+    readings: Mapping[str, Mapping[str, ScalarReading]],
     scalars: Sequence[str],
-    levels: dict[str, float],
-    baseline: tuple[type, Any],
+    baseline: tuple[type, Any] | None,
     significance: float | None,
     declared: Mapping[tuple[str, tuple[type, Any]], tuple[str, Normalization]],
     *,
@@ -103,14 +166,15 @@ def compared_metrics(
 ) -> tuple[dict[str, Any], ...]:
     """Give each metric with the median and the points of every variant.
 
-    ``declared`` names the claim of a metric and variant, with its normalization.
+    Without a ``baseline`` there are no effects. ``declared`` names the claim of a
+    metric and variant, with its normalization.
     Every other effect is ``post_hoc``, and all are if the comparison is not
     ``formal``, that is, declared before the run.
     """
-    from .metrics.paired import Unavailable
-    from .study import _reading_unit, _scalar, _scalar_value
 
-    groups: dict[tuple[type, Any], list[ModelJob]] = {baseline: []}
+    groups: dict[tuple[type, Any], list[PlannedRow]] = {}
+    if baseline is not None:
+        groups[baseline] = []
     for job in plan:
         groups.setdefault(keys[job.row][0], []).append(job)
     paired: dict[tuple[type, Any], list[tuple[str, str]]] = defaultdict(list)
@@ -120,40 +184,31 @@ def compared_metrics(
     result = []
     for name in scalars:
         facts = metric_facts(name)
-        kind = name.partition(".")[0]
-        units, horizons = {}, {}
-        for job in plan:
-            reading = readings[job.row]
-            if (unit := _reading_unit(reading, name)) is not None:
-                units[unit] = None
-            if (horizon := reading[kind].get("horizon")) is not None:
-                horizons[horizon] = None
+        found = {job.row: readings[job.row][name] for job in plan}
+        units = dict.fromkeys(r.unit for r in found.values() if r.unit is not None)
+        horizons = dict.fromkeys(
+            r.horizon for r in found.values() if r.horizon is not None
+        )
         # The numbers of rows with different units or horizons do not compare.
         comparable = len(units) < 2 and len(horizons) < 2
-        late = any(readings[job.row][kind].get("post_hoc", False) for job in plan)
-        amounts = {
-            job.row: _scalar_value(readings[job.row], name, levels) for job in plan
-        }
-        values = {
-            job.row: _scalar(readings[job.row], name, levels, job.row, job.coordinates)
-            for job in plan
-        }
+        late = any(reading.post_hoc for reading in found.values())
+        values = {job.row: found[job.row].paired(job) for job in plan}
         shared = (
             common_points(
-                (keys[job.row][1] for job in jobs if amounts[job.row] is not None)
+                (keys[job.row][1] for job in jobs if found[job.row].value is not None)
                 for jobs in groups.values()
             )
             if comparable
             else set()
         )
         label = facts.label
-        if kind == "draw_losses" and _lists_cases(readings, plan):
+        if {reading.basis for reading in found.values()} - {None} == {"cases"}:
             label = label.replace("draw", "case")
         variants = []
         for variant, jobs in groups.items():
             points, used = [], []
             for job in jobs:
-                amount, value = amounts[job.row], values[job.row]
+                amount, absence = found[job.row].value, found[job.row].absence()
                 included = amount is not None and keys[job.row][1] in shared
                 if included:
                     used.append(amount)
@@ -163,11 +218,7 @@ def compared_metrics(
                         "coordinates": dict(job.coordinates),
                         "value": amount,
                         "included": included,
-                        **(
-                            {"reason": value.reason}
-                            if isinstance(value, Unavailable)
-                            else {}
-                        ),
+                        **({} if absence is None else {"reason": absence}),
                     }
                 )
             middle = middle_value(used) if used else None
@@ -177,7 +228,7 @@ def compared_metrics(
                 "median": middle,
                 "points": tuple(points),
             }
-            if variant != baseline and comparable:
+            if baseline is not None and variant != baseline and comparable:
                 claim, normalization = declared.get(
                     (name, variant), (None, facts.normalization)
                 )
@@ -208,3 +259,59 @@ def compared_metrics(
             }
         )
     return tuple(result)
+
+
+# What the summary of a record keeps
+
+
+def pack_scalar(reading: ScalarReading) -> list[Any]:
+    value = reading.value
+    return [
+        type(value).__name__,
+        None if value is None else str(value),
+        reading.unit,
+        None
+        if reading.horizon is None
+        else [str(reading.horizon.amount), reading.horizon.unit],
+        reading.reason,
+        reading.post_hoc,
+        reading.basis,
+    ]
+
+
+_NUMBERS = {"int": int, "float": float, "Fraction": Fraction}
+
+
+def unpack_scalar(packed: Sequence[Any]) -> ScalarReading:
+    from .results import Quantity
+
+    kind, value, unit, horizon, *rest = packed
+    return ScalarReading(
+        None if value is None else _NUMBERS[kind](value),
+        tuple(unit) if isinstance(unit, list) else unit,
+        None if horizon is None else Quantity(Fraction(horizon[0]), horizon[1]),
+        *rest,
+    )
+
+
+def scalar_facts(
+    measured: dict[str, dict], report: Mapping[str, Any]
+) -> dict[str, ScalarReading]:
+    """Every number of the report's metrics that a row measured, or its reason."""
+    from .study import _levels, _scalar_metrics
+
+    levels = _levels(report.get("bw_levels", ()))
+    names = _scalar_metrics(cast("StudyReport", report)["metrics"], levels)
+    return {name: scalar_reading(measured, name, levels) for name in names}
+
+
+def curve_facts(measured: Mapping[str, dict]) -> list[list[float]] | None:
+    """The steps ``[delivered, cases]`` of the availability curve of a row."""
+    value = measured.get("bac", {}).get("value")
+    if value is None:
+        return None
+    curve = value["curve"]
+    return [
+        [delivered, share]
+        for delivered, share in zip(curve.thresholds, curve.event_shares, strict=True)
+    ]

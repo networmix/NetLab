@@ -1,0 +1,106 @@
+// One value of every case: its curve for each variant, a limit on it, and the kinds of failure that go beyond the limit.
+import { button, element, input, segmented, select } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
+import { metricName } from "../../metrics/metric.js";
+import { absent, quantityText, unitText } from "../../../quantity.js";
+import { curves } from "./curve.js";
+import { swatch } from "./marks.js";
+import { elementName, over } from "./names.js";
+import { text } from "./text.js";
+
+const words = text.cases;
+const few = 20;  // The elements of a kind that are shown before a person asks for all.
+
+/** The least width in which the kinds of failure have a column for each variant. */
+export const least = variants => 100 + 90 * variants.length;
+
+/** A typed limit as an exact fraction, or null. A percentage is a share of one. */
+export function readLimit(said, display) {
+  const [, whole, rest = ""] = /^\s*(\d+)(?:[.,](\d+))?\s*%?\s*$/.exec(said) ?? [];
+  return whole === undefined ? null : `${BigInt(whole + rest)}/${10n ** BigInt(rest.length + (display === "percent" ? 2 : 0))}`;
+}
+
+const focusOf = ([variant, weight_kind, kinds]) => ({ variant, weight_kind, kinds });
+
+/**
+ * What the page asks for. The address keeps a limit as [operator, exact value, unit], or as "none", and a kind of failure
+ * as [variant, kind of weight, its rules].
+ */
+export const asked = ({ metric, limit, kind }, { question, study }) => ({
+  ...kind ? { focus: focusOf(JSON.parse(kind)) } : {},
+  selection: { question, ...study ? { study } : {} }, ...metric ? { metric } : {},
+  ...limit ? { limits: limit === "none" ? [] : [limit].map(one => JSON.parse(one)).map(([op, exact, unit]) => ({ metric, op, exact, unit })) } : {},
+});
+
+/** The points of a series as steps [cases, value, value, value], from the best value to the worst. */
+export function stepsOf({ points, measured_weight: total }, curve) {
+  const share = one => one.approx / total.approx;
+  const list = curve === "above" ? points.map(one => [1 - share(one.above), one.value.approx]) : points.toReversed().map(one => [share(one.at_or_above), one.value.approx]);
+  return list.map(([cases, value]) => [cases, value, value, value]);
+}
+
+export function distribution(found, variants, { width, move, table, every }) {
+  const { distribution: shown, limits, metrics, failure_kinds: failures } = found;
+  if (!shown?.series.length) return element("p", {}, found.message ?? words.none);
+  const { display, unit } = shown, limit = limits[shown.limit], at = one => variants.findIndex(each => each.label === String(one.variant));
+  const number = value => quantityText({ approx: value }, display), tick = value => `${Number((display === "percent" ? 100 * value : value).toPrecision(6)).toLocaleString("en-US")}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
+  const name = unitText(unit) || (display === "percent" ? "%" : display === "ratio" ? "×" : "");
+  const pooled = shown.series.filter(one => one.seed === null), weights = [...new Set(pooled.map(one => one.weight_kind))];
+
+  const known = new Map(metrics.filter(one => one.distribution).map(one => [one.distribution, one.label]));
+  const metric = select([...known], shown.metric);
+  metric.addEventListener("change", () => move({ metric: metric.value, limit: null, kind: null }));
+  const box = input({ inputmode: "decimal", size: 8, placeholder: words.noLimit, "aria-label": words.limit, value: limit ? String(Number((limit.approx * (display === "percent" ? 100 : 1)).toPrecision(10))) : "" });
+  const problem = element("span", { class: "problem", role: "alert" });
+  box.addEventListener("change", () => {
+    const exact = readLimit(box.value, display), empty = !box.value.trim();
+    problem.textContent = exact || empty ? "" : words.number;
+    if (exact || empty) move({ metric: shown.metric, kind: null, limit: empty ? "none" : JSON.stringify([shown.curve === "above" ? "le" : "ge", exact, unit]) });
+  });
+  const picker = (label, control, after = "") => element("label", { class: "picker" }, element("span", {}, label), control, after);
+
+  // Counts of draws and chances do not add up, so each has its own curves and its own table.
+  const part = kind => {
+    const series = pooled.filter(one => one.weight_kind === kind), lines = series.map(one => ({ at: at(one), name: variants[at(one)].label, steps: stepsOf(one, shown.curve) }));
+    const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, words.missing(variants[at(one)].label, quantityText(one.unmeasured_share, "percent"))));
+    return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "keys" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs)))),
+      lines.some(one => one.steps.length) ? curves(lines, [], width, { title: shown.label, number, tick, limit: limit?.approx }) : "", ...missing, shown.past.label ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
+  };
+
+  const linked = (share, query, more = "") => element("a", { href: table(query) }, more + quantityText(share, "percent"));
+
+  const choose = one => move({ kind: JSON.stringify([one.variant, one.weight_kind, one.kinds]), objects: null });
+
+  /** The elements that failed in the cases of one kind and one variant. */
+  function inside({ focus, label, rows, message }) {
+    const same = failures.filter(one => one.weight_kind === focus.weight_kind && JSON.stringify(one.kinds) === JSON.stringify(focus.kinds)), id = one => JSON.stringify(one.variant);
+    const own = pooled.find(one => one.weight_kind === focus.weight_kind && id(one) === id(focus));
+    const choice = same.length > 1 ? element("div", { class: "bar-line" }, segmented(text.variant, same.map(one => ({ id: id(one), label: variants[at(one)].label })), id(focus), next => choose(same.find(one => id(one) === next)))) : "";
+    const shares = [[words.failed, null], [shown.past.label, row => linked(row.shares.past, row.table_query)], [metricName("sole"), row => quantityText(row.shares.alone, "percent")], [tip(element("span", { class: "metric-label" }, words.own), words.ownTip), row => quantityText(row.past_share, "percent")]];
+    return element("section", { class: "inside" }, element("h2", {}, label ?? words.unknown), over(own.runs), choice, rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.inside },
+      element("thead", {}, element("tr", {}, ...shares.map(([one, value]) => element("th", { scope: "col", class: value ? "number" : null }, one)))),
+      element("tbody", {}, ...rows.slice(0, every ? rows.length : few).map(row => element("tr", {}, element("th", { scope: "row" }, ...elementName(row, rows)), ...shares.slice(1).map(([, value]) => element("td", { class: "number" }, value(row)))))))) : element("p", {}, message ?? words.nobody),
+      !every && rows.length > few ? element("p", { class: "note" }, `${text.loss.first(few, rows.length)} `, button(text.loss.every, () => move({ objects: "all" }), { class: "quiet", "data-action": "objects" })) : "");
+  }
+
+  function beyond(kind, series) {
+    const rows = failures.filter(one => one.weight_kind === kind), key = one => JSON.stringify(one.kinds), kinds = new Map(rows.map(one => [key(one), one.label]));
+    const open = id => found.participants?.focus?.weight_kind === kind && key(found.participants.focus) === id;
+    // A kind that a variant does not list has none of its cases, unless a value or a cause of some is not recorded.
+    const share = (one, id) => {
+      const own = rows.filter(row => String(row.variant) === String(one.variant)), cell = own.find(row => key(row) === id);
+      return cell ? linked(cell.share, cell.table_query) : absent(one.past.share) || one.past.unmeasured_weight.approx || own.some(row => !row.kinds) ? words.unknown : "0%";
+    };
+    const name = one => [swatch(at(one)), variants[at(one)].label, over(one.runs)];
+    const lines = [...[...kinds].map(([id, label]) => ({ label: button(label, () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), value: one => share(one, id) })), { label: words.all, class: "sum",
+      value: one => absent(one.past.share) ? words.unknown : linked(one.past.share, one.past.table_query, one.past.unmeasured_weight.approx ? "≥ " : "") }];
+    const table = element("table", { class: "rows", "aria-label": shown.past.label }, element("caption", {}, shown.past.label));
+    if (least(series) <= width) table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, words.failed), ...series.map(one => element("th", { scope: "col", class: "number" }, ...name(one))))),
+      element("tbody", {}, ...lines.map(line => element("tr", { class: line.class }, element("th", { scope: "row" }, line.label), ...series.map(one => element("td", { class: "number" }, line.value(one)))))));
+    else table.append(...lines.map(line => element("tbody", { class: line.class }, element("tr", {}, element("th", { scope: "rowgroup", colspan: 2 }, line.label)),
+      ...series.map(one => element("tr", {}, element("th", { scope: "row", class: "place" }, ...name(one)), element("td", { class: "number" }, line.value(one)))))));
+    return element("div", { class: "scroll" }, table);
+  }
+
+  return element("div", {}, element("div", { class: "choices" }, picker(words.metric, metric), picker(words.limit, box, element("span", {}, name)), problem), ...weights.map(part));
+}
