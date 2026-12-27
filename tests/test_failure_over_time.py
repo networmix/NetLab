@@ -338,6 +338,26 @@ def test_proposes_missing_spf_and_uses_plain_document_values(monkeypatch):
     assert observed == [0, 50]
 
 
+@pytest.mark.parametrize("routing", ["shortest_paths", "open_r"])
+def test_existing_question_reports_a_required_missing_spf(routing):
+    raw = _network("link")
+    domain = raw["domains"]["net"]
+    domain["forwarding"]["routing"] = routing
+    del domain["spf_delay"]
+    raw["questions"]["timed"] = {
+        "type": "loss_over_time",
+        "demands": "d",
+        "failures": "cut",
+        "horizon": 500,
+    }
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "ab"}},)
+    proposal = failure_over_time(model, "fit", causes)
+    assert proposal.exists and proposal.question == "timed" and proposal.changes == ()
+    (spf,) = [fact for fact in proposal.times if fact.field == "spf_delay"]
+    assert spf.value is None and not spf.stated and spf.required
+
+
 def test_copies_the_demand_selection_written_in_a_rule():
     raw = _network("link")
     del raw["questions"]["fit"]["demands"]

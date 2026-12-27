@@ -161,7 +161,7 @@ def _stated(table: Table, row: int, field: str) -> bool:
 
 
 def _times(
-    request: Request, *, proposed_spf: Collection[str] = ()
+    request: Request, *, missing_spf: Collection[str]
 ) -> tuple[QuestionTime, ...]:
     model, time = request.model, request.time
     assert time is not None
@@ -202,7 +202,7 @@ def _times(
         row = domain.row
         name = model.domains.addresses[row]
         for field in ("spf_delay", "decision_delay"):
-            if field == "spf_delay" and name in proposed_spf:
+            if field == "spf_delay" and name in missing_spf:
                 put(field, name, None, False, required=True)
             elif _stated(model.domains, row, field):
                 put(
@@ -501,6 +501,10 @@ def failure_over_time(
             "ambiguous-failure",
             "The supplied elements do not identify one exact set of failures",
         )
+    missing_spf = {change.address for change in spf_changes}
+    # Model binds the SPF timer when asking an Open/R question. Use the same
+    # temporary defaults to recognize a written question with a missing timer.
+    lookup = prepared.model if missing_spf else model
     for other in table.addresses:
         other_row = table.row(other)
         if (
@@ -509,7 +513,7 @@ def failure_over_time(
         ):
             continue
         try:
-            old = ask(model, other)
+            old = ask(lookup, other)
         except Refused:
             continue
         assert old.time is not None
@@ -520,7 +524,7 @@ def failure_over_time(
         ):
             if old.demands.drawn_scales or old.demands.profiles:
                 continue
-            times = _times(old)
+            times = _times(old, missing_spf=missing_spf)
             return TimeQuestion(
                 other,
                 True,
@@ -537,8 +541,7 @@ def failure_over_time(
                 ),
             )
 
-    proposed_spf = {change.address for change in spf_changes}
-    times = _times(prepared, proposed_spf=proposed_spf)
+    times = _times(prepared, missing_spf=missing_spf)
     if horizon is None:
         # An absent propagation reading contributes no estimate. Ask uses the
         # model's own delay checks when the selected routing protocol needs it.

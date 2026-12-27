@@ -50,7 +50,8 @@ Call `netlab.check_failure_over_time(model, proposal)` to check a new proposal
 in NetLab-Sim before saving. A provisional check uses zero for a blank
 `spf_delay`. After filling in the delay in the draft, prepare and check the
 proposal again, then save the checked edits and run the named question. An
-existing matching question opens with its own timings and needs no check.
+existing matching question opens with its own timings and marks any required
+blank `spf_delay`. Fill it in before running that question.
 
 The proposal lists the timing facts in the model's time unit, including
 router defaults and the selected horizon. Change timers in the model YAML.
