@@ -23,6 +23,7 @@ Overview has a row for each metric and a column for each variant of the study, u
 ## Growth and cost
 - Growth shows how far the traffic can grow and which links limit it, if the study has a question Traffic growth limit. Click the largest scale to open the network at it. A run keeps only the totals of the next scale, which no longer fits.
 - Above the limits stands what the capacity of a variant adds to the baseline, and at what cost. The added limit needs the same question, and the cost needs equipment with prices.
+- If a cost for each added Gb/s is not established, its tooltip says what is missing: a price, a question or its answer. If it says that the traffic was rounded by two steps, the gain can come from the rounding alone. Set one Step under Units in the model, for example the smaller of the two, and run the study again. The page then gives the cost, or says that there is no gain.
 ## Comparing two runs
 - Compare with in Overview puts the numbers of another run under those of this run, and its own table and dashed curves beside them. Variants are matched by value and type.
-- The difference stands in brackets only where both runs answer the same question with the same seeds, units, traffic and time horizon. Otherwise the page gives the reason.
+- The difference stands in brackets only where both runs answer the same question with the same seeds, units, traffic and time horizon. Otherwise the page gives the reason. A difference with the note Traffic rounded by can partly come from the rounding, as Compare with in Results explains.
