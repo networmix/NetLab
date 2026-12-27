@@ -133,7 +133,7 @@ export function createWork(host, app) {
       forms.close();
       if (at.join("/") !== (state().at ?? "")) desk.go(at);
     },
-    onLayer: ({ color, hidden }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() }, { replace: true }),
+    onLayer: ({ color, hidden, stacked }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() || null, stacked: stacked ? "1" : null }, { replace: true }),
     edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.close(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
   });
   desk.compare = createCompare(desk);
@@ -261,6 +261,7 @@ export function createWork(host, app) {
     page.classList.toggle("with-outline", beside === "outline");
     page.classList.toggle("with-text", beside === "yaml");
     map.layer(now.color === "none" ? null : now.color);
+    map.overlays({ hidden: now.hide?.split(",") ?? [], stacked: now.stacked === "1" });
     map.diagram(now.view === "diagram");
     map.open(now.at ? now.at.split("/") : []);
     check.start();
