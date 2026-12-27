@@ -1,8 +1,12 @@
 """What the page of a study asks of the workspace: the runs of a project, and two of them."""
 
+from threading import Event
+from time import sleep
+
 import pytest
 
 from netlab import _screen_cache, write_plan
+from netlab_ui import workspace as workspace_module
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_variants import linked_study
 
@@ -119,6 +123,48 @@ def test_missing_foreign_and_damaged_records_say_so(project):
     found = rows()
     assert found["wide-10"]["status"] is None
     assert found["thin-10"]["status"] == "completed"
+
+
+def test_an_answer_about_the_rows_so_far_is_given_while_others_are_read(
+    project, monkeypatch
+):
+    """Rows that are ready one after another do not keep the page without numbers."""
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    read, inspect = workspace._read_screen_row, workspace_module.inspect
+    first, second = Event(), Event()
+
+    def read_in_turn(entry, report):
+        if entry.name == "wide-10":
+            assert second.wait(30)
+        row = read(entry, report)
+        if entry.name == "thin-10":
+            first.set()
+        return row
+
+    def answer_late(operation, *values, **options):
+        """The other row is ready before the answer about the first one."""
+        reply = inspect(operation, *values, **options)
+        if operation == "screen_view" and not second.is_set() and values[2]:
+            second.set()
+            workspace._screen_reader.join(timeout=60)
+        return reply
+
+    monkeypatch.setattr(workspace, "_read_screen_row", read_in_turn)
+    monkeypatch.setattr(workspace_module, "inspect", answer_late)
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    workspace.screen_variants({})
+    assert first.wait(30)
+    while not workspace._screen_rows:
+        sleep(0.01)
+    reply = workspace.screen_variants({})
+    assert reply["progress"] == {"ready": 1, "total": 2, "running": True}
+    assert second.is_set()
+    assert workspace.screen_variants({})["progress"] == {
+        "ready": 2,
+        "total": 2,
+        "running": False,
+    }
 
 
 def test_a_run_of_no_project_file_is_refused(project):

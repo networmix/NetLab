@@ -332,6 +332,19 @@ class _ScreenState:
     def identity(self) -> tuple[str, str | None, bool]:
         return self.snapshot, self.plan, self.running
 
+    def grown_to(self, later: _ScreenState) -> bool:
+        """Whether ``later`` has the same study and only more of its rows."""
+        return (
+            self.running
+            and (self.plan, self.expected, self.report, self.plan_receipts)
+            == (later.plan, later.expected, later.report, later.plan_receipts)
+            and all(
+                name in later.summaries
+                and row["revision"] == later.summaries[name]["revision"]
+                for name, row in self.summaries.items()
+            )
+        )
+
     @property
     def progress(self) -> dict:
         return {
@@ -804,7 +817,7 @@ class Workspace:
         revision: str | None = None,
         cancellation: object = None,
         *,
-        case_check: Callable[[], None] | None = None,
+        case_check: Callable[[], object] | None = None,
         abandoned: Callable[[], bool] | None = None,
         remember_open: bool = False,
         prepare: Artifact | None = None,
@@ -1260,7 +1273,12 @@ class Workspace:
                 reader.join(_CASE_WAIT_POLL if abandoned else None)
         archived = state is previous
 
-        def check_current() -> None:
+        def check_current() -> bool:
+            """Refuse an answer about other records. Say if it has all that are ready.
+
+            An answer about the rows so far holds while more of them are read.
+            Otherwise nobody would get one before the last row.
+            """
             if project is not self._project or (
                 archived and previous is not self._screen_previous
             ):
@@ -1283,7 +1301,10 @@ class Workspace:
                         state.identity != current.identity
                         or state.unavailable != current.unavailable
                     ):
+                        if state.grown_to(current):
+                            return False
                         raise _ScreenSelectionChanged()
+            return True
 
         with self._changed:
             if request.get("snapshot") not in (None, state.snapshot):
@@ -1319,10 +1340,11 @@ class Workspace:
                 readers=self._screen_readers,
             )
         with self._changed:
-            check_current()
+            latest = check_current()
             self._check_screen_artifacts(project, state)
             if (
-                not prepare
+                latest
+                and not prepare
                 and not archived
                 and state.summaries
                 and "page" not in request
@@ -1667,7 +1689,7 @@ class Workspace:
         project: ProjectFiles,
         request: dict,
         state: _ScreenState,
-        check_current: Callable[[], None],
+        check_current: Callable[[], object],
         abandoned: Callable[[], bool] | None,
         *,
         prepare: bool = False,

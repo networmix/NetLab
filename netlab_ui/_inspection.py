@@ -8,6 +8,7 @@ import os
 import pickle
 import re
 import tempfile
+from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict
 from functools import partial
@@ -949,6 +950,9 @@ class ScreenReaders:
         self._changed = Condition()
         self._idle: list[_WarmReader] = []
         self._active = 0
+        # Requests in the order they came. Without it the next row of a study takes a
+        # worker as soon as the last one is read, and the page waits for all rows.
+        self._waiting: deque[object] = deque()
         self._closed = False
 
     def exchange(
@@ -967,14 +971,20 @@ class ScreenReaders:
             return self._closed or closing()
 
         with self._changed:
-            while True:
-                _check_closing(stopping)
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise _view_timeout(seconds)
-                if self._active < self._workers:
-                    break
-                self._changed.wait(min(remaining, 0.1))
+            place = object()
+            self._waiting.append(place)
+            try:
+                while True:
+                    _check_closing(stopping)
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise _view_timeout(seconds)
+                    if self._active < self._workers and self._waiting[0] is place:
+                        break
+                    self._changed.wait(min(remaining, 0.1))
+            finally:
+                self._waiting.remove(place)
+                self._changed.notify_all()
             self._active += 1
             index = next(
                 (i for i, reader in enumerate(self._idle) if reader.memory == memory),
