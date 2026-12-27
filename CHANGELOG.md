@@ -131,11 +131,9 @@ and with `random_failures` over time.
 
 #### Workspace
 
-- **Opening an example**. Run notices and their actions follow the open project.
-  The new example reports its own results, and the workspace explains when an
-  active run needs to finish before another project can open. When a different
-  tab opens a project, you can discard your unsaved changes or keep editing the text
-  as a new model in that project.
+- **Another project**: all tabs of the workspace show one project, and while a run is
+  going, no other can be opened. If a different tab opens one, you can discard your
+  unsaved changes or keep editing the text as a new model in that project.
 - **New pages**: **Model** takes the place of the text editor with its preview, **Run** in
   the header that of the batch panel, and **Results** opens a record or a plan. Study, Case
   and Tables have been rebuilt, and Run is a new page for one run over time. The
@@ -152,7 +150,6 @@ and with `random_failures` over time.
 - **Run options** selects the questions of a single model. The file of a study says itself
   which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.
-- **Table exports** use filenames that name the table.
 - **Models over 2 MiB** are checked and can be run without opening their text.
 - **Maps** use spherical Mercator, also in the JSON of the geographic views, in place of an
   equal-area projection. Routes follow great-circle arcs, and the scale bar holds for the
@@ -271,9 +268,9 @@ and with `random_failures` over time.
 
 - **Failure of a static answer over time**: **Simulate** in Case follows one failure of a
   placement through detection, new routes and their installation. In Python
-  `failure_over_time` prepares the question and `check_failure_over_time` checks it in
-  NetLab-Sim before the model is saved. See [follow a static failure over
-  time](docs/time_runs.md#follow-a-static-failure-over-time).
+  `failure_over_time` prepares the question, for one failure or for all of the placement,
+  and `check_failure_over_time` checks it in NetLab-Sim before the model is saved. See
+  [follow a static failure over time](docs/time_runs.md#follow-a-static-failure-over-time).
 - **Steps of the recovery**: with `TimeSelection(recovery=True)` a record keeps the changes
   to forwarding tables and the steps that led to them. Python reads from it the table of a
   node at an instant, and the traffic and loss before and after each convergence.
@@ -304,7 +301,8 @@ and with `random_failures` over time.
 - **Map from Census data**: the step `geography_from_census` has all its settings on the
   Model page. **Build the map** shows the step that it has reached and can be stopped, and
   later checks use the map until its settings change. This build has up to 600 seconds and
-  12 GiB, also in a run.
+  12 GiB, also in a run. If the packages of `netlab[geography]` are missing, the page gives
+  the command that installs them.
 - **Results** gives the answer of every question as `netlab run` prints it, with each limit
   that some case breaks, and lists the failures by the traffic that they lose. A question
   with drawn demand lists its draws. For a plan, the page lists the rows with their states.
@@ -313,16 +311,23 @@ and with `random_failures` over time.
   lost, which limits the case breaks, how much the failure counts and which others lose as
   much, and finds any object of the network. The network without failures opens at the
   largest scale of a `max_scale` question, with the links that hold it.
+  When a demand needs several simultaneous forwarding updates to recover,
+  each of those routers counts it.
 - **Simulate** asks for the times that the model lacks, says of each value whether it is an
   example, from the model or entered, and lists the lines of the file that will change
   before it saves them. Undo restores the text.
 - **Run** has the lost traffic of a run over time and divides it by failed element, node, AS
   or demand for the chosen interval. Maintenance shows the work, its stages and what it
   waited for.
-- **Study** can show the runs of one seed on every tab, draw single seeds in Distribution,
-  choose one of several questions, and set a second run beside the first. **Compare with**
-  can also open a second plan, choose its question and variant, and put compatible readings
-  together. Each plan retains its own readings for other questions and variants.
+- **Study** can show the runs of one seed on every tab, draw single seeds in Distribution
+  and choose one of several questions. A plan without metrics shows what each run delivers
+  and loses.
+- **Two studies side by side**: **Compare with** sets a second study beside the first. It
+  says what differs between the networks and gives a difference where the questions, the
+  seeds and the traffic are the same, or else the reason why there is none. See [See what a
+  change of the network gives](ui/README.md#see-what-a-change-of-the-network-gives).
+- **Results and their model**: the pages of a result name the model that was run and can
+  run it again.
 - **Tables** pages through large studies, sets any axis of the study as columns and says
   how each total was calculated and which readings or records are missing. **Link loads** has
   the traffic and the open capacity of each direction in each case.
@@ -351,13 +356,13 @@ and with `random_failures` over time.
   a study plan under another report, for example with another baseline, and marks the result
   `post_hoc`. `netlab.metrics.catalog` lists the readings with their labels and the
   direction that is better. See [Read the result](docs/studies.md#read-the-result).
-- **Readings of an answer**: `netlab.answer_readings` reads descriptive quantities from
-  static and timed answers, including for plans without metrics.
+- **Readings of an answer**: `netlab.answer_readings` reads the main quantities of any
+  answer, such as the traffic delivered and lost in the worst case, without metrics. See
+  [The readings of a question](docs/python.md#the-readings-of-a-question).
 - **Variants side by side**: `netlab.views.variants_view` gives the medians and effects of
   `compare`, the curve of the available bandwidth and the loss by failed elements for each
-  variant of a study, for all seeds or one. It can set a second run beside it, also one with
-  other units. See [Read Study, Tables and
-  Case](docs/python.md#read-study-tables-and-case).
+  variant of a study, for all seeds or one. It can [set a second study beside the
+  first](docs/python.md#set-a-second-study-beside-the-first).
 - **Studies with missing records**: `read_study` checks a saved study and keeps missing,
   foreign and damaged rows with their reasons, and `compare` uses the pairs that there are.
   `study_changes` compares the saved rows and settings of a study with its current file.
@@ -384,11 +389,6 @@ and with `random_failures` over time.
   site](docs/python.md#the-network-by-site).
 
 ### Fixed
-
-- **Census setup**. Model gives the installation command as soon as the user
-  chooses Map from Census data if the optional modules are missing.
-- **Study and Results**. Growth leaves out readings that the study never asked
-  for. Results capitalizes its own opening words and keeps the spelling of names.
 
 - **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
   Python and the screens with an error. Text now rounds them, and `--json` has the whole
@@ -424,6 +424,8 @@ and with `random_failures` over time.
   one entry declares and the record also has a static question.
 - **Random failures in the list of runs**: a run whose links failed only after its
   start was shown as `No failure`.
+- **Name of a CSV file**: the table of runs that a study over time opens with was saved as
+  `cases.csv`.
 - **Median of a time**: the table of a study dropped the fraction, so 270000.2 s read
   `270000`.
 - **Place of a refusal in a study**: a missing field was reported at `<records#1>` in

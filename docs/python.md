@@ -822,26 +822,24 @@ both of its ends.
 ### List failures and follow one over time
 
 `failures()` lists the failures of a `placement` or `loss_over_time` question with the
-greatest loss first, and says what the other questions answered. Each line in a
-question or placement study's `text` array has the words in `text`, a leading user
-name in `name` when present, and a `capitalize` flag for the screen. A placement
-study's `label` has the same fields when the study has a heading. `broken` has the
-lines about limits that the answer breaks.
+greatest loss first, and says what the other questions answered. `failure()` opens one
+of them and `failure_moment()` shows the network at one time.
 
 `questions` and `lists`, the lists of failures, keep the order of the model file. If two
 lists have the same kind of failure, `apart` says what their questions ask differently,
 such as the scale of the demand. Without `question`, `list` is the first one that lost
 traffic. If none did, it is the first with failures.
 
-`failure()` opens one of the failures and `failure_moment()` shows the network at
-one time. A run over time joins the case of a placement if both questions offer the
-same by their definitions and the same elements fail. The demands, the seed of the
-draws and the time of the failure must be the same, and equal totals are not enough.
-Every placement that asks the same has the run. If several runs followed one case, the
-case takes one whose routes came to rest, if there is one, and prefers its own failure
-policy. `time` in `failure()` names the question, study and run that it took. An address
-with `run` always opens that run. One row then has the loss `during` and `after`
-convergence:
+A run over time joins the case of a placement if both questions offer the same by their
+definitions and the same elements fail. The demands, the seed of the draws and the time
+of the failure must be the same, and equal totals are not enough. Every placement that
+asks the same has the run. If several runs followed one case, the case takes one whose
+routes came to rest, before that one that recorded its loss, and before that one of its
+own failure policy. `time` in `failure()` names the question, the study and the run that
+it took. To open another of them, name it with `run` in place of `case`:
+`failure(question, study, run=...)` always reads that run.
+
+One row then has the loss `during` and `after` convergence:
 
 ```python
 from pathlib import Path
@@ -875,6 +873,23 @@ if __name__ == "__main__":
     )
     assert "blackhole" in [way["outcome"] for way in view["path"]["ways"]]
 ```
+
+In `time["last_updates"]`, each router counts the demands that needed its update
+to recover. NetLab keeps the other updates at that instant and walks the paths
+with the router's old table. If any branch still loses its route, the demand
+counts here. A full link does not count as a lost route.
+
+If no single update was necessary, NetLab looks for the first router whose
+update alone would have restored all paths. It checks routers from the source
+outward on the old paths, then on the new ones. If only a combination works,
+the first changed router in that order gets the demand. When the old tables
+already deliver all traffic, no router gets it. If `time["last_updates_overlap"]`
+is true, some demands needed several updates and appear in more than one row.
+
+`text` of a question, and of a study of a placement, is a list of lines. Each has its
+words in `text` and, if it begins with a name from the model, that name in `name`.
+`capitalize` says whether a page can begin the line with a capital letter, which would
+change the spelling of a name. `broken` has the lines about limits that the answer breaks.
 
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the
 end of the run, which differs if the demand changes with time. A loss that a run answers
@@ -1459,18 +1474,7 @@ traffic among the failed elements as
 [`losses`](#divide-the-loss-among-failures-and-traffic) does, over all rows of a
 variant. `extra_capacity` says what the capacity of one variant adds to another and at
 what cost. `pair` names the two as `before` and `after`. Without `before` it is the
-baseline. `other` takes a second study. Variants match by axis and typed coordinates.
-`other_question` and `other_variant` select what to show from the second study.
-A difference requires the same effective question and the same measured points, units,
-horizon and offered demand. If the demand differs, the response gives each study's
-offered amount and the reason it omits the difference. With no declared metrics,
-each question shows descriptive readings from the published answers.
-
-`netlab.answer_readings(outcome)` gives the quantities used for the descriptive
-summary of a question. Each entry has a `study`, `state`, `basis` and `case` that
-identify the measurement, a `complete` flag and a `values` map of exact quantities.
-A timed entry also gives its `covered` interval and `horizon`. An unavailable
-quantity is `None`. A question without an answer gives an empty list.
+baseline. `other` sets [a second study](#set-a-second-study-beside-the-first) beside it.
 
 The losses, `availability` and `sources` are of one question. `questions` lists those
 that the study can show, and `question` with its `failures` chooses one of them. Without
@@ -1484,6 +1488,111 @@ own.
 answer of Study has ready requests for both. The two functions take a `load` function
 that opens a run by the digest of its record. `ScreenConflict` means that the snapshot
 or a record in the request has changed.
+
+### Set a second study beside the first
+
+To see what a change of the model gives, run the study on both versions and pass the
+second one as `other`. Here the second version has a spare link of 2 Gb/s:
+
+```bash
+mkdir -p build/cli
+sed 's/links: {/links: {spare: {ends: [A, B], capacity: 2}, /' \
+  docs/examples/study/capacity.yaml > build/cli/spare.yaml
+netlab run docs/examples/study/capacity.yaml --output-dir build/cli/before
+netlab run build/cli/spare.yaml --output-dir build/cli/after
+```
+
+```python
+from netlab import read_run, read_study
+from netlab.views import ScreenStudy, variants_view
+
+
+def opened(path):
+    study = read_study(path)
+    return ScreenStudy.from_runs(
+        [read_run(row.path) for row in study.rows if row.status == "ready"],
+        expected=[row.row for row in study.rows],
+        report=study.plan.report,
+    )
+
+
+before = opened("build/cli/before/capacity.plan.json")
+after = opened("build/cli/after/spare.plan.json")
+for metric in variants_view(before, other=after)["other"]["metrics"]:
+    for one in metric["variants"]:
+        change = one["difference"]["text"] if one["comparable"] else one["reason"]
+        print(one["variant"]["value"], one["text"], change)
+```
+
+```text
+8 10 ×0.8
+10 12 ×0.8333
+16 12 ×1
+```
+
+With the spare link the variant of 8 Gb/s delivers 10 Gb/s. The difference is that of
+the first study from the second, so 8 of 10 Gb/s is `×0.8`.
+
+A variant matches the one with the same value of the same type. For this the baselines of
+both studies must be on the same axis, or both studies have none. There is a difference
+only if the two answers mean the same: their questions have the same definition, whatever
+their names are, and the same points were measured in one unit, with one horizon and with
+the same offered demand. Otherwise `comparable` is false and `reason` says what differs.
+If it is the demand, `offered` has the total of each pair of rows. A second study with
+only one variant, such as a single record, stands beside every variant of the first one,
+also without a match.
+
+The rest of the `other` answer is about the second study itself. `questions` lists what
+it can show and `matching` those with the definition of the first study's question.
+`other_question` and `other_variant` in the call choose from its questions and variants.
+`declared_metrics` has its own medians, and `separate_availability` the curves that
+cannot be drawn on the scale of the first study.
+
+If a plan declares no metrics, the answer has the [readings](#the-readings-of-a-question)
+of each row in place of medians, in `descriptive` for `study` and in `descriptions` for
+`other`. `paired` has those that can be compared, and `reading_notes` says why others
+cannot.
+
+The networks themselves are compared only if you pass `network_changes`. It gets the
+`model_digest` of two rows and returns a dictionary with the `total` number of changes,
+one with the reason under `unavailable`, or `None` if the comparison is not ready yet.
+`network_differences` groups the pairs of rows by what differs. Without this function
+nothing in the answer says whether the networks are equal.
+
+### The readings of a question
+
+`netlab.answer_readings(outcome)` reads the main quantities of an answer. It needs no
+metrics and solves nothing. For the first row of the study above it gives what the
+network delivers and loses:
+
+```python
+from netlab import answer_readings, read_run
+
+run = read_run("build/cli/before/capacity-1.run.json")
+for reading in answer_readings(run["placed"]):
+    values = {name: one["exact"] for name, one in reading["values"].items()}
+    print(reading["basis"], values)
+```
+
+```text
+healthy {'offered': '12/1', 'delivered': '8/1', 'lost': '4/1'}
+```
+
+Each entry names the failure `study` and its maintenance `state`, and `basis` says what
+was read: the `healthy` network, the `worst` case or, for a question over time, the
+`first_incomplete` run, if one stopped early. `case` is the index of that case or run.
+`values` depends on the type of the question:
+
+| Question | `values` |
+|---|---|
+| `placement`, `replay` | `offered`, `delivered` and `lost` traffic |
+| `max_flow` | `flow`, without a `case` |
+| `max_scale` | `scale`, with a `note` that says how the search ended |
+| `loss_over_time` | `lost_volume`, `worst_loss`, `time_with_loss` and `convergence`, with the `covered` interval and the `horizon` beside them |
+
+Each value has its `unit` and is `None` if the record does not have it. `complete` is
+false if some case has no answer, if the run did not cover its window, or if the search
+did not establish the largest scale. A question without an answer gives an empty list.
 
 ### Build a server on these functions
 

@@ -35,14 +35,19 @@ def _digest(value: object) -> str:
 
 
 def cause_key(causes: Iterable[Mapping[str, Any]]) -> tuple[str, ...]:
-    """The failed elements and effects of a draw, whatever its records are named."""
+    """The failed elements and effects of a draw, whatever its records are named.
+
+    An element that several records fail at once is there once.
+    """
     return tuple(
         sorted(
-            json.dumps(
-                {key: value for key, value in cause.items() if key != "failure"},
-                sort_keys=True,
-            )
-            for cause in causes
+            {
+                json.dumps(
+                    {key: value for key, value in cause.items() if key != "failure"},
+                    sort_keys=True,
+                )
+                for cause in causes
+            }
         )
     )
 

@@ -135,9 +135,8 @@ At 150 kb/s the network delivers everything after any of the failures. At 306 kb
 average available bandwidth is 94%, and in 90% of the cases about 80% of the traffic or
 more arrives. These are medians of the five seeds.
 
-**Baseline** chooses the variant with which the others are compared, seed by seed, and
-**Compare with** sets the numbers of another run beside them. The other tabs depend on what
-the study asks:
+**Baseline** chooses the variant with which the others are compared, seed by seed. The
+other tabs depend on what the study asks:
 
 | Tab | Shows | Needs |
 | --- | --- | --- |
@@ -154,6 +153,29 @@ cases, with and without the cut.
 
 While a study is running, its pages show the runs that are ready. If you stop it, the
 finished runs stay.
+
+### See what a change of the network gives
+
+To compare two versions of a network, run the same study on both. In the ARPANET study,
+choose **Save a copy** in the file menu, raise the **Capacity** of the links ILLINOIS –
+MIT and ILLINOIS – UTAH from 50 to 100 kb/s in the copy and run it. Then open the first
+study and choose the second under **Compare with**.
+
+**Overview** says what differs between the networks, here `capacity of 2 links`, and
+**Differences by row** names the runs. Below each median stands that of the second study,
+with the difference of the first study from it in brackets. The larger links help at 306
+kb/s: in 90% of the cases 84.0% of the traffic or more arrives, and 79.8% without them.
+At 150 kb/s nothing was lost before either. In the chart the dashed curves are those of
+the second study. Below the comparison it has a table of its own, where **Its question**
+and **Its variant** choose what to show.
+
+There is a difference only between answers that mean the same. The questions can have
+different names, but must have the same definition, and the runs need the same seeds,
+units and offered traffic. Otherwise the page gives the reason, with both amounts if the
+traffic differs. Variants match by their value. Both studies must therefore vary the same
+field, and either both have a baseline or neither. If a plan has no metrics, the page
+shows the traffic that each run offers, delivers and loses, without failures and in the
+worst case.
 
 ## Large networks and studies
 
@@ -174,10 +196,14 @@ that run open here like any others.
 ## Reopen and share results
 
 Every run gets a new `results-…` folder beside the model, and earlier results are never
-replaced. Give `netlab ui` a project directory, a model or a record to open it. With the
-directory you can go on from a result to its model. If you open a single record, the
-workspace cannot reach the files around it and shows its source as **On disk
-unavailable**.
+replaced. Give `netlab ui` a project directory, a model or a record to open it.
+
+The pages of a result name the model that was run in the header, and its tooltip has the
+path of the record. From there you can go on to the model with **Model**, or press
+**Run** to run it as it is now, with your changes if it is open in the editor. The
+workspace finds the model by the path in the record. If you used `netlab run`, open the
+directory in which you started the command. If you open a single record, the workspace
+cannot reach the files around it and shows its source as **On disk unavailable**.
 
 A model can use libraries and recorded forwarding tables from other files of the project.
 Choose them under **Libraries and results…** in the file menu. If an input has changed
@@ -185,9 +211,12 @@ since a run, Results, Study and Case say so. They show the difference between th
 versions if the record has the text of the input. Each version can have up to 128 KiB, and
 both together 4000 lines.
 
-The address in the browser names the record, the case and the moment on the screen. It
-works as long as the session does. Its `revision` identifies the record: if the file has
-been replaced, the page says so and offers **Show current records**.
+The address in the browser names what is on the screen: the record, the case or the run
+over time, the moment, and in **Study** also the second study and the choices above the
+tabs. It works as long as the session does. Its `revision` identifies the record, and
+`versus_revision` that of the second study: if the file has been replaced, the page says
+so and offers **Show current records**. If several runs over time followed the same
+failure, an address with `run` opens exactly that run.
 
 To share a result, send the record, and for a study the plan together with all of its
 records. To prove later that a study is unchanged, keep the digest of its plan separately
@@ -203,7 +232,7 @@ and [compare with it](../docs/study_plan.md#compare-after-restart).
 | **Simulate** | | [`failure_over_time`](../docs/time_runs.md#follow-a-static-failure-over-time) |
 | Study and its claims | [`netlab compare PLAN RECORDS`](../docs/study_plan.md#compare-after-restart) | [`compare`](../docs/studies.md#read-the-result) |
 | Study, Tables, CSV | [`netlab screens`](../docs/cli.md#export-the-study-tables-and-cases) | [`study_view`, `table_view`](../docs/python.md#read-study-tables-and-case) |
-| **Compare with** | [`netlab diff BEFORE AFTER`](../docs/cli.md#compare-two-runs-after-an-edit) | [`diff`](../docs/python.md#compare-two-result-directories) |
+| **Compare with** | [`netlab diff BEFORE AFTER`](../docs/cli.md#compare-two-runs-after-an-edit) | [`variants_view`](../docs/python.md#set-a-second-study-beside-the-first), [`diff`](../docs/python.md#compare-two-result-directories) |
 
 The screens show rounded numbers. JSON and Python have the exact fractions.
 

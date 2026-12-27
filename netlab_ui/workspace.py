@@ -3094,8 +3094,11 @@ class Workspace:
 
     def preview_file(self, body: object, *, inspection: object = None) -> dict:
         """Check a saved file as it is, also one that is too large for the editor."""
-        request = _body(body, {"id", "revision"}, _AUXILIARY)
-        with self._reading(inspection) as stop:
+        request = _body(body, {"id", "revision"}, _AUXILIARY | {"background"})
+        background = request.get("background", False)
+        if type(background) is not bool:
+            raise WorkspaceError("The background field must be true or false.")
+        with self._reading(inspection, background=background) as stop:
             with self._changed:
                 project = self._project
                 entry = self._entry(request["id"], "model", "recipe")
@@ -3240,7 +3243,10 @@ class Workspace:
         )
 
     def preview_over_time(self, body: object, *, inspection: object = None) -> dict:
-        """Say what a draft needs to follow one failure of a question over time."""
+        """Say what a draft needs to follow a question over time.
+
+        Without ``causes`` that is every failure of the question.
+        """
         return self._time_question("over_time", body, inspection)
 
     def check_over_time(self, body: object, *, inspection: object = None) -> dict:
@@ -3259,15 +3265,16 @@ class Workspace:
         if isinstance(body, dict):
             _text(body.get("question"))
             _text(body.get("name"))
-            _items(body.get("causes"), MAX_CAUSES)
+            if "causes" in body:
+                _items(body["causes"], MAX_CAUSES)
             if "record" in body:
                 reference = _body(body["record"], {"id", "revision"})
                 _text(reference["revision"], limit=128)
         return self._inspect_draft(
             body,
             operation,
-            frozenset({"record"}),
-            frozenset({"question", "causes", "name"}),
+            frozenset({"record", "causes"}),
+            frozenset({"question", "name"}),
             inspection=inspection,
             **limits,
         )

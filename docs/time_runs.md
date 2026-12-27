@@ -169,9 +169,9 @@ each time study.
 ## Follow a static failure over time
 
 A placement gives the loss after all routers have adapted to a failure.
-`failure_over_time` turns one failure of a placement into a `loss_over_time` question,
-so that you also see what is lost until then. **Simulate** in the workspace does the
-same.
+`failure_over_time` turns one failure of a placement, or all of them, into a
+`loss_over_time` question, so that you also see what is lost until then. **Simulate** in
+the workspace does the same.
 
 The model has to say how long the routers take. This example cuts link `bd`, over which
 half of 10 Gb/s flows. A router notices the cut after 1 s, computes new routes 2 s later
@@ -215,6 +215,23 @@ failures start at time zero and last through the run. The question copies the de
 selection of the placement, with its wildcards, and offers these demands at constant
 rates.
 
+Without the third argument, one question follows every failure of the placement. It
+names the same failure policies, and if the placement draws its failures, it has the
+same `iterations` and `seed`. A failure that is drawn several times is simulated once:
+
+```python
+from netlab import failure_over_time
+
+proposal = failure_over_time(model, "cut")
+print(proposal.question, proposal.runs)
+```
+
+`runs` is the number of failures to simulate, and the time of the simulation grows with
+it. When the answers are in one record, `RunExplorer.failures` puts each run beside its
+static case, by what failed. `during` in a row, the loss before the new routes, needs the
+delivery, so run the model with `TimeSelection(delivery=True)`. If NetLab-Sim refuses one
+of the runs, the whole question has no answer.
+
 The answer is a `TimeQuestion`:
 
 - `question` is the name of the question, and `exists` says whether the model already
@@ -224,6 +241,10 @@ The answer is a `TimeQuestion`:
   the element, `field` a single field of it if there is one, and `after` the value. In a
   grouped section, each group along the address contains another section of the same
   kind.
+- `runs` counts the failures that the question follows, each in a run of its own. Each
+  failure policy adds one run without failures. If several sets of causes lead to one
+  static case, each set has its own run. `timed` in a row of `RunExplorer.failures` is
+  true when all of them have run, and `timed_sets` counts them.
 - `times` lists every time that the simulation uses, in the unit of the model, with the
   defaults of the routers and the horizon. `stated` says whether the model states it.
 
@@ -232,7 +253,7 @@ routing, installation, controller and propagation are estimated to take, plus th
 for which forwarding must stay quiet. It is rounded up to a whole unit and is at least
 one second. With BGP the estimate allows a decision at each AS hop, and with Open/R it
 includes the timers for reporting a port and for withdrawing a route if the cut splits
-the network. A run that reaches its horizon before forwarding settles has the status
+the network. A question with several failures runs for the longest estimate. A run that reaches its horizon before forwarding settles has the status
 `deadline_exceeded`.
 
 If a routing domain needs an `spf_delay` that the model does not state, the proposal has
