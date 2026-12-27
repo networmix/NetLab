@@ -1240,6 +1240,9 @@ def test_inspect_names_the_option_that_fits_the_question(tmp_path, capsys):
     source, record = tmp_path / "both.yaml", tmp_path / "both.run.json"
     source.write_text(yaml.safe_dump(document), encoding="utf-8")
     main(["run", str(source), "--output-dir", str(tmp_path)])
+    saved = netlab.read_run(record).time_outputs
+    assert saved.delivery and saved.recovery
+    assert saved.loads is False and saved.tables_at == ()
     capsys.readouterr()
     for question, option, advice in (
         ("timed", ["--case", "0"], "Use --timeline"),

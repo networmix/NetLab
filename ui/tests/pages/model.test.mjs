@@ -5,8 +5,17 @@ import { createCheck } from "../../../netlab_ui/static/pages/model/check.js";
 import { chosenFiles, filesNamed, readWith } from "../../../netlab_ui/static/pages/model/inputs.js";
 import { amount, scaledAmount } from "../../../netlab_ui/static/pages/model/parts.js";
 import { pathOf } from "../../../netlab_ui/static/pages/model/record.js";
+import { settings, standard } from "../../../netlab_ui/static/pages/model/run.js";
 import { loose } from "../../../netlab_ui/static/pages/model/values.js";
 import { readObject, writeObject } from "../../../netlab_ui/static/pages/model/work.js";
+
+test("an ordinary run keeps delivery and recovery for selected time questions", () => {
+  const answer = { questions: [{ name: "/time", type: "loss_over_time" }, { name: "/still", type: "placement" }] };
+  assert.deepEqual(settings(answer, standard).settings.time_outputs, { delivery: true, recovery: true, tables_at: [] });
+  assert.deepEqual(settings(answer, { ...standard, questions: ["/still"] }).settings, {});
+  assert.deepEqual(settings(answer, { ...standard, delivery: false, recovery: false }).settings, {});
+  assert.deepEqual(settings({ ...answer, study: true }, standard), {});
+});
 
 test("what is selected goes into the address and back", () => {
   for (const object of [

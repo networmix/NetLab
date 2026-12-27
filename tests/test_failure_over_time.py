@@ -7,7 +7,15 @@ from fractions import Fraction
 import pytest
 from netlab_model import Refused, ask, build_model, model_document
 
-from netlab import TimeSelection, check_failure_over_time, failure_over_time, run
+from netlab import (
+    ModelJob,
+    TimeSelection,
+    check_failure_over_time,
+    failure_over_time,
+    run,
+    run_jobs,
+)
+from netlab.views import RunExplorer
 
 
 def _network(kind):
@@ -127,6 +135,68 @@ def test_time_question_matches_static_delivery_after_settling(kind):
         assert set(
             cap.amount for key, cap in case.open_capacities.items() if key[0] == "ab"
         ) == {Fraction(5)}
+
+
+def test_an_address_of_a_run_opens_that_run_and_a_case_says_which_it_took(tmp_path):
+    document = _network("physical")
+    document["failures"] = {
+        "one": {"links": "**", "any": 1},
+        "duct": {"physical": "duct"},
+        "cut": {"links": "ab"},
+    }
+    timed = {"type": "loss_over_time", "demands": "d", "horizon": 1000}
+    document["questions"] = {
+        # It ends before the routers have noticed the failure.
+        "aaa": timed | {"failures": "cut", "horizon": 1},
+        "both": timed | {"failures": ["cut", "one", "duct"]},
+        "fit": {"type": "placement", "demands": "d", "failures": ["one", "duct"]},
+    }
+    job = ModelJob(
+        "r",
+        document,
+        tmp_path / "r.run.json",
+        time_outputs=TimeSelection(delivery=True),
+        workers=1,
+    )
+    result = run_jobs([job])["r"]
+    explorer = RunExplorer(result)
+    addresses = [
+        (question, study, position)
+        for question in ("aaa", "both")
+        for study, found in enumerate(result[question].time_studies)
+        for position in range(len(found.runs))
+    ]
+    assert len(addresses) == 10
+    for question, study, position in addresses:
+        asked = {"question": question, "study": study, "run": position}
+        found = explorer.failure(**asked)
+        end = 1 if question == "aaa" else 1000
+        assert {name: found["time"][name] for name in asked} == asked
+        assert ({name: found[name] for name in asked}, found["case"]) == (asked, None)
+        assert found["time"]["end"] == end
+        moment = explorer.failure_moment(**asked, at="0")
+        assert moment["at"] == "0"
+        if question == "both" and found["row"]["causes"]:
+            assert found["time"]["settled"] is not None
+            settled = found["time"]["settled_at"]
+            assert explorer.failure_moment(**asked, at=settled)["at"] == settled
+        for place in (found["previous"], found["next"]):
+            assert place is None or (place["question"], place["study"]) in (
+                (question, study),
+                ("fit", 0),
+                ("fit", 1),
+            )
+
+    # A question without a run opens its own first run.
+    assert explorer.failure("both", 1)["time"]["question"] == "both"
+    # A static case takes the run that reached its end, of its own policy if it can.
+    for study, policy in enumerate(("one", "duct")):
+        rows = explorer.failures(question="fit", study=study)["list"]["rows"]
+        for row in rows:
+            time = explorer.failure("fit", study, case=row["case"])["time"]
+            assert time["question"] == "both" and time["settled"] is not None
+            assert result["both"].time_studies[time["study"]].name == policy
+            assert row["settled"] == time["settled"]
 
 
 def test_distinct_failure_gets_a_distinct_question_and_existing_names_are_kept():

@@ -1857,7 +1857,6 @@ questions:
             page.get_by_role("button", name="Run options").click()
             page.get_by_label("Time limit of one run").fill("")
             page.get_by_role("checkbox", name="moving", exact=True).uncheck()
-            page.get_by_role("checkbox", name="Delivered traffic over time").check()
             page.get_by_role("button", name="Use", exact=True).click()
             jobs_url = "**/api/v1/jobs"
             page.route(jobs_url, hold_job)
@@ -1868,7 +1867,14 @@ questions:
                 page.wait_for_timeout(50)
             assert len(pending) == 1
             page.goto(f"{address}#/results")
-            pending.pop().continue_()
+            request = pending.pop()
+            body = request.request.post_data_json
+            assert "time_outputs" not in body["model"]["settings"]
+            body["model"]["settings"]["time_outputs"] = {
+                "delivery": True,
+                "tables_at": [],
+            }
+            request.continue_(post_data=body)
             page.unroute(jobs_url, hold_job)
             banner = page.locator("div.notice")
             expect(banner).to_contain_text("Run refused.", timeout=JOB_WAIT)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property
 from itertools import islice
@@ -147,9 +147,21 @@ class Failure:
     static: Loss | None = None
     timed: Followed | None = None
     others: list[Followed] = field(default_factory=list)
-    """Runs of further questions with the same elements down."""
+    """The other runs with the same elements down."""
+    by_run: bool = False
+    """Whether ``timed`` is the run that somebody named, and not one chosen here."""
     stretch: Fraction | None = None
     """The path stretch that 99% of the delivered traffic stays within, if recorded."""
+
+    @property
+    def runs(self) -> tuple[Followed, ...]:
+        """All runs over time that followed this failure."""
+        return () if self.timed is None else (self.timed, *self.others)
+
+    def answered_by(self, run: Followed) -> Failure:
+        """This failure as one of its runs has it."""
+        others = [each for each in self.runs if each is not run]
+        return replace(self, timed=run, others=others, by_run=True)
 
     @property
     def demand_factors(self) -> Mapping | None:
@@ -402,6 +414,29 @@ def _join(listed: FailureList, failing: dict, timed: FailureList) -> bool:
     return complete
 
 
+def _choose_runs(listed: FailureList) -> None:
+    """Take for each static case the run that says the most, if several followed it.
+
+    That is one whose routes came to rest, that recorded its loss, or else that has the
+    failure policy of the case. Otherwise the first question of the record answers.
+    """
+    names = {
+        (one.question, one.study): one.run.study
+        for failure in listed.failures
+        for one in failure.runs
+    }
+    for one in listed.failures:
+        if one.others:
+            one.timed, *one.others = sorted(
+                one.runs,
+                key=lambda run: (
+                    run.settled is None,
+                    not run.recorded,
+                    names[run.question, run.study] != listed.name,
+                ),
+            )
+
+
 def gather(run: Run) -> list[FailureList]:
     """List the failures of all answered questions that say what is lost."""
     # The cost of the shortest path of each demand without failures, if it was kept.
@@ -429,6 +464,8 @@ def gather(run: Run) -> list[FailureList]:
         ]
         if not any(joined):
             apart.append(listed)
+    for one, _ in static:
+        _choose_runs(one)
     return [*(one for one, _ in static), *apart]
 
 

@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isLong, nameText, quantityText, timeText, timeTexts } from "../../netlab_ui/static/quantity.js";
+import { isLong, nameText, quantityText, readableQuantities, timeText, timeTexts } from "../../netlab_ui/static/quantity.js";
 
 const quantity = (exact, approx, unit = null) => ({ exact, approx, unit });
+
+test("readable quantities use one display unit without changing the original amounts", () => {
+  const volume = quantity("906549/1", 906549, ["Gb/s", "ms"]);
+  assert.deepEqual(readableQuantities([volume, quantity("3/2", 1.5, ["Gb/s", "s"]), null]),
+    ["907 Gb", "1.5 Gb", "–"]);
+  assert.deepEqual(volume, quantity("906549/1", 906549, ["Gb/s", "ms"]));
+  assert.deepEqual(readableQuantities([quantity("4900/1", 4900, "ms")]), ["4.9 s"]);
+  assert.deepEqual(readableQuantities([quantity("1/100", 0.01, "Gb/s")]), ["10 Mb/s"]);
+  assert.deepEqual(readableQuantities([quantity("4900/1", 4900, "ms"), quantity("350/1", 350, "ms")]),
+    ["4.9 s", "0.35 s"]);
+});
 
 test("units of volume and long times agree with the text of an answer", () => {
   assert.equal(quantityText(quantity("12/1", 12, ["Gb/s", "ms"]), "number", true), "12 Mb");
