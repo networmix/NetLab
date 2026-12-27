@@ -1499,7 +1499,10 @@ def _publish(
                 if problems:
                     raise PublicationError("; ".join(problems))
 
-    data = (json.dumps(record, allow_nan=False, separators=(",", ":")) + "\n").encode()
+    header_keys = ("schema", "row", "coordinates", "status")
+    header = {key: record[key] for key in header_keys}
+    data_record = {**header, **record}
+    data = (json.dumps(data_record, allow_nan=False, separators=(",", ":")) + "\n").encode()
     bytes_digest = _digest(data)
     if target is None:
 

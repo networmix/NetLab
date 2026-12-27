@@ -1135,3 +1135,31 @@ def test_sim_hint_runs_the_same_ungated_python_job(two_nodes, sim, tmp_path):
     assert cli["settings"] == python["settings"]
     assert cli["provenance"]["model"] == python["provenance"]["model"]
     assert cli["questions"] == python["questions"]
+
+
+def test_recovery_selection_is_checked_when_read(two_nodes, tmp_path):
+    settings = TimeSelection(delivery=True, recovery=True)
+    job = ModelJob(
+        "recovery",
+        two_nodes,
+        tmp_path / "recovery.run.json",
+        names=("timed",),
+        workers=1,
+        time_outputs=settings,
+    )
+    run_jobs((job,))
+    opened = read_run(job.output)
+    assert opened.time_outputs == settings
+    wire = json.loads(job.output.read_bytes())
+    assert tuple(wire)[:4] == ("schema", "row", "coordinates", "status")
+    answer = wire["questions"][0]["observation"]["document"]["answers"][0]
+    row = answer["result"]["studies"][0]["runs"][0]
+    initial = row["recovery"]["initial"][0]["routes"]
+    initial.append({**initial[0], "next_hops": []})
+    job.output.write_text(json.dumps(wire))
+    with pytest.raises(ValueError, match="Duplicate recovery route"):
+        read_run(job.output)
+    wire["schema"] = "netlab-run/7"
+    job.output.write_text(json.dumps(wire))
+    with pytest.raises(ValueError, match=r"expected a netlab-run/8 record.+Rerun the job"):
+        read_run(job.output)
