@@ -1526,8 +1526,6 @@ def test_timed_runs_start_with_the_greatest_loss(tmp_path):
     assert second["next"] is None
     # Each run follows one failure, so the page of a case shows it.
     assert not any("several_events" in row for row in first["rows"] + second["rows"])
-    asked = {one["question"]: one for one in variants_view(study)["study_questions"]}
-    assert "several_events" not in asked["timed"]
 
     exported = csv.DictReader(StringIO(table_view(study, **request, format="csv")))
     assert [row["loss (Gb)"] for row in exported] == ["8", "0"]
@@ -1535,6 +1533,39 @@ def test_timed_runs_start_with_the_greatest_loss(tmp_path):
         study, **request, table="runs", sort=[{"key": "loss", "order": "asc"}]
     )
     assert [row["case_ref"]["run_index"] for row in ascending["rows"]] == [1, 2]
+
+
+def test_each_row_says_whether_its_own_run_has_several_events(tmp_path):
+    source = tmp_path / "blend.yaml"
+    source.write_text("""
+units: {time: s, rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    A: {detection_time: 0, fib_update_time: 0, local_repair: false}
+    B: {detection_time: 0, fib_update_time: 0, local_repair: false}
+  links: {ab: {ends: [A, B], capacity: 10, delay: 0}}
+domains:
+  net: {nodes: '**', spf_delay: 0, forwarding: {routing: shortest_paths, admission: none}}
+demands: {d: {source: A, destination: B, rate: 8}}
+failures: {cut: {links: ab}}
+questions:
+  timed:
+    type: loss_over_time
+    demands: d
+    horizon: 30
+    outages: [{failures: cut, start: 0, end: $end}]
+study: {vars: {design: {lasting: {end: 100}, repaired: {end: 12}}}}
+""")
+    jobs = read_study_file(source, output_dir=tmp_path).jobs
+    runs = [
+        _publish(job, _run_job(job)) for job in (replace(j, workers=1) for j in jobs)
+    ]
+    study = ScreenStudy.from_runs(runs)
+    for table in ("runs", "case_summary"):
+        rows = table_view(study, selection={"question": "timed"}, table=table)["rows"]
+        assert {
+            (row["variant_label"], row.get("several_events", False)) for row in rows
+        } == {("design lasting", False), ("design repaired", True)}
 
 
 def test_failure_combination_is_distinct_from_participant_exposure(tmp_path):
@@ -2494,8 +2525,6 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
     assert all(row["several_events"] for row in table["rows"])
     kept = unpack_summary(json.loads(json.dumps(pack_summary(study.rows[0]))))
     assert kept.observations == study.rows[0].observations
-    asked = {one["question"]: one for one in variants_view(study)["study_questions"]}
-    assert asked["timed"]["several_events"]
     assert not {tab["key"]: tab["available"] for tab in table["tables"]}["demands"]
     (failure,) = answer["failure_kinds"]
     assert failure["kinds"] == ["cut"]
