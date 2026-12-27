@@ -830,9 +830,287 @@ study:
             expect(price).to_have_value(re.compile(r"^3,?000$"))
             expect(price).to_be_focused()
     print(
-        "PASS Change opens the optic price after the metric check at both widths",
+        "PASS Change opens the optic price and keeps its focus through the metric check at both widths",
         flush=True,
     )
+
+
+IMMEDIATE_MODEL = """\
+units: {rate: Gb/s}
+network:
+  nodes: {A: {}, B: {}}
+  links: {ab: {ends: [A, B], capacity: $cap}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {flow: {source: A, destination: B, rate: 10}}
+failures:
+  mix:
+    modes:
+      - {weight: 50, failures: [{links: ab}]}
+      - {weight: 50, failures: [{nodes: B}]}
+      - {weight: 25, failures: [{nodes: A}]}
+questions:
+  delivery: {type: placement, demands: flow, failures: mix, iterations: 3, seed: 1}
+components:
+  Spare: {capex: 42, power: 2}
+study:
+  metrics: [delivered]
+  placement: delivery
+  vars:
+    design: {Small: {cap: 100}, Large: {cap: 200}}
+"""
+
+
+def check_model_immediate_edit(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path, action: str
+) -> None:
+    project = root / f"immediate-{action}"
+    project.mkdir()
+    model = IMMEDIATE_MODEL
+    if action == "undo-typing":
+        others = "".join(
+            f"  {name}: {{type: placement, demands: flow}}\n"
+            for name in ("backup", "reserve")
+        )
+        model = model.replace("components:\n", others + "components:\n")
+    original = "".join(
+        line.replace("\n", "\r\n") if number % 2 == 0 else line
+        for number, line in enumerate(model.splitlines(keepends=True))
+    ).rstrip("\r\n")
+    file = project / "model.yaml"
+    address = {"kinds": "failures/mix", "undo-typing": "questions/delivery"}.get(
+        action, "components/Spare"
+    )
+    pattern = "**/api/v1/preview/metrics"
+
+    def exercise(page: Page, width: int) -> None:
+        page.set_viewport_size({"width": width, "height": 844})
+        status = page.locator("footer.status")
+        expect(status).to_contain_text("No errors")
+        card = page.locator(".model .side")
+        undo, redo = button(page, "Undo"), button(page, "Redo")
+        routes: list[Route] = []
+
+        def source() -> str:
+            return page.evaluate("""async () => {
+                const {EditorView} = await import('/static/editor-deps.js');
+                const {sourceText} = await import('/static/editor-line-endings.js');
+                const state = EditorView.findFromDOM(document.querySelector('.cm-editor')).state;
+                return sourceText(state, state.doc.toString());
+            }""")
+
+        def delete_kind(name: str) -> None:
+            kind = card.locator("fieldset").filter(
+                has=page.locator("legend").filter(has_text=re.compile(rf": {name}$"))
+            )
+            button(kind, "Delete this kind").click()
+
+        def duplicate() -> None:
+            button(card, "Actions").click()
+            page.get_by_role("menuitem", name="Duplicate", exact=True).click()
+
+        def component(name: str) -> None:
+            expect(card.get_by_role("textbox", name="Name", exact=True)).to_have_value(
+                name
+            )
+
+        def wait_checked() -> None:
+            expect(status).not_to_contain_text("Checking")
+            expect(status).not_to_contain_text(re.compile(r"\b[1-9]\d* errors?\b"))
+
+        def take_request(expected: str) -> Route:
+            for _ in range(120):
+                if routes:
+                    break
+                page.wait_for_timeout(50)
+            assert routes, "the metrics request did not reach the server route"
+            route = routes.pop(0)
+            assert route.request.post_data_json["text"] == expected
+            return route
+
+        def release(expected: str) -> None:
+            route = take_request(expected)
+            with page.expect_response(re.compile(r"/api/v1/preview/metrics$")) as reply:
+                route.continue_()
+            assert reply.value.ok
+            reply.value.body()
+
+        assert source() == original
+
+        def hold(route: Route) -> None:
+            routes.append(route)
+
+        page.route(pattern, hold)
+        try:
+            with page.expect_request(re.compile(r"/api/v1/preview/metrics$")) as asked:
+                if action == "kinds":
+                    delete_kind("ab")
+                elif action == "undo-typing":
+                    button(card, "Actions").click()
+                    page.get_by_role("menuitem", name=re.compile("^Delete question")).click()
+                    sheet = page.get_by_role("dialog", name=re.compile("^Delete question"))
+                    if sheet.is_visible():
+                        button(sheet, "Delete").click()
+                else:
+                    duplicate()
+            first = source()
+            if action == "undo-typing":
+                assert "delivery:" not in first and "placement: delivery" not in first
+                open_yaml(page)
+                editor = page.locator(".cm-content")
+                editor.press("ControlOrMeta+End")
+                page.keyboard.insert_text("\n# temporary comment")
+                assert "# temporary comment" in source()
+                undo.click()
+                assert source() == first
+                expect(page.locator("[data-action=run]")).to_be_disabled()
+                release(first)
+                wait_checked()
+                amended = source()
+                assert "placement: backup" in amended
+                assert "temporary comment" not in amended
+                expect(page.locator("[data-action=run]")).to_be_enabled()
+                redo.click()
+                assert "temporary comment" in source() and "placement: backup" in source()
+                undo.click()
+                assert source() == amended
+                undo.click()
+                assert source() == original
+                redo.click()
+                assert source() == amended
+                print(f"PASS Undo and Redo keep the right report bindings at {width} px", flush=True)
+                return
+            if action == "save":
+                assert "Spare-2:" in first
+                run = page.locator("[data-action=run]")
+                save = button(page, "Save")
+                expect(run).to_be_disabled()
+                expect(save).to_be_enabled(timeout=3000)
+                page.locator("[data-action=file]").click()
+                expect(
+                    page.get_by_role("menuitem", name="Save a copy", exact=True)
+                ).to_be_enabled()
+                page.keyboard.press("Escape")
+
+                # The server reads this revision now. The browser receives the reply after Save.
+                route = take_request(first)
+                reply = route.fetch()
+                try:
+                    assert reply.ok
+                    with page.expect_response("**/api/v1/save") as saved:
+                        save.click()
+                    assert saved.value.ok
+                    assert file.read_bytes() == first.encode("utf-8")
+                    expect(status.get_by_text("Saved", exact=True)).to_be_visible()
+                    expect(status).to_contain_text("Checking")
+                    expect(run).to_be_disabled()
+                finally:
+                    route.fulfill(response=reply)
+                wait_checked()
+                expect(status.get_by_text("Not saved", exact=True)).to_be_visible()
+                amended = source()
+                assert amended != first, "metrics did not complete the saved edit"
+                assert (
+                    amended.partition("\nstudy:")[0] == first.partition("\nstudy:")[0]
+                )
+                assert file.read_bytes() == first.encode("utf-8")
+                print(
+                    f"PASS Save writes the visible text while metrics are pending at {width} px",
+                    flush=True,
+                )
+                return
+            if action == "undo":
+                undo.click()
+                assert source() == original
+                release(asked.value.post_data_json["text"])
+                wait_checked()
+                assert source() == original, (
+                    "the held reply brought back the duplicate after Undo"
+                )
+                assert "Spare-2:" in first
+                expect(undo).to_be_disabled()
+                expect(redo).to_be_enabled()
+                expect(
+                    card.get_by_role("textbox", name="Name", exact=True)
+                ).to_have_count(0)
+                redo.click()
+                assert source() == first
+                release(first)
+                wait_checked()
+                assert source() != first, (
+                    "Redo did not resume the metrics for the duplicate"
+                )
+                undo.click()
+                assert source() == original
+                print(f"PASS pending duplicate undo at {width} px", flush=True)
+                return
+            if action == "kinds":
+                assert "failures: [{links: ab}]" not in first, (
+                    "first deletion is still pending"
+                )
+                assert "failures: [{nodes: B}]" in first
+                delete_kind("B")
+                second = source()
+                assert "failures: [{nodes: B}]" not in second
+                assert "failures: [{nodes: A}]" in second
+                expect(card.locator("fieldset")).to_have_count(1)
+            else:
+                assert "Spare-2:" in first, "first duplicate is still pending"
+                component("Spare-2")
+                page.evaluate(
+                    "location.hash = location.hash.replace('Spare-2', 'Spare')"
+                )
+                component("Spare")
+                duplicate()
+                component("Spare-3")
+                second = source()
+                assert "Spare-2:" in second and "Spare-3:" in second
+
+            release(first)
+            # Keep the second reply past CodeMirror's usual history grouping delay.
+            page.wait_for_timeout(600)
+            release(second)
+            wait_checked()
+            amended = source()
+            assert amended != second, "the test needs a change to the metric bindings"
+            assert amended.partition("\nstudy:")[0] == second.partition("\nstudy:")[0]
+            undo.click()
+            assert source() == first
+            undo.click()
+            assert source() == original
+            expect(undo).to_be_disabled()
+            redo.click()
+            assert source() == first
+            redo.click()
+            assert source() == amended
+            print(
+                f"PASS immediate {action} with exact undo and redo at {width} px",
+                flush=True,
+            )
+        finally:
+            for route in routes:
+                route.continue_()
+            page.unroute(pattern, hold)
+
+    def stale_drawing(path: str, status: int, body: str) -> bool:
+        # The drawing queued behind metrics may carry the revision from before Save.
+        return (
+            path == "/api/v1/preview/drawing"
+            and status == 409
+            and error_code(body) == "conflict"
+        )
+
+    for width in WIDTHS:
+        file.write_bytes(original.encode("utf-8"))
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"immediate-{action}-{width}",
+            project,
+            touch=width == 390,
+            allow_refusal=stale_drawing if action == "save" else None,
+            address=f"/#/model?file=model.yaml&left=none&select=record:{address}",
+        ) as page:
+            exercise(page, width)
 
 
 def check_model_warning_places(
@@ -4322,6 +4600,15 @@ SECTIONS = {
     "model-words": check_model_words,
     "model-short-cable": check_model_short_cable,
     "model-optic-price": check_model_optic_price,
+    "model-immediate-kinds": lambda *args: check_model_immediate_edit(*args, "kinds"),
+    "model-immediate-duplicates": lambda *args: check_model_immediate_edit(
+        *args, "duplicates"
+    ),
+    "model-immediate-undo": lambda *args: check_model_immediate_edit(*args, "undo"),
+    "model-immediate-undo-typing": lambda *args: check_model_immediate_edit(
+        *args, "undo-typing"
+    ),
+    "model-immediate-save": lambda *args: check_model_immediate_edit(*args, "save"),
     "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
     "model-frame": check_model_frame,

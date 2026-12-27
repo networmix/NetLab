@@ -146,19 +146,23 @@ export function createWork(host, app) {
   cut.append(stepName, showWhole);
 
   const off = new Set();
-  let metricEdit = null, metricBindings = {};
-  const source = createSource(textHost, (said, own, history) => {
+  const pendingMetrics = new Set();
+  let metricsWanted = null, metricsReading = null, metricBindings = {};
+  const source = createSource(textHost, (said, kind) => {
     if (!ready) return;
+    if (metricsWanted && (kind === "typing" || kind === "edit")) pendingMetrics.add(said);
     // The page knows where its own change puts the record of the panel, and nobody knows it of another one.
-    if (!own) {
-      if (!history && off.size) {
+    if (["typing", "undo", "redo"].includes(kind)) {
+      if (kind === "typing" && off.size) {
         const old = chosenMetrics(new Draft(draft.text));
         for (const metric of chosenMetrics(new Draft(said))) if (!old.includes(metric)) off.delete(metric);
       }
       sayLost(giveBack());
     }
     draft.edit(said);
-    forms.close();
+    if (kind !== "amend") forms.close();
+    if (pendingMetrics.has(said)) readMetrics();
+    else metricsWanted = null;
     check.start(150);
     app.refresh();
   }, () => giveBack().length > 0, restored => {
@@ -178,6 +182,36 @@ export function createWork(host, app) {
   async function metricsFor(next) {
     const { answer, issues } = await check.metrics(next.file);
     return { available: answer?.metrics, problem: issues?.[0]?.message };
+  }
+
+  const metricsKey = () => keyOf({ ...question(), row: undefined, upto: null });
+
+  /** Only the newest text gets its report suggestions. The edit and its card are already on the page. */
+  function readMetrics() {
+    pendingMetrics.add(source.text);
+    metricsWanted = { key: metricsKey(), draft: source.draft };
+    if (metricsReading) return;
+    metricsReading = Promise.resolve().then(readNewestMetrics);
+  }
+
+  async function readNewestMetrics() {
+    try {
+      while (metricsWanted) {
+        const asked = metricsWanted;
+        const { available } = await metricsFor(asked.draft);
+        if (asked.key !== metricsWanted?.key) continue;
+        if (asked.key !== metricsKey()) { readMetrics(); continue; }
+        pendingMetrics.delete(asked.draft.origin);
+        metricsWanted = null;
+        if (!available) continue;
+        metricBindings = available;
+        const amended = new Draft(asked.draft.origin);
+        suggestMetrics(amended, available, off);
+        source.amend(amended, (before, after) => {
+          if (pendingMetrics.has(before)) pendingMetrics.add(after);
+        });
+      }
+    } finally { metricsReading = null; app.refresh(); }
   }
 
   async function suggest(next) {
@@ -223,25 +257,19 @@ export function createWork(host, app) {
     get onMap() { return map.level.mappable && !["diagram", "settings"].includes(state().view); },
     /** Changes the text. `apart` marks the old card stale. `after` runs once the edit is in the draft. */
     edit(change, { apart = false, after } = {}) {
-      if (metricEdit) {
-        const mine = draft.opening, turn = given;
-        return metricEdit.then(() => mine === draft.opening && turn === given ? desk.edit(change, { apart, after }) : false);
-      }
       const current = source.draft, next = new Draft(current.origin), result = change(next);
       if (!next.changes || result?.problem) return result;
-      const apply = () => { commit(next, apart); after?.(); return result; };
-      if (!reportChanged(current, next)) return apply();
-      const mine = draft.opening, turn = given;
-      metricEdit = checkEdit(async () => {
-        await suggest(next);
-        if (mine !== draft.opening || turn !== given || next.origin !== source.text) return false;
-        return apply();
-      }).finally(() => { metricEdit = null; });
-      return metricEdit;
+      const suggest = reportChanged(current, next);
+      commit(next, apart);
+      after?.();
+      if (suggest && !metricsWanted) { readMetrics(); app.refresh(); }
+      return result;
     },
     async chooseMetric(metric, enabled) {
-      if (metricEdit) await metricEdit;
-      const current = source.draft, mine = draft.opening, old = chosenMetrics(current);
+      const mine = draft.opening;
+      if (metricsWanted) await metricsReading;
+      if (mine !== draft.opening) return { problem: text.moved };
+      const current = source.draft, old = chosenMetrics(current);
       if (old.includes(metric) === enabled) return {};
       let available = metricBindings;
       const apply = async binding => {
@@ -267,8 +295,11 @@ export function createWork(host, app) {
       return alternatives.length ? { alternatives, apply } : { problem: text.metricChoice.unavailable };
     },
     async changeBinding(path, value) {
-      if (metricEdit) await metricEdit;
-      const current = source.draft, next = new Draft(current.origin), mine = draft.opening, turn = given;
+      const mine = draft.opening, turn = given;
+      if (metricsWanted) await metricsReading;
+      if (turn !== given) return false;
+      if (mine !== draft.opening) return text.moved;
+      const current = source.draft, next = new Draft(current.origin);
       if (value === undefined) next.remove(path); else next.put(path, value);
       if (!next.changes) return null;
       const problem = await checkEdit(async () => {
@@ -301,7 +332,7 @@ export function createWork(host, app) {
     /** Makes a change when NetLab accepts it, else says why not. `renamed` is the path in the drawing that the object of the card has then. */
     async change(change, { renamed = null, apart = false } = {}) {
       // The change is made for the network on the page, which may be that of an earlier text.
-      if (check.waiting || metricEdit) return text.wait;
+      if (check.waiting || metricsWanted) return text.wait;
       const current = source.draft, before = current.origin, mine = draft.opening, from = state().select, turn = given, next = new Draft(before);
       let problem = change(next)?.problem;
       if (!problem) {
@@ -397,7 +428,7 @@ export function createWork(host, app) {
   desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [], length: ways.length };
   /** Whether a field of the panel has a value that is not in the text. */
   const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
-  const place = () => app.place, seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || unfinished(), changed: () => app.refresh(), place });
+  const place = () => app.place, seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || metricsWanted !== null || unfinished(), changed: () => app.refresh(), place });
   // A save needs only the whole text and its file, so that a person can always keep their work.
   const written = () => ({ text: draft.text, id: draft.id, opening: draft.opening }), kept = createSeen({ holds: written, unfinished: () => seen.acting || halfway(), changed: () => app.refresh(), place, itself: () => ({ text: draft.text, read: null }) });
   const building = createBuilding(app.request, question, { changed: () => paint(), done: () => check.again() });
@@ -616,6 +647,8 @@ export function createWork(host, app) {
       // The same file was read again, and its records can stand elsewhere.
       if (ready && shownFile === file) sayLost(giveBack());
       ready = false;
+      pendingMetrics.clear();
+      metricsWanted = null;
       source.open(draft.text, json() ? "json" : "yaml", recording());
       ready = true;
       desk.view = modelView(emptyAnswer(), new Draft(""));
@@ -729,7 +762,7 @@ export function createWork(host, app) {
       const readings = new Map([...counts, ...otherTotals]);
       const shown = capacities.slice(0, 3), more = capacities.length - shown.length;
       const openTotals = event => showEditTotals([...capacities, ...otherTotals], event.currentTarget);
-      const checking = check.waiting || changing > 0 || valid && desk.partial && !built.has(row);
+      const checking = check.waiting || changing > 0 || metricsWanted !== null || valid && desk.partial && !built.has(row);
       const good = valid && !checking && desk.checked && !desk.partial && built.size >= desk.view.rows.length - 1 && [...built.values()].every(issue => !issue);
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const needsMap = unbuilt(refusals), before = needsMap ? text.census.before : text.status.before;
