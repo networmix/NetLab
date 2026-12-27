@@ -262,6 +262,65 @@ def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path):
     )
 
 
+def test_time_proposal_compares_the_text_it_will_use_with_the_record(tmp_path):
+    model = _MODEL | {
+        "units": {"rate": "Gb/s", "time": "s", "resolution": 0.0009765625},
+        "rules": [
+            {
+                "nodes": "**",
+                "set": {
+                    "detection_time": 1,
+                    "fib_update_time": 1,
+                    "local_repair": False,
+                },
+            }
+        ],
+        "domains": {
+            "all": _MODEL["domains"]["all"]
+            | {
+                "spf_delay": 0.5,
+                "forwarding": {"routing": "shortest_paths", "admission": "none"},
+            }
+        },
+        "demands": {"d": _MODEL["demands"]["d"] | {"rate": 2}},
+    }
+    original = write_model(build_model(model), compact=True)
+    path = tmp_path / "model.json"
+    path.write_text(original)
+    record = tmp_path / "r.run.json"
+    run_jobs((ModelJob("r", path, record, workers=1),), inputs=(path,))
+    cause = {"failure": "any", "effect": "down", "element": {"link": "one"}}
+    with closing(open_workspace(tmp_path)) as workspace:
+        files = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
+        source = workspace.source({"id": files[path.name]})
+        ref = {"id": files[record.name]}
+        ref["revision"] = workspace.screen_inputs(ref)["revision"]
+        request = {
+            "id": files[path.name],
+            "revision": source["revision"],
+            "text": original,
+            "question": "q",
+            "causes": [cause],
+            "name": "model",
+            "record": ref,
+        }
+        assert workspace.preview_over_time(request)["input_changes"] == []
+        edited = original.replace('"rate":2', '"rate":8')
+        assert edited != original
+        prepared = request | {"text": edited}
+        (change,) = workspace.preview_over_time(prepared)["input_changes"]
+        assert change["recorded"] == [f"sha256:{digest(original.encode())}"]
+        assert change["current"] == f"sha256:{digest(edited.encode())}"
+        assert change["basis"] == "Draft"
+        assert '"rate":2' in change["diff"] and '"rate":8' in change["diff"]
+        assert workspace.check_over_time(prepared)["input_changes"] == [change]
+        with pytest.raises(WorkspaceError, match="records changed") as error:
+            workspace.preview_over_time(request | {"record": ref | {"revision": "old"}})
+        assert error.value.code == "record_changed"
+        assert workspace.screen_inputs(ref)["changes"] == []
+        assert path.read_text() == original
+
+
 def test_a_missing_spf_delay_is_asked_for_and_the_check_is_a_request_of_its_own(
     tmp_path,
 ):

@@ -32,13 +32,15 @@ async function page(text, held) {
     if (path === "/jobs") return {};
     if (path === "/preview/over-time/check") { checked.push(body.text); return {}; }
     const exists = body.text.includes("timed:"), required = body.text.includes("spf_delay") ? [] : [spf];
-    return { question: "timed", exists, study: body.text.includes("study:"), required, times: [], changes: exists ? [] : added };
+    const read = { inputs: body.inputs ?? [], libraries: [], results: [] };
+    return { question: "timed", exists, study: body.text.includes("study:"), required, times: [], changes: exists ? [] : added, read, input_changes: held.inputChanges ?? [] };
   };
   const once = async (path, body, { signal } = {}) => {
     if (path === "/save" || path === "/jobs") tried.push(path);
     if (path === held.busy) throw Object.assign(new Error("Busy"), { code: "busy" });
+    const captured = body.record ? { ...body, inputs: [version("t")] } : body;
     if (path === held.path) await new Promise((done, stop) => { waiting.push(done); signal?.addEventListener("abort", () => stop(signal.reason)); });
-    return answer(path, body);
+    return answer(path, captured);
   }, request = patient(once);
   const app = {
     draft, request, running: false, state: { record: "r.run.json", question: "static", case: "1" },
@@ -47,6 +49,7 @@ async function page(text, held) {
   };
   Object.assign(app, createSend({ request, draft, files: app.files, start: body => once("/jobs", body) }));
   const visit = createVisit(request), key = failureKey(app.state), sheet = () => document.body.children.at(-1);
+  visit.record = { id: "run", revision: "recorded" };
   const failure = { ask: { question: "static", causes: [] }, source: { id: "a", row: "a" }, still: () => key === failureKey(app.state) };
   await draft.open({ id: "a" }, "a.yaml", app);
   return {
@@ -90,6 +93,23 @@ const changes = {
 };
 /** What only the disk knows. The server compares the versions of the check before it writes or runs, and refuses. */
 const outside = { "file on disk": one => { one.disk.a.turn += 1; }, "library on disk": one => { one.disk.t.turn += 1; } };
+
+test("Simulate shows the source diff and pins before starting a run", async () => {
+  const diff = "--- Recorded\n+++ Draft\n-rate: 2\n+rate: 8\n";
+  const one = await page(filled, { inputChanges: [{
+    name: "a.yaml", recorded: ["sha256:0123456789"], current: "sha256:abcdef0123",
+    basis: "Draft", can_compare: true, diff,
+  }] });
+  await one.follow();
+  await turn();
+  const shown = one.sheet();
+  assert.match(shown.textContent, /a.yaml · Recorded 01234567 · Draft abcdef01/);
+  assert.equal(shown.querySelector("details").querySelector("pre").textContent, diff);
+  assert.deepEqual(one.sent, []);
+  await one.press();
+  assert.deepEqual(one.sent.map(([path]) => path), ["/jobs"]);
+  assert.deepEqual(one.sent[0][1].model.inputs, [{ id: "t", revision: "t1" }]);
+});
 
 for (const [name, action] of Object.entries(actions)) {
   const open = async held => { document.body.children.length = 0; const one = await page(action.text, { path: held ? action.path : null }); await action.start(one); return one; };

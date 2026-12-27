@@ -32,9 +32,21 @@ const short = sha256 => sha256.slice("sha256:".length, "sha256:".length + 8);
 const versions = ({ file, change, paired }) => [
   ...(paired ? [file.name] : []),
   change.name,
-  `Recorded ${change.recorded.map(short).join(", ")}`,
-  change.current === null ? "On disk unavailable" : `On disk ${short(change.current)}`,
+  `Recorded ${change.recorded.length ? change.recorded.map(short).join(", ") : "unavailable"}`,
+  `${change.basis ?? "On disk"} ${change.current === null ? "unavailable" : short(change.current)}`,
 ].join(" · ");
+
+/** The recorded and chosen input versions shown before an action on an answer. */
+export function launchInputVersions(changes) {
+  if (!changes.length) return "";
+  return element("section", { "aria-label": "Recorded input versions" },
+    element("p", { class: "note" }, "Inputs differ from the recorded calculation. This run uses the versions shown here."),
+    element("ul", { class: "input-versions-list" }, ...changes.map(change =>
+      element("li", {}, element("span", {}, versions({ change })),
+        change.comparison_too_large ? element("span", {}, "Too large to compare") : "",
+        change.can_compare ? element("details", {}, element("summary", {}, "Compare versions"),
+          element("pre", { class: "input-diff" }, change.diff)) : ""))));
+}
 
 async function askInputs(visit, file, more) {
   try {

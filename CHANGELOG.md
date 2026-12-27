@@ -22,6 +22,9 @@ edits, each run is saved to a new directory, and time questions with
 - **Recorded inputs**. Results, Study and Case show which input files have
   changed since the calculation. A comparison is available when the record
   preserves the exact source text.
+- **Simulate from Case** compares the source text and selected input versions
+  with the recorded calculation before asking to save or start the run. It
+  reuses the recorded libraries and external results and names missing inputs.
 
 - **Run**. Read the loss chart and event volumes over whole convergence periods.
   The breakdown by failed elements, AS, nodes or demands follows the time selection.
