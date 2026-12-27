@@ -10,7 +10,7 @@
 // loads (compute them), late (find the demands that miss a limit of the delay), find (words to look for in the tables), all (every demand that loses traffic), above (the
 // address of the page above, such as a table of a study).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
-import { enterCard } from "../../frame/focus.js";
+import { enterCard, nameCard } from "../../frame/focus.js";
 import { readAddress } from "../../frame/address.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tupleKey } from "../../identity.js";
@@ -425,6 +425,11 @@ export function mount(host, app) {
   /** The time that the part below the tabs is of. The recovery of all demands is of the whole failure. */
   const said = now => known.failure.time && chosenTab(partsOf(known.failure), app.state) !== "demands" && known.moment.phase !== "before" ? [element("p", { class: "note moment" }, text.when.now(time(onAxis(now) - origin(), known.failure.units.time)))] : [];
 
+  function drawPanel(state, now) {
+    scene.panel.replaceChildren(...said(now), ...panel(state, now));
+    nameCard(scene.panel);
+  }
+
   function draw(state, now) {
     waits(false);
     const { failure, moment } = known, list = partsOf(failure);
@@ -435,7 +440,7 @@ export function mount(host, app) {
       scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures(), more());
       scene.phases.replaceChildren(phases(now));
       scene.parts.replaceChildren(tabs(app, "case", list, { label: text.parts }));
-      scene.panel.replaceChildren(...said(now), ...panel(state, now));
+      drawPanel(state, now);
     });
     timeline?.show(onAxis(now), known.update);
     drawMap(state);
@@ -622,7 +627,7 @@ export function mount(host, app) {
           else known.detailError = error.message;
         }
       }
-      keepFocus(host, () => scene.panel.replaceChildren(...said(now), ...panel(state, now)));
+      keepFocus(host, () => drawPanel(state, now));
     }
 
   }

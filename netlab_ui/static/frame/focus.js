@@ -13,7 +13,7 @@ let byKeys = false;  // Whether a person works with the keyboard: a key of `move
 let mark = null, page = () => null, ready = () => true, keeping = false;
 let tabbed = false;  // Tab was pressed and nothing has got the focus since: the person has left the page at its end.
 const left = new WeakMap();  // The mark of each page when a person went on to another one.
-let titles = 0;  // How many headings have an id by which their card is named.
+let titles = 0;  // How many cards are named by a heading.
 const origins = new WeakMap();  // What each card beside the page was opened from with the keyboard.
 
 const seen = node => node.isConnected && node.checkVisibility() && !node.closest("[inert]");
@@ -109,12 +109,14 @@ export function watchFocus(root, { shown, whole }) {
   return settle;
 }
 
-/** Names a card by the heading that a person sees, which can be a field with the name of the thing. */
-function entitle(card) {
-  const title = [...card.querySelectorAll("h1, h2, h3, input.title")].find(seen), field = title?.value;
+/** Names a card, each time that it is drawn, by its heading or by the field that has the name of the thing. */
+export function nameCard(card) {
+  const title = card.querySelector("h1, h2, h3, input.title"), field = title?.value;
   card.setAttribute("role", "group");
   if (field) card.setAttribute("aria-label", field); else card.removeAttribute("aria-label");
-  if (title && !field) card.setAttribute("aria-labelledby", title.id ||= `card-title-${++titles}`); else card.removeAttribute("aria-labelledby");
+  if (!title || field) { card.removeAttribute("aria-labelledby"); return; }
+  title.id ||= card.dataset.title ??= `card-title-${++titles}`;
+  card.setAttribute("aria-labelledby", title.id);
 }
 
 /** Moves the focus into a card that a person has opened with the keyboard, when `opened` resolves. */
@@ -122,9 +124,7 @@ export async function enterCard(card, opened) {
   const side = card.closest(".side"), keys = byKeys;
   if (!keys) origins.delete(side); else if (mark && mark.layer !== side) origins.set(side, mark);
   await opened;
-  if (!seen(card)) return;
-  entitle(card);
-  if (keys && !card.contains(document.activeElement)) stand(card).focus();
+  if (seen(card) && keys && !card.contains(document.activeElement)) stand(card).focus();
 }
 
 /** Gives the focus back to what a closed card was opened from, if it was opened with the keyboard. */

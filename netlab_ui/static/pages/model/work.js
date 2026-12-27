@@ -10,7 +10,7 @@
 //   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
 import { svgElement } from "../../dom.js";
 import { button, element, keepFocus, select } from "../../frame/controls.js";
-import { enterCard, leaveCard } from "../../frame/focus.js";
+import { enterCard, leaveCard, nameCard } from "../../frame/focus.js";
 import { createSeen } from "../../frame/seen.js";
 import { byCheck } from "../../frame/send.js";
 import { text as frameText } from "../../frame/text.js";
@@ -549,6 +549,7 @@ export function createWork(host, app) {
     };
     let lost = [];
     keepFocus(side, () => { if (same) lost = keepEntries(side, draw, { ...change, moved: "gone" in change }); else draw(); });
+    nameCard(side);
     sayLost(lost);
     if (!check.waiting) takeWaiting(side);
     side.scrollTop = top;

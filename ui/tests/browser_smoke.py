@@ -4369,6 +4369,8 @@ def walk_model(page: Page) -> None:
     expect(button(page, "Save")).to_be_disabled()
     expect(capacity).to_be_focused()
     copy_text(page, card, capacity)
+    # The card has been drawn again, with another heading.
+    expect(card).to_have_accessible_name("Madrid – Paris")
     tab_to(page, button(card, "Close"), "Shift+Tab")
     page.keyboard.press("Escape")
     expect(card).to_be_hidden()
