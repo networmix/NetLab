@@ -9,7 +9,7 @@
 - `⋯` beside a field removes its value, varies it between runs or shows its line.
 - When NetLab refuses a value, the problem is written at the field, and the part in the outline gets a red mark. The network from before the refused step stays on the screen.
 - A model with errors can be saved but not run.
-- “To check” in the status line counts settings that are allowed but look like a slip: a platform that is too small for its links, a node that sends more than its links carry, or a largest power below the typical power. They do not stop a run.
+- “To check” in the status line counts settings that are allowed but look like a slip: a platform that is too small for its links, a node that sends more than its links carry, a largest power below the typical power, or a cable shorter than the way between its ends. They do not stop a run.
 - Run saves the model first. Save a copy in the file menu keeps the present file and goes on in a new one.
 
 # Drawing a network {drawing}
@@ -52,7 +52,7 @@ If a kind has nothing to fail in one variant, for example links of a fabric in a
 - Lost traffic places the demands in every failure case and shows what is not delivered. Random cases and a random seed belong to a mix of failures.
 - Traffic growth limit finds the largest factor by which all demands can grow with nothing failed.
 - Maximum flow finds the most that fits between two groups of nodes.
-- Loss during recovery simulates the time from a failure to the new routes.
+- Loss during recovery simulates the time from a failure to the new routes. It needs the times of detection, routing and the FIB, and adding the question asks for them. Times… in its panel changes them later.
 - Finish by in a question over time is a deadline for its planned work. The results show how long before or after it the work was over, and with several runs the share that was in time.
 A question about lost traffic can take its traffic scale from a growth question: choose the name of the growth question as Traffic scale. Each design is then loaded up to its own limit.
 

@@ -16,6 +16,7 @@ import netlab_model
 from netlab_model import build_model, changes, read_document
 from netlab_topogen import builtin_steps, run
 
+from netlab import cable_routes
 from netlab.study_file import read_study_file
 from netlab_ui._drawing import drawing
 
@@ -51,9 +52,17 @@ def studied(text):
     return {"rows": rows}
 
 
+def routes(question):
+    model = built(question["text"])
+    found = cable_routes(model, question["source"], question["destination"])
+    return [route.cables for route in found]
+
+
 def answer(question):
     if isinstance(question, str):
         return drawing(built(question))
+    if isinstance(question, dict) and "source" in question:
+        return routes(question)
     if question == {"fields": True}:
         return [asdict(one) for one in netlab_model.fields()]
     if "study" in question:

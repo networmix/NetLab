@@ -1468,6 +1468,37 @@ def preview_sites(
     return _bounded({**sites.plain_view(demand, opened), "map": sites.map_view()})
 
 
+def cable_routes_view(model: Model, *, source: str, destination: str) -> dict:
+    """Show the cable alternatives as JSON, with a reading for each known length."""
+    from ._cable_routes import cable_routes
+
+    return {
+        "routes": [
+            {
+                "cables": route.cables,
+                "through": route.through,
+                "length": json_value(route.length),
+                "estimated": route.estimated,
+                "unknown": route.unknown,
+                "shared": route.shared,
+            }
+            for route in cable_routes(model, source, destination)
+        ]
+    }
+
+
+def short_elements(model: Model) -> list[dict]:
+    """List physical elements shorter than the distance between their ends.
+
+    Both ends need coordinates of their own or of the place around them. The
+    greatest difference comes first. ``text`` says it in words, in km.
+    """
+    from ._view_map import Geography
+    from .topology import topology
+
+    return Geography(Graph(topology(model))).conflicts
+
+
 def questions_view(model: Model) -> list[dict]:
     """List a prepared model's questions in run order, each with its type."""
     from netlab_model import question_order

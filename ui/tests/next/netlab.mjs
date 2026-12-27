@@ -53,6 +53,8 @@ export const studied = text => ask({ study: text });
 
 /** What differs between the models of two texts, as netlab_model.changes tells it, or { refused }. */
 export const compare = (before, after) => ask([before, after]);
+/** Cable sequences from the public SDK for the accepted draft. */
+export const cableRoutes = (text, source, destination) => ask({ text, source, destination });
 /** The network of a text that NetLab has to accept. */
 export async function accepted(text) {
   const seen = await check(text);

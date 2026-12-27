@@ -2,7 +2,8 @@
 // the question is and what it needs. Nothing is written before the person has seen it.
 import { button, dialog, element, form } from "../../frame/controls.js";
 import { Draft, addedLines } from "../../editing/draft.js";
-import { inputsOf, save } from "../model/save.js";
+import { inputsOf } from "../model/inputs.js";
+import { save } from "../model/save.js";
 import { time } from "../../metrics/values.js";
 import { text } from "./text.js";
 
@@ -51,7 +52,7 @@ export async function simulate(app, { ask, source }, title, visit) {
   let answer;
   try {
     const inputs = await visit(inputsOf(app, before, id, visit));
-    answer = await visit.request("/preview/over-time", { id, revision: draft.revision, text: before, inputs, name: source.row, ...ask });
+    answer = await visit.request("/preview/over-time", { id, revision: draft.revision, text: before, ...inputs, name: source.row, ...ask });
   } catch (error) {
     if (error.name === "AbortError") throw error;
     app.say(error.message, button(words.model, () => app.open("model", { file: draft.file })));
@@ -67,7 +68,7 @@ export async function simulate(app, { ask, source }, title, visit) {
       if (draft.id !== id || draft.text !== before) return words.moved;
       draft.edit(next.file);
       if (draft.changed) saved = await save(app, app);
-      await app.run({ [answer.study ? "study" : "model"]: { id, revision: saved.revision, inputs, ...answer.study ? {} : { settings } } },
+      await app.run({ [answer.study ? "study" : "model"]: { id, revision: saved.revision, ...inputs, ...answer.study ? {} : { settings } } },
         { page: "case", row: answer.study ? source.row : null, state: { question: answer.question } });
     } catch (error) {
       if (draft.id === id && draft.changed && draft.text === next.file) draft.edit(before);

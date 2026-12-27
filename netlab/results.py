@@ -250,14 +250,16 @@ def _issue_place(place: ModelPlace, rule: str) -> Place:
 
 
 def _issue(refusal: Refusal) -> Issue:
-    return {
+    issue: Issue = {
         "rule": refusal.rule,
         "message": refusal.message,
-        **({"args": dict(refusal.args)} if refusal.args else {}),
         "elements": list(refusal.elements),
         "missing_rule": refusal.missing_rule,
         "places": [_issue_place(place, refusal.rule) for place in refusal.places],
     }
+    if refusal.args:
+        issue["args"] = dict(refusal.args)
+    return issue
 
 
 def _warning_records(
@@ -1688,13 +1690,13 @@ class TimeRun:
     """
 
     _row: _Data = field(repr=False)
-    _model: Model = field(repr=False)
+    _owner_model: Model = field(repr=False)
     _loads: _LoadSource = field(default=_LoadSource("unknown"), repr=False)
     _campaigns: Sequence[_Data] = field(default=(), repr=False)
     _set_fields: Sequence[_Data] = field(default=(), repr=False)
     _finish_by: _Amount | None = field(default=None, repr=False)
     _ref: CaseRef | None = field(default=None, repr=False, kw_only=True)
-    _q: Fraction | None = field(default=None, repr=False, kw_only=True)
+    _rate_quantum: Fraction | None = field(default=None, repr=False, kw_only=True)
 
     @property
     def ref(self) -> CaseRef | None:
@@ -1748,7 +1750,7 @@ class TimeRun:
 
     @property
     def reason(self) -> str | _Data | None:
-        return named_gate(_facts(self._row["run"].get("reason")), self._model)
+        return named_gate(_facts(self._row["run"].get("reason")), self._owner_model)
 
     @property
     def covered(self) -> tuple[Quantity, Quantity]:
@@ -1916,7 +1918,7 @@ class TimeRun:
         """When each maintenance task worked and what it waited for."""
         from ._time_work import task_work
 
-        return task_work(self._row, self._model)
+        return task_work(self._row, self._owner_model)
 
     @property
     def finish(self) -> RunFinish | None:
@@ -1953,7 +1955,7 @@ class TimeRun:
         """
         from ._time_work import group_health
 
-        return group_health(self._row, self._model)
+        return group_health(self._row, self._owner_model)
 
     @property
     def loads(self) -> TimeLoads:
@@ -1973,7 +1975,7 @@ class TimeRun:
             if "read" in event:
                 event["read"] = Quantity(Fraction(source["read"]), unit)
             if "reason" in event:
-                event["reason"] = named_gate(event["reason"], self._model)
+                event["reason"] = named_gate(event["reason"], self._owner_model)
             events.append(event)
         return tuple(events)
 
@@ -2046,7 +2048,7 @@ def _time_study(
             model,
             source,
             *stated,
-            _q=q,
+            _rate_quantum=q,
             _ref=None
             if revision is None
             else CaseRef(

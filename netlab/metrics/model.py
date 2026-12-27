@@ -16,7 +16,7 @@ from .bandwidth import Availability, _availability
 from .path_stretch import PathDraw, PathObservation, latency_stretch
 
 if TYPE_CHECKING:
-    from ..results import Case, Delay, Outcome, Run, _StateTask
+    from ..results import Case, CaseCause, Delay, Outcome, Run, _StateTask
 
 BANDWIDTH_AVAILABILITY_VERSION = "3"
 
@@ -75,7 +75,7 @@ class WorstCase:
     study: str | None
     state: list
     case: int
-    causes: list[dict]
+    causes: list[CaseCause]
     scale: Fraction | None  # None: no scale fits
     stop_reason: str
 

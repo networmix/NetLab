@@ -395,12 +395,23 @@ def test_the_time_axis_shows_when_each_element_failed(closed):
     down = {"change": {"down": {"nodes": ["A"], "links": [], "edges": []}}}
     drop = {"change": {"drop": {"nodes": ["B"], "links": [], "edges": []}}}
     cut = {"failure": "cut", "effect": "drop", "element": {"node": "B"}}
+    last_position = closed._row["events"][-1]["position"]
     closed._row["events"] += [
-        {"instant": at, "element": {"node": name}, "kind": kind, "cause": cause, **more}
-        for at, name, kind, cause, more in (
-            (3600, "A", "failed", "defect", down),
-            (10800, "A", "repaired", "defect", {}),
-            (Fraction(34001, 3), "B", "outage_start", {"cause": cut}, drop),
+        {
+            "instant": at,
+            "position": position,
+            "element": {"node": name},
+            "kind": kind,
+            "cause": cause,
+            **more,
+        }
+        for position, (at, name, kind, cause, more) in enumerate(
+            (
+                (3600, "A", "failed", "defect", down),
+                (10800, "A", "repaired", "defect", {}),
+                (Fraction(34001, 3), "B", "outage_start", {"cause": cut}, drop),
+            ),
+            start=last_position + 1,
         )
     ]
     tracks = _track(closed)

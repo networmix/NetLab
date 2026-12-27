@@ -153,6 +153,7 @@ def test_directory_lists_only_supported_regular_entries(tmp_path):
     try:
         project = workspace.project_view()
         assert project["location"] == str(tmp_path)
+        assert "launch_file" not in project
         assert project["can_create_model"] is True
         assert [(item["name"], item["kind"]) for item in project["files"]] == [
             ("folder", "folder"),
@@ -179,6 +180,10 @@ def test_single_file_does_not_authorize_siblings(tmp_path):
     workspace = open_workspace(first)
     try:
         assert workspace.project_view()["location"] == str(first)
+        assert workspace.project_view()["launch_file"] == {
+            "name": "a.yaml",
+            "kind": "model",
+        }
         (entry,) = workspace.project_view()["files"]
         assert workspace.project_view()["can_create_model"] is False
         assert entry["name"] == "a.yaml"
@@ -192,6 +197,27 @@ def test_single_file_does_not_authorize_siblings(tmp_path):
                 }
             )
         assert not (tmp_path / "new.yaml").exists()
+    finally:
+        workspace.close()
+
+
+def test_open_a_list_as_a_read_only_input(tmp_path):
+    source = tmp_path / "links.csv"
+    contents = "source,target,capacity\nA,B,10\n"
+    source.write_text(contents, encoding="utf-8")
+    workspace = open_workspace(source)
+    try:
+        project = workspace.project_view()
+        assert project["launch_file"] == {"name": source.name, "kind": "input"}
+        (file,) = project["files"]
+        reply = workspace.source({"id": file["id"]})
+        assert reply["text"] == contents
+        assert reply["study"] is False
+        with pytest.raises(WorkspaceError):
+            workspace.save(
+                {"id": file["id"], "revision": reply["revision"], "text": "a"}
+            )
+        assert source.read_text(encoding="utf-8") == contents
     finally:
         workspace.close()
 
@@ -1087,7 +1113,8 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
         workspace.close()
 
 
-def test_a_row_in_the_background_gives_way_to_a_question(tmp_path):
+@pytest.mark.parametrize("ask", ["draw", "save"])
+def test_a_row_in_the_background_gives_way_to_a_question(tmp_path, ask):
     workspace = open_workspace(tmp_path)
     started, stopped = Event(), []
 
@@ -1105,7 +1132,12 @@ def test_a_row_in_the_background_gives_way_to_a_question(tmp_path):
         assert refused.value.code == "busy"
         assert not stopped
         text = "network: {nodes: {A: {}}}\n"
-        assert workspace.preview_drawing({"text": text})["nodes"]
+        if ask == "draw":
+            assert workspace.preview_drawing({"text": text})["nodes"]
+        else:
+            prefix = workspace.project_view()["new_model_prefix"]
+            body = {"name": "new.yaml", "text": text, "new_model_prefix": prefix}
+            assert workspace.save(body)["text"] == text
         assert stopped == [True]
     finally:
         thread.join(20)
@@ -1126,6 +1158,25 @@ def test_a_drawing_has_the_warnings_of_its_model(tmp_path):
             1,
             "power_max",
         )
+    finally:
+        workspace.close()
+
+
+def test_a_drawing_warns_of_a_cable_shorter_than_the_way_between_its_ends(tmp_path):
+    text = (
+        "physical:\n"
+        "  a: {attrs: {lat: 40, lon: -100}}\n"
+        "  b: {attrs: {lat: 40, lon: -94}}\n"
+        "  cable: {ends: [a, b], length: 1}\n"
+        "network: {nodes: {A: {location: /a}, B: {location: /b}}}\n"
+    )
+    workspace = open_workspace(tmp_path)
+    try:
+        view = workspace.preview_drawing({"text": text})
+        (warning,) = view["warnings"]
+        assert warning["message"].startswith("cable: length 1 km, but its ends are 51")
+        assert warning["place"]["source"] == view["source"]
+        assert warning["place"]["line"] == 4
     finally:
         workspace.close()
 

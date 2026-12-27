@@ -111,6 +111,23 @@ and the healthy reference is the network at the mean demand.
 
 ### Link a case to the physical network
 
+`cable_routes(model, source, destination, limit=4)` suggests routes between physical
+place addresses. Each `CableRoute` has the ordered `cables` and intermediate places
+(`through`). The length uses the model's length unit. When a cable has no stated
+length, the function uses the great-circle distance if both ends have coordinates
+and lists the cable in `estimated`. If a cable has neither form of evidence,
+`unknown` lists it and the route length is `None`.
+
+The function sorts by the number of unknown lengths, the number of estimates, then
+length. It searches for the best route and for the best route that avoids each of
+its cables in turn. For each returned route, `shared[i]` lists cables that also occur
+in route `i`. The entry for the route itself is empty.
+
+For JSON, `netlab.views.cable_routes_view(model, source=..., destination=...)`
+returns the same paths in `routes`, with `exact`, `approx` and `unit` for each
+known length. The local workspace accepts the same endpoints and the draft's
+source revision, text, inputs and optional row at `POST /api/v1/preview/routes`.
+
 `topology(model, case=case)` shows how a case affects the physical network. For the
 [shared-duct example](../README.md#run-and-build-models-from-the-command-line), take the
 cut with `cut = read_run("records/shared.run.json")["duct-cut"].cases[1]` and call
@@ -1347,6 +1364,8 @@ wire, `default` a value obtained through a model rule, and `unknown` a missing
 reading. A node's geographic position gives its origin when known.
 Each domain lists its resolved member nodes in `domains[].nodes`. A sliced
 view reports how many members of each domain are outside the view.
+`short_elements(model)` lists the physical elements whose length is less than the
+distance between their ends, which often shows a wrong unit.
 `preview_topology_view(model)` returns the same drawing fields under
 `topology`, alongside preview navigation, groups and locations. A neighborhood
 preview can defer wire delay readings.

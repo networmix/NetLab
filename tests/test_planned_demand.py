@@ -152,6 +152,14 @@ def test_campaigns_under_other_demand_have_no_difference(tmp_path):
         assert reading["reason"] == "different demand in 4 of 4 draws"
 
 
+def test_peak_work_is_a_unitless_count_in_a_diff(tmp_path):
+    metrics = _difference(tmp_path, _release(0.3), _release(0.3))
+    count = metrics["plan install.max_concurrent"]
+    assert count["reason"] is None
+    assert count["delta"] == {"exact": "0/1", "approx": 0, "unit": None}
+    assert count["before"]["unit"] is count["after"]["unit"] is None
+
+
 def _replay(hour):
     """Tables that send a demand of 10 over B, tried with a cut of each link."""
     document = yaml.safe_load(DIAMOND.read_text(encoding="utf-8"))

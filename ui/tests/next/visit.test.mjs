@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/address.js";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/next/frame/files.js";
 import { createVisit, patient } from "../../../netlab_ui/static/next/frame/visit.js";
@@ -13,9 +14,9 @@ const mounts = new Map(await Promise.all(pages.map(async ({ id }) => [id, (await
 const { Node } = await import("./document.mjs");
 
 /** A project of two models and two records whose answers come when the test lets them. */
-function workspace(results = "run", readTable = table) {
+function workspace(results = "run", readTable = table, source = "model") {
   const names = ["A.yaml", "B.yaml", `A.${results}.json`, `B.${results}.json`], waiting = [], said = [];
-  const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? results : "model" }));
+  const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? results : source }));
   const project = rows => ({ files: inventory, inventory, examples: [], rows });
   const record = { questions: [], lists: [], list: null, warnings: [], issues: [] };
   const request = (path, { id, plan }) => path === "/screens/record" ? Promise.resolve(record) : new Promise(resolve => waiting.push(() => {
@@ -39,7 +40,7 @@ const settled = () => new Promise(done => setTimeout(done, 5));
 for (const { id, section } of pages) {
   test(`${id}: the answer about A comes after the person has asked for B`, async () => {
     const results = id === "tables" ? "plan" : "run";
-    const { app, waiting, said, visit } = workspace(results), mount = mounts.get(id), host = new Node("section");
+    const { app, waiting, said, visit } = workspace(results, table, id === "input" ? "input" : "model"), mount = mounts.get(id), host = new Node("section");
     const { show } = mount(host, app, { work }), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : `${results}.json`;
     const first = visit(), second = visit();
     const gone = assert.rejects(first(show({ [key]: `A.${end}` }, first)), { name: "AbortError" });
@@ -60,7 +61,8 @@ for (const { id, section } of pages) {
       waiting.shift()();
     }
     await shown;
-    assert.equal(section === "model" ? app.draft.text : files(app)[0], section === "model" ? "text of B.yaml" : `B.${end}`);
+    if (id === "input") assert.equal(host.children.at(-1).textContent, "text of B.yaml");
+    else assert.equal(section === "model" ? app.draft.text : files(app)[0], section === "model" ? "text of B.yaml" : `B.${end}`);
     assert.ok(!JSON.stringify(host).includes(`A.${end}`));
   });
 }
@@ -104,7 +106,7 @@ test("tables: a response that fails to draw cannot be exported", async () => {
   assert.equal(actions()[0].disabled, true);
 });
 
-test("tables: a run named summary keeps its case link and value", async () => {
+test("tables: a run named summary keeps its value and links back from Case to the current table", async () => {
   const names = ["first", "summary", "third", "fourth"];
   const { app, waiting, visit } = workspace("plan", name => ({
     ...table(name), table: "runs", tables: [{ key: "runs", label: "Runs", available: true }],
@@ -117,7 +119,13 @@ test("tables: a run named summary keeps its case link and value", async () => {
     total: names.length,
   }));
   const { mount } = await import(page("tables")), host = new Node("section"), current = visit();
-  const shown = mount(host, app).show({ record: "A.plan.json", table: "runs" }, current);
+  app.href = writeAddress;
+  const state = {
+    record: "A.plan.json", table: "runs", selection: '{"question":"q&next"}',
+    filters: '[{"key":"area","text":"> 50%"}]', sort: '[{"key":"row","direction":"desc"}]',
+    snapshot: "checked", cursor: "second/page",
+  };
+  const shown = mount(host, app).show(state, current);
   await settled();
   waiting.shift()();
   await settled();
@@ -127,7 +135,13 @@ test("tables: a run named summary keeps its case link and value", async () => {
   const nodes = descendants(host);
   const body = nodes.find(node => node.tag === "tbody");
   const footer = nodes.find(node => node.tag === "tfoot");
-  assert.deepEqual(descendants(body).filter(node => node.tag === "a").map(node => node.textContent), names);
+  const links = descendants(body).filter(node => node.tag === "a");
+  assert.deepEqual(links.map(node => node.textContent), names);
+  const { page: target, state: destination } = readAddress(links[1].attributes.href);
+  assert.equal(target, "case");
+  assert.equal(destination.record, "summary.run.json");
+  assert.equal(destination.case, "0");
+  assert.deepEqual(readAddress(destination.above), { page: "tables", state });
   assert.equal(body.children[1].children[1].textContent, "50.00%");
   assert.deepEqual(footer.children[0].children.map(node => node.textContent), ["All", "25.00%mean of runs"]);
 });

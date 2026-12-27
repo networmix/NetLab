@@ -133,3 +133,4 @@ def test_cancel_running_step_and_report_timed_out_step(tmp_path):
     with pytest.raises(InputError, match=r"step 2 \(slow\)") as error:
         preview(job, steps=definitions, build_timeout=2)
     assert error.value.issues[0]["rule"] == "timeout"
+    assert error.value.issues[0]["args"] == {"step": "slow", "seconds": 2}

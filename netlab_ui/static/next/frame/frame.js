@@ -2,6 +2,7 @@
 // status line. It turns an address into a page and its state. See dev/ARCHITECTURE.md for what a page gives back.
 import { button, dialog, element, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
+import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
 import { createJobs, shownBy } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
@@ -103,6 +104,8 @@ export async function openFrame(root, { transport, files, pages }) {
     }
     visit.end();
     hideTip();
+    // A dialog is about the page and the file that it was opened on.
+    if (next !== page || next.section === "model" && (said.state.file ?? null) !== draft.file) for (const sheet of document.querySelectorAll("dialog[open]")) sheet.close();
     const mine = visit = createVisit(request);
     if (!open.has(next.id)) open.set(next.id, load(next.id).catch(error => { open.delete(next.id); throw error; }));
     try {
@@ -206,8 +209,10 @@ export async function openFrame(root, { transport, files, pages }) {
   }
 
   function openFile(file) {
-    if (files.isResult(file)) go("results", { record: files.pathOf(file) });
-    else go("model", { file: files.pathOf(file) });
+    const target = fileAddress(file.kind, files.pathOf(file));
+    // The open file is read again, as after another program has changed it.
+    if (page.id === "model" && target.page === "model" && target.state.file === draft.file) leaving(() => { draft.start(); if (location.hash === writeAddress(target.page, target.state)) follow(); else go(target.page, target.state); });
+    else go(target.page, target.state);
   }
 
   async function openExample(id) {
@@ -256,5 +261,10 @@ export async function openFrame(root, { transport, files, pages }) {
   watchTips();
   root.append(header, notice, host, footer);
   if (files.project.startup_notice) say(files.project.startup_notice);
+  const launch = files.project.launch_file;
+  if (!location.hash && launch) {
+    const target = fileAddress(launch.kind, launch.name);
+    history.replaceState(null, "", writeAddress(target.page, target.state));
+  }
   await follow();
 }

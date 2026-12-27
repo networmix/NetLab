@@ -16,6 +16,8 @@ edits, each run is saved to a new directory, and time questions with
   A grouped value and the total in its source rows use the same runs. Links from
   Demands preserve the selected demand and failure group in Case.
   Totals state how their values are combined and which weights they use.
+  Missing results identify the location searched for each record and explain why
+  it could not be opened or is still being read.
 - **Model preview** uses checked project paths for drawing sources, regardless
   of the order in which the user grants access to the libraries.
 - **Maps**. Geographic views and their JSON use spherical Mercator. Routes
@@ -23,6 +25,9 @@ edits, each run is saved to a new directory, and time questions with
   the latitude at the center of the visible map.
 - **Study workspace**: opening plans and reading study views reuses a bounded
   pool of local readers. A reader that fails or exceeds a limit is discarded.
+
+- `losses` also accepts a recorded time run and a half-open window. It reports
+  loss volumes and durations by traffic, failure or convergence period.
 
 - A time selection can keep the changes to forwarding tables and their recovery
   steps with `TimeSelection(recovery=True)`. The record checks this evidence
@@ -156,6 +161,16 @@ edits, each run is saved to a new directory, and time questions with
 - The local UI reads CSV, text or GML link lists into a draft. It identifies
   missing link capacities and node coordinates and reports invalid rows by line.
 
+- `netlab.cable_routes` suggests ways over laid cables between two places and
+  reports their shared cables and length evidence.
+- `read_study` checks saved study publications and keeps missing, foreign and
+  damaged rows with their reasons. `compare` can use the available pairs.
+- **Model page** at `/next`: draw a network on a map or as a diagram, and edit every part
+  of a model from its outline, the drawing, one page with all settings or the text. Each
+  change keeps the comments and the order of the file. All variants of a study are built
+  after a change, and the ones that NetLab refuses are marked.
+- `netlab.views.short_elements` lists cables that are shorter than the distance between
+  their ends.
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.
 
@@ -248,6 +263,9 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Fixed
 
+- The new UI opens the file supplied to `netlab ui`. Input lists open for reading.
+
+- Pasting a link list detects CSV, text or GML when the form omits the format.
 - **Medians on the Study screen**: if a variant had no reading for a seed or a load,
   each median used the points of its own variant, so the variants were compared on
   different points. They now use the points that all variants have, as the text of a

@@ -154,6 +154,19 @@ def test_a_foreign_row_is_solved(solve):
     assert solved
 
 
+def test_reuse_propagates_an_internal_error(solve, monkeypatch):
+    first, _ = solve("first", priced(), names=("cut",))
+    record = json.loads(first.read_text())
+    model = read_run(first).model
+
+    def broken_basis(document):
+        raise TypeError("invalid internal answer basis")
+
+    monkeypatch.setattr(reuse, "_answer_basis", broken_basis)
+    with pytest.raises(TypeError, match="invalid internal answer basis"):
+        reuse.earlier_answers(first, model, record, record["provenance"], None)
+
+
 @pytest.mark.parametrize(
     "damage", ["content", "packages", "missing", "refused", "old", "truncated"]
 )

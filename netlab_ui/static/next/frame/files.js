@@ -1,5 +1,11 @@
 // The open project. An address names a file by its path in the project, because an id lasts for one session.
 
+/** The screen that opens a named file. */
+export function fileAddress(kind, name) {
+  if (kind === "run" || kind === "plan") return { page: "results", state: { record: name } };
+  return { page: kind === "input" ? "input" : "model", state: { file: name } };
+}
+
 export function createFiles(transport, project) {
   let record = null;  // The id of the record that the server has read last.
   const known = path => project.inventory.find(one => one.name === path);
@@ -8,8 +14,6 @@ export function createFiles(transport, project) {
 
   return {
     get project() { return project; },
-    /** Files open in the results or as a model. */
-    isResult: file => file.kind === "run" || file.kind === "plan",
     /** The path in the project of a file of the shown folder. */
     pathOf: file => project.inventory.find(one => one.id === file.id)?.name ?? file.name,
     /** The files in the folder of a file, or those of the shown folder for a model that has no file yet. */

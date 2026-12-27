@@ -122,7 +122,7 @@ test("a study file asks for what the pages of a failure show, and keeps what it 
 function desk(draft, reply) {
   const said = [], asked = [], visit = Object.assign(value => value, { request: (path, body) => { asked.push([path, body]); return reply(path); } });
   const project = { inventory: [{ id: "7", name: "a.yaml", kind: "model" }] };
-  return { said, asked, visit, app: { draft, files: { project, beside: () => [] }, say: (...all) => said.push(all[0]), open() {} } };
+  return { said, asked, visit, app: { draft, state: {}, files: { project, beside: () => [] }, say: (...all) => said.push(all[0]), open() {} } };
 }
 const failure = { ask: { question: "static", causes: [{ element: { link: "ab" } }] }, source: { id: "7", row: "a" } };
 
@@ -133,7 +133,7 @@ test("Simulate leaves another draft alone, and says why NetLab refuses a questio
   const refused = desk({ file: "a.yaml", id: "7", revision: "r", changed: true, text: file }, () => Promise.reject(new Error("AMES has no detection time")));
   await simulate(refused.app, failure, "A – B", refused.visit);
   assert.deepEqual(refused.said, ["AMES has no detection time"]);
-  assert.deepEqual(refused.asked, [["/preview/over-time", { id: "7", revision: "r", text: file, inputs: [], name: "a", ...failure.ask }]]);
+  assert.deepEqual(refused.asked, [["/preview/over-time", { id: "7", revision: "r", text: file, inputs: [], libraries: [], results: [], name: "a", ...failure.ask }]]);
   const gone = desk({}, () => assert.fail("nothing is asked"));
   await simulate(gone.app, { ...failure, source: { id: null, row: "a" } }, "A – B", gone.visit);
   assert.deepEqual(gone.said, ["The model of this record is not in the project"]);
@@ -143,7 +143,7 @@ test("Simulate leaves another draft alone, and says why NetLab refuses a questio
 function project(disk, wait = () => {}) {
   const draft = createDraft(), said = [], revision = id => `r:${disk[id].text}`;
   const app = {
-    draft, files: { beside: () => [{ id: "t", name: "table.csv", kind: "input" }] }, say: (...words) => said.push(words),
+    draft, state: {}, files: { beside: () => [{ id: "t", name: "table.csv", kind: "input" }] }, say: (...words) => said.push(words),
     async request(path, body) {
       if (path === "/source") return { text: disk[body.id].text, revision: revision(body.id) };
       if (path === "/input") { await wait(); return { revision: "t" }; }

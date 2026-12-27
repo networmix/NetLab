@@ -1,7 +1,7 @@
 // What the open text changes in the model of its saved file, as NetLab compares them.
 import { button, dialog, element } from "../../frame/controls.js";
 import { flow } from "../../editing/yaml.js";
-import { inputsOf } from "./save.js";
+import { inputsOf } from "./inputs.js";
 import { text } from "./text.js";
 
 const words = text.changes;
@@ -16,15 +16,17 @@ export function sentence({ kind, address, status, field, before, after }, label)
 /** Shows the settings that NetLab takes but that look like a slip. `reveal` leads to a line of the text. */
 export function showWarnings(warnings, own, reveal) {
   const sheet = dialog(text.warnings.title, element("div", {},
-    element("ul", { class: "change-list" }, ...warnings.map(({ message, place }) => element("li", {}, message, " ", place.source === own && place.line > 0 ? button(text.status.line(place.line), () => { sheet.close(); reveal(place.line, place.column); }, { class: "quiet" }) : ""))),
+    element("ul", { class: "change-list" }, ...warnings.map(({ message, place }) => element("li", {}, message, " ", place?.source === own && place.line > 0 ? button(text.status.line(place.line), () => { sheet.close(); reveal(place.line, place.column); }, { class: "quiet" }) : ""))),
     element("div", { class: "buttons" }, button(text.close, () => sheet.close()))));
 }
 
 /** Shows the changes of a draft that has a file. */
 export async function showChanges(app, row, label) {
-  const { draft } = app, asked = draft.text, inputs = await inputsOf(app, asked, draft.id, app);
-  const { total, changes } = await app.request("/preview/changes", { id: draft.id, revision: draft.revision, text: asked, before: draft.saved, row, inputs });
-  if (draft.text !== asked) return;  // The person has gone on.
+  const { draft } = app, { text: asked, id, revision, saved, opening } = draft, gone = () => draft.opening !== opening || draft.text !== asked;
+  const inputs = await inputsOf(app, asked, id, app);
+  if (gone()) return;
+  const { total, changes } = await app.request("/preview/changes", { id, revision, text: asked, before: saved, row, ...inputs });
+  if (gone()) return;
   const said = total === null ? words.fresh : total ? "" : words.none;
   const sheet = dialog(words.title, element("div", {},
     said ? element("p", {}, said) : element("ul", { class: "change-list" }, ...changes.map(one => element("li", {}, sentence(one, label)))),

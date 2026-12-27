@@ -24,12 +24,14 @@ import { showChanges, showWarnings } from "./changes.js";
 import { createCheck } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
+import { chooseFiles, chosenFiles } from "./inputs.js";
 import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
 import { createOutline } from "./outline.js";
 import { createRecord } from "./record.js";
 import { askOptions, chosen, missing, run, standard } from "./run.js";
 import { save, saveCopy } from "./save.js";
+import { paintSettings, settingsOf } from "./settings.js";
 import { createSource } from "./source.js";
 import { text } from "./text.js";
 
@@ -50,11 +52,11 @@ export function readObject(said) {
 export function createWork(host, app) {
   const { draft, files } = app, wide = matchMedia("(min-width: 840px)");  // From this width the outline has room beside the drawing.
   const listHost = element("nav", { class: "outline", "aria-label": text.outline.title }), textHost = element("section", { class: "text", "aria-label": text.bar.source, hidden: "" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
-  const drawing = element("div", { class: "drawing-host" }), side = element("aside", { class: "side", hidden: "" }), middle = element("section", { class: "middle" }, bar, issues, drawing);
+  const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side", hidden: "" }), middle = element("section", { class: "middle" }, bar, issues, drawing, sheet);
   const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
-  let shownFile = "", valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, options = standard;  // `wanted` is what a change selects once it is drawn.
+  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, options = standard;  // `wanted` is what a change selects once it is drawn.
   const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
 
   const source = createSource(textHost, said => {
@@ -79,14 +81,14 @@ export function createWork(host, app) {
     /** The address of the record that the panel shows. */
     get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
     problems(path) { const at = source.draft.home(path) ?? path; return refusals.filter(one => about(at, one)); },
-    get onMap() { return map.level.mappable && state().view !== "diagram"; },
+    get onMap() { return map.level.mappable && !["diagram", "settings"].includes(state().view); },
     edit(change) { source.apply(change); },
     write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
     whole() { whole = true; },
     async change(change, then = null) {
-      const before = source.text, next = new Draft(before), problem = change(next)?.problem ?? await check.refusal(next.file);
+      const before = source.text, mine = draft.opening, next = new Draft(before), problem = change(next)?.problem ?? await check.refusal(next.file);
       if (problem) return problem;
-      if (source.text !== before) return text.moved;
+      if (source.text !== before || draft.opening !== mine) return text.moved;
       forms.close();
       wanted = then;
       source.apply(change);
@@ -144,7 +146,7 @@ export function createWork(host, app) {
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   let built = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
-  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file) }), {
+  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()) }), {
     onWait: () => app.refresh(),
     onRow(at, issue) { built.set(at, issue); if (issue) paint(); else app.refresh(); },
     onAnswer({ answer, issues: said }) {
@@ -167,6 +169,9 @@ export function createWork(host, app) {
       paint();
     },
   });
+
+  // Another program may have changed a file that the model is read with.
+  window.addEventListener("focus", () => { if (host.isConnected && !readOnly()) check.look(); });
 
   /** What stands beside the drawing: "outline", "yaml" or "none". */
   const left = () => state().left ?? (wide.matches ? "outline" : "none");
@@ -200,19 +205,28 @@ export function createWork(host, app) {
   }
 
   function paintBar() {
-    const { view } = desk, now = state(), diagram = now.view === "diagram", { rows } = view, inside = Boolean(now.at);
-    const choices = [["map", text.bar.map], ["diagram", text.bar.diagram]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), { "aria-pressed": String(id === "diagram" === diagram) }));
+    const { view } = desk, now = state(), diagram = now.view === "diagram", settings = now.view === "settings", { rows } = view, inside = Boolean(now.at);
+    const choices = [["map", text.bar.map], ["diagram", text.bar.diagram], ["settings", text.bar.settings]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), { "aria-pressed": String(id === (settings ? "settings" : diagram ? "diagram" : "map")) }));
     const variant = select(rows.map((one, i) => [String(i), Object.values(one.coordinates).join(", ") || one.name]), String(view.row));
     variant.setAttribute("aria-label", text.bar.variant);
     variant.addEventListener("change", () => app.move({ row: variant.value === "0" ? null : variant.value }));
     finder.adds(inside || diagram || !map.level.mappable && map.level.items.length > 0);
     finder.node.inert = !valid || readOnly();
-    paste.hidden = inside || readOnly();
+    paste.hidden = inside || settings || readOnly();
+    finder.node.hidden = settings;
     // The field stays where it is, because a person may be typing into it when an answer comes.
     keepFocus(views, () => views.replaceChildren(
       element("div", { class: "segmented", role: "group" }, ...[["outline", text.outline.title], ["yaml", text.bar.source]].map(([id, label]) => button(label, () => app.move({ left: left() === id ? "none" : id }, { replace: true }), { "aria-pressed": String(left() === id) }))),
       inside || !(map.level.mappable || !map.level.items.length) ? "" : element("div", { class: "segmented", role: "group" }, ...choices),
       rows.length > 1 ? variant : ""));
+  }
+
+  let before = null;  // What the panel showed until now.
+  /** Gives the focus back to what a closed panel was opened from. */
+  function focusOrigin(object) {
+    const drawn = object && object.kind !== "record" ? drawnOf(map.level, object) : null;
+    const from = drawn ? [...drawing.querySelectorAll("[data-key]")].find(node => node.dataset.key === drawn.key) : [...listHost.querySelectorAll("[data-address]")].find(node => node.dataset.address === object?.address);
+    (from ?? views.querySelector("button"))?.focus({ preventScroll: true });
   }
 
   function paint() {
@@ -228,19 +242,23 @@ export function createWork(host, app) {
     const over = drawn?.links ? desk.view.cables.filter(cable => linksOver(desk.view, cable.id).some(({ link }) => drawn.links.includes(link))).map(cable => cable.id) : [], held = drawn?.cables?.flatMap(cable => linksOver(desk.view, cable.id).map(({ link }) => link.key)) ?? [];
     map.mark([...over, ...held]);
     const start = !drawn && !panel && valid && !readOnly() && !source.text.trim();
+    const leaves = !side.hidden && side.contains(document.activeElement);
     side.hidden = !drawn && !panel && !start;
     paste.hidden ||= start;  // The start has this button too.
     const close = button("×", () => desk.close(), { class: "close", title: text.close, "aria-label": text.close });
     paintSide(state().select, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
     if (left() === "outline") outline.paint();
+    if (!sheet.hidden && desk.schema && !source.draft.tree.errors.length) paintSettings(sheet, settingsOf(source.draft, desk.view, desk.schema), desk.open);
+    if (leaves && side.hidden) focusOrigin(readObject(before));
+    before = state().select;
     app.refresh();
   }
 
   /** Draws the page for a state of its address. The draft has the file of that state. */
   function show(now) {
     const file = draft.file ?? "";
-    // A new model that was just saved has a name now, and the same text and steps.
-    if (!ready || source.text !== draft.text || shownFile && shownFile !== file) {
+    // The steps of Undo belong to one opening of one file. A new model that was just saved has a name now, and keeps them.
+    if (!ready || source.text !== draft.text || opening !== draft.opening || shownFile && shownFile !== file) {
       ready = false;
       source.open(draft.text, readOnly() ? "json" : "yaml");
       ready = true;
@@ -253,6 +271,7 @@ export function createWork(host, app) {
       forms.close();
     }
     shownFile = file;
+    ({ opening } = draft);
     row = /^\d+$/.test(now.row ?? "") ? Number(now.row) : 0;
     const beside = left();
     listHost.hidden = beside !== "outline";
@@ -263,6 +282,8 @@ export function createWork(host, app) {
     map.layer(now.color === "none" ? null : now.color);
     map.overlays({ hidden: now.hide?.split(",") ?? [], stacked: now.stacked === "1" });
     map.diagram(now.view === "diagram");
+    drawing.hidden = now.view === "settings";
+    sheet.hidden = !drawing.hidden;
     map.open(now.at ? now.at.split("/") : []);
     check.start();
     paint();
@@ -286,7 +307,7 @@ export function createWork(host, app) {
 
   return {
     show,
-    menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: visit => saveCopy(app, visit) }] : [],
+    menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: visit => saveCopy(app, visit) }, { label: text.inputs.menu, run: () => chooseFiles(app) }] : [],
     actions: () => [
       { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo"), run: source.undo },
       { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
@@ -302,8 +323,10 @@ export function createWork(host, app) {
       const { nodes, links } = desk.view, more = desk.view.omitted, counts = nodes.length ? [text.status.nodes(nodes.length + more.nodes), text.status.links(links.length + more.wires)] : [], after = desk.partial ? [text.status.after(Number(upto() ?? 0))] : [];
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const said = valid ? [...counts, ...counts.length ? after : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
+      const besides = Object.values(chosenFiles(state())).flat();
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
       return [...[...said, ...check.waiting ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one)),
+        besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
         valid && desk.view.warnings.length ? button(text.warnings.count(desk.view.warnings.length), () => showWarnings(desk.view.warnings, desk.view.source, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
         draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : ""];

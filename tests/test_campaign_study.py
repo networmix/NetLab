@@ -4,9 +4,11 @@ The network and its loss are real. The campaign is written into the answer, and
 NetLab-Model derives and checks its rows. It starts at 0 with one target.
 """
 
+import csv
 import json
 from copy import deepcopy
 from fractions import Fraction
+from io import StringIO
 from pathlib import Path
 
 import netlab_model as nm
@@ -28,6 +30,7 @@ from netlab.views import (
     study_view,
     summary_text,
     summary_view,
+    table_view,
 )
 
 MODEL = Path(__file__).parent / "data/models/timed_outage.yaml"
@@ -181,6 +184,7 @@ def test_compare_reads_campaigns(records):
         "late": _claim("bad", "campaigns.time_to_finish"),
         "sooner": _claim("fast", "maintenance.mean_end"),
         "same": _claim("fast", "maintenance.mean_done"),
+        "peak": _claim("fast", "maintenance.max_concurrent"),
     }
     metrics = ["campaigns", "maintenance"]
     report = {
@@ -200,16 +204,29 @@ def test_compare_reads_campaigns(records):
         "bad": (0, 1),
     }
     assert rows["bad"]["mean_sick"] == Quantity(Fraction(2), "s")
+    assert result["rows"]["slow"]["maintenance"]["value"]["max_concurrent"] == 1
     text = summary_text(summary_view(result, rows=jobs, report=report))
     assert "share of runs with the campaign finished" in text
     assert "mean time to finish, s" in text
     found = result["claims"]
+    assert (found["peak"]["estimate"], found["peak"].get("effect_unit")) == (0, None)
     assert (found["faster"]["estimate"], found["faster"]["effect_unit"]) == (-1, "s")
     assert (found["hurt"]["estimate"], found["hurt"].get("effect_unit")) == (1, None)
     assert (found["sooner"]["estimate"], found["sooner"]["effect_unit"]) == (-1, "s")
     assert (found["same"]["estimate"], found["same"].get("effect_unit")) == (0, None)
     assert found["late"]["estimate"] is None
     assert "left the campaign closed" in json.dumps(found["late"], default=str)
+
+
+def test_peak_work_in_tables_and_csv(records):
+    _, record = records["slow"]
+    study = ScreenStudy.from_runs([record], report={"maintenance_plan": "reload"})
+    query = {"selection": {"question": "timed"}, "table": "runs"}
+    table = table_view(study, **query)
+    (row,) = table["rows"]
+    assert row["max_concurrent"] == {"exact": "1/1", "approx": 1, "unit": None}
+    (row,) = csv.DictReader(StringIO(table_view(study, **query, format="csv")))
+    assert row["max_concurrent"] == "1"
 
 
 def test_a_study_compares_the_patience_of_a_campaign(tmp_path):

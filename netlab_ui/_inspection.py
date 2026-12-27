@@ -6,6 +6,7 @@ import gc
 import json
 import os
 import pickle
+import re
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
@@ -38,6 +39,7 @@ _PREVIEW_PAGES = {
     "preview_objects": "objects",
     "preview_facts": "facts",
     "preview_sites": "preview_sites",
+    "preview_cable_routes": "cable_routes_view",
 }
 
 
@@ -132,7 +134,9 @@ def _snapshot(artifact: Artifact, target: Path) -> str:
 def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
     size = artifact.stamp[2]
     revision = None
-    if size <= MAX_SOURCE:
+    is_input = header["kind"] == "input"
+    archive = is_input and artifact.path.suffix == ".zip"
+    if size <= MAX_SOURCE and not archive:
         target = staging / artifact.path.name
         revision = _snapshot(artifact, target)
         try:
@@ -145,16 +149,19 @@ def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
         editable = {
             "sha256": revision,
             "text": contents,
-            "study": _declares_study(data, artifact.path.name),
+            "study": not is_input and _declares_study(data, artifact.path.name),
         }
         view = {**header, "text": contents, "study": editable["study"]}
         if len(editor_json(view)) <= MAX_VIEW_BYTES:
             return editable
 
-    from netlab import ModelJob
-
     if revision is None:
         revision = artifact.read()
+    if is_input:
+        return {"sha256": revision, "size": size, "text": None, "study": False}
+
+    from netlab import ModelJob
+
     views = import_module("netlab.views")
     job = ModelJob("preview", artifact.path, artifact.path)
     model, rows = _draft(job, {artifact.path: revision}, None, 0)
@@ -295,9 +302,26 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     }
 
 
-def _read_topology_list(text: bytes, format: str) -> dict:
+def _read_topology_list(text: bytes, format: str | None) -> dict:
     from netlab_topogen import LinkImportError, read_links
 
+    if format is None:
+        contents = text.decode("utf-8")
+        first = next(
+            (
+                line
+                for line in contents.splitlines()
+                if line.strip() and not line.lstrip().startswith("#")
+            ),
+            "",
+        )
+        format = (
+            "gml"
+            if re.search(r"\bgraph\s*\[", contents)
+            else "csv"
+            if "," in first
+            else "text"
+        )
     try:
         imported = read_links(text, format=format)
     except LinkImportError as error:
@@ -407,6 +431,7 @@ def _render(operation: str, values: tuple) -> dict:
 
 
 def _screen(operation: str, values: tuple) -> dict:
+    from netlab import RecordError
     from netlab.views import (
         ScreenConflict,
         ScreenRecordConflict,
@@ -428,8 +453,30 @@ def _screen(operation: str, values: tuple) -> dict:
             file_sha256 = _snapshot(artifact, target)
             if revision is not None and file_sha256 != revision:
                 raise ScreenConflict("Records changed")
-            run = _read_run(target)
+            try:
+                run = _read_run(target)
+            except RecordError as error:
+                message = str(error).removeprefix(f"{target}: ")
+                raise WorkspaceError(
+                    message,
+                    code=error.issue["rule"],
+                    issues=[{**error.issue, "message": message}],
+                ).for_file(artifact.path) from error
             if receipt is not None and run.content_sha256 != receipt:
+                if operation == "screen_summary":
+                    raise WorkspaceError(
+                        "The record does not match the plan receipt.",
+                        code="record-foreign",
+                        issues=[
+                            {
+                                "args": {
+                                    "expected": receipt,
+                                    "actual": run.content_sha256,
+                                }
+                            }
+                        ],
+                        status=409,
+                    ).for_file(artifact.path)
                 raise ScreenConflict("The record does not match the plan receipt")
             artifact.check()
             return run, file_sha256
