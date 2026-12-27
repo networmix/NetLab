@@ -215,5 +215,6 @@ export async function openFrame(root, { transport, files, pages }) {
 
   watchTips();
   root.append(header, notice, host, footer);
+  if (files.project.startup_notice) say(files.project.startup_notice);
   await follow();
 }

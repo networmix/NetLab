@@ -1594,8 +1594,17 @@ def test_example_parent_must_be_a_real_folder(tmp_path, monkeypatch):
     outside.mkdir()
     (home / "NetLab Examples").symlink_to(outside, target_is_directory=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    with pytest.raises(WorkspaceError):
-        open_workspace(None)
+    monkeypatch.chdir(tmp_path)
+    workspace = open_workspace(None)
+    try:
+        project = workspace.project_view()
+        assert project["location"] == str(tmp_path)
+        assert "Could not copy the Shared duct example" in project["startup_notice"]
+        assert project["job"] is None
+        with pytest.raises(WorkspaceError):
+            workspace.open_file({"example": "shared"})
+    finally:
+        workspace.close()
     assert list(outside.iterdir()) == []
 
 
