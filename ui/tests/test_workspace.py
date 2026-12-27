@@ -1008,6 +1008,85 @@ def test_preview_draft_locations_and_checked_provenance(tmp_path):
         workspace.close()
 
 
+def test_a_draft_is_drawn_before_and_after_it_has_a_file(tmp_path):
+    text = """units: {time: ms}
+network:
+  nodes: {a: {spf: 1}, b: {}}
+  links: {ab: {ends: [a, b], capacity: 10}}
+"""
+    broken, good = (
+        text,
+        text.replace("{spf: 1}", "{detection_time: 3}")
+        + (
+            "domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}\n"
+            "failures: {any-link: {links: '**', any: 1}}\n"
+            "questions: {lost: {type: max_flow, source: a, destination: b}}\n"
+        ),
+    )
+    workspace = open_workspace(tmp_path)
+    try:
+        with pytest.raises(WorkspaceError) as error:
+            workspace.preview_drawing({"text": broken})
+        assert error.value.issues[0]["places"][0]["line"] == 3
+        assert not list(tmp_path.iterdir())
+
+        fresh = workspace.preview_drawing({"text": good})
+        prefix = workspace.project_view()["new_model_prefix"]
+        saved = workspace.save(
+            {"name": "net.yaml", "text": good, "new_model_prefix": prefix}
+        )
+        draft = {key: saved[key] for key in ("id", "revision")}
+        view = workspace.preview_drawing({**draft, "text": good})
+        assert [node["address"] for node in view["nodes"]] == ["a", "b"]
+        assert view["source"] == str(tmp_path / "net.yaml")
+        assert (view["rows"], view["row"]) == (None, 0)
+        assert view["failures"] == ["any-link"]
+        assert view["questions"] == [{"name": "lost", "type": "max_flow"}]
+        (domain,) = view["domains"]
+        assert (domain["nodes"], domain["admission"]) == (["a", "b"], "none")
+        noticed = view["times"]["detection_time"]
+        path = ["network", "nodes", "a", "detection_time"]
+        (stated,) = noticed["stated"]
+        assert (stated["value"], stated["count"]) == (3, 1)
+        assert stated["places"] == [{"source": view["source"], "key_path": path}]
+        assert noticed["without"] == ["b"]
+        assert fresh["wires"][0]["identity"] == view["wires"][0]["identity"]
+
+        (tmp_path / "net.yaml").write_text(text)
+        with pytest.raises(WorkspaceError) as error:
+            workspace.preview_drawing({**draft, "text": good})
+        assert error.value.status == 409
+    finally:
+        workspace.close()
+
+
+def test_a_draft_of_a_study_is_drawn_with_the_files_that_it_names(tmp_path):
+    (tmp_path / "links.csv").write_text("a,b,10\n")
+    (tmp_path / "study.yaml").write_text("""network:
+  nodes: {a: {}, b: {}}
+  links: {ab: {ends: [a, b], capacity: $capacity}}
+study: {vars: {capacity: [10, 20]}}
+""")
+    workspace = open_workspace(tmp_path)
+    try:
+        files = {one["name"]: one for one in workspace.project_view()["files"]}
+        source = workspace.source({"id": files["study.yaml"]["id"]})
+        draft = {key: source[key] for key in ("id", "revision", "text")}
+        granted = workspace.input_revision({"id": files["links.csv"]["id"]})
+        capacities = []
+        for row in (0, 1):
+            request = {**draft, "row": row, "inputs": [granted]}
+            view = workspace.preview_drawing(request)
+            assert (view["row"], len(view["rows"])) == (row, 2)
+            side = view["wires"][0]["directions"][0]
+            capacities.append(side["capacity"]["approx"])
+        assert capacities == [10, 20]
+        with pytest.raises(WorkspaceError):
+            workspace.preview_drawing({**draft, "row": 2})
+    finally:
+        workspace.close()
+
+
 def test_preview_binds_library_places_to_checked_source(tmp_path):
     make_example("shared", tmp_path)
     path = tmp_path / "shared.yaml"
