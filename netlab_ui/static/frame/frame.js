@@ -8,6 +8,7 @@ import { createHelp } from "./help.js";
 import { active, createJobs, jobMessage, outcome } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
 import { createInputVersions, currentRecord, isRecordChange, readRecord, recordAddress } from "./record.js";
+import { createRecordRun } from "./record-run.js";
 import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
 import { createSend } from "./send.js";
@@ -71,7 +72,8 @@ export async function openFrame(root, { transport, files, pages }) {
   };
   const ends = [];
   const settleEnds = () => { for (const done of ends.splice(0)) done(); };
-  const send = createSend({ request, draft, files, async start(body, then = null) { here = location.hash; next = then; await jobs.start(body, then?.row); } });
+  const send = createSend({ request, draft, files, start });
+  const recordRun = createRecordRun(request, start, refresh);
   let next = null;  // What opens instead of the results.
   let here = null;  // Where the person pressed Run. The results open by themselves only when they are still there.
   const jobs = createJobs(transport, files.project.job, {
@@ -91,6 +93,12 @@ export async function openFrame(root, { transport, files, pages }) {
     },
     onLost: again => say(text.run.lost, button(text.start.again, () => { clearNotice(); again(); })),
   });
+
+  async function start(body, then = null) {
+    here = location.hash;
+    next = then;
+    await jobs.start(body, then?.row);
+  }
 
   function results(job, target) {
     const { page, state } = outcome(job, target);
@@ -196,6 +204,7 @@ export async function openFrame(root, { transport, files, pages }) {
           if (state.record && next.section === "results") {
             const record = await visit(readRecord(files, state, visit, again));
             if (!record) { problem(element("p", {}, text.missing.file(state.record))); return; }
+            target.record = record;
             if (!state.revision) visit.pin({ revision: record.revision });
           }
           showPage();
@@ -225,6 +234,7 @@ export async function openFrame(root, { transport, files, pages }) {
       }
     }
     loading = false;
+    if (stage.shown === target) recordRun.check(target.record, stage.place);
     refresh();
   }
 
@@ -245,12 +255,17 @@ export async function openFrame(root, { transport, files, pages }) {
     if (!made || page !== (stage.shown ?? stage).page) return;
     current = made;
     const usable = stage.usable && !switching, state = stage.shown?.state ?? {}, actions = current.actions?.() ?? [];
-    keepFocus(header, () => header.replaceChildren(logo(), fileButton(state), sections(known.get(page).section), element("div", { class: "right" },
+    const run = resultAction();
+    const file = fileButton(state, stage.shown?.record);
+    keepFocus(header, () => header.replaceChildren(logo(),
+      run ? element("div", { class: "file-controls" }, file, action(usable ? run : { ...run, disabled: true })) : file,
+      sections(known.get(page).section), element("div", { class: "right" },
       element("div", { class: "actions" }, ...actions.map(one => action(usable ? one : { ...one, disabled: true }))), element("div", { class: "actions common" }, iconButton(text.theme.title, "◐", themeMenu), iconButton(text.help.title, "?", () => help.toggle(page))))));
     // Whether the model is saved is not told below the name of a record.
     const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
-    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], element("span", {}, loading || switching ? text.loading : kept), ...jobs.running ? progress() : []));
-    document.title = [state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
+    const status = run && usable ? run.status.map(one => element("span", {}, one)) : [];
+    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, element("span", {}, loading || switching ? text.loading : kept), ...jobs.running ? progress() : []));
+    document.title = [stage.shown?.record?.source?.name ?? state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
   }
 
   function progress() {
@@ -263,8 +278,13 @@ export async function openFrame(root, { transport, files, pages }) {
   const iconButton = (label, sign, run) => button(sign, run, { class: "icon", title: label, "aria-label": label });
 
   /** Runs an action of the page if it is possible at this moment. One that is off tells why, if it can. */
+  function resultAction() {
+    const { record } = stage.shown ?? {};
+    return recordRun.action(record, stage.place, draft.changed && draft.file === record?.source?.name, jobs.running);
+  }
+
   function press(id) {
-    const now = !switching && stage.usable && current?.actions?.().find(one => one.id === id);
+    const now = !switching && stage.usable && (id === "run" && resultAction() || current?.actions?.().find(one => one.id === id));
     if (now && !now.disabled) attempt(() => now.run(stage.visit)); else if (now?.waits) say(now.waits);
   }
 
@@ -276,9 +296,11 @@ export async function openFrame(root, { transport, files, pages }) {
     return tip(node, about);
   }
 
-  function fileButton(state) {
-    const name = state.record ?? state.file ?? draft.file ?? text.file.none;
-    const node = button(name, fileMenu, { class: "file", "data-action": "file", "aria-haspopup": "menu", title: name });
+  function fileButton(state, record) {
+    const source = record?.source?.name;
+    const name = record ? source?.split("/").at(-1) ?? text.file.unknownModel : state.record ?? state.file ?? draft.file ?? text.file.none;
+    const title = record ? [source, state.record].filter(Boolean).join("\n") : name;
+    const node = button(name, fileMenu, { class: "file", "data-action": "file", "aria-haspopup": "menu", title });
     node.append(element("span", { class: "caret", "aria-hidden": "true" }, "▾"));
     return node;
   }
@@ -286,9 +308,11 @@ export async function openFrame(root, { transport, files, pages }) {
   function sections(section) {
     const names = [...new Set(pages.map(one => one.section))];
     return element("nav", { class: "tabs" }, ...names.map(name => {
-      const file = name === "model" ? files.project.record_model : draft.file;
+      const source = stage.shown?.record?.source;
+      const file = name === "model" ? source?.id && source.name || files.project.record_model : draft.file;
       return element("a", {
-        href: last[name] ?? writeAddress(pages.find(one => one.section === name).id, file ? { file } : {}),
+        href: name === "model" && source?.id && draft.file !== file ? writeAddress("model", { file })
+          : last[name] ?? writeAddress(pages.find(one => one.section === name).id, file ? { file } : {}),
         "aria-current": name === section ? "page" : null,
       }, text.sections[name]);
     }));
@@ -317,6 +341,8 @@ export async function openFrame(root, { transport, files, pages }) {
     const { files: list, examples } = files.project, open = createVisit(request);  // Until the menu closes.
     const item = (label, run, off = false) => button(label, run, { role: "menuitem", disabled: off ? "" : null });
     const heading = label => element("p", { class: "note" }, label);
+    const record = stage.shown?.state.record;
+    const hasRecord = record && list.some(one => files.pathOf(one) === record);
     const close = closeFiles = openMenu(anchor, text.file.menu, [
       item(text.file.fresh, () => { close(); leaving(() => { draft.start(); go("model", {}, { again: true }); }); }),
       ...(stage.usable && current?.menu?.() || []).map(({ label, run, disabled }) => item(label, () => { close(); attempt(() => run(stage.visit)); }, disabled)),
@@ -327,6 +353,7 @@ export async function openFrame(root, { transport, files, pages }) {
       })),
       ...list.length ? [] : [heading(text.file.empty)],
       element("hr"),
+      ...record && !hasRecord ? [item(record, () => { close(); go("results", { record }); })] : [],
       item(text.file.refresh, () => attempt(async () => { await files.refresh(open); fileMenu(); })),
       element("hr"), heading(text.file.examples),
       ...examples.map(one => item(one.name, () => { close(); leaving(() => attempt(() => openExample(one.id))); })),
@@ -442,6 +469,7 @@ export async function openFrame(root, { transport, files, pages }) {
   window.addEventListener("focus", async () => {
     if (!switching) await files.checkProject({ request }).catch(() => {});
     const { visit, shown, usable } = stage;
+    if (usable && !switching) recordRun.check(shown?.record, stage.place, true);
     if (loading || !usable || !showsVersions.has(shown?.page)) return;
     try { await inputVersions.read(visit); } catch (error) {
       if (visit === stage.visit && isRecordChange(error)) follow({ again: true });

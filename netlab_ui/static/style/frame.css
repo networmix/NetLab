@@ -5,6 +5,9 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--space-3); align-items: center; height: var(--header); padding: 0 var(--space-6); background: var(--surface); border-bottom: 1px solid var(--line); }
 .logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--round); background: var(--dark); color: var(--on-dark); font-weight: 600; }
 .file { justify-self: start; max-width: 100%; overflow: hidden; border-color: transparent; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.file-controls { display: flex; min-width: 0; gap: var(--space-2); align-items: center; }
+.file-controls .file { min-width: 0; }
+.file-controls > .primary { flex: none; }
 .caret { margin-left: var(--space-2); color: var(--muted); }
 .tabs { display: flex; gap: var(--space-2); height: 100%; }
 .tabs a { display: grid; place-items: center; min-height: var(--control); border-bottom: 3px solid transparent; color: var(--muted); padding: var(--space-1) var(--space-4) 0; font-weight: 500; text-decoration: none; }

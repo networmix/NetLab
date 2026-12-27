@@ -883,7 +883,7 @@ class Workspace:
 
     def _open_plan(
         self, project: ProjectFiles, path: Relative, operation: object
-    ) -> str:
+    ) -> tuple[str, dict | None]:
         with self._reading(operation) as stop:
             self._close_run_reader()
             with self._changed:
@@ -906,7 +906,22 @@ class Workspace:
                     "sha256": result["revision"],
                     **result["screen"],
                 }
-                return result["revision"]
+                facts = self._screen_plan["input_files"]
+                source = self._plan_source(facts)
+                return result["revision"], self._record_header(
+                    project, artifact.path, source, facts
+                )
+
+    @staticmethod
+    def _plan_source(facts: Iterable[dict]) -> dict | None:
+        studies, models = {}, {}
+        for fact in facts:
+            if fact["kind"] == "study":
+                studies[fact["path"]] = fact
+            elif fact["kind"] in {"model", "recipe"}:
+                models[fact["path"]] = fact
+        sources = studies or models
+        return next(iter(sources.values())) if len(sources) == 1 else None
 
     def _check_run_grant(self, project: ProjectFiles, job: _Job | None) -> None:
         if (
@@ -1182,8 +1197,9 @@ class Workspace:
             if entry.kind == "folder":
                 self._list(entry.relative)
         record_revision = None
+        record_source = None
         if entry.kind == "plan":
-            record_revision = self._open_plan(
+            record_revision, record_source = self._open_plan(
                 project, entry.relative, request.get("operation")
             )
         if entry.kind == "run":
@@ -1201,10 +1217,49 @@ class Workspace:
                 assert opened is not None
                 session, _ = opened
                 record_revision = session.summary["content_sha256"]
+                summary = session.summary
+            with self._changed:
+                if project is not self._project:
+                    raise _unknown("file")
+                facts = summary["identity"]["inputs"]
+                source = summary["source"] or self._plan_source(facts)
+                record_source = self._record_header(
+                    project, project.path.joinpath(*entry.relative), source, facts
+                )
         view = self.project_view()
         if record_revision is not None:
             view["record_revision"] = record_revision
+            view["record_source"] = record_source
         return view
+
+    def _record_header(
+        self,
+        project: ProjectFiles,
+        record: Path,
+        source: dict | None,
+        facts: Iterable[dict],
+    ) -> dict | None:
+        """Name the source of the checked record, with inputs authorized for a fresh run."""
+        if source is None:
+            return None
+        location = source["path"]
+        found = self._launch_source(project, record, location)
+        name, file_id = found.get("name", Path(location).name), found["id"]
+        header = {"name": name, "id": file_id}
+        if file_id is None:
+            return header
+        primary = project.path.joinpath(*self._entries[file_id].relative)
+        try:
+            selected = self._record_auxiliary(project, primary, facts, {})
+        except WorkspaceError:
+            return header
+        return {
+            **header,
+            "read": {
+                role: [self._entry_ids[entry] for entry, _ in entries]
+                for role, entries in zip(_AUXILIARY_ROLES, selected, strict=True)
+            },
+        }
 
     def _remember_opened_run(
         self,

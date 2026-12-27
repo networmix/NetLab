@@ -56,7 +56,7 @@ export function createFiles(transport, project) {
         if (again || found.id !== record?.id || expected && expected !== record.revision) {
           const answer = await visit(open({ id: found.id }, visit));
           signal.throwIfAborted();
-          record = { ...found, revision: answer.record_revision };
+          record = { ...found, revision: answer.record_revision, ...answer.record_source ? { source: answer.record_source } : {} };
         }
         return record;
       } catch (error) {

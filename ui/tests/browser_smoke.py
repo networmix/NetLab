@@ -127,6 +127,7 @@ def cancelled_preview(response: Response) -> bool:
         urlsplit(response.url).path
         in {
             "/api/v1/preview/drawing",
+            "/api/v1/preview/file",
             "/api/v1/preview/row",
             "/api/v1/preview/routes",
             "/api/v1/preview/over-time/check",
@@ -2108,6 +2109,62 @@ def check_project_notices(
         print(f"PASS example run notices and results at {width} px", flush=True)
 
 
+def check_record_header(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "record-header"
+    project.mkdir()
+    model = project / "network.yaml"
+    example = package_files("netlab_ui").joinpath("examples", "static-timed-cut.yaml")
+    model.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+    (project / "other.yaml").write_text("network: {}\n", encoding="utf-8")
+    record = project / "earlier.run.json"
+    answer = run_jobs([ModelJob("cut", model, record, workers=1)])["cut"]
+    assert answer.status == "completed", answer.reason
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"record-header-{width}",
+            project,
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, "other.yaml")
+            file = page.locator("header [data-action=file]")
+            run = page.locator("header [data-action=run]")
+            for address in (
+                f"results?record={record.name}",
+                f"case?record={record.name}&question=duct-cut&case=1",
+                f"run?record={record.name}&question=duct-timeline&run=0",
+                f"tables?record={record.name}&table=cases",
+            ):
+                screen(page, address)
+                expect(file).to_have_text(re.compile(r"^network\.yaml"))
+                expect(file).to_have_attribute("title", f"network.yaml\n{record.name}")
+                expect(run).to_be_enabled(timeout=JOB_WAIT)
+                expect(page.locator("footer.status")).to_contain_text("Model checked")
+                assert file.evaluate("(node) => node.scrollWidth <= node.clientWidth")
+                fits(page)
+            file.click()
+            expect(
+                page.get_by_role("menuitem", name=record.name, exact=True)
+            ).to_be_visible()
+            page.keyboard.press("Escape")
+            with page.expect_response("**/api/v1/jobs") as started:
+                run.click()
+            assert started.value.ok
+            expected = started.value.json()["rows"][0]["id"]
+            expect(page).to_have_url(
+                re.compile(rf"record={re.escape(expected)}(?:&|$)"), timeout=JOB_WAIT
+            )
+            expect(file).to_have_text(re.compile(r"^network\.yaml"))
+    print(
+        "PASS the record header names and reruns the recorded model at both widths",
+        flush=True,
+    )
+
+
 def project_frame(page: Page) -> None:
     """Use the real frame with a deterministic server and a small editable page."""
     scripts = {
@@ -2922,6 +2979,7 @@ SECTIONS = {
     "outages": check_outages,
     "launch": check_launch,
     "project-notices": check_project_notices,
+    "record-header": check_record_header,
     "frame-switch": check_frame_switch,
     "single-results": check_single_results,
     "workbench": check_workbench,
