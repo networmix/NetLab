@@ -210,13 +210,15 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     })];
   }
 
+  /** The outline of a line with the focus: a wide line and a narrower one over it. */
+  const around = d => [svg("path", { class: "around", d }), svg("path", { class: "around", d })];
   function wire(bundle, paint) {
     const said = look.bundle(bundle), parts = lineOf(bundle.a, bundle.b), d = pathOf(parts), on = isChosen(bundle);
     const count = said.some ?? (!state && bundle.links.length > 1 && (now.bundles.length <= 40 || on) ? bundle.links.length.toLocaleString("en-US") : null);
     const painted = said.failed ? null : paint?.bundle(bundle);
     const measured = measurements?.bundle(bundle.links);
     return { drawn: bundle, said, parts, count, line: pickable({ class: classes("wire", painted?.look, painted?.pale && "pale", on && "chosen", said.failed && "failed", bundle.links.some(link => marked.has(link.key)) && "used"), "data-key": bundle.key }, measured ? `${said.said}\n${measured.label}` : said.said,
-      svg("path", { class: "reach", d }), svg("path", { class: "line", d }),
+      ...around(d), svg("path", { class: "reach", d }), svg("path", { class: "line", d }),
       ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : []) };
   }
 
@@ -245,7 +247,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const said = look.cable(group), thin = now.cables.length > 40, offset = thin ? 3.5 : 7;
     const beside = said.gap ? -offset : isStacked() ? 0 : offset, parts = aside(lineOf(group.a, group.b, stack().routes), beside);
     return { drawn: group, said, parts, line: pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", said.either && "either", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, said.said,
-      svg("path", { class: "line", d: pathOf(parts) })) };
+      ...around(pathOf(parts)), svg("path", { class: "line", d: pathOf(parts) })) };
   }
   const drawnCables = () => showsCables() ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];
 

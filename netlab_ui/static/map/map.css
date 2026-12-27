@@ -19,6 +19,12 @@
 .drawing text { font-size: var(--text-body); text-anchor: middle; fill: var(--ink); pointer-events: none; }
 .drawing [tabindex] { cursor: pointer; outline: none; }
 .drawing .reach { fill: none; stroke: transparent; stroke-width: 14; }
+/* The focus is an outline around a mark or along both sides of a line, and a choice is a color. */
+.mark:focus-visible .reach { stroke: var(--focus); stroke-width: 2; }
+.box:focus-visible rect:first-of-type { outline: 2px solid var(--focus); outline-offset: 3px; }
+:is(.wire, .cable) .around { fill: none; stroke: none; stroke-linecap: round; }
+:is(.wire, .cable):focus-visible .around { stroke: var(--focus); stroke-width: 13; }
+:is(.wire, .cable):focus-visible .around + .around { stroke: var(--surface); stroke-width: 9; }
 .land { fill: var(--surface); stroke: var(--land-line); }
 .states { fill: none; stroke: var(--state-line); }
 
@@ -41,8 +47,8 @@
 .wire.failed { color: var(--danger); }
 .wire.failed .line { stroke-width: 2.5; stroke-dasharray: 6 5; opacity: 1; }
 .wire.used { color: var(--focus); }
-.wire:is(:hover, :focus-visible, .chosen) { color: var(--focus); }
-.wire:is(:hover, :focus-visible, .chosen) .line { stroke-width: 4; opacity: 1; }
+.wire:is(:hover, .chosen) { color: var(--focus); }
+.wire:is(:hover, .chosen) .line { stroke-width: 4; opacity: 1; }
 .cross { fill: none; stroke: var(--danger); stroke-width: 3; }
 .broken { cursor: pointer; }
 .broken circle { fill: transparent; }
@@ -52,7 +58,7 @@
 .cable:is(.gap, .failed) .line { stroke-dasharray: 6 8; }
 .cable.failed .line { stroke: var(--danger); opacity: 1; }
 .cable.either .line { stroke: var(--danger); stroke-dasharray: 1 9; opacity: 1; }
-.cable:is(:hover, :focus-visible, .chosen, .used) .line { stroke: var(--cable); opacity: 1; }
+.cable:is(:hover, .chosen, .used) .line { stroke: var(--cable); opacity: 1; }
 
 .mark { color: var(--node); }
 .mark .dot { fill: currentColor; stroke: var(--surface); stroke-width: 1.8; }
@@ -69,7 +75,7 @@
 .mark .pale { opacity: .3; }
 .mark.partly .dot { stroke: var(--danger); stroke-width: 3.5; stroke-dasharray: 5 3; }
 .mark.failed { color: var(--danger); }
-.mark:is(:focus-visible, .chosen, .target) .dot { stroke: var(--focus); stroke-width: 4; stroke-dasharray: none; }
+.mark:is(.chosen, .target) .dot { stroke: var(--focus); stroke-width: 4; stroke-dasharray: none; }
 .missing { fill: var(--lost); fill-opacity: .24; stroke: var(--lost); stroke-opacity: .6; }
 .drawing .name { font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px; }
 
@@ -78,7 +84,7 @@
 .box text { font-weight: 600; }
 .box.painted rect:first-of-type { stroke: currentColor; stroke-width: 3; }
 .box.failed rect:first-of-type { stroke: var(--danger); stroke-width: 2.5; stroke-dasharray: 5 4; }
-.box:is(:focus-visible, .chosen, .target) rect:first-of-type { stroke: var(--focus); stroke-width: 3; }
+.box:is(.chosen, .target) rect:first-of-type { stroke: var(--focus); stroke-width: 3; }
 .box .missing { fill-opacity: 1; stroke: none; }
 .drawing .some { fill: var(--danger); font-size: var(--text-small); }
 .stub line { stroke: var(--wire); stroke-width: 1.6; }
