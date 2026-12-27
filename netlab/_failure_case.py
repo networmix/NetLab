@@ -913,6 +913,13 @@ class Failures:
                 if shares
                 else None
             )
+        if view["simulated"] is not None:
+            view["simulated"]["differs"] = sum(
+                one.simulated is not None
+                and one.after is not None
+                and one.simulated.share != one.after.share
+                for one in listed.rows
+            )
         timed = [one.timed for one in listed.rows if one.timed is not None]
         settled = [one.settled for one in timed]
         known = [at for at in settled if at is not None]

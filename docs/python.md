@@ -892,7 +892,8 @@ words in `text` and, if it begins with a name from the model, that name in `name
 change the spelling of a name. `broken` has the lines about limits that the answer breaks.
 
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the
-end of the run, which differs if the demand changes with time. A loss that a run answers
+end of the run, which differs if the demand changes with time. `differs` in the summary
+of a list counts the cases for which it does. A loss that a run answers
 has the `interval` in which it held. If nobody simulated the failure and a question over
 time can follow it, `failure()` has `ask`. `failure_over_time()` can still name a time
 that the model has to state first.

@@ -1549,6 +1549,36 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             fits(page)
     print("PASS Results open with failures, and after a restart the newest", flush=True)
 
+    timed = root / "results-timed"
+    timed.mkdir()
+    (timed / "net.yaml").write_text(RESULTS_MODEL, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "results-timed-ui", timed) as page:
+        run_model(page, "net.yaml")
+        during = page.get_by_role(
+            "group", name="Lost traffic during convergence", exact=True
+        )
+        expect(during.get_by_text("3 failures", exact=True)).to_be_visible(
+            timeout=JOB_WAIT
+        )
+        button(during, "Simulate").click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog.get_by_text("Simulate 3 failures", exact=True)).to_be_visible()
+        save = button(dialog, "Save and simulate")
+        expect(save).to_be_enabled(timeout=JOB_WAIT)
+        save.click()
+        # The results of the whole question open again, now with both losses.
+        expect(page).to_have_url(
+            re.compile(r"#/results\?.*question=by-link"), timeout=JOB_WAIT
+        )
+        expect(during.get_by_text(re.compile("^up to "))).to_be_visible()
+        expect(button(during, "Simulate")).to_have_count(0)
+        rows = table(page, "Any one link (3)").locator("tbody tr")
+        expect(rows.first.locator("td.number")).to_have_text(
+            [re.compile(r"^[\d.]+%$")] * 2
+        )
+        assert "by-link-over-time" in (timed / "net.yaml").read_text(encoding="utf-8")
+    print("PASS Results simulate all failures of a question", flush=True)
+
 
 def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     plan = publish_study(entrypoint, root / "study", GROUPED_STUDY)

@@ -108,6 +108,7 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
         "higher": 2,
         "lower": 0,
     }
+    assert summary["simulated"]["differs"] == 0
     assert summary["convergence"]["most"] == 3
     assert [one["name"] for one in view["questions"]] == ["static", "timed", "growth"]
     assert "1.25" in " ".join(line["text"] for line in view["questions"][2]["text"])
@@ -1218,6 +1219,7 @@ def test_the_placement_keeps_its_loss_beside_a_demand_that_changes(tmp_path):
     lists = {one["question"]: one for one in explorer.failures()["lists"]}
     summary = lists["start"]["summary"]
     assert (summary["after"]["most"], summary["simulated"]["most"]) == (0.25, 0.625)
+    assert summary["simulated"]["differs"] == 1
     # Without a placement, the run itself answers for the end.
     alone = explorer.failure("later")["row"]
     assert (alone["after"]["share"], alone["simulated"]) == (0.625, None)

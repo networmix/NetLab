@@ -593,6 +593,15 @@ test("times and rates stand in a readable unit, and a failure says how much of i
   assert.deepEqual(cells, ["50.0%1 of 2 simulated", "50.0%"]);
 });
 
+test("the loss at the end of a run stands apart only where it differs", async () => {
+  const names = async differs => {
+    const links = list("lost", "link", 1, { summary: { ...list("lost", "link", 1).summary, simulated: { most: 0.5, known: 1, losing: 1, higher: 1, lower: 0, differs } } });
+    const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, rows: [{ ...lost("a-b", 0.25), simulated: { share: 0.5, interval: null } }], found: 1, rest: null } });
+    return [classed(host, "metric").map(one => one.attributes["data-metric"]).includes("loss_simulated"), classed(host, "losses")[0].children[1].children[0].children.length];
+  };
+  assert.deepEqual([await names(0), await names(1)], [[false, 3], [true, 4]]);
+});
+
 test("one list of failures has no tabs", async () => {
   const links = list("lost-traffic", "link", 1);
   const { host } = await results({ questions: [question("lost-traffic")], lists: [links], list: { ...links, rows: [lost("a-b", 0.25)], found: 1, rest: null } });

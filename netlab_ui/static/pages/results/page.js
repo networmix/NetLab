@@ -172,6 +172,7 @@ export function mount(host, app) {
     return [button(text.overTime, start), text.count(count)];
   }
 
+  // The loss at the end of a run stands apart only where it is not the loss of the placement.
   function figures(list, units, view) {
     const { after, during, simulated, convergence, excused, fullest, stretch } = list.summary, base = list.healthy?.after?.share ?? 0, one = caseWord(list.kind);
     const loss = (id, found) => metric(id, found.most > 0 ? text.upTo(percent(found.most)) : percent(0), { below: base > 0 ? text.change(found.higher, found.lower, found.known, one) : text.lossIn(found.losing, found.known, one) });
@@ -180,7 +181,7 @@ export function mount(host, app) {
     const before = () => part ? metric("loss_before", text.upTo(percent(during.most)), { below: element("span", { class: "part" }, text.part(during.known, list.failures), ...run ? [" ", run] : []) })
       : during ? loss("loss_before", during) : run ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : metric("loss_before", missingDuring(list.summary));
     return element("div", { class: "figures" },
-      after ? loss("loss_after", after) : metric("loss_after", missing(list.summary)), before(), simulated ? loss("loss_simulated", simulated) : "",
+      after ? loss("loss_after", after) : metric("loss_after", missing(list.summary)), before(), simulated?.differs ? loss("loss_simulated", simulated) : "",
       ...convergence ? [metric("convergence", settled(convergence, units.time), { below: convergence.unfinished ? text.unfinished(convergence.unfinished) : null })] : [],
       ...base > 0 ? [metric(drawn(list.kind) ? "loss_mean_demand" : "loss_healthy", percent(base))] : [],
       ...fullest?.share != null ? [metric("utilization", text.upTo(percent(fullest.share)), { below: text.between(fullest.from, fullest.to) })] : [],
@@ -206,7 +207,7 @@ export function mount(host, app) {
     sets && sets.timed > 0 && sets.timed < sets.total ? element("small", {}, text.part(sets.timed, sets.total)) : "");
 
   function table(list, view) {
-    const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), simulated = rows.some(row => row.simulated), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
+    const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), simulated = view.summary.simulated?.differs > 0, full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
     // No scale stands where nothing was recorded, because it would look like no loss.
     const bars = full || rows.some(row => row.after || row.during);
     const most = Math.max(base, ...rows.flatMap(row => [row.after?.share ?? 0, row.during?.share ?? 0])), marks = ticks(Math.max(most, 0.001), 5).filter(one => one <= 1), end = Math.max(marks.at(-1), most);
