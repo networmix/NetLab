@@ -15,33 +15,16 @@ export function parts(view, name) {
   return cable.segments.length ? cable.segments.flatMap(one => parts(view, one)) : [name];
 }
 
-const carried = new WeakMap();  // The links over each cable of a view, found once.
+const carried = new WeakMap();  // The links and cables of a view by their keys, made once.
 /** The route or cable that a port or a wave is a part of, or null. */
 export const routeAround = (view, id) => { const up = holder(id); return up && (view.cables.find(cable => cable.id === up) ?? null); };
 const holder = id => id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : null;
 
-/**
- * The links that run over a cable: [{ link, whole }], where `whole` tells that nothing of the link runs elsewhere. A
- * link names what carries it: a cable, a route of cables, or a port or a wave inside of either.
- */
+/** The links that NetLab counts over a cable: [{ link, whole }], where `whole` tells that nothing of the link runs elsewhere. */
 export function linksOver(view, id) {
-  if (!carried.has(view)) {
-    const cables = new Map(view.cables.map(cable => [cable.id, cable])), known = new Map(), found = new Map();
-    const through = name => {
-      if (known.has(name)) return known.get(name);
-      const all = new Set(cables.has(name) ? [name] : []);
-      known.set(name, all);
-      for (const one of [...cables.get(name)?.segments ?? [], ...holder(name) ? [holder(name)] : []]) for (const cable of through(one)) all.add(cable);
-      return all;
-    };
-    for (const link of view.links) {
-      const counts = new Map();
-      for (const name of link.over) for (const cable of through(name)) counts.set(cable, (counts.get(cable) ?? 0) + 1);
-      for (const [cable, count] of counts) found.set(cable, [...found.get(cable) ?? [], { link, whole: count === link.over.length }]);
-    }
-    carried.set(view, found);
-  }
-  return carried.get(view).get(id) ?? [];
+  if (!carried.has(view)) carried.set(view, { links: new Map(view.links.map(link => [link.key, link])), cables: new Map(view.cables.map(cable => [cable.id, cable])) });
+  const { links, cables } = carried.get(view), { over = [], partly = [] } = cables.get(id) ?? {}, some = new Set(partly);
+  return over.flatMap(key => links.has(key) ? [{ link: links.get(key), whole: !some.has(key) }] : []);
 }
 
 /** The name of a cable as a person reads it. A generated name has the names of other objects in it, written for an address. */

@@ -169,7 +169,8 @@ edits, each run is saved to a new directory, and time questions with
 
 - The link-list import API gives the detected format, nearby groups of nodes,
   their spherical centers and missing measurements. The preview facts API
-  counts and lists wires carried over a cable or route. The recipe catalog
+  counts and lists wires carried over a cable or route, and
+  `Topology.wires_partly_over` selects those with circuits elsewhere. The recipe catalog
   gives the top-level option names and file options declared by TopoGen.
 
 - `failure_over_time` prepares a time question for one static failure at time
