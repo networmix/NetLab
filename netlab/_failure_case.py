@@ -255,12 +255,18 @@ class Course:
         before = walks.walk(leaf, without=walks.nodes, used=old)
         if all(path.outcome == "delivered" for path in before):
             return []
+        # Prefer the first router whose update alone restores every branch.
+        candidates: dict[str, RoutingChange] = {}
         for ways, changes in ((before, old), (paths, used)):
             for layer in zip_longest(*(path.nodes for path in ways)):
                 for node in layer:
-                    if node is not None and node in changes:
+                    if node is None or node not in changes or node in candidates:
+                        continue
+                    candidates[node] = changes[node]
+                    alone = walks.walk(leaf, without=walks.nodes - {node})
+                    if all(path.outcome == "delivered" for path in alone):
                         return [changes[node]]
-        return []
+        return list(candidates.values())[:1]
 
     def last_updates(self) -> tuple[list[dict], bool]:
         """Last updates by router and time, and whether their demand counts overlap."""
@@ -288,7 +294,7 @@ class Course:
                 for change in needed:
                     key = last, change.node
                     groups[key].append(leaf)
-                    caused[key] = change.step
+                    caused.setdefault(key, change.step)
         ordered = sorted(groups, key=lambda key: (-key[0], -len(groups[key]), key[1]))
         return [
             {

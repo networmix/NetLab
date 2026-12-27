@@ -40,7 +40,7 @@ export const text = {
   expansion: (name, part) => `${name} (expansion ${part})`,
   tabs: { loss: "Loss", demands: "Demands", path: "Path", nodes: "Nodes", links: "Links" },
   causes: { down: "Blackhole", loop: "Micro-loop", no_route: "No route", capacity: "Congestion", lost_path: "No path", lost_capacity: "Not enough capacity", drop: "Dropped", hard_drain: "Drained" },
-  chart: { lost: "Lost traffic", unknown: "Lost traffic over time is not recorded", healthy: "without failures", mean: "at mean demand", last: "Last FIB update", overlap: "A demand counts in each row whose update it needed to recover.", demands: n => many(n, "demand"), fewer: "Show fewer", more: n => `+ ${n}` },
+  chart: { lost: "Lost traffic", unknown: "Lost traffic over time is not recorded", healthy: "without failures", mean: "at mean demand", last: "Last FIB update", overlap: "A demand can appear in several rows for updates it needed or could have used to recover.", demands: n => many(n, "demand"), fewer: "Show fewer", more: n => `+ ${n}` },
   steps: {
     detection: "Failure detection", link_down: "Link-down delay", member_up: "LAG member recovery", hold: "Hold timer", discovery: "Neighbor discovery", hello: "Hello propagation", adjacency: "Adjacency announcement",
     session: "BGP session establishment", flooding: "IGP flooding", spf: "SPF delay", route_delete: "Route delete delay", bgp_decision: "BGP decision process", bgp_update: "BGP UPDATE propagation",
