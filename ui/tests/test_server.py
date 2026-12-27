@@ -61,6 +61,10 @@ class Workspace:
         self.calls.append(("preview", body, inspection))
         return {}
 
+    def preview_drawing(self, body, *, inspection):
+        self.calls.append(("preview_drawing", body, inspection))
+        return {}
+
     def start(self, body):
         self.calls.append(("start", body))
         return {"rows": []}
@@ -631,8 +635,9 @@ def test_an_operation_is_cancelled_by_its_own_name(service):
     assert service.workspace.calls == [("cancel_inspection", stop)]
 
 
-def test_preview_operation_header_does_not_change_draft(service):
-    path = "/api/v1/preview"
+@pytest.mark.parametrize("action", ["preview", "preview_drawing"])
+def test_preview_operation_header_does_not_change_draft(service, action):
+    path = f"/api/v1/{action.replace('_', '/')}"
     draft = {"id": "model", "text": "draft", "revision": "revision"}
     payload = json.dumps(draft).encode()
     headers = (
@@ -645,8 +650,8 @@ def test_preview_operation_header_does_not_change_draft(service):
     assert request(service, "POST", path, headers + inspection, payload)[0] == 200
     assert request(service, "POST", path, headers + inspection * 2, payload)[0] == 400
     assert service.workspace.calls == [
-        ("preview", draft, None),
-        ("preview", draft, "checking"),
+        (action, draft, None),
+        (action, draft, "checking"),
     ]
 
 

@@ -176,7 +176,7 @@ def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
     }
 
 
-def study_rows(job: Any, inputs: dict, text: bytes | None = None) -> tuple:
+def study_rows(job: Any, inputs: Any, text: bytes | None = None) -> tuple:
     """Expand a file that declares its own rows, with the caller's auxiliary files."""
     netlab = import_module("netlab")
     from netlab.views import prepare_study_input
@@ -187,7 +187,12 @@ def study_rows(job: Any, inputs: dict, text: bytes | None = None) -> tuple:
 
 
 def _draft(
-    job: Any, inputs: dict, text: bytes | None, row: int, *, build_timeout: int = 10
+    job: Any,
+    inputs: Any,
+    text: bytes | None,
+    row: int,
+    *,
+    build_timeout: int | None = 10,
 ) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
@@ -259,7 +264,7 @@ def _render(operation: str, values: tuple) -> dict:
             else None,
             "report": prepared["report"],
         }
-    if operation in ("validate", "preview", *_PREVIEW_PAGES):
+    if operation in ("validate", "preview", "drawing", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}
         row = options.pop("row", 0)
@@ -268,6 +273,10 @@ def _render(operation: str, values: tuple) -> dict:
         )
         if operation == "validate":
             return {"study": _declares_study(text, job.model.name)}
+        if operation == "drawing":
+            from ._drawing import drawing
+
+            return {**drawing(model), **rows, "row": row}
         if operation == "preview":
             declared = rows["rows"]
             shown = None if declared is None else declared[row]["name"]
@@ -486,6 +495,8 @@ def _artifact_error(
 def _inspection_limit(operation: str, values: tuple) -> int | None:
     if operation in {"screen_summary", "screen_composition"}:
         return None
+    if operation == "drawing":
+        return MAX_STUDY_BYTES
     if operation == "screen_view":
         action, request, *_ = values
         if action == "study":
