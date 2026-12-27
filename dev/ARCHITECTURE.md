@@ -404,6 +404,16 @@ which the frame keeps to itself, and `visit.request` also tells the server to st
 `run(visit)` of an action gets the visit in which it is pressed. A test starts every page
 with one file, goes on to another and only then lets the first answer come.
 
+An action acts on what the person sees. `frame/seen.js` keeps the last answer that a
+page has shown together with the fields, the text and the file revision that it was
+asked about. `ready` compares them with what the page holds at that moment, so a page
+asks it at the event that changed a field and switches its buttons off there. `take`
+refuses an answer about earlier fields. `drop` ends an answer whose library or other
+file has changed on disk. A button calls `act(run)`: a press while the action is off
+does nothing, also later, and one action runs at a time. The action sends the text and
+the revisions of the shown answer, and asks `still` before each further request, because
+the person can go on typing.
+
 `app.draft` is the open model with its text, for every page. Only the model page changes
 it, and `Simulate` of a case after it has shown the lines that it adds. Both save it with
 `draft.save`, which keeps what was written or opened in the meantime and gives the file, id
