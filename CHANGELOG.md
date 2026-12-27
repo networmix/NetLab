@@ -145,6 +145,9 @@ and with `random_failures` over time.
   [guide](ui/README.md) and **Help** in the header explain them. The attributes
   `data-preview-state`, `data-source-id` and the others that 0.11.0 described for browser
   automation are gone.
+- **Run and edit status**: **Run** and **Stop** share a place in the header across the
+  workspace. The status line shows preparation, elapsed time and how many runs have
+  finished. After accepting an edit, NetLab shows which network totals changed.
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
 - **Limits of a calculation**: a study can have more than 32 rows, and the deadline of 180

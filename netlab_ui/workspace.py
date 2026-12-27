@@ -475,6 +475,8 @@ class _Job:
     plan_sha256: str | None = None
     plan_receipts: dict[str, str | None] = field(default_factory=dict)
     row_revisions: dict[str, int] = field(default_factory=dict)
+    started: float = field(default_factory=monotonic)
+    ended: float | None = None
 
     def row_changed(self, name: str) -> None:
         self.row_revisions.pop(name, None)
@@ -497,6 +499,8 @@ class _Job:
             "reason": self.reason,
             "location": self.location,
             "model": self.model,
+            "elapsed_seconds": (self.ended if self.ended is not None else monotonic())
+            - self.started,
             **rows,
         }
 
@@ -3785,7 +3789,13 @@ class Workspace:
                     replace(job, workers=1, timeout=self._solve_seconds)
                     for job in demo.jobs
                 )
-                self._launch(jobs, authorized, demo.report, self._build_seconds, None)
+                self._launch(
+                    jobs,
+                    authorized,
+                    demo.report,
+                    self._build_seconds,
+                    model=self._name,
+                )
         finally:
             self._release_reader()
 
@@ -3998,6 +4008,7 @@ class Workspace:
             with self._progress:
                 view.status = "failed"
                 view.reason = f"The local batch could not start: {error}"
+                view.ended = monotonic()
                 view.revision += 1
                 self._progress.notify_all()
             self._thread = None
@@ -4059,6 +4070,7 @@ class Workspace:
             folder.close()
             with self._changed, self._progress:
                 job.status, job.reason = status, reason
+                job.ended = monotonic()
                 job.revision += 1
                 if status == "cancelled":
                     # The worker may stop before all its row events reach the workspace.

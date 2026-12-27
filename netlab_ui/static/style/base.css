@@ -67,6 +67,7 @@ button:disabled { opacity: .45; cursor: default; }
 button.quiet { min-height: var(--control-least); border-color: transparent; color: var(--accent); padding-inline: 0; background: none; }
 button.quiet:hover:not(:disabled) { border-color: transparent; text-decoration: underline; }
 button.icon { width: var(--control); padding: 0; font-size: var(--text-head); }
+button.icon > svg { vertical-align: middle; }
 button.close { min-width: var(--control-least); min-height: var(--control-least); border: 0; background: none; font-size: var(--text-title); line-height: 1; padding: var(--space-1) var(--space-2); color: var(--muted); }
 
 input:not([type=checkbox], [type=radio]), select, textarea { min-height: var(--control); border: 1px solid var(--edge); border-radius: var(--round); background: var(--surface); padding: var(--space-1) var(--space-2); min-width: 0; max-width: 100%; }

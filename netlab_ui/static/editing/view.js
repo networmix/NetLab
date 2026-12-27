@@ -46,6 +46,7 @@ export function modelView(answer, draft) {
 /** What NetLab would answer about a model without a network. */
 export const emptyAnswer = () => ({
   physical: [], nodes: [], wires: [], demands: [], domains: [], questions: [], failures: [], warnings: [], times: {}, rows: null, row: 0, source: null,
+  totals: { nodes: 0, links: 0, capacity: 0, traffic: 0 },
   units: { rate: { effective: "Gb/s", stated: null }, time: { effective: "s", stated: null }, length: { effective: "km", stated: null } },
   omitted: { nodes: 0, wires: 0, physical: 0, demands: 0, domains: 0 },
 });

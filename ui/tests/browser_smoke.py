@@ -316,6 +316,18 @@ def press(control: Locator, key: str = "Enter") -> None:
     control.press(key)
 
 
+def model_outline(page: Page) -> Locator:
+    tab = page.locator("header").get_by_role("link", name="Outline", exact=True)
+    return tab if tab.count() else button(page, "Outline")
+
+
+def open_yaml(page: Page) -> None:
+    yaml = button(page, "YAML")
+    if not yaml.is_visible():
+        press(model_outline(page))
+    press(yaml)
+
+
 def replace_source(editor: Locator, text: str) -> None:
     """Replace the whole source as a person does, with the keys.
 
@@ -656,7 +668,25 @@ def check_model_actions(
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             page_styles(page)
+            expect(button(page, "Diagram")).to_have_attribute("aria-pressed", "true")
+            expect(button(page, "Map")).to_be_disabled()
+            button(page, "Settings").click()
+            expect(page.locator(".model .settings")).to_be_visible()
+            button(page, "Diagram").click()
             model_names(page, project / "names.yaml")
+            model_outline(page).click()
+            outline = page.locator(".model .outline")
+            expect(outline.locator("section h3").first).to_have_text("Generation")
+            expect(
+                outline.get_by_role("button", name="Add to Generation")
+            ).to_be_visible()
+            if width == 1280:
+                outline_bounds = outline.bounding_box()
+                toolbar_bounds = page.locator(".model .left-tools").bounding_box()
+                views_bounds = page.locator(".model .views").bounding_box()
+                assert outline_bounds and toolbar_bounds and views_bounds
+                assert toolbar_bounds["x"] == outline_bounds["x"] < views_bounds["x"]
+                assert toolbar_bounds["y"] < outline_bounds["y"]
             model_history(page, project / "steps.yaml")
     print("PASS actions of the model page at 1280 and 390 px", flush=True)
 
@@ -705,17 +735,69 @@ def check_model_words(
     print("PASS words of the model page at 1280 and 390 px", flush=True)
 
 
+def check_model_frame(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "model-frame"
+    project.mkdir()
+    model = MODEL.replace("A: {}, B: {}", "A: {asn: 65000}, B: {asn: 65010}")
+    (project / "as.yaml").write_text(model, encoding="utf-8")
+    (project / "compare.yaml").write_text(
+        model.replace("capacity: 10", "capacity: $cap")
+        + "study: {vars: {cap: [10, 20]}}\n",
+        encoding="utf-8",
+    )
+    for width in (1280, 390):
+        with workspace(
+            browser, entrypoint, root / f"model-frame-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, "as.yaml")
+            expect(page.locator("footer")).to_contain_text("No errors")
+            if width == 390:
+                model_outline(page).click()
+            outline = page.locator(".model .outline")
+            expect(outline.get_by_text("Questions", exact=True)).to_be_visible()
+            expect(outline.get_by_text("Metrics", exact=True)).to_have_count(0)
+            if width == 390:
+                link(page.locator("header nav.tabs"), "Model").click()
+            legend = page.locator(".network .legend")
+            button(legend, "+ New AS").click()
+            form = page.locator(".canvas form.popup")
+            form.get_by_label("AS number").fill("65020")
+            form.get_by_label("Assign to").select_option(label="A")
+            button(form, "Add").click()
+            expect(form).to_be_hidden()
+            expect(button(legend, "AS 65020")).to_be_visible()
+            expect(button(legend, "AS 65010")).to_be_visible()
+            expect(button(legend, "AS 65000")).to_have_count(0)
+            open_yaml(page)
+            expect(page.locator(".cm-content")).to_contain_text("asn: 65020")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.get_by_role("button", name="Undo", exact=True).click()
+            expect(page.locator(".cm-content")).to_contain_text("asn: 65000")
+            model_file(page, "compare.yaml")
+            if width == 390:
+                model_outline(page).click()
+            expect(outline.get_by_text("Metrics", exact=True)).to_be_visible()
+    print(
+        "PASS creating an AS from the legend and showing Metrics with Compare",
+        flush=True,
+    )
+
+
 def model_words(page: Page, width: int) -> None:
     def part(address: str) -> Locator:
         return page.locator(f'.outline .part[data-address="{address}"] small')
 
+    def show_outline() -> None:
+        outline = link(page.locator("header nav.tabs"), "Outline")
+        if width == 390 and outline.get_attribute("aria-current") != "page":
+            outline.click()
+
     def show(address: str) -> None:
-        # On a phone the panel takes the place of the outline.
-        page.evaluate(
-            "address => { location.hash ="
-            " `#/model?file=m.yaml&left=outline&select=record:${address}`; }",
-            address,
-        )
+        show_outline()
+        page.locator(f'.outline .part[data-address="{address}"]').click()
 
     side = page.locator(".model .side")
     expect(part("failures/duct")).to_have_text("1 × cables and places: fibre")
@@ -780,13 +862,18 @@ def model_words(page: Page, width: int) -> None:
     # The first click after the choice of an attribute replaces its value, but only there.
     chips.get_by_role("button", name="metro").click()
     expect(side.locator(".found-count")).to_have_text("3 cables and places")
+    show_outline()
     expect(part("failures/duct")).to_have_text(re.compile("metro.*fibre|fibre.*metro"))
+    if width == 390:
+        show("failures/duct")
     side.get_by_role("button", name="Actions", exact=True).click()
     expect(page.get_by_role("menuitem")).to_have_text(
         ["Show in YAML", "Duplicate", "Delete failure, 1 question"]
     )
     page.keyboard.press("Escape")
     side.get_by_role("button", name="Close", exact=True).click()
+    if width == 390:
+        link(page.locator("header nav.tabs"), "Model").click()
     page.get_by_role("button", name="Settings", exact=True).click()
     settings = page.locator(".model .settings")
     expect(settings).to_contain_text("1 × cables and places: ")
@@ -890,9 +977,14 @@ def model_names(page: Page, file: Path) -> None:
 
 def model_history(page: Page, file: Path) -> None:
     """Undo first takes back what is not finished, so that no other record gets it."""
-    page.evaluate(
-        "location.hash = '#/model?file=steps.yaml&left=none&select=record:recipe/1'"
-    )
+    address = "#/model?file=steps.yaml&left=none&select=record:recipe/1"
+    page.evaluate("address => { location.hash = address; }", address)
+    step = page.locator(".drawing-host .map-step")
+    expect(step).to_contain_text("After: Other parts of the model")
+    step.get_by_role("button", name="Show the whole network").click()
+    expect(step).to_be_hidden()
+    assert "recipe/1" not in page.url
+    page.evaluate("address => { location.hash = address; }", address)
     value = page.locator(".side textarea")
     marked = page.locator(".side .entry")
     undo = page.locator("[data-action=undo]")
@@ -1130,6 +1222,7 @@ def model_actions(page: Page, project: Path) -> None:
     expect(status).to_contain_text("3 nodes")
     press_nothing()
     expect(status).to_contain_text("2 nodes")
+    expect(status).not_to_contain_text("Total traffic 7 → 4 Gb/s")
 
     # The library changes and the page has not noticed: the server refuses the run.
     written = file.read_text(encoding="utf-8")
@@ -2150,6 +2243,8 @@ questions:
                         "getSelection().anchorNode.parentElement.closest('.cm-line')?.textContent"
                     )
                     assert selected and "capacity: -1" in selected, selected
+                    if width == 390:
+                        page.get_by_role("link", name="Model", exact=True).click()
                     button(page, "Diagram").click()
                     expect(page).to_have_url(re.compile("view=diagram"))
                     expect(text).not_to_be_focused()
@@ -2290,8 +2385,12 @@ def check_held_run(
         expect(page).to_have_url(
             re.compile(r"#/study\?record=.*\.run\.json"), timeout=JOB_WAIT
         )
-        expect(page.get_by_role("status", name="Study progress")).to_have_text(
-            re.compile(r"[12] of 3 runs ready"), timeout=JOB_WAIT
+        expect(page.get_by_role("status", name="Progress", exact=True)).to_have_text(
+            re.compile(r"[12] of 3 runs finished"), timeout=JOB_WAIT
+        )
+        expect(page.locator("header [data-action=stop]")).to_be_enabled()
+        expect(page.locator("footer").get_by_role("timer")).to_have_text(
+            re.compile(r"[1-9]\d* s")
         )
         link(page, "Tables").click()
         cases = table(page, "Cases")
@@ -2521,6 +2620,8 @@ def check_record_header(
             model_file(page, "other.yaml")
             file = page.locator("header [data-action=file]")
             run = page.locator("header [data-action=run]")
+            original_run = run.bounding_box()
+            assert original_run is not None
             for address in (
                 f"results?record={record.name}",
                 f"case?record={record.name}&question=duct-cut&case=1",
@@ -2531,7 +2632,20 @@ def check_record_header(
                 expect(file).to_have_text(re.compile(r"^network\.yaml"))
                 expect(file).to_have_attribute("title", f"network.yaml\n{record.name}")
                 expect(run).to_be_enabled(timeout=JOB_WAIT)
-                expect(page.locator("footer.status")).to_contain_text("Model checked")
+                expect(page.locator("footer.status")).to_contain_text(
+                    re.compile(r"✓ No errors\s*Saved")
+                )
+                position = run.bounding_box()
+                assert position is not None
+                assert (
+                    abs(
+                        position["x"]
+                        + position["width"]
+                        - original_run["x"]
+                        - original_run["width"]
+                    )
+                    < 1
+                ), (width, address, original_run, position)
                 assert file.evaluate("(node) => node.scrollWidth <= node.clientWidth")
                 fits(page)
             file.click()
@@ -2549,7 +2663,7 @@ def check_record_header(
             expect(file).to_have_text(re.compile(r"^network\.yaml"))
             expect(run).to_be_enabled(timeout=JOB_WAIT)
             model_file(page, model.name)
-            button(page, "YAML").click()
+            open_yaml(page)
             editor = page.get_by_role("textbox", name="Source text")
             before = model.read_text(encoding="utf-8")
             changed = f"# Checked draft at {width} px\n{before}"
@@ -2628,7 +2742,10 @@ const transport = {
       test.opened.push(example);
       project = make(example, job(example, example === 'first' ? 'running' : 'completed'));
     }
-    if (path === '/jobs') project = { ...project, job: job('mine', 'running') };
+    if (path === '/jobs') {
+      if (test.blockRun) await new Promise(done => { test.releaseRun = done; });
+      project = { ...project, job: { ...job('mine', 'running'), elapsed_seconds: 7 } };
+    }
     if (path === '/save') {
       test.saved = body;
       const file = { id: body.name, name: body.name, kind: 'model', revision: 'saved' };
@@ -2722,7 +2839,7 @@ def check_frame_switch(
         file = page.locator("[data-action=file]")
         notice = page.locator("div.notice")
         editor = page.get_by_role("textbox", name="Source")
-        stop = page.get_by_role("button", name="Stop", exact=True)
+        stop = page.locator("header [data-action=stop]")
 
         def choose(name: str) -> None:
             file.click()
@@ -2736,7 +2853,30 @@ def check_frame_switch(
             }""")
 
         expect(editor).to_have_value("old: one")
-        run()
+        page.evaluate("frameTest.blockRun = true")
+        page.evaluate("""() => {
+          const { app } = window.frameTest, { id, revision, text } = app.draft;
+          frameTest.starting = app.run({ answer: { text, proof: { kind: 'file', id, revision } },
+            still: () => true }, {}, { page: 'results', row: 'one', state: { former: 'yes' } });
+        }""")
+        page.wait_for_function("() => Boolean(frameTest.releaseRun)")
+        header = page.locator("header")
+        expect(header.get_by_role("status", name="Progress", exact=True)).to_have_text(
+            "Preparing"
+        )
+        expect(
+            page.locator("footer").get_by_role("status", name="Progress")
+        ).to_have_count(0)
+        expect(stop).to_be_enabled()
+        page.evaluate(
+            "frameTest.blockRun = false; frameTest.releaseRun(); frameTest.starting"
+        )
+        expect(
+            page.locator("header").get_by_role("button", name="Stop")
+        ).to_be_visible()
+        expect(header.get_by_role("timer")).to_have_text(
+            re.compile(r"[7-9] s|\d{2,} s")
+        )
         page.evaluate("frameTest.refuse = true")
         choose("First example")
         expect(notice).to_contain_text("The run is still going in this project.")
@@ -2800,7 +2940,7 @@ def check_frame_switch(
         prompt = page.get_by_role("dialog", name="Your last changes are not saved.")
         expect(prompt).to_contain_text("Another tab opened a different project")
         prompt.get_by_role("button", name="Keep editing").click()
-        expect(file).to_have_attribute("title", "No file")
+        expect(file).to_have_attribute("title", "Untitled model")
         expect(editor).to_have_value("unsaved text")
         expect(page.locator("footer.status")).to_contain_text("Not saved")
         expect(stop).to_be_visible()
@@ -2824,7 +2964,7 @@ def check_frame_switch(
         page.evaluate("frameTest.external('empty')")
         choose("Read the folder again")
         prompt.press("Escape")
-        expect(file).to_have_attribute("title", "No file")
+        expect(file).to_have_attribute("title", "Untitled model")
         expect(editor).to_have_value("")
         expect(page.get_by_role("button", name="Save", exact=True)).to_be_enabled()
         expect(page.locator("footer.status")).to_contain_text("Not saved")
@@ -2955,7 +3095,7 @@ def check_workbench(
         button(options, "Use").click()
         expect(options.get_by_text(f"Enter a time up to {limit} s.")).to_be_visible()
         button(options, "Cancel").click()
-        button(page, "YAML").click()
+        open_yaml(page)
         editor = page.get_by_role("textbox", name="Source text")
         expect(editor).to_contain_text("capacity: 10")
         draft = MODEL + "# local draft\n"
@@ -3000,14 +3140,23 @@ def check_keyboard(
             page.keyboard.press("Escape")
             expect(menu).to_be_hidden()
             expect(file).to_be_focused()
+            pages = page.locator("main.pages")
+            bounds = pages.bounding_box()
             help_button = button(page, "Help")
             press(help_button)
             help_panel = page.get_by_role("complementary", name="Help", exact=True)
             expect(help_panel.get_by_role("heading", name="The model")).to_be_visible()
+            assert pages.bounding_box() == bounds
+            expect(pages).to_have_attribute("inert", "")
+            file.focus()
             page.keyboard.press("Escape")
             expect(help_button).to_be_focused()
-            outline = button(page, "Outline")
-            if outline.get_attribute("aria-pressed") != "true":
+            expect(pages).not_to_have_attribute("inert", "")
+            outline = model_outline(page)
+            if (
+                outline.get_attribute("aria-pressed") != "true"
+                and outline.get_attribute("aria-current") != "page"
+            ):
                 press(outline)
             press(button(page, "Add to Traffic"))
             press(
@@ -3016,7 +3165,9 @@ def check_keyboard(
                 )
             )
             expect(button(page, "Undo")).to_be_enabled()
-            press(button(page, "YAML"))
+            expect(button(page, "Undo").locator("svg")).to_be_visible()
+            expect(button(page, "Redo").locator("svg")).to_be_visible()
+            open_yaml(page)
             editor = page.get_by_role("textbox", name="Source text")
             expect(editor).to_contain_text("demand")
             press(button(page, "Undo"))
@@ -3046,8 +3197,12 @@ def check_draft_recovery(
             expect(wire).to_have_count(1)
             previous = wire.get_attribute("aria-label")
             assert previous
-            button(page, "YAML").click()
+            open_yaml(page)
             editor = page.get_by_role("textbox", name="Source text")
+            if width == 390:
+                expect(page.locator(".model .middle")).to_be_hidden()
+                source_bounds = page.locator(".model .text").bounding_box()
+                assert source_bounds and source_bounds["width"] == width
             with page.expect_response(
                 lambda reply: reply.status == 400
                 and reply.url.endswith("/preview/drawing")
@@ -3055,14 +3210,42 @@ def check_draft_recovery(
                 replace_source(editor, "network: [\n")
             issue = preview.value.json()["error"]["issues"][0]
             assert issue["rule"] == "invalid-yaml"
-            expect(page.locator(".model .issues")).to_contain_text(issue["message"])
+            expect(page.locator(".model .text > .issues")).to_contain_text(
+                issue["message"]
+            )
+            expect(page.locator(".model-editor-status")).to_be_hidden()
+            expect(page.locator("footer.status")).not_to_contain_text("1 error")
             stale = page.get_by_text("Drawing from before the error", exact=True)
             expect(stale).to_be_visible()
+            if width == 390:
+                link(page, "Model").click()
             expect(wire).to_have_attribute("aria-label", previous)
+            if width == 390:
+                open_yaml(page)
             editor.press("ControlOrMeta+Z")
             expect(editor).to_contain_text("capacity: 10")
             expect(stale).to_be_hidden()
-            expect(wire).to_have_attribute("aria-label", previous)
+            expect(page.locator(".model .drawing-host .wire")).to_have_attribute(
+                "aria-label", previous
+            )
+            status = page.locator("footer.status")
+            expect(status).to_contain_text(re.compile(r"✓ No errors\s*Saved"))
+            edited = (
+                MODEL.replace("A: {}, B: {}", "A: {}, B: {}, C: {}")
+                .replace("capacity: 10, metric: 1}", "capacity: 12, metric: 1}")
+                .replace("domains:", "    more: {ends: [B, C], capacity: 7}\ndomains:")
+                .replace("rate: 3}", "rate: 4}")
+            )
+            replace_source(editor, edited)
+            for label in (
+                "Nodes 2 → 3",
+                "Links 1 → 2",
+                "Capacity (first direction per link) 10 → 19 Gb/s",
+                "Total traffic 3 → 4 Gb/s",
+                "✓ No errors",
+            ):
+                expect(status).to_contain_text(label)
+            fits(page)
     print(
         "PASS rejected draft preserves its accepted network and Undo recovers it",
         flush=True,
@@ -3101,6 +3284,16 @@ def check_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> N
             expect(network.locator(".cable").first).to_be_visible()
             cables.click()
             expect(network.locator(".cable")).to_have_count(0)
+            if width == 390:
+                field = page.get_by_role("textbox", name="Find a city, airport or node")
+                field.fill("Boston")
+                page.locator(".finder").get_by_role(
+                    "button", name=re.compile(r"^Boston,")
+                ).first.click()
+                add = button(page, "Add place")
+                expect(add).to_be_in_viewport(ratio=1)
+                add.click()
+                expect(add).to_have_count(0)
             button(page, "Diagram").click()
             expect(network.locator(".wire")).to_have_count(4)
             fits(page)
@@ -3261,6 +3454,56 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
             assert cross.evaluate(above), "a node covers the cross of lost traffic"
             assert cross.evaluate(whole), "the cross is cut or covers what failed"
     print("PASS a failed link between near nodes is seen and selected", flush=True)
+
+
+def check_case_tabs(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "case-tabs"
+    project.mkdir()
+    source = project / "tabs.yaml"
+    source.write_text(
+        MODEL.replace("max_loss: 0", "failures: cut")
+        + "failures: {cut: {links: wire}}\n",
+        encoding="utf-8",
+    )
+    output = project / "tabs.run.json"
+    result = run_jobs((ModelJob("tabs", source, output, workers=1),))
+    assert result["tabs"].status == "completed", result["tabs"].reason
+    with workspace(browser, entrypoint, root / "case-tabs-ui", project) as page:
+        screen(page, f"case?record={output.name}&question=delivery&case=1&tab=links")
+        case = page.locator("section.page.case:not([hidden])")
+        tabs = case.locator(".side-tabs")
+        nodes = link(tabs, "Nodes")
+        expect(nodes).to_be_visible()
+        main = page.locator("main.pages")
+        expect(main).not_to_have_attribute("inert", "")
+        main.evaluate("""node => {
+            node.coveredDuringTab = false;
+            new MutationObserver(records => {
+                if (records.some(record => record.oldValue === null)) node.coveredDuringTab = true;
+            }).observe(node, {attributeFilter: ["inert"], attributeOldValue: true});
+        }""")
+        opened: list[str] = []
+
+        def watch_open(request: Request) -> None:
+            path = urlsplit(request.url).path
+            if path == "/api/v1/open":
+                opened.append(path)
+
+        page.on("request", watch_open)
+        nodes.click()
+        expect(table(case, "Nodes")).to_be_visible()
+        covered = main.evaluate("(node) => node.coveredDuringTab")
+        assert not opened and not covered, (opened, covered)
+        for traverse, name in ((page.go_back, "Links"), (page.go_forward, "Nodes")):
+            with page.expect_response(re.compile(r"/api/v1/open$")):
+                traverse()
+            expect(link(tabs, name)).to_have_attribute("aria-current", "true")
+    print(
+        "PASS case tab links keep the page usable and history rechecks the record",
+        flush=True,
+    )
 
 
 def check_case_names(
@@ -3526,6 +3769,7 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 SECTIONS = {
     "model-actions": check_model_actions,
     "model-words": check_model_words,
+    "model-frame": check_model_frame,
     "census-choice": check_census_choice,
     "study-growth": check_study_growth,
     "results": check_results,
@@ -3552,6 +3796,7 @@ SECTIONS = {
     "draft-recovery": check_draft_recovery,
     "map": check_map,
     "near-links": check_near_links,
+    "case-tabs": check_case_tabs,
     "case-names": check_case_names,
     "case-arrangement": check_case_arrangement,
     "refresh": check_refresh,

@@ -1,7 +1,7 @@
 // The Help panel. Its guides are help.txt of the frame and of each page, and the metrics have the texts of their tooltips.
 import { metrics } from "../metrics/text.js";
 import { button, element, focusOn, input } from "./controls.js";
-import { onHelp, rich } from "./tips.js";
+import { hideTip, onHelp, rich } from "./tips.js";
 import { text } from "./text.js";
 
 const words = text.help;
@@ -43,7 +43,7 @@ function body(topic) {
 }
 
 /** Help over the given files with topics. */
-export function createHelp(files) {
+export function createHelp(files, { changed, fallback }) {
   let topics = null, panel = null, opener = null;
   async function load() {
     if (topics) return;
@@ -55,13 +55,13 @@ export function createHelp(files) {
   function remove() {
     panel?.remove();
     panel = null;
-    document.body.classList.remove("helped");
   }
-  /** The focus goes back to the control that opened Help, unless it is somewhere else by now. */
+  /** The focus goes back to the control that opened Help. */
   function close() {
-    const inside = panel?.contains(document.activeElement);
+    if (!panel) return;
     remove();
-    if (inside && opener) focusOn(opener);
+    changed();
+    if (!opener || focusOn(opener) !== document.activeElement) fallback();
   }
 
   /** Opens a topic, or the list of them. `from` is the control that asks for it. */
@@ -91,18 +91,19 @@ export function createHelp(files) {
       found.scrollIntoView({ block: "center" });
     };
     box.addEventListener("input", () => list(box.value.trim().toLowerCase()));
-    panel.addEventListener("keydown", event => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    });
     document.body.append(panel);
-    document.body.classList.add("helped");
+    hideTip();
+    changed();
     const topic = topics.find(one => one.id === id);
     if (topic) { show(topic); panel.focus(); } else { list(""); box.focus(); }
   }
 
+  document.addEventListener("keydown", event => {
+    if (!panel || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  }, true);
   onHelp(open);
-  return { open, close, toggle: id => panel ? close() : open(id) };
+  return { open, close, get shown() { return panel !== null; }, toggle: (id, from) => panel ? close() : open(id, from) };
 }

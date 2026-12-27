@@ -25,7 +25,8 @@ const lowMap = 480;
 /**
  * Makes a map in a host. `layers` is { color, hidden }: the id of the coloring, null for none and undefined for the
  * one that fits, and the ids of the overlays that are off. With `stacked` the links stand above the map with its cables. `edit` makes the drawing one that a person changes:
- * onLink(from, to) after a line is pulled, onEmpty({ spot, x, y }) after a click beside everything.
+ * onLink(from, to) after a line is pulled, onEmpty({ spot, x, y }) after a click beside everything,
+ * legendAction(layer) adds an editing control to the active legend.
  */
 export function createMap(host, { view, network: prepared, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null, drawingFallback = null, legendBelow = false }) {
   const landPath = svg("path", { class: "land" }), statePath = svg("path", { class: "states" }), sea = svg("rect", { class: "sea" }), ground = svg("g", {}, sea, landPath, statePath), marks = svg("g");
@@ -346,7 +347,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     };
     const key = (name, label) => element("span", {}, element("i", { class: name }), element("span", {}, label));
     const gridHint = drawingFallback && flat() && diagramUsesGrid(now) && now.bundles.length;
-    const rows = [...layer ? [element("strong", {}, text.layers[layer.id]), ...parts.map(row)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
+    const action = layer && !locked ? edit?.legendAction?.(layer.id) : null;
+    const rows = [...layer ? [element("strong", {}, text.layers[layer.id]), ...parts.map(row), action ?? ""] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...gridHint ? [element("span", { class: "note" }, text.gridHint)] : [],
       ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note" }, text.omitted(network.omitted))] : []];
     legend.hidden = !rows.length;

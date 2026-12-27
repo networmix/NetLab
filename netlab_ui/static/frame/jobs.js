@@ -41,11 +41,13 @@ export function jobMessage(job, found) {
 export function createJobs({ request, stream }, job, { onChange, onRecord, onEnd, onLost, wait = pause }) {
   let known = null, wanted = null;  // The run whose first record was told, and the row that it is about.
   let watching = new AbortController();
+  let reading = performance.now(), submitting = null, stopping = null;
   const record = () => job.rows.find(row => row.record && (wanted === null || row.name === wanted))?.record.path;
 
   async function accept(next, signal) {
     if (signal.aborted || next.id !== job?.id || next.revision < job.revision) return;
     job = next;
+    reading = performance.now();
     if (known !== job.id && record()) { known = job.id; await onRecord(record(), job, signal); }
     if (!signal.aborted) onChange();
   }
@@ -67,10 +69,13 @@ export function createJobs({ request, stream }, job, { onChange, onRecord, onEnd
     if (active(job)) onLost(() => follow(signal)); else onEnd(job);
   }
 
-  function replace(next, row = null) {
+  function replace(next, row = null, cancelling = null) {
     watching.abort();
     watching = new AbortController();
     job = next;
+    reading = performance.now();
+    submitting = null;
+    stopping = cancelling;
     known = null;
     wanted = row;
     onChange();
@@ -79,22 +84,54 @@ export function createJobs({ request, stream }, job, { onChange, onRecord, onEnd
   }
   if (active(job)) follow(watching.signal);
 
+  async function cancel() {
+    const cancelling = stopping, { signal } = watching, { id } = job;
+    try {
+      await accept(await request(`/jobs/${encodeURIComponent(id)}/cancel`, {}, { signal }), signal);
+    } finally {
+      if (stopping === cancelling) { stopping = null; onChange(); }
+    }
+  }
+
   return {
     get id() { return job?.id; },
     get running() { return active(job); },
-    get stopping() { return job?.status === "cancelling"; },
+    get preparing() { return submitting !== null; },
+    get stopping() { return submitting?.stop || stopping !== null || job?.status === "cancelling"; },
+    get source() { return submitting ? submitting.source : job?.model; },
+    get elapsed() { return Math.floor((job?.elapsed_seconds ?? 0) + (active(job) ? (performance.now() - reading) / 1000 : 0)); },
     /** How many runs have finished, and how many there are. */
-    get progress() { return [job.rows.filter(row => row.state === "published").length, job.rows.length]; },
+    get progress() {
+      const rows = job?.rows ?? [];
+      return [rows.filter(row => ["published", "failed", "cancelled"].includes(row.state)).length, rows.length];
+    },
     /** Takes the run of a newly opened project, including one that has already finished. */
     replace: next => replace(next),
     /** Starts the run of a saved file: { model: … } or { study: … }. `row` is the only one whose record is told. */
-    async start(body, row = null) {
-      const { signal } = watching, next = await request("/jobs", body);
-      if (!signal.aborted) replace(next, row);
+    async start(body, row = null, source = null) {
+      if (submitting) return;
+      const { signal } = watching;
+      const sending = submitting = { source, stop: false };
+      onChange();
+      try {
+        const next = await request("/jobs", body);
+        if (signal.aborted) return;
+        const cancelling = sending.stop && next.status === "running" ? {} : null;
+        replace(next, row, cancelling);
+        if (cancelling) await cancel();
+      } finally {
+        if (submitting === sending) { submitting = null; onChange(); }
+      }
     },
     async stop() {
-      const { signal } = watching;
-      await accept(await request(`/jobs/${encodeURIComponent(job.id)}/cancel`, {}), signal);
+      if (submitting) {
+        if (!submitting.stop) { submitting.stop = true; onChange(); }
+        return;
+      }
+      if (!active(job) || stopping || job.status === "cancelling") return;
+      stopping = {};
+      onChange();
+      await cancel();
     },
   };
 }
