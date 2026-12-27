@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/next/metrics/values.js";
 import { up } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
+import { simulate, written } from "../../../netlab_ui/static/next/pages/case/simulate.js";
 import "./document.mjs";
 
 test("a small loss is not zero, and an almost full link is not full", () => {
@@ -76,4 +77,47 @@ test("the links of a case start with all that failed", () => {
   const said = shown(linksPanel({ ...parts, moment }));
   assert.match(said, /^\|Failed links \(2\)\|B – DbdU – Vuv/);
   assert.match(said, /A → B51050.0%/);
+});
+
+const file = `failures:
+  any-link: {links: "**", any: 1}
+questions:
+  static: {type: placement, demands: big, failures: any-link}  # stays
+`;
+const changes = [
+  { path: ["failures", "ab-fails"], value: { links: ["ab"] } },
+  { path: ["questions", "static-over-time"], value: { type: "loss_over_time", demands: "big", failures: "ab-fails", horizon: 20 } },
+];
+
+test("a question over time is added, and the rest of the model stays", () => {
+  const next = written(file, { changes, study: false }).file, lines = next.split("\n");
+  assert.deepEqual(file.split("\n").filter(one => !lines.includes(one)), []);
+  assert.deepEqual(lines.filter(one => !file.split("\n").includes(one)).map(one => one.trim().split(":")[0]), ["ab-fails", "static-over-time"]);
+  assert.equal(written(file, { changes: [], study: false }).file, file);
+});
+
+test("a study file asks for what the pages of a failure show, and keeps what it asks for already", () => {
+  const next = written(`${file}study:\n  time_outputs: {delivery: true}\n`, { changes, study: true });
+  assert.deepEqual(next.value(["study", "time_outputs"]), { delivery: true, loads: true, recovery: true });
+});
+
+/** A page whose model is `draft`, and what it says and asks for. */
+function desk(draft, reply) {
+  const said = [], asked = [], visit = Object.assign(value => value, { request: (path, body) => { asked.push([path, body]); return reply(path); } });
+  const project = { inventory: [{ id: "7", name: "a.yaml", kind: "model" }] };
+  return { said, asked, visit, app: { draft, files: { project, beside: () => [] }, say: (...all) => said.push(all[0]), open() {} } };
+}
+const failure = { ask: { question: "static", causes: [{ element: { link: "ab" } }] }, source: { id: "7", row: "a" } };
+
+test("Simulate leaves another draft alone, and says why NetLab refuses a question", async () => {
+  const other = desk({ file: "b.yaml", changed: true, text: "mine" }, () => assert.fail("nothing is asked"));
+  await simulate(other.app, failure, "A – B", other.visit);
+  assert.deepEqual([other.said, other.app.draft.text], [["b.yaml has unsaved changes"], "mine"]);
+  const refused = desk({ file: "a.yaml", id: "7", revision: "r", changed: false, text: file }, () => Promise.reject(new Error("AMES has no detection time")));
+  await simulate(refused.app, failure, "A – B", refused.visit);
+  assert.deepEqual(refused.said, ["AMES has no detection time"]);
+  assert.deepEqual(refused.asked, [["/preview/over-time", { id: "7", revision: "r", text: file, inputs: [], name: "a", ...failure.ask }]]);
+  const gone = desk({}, () => assert.fail("nothing is asked"));
+  await simulate(gone.app, { ...failure, source: { id: null, row: "a" } }, "A – B", gone.visit);
+  assert.deepEqual(gone.said, ["The model of this record is not in the project"]);
 });

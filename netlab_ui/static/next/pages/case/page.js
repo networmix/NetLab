@@ -7,11 +7,13 @@
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { openRecord } from "../../frame/record.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
+import { createVisit } from "../../frame/visit.js";
 import { createMap } from "../../map/map.js";
 import { wireKey } from "../../map/network.js";
 import { metric } from "../../metrics/metric.js";
 import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
 import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
+import { simulate } from "./simulate.js";
 import { text } from "./text.js";
 import { createTimeline } from "./timeline.js";
 
@@ -110,10 +112,16 @@ export function mount(host, app) {
     const placed = [full(fullest, course), stretch ? metric("case_stretch", text.times(stretch), { share: known.failure.stretch_share, below: course ? text.when.after : null }) : ""];
     if (whole) return element("div", { class: "figures" }, metric("loss_healthy", after ? percent(after.share) : text.notRecorded), ...placed);
     return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
-      metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded),
+      metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: button(text.simulate.run, follow) } : {}),
       course ? metric("convergence", settled === null ? text.unfinished : time(settled, units.time)) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
       // While traffic is still lost at the end, the volume only tells how long the simulation is.
       course?.volume > 0 && !(after?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", ...placed);
+  }
+  /** Asks for the question over time about this failure, and shows it before anything is written. */
+  function follow() {
+    const visit = createVisit(app.request);
+    app.refresh();
+    return simulate(app, known.failure, `${text.simulate.run}: ${nameOf(known.failure.row.causes)}`, visit).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
   }
   const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: course ? text.at(text.flow(one.from, one.to), text.when.after.toLowerCase()) : text.flow(one.from, one.to) }) : "";
 
@@ -227,9 +235,9 @@ export function mount(host, app) {
   const isIn = (at, course) => !course?.part || at === null || exactNumber(at) >= course.start && exactNumber(at) < course.end;
 
   async function show(state, visit) {
-    const { record, question } = state, study = Number(state.study ?? 0), group = state.failure_group ?? null, one = state.run === undefined ? { case: Number(state.case) } : { run: Number(state.run) };
+    const { record, question } = state, study = Number(state.study ?? 0), group = state.failure_group ?? null, one = state.run !== undefined ? { run: Number(state.run) } : state.case !== undefined ? { case: Number(state.case) } : {};
     clearTimeout(waiting);
-    if (!record || !question || Number.isNaN(Object.values(one)[0])) {
+    if (!record || !question || Object.values(one).some(Number.isNaN)) {
       clear();
       host.replaceChildren(upLink(app, { page: "results", state: without(state, "case", "run", ...own) }, text.back), element("p", { class: "empty" }, text.none));
       if (record) await visit(openRecord(app, host, record, visit));
@@ -250,9 +258,11 @@ export function mount(host, app) {
       let failure;
       try { failure = await visit(ask("failure", { ...named, ...chosen ? { at: chosen } : {}, ...group ? { failure_group: group } : {} })); } catch (error) {
         // The case that was shown does not stay under the address of one that is refused.
-        if (error.name !== "AbortError") { clear(); host.replaceChildren(); }
+        if (error.name !== "AbortError") { clear(); host.replaceChildren(upLink(app, up(state), text.back)); }
         throw error;
       }
+      // An address without a case or a run means the first failure of the question.
+      if (!Object.keys(one).length) { app.move(place(failure), { replace: true }); return; }
       failure.time?.last_updates.forEach(update => { update.when = exactNumber(update.at); });
       Object.assign(known, { key, failure });
       build();

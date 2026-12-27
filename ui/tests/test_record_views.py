@@ -1,10 +1,15 @@
 """The workspace answers the pages of one record by the id of its file."""
 
 import json
+from fractions import Fraction
+from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from netlab import ModelJob, run_jobs
+from netlab_ui._inspection import _render
+from netlab_ui._project_files import digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from ui.tests.test_server import post, service
 
@@ -49,6 +54,9 @@ def test_the_views_of_a_record(workspace):
     named = {"id": key, "question": "q", "case": first["case"]}
     failure = workspace.screen_record({**named, "view": "failure"})
     assert failure["row"]["causes"][0]["address"] == "one"
+    assert failure["ask"]["question"] == "q"
+    # The project has no file of this record's model.
+    assert failure["source"].keys() == {"id", "row"}
     moment = {**named, "view": "failure_moment", "at": "after"}
     assert workspace.screen_record(moment)["down"]["wires"] == [["one", "A", "B"]]
 
@@ -85,3 +93,35 @@ def test_an_unknown_file_and_the_route(workspace, service):  # noqa: F811
     status, _, reply = post(service, "/api/v1/screens/record", body)
     assert status == 200
     assert json.loads(reply)["questions"][0]["name"] == "q"
+
+
+def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path, monkeypatch):
+    asked = []
+
+    def failure_over_time(model, question, causes):
+        asked.append((tuple(model.questions.addresses), question, causes))
+        return SimpleNamespace(
+            question="q-over-time",
+            exists=False,
+            changes=(SimpleNamespace(path=("questions", "q-over-time"), value={}),),
+            times=(
+                SimpleNamespace(
+                    field="spf_delay", value=Fraction(1, 2), unit="s", stated=True
+                ),
+            ),
+        )
+
+    monkeypatch.setattr("netlab.failure_over_time", failure_over_time, raising=False)
+    path = tmp_path / "model.yaml"
+    path.write_text(yaml.safe_dump(_MODEL), encoding="utf-8")
+    text = path.read_bytes()
+    job, inputs = ModelJob("preview", path, path), {path: digest(text)}
+    options = {"question": "q", "causes": [{}], "name": "model", "build_timeout": None}
+    assert _render("over_time", (text, job, inputs, options)) == {
+        "study": False,
+        "question": "q-over-time",
+        "exists": False,
+        "changes": [{"path": ["questions", "q-over-time"], "value": {}}],
+        "times": [{"label": "SPF delay", "value": 0.5, "unit": "s", "stated": True}],
+    }
+    assert asked == [(("q",), "q", [{}])]

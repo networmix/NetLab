@@ -6,6 +6,7 @@ A case is the network with some elements down, or with none.
 - Below the axis, each row is a FIB update that ended a loss, with the steps that led to it. A click shows the path that it repaired.
 - Events lists all events of the run. A click on a time shows the network at it.
 - Not recorded means that the run did not keep this part. Not simulated means that no run over time has this failure.
+- Simulate follows a failure that no run has: it shows what it adds to the model, saves the model after your consent and runs it. Undo writes the old text again.
 - The arrows beside the title go to the next failure in the order of the list.
 
 # Parts of a case {case_parts}

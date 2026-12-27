@@ -35,6 +35,13 @@ test("a run is followed to its end, and its first record is told once", async ()
   assert.equal(jobs.running, false);
 });
 
+test("a run that is asked for one row of a study tells the record of that row", async () => {
+  const { jobs, said } = follow([[state(1, "running", done(1), row(2)), state(2, "completed", done(1), done(2))]]);
+  await jobs.start({ study: {} }, done(2).name);
+  await until(() => said.includes("completed"));
+  assert.deepEqual(said.filter(one => one.endsWith(".json")), [done(2).record.path]);
+});
+
 test("a run of the time before the page was opened is followed too", async () => {
   const { said } = follow([[state(5, "failed", row(1))]], state(4, "running", row(1)));
   await until(() => said.includes("failed"));

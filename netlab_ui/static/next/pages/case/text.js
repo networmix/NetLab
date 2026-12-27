@@ -7,6 +7,12 @@ export const text = {
   event: time => `Events at ${time}`, changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers" },
   title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`,
   runName: n => `Run ${n}`,
+  simulate: {
+    run: "Simulate", save: "Save and simulate", cancel: "Cancel", times: "Times of the simulation", time: "Time", value: "Value", from: "From", file: "Model", standard: "Default", flags: { true: "Yes", false: "No" },
+    adds: "Added to the model", exists: name => `The model already asks this in ${name}`, unsaved: "Your other changes to the model are saved too",
+    noFile: "The model of this record is not in the project", other: name => `${name} has unsaved changes`, untitled: "The new model", tooLarge: "The model is too large to change here",
+    model: "Open the model", busy: "Another run is in progress", moved: "The model has changed", saved: name => `${name} is saved with the question`, undo: "Undo", undone: name => `${name} is as it was before`,
+  },
   rank: (at, all) => `${at} of ${all}`, previous: "Previous failure", next: "Next failure",
   when: { title: "Time", before: "Before failure", during: "During convergence", after: "After convergence" },
   earlier: "Earlier", later: "Later", unfinished: "longer than simulated", notTimed: "Not simulated", notRecorded: "Not recorded", unmoved: "–",

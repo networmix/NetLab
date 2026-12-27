@@ -33,26 +33,32 @@ export async function openFrame(root, { transport, files, pages }) {
     say, refresh, leaving, help: help.open,
     /** Opens the menu with the files of the project. */
     choose: () => fileMenu(),
-    /** Starts the run of a saved file, which the frame then follows. */
-    async run(body) { here = location.hash; await jobs.start(body); },
+    /**
+     * Starts the run of a saved file, which the frame then follows. Its results open in the end, or the page that
+     * `then` names: { page, state, row }, with the record of that row of a study.
+     */
+    async run(body, then = null) { here = location.hash; next = then; await jobs.start(body, then?.row); },
     get running() { return jobs.running; },
   };
+  let next = null;  // What opens instead of the results.
   let here = null;  // Where the person pressed Run. The results open by themselves only when they are still there.
   const jobs = createJobs(transport, files.project.job, {
     onChange: () => refresh(),
     async onRecord(path, job) {
       await files.refresh(transport).catch(() => {});  // The records can be opened by their paths.
-      if (here === location.hash && !draft.changed) go(shownBy(job), { record: path });
+      if (here === location.hash && !draft.changed) results(path, job);
     },
     onEnd(job) {
       refresh();
-      const path = job.rows.find(row => row.record)?.record.path, opened = path && state.record === path;
+      const path = job.rows.find(row => row.record && (!next?.row || row.name === next.row))?.record.path, opened = path && state.record === path;
       if (job.status === "cancelled" || job.status === "completed" && opened) return;
       const message = job.reason ?? (path ? text.run.done : text.run.none);
-      say(message, ...path && !opened ? [button(text.run.open, () => { notice.hidden = true; go(shownBy(job), { record: path }); })] : []);
+      say(message, ...path && !opened ? [button(text.run.open, () => { notice.hidden = true; results(path, job); })] : []);
     },
     onLost: again => say(text.run.lost, button(text.start.again, () => { notice.hidden = true; again(); })),
   });
+
+  const results = (path, job) => next ? go(next.page, { ...next.state, record: path }) : go(shownBy(job), { record: path });
 
   function go(id, next = {}, { replace = false } = {}) {
     const address = writeAddress(id, next);

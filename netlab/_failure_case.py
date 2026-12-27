@@ -469,9 +469,14 @@ class Failures:
     def _find(
         self, question: object, study: object, case: object, run: object
     ) -> tuple[FailureList, Failure]:
-        """A failure by its static case, or by the run that followed it."""
-        if (case is None) == (run is None):
+        """A failure by its static case, or by the run that followed it.
+
+        Without either, the first failure of the question, or why it has none.
+        """
+        if case is not None and run is not None:
             raise ValueError("Name either a case or a run")
+        if case is None and run is None:
+            return self._first(question, study)
         if case is not None:
             listed = self._list(question, study)
             return listed, listed.at(cast(int, case))
@@ -484,6 +489,21 @@ class Failures:
                 ):
                     return listed, one
         raise ValueError(f"{question}: study {study} has no run {run}")
+
+    def _first(self, question: object, study: object) -> tuple[FailureList, Failure]:
+        for listed in self.lists:
+            self._named(listed)
+            for one in listed.rows:
+                if (listed.question, listed.study) == (question, study) or any(
+                    (each.question, each.study) == (question, study)
+                    for each in (one.timed, *one.others)
+                    if each is not None
+                ):
+                    return listed, one
+        if isinstance(question, str) and question in tuple(self.run):
+            said = messages(self.run[question])
+            raise ValueError("\n".join(said) or f"{question} has no failures")
+        raise ValueError("Unknown list of failures")
 
     def _course(self, failure: Failure | None, at: str | None = None) -> Course | None:
         """The run of a failure. Of a run with several events, the part around a time."""
@@ -708,7 +728,6 @@ class Failures:
             "study": listed.study,
             "kind": named["kind"],
             "units": {"rate": listed.rate_unit, "time": listed.time_unit},
-            "stretch_share": STRETCH_SHARE,
             "healthy": None
             if listed.healthy is None
             else self._row(listed.healthy, named),
@@ -747,6 +766,11 @@ class Failures:
             "list": {"question": listed.question, "study": listed.study},
             "kind": named["kind"],
             "units": {"rate": listed.rate_unit, "time": listed.time_unit},
+            "stretch_share": STRETCH_SHARE,
+            "source": self._source(),
+            "ask": None
+            if one.healthy or one.case is None or one.timed is not None
+            else {"question": listed.question, "causes": one.causes},
             "row": {**row, "fullest": fullest_view(one.case, self.topology)},
             "healthy": None
             if listed.healthy is None
@@ -785,6 +809,11 @@ class Failures:
                     ],
                 }
         return view
+
+    def _source(self) -> dict:
+        """The file and the row of a study that the record answers."""
+        files = self.run.input_files
+        return {"path": files[0]["path"] if files else None, "row": self.run.row}
 
     def _static_twin(self, one: Failure, course: Course) -> dict | None:
         """The placement with what this part of a run takes down, and what it loses."""

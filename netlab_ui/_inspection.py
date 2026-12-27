@@ -241,6 +241,44 @@ def _changes(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     return model_changes(before, after)
 
 
+def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
+    """Name the question that follows a failure of a draft over time, and its changes."""
+    from netlab_model import fields
+
+    from netlab import failure_over_time
+
+    from ._changes import _plain
+
+    _, prepared = study_rows(job, inputs, text)
+    declared, row = prepared["rows"], 0
+    if declared is not None:
+        names = [one["name"] for one in declared]
+        if options["name"] not in names:
+            raise WorkspaceError(f"The file has no variant {options['name']} now.")
+        row = names.index(options["name"])
+    model, _ = _draft(job, inputs, text, row, build_timeout=options["build_timeout"])
+    found = failure_over_time(model, options["question"], options["causes"])
+    labels = {one.path.split(".", 1)[-1]: one.label for one in fields()}
+    return {
+        "study": declared is not None,
+        "question": found.question,
+        "exists": found.exists,
+        "changes": [
+            {"path": list(one.path), "value": _plain(one.value)}
+            for one in found.changes
+        ],
+        "times": [
+            {
+                "label": labels.get(one.field, one.field),
+                "value": _plain(one.value),
+                "unit": one.unit,
+                "stated": one.stated,
+            }
+            for one in found.times
+        ],
+    }
+
+
 def _read_topology_list(text: bytes, format: str) -> dict:
     from netlab_topogen import LinkImportError, read_links
 
@@ -279,6 +317,8 @@ def _render(operation: str, values: tuple) -> dict:
         }
     if operation == "changes":
         return _changes(*values)
+    if operation == "over_time":
+        return _over_time(*values)
     if operation in ("validate", "preview", "drawing", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}

@@ -119,7 +119,7 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
     run = small.failure("timed", run=time["run"])
     assert run["row"] == view["row"]
     with pytest.raises(ValueError, match="either a case or a run"):
-        small.failure("static")
+        small.failure("static", case=1, run=1)
 
 
 def _load(view, wire):
@@ -372,6 +372,25 @@ def test_a_case_has_the_stretch_of_its_paths(tmp_path, small):
     assert found == {"A-B": 5, "B-D": 5, "A-C": 1, "C-D": 1}
     most = view["lists"][0]["summary"]["stretch"]
     assert (most["most"], most["causes"][0]["ends"]) == (5, ["A", "B"])
+    assert most["share"] == 0.99
+
+
+def test_a_failure_that_no_run_followed_says_what_to_ask(tmp_path, small):
+    model = yaml.safe_load(_MODEL)
+    del model["questions"]["timed"]
+    explorer = _publish(tmp_path, model, outputs=StaticSelection(loads=True))
+    # Without a case, it is the first failure of the question.
+    view = explorer.failure("static")
+    assert view["case"] == explorer.failures()["list"]["rows"][0]["case"]
+    assert view["ask"]["question"] == "static"
+    assert [one["element"] for one in view["ask"]["causes"]] == [
+        one["element"] for one in explorer._run["static"].cases[view["case"]].causes
+    ]
+    assert (view["stretch_share"], view["source"]["row"]) == (0.99, "failures")
+    with pytest.raises(ValueError, match="1.25|no failures"):
+        explorer.failure("growth")
+    assert small.failure("timed")["time"]["question"] == "timed"
+    assert small.failure("static")["ask"] is None
     assert small.failures()["lists"][0]["summary"]["stretch"] is None
 
 

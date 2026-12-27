@@ -1,0 +1,84 @@
+// Follows the failure of a case over time: writes the question into the model, saves it and runs it. NetLab says what
+// the question is and what it needs. Nothing is written before the person has seen it.
+import { button, dialog, element, form } from "../../frame/controls.js";
+import { Draft, addedLines } from "../../editing/draft.js";
+import { inputsOf, save } from "../model/save.js";
+import { amount } from "../../metrics/values.js";
+import { text } from "./text.js";
+
+const words = text.simulate;
+/** All that the pages of a failure show. A study keeps what its file asks for. */
+const readings = { delivery: true, loads: true, recovery: true };
+const settings = { outputs: { loads: true, cost_distribution: true, reference_cost: true }, time_outputs: { ...readings, tables_at: [] } };
+
+/** The text with the changes that NetLab names, and nothing else changed. */
+export function written(before, { changes, study }) {
+  const draft = new Draft(before);
+  for (const { path, value } of changes) draft.put(path, value);
+  if (study) for (const [name, value] of Object.entries(readings)) if (!draft.value(["study", "time_outputs", name])) draft.put(["study", "time_outputs", name], value);
+  return draft;
+}
+
+const said = value => typeof value === "boolean" ? words.flags[value] : typeof value === "number" ? amount(value) : String(value);
+
+/** What the run will take from the file, and the lines that it adds there. */
+function preview(answer, lines, unsaved) {
+  return [
+    element("table", { class: "facts", "aria-label": words.times }, element("thead", {}, element("tr", {}, element("th", {}, words.time), element("th", { class: "number" }, words.value), element("th", {}, words.from))),
+      element("tbody", {}, ...answer.times.map(one => element("tr", {}, element("td", {}, one.label), element("td", { class: "number" }, [said(one.value), one.unit].filter(Boolean).join(" ")), element("td", {}, one.stated ? words.file : words.standard))))),
+    lines.length ? element("h3", {}, words.adds) : element("p", {}, words.exists(answer.question)),
+    lines.length ? element("pre", { class: "added", tabindex: 0, "aria-label": words.adds }, ...lines.map(one => element("div", {}, element("span", { class: "line" }, String(one.number)), one.text))) : "",
+    unsaved ? element("p", { class: "note" }, words.unsaved) : "",
+  ];
+}
+
+/** Opens the model of the record. Resolves to false when the person keeps another draft or there is no such file. */
+async function openModel(app, source, visit) {
+  const { draft, files } = app, file = files.project.inventory.find(one => one.id === source.id);
+  if (!file) { app.say(words.noFile); return false; }
+  if (draft.file === file.name) return true;
+  if (draft.changed) { app.say(words.other(draft.file ?? words.untitled), button(words.model, () => app.open("model", draft.file ? { file: draft.file } : {}))); return false; }
+  if ((await visit(draft.open(file, file.name, visit))).text === null) { app.say(words.tooLarge); return false; }
+  return true;
+}
+
+/** Shows what the question over time adds to the model, and runs it when the person agrees. `title` names the failure. */
+export async function simulate(app, { ask, source }, title, visit) {
+  if (!await visit(openModel(app, source, visit))) return;
+  const { draft } = app, before = draft.text, unsaved = draft.changed;
+  let answer;
+  try {
+    const inputs = await visit(inputsOf(app, before, draft.id, visit));
+    answer = await visit.request("/preview/over-time", { id: draft.id, revision: draft.revision, text: before, inputs, name: source.row, ...ask });
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    app.say(error.message, button(words.model, () => app.open("model", { file: draft.file })));
+    return;
+  }
+  const next = written(before, answer), changed = next.file !== before;
+  const sheet = dialog(title, form("simulate", preview(answer, addedLines(next), unsaved), changed || unsaved ? words.save : words.run, [button(words.cancel, () => sheet.close())], async () => {
+    if (app.running) return words.busy;
+    if (draft.text !== before) return words.moved;
+    // The person has agreed, so the rest goes on also when another page is opened.
+    try {
+      draft.edit(next.file);
+      if (draft.changed) await save(app, app);
+      const inputs = await inputsOf(app, draft.text, draft.id, app);
+      await app.run({ [answer.study ? "study" : "model"]: { id: draft.id, revision: draft.revision, inputs, ...answer.study ? {} : { settings } } },
+        { page: "case", row: answer.study ? source.row : null, state: { question: answer.question } });
+    } catch (error) {
+      if (draft.changed) draft.edit(before);
+      return error.message;
+    }
+    sheet.close();
+    if (changed) app.say(words.saved(draft.file), button(words.undo, () => undo(app, next.file, before)));
+    return null;
+  }));
+}
+
+/** Writes the text from before the question again, unless the person has changed the model since. */
+async function undo(app, after, before) {
+  if (app.draft.text !== after) { app.say(words.moved); return; }
+  app.draft.edit(before);
+  try { await save(app, app); app.say(words.undone(app.draft.file)); } catch (error) { app.draft.edit(after); app.say(error.message); }
+}

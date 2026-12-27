@@ -404,8 +404,9 @@ which the frame keeps to itself, and `visit.request` also tells the server to st
 with one file, goes on to another and only then lets the first answer come.
 
 `app.draft` is the open model with its text, for every page. Only the model page changes
-it, and saves it with `draft.save`, which keeps what was written or opened in the
-meantime. The frame asks before another file takes the place of changes that are not saved.
+it, and `Simulate` of a case after it has shown the lines that it adds. Both save it with
+`draft.save`, which keeps what was written or opened in the meantime. `app.run(body, then)`
+runs a saved file, and `then` names the page to open in the end in place of the results. The frame asks before another file takes the place of changes that are not saved.
 
 ### Words
 

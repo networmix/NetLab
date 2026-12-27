@@ -2346,7 +2346,9 @@ class RunExplorer:
         """Return one failure of a list, with its neighbors and its course over time.
 
         ``case`` is its position in a study of a placement, ``run`` in one of a
-        ``loss_over_time`` question. ``time`` has the loss by reason in each
+        ``loss_over_time`` question. Without either, it is the first failure of the
+        list. ``ask`` has what ``failure_over_time`` needs for a failure that no run
+        followed, and ``source`` names the file and the row that the record answers. ``time`` has the loss by reason in each
         interval, the ``instants`` at which a rate, a route or an element changed,
         when each demand had its route again, and the FIB updates that ended losses
         with the steps before them. Of a run with several events it is the

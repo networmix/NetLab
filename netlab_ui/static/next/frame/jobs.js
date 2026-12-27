@@ -11,8 +11,8 @@ export const shownBy = ({ rows }) => rows.length > 1 || Object.keys(rows[0]?.coo
  * server does not answer.
  */
 export function createJobs({ request, stream }, job, { onChange, onRecord, onEnd, onLost, wait = pause }) {
-  let known = null;  // The run whose first record was told.
-  const record = () => job.rows.find(row => row.record)?.record.path;
+  let known = null, wanted = null;  // The run whose first record was told, and the row that it is about.
+  const record = () => job.rows.find(row => row.record && (wanted === null || row.name === wanted))?.record.path;
 
   async function accept(next) {
     if (job && (next.id !== job.id || next.revision < job.revision)) return;
@@ -39,8 +39,9 @@ export function createJobs({ request, stream }, job, { onChange, onRecord, onEnd
     get stopping() { return job?.status === "cancelling"; },
     /** How many runs have finished, and how many there are. */
     get progress() { return [job.rows.filter(row => row.state === "published").length, job.rows.length]; },
-    /** Starts the run of a saved file: { model: … } or { study: … }. */
-    async start(body) {
+    /** Starts the run of a saved file: { model: … } or { study: … }. `row` is the only one whose record is told. */
+    async start(body, row = null) {
+      wanted = row;
       job = await request("/jobs", body);
       onChange();
       follow();

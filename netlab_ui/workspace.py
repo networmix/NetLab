@@ -44,6 +44,7 @@ MAX_FILES = 4_096
 MAX_INVENTORY = 512
 MAX_ROWS = 32
 MAX_INPUTS = 64
+MAX_CAUSES = 256
 BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
 MAX_SOLVE_SECONDS = 3600
@@ -1577,7 +1578,15 @@ class Workspace:
         ) as opened:
             assert opened is not None
             session, stop = opened
-            return session.reader.case(options, cancel=stop.is_set)
+            reply = session.reader.case(options, cancel=stop.is_set)
+        if view == "failure":
+            path = reply["source"].pop("path")
+            with self._changed:
+                check_current()
+                reply["source"]["id"] = (
+                    None if path is None else self._study_source_id(project, path)
+                )
+        return reply
 
     def prepare_case(self, body: object) -> dict:
         request = _body(body, {"snapshot", "ref"}, {"axis", "failure_group"})
@@ -1908,6 +1917,16 @@ class Workspace:
             _source_bytes(body.get("before"))
         return self._inspect_draft(
             body, "changes", frozenset({"row"}), frozenset({"before"})
+        )
+
+    def preview_over_time(self, body: object) -> dict:
+        """Say what a draft needs to follow one failure of a question over time."""
+        if isinstance(body, dict):
+            _text(body.get("question"))
+            _text(body.get("name"))
+            _items(body.get("causes"), MAX_CAUSES)
+        return self._inspect_draft(
+            body, "over_time", frozenset(), frozenset({"question", "causes", "name"})
         )
 
     def preview_objects(self, body: object) -> dict:
