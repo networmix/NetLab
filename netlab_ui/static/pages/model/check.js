@@ -1,5 +1,5 @@
 // What NetLab says about the text while a person changes it. Only the newest text counts: a question that is under way
-// is answered to its end, because the reader of the server would start anew after a stop, and then the newest one goes.
+// is answered to its end while the draft is open, because the reader of the server starts anew after a stop.
 import { emptyAnswer } from "../../editing/view.js";
 import { readWith } from "./inputs.js";
 
@@ -25,7 +25,8 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  * row after a refused drawing address. `saving()` is the save that is under way, or null.
  */
 export function createCheck(request, question, { onAnswer, onWait, onRow, onStale, onMissingRow, saving = () => null }) {
-  let read = null, wanted = null, answered = null, timer = null, busy = false, place = null, pending = null;
+  let read = null, wanted = null, answered = null, timer = null, busy = false, place = null, draft = null, pending = null;
+  const at = (signal, allow) => (path, body) => request(path, body, { signal, allow });
 
   /**
    * Asks about a text, with the version that its file has now. A save during the reading gives the file another version, and
@@ -58,7 +59,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     const current = () => pending === work && place === here && !here?.aborted && work.asked.key === answered && answered === keyOf(question());
     // The shared request function waits and sends again on busy. Check the place before every sending.
     const allow = () => { if (!current()) throw new DOMException("The drawing has changed or closed.", "AbortError"); };
-    const send = (path, body) => request(path, body, { allow });
+    const send = at(here, allow);
     while (work.rows.length && current()) {
       const [row] = work.rows;
       let said;
@@ -73,25 +74,32 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
   }
 
   async function run() {
-    if (busy) return;
+    if (busy || place?.aborted) return;
     busy = true;
     pending = null;
     onWait();
     let last = null;
-    while (wanted !== null) {
-      const asked = wanted, said = await ask(asked.question);
+    while (wanted !== null && !place?.aborted) {
+      const asked = wanted;
+      if (asked.draft?.aborted) { wanted = null; continue; }
+      const said = asked.said ?? await ask(asked.question, undefined, at(asked.draft));
       if (wanted !== asked) continue;
+      if (place?.aborted && !asked.draft?.aborted) {
+        // Keep the answer for Model, where choosing a row or opening its card can change the address.
+        if (!said.lost) asked.said = said;
+        break;
+      }
       wanted = null;
       // The person may have opened another file, and then nobody asks about this one any more.
-      if (asked.key !== keyOf(question())) continue;
+      if (asked.draft?.aborted || asked.key !== keyOf(question())) continue;
       if (said.missingRow && asked.question.row !== 0) { onMissingRow(); continue; }
       if (!said.lost) { answered = asked.key; read = said.read; }
       onAnswer(said, asked.question);
       last = { asked, rows: said.answer?.rows?.length ?? 0, whole: Boolean(said.answer) && asked.question.upto != null, shown: said.answer?.row ?? asked.question.row };
     }
     busy = false;
-    onWait();
-    if (last?.rows > 1 || last?.whole) {
+    if (!place?.aborted) onWait();
+    if (last && !last.asked.draft?.aborted && (last.rows > 1 || last.whole)) {
       const { asked, rows, whole, shown } = last;
       // The run on the screen comes first when its network was made only up to a step.
       const remaining = Array.from({ length: Math.min(rows, most) }, (_, row) => row).filter(row => row !== shown);
@@ -103,13 +111,14 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
 
   return {
     get waiting() { return busy || wanted !== null; },
-    show(here) { place = here; this.start(); },
+    show(here, checking = null) { place = here; draft = checking; this.start(); },
     /** Asks about what the page shows now, after `delay` milliseconds without another change. */
     start(delay = 0) {
+      if (place?.aborted || draft?.aborted) return;
       const now = question(), asked = keyOf(now);
       if (asked === answered) { wanted = null; others(); return; }
       answered = null;
-      if (wanted?.key !== asked) wanted = { key: asked, question: now };
+      if (wanted?.key !== asked || wanted.draft !== draft) wanted = { key: asked, question: now, draft };
       clearTimeout(timer);
       timer = setTimeout(run, delay);
     },
@@ -117,10 +126,10 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     again() { answered = null; this.start(); },
     /** Asks again when files that the answered text was read with have another version now, and gives their names. */
     async look() {
-      const before = answered, now = question();
-      if (before === null || read === null || this.waiting) return [];
-      const next = await readWith(request, now).catch(() => null);
-      if (answered !== before || JSON.stringify(next) === JSON.stringify(read)) return [];
+      const before = answered, now = question(), here = place;
+      if (here?.aborted || before === null || read === null || this.waiting) return [];
+      const next = await readWith(at(here), now).catch(() => null);
+      if (here?.aborted || answered !== before || JSON.stringify(next) === JSON.stringify(read)) return [];
       const old = new Set(Object.values(read).flat().map(one => `${one.id} ${one.revision}`)), changed = new Set(Object.values(next ?? {}).flat().filter(one => !old.has(`${one.id} ${one.revision}`)).map(one => one.id));
       answered = null;
       onStale();
@@ -128,6 +137,6 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       return now.files.filter(one => changed.has(one.id)).map(one => one.name);
     },
     /** Tells why NetLab refuses a text, or null, before it takes the place of the present one. */
-    async refusal(text) { return (await ask({ ...question(), text, upto: null })).issues?.[0].message ?? null; },
+    async refusal(text) { return (await ask({ ...question(), text, upto: null }, undefined, at(place))).issues?.[0].message ?? null; },
   };
 }

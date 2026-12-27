@@ -5,7 +5,7 @@ export const text = {
   none: "No results", reading: "Reading…", run: "Run", status: "Status", study: "Study", tables: "Tables", course: "Over time", questions: "Questions", question: "Question", answer: "Answer", failures: "Failures",
   earlier: "The saved results of this model, the newest first.",
   ended: { completed: "completed", refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" },
-  model: "Model", saved: "Saved", time: at => new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }),
+  model: "Model", saved: "Saved", savedResults: "Saved results", time: at => new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }),
   states: { refused: "Refused", not_answered: "Not answered" },
   warnings: n => many(n, "warning"),
   tabs: { run: (name, n) => `${name} (${many(n, "run")})`, link: n => `One link fails (${n})`, node: n => `One node fails (${n})`, place: n => `One place fails (${n})`, cable: n => `One cable fails (${n})`, other: n => `Failures (${n})`,

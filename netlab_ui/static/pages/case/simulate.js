@@ -53,7 +53,7 @@ const passing = ["busy", "cancelled", "timeout"];
  */
 async function agree(app, mine, { row, all, done }) {
   if (app.running) return { problem: words.busy };
-  const { draft } = app, { file } = draft, { text: after, study, question } = mine.answer, old = { disk: draft.saved, draft: draft.text };
+  const { draft, files } = app, { signal } = files, { file } = draft, { text: after, study, question } = mine.answer, old = { disk: draft.saved, draft: draft.text };
   let saved = null, late = null;
   if (after !== old.disk) try { saved = await app.save(mine); } catch (error) { return { problem: error.message, code: error.code }; }
   try {
@@ -61,7 +61,7 @@ async function agree(app, mine, { row, all, done }) {
   } catch (error) { late = ["changed", "left"].includes(error.code) ? error.message : words.idle(error.message); }
   done();
   const told = [...saved ? [words.saved(file)] : [], ...late ? [late] : []].join(". ");
-  if (told) app.say(told, ...saved ? [button(words.undo, () => undo(app, saved, after, old))] : []);
+  if (told && !signal.aborted) app.say(told, ...saved ? [button(words.undo, () => undo(app, saved, after, old))] : []);
   return null;
 }
 
@@ -73,7 +73,7 @@ async function agree(app, mine, { row, all, done }) {
  */
 export async function simulate(app, { ask, source, still }, title, visit, { times = false } = {}) {
   if (!still() || !await visit(openModel(app, source, visit))) return;
-  const { draft } = app, { id, file, text: before, saved: disk } = draft, unsaved = before !== disk;
+  const { draft, files } = app, { signal } = files, { id, file, text: before, saved: disk } = draft, unsaved = before !== disk;
   let body, first, needs = null;
   try {
     const request = { id, revision: draft.revision, text: before, name: source.row, ...ask };
@@ -108,7 +108,7 @@ export async function simulate(app, { ask, source, still }, title, visit, { time
       sending = true;
       const refused = await proposal.act(mine => agree(app, mine, { row: source.row, all: ask.causes ? null : ask.question, done: () => sheet.close() }))();
       sending = false;
-      if (refused && (over.signal.aborted || moved())) { leave(); app.say(refused.problem); return null; }  // Its dialog is over.
+      if (refused && (over.signal.aborted || moved())) { leave(); if (!signal.aborted) app.say(refused.problem); return null; }
       if (refused?.code !== "conflict") return refused?.problem ?? null;
       refuse(refused);
       return null;
@@ -146,15 +146,18 @@ export async function simulate(app, { ask, source, still }, title, visit, { time
  * A copy of the file, and a text that has changed since, stay as they are.
  */
 export async function undo(app, saved, after, old) {
+  const { draft, files } = app, { signal } = files;
   // A run reads its files up to its end.
   if (app.running) { app.say(words.undoing(saved.file)); await app.ended(); }
-  const { draft } = app, { id, file, revision } = saved, again = button(words.undo, () => undo(app, saved, after, old)), seen = createSeen({ holds: () => model(draft) }), asked = { id, text: after, revision };
+  if (signal.aborted) return;
+  const { id, file, revision } = saved, again = button(words.undo, () => undo(app, saved, after, old)), seen = createSeen({ holds: () => model(draft), place: () => signal }), asked = { id, text: after, revision };
   if (draft.id !== id) { app.say(words.elsewhere(file), again); return; }
   // The text was the file itself, so it goes back without a check.
   if (!seen.take(asked, { text: old.disk, read: null })) { app.say(words.moved); return; }
   try {
     await seen.act(mine => app.save(mine))();
+    if (signal.aborted) return;
     if (draft.id === id && draft.text === old.disk) draft.edit(old.draft);
     app.say(words.undone(file));
-  } catch (error) { app.say(error.message, ...[...passing, "running"].includes(error.code) ? [again] : []); }
+  } catch (error) { if (!signal.aborted) app.say(error.message, ...[...passing, "running"].includes(error.code) ? [again] : []); }
 }

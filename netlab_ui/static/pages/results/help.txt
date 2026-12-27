@@ -1,5 +1,5 @@
 # Results {results}
-Results opens with the newest results of the open model. The list Run beside the tabs has the earlier ones, with the time when they were saved and how they ended. The file menu opens a saved run or the plan of a study. A plan lists its runs with their states. Study compares them, and Tables has their rows.
+Results opens with the newest results of the open model. The list Saved results beside the tabs has the earlier ones, with the time when they were saved and how they ended. The file menu opens a saved run or the plan of a study. A plan lists its runs with their states. Study compares them, and Tables has their rows.
 ## Questions
 - Each tab is a set of failures that a question asks about, or an answer without failures. The tooltip of a tab names the question. If two tabs have the same kind of failure, they say what the questions ask differently.
 - The page opens with the tab that loses the most traffic. A question with one run over time opens that run.

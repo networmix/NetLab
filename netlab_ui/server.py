@@ -466,7 +466,7 @@ class Handler(BaseHTTPRequestHandler):
             elif action == "screen_table":
                 result = workspace.screen_table(body, abandoned=self._client_left)
                 if "csv" in result:
-                    name = body.get("table", "cases")
+                    name = result["table"]
                     if reasons := result["csv_reasons"]:
                         name = "-".join((name, "partial", *reasons))
                     self._send(

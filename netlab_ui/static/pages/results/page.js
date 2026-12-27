@@ -271,9 +271,9 @@ export function mount(host, app) {
     if (visit !== shownBy) return;
     if (files.length < 2 || !files.some(one => one.name === record)) { earlier.replaceChildren(); return; }
     const list = select(files.map(one => [one.name, `${text.time(one.changed)} · ${one.kind === "plan" ? text.study : text.ended[one.status]}`]), record);
-    list.setAttribute("aria-label", text.run);
+    list.setAttribute("aria-label", text.savedResults);
     list.addEventListener("change", () => app.open("results", { record: list.value }));
-    earlier.replaceChildren(element("label", {}, tip(element("span", {}, text.run), text.earlier), list));
+    earlier.replaceChildren(element("label", {}, tip(element("span", {}, text.savedResults), text.earlier), list));
   }
 
   async function show(state, visit) {

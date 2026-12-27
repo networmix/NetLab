@@ -1862,6 +1862,26 @@ def test_job_control_does_not_wait_for_project_io(tmp_path):
         workspace.close()
 
 
+def test_opening_an_example_explains_why_a_running_project_stays_open(tmp_path):
+    workspace = open_workspace(tmp_path)
+    try:
+        job = service._Job({}, str(tmp_path))
+        workspace._job = job
+        with pytest.raises(
+            WorkspaceError, match="The run is still going in this project"
+        ) as caught:
+            workspace.open_file({"example": "timed"})
+        assert caught.value.code == "running"
+        assert caught.value.status == 409
+        project = workspace.project_view()
+        assert project["location"] == str(tmp_path)
+        assert project["job"]["id"] == job.id
+        assert project["job"]["status"] == "running"
+        assert not job.stop.is_set()
+    finally:
+        workspace.close()
+
+
 def test_example_parent_must_be_a_real_folder(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()

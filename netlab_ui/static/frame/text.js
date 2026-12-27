@@ -1,7 +1,7 @@
 // The words of the frame. A text is a name, a value or a question. Explanations are in tooltips and in Help.
 export const text = {
   sections: { model: "Model", results: "Results" },
-  file: { none: "No file", menu: "Files", fresh: "New model", empty: "No files", examples: "Examples", refresh: "Read the folder again" },
+  file: { none: "No file", unknownModel: "Unknown model", menu: "Files", fresh: "New model", empty: "No files", examples: "Examples", refresh: "Read the folder again", changedElsewhere: "Another tab opened a different project, where you can keep editing your text as a new model." },
   missing: { page: page => `There is no page “${page}”.`, file: path => `There is no file ${path} in this project.` },
   theme: { title: "Theme", system: "System", light: "Light", dark: "Dark" },
   leave: { title: "Your last changes are not saved.", stay: "Keep editing", go: "Discard them", meanwhile: "The open model changed while the other file was read." },
@@ -14,6 +14,7 @@ export const text = {
     storage: "Allow this page to store data, and open the address again.", failed: "The project did not open.", again: "Try again",
   },
   run: {
+    start: "Run", checking: "Checking the model", good: "Model checked", checkFailed: "Model check failed", sourceUnavailable: "The source or its inputs are unavailable.",
     progress: "Progress", running: "Running", ready: (done, total) => `${done} of ${total} runs finished`, stop: "Stop", stopping: "Stopping",
     done: "The run has finished.",
     status: { completed: "finished", refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" }, open: "Open the results", none: "The run gave no results.", without: name => `The run gave no result for ${name}.`, lost: "NetLab does not answer.",
