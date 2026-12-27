@@ -445,16 +445,18 @@ def _placement_study(
             "case_count": len(broken),
             "weight": _exact(Fraction(sum(case.weight for case in broken))),
         }
-        case, delay = study.worst_delay_case, study.worst_delay
-        if case is not None and delay is not None:
-            causes, omitted = _cause_preview(case.causes)
+        delayed, delay = study.worst_delay_case, study.worst_delay
+        if delayed is not None and delay is not None:
+            causes, omitted = _cause_preview(delayed.causes)
             view["worst_delay"] = worst_delay = {
-                "ref": _case_ref(case, offsets[id(case)]),
+                "ref": _case_ref(delayed, offsets[id(delayed)]),
                 "causes": causes,
                 "causes_omitted": omitted,
                 **_fields(delay, "key", "demands", "limit", "within", "offered"),
             }
-            text += _delay_text(case, worst_delay, delay, len(judged) > 1, not broken)
+            text += _delay_text(
+                delayed, worst_delay, delay, len(judged) > 1, not broken
+            )
         parts.append(text)
     named = study.name is not None
     # A replayed table can come from a network with failures.
