@@ -4456,6 +4456,7 @@ def check_old_numbers(
 
     def another_baseline(page: Page) -> None:
         chooser = page.get_by_role("combobox", name="Baseline", exact=True)
+        chooser.focus()
         chooser.select_option(label="large")
 
     def another_table(page: Page) -> None:
@@ -4473,7 +4474,7 @@ def check_old_numbers(
     study = "record=study/study.plan.json"
     # The page, the answer that is held, the choice, the numbers that leave and what stays.
     choices = (
-        ("results?record=old.run.json", record, second_question, ".losses", ".figures"),
+        ("results?record=old.run.json", record, second_question, ".losses", ".head"),
         (
             "results?record=old.run.json&versus=other.run.json",
             compared,
@@ -4486,7 +4487,7 @@ def check_old_numbers(
             "**/api/v1/screens/variants",
             another_baseline,
             "table.compare td",
-            ".study-navigation",
+            "select:focus",
         ),
         (
             f"tables?{study}",
@@ -4510,7 +4511,7 @@ def check_old_numbers(
                 with page.expect_request(answer):
                     choose(page)
                 expect(number).to_be_hidden()
-                expect(page.locator(stays).first).to_be_attached()
+                expect(page.locator(stays).first).to_be_visible()
                 waiting, held = held, None
                 for route in waiting:
                     route.continue_()

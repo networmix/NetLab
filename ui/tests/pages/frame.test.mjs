@@ -5,6 +5,7 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { createDraft } from "../../../netlab_ui/static/frame/draft.js";
 import { createFiles, fileAddress } from "../../../netlab_ui/static/frame/files.js";
 import { currentRecord, recordAddress } from "../../../netlab_ui/static/frame/record.js";
+import { leaveNumbers } from "../../../netlab_ui/static/frame/stale.js";
 import { createVisit } from "../../../netlab_ui/static/frame/visit.js";
 import { up as upFromCase } from "../../../netlab_ui/static/pages/case/page.js";
 import { up as upFromRun } from "../../../netlab_ui/static/pages/run/page.js";
@@ -175,4 +176,17 @@ test("the page lists its own files only", () => {
   const page = readFileSync(new URL("../../../netlab_ui/static/index.html", import.meta.url), "utf8");
   assert.deepEqual([...page.matchAll(/(?:href|src)="([^"]+)"/g)].map(one => one[1]), [
     "/static/netlab.svg", "/static/style/base.css", "/static/style/frame.css", "/static/map/map.css", "/static/main.js"]);
+});
+
+test("the numbers of the choice before leave, and the control that made it stays", () => {
+  const node = (...children) => ({ dataset: {}, children, contains: one => children.some(each => each === one || each.contains(one)) });
+  const chosen = node(), beside = node(), row = node(chosen, beside), other = node(), page = { querySelectorAll: () => [row, other] };
+  const marked = () => [row, chosen, beside, other].map(one => "old" in one.dataset), before = globalThis.document;
+  globalThis.document = { activeElement: chosen };
+  try {
+    leaveNumbers(page, [["table", ["question"]]], { question: "a", tab: "x" }, { question: "a", tab: "y" });
+    assert.deepEqual(marked(), [false, false, false, false]);
+    leaveNumbers(page, [["table", ["question"]]], { question: "a" }, { question: "b" });
+    assert.deepEqual(marked(), [false, false, true, true]);
+  } finally { globalThis.document = before; }
 });
