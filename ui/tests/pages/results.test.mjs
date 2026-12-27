@@ -6,8 +6,10 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { recordNotice, recordNotices, recordStatus } from "../../../netlab_ui/static/frame/record.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
+import { metricText } from "../../../netlab_ui/static/metrics/text.js";
 import { exactNumber, percent, ticks, time, timeAtMost, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
+import { text as caseText } from "../../../netlab_ui/static/pages/case/text.js";
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "../../../netlab_ui/static/pages/case/panels.js";
 import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
@@ -15,6 +17,7 @@ import { namesOf } from "../../../netlab_ui/static/pages/case/names.js";
 import { cableCard, linkCard, nodesAt, readNodeGroup, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
 import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
+import { lossLegend } from "../../../netlab_ui/static/pages/run/chart.js";
 import { caseName, caseWord, failureName, mount, planned } from "../../../netlab_ui/static/pages/results/page.js";
 import { Node } from "./document.mjs";
 
@@ -245,6 +248,16 @@ test("a case without time names the reasons of its loss, also when only the whol
   assert.match(said, /Not enough capacity 2 Gb\/s, No path 8 Gb\/s/);
   assert.match(said, /A → B808No path/);
   assert.match(said, /A → D808No path or Not enough capacity/);
+});
+
+test("a cause of loss has one word on Case, on Run and among the metrics", () => {
+  const { causes } = caseText, recorded = ["capacity", "down", "drop", "hard_drain", "loop", "no_route"];
+  for (const cause of recorded) {
+    const legend = shown([lossLegend({ causes: [{ cause, volume: { exact: "4", approx: 4, unit: "Gb" } }] }, () => "4 Gb")]);
+    assert.equal(legend, `${causes[cause]} 4 Gb`);
+  }
+  assert.equal(new Set(Object.values(causes)).size, Object.keys(causes).length);
+  for (const id of ["lost_path", "lost_capacity"]) assert.equal(metricText(id).name, causes[id]);
 });
 
 const capacity = { exact: "60/1", approx: 60, unit: "Gb/s" }, wire = (name, a, b, ...cables) => ({ identity: [name, a, b], carriers: cables.map(address => ({ address })), directions: [{ capacity }, { capacity }] });
