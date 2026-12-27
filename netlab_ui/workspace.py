@@ -2460,7 +2460,7 @@ class Workspace:
         *,
         key: str | None = None,
     ) -> dict:
-        self._require_idle()
+        self._require_idle(writing=True)
         if self._project is not project:
             raise _unknown("file")
         if entry in self._declared:
@@ -2502,7 +2502,7 @@ class Workspace:
 
         request = _body(body, {"name", "data", "new_model_prefix"})
         with self._changed:
-            self._require_idle()
+            self._require_idle(writing=True)
             project = self._project
             name = _text(request["name"], limit=255)
             kind = file_kind(name)
@@ -2574,7 +2574,7 @@ class Workspace:
         if not check:
             return self._save_as_written(request, data)
         with self._changed:
-            self._require_idle()
+            self._require_idle(writing=True)
             project = self._project
             if creating:
                 entry = self._new_model(request)
@@ -2641,7 +2641,7 @@ class Workspace:
         from ._editor_reply import require_editor_reply
 
         with self._changed:
-            self._require_idle()
+            self._require_idle(writing=True)
             project = self._project
             revision = None
             if "name" in request:
@@ -2668,12 +2668,19 @@ class Workspace:
             self._write_project_file(project, entry, data, revision, parent, key=key)
             return header
 
-    def _require_idle(self) -> None:
+    def _require_idle(self, *, writing: bool = False) -> None:
+        """Refuse while a run goes on. It reads its files up to its last row."""
         with self._progress:
-            if self._closing.is_set() or (
-                self._job is not None and self._job.status not in _TERMINAL
-            ):
+            if self._closing.is_set():
                 raise _busy()
+            if self._job is not None and self._job.status not in _TERMINAL:
+                if not writing:
+                    raise _busy()
+                raise WorkspaceError(
+                    "A run still reads its files. Save when it has ended, or stop it.",
+                    code="running",
+                    status=409,
+                )
 
     def _open_example(self, example: str) -> None:
         examples = _examples()

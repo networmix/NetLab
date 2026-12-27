@@ -12,6 +12,7 @@ from signal import SIGSTOP
 from subprocess import PIPE, Popen, TimeoutExpired
 from sys import executable, platform
 from threading import Event, Thread
+from time import sleep
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -1191,6 +1192,42 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
         assert workspace.preview_row({"text": made, "row": 0})
         with pytest.raises(WorkspaceError, match="pops"):
             workspace.preview_row({"text": made, "row": 1})
+    finally:
+        workspace.close()
+
+
+def test_a_save_waits_for_the_run_that_still_reads_its_files(tmp_path):
+    rows = ", ".join(str(10 + one) for one in range(12))
+    text = (
+        "network: {nodes: {A: {}, B: {}}, "
+        "links: {ab: {ends: [A, B], capacity: $cap}}}\n"
+        "domains: {net: {nodes: '**', "
+        "forwarding: {routing: shortest_paths, admission: none}}}\n"
+        "demands: {d: {source: A, destination: B, rate: 5}}\n"
+        "questions: {q: {type: placement, demands: d}}\n"
+        f"study: {{vars: {{cap: [{rows}]}}}}\n"
+    )
+    path = tmp_path / "m.yaml"
+    path.write_text(text)
+    workspace = open_workspace(tmp_path)
+    try:
+        (file,) = workspace.project_view()["files"]
+        source = workspace.source({"id": file["id"]})
+        named = {"id": file["id"], "revision": source["revision"]}
+        job = workspace.start({"study": named})
+        with pytest.raises(WorkspaceError, match="still reads its files") as refused:
+            workspace.save({**named, "text": text + "# later\n", "check": False})
+        assert (refused.value.code, refused.value.status) == ("running", 409)
+        assert path.read_text() == text
+        workspace.cancel(job["id"])
+        while workspace.job_snapshot(job["id"])["status"] not in (
+            "cancelled",
+            "completed",
+            "failed",
+        ):
+            sleep(0.05)
+        workspace.save({**named, "text": text + "# later\n", "check": False})
+        assert path.read_text().endswith("# later\n")
     finally:
         workspace.close()
 
