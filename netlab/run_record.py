@@ -1081,9 +1081,10 @@ def _checked_model(
 
 
 def _check_study_source(value: object, coordinates: object) -> dict:
+    fields = {"path", "sha256", "settings", "coordinates", "expansion"}
     if (
         not isinstance(value, dict)
-        or set(value) != {"path", "sha256", "settings", "coordinates", "expansion"}
+        or value.keys() - {"definition"} != fields
         or not _input_name(value["path"])
         or not isinstance(value["settings"], dict)
         or not _same_typed(value["coordinates"], coordinates)
@@ -1093,6 +1094,29 @@ def _check_study_source(value: object, coordinates: object) -> dict:
         )
     ):
         raise ValueError("invalid study source or coordinates")
+    if "definition" in value:
+        definition = value["definition"]
+        if (
+            not isinstance(definition, dict)
+            or definition.keys() != {"rows", "axes", "vars"}
+            or type(definition["rows"]) is not int
+            or definition["rows"] < 1
+            or not isinstance(definition["axes"], list)
+            or not isinstance(definition["vars"], dict)
+            or not all(
+                isinstance(axis, list)
+                and len(axis) == 2
+                and _input_name(axis[0])
+                and isinstance(axis[1], str)
+                and _SOURCE_DIGEST(axis[1])
+                for axis in definition["axes"]
+            )
+            or not all(
+                _input_name(key) and isinstance(digest, str) and _SOURCE_DIGEST(digest)
+                for key, digest in definition["vars"].items()
+            )
+        ):
+            raise ValueError("invalid study definition")
     return value
 
 

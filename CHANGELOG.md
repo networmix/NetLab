@@ -22,9 +22,6 @@ edits, each run is saved to a new directory, and time questions with
 - **Recorded inputs**. Results, Study and Case show which input files have
   changed since the calculation. A comparison is available when the record
   preserves the exact source text.
-- **Simulate from Case** compares the source text and selected input versions
-  with the recorded calculation before asking to save or start the run. It
-  reuses the recorded libraries and external results and names missing inputs.
 
 - **Run**. Read the loss chart and event volumes over whole convergence periods.
   The breakdown by failed elements, AS, nodes or demands follows the time selection.
@@ -123,6 +120,9 @@ edits, each run is saved to a new directory, and time questions with
   NetLab-Sim has checked the question in the text that will be saved, it saves the
   model after consent, runs it and opens the failure before, during and after
   convergence with the forwarding tables. Undo restores the text.
+  Before saving or starting, the dialog compares the recorded model and the whole study
+  with the chosen inputs. The run reuses the recorded libraries and external results and
+  the dialog names any missing inputs.
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and

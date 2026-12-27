@@ -41,17 +41,34 @@ export function launchInputVersions(changes) {
   if (!changes.length) return "";
   const field = one => [one.kind, one.address, one.field].filter(Boolean).join(" / ");
   const value = one => one === null ? "unset" : typeof one === "string" ? one : JSON.stringify(one);
-  const describe = one => one.status === "changed"
-    ? `${field(one)} changed from ${value(one.before)} to ${value(one.after)}`
-    : `${field(one)} ${one.status}`;
+  const describe = one => {
+    if (one.status === "changed") return `${field(one)} changed from ${value(one.before)} to ${value(one.after)}`;
+    const details = one.after && Object.entries(one.after).map(([name, item]) => `${name} ${value(item)}`).join(", ");
+    return `${field(one)} ${one.status}${details ? ` (${details})` : ""}`;
+  };
+  const studyDetails = study => {
+    const lines = [
+      study.declaration ? `Study declaration ${study.declaration}` : "",
+      study.rows ? `Rows changed from ${study.rows.before} to ${study.rows.after}` : "",
+      study.axes ? `Row definitions changed for ${study.axes.join(", ")}` : "",
+      study.axis_order ? `Axis order changed from ${study.axis_order.before.join(", ")} to ${study.axis_order.after.join(", ")}` : "",
+      study.vars ? `Variables changed for ${study.vars.join(", ")}` : "",
+      ...(study.settings ?? []).map(one => `${one.field} changed from ${value(one.before)} to ${value(one.after)}`),
+      study.definition_unavailable ? "This record does not preserve the original row definitions or variables." : "",
+    ];
+    return element("details", { open: true }, element("summary", {}, "Study changes"),
+      element("ul", {}, ...lines.filter(Boolean).map(line => element("li", {}, line))));
+  };
   return element("section", { "aria-label": "Recorded input versions" },
     element("p", { class: "note" }, "Inputs differ from the recorded calculation. This run uses the versions shown here."),
     element("ul", { class: "input-versions-list" }, ...changes.map(change =>
       element("li", {}, element("span", {}, versions({ change })),
         change.comparison_too_large ? element("span", {}, "Too large to compare") : "",
         change.comparison_unavailable ? element("span", {}, "Effective model comparison unavailable") : "",
+        change.study ? studyDetails(change.study) : "",
         change.fields ? element("details", { open: true },
           element("summary", {}, "Effective model changes"),
+          element("p", {}, Object.entries(change.fields.counts ?? {}).map(([kind, count]) => `${kind} ${count}`).join(" · ")),
           element("ul", {}, ...change.fields.changes.map(one => element("li", {}, describe(one)))),
           change.fields.total > change.fields.changes.length
             ? element("p", {}, `Showing ${change.fields.changes.length} of ${change.fields.total} changes`) : "") : ""))));

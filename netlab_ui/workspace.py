@@ -1995,7 +1995,7 @@ class Workspace:
                 "revision": plan["sha256"],
                 "changes": self._input_changes(project, artifact, plan["input_files"]),
             }
-        revision, facts, model, embedded = self._record_input_source(
+        revision, facts, model, embedded, _ = self._record_input_source(
             project, artifact, expected, with_text=compare is not None
         )
 
@@ -2041,7 +2041,7 @@ class Workspace:
         with_text: bool,
         held: Event | None = None,
         effective: bool = False,
-    ) -> tuple[str, list[dict], str | None, dict | None]:
+    ) -> tuple[str, list[dict], str | None, dict | None, dict | None]:
         with self._run_reader(
             project, artifact.relative, artifact.parent, held=held
         ) as (
@@ -2068,7 +2068,12 @@ class Workspace:
                     },
                     cancel=stop.is_set,
                 )
-        return revision, facts, model, embedded
+            study = (
+                session.reader.case({"view": "recorded_study"}, cancel=stop.is_set)
+                if effective and source is not None and source["kind"] == "study"
+                else None
+            )
+        return revision, facts, model, embedded, study
 
     def _draft_input_changes(
         self,
@@ -2079,6 +2084,7 @@ class Workspace:
         facts: list[dict],
         effective: dict | None,
         embedded: dict | None,
+        study: dict | None,
     ) -> list[dict]:
         """Compare a checked draft's source bytes and pinned inputs to its answer."""
         recorded: dict[Path, set[str]] = {}
@@ -2092,9 +2098,11 @@ class Workspace:
             previous = recorded.get(path, set())
             version = f"sha256:{current[path]}" if path in current else None
             fields = effective if path == primary else None
-            if fields is not None and not fields["total"]:
-                continue
-            if fields is None and previous == {version}:
+            batch = study if path == primary and previous != {version} else None
+            if batch is None and (
+                (fields is not None and not fields["total"])
+                or (fields is None and previous == {version})
+            ):
                 continue
             name = (
                 path.relative_to(project.path).as_posix()
@@ -2114,9 +2122,11 @@ class Workspace:
                 "current": version,
                 "basis": basis,
             }
-            if fields is not None:
+            if batch is not None:
+                change["study"] = batch
+            if fields is not None and fields["total"]:
                 change["fields"] = fields
-            elif path == primary:
+            elif fields is None and path == primary:
                 if embedded is not None and embedded["too_large"]:
                     change["comparison_too_large"] = True
                 else:
@@ -2616,6 +2626,7 @@ class Workspace:
                         )
                 recorded = self._record_auxiliary(project, primary, facts, request)
                 embedded = sources[3]
+                values[0]["recorded_study"] = sources[4]
                 if embedded is not None and embedded["text"] is not None:
                     values[0]["recorded_model"] = embedded["text"]
             job, inputs, auxiliary = self._editor_job(
@@ -2658,6 +2669,7 @@ class Workspace:
                         facts,
                         result.pop("_effective_changes", None),
                         embedded,
+                        result.pop("_study_changes", None),
                     )
                     result["read"] = {
                         role: [

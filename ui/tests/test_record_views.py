@@ -327,6 +327,19 @@ def test_time_proposal_compares_the_effective_yaml_model_with_the_record(tmp_pat
             "after": 8,
         } in change["fields"]["changes"]
         assert workspace.check_over_time(prepared)["input_changes"] == [change]
+        more = deepcopy(model)
+        more["demands"]["extra"] = {"source": "A", "destination": "B", "rate": 1}
+        more["questions"]["q"]["max_loss"] = 1
+        more["failures"]["any"]["any"] = 2
+        (notice,) = workspace.preview_over_time(
+            request | {"text": yaml.safe_dump(more)}
+        )["input_changes"]
+        assert set(notice["fields"]["counts"]) >= {"demands", "questions", "failures"}
+        added = next(
+            row for row in notice["fields"]["changes"] if row["status"] == "added"
+        )
+        assert added["kind"] == "demands"
+        assert added["after"] == {"source": "A", "destination": "B", "rate": 1}
         extended = deepcopy(model)
         first = workspace.preview_over_time(request)
         for item in first["changes"]:
@@ -345,6 +358,58 @@ def test_time_proposal_compares_the_effective_yaml_model_with_the_record(tmp_pat
         assert error.value.code == "record_changed"
         assert workspace.screen_inputs(ref)["changes"] == []
         assert path.read_text() == original
+
+
+def test_case_launch_names_changes_to_the_rest_of_a_study(tmp_path):
+    model = _time_model()
+    model["network"]["links"]["one"]["capacity"] = "$cap"
+    model["vars"] = {"cap": 10}
+    model["study"] = {"vars": {"cap": [10, 20]}, "baseline": {"cap": 10}}
+    original = yaml.safe_dump(model)
+    path = tmp_path / "study.yaml"
+    path.write_text(original)
+    study = read_study_file(path, output_dir=tmp_path, inputs=(path,))
+    run_jobs(tuple(study.jobs), inputs=(path,))
+    with closing(open_workspace(tmp_path)) as workspace:
+        files = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
+        source = workspace.source({"id": files[path.name]})
+        ref = {"id": files["study-1.run.json"]}
+        ref["revision"] = workspace.screen_inputs(ref)["revision"]
+        request = {
+            "id": files[path.name],
+            "revision": source["revision"],
+            "text": original,
+            "question": "q",
+            "causes": [
+                {"failure": "any", "effect": "down", "element": {"link": "one"}}
+            ],
+            "name": "study-1",
+            "record": ref,
+        }
+        assert workspace.preview_over_time(request)["input_changes"] == []
+        edited = deepcopy(model)
+        edited["study"]["vars"]["cap"] = [10, 1, 30]
+        edited["study"]["baseline"] = {"cap": 30}
+        edited["study"]["outputs"] = {"loads": True}
+        changed = request | {"text": yaml.safe_dump(edited)}
+        (notice,) = workspace.preview_over_time(changed)["input_changes"]
+        assert "fields" not in notice
+        assert notice["study"]["axes"] == ["cap"]
+        assert notice["study"]["rows"] == {"before": 2, "after": 3}
+        settings = {row["field"]: row for row in notice["study"]["settings"]}
+        assert settings["baseline"] == {"field": "baseline", "before": 10, "after": 30}
+        assert settings["outputs"]["after"]["loads"] is True
+        assert workspace.check_over_time(changed)["input_changes"] == [notice]
+
+        extended = deepcopy(model)
+        extended["questions"]["extra"] = extended["questions"]["q"].copy()
+        extended["failures"]["extra"] = {"links": "two"}
+        assert (
+            workspace.preview_over_time(request | {"text": yaml.safe_dump(extended)})[
+                "input_changes"
+            ]
+            == []
+        )
 
 
 def test_case_launch_restores_libraries_and_external_results_and_names_missing_files(
@@ -432,6 +497,16 @@ def test_case_launch_restores_libraries_and_external_results_and_names_missing_f
         ]
         checked = workspace.check_over_time(request | prepared["read"])
         assert checked["read"] == prepared["read"]
+        changed_results = yaml.safe_load(results.read_text())
+        changed_results["results"]["snap"]["forwarding"][0]["next_hops"] = [
+            {"link": "two"}
+        ]
+        results.write_text(yaml.safe_dump(changed_results))
+        reopened = workspace.preview_over_time(request)
+        assert [change["name"] for change in reopened["input_changes"]] == [
+            results.name
+        ]
+        assert reopened["read"]["results"] != prepared["read"]["results"]
         library.unlink()
         results.unlink()
         with pytest.raises(WorkspaceError) as error:
