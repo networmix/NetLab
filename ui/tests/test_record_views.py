@@ -289,7 +289,7 @@ def test_the_question_over_time_about_a_failure_of_a_draft(tmp_path):
 
 
 def _time_model():
-    return _MODEL | {
+    return deepcopy(_MODEL) | {
         "units": {"rate": "Gb/s", "time": "s", "resolution": 0.0009765625},
         "rules": [
             {

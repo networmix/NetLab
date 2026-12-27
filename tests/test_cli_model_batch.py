@@ -447,7 +447,10 @@ def test_delay_bound_and_other_answers_are_published(tmp_path, command):
         )
     result = _cli(tmp_path, command, source, "--output-dir", "out")
     assert result.returncode == 0, result.stderr
-    assert "  delay    held · healthy 10 Gb/s" in result.stdout.splitlines()
+    assert (
+        "  delay    held · 10 of 10 Gb/s within 2 s · healthy 10 Gb/s"
+        in result.stdout.splitlines()
+    )
     record = _read(tmp_path / "out" / "model.run.json")
     _healthy(record)
     (delayed,) = (q for q in record["questions"] if q["name"] == "delay")

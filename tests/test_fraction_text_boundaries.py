@@ -23,8 +23,8 @@ def test_decimal_readings_keep_exact_input_and_time_text():
     from netlab.views import _time_text
 
     third = Fraction(1, 3)
-    assert Limit("loss", "le", third, "Gb").view()["input"] == "1/3"
-    assert Limit("loss", "le", Fraction(1, 4), "Gb").view()["input"] == "0.25"
+    assert Limit("loss", "le", third, "Gb").view("cases")["input"] == "1/3"
+    assert Limit("loss", "le", Fraction(1, 4), "Gb").view("cases")["input"] == "0.25"
     assert value_text(third) == "1/3"
     assert _time_text(third, "s") == "about 0.333333333333 s"
     assert _time_text(600 + third, "s") == "about 10 min 0.333333333333 s"

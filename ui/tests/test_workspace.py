@@ -1281,7 +1281,7 @@ def test_a_draft_lists_what_it_changes_in_its_file(tmp_path):
                 }
             )
 
-        assert changes(saved, 1) == {"total": 0, "changes": []}
+        assert changes(saved, 1) == {"total": 0, "counts": {}, "changes": []}
         text = saved.replace("B: {}", "B: {}, C: {}").replace(
             "capacity:", "delay: 5, capacity:"
         )

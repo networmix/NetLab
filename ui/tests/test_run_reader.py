@@ -270,7 +270,7 @@ def test_record_worker_restores_thresholds_after_a_failed_read(monkeypatch, step
     assert steps.mock_calls == _relaxed_read(path)
     (reply,) = send.send_bytes.call_args_list
     assert json.loads(reply.args[0]) == {
-        "error": [str(issue), "record-version", [issue.issue], 400]
+        "error": [str(issue), "record-version", [issue.issue], 400, []]
     }
     receive.recv_bytes.assert_not_called()
 
