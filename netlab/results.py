@@ -101,6 +101,7 @@ class Issue(TypedDict):
     missing_rule: NotRequired[str | None]
     names: NotRequired[list[str]]
     places: NotRequired[list[Place]]
+    args: NotRequired[dict[str, str | int | float | None]]
     requested: NotRequired[object]
     applied: NotRequired[None]
 
@@ -249,6 +250,7 @@ def _issue(refusal: Refusal) -> Issue:
     return {
         "rule": refusal.rule,
         "message": refusal.message,
+        **({"args": dict(refusal.args)} if refusal.args else {}),
         "elements": list(refusal.elements),
         "missing_rule": refusal.missing_rule,
         "places": [_issue_place(place, refusal.rule) for place in refusal.places],
