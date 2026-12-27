@@ -1544,10 +1544,6 @@ class Workspace:
             entry = self._entry(_text(request.pop("plan")))
             if entry.kind != "plan":
                 raise _unknown("study plan")
-            project = self._project
-            opened = self._screen_plan
-        if opened is None or opened["artifact"].relative != entry.relative:
-            self._open_plan(project, entry.relative, None)
         return self._screen_view("table", request, plan_path=entry.relative)
 
     def _row_label(self, row: _Row) -> str:

@@ -1,2 +1,47 @@
-/* The page with the tables. */
-.tables { padding: var(--space-6) var(--space-8); }
+.tables { padding: var(--space-4) var(--space-8) var(--space-6); }
+.tables-content { min-inline-size: 0; }
+.tables-heading { display: grid; justify-items: start; }
+.tables-tabs { margin-block-end: var(--space-3); }
+.tables-controls, .tables-filter, .tables-paging, .tables-count {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
+  margin-block-end: var(--space-2);
+}
+.tables-controls > label { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.tables-controls select { flex: 1; }
+.tables-groups > summary, .tables-missing > summary { cursor: pointer; color: var(--accent); }
+.tables-groups { position: relative; }
+.tables-groups > div {
+  position: absolute; z-index: 1; inset-block-start: 100%; inset-inline-start: 0;
+  display: grid; gap: var(--space-2); padding: var(--space-3); inline-size: max-content;
+  max-block-size: 45vh; max-inline-size: 70vw; overflow: auto; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--round); box-shadow: var(--shadow);
+}
+.tables-groups label { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1); }
+.tables-filter { padding-block-start: var(--space-1); }
+.tables-filter input { flex: 0 1 auto; }
+.tables-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); list-style: none; padding: 0; }
+.tables-missing, .tables-problem { margin-block: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--warn-light); }
+.tables-missing > summary, .tables-problem { color: var(--warn); }
+.tables-paging { justify-content: flex-end; color: var(--muted); }
+.tables .screen-scroll { min-inline-size: 0; overflow: auto; border: 1px solid var(--line); border-radius: var(--round); }
+.tables .screen-table { inline-size: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.tables .screen-table :is(th, td) { padding: var(--space-2) var(--space-3); border-block-end: 1px solid var(--line); text-align: end; white-space: nowrap; }
+.tables .screen-table [data-kind=dimension] { text-align: start; }
+.tables .screen-table thead, .tables .screen-table tfoot { background: var(--paper); }
+.tables .screen-table thead button { min-height: var(--control-least); padding: 0; text-align: inherit; background: none; border: 0; }
+.tables .screen-table thead button:hover { color: var(--accent); }
+.tables .screen-table small { display: block; }
+.tables .screen-table tbody tr:hover { background: var(--hover); }
+.tables .screen-table tbody th { font-weight: 400; }
+.tables .screen-table :is(th, td):has(a) a { display: inline-block; min-height: var(--control-least); }
+.tables [aria-sort] { color: var(--accent); }
+.tables .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 839px) {
+  .tables { padding-inline: var(--space-4); }
+  .tables-controls { align-items: start; }
+  .tables-controls > label:first-child { flex-basis: 100%; }
+  .tables-controls select { max-inline-size: 100%; }
+  .tables-filter select, .tables-filter input { flex: 1 1 0; }
+  .tables-filter button { flex-basis: 100%; }
+  .tables-paging { justify-content: space-between; }
+}

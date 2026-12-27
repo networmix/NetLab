@@ -17,6 +17,9 @@ edits, each run is saved to a new directory, and time questions with
 - **Study workspace**: opening plans and reading study views reuses a bounded
   pool of local readers. A reader that fails or exceeds a limit is discarded.
 
+- **Tables**. The Results workspace opens paged study tables with sorting,
+  grouping and pivots by every study axis. The CSV follows the same selection.
+  Case links open the corresponding saved record.
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
