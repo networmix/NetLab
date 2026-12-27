@@ -14,9 +14,11 @@ export const causeLook = cause => causes.includes(cause) ? `cause-${cause}` : "c
 export const swatch = look => element("i", { class: `swatch ${look}` });
 const short = (name, most) => name.length > most ? `${name.slice(0, most - 1)}…` : name;
 
-/** `onTime(at)` gets a time of the axis, and `onPick(update)` the update of a row. */
-export function createTimeline({ course, healthy, drawn, unit, onTime, onPick, onStep }) {
-  const { start, end: last, settled } = course, node = element("div", { class: "timeline" }), curve = 72, few = 3;
+/** `down` has the elements that fail or recover here: { name, start, end }, null for what lies outside.
+ * `origin` is the time from which the axis counts: the start of an event in a run with several.
+ * `onTime(at)` gets a time of the axis, and `onPick(update)` the update of a row. */
+export function createTimeline({ course, down = [], origin = 0, healthy, drawn, unit, onTime, onPick, onStep }) {
+  const { start, end: last, settled } = course, node = element("div", { class: "timeline" }), curve = 92, most = 6;
   // Convergence takes most of the width. A run in which no route changes is shown whole.
   const end = settled === null || settled <= start ? last : Math.min(last, start + (settled - start) * 1.15);
   const parts = course.course.filter(part => part.start < end);
@@ -24,13 +26,13 @@ export function createTimeline({ course, healthy, drawn, unit, onTime, onPick, o
   let width = 0, at = null, picked = null, all = false, scale = null, marker = null, dragged = false;
 
   function draw() {
-    const small = width < 480, left = small ? 44 : 56, updates = course.last_updates, shown = all ? updates : updates.slice(0, few);
-    // The words of a row stand beside its steps, and above them where there is no room.
-    const row = small ? 34 : 22, right = small || !shown.length ? 16 : 190, drop = small ? 17 : 5;
-    const marks = ticks(Math.max(0.001, healthy, ...parts.map(part => part.share)), 3), high = marks.at(-1), top = 12, floor = top + curve, y = share => floor - share / high * curve;
-    const first = floor + 50, height = shown.length ? first + shown.length * row + 2 : floor + 24, x = when => left + (Math.min(when, end) - start) / (end - start) * (width - left - right);
+    const small = width < 480, few = small ? 3 : most, updates = course.last_updates, shown = all ? updates : updates.slice(0, few);
+    // The node stands before its steps and the time after them. Both stand above the steps where there is no room.
+    const row = small ? 34 : 21, named = shown.length || down.length, left = small || !named ? 44 : 104, right = small || !named ? 16 : 128, drop = small ? 17 : 5;
+    const marks = ticks(Math.max(0.001, healthy, ...parts.map(part => part.share)), 3), high = marks.at(-1), top = 26, floor = top + curve, y = share => floor - share / high * curve;
+    const downs = floor + 44, bars = down.length ? downs + down.length * row : floor, first = bars + (down.length ? 24 : 44), height = shown.length ? first + shown.length * row + 2 : down.length ? bars + 2 : floor + 24, x = when => left + (Math.min(when, end) - start) / (end - start) * (width - left - right);
     scale = { x, when: place => Math.min(end, Math.max(start, start + (place - left) / (width - left - right) * (end - start))) };
-    const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": text.chart.lost });
+    const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": text.chart.lost }, svg("text", { class: "axis", x: 0, y: 12 }, text.chart.lost));
     for (const mark of marks) root.append(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(mark), y2: y(mark) }), svg("text", { class: "axis", x: left - 6, y: y(mark) + 4, "text-anchor": "end" }, `${Number((mark * 100).toPrecision(3))}%`));
     parts.forEach(part => {
       let sum = 0;
@@ -41,24 +43,31 @@ export function createTimeline({ course, healthy, drawn, unit, onTime, onPick, o
       }
     });
     if (healthy > 0) root.append(svg("line", { class: "healthy", x1: left, x2: width - right, y1: y(healthy), y2: y(healthy) }));
-    const times = ticks(end - start, (small ? 4 : 7) - (start ? 2 : 0)).filter(one => start + one <= end);
-    root.append(...times.map(one => svg("text", { class: "axis", x: x(start + one), y: floor + 16, "text-anchor": one ? "middle" : "start" }, time(start + one))),
-      svg("text", { class: "axis", x: 0, y: floor + 16 }, unit));
+    const times = ticks(end - start, small ? 4 : 6).filter(one => start + one <= end);
+    root.append(...times.map(one => svg("text", { class: "axis", x: x(start + one), y: floor + 16, "text-anchor": one ? "middle" : "start" }, time(start + one - origin))),
+      svg("text", { class: "axis", x: width, y: 12, "text-anchor": "end" }, text.chart.time(unit)));
     const reach = svg("rect", { class: "reach", x: left, y: 0, width: width - left - right, height: floor + 22, tabindex: "0", role: "slider", "aria-label": text.when.title, "aria-valuemin": start, "aria-valuemax": end });
     root.append(reach);
+    if (down.length) root.append(svg("text", { class: "axis", x: 0, y: downs - 8 }, text.chart.down));
+    down.forEach(({ name, start: from, end: to }, i) => {
+      const y = downs + i * row, a = x(Math.max(start, from ?? start)), b = x(to ?? end);
+      root.append(svg("g", {}, svg("title", {}, name), svg("text", { class: "tail", x: 0, y: y + (small ? 13 : 15) }, short(name, small ? 44 : 15)), svg("rect", { class: "outage", x: a, y: y + drop, width: Math.max(2, b - a), height: 12 })));
+    });
     if (shown.length) root.append(svg("text", { class: "axis", x: 0, y: first - 8 }, text.chart.last));
     shown.forEach((update, i) => {
-      const from = first + i * row, tail = `${update.node}, ${time(update.when, unit)}, ${text.chart.demands(update.flows)}`;
-      const line = svg("g", { class: update === picked ? "update chosen" : "update", tabindex: "0", role: "button", "aria-label": tail },
+      const from = first + i * row, after = `${time(update.when - origin, unit)}, ${text.chart.demands(update.flows)}`, said = `${update.node}, ${after}`, base = from + (small ? 13 : 15);
+      const line = svg("g", { class: update === picked ? "update chosen" : "update", tabindex: "0", role: "button", "aria-label": said },
+        svg("title", {}, said),
         svg("rect", { class: "row", x: 0, y: from, width, height: row }),
         ...update.steps.map(step => svg("rect", { class: `step ${lookOf[step.kind]}`, x: x(step.start), y: from + drop, width: Math.max(1.5, x(step.end) - x(step.start) - 1), height: 12 },
           svg("title", {}, `${text.steps[step.kind] ?? step.kind}, ${[step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")}: ${time(step.duration, unit)}`))),
-        svg("text", { class: "tail", x: small ? left : width - right + 8, y: from + (small ? 13 : 15) }, short(tail, small ? 44 : 28)));
+        ...small ? [svg("text", { class: "tail", x: 0, y: base }, short(said, 44))]
+          : [svg("text", { class: "tail", x: 0, y: base }, short(update.node, 15)), svg("text", { class: "tail", x: width - right + 8, y: base }, after)]);
       line.addEventListener("click", () => onPick(update));
       line.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onPick(update); } });
       root.append(line);
     });
-    marker = svg("g", { class: "marker" }, svg("line", { y1: 8, y2: floor }), svg("path", { d: "M-6 0h12l-6 9Z" }));
+    marker = svg("g", { class: "marker" }, svg("line", { y1: 22, y2: named ? height : floor }), svg("path", { d: "M-6 14h12l-6 9Z" }));
     root.append(marker);
     drag(reach, root);
     const looks = Object.keys(text.looks).filter(look => shown.some(update => update.steps.some(step => lookOf[step.kind] === look)));
@@ -84,7 +93,7 @@ export function createTimeline({ course, healthy, drawn, unit, onTime, onPick, o
     if (at === null || !marker) return;
     marker.setAttribute("transform", `translate(${scale.x(at)} 0)`);
     node.querySelector(".reach").setAttribute("aria-valuenow", at);
-    node.querySelector(".reach").setAttribute("aria-valuetext", time(at, unit));
+    node.querySelector(".reach").setAttribute("aria-valuetext", time(at - origin, unit));
   }
 
   const observer = new ResizeObserver(() => { if (node.clientWidth && node.clientWidth !== width) { width = node.clientWidth; draw(); } });

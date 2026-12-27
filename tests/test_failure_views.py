@@ -134,6 +134,7 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
         (3, 20, {"capacity": 2}),
     ]
     assert time["volume"] == 3 * 8 + 17 * 2
+    assert time["whole_run"] is None
     assert time["duration"] == 20 and time["has_convergence"]
     assert time["worst_at"] == "0"
     assert time["settled_at"] == "3"
@@ -691,6 +692,39 @@ def test_a_run_with_several_events_lists_them_and_its_static_case(tmp_path):
     assert case["row"]["causes"][0]["ends"] == ["B", "D"]
     assert static["after"]["share"] == case["row"]["after"]["share"] == 0.25
     assert explorer.failure("events", run=run, at="30")["time"]["static"] is None
+
+
+def test_an_event_knows_its_place_in_the_whole_run(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["failures"] = {"one": {"links": "bd"}}
+    model["questions"]["static"]["failures"] = "one"
+    del model["questions"]["timed"]
+    model["questions"]["events"] = {
+        "type": "loss_over_time",
+        "demands": "big",
+        "horizon": 60,
+        "outages": [{"failures": "one", "start": 10, "end": 30}],
+    }
+    explorer = _publish(tmp_path, model, **_ALL)
+    listed = explorer.failures(question="events")["list"]
+    run = next(row["case"] for row in listed["rows"] if row["causes"] or row["during"])
+
+    def place(at):
+        time = explorer.failure("events", run=run, at=at)["time"]
+        whole = time["whole_run"]
+        return (whole["position"], whole["previous"], whole["next"]), whole, time
+
+    first, whole, time = place("12")
+    assert first == (0, None, "30")
+    assert place("30")[0] == (1, "10", None)
+    # The time before the first event is no event of the run.
+    assert place("0")[0] == (None, None, "10")
+    assert (whole["start"], whole["end"], whole["total"]) == (0, 60, 2)
+    # Every part of the run has the greatest loss of the times that it covers.
+    peaks, size = whole["peaks"], 60 / len(whole["peaks"])
+    assert max(peaks) == max(part["share"] for part in time["course"]) > 0
+    assert not any(peaks[: int(10 / size)])
+    assert peaks[int(29 / size)] == time["course"][-1]["share"]
 
 
 def _walk(explorer, question=None):

@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import cached_property, partial
+from math import ceil, floor
 from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import fraction_text, read_fraction
@@ -20,6 +21,7 @@ from ._failure_list import (
     Failure,
     FailureList,
     Followed,
+    Loss,
     cause_view,
     direction_view,
     fullest_view,
@@ -92,6 +94,10 @@ def _ends(run: Run, question: str) -> dict[_Leaf, tuple[tuple[str, ...], ...]]:
         )
         for leaf in request.leaves
     }
+
+
+_RUN_COLUMNS = 240
+"""The equal parts of a run whose greatest losses give the shape of its course."""
 
 
 def _exact(at: str) -> Fraction:
@@ -1280,6 +1286,7 @@ class Failures:
             "study": part.study,
             "run": part.position,
             "part": part.period is not None,
+            "whole_run": self._whole_run(part),
             "several_events": not part.one_state,
             "events": self._events(part),
             "history": course.events(),
@@ -1317,6 +1324,44 @@ class Failures:
             "routes": course.recovery is not None,
             "flows": course.flows(),
             "last_updates": course.last_updates(),
+        }
+
+    @staticmethod
+    def _whole_run(part: Followed) -> dict | None:
+        """The run around one of its convergence periods."""
+        if part.period is None:
+            return None
+        periods = part.run.convergence_periods
+        assert periods is not None
+        begun = [one.start.amount for one in periods if one.events]
+        later = bisect_right(begun, part.start)
+        here = later - 1 if later and begun[later - 1] == part.start else None
+        earlier = (later if here is None else here) - 1
+        start, end = (bound.amount for bound in part.run.covered)
+        peaks: list[Loss | None] = [None] * _RUN_COLUMNS
+        for row in part.run.traffic or ():
+            lost = sum((one.amount for one in row.loss.values()), Fraction(0))
+            loss = Loss(row.offered.amount, lost, row.excused.amount)
+            if not lost:
+                continue
+            first, last = (
+                (at.amount - start) * _RUN_COLUMNS / (end - start)
+                for at in (row.start, row.end)
+            )
+            for i in range(floor(first), max(floor(first) + 1, ceil(last))):
+                peak = peaks[i]
+                if peak is None or loss.share > peak.share:
+                    peaks[i] = loss
+        return {
+            "start": _number(start),
+            "end": _number(end),
+            "position": here,
+            "total": len(begun),
+            "previous": instant(begun[earlier]) if earlier >= 0 else None,
+            "next": instant(begun[later]) if later < len(begun) else None,
+            "peaks": [0 if one is None else _number(one.share) for one in peaks]
+            if part.recorded
+            else None,
         }
 
     def _events(self, part: Followed) -> list[dict]:
