@@ -1,13 +1,16 @@
 """Workspace routing keeps drill-downs on their checked answer set."""
 
 import os
+import pickle
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from csv import DictReader
 from dataclasses import replace
 from hashlib import sha256
 from json import dumps, loads
 from pathlib import Path
+from queue import Queue
 from shutil import copyfile
 from threading import Event
 from types import SimpleNamespace
@@ -202,7 +205,7 @@ def test_tables_for_one_record_use_only_that_record_and_match_cli_csv(
         workspace.close()
 
 
-def test_timed_record_csv_uses_the_answered_table_name(tmp_path):
+def test_timed_record_csv_uses_the_answered_table_name(tmp_path, monkeypatch):
     job = ModelJob("timed", MODEL, tmp_path / "timed.run.json", workers=1)
     assert _publish(job, _run_job(job)).status == "completed"
     with closing(open_workspace(tmp_path)) as workspace:
@@ -216,11 +219,23 @@ def test_timed_record_csv_uses_the_answered_table_name(tmp_path):
             "selection": {"question": "timed"},
             "include_axes": True,
         }
-        status, headers, exported = post(
-            service,
-            "/api/v1/screens/table",
-            dumps({**options, "format": "csv"}).encode(),
-        )
+        release = Event()
+        read = workspace._read_screen_row
+
+        def held(entry, report):
+            assert release.wait(15)
+            return read(entry, report)
+
+        monkeypatch.setattr(workspace, "_read_screen_row", held)
+        body = dumps({**options, "format": "csv"}).encode()
+        try:
+            status, _, reading = post(service, "/api/v1/screens/table", body)
+            assert status == 409
+            assert loads(reading)["error"]["code"] == "record-reading"
+        finally:
+            release.set()
+        wait_for_screen_rows(workspace, timeout=15)
+        status, headers, exported = post(service, "/api/v1/screens/table", body)
         assert status == 200
         table = workspace.screen_table(options)
         assert table["table"] == "runs"
@@ -852,6 +867,7 @@ def test_eviction_drops_queued_rows_and_ignores_a_finishing_read(
         copyfile(original, copy)
 
     monkeypatch.setattr(workspace_module, "_SCREEN_READERS", 1)
+    monkeypatch.setattr(workspace_module, "_SCREEN_READ_GRACE", 0)
     monkeypatch.setattr(
         workspace_module,
         "_SCREEN_SUMMARY_BYTES",
@@ -897,6 +913,87 @@ def test_eviction_drops_queued_rows_and_ignores_a_finishing_read(
     ask(0)
     wait_for_screen_rows(workspace, timeout=15)
     assert ask(0) == complete
+
+
+def test_polling_studies_finish_above_the_budget_then_release_cold_rows(
+    three_records, monkeypatch
+):
+    workspace, paths, _ = three_records
+    plan = paths["a"].parent / "study.plan.json"
+    beside = plan.with_name("beside.plan.json")
+    copyfile(plan, beside)
+    ids = {file["name"]: file["id"] for file in workspace.refresh_files({})["files"]}
+    clock = [100.0]
+    monkeypatch.setattr(workspace_module, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        workspace_module,
+        "_SCREEN_SUMMARY_BYTES",
+        workspace_module._SCREEN_STUDY_OVERHEAD,
+    )
+    release = Event()
+    read = workspace._read_screen_row
+
+    def held(entry, report):
+        assert release.wait(20)
+        return read(entry, report)
+
+    monkeypatch.setattr(workspace, "_read_screen_row", held)
+    requests = [{"plan": ids[file.name]} for file in (plan, beside)]
+    try:
+        for request in requests * 3:
+            assert workspace.screen_variants(request)["progress"]["running"]
+            clock[0] += 3
+        assert len(workspace._screen_reads) == 2
+        assert not all(
+            reading.pending == {} for reading in workspace._screen_reads.values()
+        )
+    finally:
+        release.set()
+    wait_for_screen_rows(workspace, timeout=20)
+    for request in requests:
+        assert workspace.screen_variants(request)["progress"] == {
+            "ready": 3,
+            "total": 3,
+            "running": False,
+        }
+    clock[0] += 11
+    assert workspace.screen_variants(requests[1])["progress"]["ready"] == 3
+    assert len(workspace._screen_reads) == 1
+
+
+def test_opening_a_plan_can_start_with_all_row_readers_held(three_records, monkeypatch):
+    workspace, paths, _ = three_records
+    first = paths["a"].parent / "study.plan.json"
+    beside = first.with_name("beside.plan.json")
+    copyfile(first, beside)
+    ids = {file["name"]: file["id"] for file in workspace.refresh_files({})["files"]}
+    release, plan_started = Event(), Event()
+    started: Queue = Queue()
+    receive = _inspection._receive_reply
+
+    def held(*args, command=None, **kwargs):
+        if command is not None:
+            operation = pickle.loads(command[1])[0]
+            if operation == "screen_summary":
+                started.put(operation)
+                assert release.wait(20)
+            elif operation == "plan":
+                plan_started.set()
+        return receive(*args, command=command, **kwargs)
+
+    monkeypatch.setattr(_inspection, "_receive_reply", held)
+    workspace.screen_variants({"plan": ids[first.name]})
+    plan_started.clear()
+    with ThreadPoolExecutor(max_workers=1) as tasks:
+        try:
+            for _ in range(3):
+                assert started.get(timeout=8) == "screen_summary"
+            opened = tasks.submit(workspace.open_file, {"id": ids[beside.name]})
+            assert plan_started.wait(5)
+        finally:
+            release.set()
+        assert opened.result(timeout=15)["record_revision"]
+    wait_for_screen_rows(workspace, timeout=20)
 
 
 @pytest.mark.parametrize(

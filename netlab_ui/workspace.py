@@ -21,7 +21,8 @@ from secrets import token_bytes, token_hex, token_urlsafe
 from shlex import quote
 from sys import getsizeof
 from tempfile import TemporaryDirectory
-from threading import Condition, Event, Lock, RLock, Thread
+from threading import Condition, Event, Lock, RLock, Thread, Timer
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 from ._editor_reply import require_editor_reply
@@ -69,6 +70,7 @@ MAX_CONCURRENT_ROWS = 6
 _SCREEN_READERS = 3
 _SCREEN_SUMMARY_BYTES = 256 * 1024**2
 _SCREEN_STUDY_OVERHEAD = 4096
+_SCREEN_READ_GRACE = 10
 # Keep a second tab's record without retaining a model for every visited row.
 _OPEN_RUNS = 2
 _CASE_WAIT_POLL = 0.1
@@ -396,6 +398,7 @@ class _ScreenRead:
     pending: dict[_ScreenRecord, None] = field(default_factory=dict)
     active: set[_ScreenRecord] = field(default_factory=set)
     size: int = _SCREEN_STUDY_OVERHEAD
+    requested_at: float = 0
 
 
 def _screen_summary_size(row: dict) -> int:
@@ -585,6 +588,7 @@ class Workspace:
         self._screen_previous: _ScreenState | None = None
         self._screen_reads: OrderedDict[_ScreenReadKey, _ScreenRead] = OrderedDict()
         self._screen_read_bytes = 0
+        self._screen_trim_timer: Timer | None = None
         self._screen_row_queue: OrderedDict[_ScreenReadKey, None] = OrderedDict()
         self._screen_rows_active = 0
         self._screen_row_workers = ThreadPoolExecutor(max_workers=_SCREEN_READERS)
@@ -1393,15 +1397,32 @@ class Workspace:
         return set() if job is None else {row["id"] for row in job.rows.values()}
 
     def _trim_screen_reads(self) -> None:
-        # Keep the most recent study usable even if it alone exceeds the budget.
+        # A recently polled study must keep its rows, even above the budget.
+        now = monotonic()
         while (
             self._screen_read_bytes > _SCREEN_SUMMARY_BYTES
             and len(self._screen_reads) > 1
         ):
-            key, reading = self._screen_reads.popitem(last=False)
+            key = next(iter(self._screen_reads))
+            reading = self._screen_reads[key]
+            remaining = reading.requested_at + _SCREEN_READ_GRACE - now
+            if remaining > 0:
+                if self._screen_trim_timer is None and not self._closing.is_set():
+                    timer = Timer(remaining, self._trim_screen_reads_after_grace)
+                    timer.daemon = True
+                    self._screen_trim_timer = timer
+                    timer.start()
+                break
+            del self._screen_reads[key]
             self._screen_read_bytes -= reading.size
             self._screen_row_queue.pop(key, None)
             reading.pending.clear()
+
+    def _trim_screen_reads_after_grace(self) -> None:
+        with self._changed:
+            self._screen_trim_timer = None
+            if not self._closing.is_set():
+                self._trim_screen_reads()
 
     def _dispatch_screen_rows(self) -> None:
         """Give each study with queued rows a turn as workers become free."""
@@ -1788,6 +1809,12 @@ class Workspace:
                         status=409,
                     )
                 raise WorkspaceError("Records changed", code="conflict", status=409)
+            if action == "table" and request.get("format") == "csv" and state.running:
+                raise WorkspaceError(
+                    "The published records are still being read.",
+                    code="record-reading",
+                    status=409,
+                )
         archived = state is previous
 
         def check_current() -> bool:
@@ -2045,8 +2072,12 @@ class Workspace:
                         del self._screen_population_pending[identity]
 
     def _queue_study_rows(
-        self, key: _ScreenReadKey, reading: _ScreenRead, entries: Iterable[_ScreenRecord]
+        self,
+        key: _ScreenReadKey,
+        reading: _ScreenRead,
+        entries: Iterable[_ScreenRecord],
     ) -> None:
+        reading.requested_at = monotonic()
         if key in self._screen_reads:
             self._screen_reads.move_to_end(key)
         else:
@@ -4073,6 +4104,9 @@ class Workspace:
             if self._closing.is_set():
                 return
             self._closing.set()
+            if self._screen_trim_timer is not None:
+                self._screen_trim_timer.cancel()
+                self._screen_trim_timer = None
             self._screen_row_queue.clear()
             self._reader_changed.notify_all()
             if self._inspection is not None:

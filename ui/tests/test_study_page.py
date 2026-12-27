@@ -359,6 +359,35 @@ def test_network_matching_counts_a_pair_without_a_record(project, monkeypatch):
     assert missing["network"]["missing"]["other"]
 
 
+def test_comparison_counts_unread_rows_as_pending(project, monkeypatch):
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    ready(workspace, {})
+    release = Event()
+    read = workspace._read_screen_row
+
+    def held(entry, report):
+        assert release.wait(20)
+        return read(entry, report)
+
+    monkeypatch.setattr(workspace, "_read_screen_row", held)
+    request = {"other": files["second/study.plan.json"]}
+    try:
+        reply = workspace.screen_variants(request)
+        assert reply["other_running"]
+        other = reply["other"]
+        assert other["network_comparison"] == {
+            "pairs": 2,
+            "pending": 2,
+            "unavailable": 0,
+            "missing": 0,
+        }
+        assert not other["network_differences"]
+    finally:
+        release.set()
+
+
 def test_a_changed_record_of_the_other_run_is_read_again(project):
     root, workspace = project
     files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
