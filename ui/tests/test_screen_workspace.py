@@ -132,7 +132,7 @@ def test_tables_for_one_record_use_only_that_record_and_match_cli_csv(
             "filters": [{"key": "kind", "text": "cable"}],
             "group_by": ["kind", "coordinate:cap", "coordinate:place"],
         }
-        csv_request = {**options, "format": "csv"}
+        csv_request = {**options, "format": "csv", "include_axes": True}
         args = tmp_path / "table.json"
         args.write_text(dumps(csv_request))
         for job, cap, place in zip(jobs, (10, 20), ("west", "east"), strict=True):
