@@ -13,6 +13,7 @@ from netlab import ModelJob, read_run, readings, run_jobs
 from netlab.cli import main
 from netlab.pipeline import InputError
 from netlab.plan import write_plan
+from netlab.study_file import read_study_file
 from netlab.views import run_view
 
 MODELS = Path(__file__).parent / "data/models"
@@ -222,6 +223,19 @@ recipe:
     (issue,) = json.loads(capsys.readouterr().out)["issues"]
     assert "domain 'net' has routing 'centralized_te'" in issue["message"]
     assert "split_over_pops: even" in issue["message"]
+
+    # The check comes after the last step. It still refuses the entry in the file.
+    with pytest.raises(InputError) as refused:
+        file = read_study_file(source, output_dir=tmp_path)
+        file.preview(next(iter(file.jobs)))
+    (issue,) = refused.value.issues
+    assert "domain 'net' has routing 'centralized_te'" in issue["message"]
+    assert issue["places"][-1]["source"] == str(source)
+    assert issue["places"][-1]["key_path"][:1] == ["recipe"]
+    with pytest.raises(SystemExit):
+        main(["run", str(source), "--output-dir", str(tmp_path / "refused")])
+    (record,) = (tmp_path / "refused").rglob("*.run.json")
+    assert read_run(record).status == "refused"
 
     source.write_text(
         source.read_text().replace("sizing: {}", "sizing: {split_over_pops: $split}")
