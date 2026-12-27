@@ -75,6 +75,14 @@ test("a path finds its file in a folder that nobody has opened yet", async () =>
   assert.equal(files.pathOf(files.project.files.at(-1)).includes("undefined"), false);
 });
 
+test("the files beside a model stay known when another folder is shown", async () => {
+  const { files, visit } = project({ "a.yaml": true, nets: { "b.yaml": true, "c.yaml": true, old: { "d.yaml": true } } });
+  await files.find("nets/old/d.yaml", visit);
+  assert.deepEqual(files.beside("nets/b.yaml").map(one => one.name), ["b.yaml", "c.yaml"]);
+  assert.deepEqual(files.beside("a.yaml").map(one => one.name), ["a.yaml"]);
+  assert.deepEqual(files.beside(null).map(one => one.name), ["..", "d.yaml"]);
+});
+
 test("a draft tells whether it has changes that are not saved", async () => {
   const draft = createDraft(), visit = createVisit(async () => ({ text: "a: 1\n", revision: "r1" }));
   let calls = 0;
