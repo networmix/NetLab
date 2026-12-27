@@ -378,7 +378,9 @@ def _settings(
         else:
             if isinstance(boundary, dict) and boundary.keys() == {"step"}:
                 boundary = settings["shared_through"] = boundary["step"]
-            if [next(iter(s)) for s in recipe].count(boundary) != 1:
+            if [
+                next(iter(s)) for s in recipe if isinstance(s, dict) and len(s) == 1
+            ].count(boundary) != 1:
                 _fail(
                     doc,
                     "Expected a unique recipe boundary",
@@ -463,6 +465,7 @@ class StudyFile:
     _inputs: _Grant | None
     _input_max_bytes: int | None
     _source: bytes
+    _recipe_partial: bool = False
 
     @property
     def jobs(self) -> Iterator[ModelJob]:
@@ -808,6 +811,7 @@ def read_study_file(
     source: bytes | None = None,
     _binding: _Inputs | None = None,
     _facts: list[_Fact] | None = None,
+    _recipe_upto: int | None = None,
 ) -> StudyFile:
     """Capture a study and prepare its rows. Pass the same grants to the executor."""
     from .pipeline import builtin_steps
@@ -825,7 +829,9 @@ def read_study_file(
         # Even a malformed step can name a protected input. Capture the literal
         # paths for refusal preflight. Variables are checked after expansion.
         def declare(index: int, key: str, arg: str) -> str:
-            if not arg.startswith("$"):
+            if not arg.startswith("$") and (
+                _recipe_upto is None or index < _recipe_upto
+            ):
                 target = binding.require(path.parent / arg)
                 _facts.append(
                     {
@@ -853,12 +859,18 @@ def read_study_file(
                 ),
             )
         )
-    recipe = root.pop("recipe", [])
+    full_recipe = root.pop("recipe", [])
+    if _recipe_upto is not None and _recipe_upto > len(full_recipe):
+        raise ValueError(
+            f"Step {_recipe_upto} is beyond this {len(full_recipe)}-step recipe"
+        )
+    partial = _recipe_upto is not None and _recipe_upto < len(full_recipe)
+    recipe = full_recipe[:_recipe_upto]
     _check_recipe(doc, path.stem, recipe, definitions)
     study = _mapping(doc, ("study",), root.pop("study", {}))
     defaults = _variables(doc, ("vars",), root.pop("vars", {})) if not plain else {}
     axes, owners = _axes(doc, study.pop("vars", {}), defaults)
-    settings, options = _settings(doc, study, axes, recipe)
+    settings, options = _settings(doc, study, axes, full_recipe)
 
     from .plan import _report_record
 
@@ -889,7 +901,7 @@ def read_study_file(
                         values,
                         sources,
                         max_rows,
-                        owners if number == 1 else None,
+                        owners if number == 1 and not partial else None,
                     )
             except Refused as exc:
                 if not coordinates or any(
@@ -925,5 +937,5 @@ def read_study_file(
             )
 
     return StudyFile(
-        doc, sha, definitions, settings, rows, inputs, input_max_bytes, data
+        doc, sha, definitions, settings, rows, inputs, input_max_bytes, data, partial
     )

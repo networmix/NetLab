@@ -103,7 +103,8 @@ def test_preview_locates_a_refusal_in_the_inline_model(tmp_path):
     ]
 
 
-def test_preview_applies_the_seed_to_the_selected_drawn_time_leaf_only(tmp_path):
+@pytest.mark.parametrize("upto", [None, 0])
+def test_preview_applies_the_seed_to_the_selected_drawn_time_leaf_only(tmp_path, upto):
     source = tmp_path / "seed.yaml"
     data = (
         DRAWN.read_bytes()
@@ -128,7 +129,7 @@ def test_preview_applies_the_seed_to_the_selected_drawn_time_leaf_only(tmp_path)
     job = ModelJob(
         "seed", source, tmp_path / "unused", names=("**/timed",), time_seed=0
     )
-    model = preview(job, inputs=(source,))
+    model = preview(job, inputs=(source,), upto=upto)
     questions = model_document(model)["questions"]
     assert questions["timed"]["seed"] == 0
     assert questions["timed-other"]["seed"] == 11

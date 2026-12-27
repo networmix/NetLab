@@ -128,6 +128,10 @@ edits, each run is saved to a new directory, and time questions with
   leave out names that a row does not have. The run record lists them in `unused_names`
   of the step, and `netlab check` warns about a name that was left out in every row. See
   [Check a source before running](docs/cli.md#check-a-source-before-running).
+- **Recipe preview**: `preview` can build through a selected step, reuse
+  verified completed steps, report progress and cancel a running build.
+  An explicit bounded preview can prepare Census geography for later checks.
+  See [Build a recipe prefix and resume it](docs/python.md#build-a-recipe-prefix-and-resume-it).
 - **Plans below the demand**: if a run keeps the plans of meshes with
   `StaticSelection(plan=True)`, its summary names the case and the demand whose LSPs miss
   the most bandwidth, and `case.lsp_plans` has all of them. Without the plans, the
