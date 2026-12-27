@@ -31,7 +31,7 @@ export const parts = answer => Object.entries(text.tabs).map(([id, label]) => ({
 export function mount(host, app) {
   let drawn = null, followed = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
   const after = ({ tab, variant }) => tab === "growth" && variant ? variant : null;  // What the growth is compared with.
-  const keyOf = state => JSON.stringify([state.record, state.revision, state.baseline, state.versus, state.failed, after(state)]);
+  const keyOf = state => JSON.stringify([state.record, state.revision, state.baseline, state.versus, state.versus_revision, state.failed, after(state)]);
   const asked = state => ({ ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
 
   const follow = record => { followed = record; app.move({ record }, { replace: true }); };
@@ -59,9 +59,9 @@ export function mount(host, app) {
 
   async function show(state, visit) {
     const title = [upLink(app, up(without(state, "variant")), text.back), element("h1", {}, state.record ?? text.none)];
-    const key = keyOf(state), kept = drawn?.key === key;
+    const key = keyOf(state), kept = drawn?.key === key && !drawn.answer.other_revision;
     if (kept) draw({ ...drawn, state, title });  // Another tab of the same answer is there at once.
-    else if (drawn?.state.record === state.record ? drawn?.state.revision !== state.revision : state.record !== followed) {
+    else if (drawn?.answer.other_revision || (drawn?.state.record === state.record ? drawn?.state.revision !== state.revision : state.record !== followed)) {
       drawn = null;
       host.replaceChildren(...title);
     }
@@ -90,10 +90,11 @@ export function mount(host, app) {
     if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), plan_revision }) });
     if (!beside) return;
     try {
-      answer = await visit.request("/screens/variants", { ...query, other: beside.id });
+      answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: state.versus_revision });
+      if (!state.versus_revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
       if (answer.other_revision) visit.compared = { ...beside, revision: answer.other_revision };
     } finally {
-      if (!visit.signal.aborted) draw({ ...drawn, answer: answer ?? drawn.answer, waiting: false });
+      if (!visit.signal.aborted) draw({ ...drawn, key: keyOf(state), answer: answer ?? drawn.answer, waiting: false });
     }
   }
 
@@ -118,7 +119,7 @@ export function mount(host, app) {
       const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], base ? written(base.variant) : "");
       baseline.addEventListener("change", () => app.move({ baseline: baseline.value }));
       const others = files.filter(one => one.name !== state.record), versus = select([["", text.noVersus], ...others.map(one => [one.name, one.name])], state.versus ?? "");
-      versus.addEventListener("change", () => app.move({ versus: versus.value || null }));
+      versus.addEventListener("change", () => app.move({ versus: versus.value || null, versus_revision: null }));
       const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
       // A choice stands only on the tabs whose numbers it changes.
       const compares = tab === "overview" && answer.metrics.length;

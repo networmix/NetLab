@@ -461,6 +461,35 @@ def test_opening_a_moved_plan_checks_its_own_records(three_records, damaged):
     assert checked == {moved / paths[name].name for name in names}
 
 
+def test_comparison_rejects_a_replaced_plan_at_the_same_path(three_records):
+    workspace, paths, _ = three_records
+    folder = paths["a"].parent
+    primary = folder / "study.plan.json"
+    other = folder / "other.plan.json"
+    copyfile(primary, other)
+    selected = next(
+        row["id"]
+        for row in workspace.refresh_files({})["files"]
+        if row["name"] == other.name
+    )
+    old = sha256(other.read_bytes()).hexdigest()
+    request = {"plan_revision": old, "other": selected}
+    assert workspace.screen_variants(request)["other_revision"] == old
+    assert (
+        workspace.screen_variants({**request, "other_revision": old})["other_revision"]
+        == old
+    )
+
+    other.write_bytes(primary.read_bytes() + b"\n")
+    with pytest.raises(WorkspaceError) as changed:
+        workspace.screen_variants({**request, "other_revision": old})
+    assert (changed.value.status, changed.value.code) == (409, "comparison_changed")
+    assert (
+        workspace.screen_variants(request)["other_revision"]
+        == sha256(other.read_bytes()).hexdigest()
+    )
+
+
 def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkeypatch):
     source = tmp_path / "model.yaml"
     source.write_text(STATIC.replace("study: {}\n", ""))

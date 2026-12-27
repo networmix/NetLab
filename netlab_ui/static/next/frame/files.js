@@ -32,13 +32,19 @@ export function createFiles(transport, project) {
     open: (id, visit) => open({ id }, visit),
     /** The checked record or plan at this path, with the revision of the answer. */
     async openRecord(path, visit, { expected, again } = {}) {
-      const found = await visit(this.find(path, visit));
-      if (!found || !["run", "plan"].includes(found.kind)) return null;
-      if (again || found.id !== record?.id || expected && expected !== record.revision) {
-        const answer = await visit(open({ id: found.id }, visit));
-        record = { ...found, revision: answer.record_revision };
+      try {
+        const found = await visit(this.find(path, visit));
+        if (!found || !["run", "plan"].includes(found.kind)) return null;
+        if (again || found.id !== record?.id || expected && expected !== record.revision) {
+          const answer = await visit(open({ id: found.id }, visit));
+          record = { ...found, revision: answer.record_revision };
+        }
+        return record;
+      } catch (error) {
+        if (error.code !== "not_found") throw error;
+        if (record?.name === path) record = null;
+        return null;
       }
-      return record;
     },
     /** Opens an example. The server then has another project, so its answer counts even when the person has gone on. */
     async openExample(id) {

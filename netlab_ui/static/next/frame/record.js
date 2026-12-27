@@ -21,9 +21,12 @@ export async function readRecord(files, state, visit, again) {
 }
 
 /** Goes to the current record. A case number only has meaning in the record it came from. */
-export function currentRecord(page, { record }) {
-  return { page: page === "case" ? "results" : page, state: { record, revision: null } };
+export function currentRecord(page, state, comparison = false) {
+  if (comparison) return { page, state: { ...state, versus_revision: null } };
+  return { page: page === "case" ? "results" : page, state: { record: state.record, revision: null } };
 }
+
+export const isRecordChange = error => error.code === "record_changed" || error.code === "comparison_changed";
 
 const short = sha256 => sha256.slice("sha256:".length, "sha256:".length + 8);
 const versions = ({ file, change, paired }) => [
@@ -33,7 +36,14 @@ const versions = ({ file, change, paired }) => [
   change.current === null ? "On disk unavailable" : `On disk ${short(change.current)}`,
 ].join(" · ");
 
-const askInputs = (visit, file, more) => visit.request("/screens/inputs", { id: file.id, revision: file.revision, ...more });
+async function askInputs(visit, file, more) {
+  try {
+    return await visit.request("/screens/inputs", { id: file.id, revision: file.revision, ...more });
+  } catch (error) {
+    if (file === visit.compared && error.code === "record_changed") error.code = "comparison_changed";
+    throw error;
+  }
+}
 
 /** The versions of the inputs behind the answer in the frame. */
 export function createInputVersions(replaced) {
@@ -68,7 +78,7 @@ export function createInputVersions(replaced) {
         dialog(change.name, element("div", {}, element("pre", { class: "input-diff" }, diff), closeButton()));
       } catch (error) {
         if (visit !== current || error.name === "AbortError") return;
-        if (error.code === "record_changed") replaced(visit);
+        if (isRecordChange(error)) replaced(visit);
         else dialog(change.name, element("div", {}, element("p", { role: "status" }, error.message), closeButton()));
       } finally { control.disabled = false; }
     });
@@ -110,7 +120,7 @@ export function createInputVersions(replaced) {
         [button("Input versions", expand)]);
     } catch (error) {
       if (reading !== mine || error.name === "AbortError") return;
-      if (error.code === "record_changed") throw error;
+      if (isRecordChange(error)) throw error;
       shown = null;
       show("Input versions unavailable");
     }

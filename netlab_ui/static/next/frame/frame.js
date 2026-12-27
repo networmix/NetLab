@@ -6,7 +6,7 @@ import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
 import { createJobs, outcome } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
-import { createInputVersions, currentRecord, readRecord, recordAddress } from "./record.js";
+import { createInputVersions, currentRecord, isRecordChange, readRecord, recordAddress } from "./record.js";
 import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
 import { createSend } from "./send.js";
@@ -147,6 +147,13 @@ export async function openFrame(root, { transport, files, pages }) {
       const done = await stage.show(target, async visit => {
         const made = await visit(open.get(next.id));
         const { state } = target;
+        visit.pin = change => {
+          visit.signal.throwIfAborted();
+          Object.assign(state, change);
+          followed = target.address = writeAddress(next.id, state);
+          history.replaceState(null, "", target.address);
+          if (stage.shown === target) last[next.section] = target.address;
+        };
         const showOnly = page => { for (const node of host.children) node.hidden = node !== page; };
         const problem = (...parts) => {
           target.blocked = true;
@@ -157,11 +164,7 @@ export async function openFrame(root, { transport, files, pages }) {
           if (state.record && next.section === "results") {
             const record = await visit(readRecord(files, state, visit, again));
             if (!record) { problem(element("p", {}, text.missing.file(state.record))); return; }
-            if (!state.revision) {
-              state.revision = record.revision;
-              followed = target.address = writeAddress(next.id, state);
-              history.replaceState(null, "", target.address);
-            }
+            if (!state.revision) visit.pin({ revision: record.revision });
           }
           showOnly(made.node);
           const showing = made.show(state, visit, { again });
@@ -170,8 +173,8 @@ export async function openFrame(root, { transport, files, pages }) {
           if (refused && shown && !back) throw new Error(refused);
           if (showsVersions.has(next.id)) await visit(inputVersions.read(visit));
         } catch (error) {
-          if (error.code !== "record_changed") throw error;
-          const current = currentRecord(next.id, state);
+          if (!isRecordChange(error)) throw error;
+          const current = currentRecord(next.id, state, error.code === "comparison_changed");
           target.blocked = true;
           showOnly(null);
           inputVersions.clear();
@@ -330,16 +333,16 @@ export async function openFrame(root, { transport, files, pages }) {
   });
   // A link and the Back button change the address. Anything else there is the key of another session.
   for (const name of ["popstate", "hashchange"]) {
-    window.addEventListener(name, () => {
+    window.addEventListener(name, event => {
       if (location.hash && !location.hash.startsWith("#/")) location.reload();
-      else if (location.hash !== followed) follow();
+      else if (location.hash !== followed) follow({ again: event.type === "popstate" && Boolean(readAddress(location.hash)?.state.record) });
     });
   }
   window.addEventListener("focus", async () => {
     const { visit, shown, usable } = stage;
     if (loading || !usable || !showsVersions.has(shown?.page)) return;
     try { await inputVersions.read(visit); } catch (error) {
-      if (visit === stage.visit && error.code === "record_changed") follow({ again: true });
+      if (visit === stage.visit && isRecordChange(error)) follow({ again: true });
     }
   });
   window.addEventListener("beforeunload", event => { if (draft.changed) event.preventDefault(); });

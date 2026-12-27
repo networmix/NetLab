@@ -85,11 +85,13 @@ def _changed_run() -> WorkspaceError:
     )
 
 
-def _check_record_revision(expected: str | None, actual: str | None) -> None:
+def _check_record_revision(
+    expected: str | None, actual: str | None, *, code: str = "record_changed"
+) -> None:
     if expected is not None and expected != actual:
         raise WorkspaceError(
             "The records changed after this link was made.",
-            code="record_changed",
+            code=code,
             status=409,
         )
 
@@ -1302,7 +1304,13 @@ class Workspace:
             entries[_ScreenRecord(name, artifact, receipt)] = coordinates
         return entries, unavailable
 
-    def _beside_screen(self, project: ProjectFiles, id: object, own: dict) -> tuple:
+    def _beside_screen(
+        self,
+        project: ProjectFiles,
+        id: object,
+        own: dict,
+        expected_revision: str | None,
+    ) -> tuple[tuple, str]:
         """Another run of the project, to stand beside the open one: its rows and plan.
 
         A record of its own has no plan, so it is read as the open plan reads its rows.
@@ -1322,16 +1330,21 @@ class Workspace:
         key = project, artifact, digest(repr(report).encode())
         folder = entry.relative[:-1]
         if kept is not None and kept[0] == key:
-            _, planned, found, result = kept
+            _, planned, found, result, revision = kept
+            _check_record_revision(
+                expected_revision, revision, code="comparison_changed"
+            )
             with self._changed:
                 if self._planned_records(project, folder, planned) == found:
-                    return result
+                    return result, revision
         if entry.kind == "plan":
-            answer = inspect(
+            checked = inspect(
                 "plan", artifact, closing=self._closing, readers=self._screen_readers
             )
-            plan = answer["screen"]
-            other_revision = answer["revision"]
+            revision, plan = checked["revision"], checked["screen"]
+            _check_record_revision(
+                expected_revision, revision, code="comparison_changed"
+            )
             report, planned = plan["report"], plan["records"]
             with self._changed:
                 found = self._planned_records(project, folder, planned)
@@ -1354,14 +1367,17 @@ class Workspace:
         else:
             planned, found, receipts, unavailable = (), ({}, {}), {}, {}
             rows = [self._screen_summary(artifact, None, None, screen_report(report))]
+            revision = rows[0]["revision"]
+            _check_record_revision(
+                expected_revision, revision, code="comparison_changed"
+            )
             expected = (rows[0]["row"],)
-            other_revision = rows[0]["revision"]
         rows = tuple({**row, "demand_readings": None} for row in rows)
-        result = (rows, expected, report, receipts, unavailable), other_revision
+        result = rows, expected, report, receipts, unavailable
         with self._changed:
-            if project is self._project:
-                self._screen_beside = key, planned, found, result
-        return result
+            self._check_artifact(project, artifact)
+            self._screen_beside = key, planned, found, result, revision
+        return result, revision
 
     def _screen_view(
         self,
@@ -1373,7 +1389,7 @@ class Workspace:
     ) -> dict:
         from netlab.views import check_screen_request
 
-        plan_revision = None
+        plan_revision = other_revision = None
         if (
             action in {"study", "variants", "table"}
             and isinstance(body, dict)
@@ -1381,6 +1397,9 @@ class Workspace:
         ):
             body = body.copy()
             plan_revision = _text(body.pop("plan_revision"), limit=128)
+        if action == "variants" and isinstance(body, dict) and "other_revision" in body:
+            body = body.copy()
+            other_revision = _text(body.pop("other_revision"), limit=128)
         try:
             request = check_screen_request(
                 "case" if action == "prepare" else action, body
@@ -1390,7 +1409,7 @@ class Workspace:
         while True:
             try:
                 return self._screen_answer(
-                    action, request, abandoned, plan_path, plan_revision
+                    action, request, abandoned, plan_path, plan_revision, other_revision
                 )
             except _ScreenSelectionChanged:
                 if request.get("snapshot") is not None:
@@ -1403,6 +1422,7 @@ class Workspace:
         abandoned: Callable[[], bool] | None,
         plan_path: Relative | None,
         plan_revision: str | None,
+        other_revision: str | None,
     ) -> dict:
         prepare = action == "prepare"
         revision = (
@@ -1481,12 +1501,12 @@ class Workspace:
                         raise _ScreenSelectionChanged()
             return True
 
+        compared_revision = None
         with self._changed:
             if request.get("snapshot") not in (None, state.snapshot):
                 raise WorkspaceError("Records changed", code="conflict", status=409)
             if archived:
                 self._check_screen_artifacts(project, state)
-        other_revision = None
         if revision is not None:
             reply = self._screen_case(
                 project, request, state, check_current, abandoned, prepare=prepare
@@ -1498,8 +1518,8 @@ class Workspace:
             if request.get("table") != "demands":
                 summaries = ({**row, "demand_readings": None} for row in summaries)
             if (other := request.get("other")) is not None:
-                beside, other_revision = self._beside_screen(
-                    project, other, state.report
+                beside, compared_revision = self._beside_screen(
+                    project, other, state.report, other_revision
                 )
                 request = {**request, "other": beside}
             reply = inspect(
@@ -1531,8 +1551,6 @@ class Workspace:
                 self._screen_current = state
             if action in {"study", "variants"}:
                 reply["plan"] = state.plan and {"sha256": state.plan}
-            if other_revision is not None:
-                reply["other_revision"] = other_revision
             if action == "table" and "missing" in reply:
                 for item in reply["missing"]:
                     if item["reason"] != "solver-refused":
@@ -1548,6 +1566,8 @@ class Workspace:
                     for key in revisions & state.artifacts.keys()
                 }
             if action == "variants":
+                if compared_revision is not None:
+                    reply["other_revision"] = compared_revision
                 for row in (row for one in reply["variants"] for row in one["rows"]):
                     found = state.artifacts.get(row["revision"])
                     row["record"] = found and "/".join(found[0].relative)

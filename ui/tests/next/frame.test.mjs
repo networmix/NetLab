@@ -46,6 +46,8 @@ test("links within one record keep its revision and recovery opens the current f
   }
   assert.equal(recordAddress({ record: "b.run.json" }, from).revision, undefined);
   assert.equal(recordAddress({ record: from.record, revision: "new" }, from).revision, "new");
+  const compared = { record: "study.plan.json", revision: "own", versus: "other.plan.json", versus_revision: "other" };
+  assert.deepEqual(currentRecord("study", compared, true), { page: "study", state: { ...compared, versus_revision: null } });
 });
 
 test("an opening reports the checked revision and can read the same path again", async () => {
@@ -56,6 +58,7 @@ test("an opening reports the checked revision and can read the same path again",
     assert.equal(path, "/open");
     assert.deepEqual(body, { id: "file" });
     reads++;
+    if (!version) throw Object.assign(new Error("The selected file is unavailable"), { code: "not_found" });
     return { ...project, record_revision: version };
   };
   const files = createFiles({ request }, project), visit = createVisit(request);
@@ -67,6 +70,10 @@ test("an opening reports the checked revision and can read the same path again",
   assert.equal(reads, 2);
   assert.equal((await files.openRecord(entry.name, visit, { expected: "first" })).revision, "second");
   assert.equal(reads, 3);
+  version = null;
+  assert.equal(await files.openRecord(entry.name, visit, { expected: "second", again: true }), null);
+  assert.equal(await files.openRecord(entry.name, visit, { expected: "second" }), null);
+  assert.equal(reads, 5);
 });
 
 test("each level leads one level up and keeps the rest of the address", () => {
