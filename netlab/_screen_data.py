@@ -245,6 +245,32 @@ def screen_source_fact(run: Run) -> Object | None:
     return None
 
 
+def record_notice(run: Run) -> Object | None:
+    """The recorded execution status or a model that truly has no questions."""
+    from .views import issues_view
+
+    model = run.model
+    no_questions = (
+        run.status == "completed"
+        and model is not None
+        and not model.questions.addresses
+    )
+    if run.status == "completed" and not no_questions:
+        return None
+    source = next(
+        (fact["path"] for fact in run.input_files if fact["kind"] == "model"), None
+    )
+    if source is None and (named := _published(run).get("source")):
+        source = named["name"]
+    return {
+        "status": run.status,
+        "empty": model is None or not len(run),
+        "no_questions": no_questions,
+        "issues": issues_view(run.issues),
+        "source": source,
+    }
+
+
 def screen_record_identity(run: Run) -> Object:
     """Read from a record what decides whether it can join others in one study."""
     record = _published(run)

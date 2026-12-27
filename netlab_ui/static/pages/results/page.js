@@ -3,6 +3,7 @@
 import { element, input, keepFocus } from "../../frame/controls.js";
 import { svgElement as svg } from "../../dom.js";
 import { quantityText } from "../../quantity.js";
+import { recordNotice } from "../../frame/record.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { amount, percent, ticks, time } from "../../metrics/values.js";
 import { holds, isStudy } from "../study/running.js";
@@ -155,7 +156,8 @@ export function mount(host, app) {
     const { list } = view, chosen = view.lists.find(one => isShown(one, list));
     // The rows of a question that only a run over time answers are its runs.
     if (list) list.time_only = view.questions.find(one => one.name === list.question).type === "loss_over_time";
-    keepFocus(host, () => host.replaceChildren(warnings([...view.warnings, ...view.issues]), questions(view),
+    keepFocus(host, () => host.replaceChildren(recordNotice(app, view.notice),
+      warnings(view.notice ? view.warnings : [...view.warnings, ...view.issues]), view.notice?.empty ? "" : questions(view),
       ...chosen ? [element("section", { class: "failures" }, element("h2", {}, text.kinds[kindOf(chosen)](chosen.failures)), ...chosen.several_events ? histories(list, chosen) : [figures(chosen, chosen.units),
         ...chosen.failures ? [search(list, chosen), ...table(list, chosen)] : [element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, list.healthy ? caseName(list.healthy) : text.healthy)]])] : []));
   }

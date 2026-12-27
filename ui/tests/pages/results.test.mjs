@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/address.js";
+import { recordNotice, recordStatus } from "../../../netlab_ui/static/frame/record.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/pages/case/panels.js";
@@ -31,6 +32,39 @@ test("a case is named by its failure, its draw of the demand, or both", () => {
   assert.equal(caseName({ causes: [], cause_sets: null, draw: null, standing: "link p down" }), "Link p down");
   assert.equal(caseName({ causes: [], cause_sets: null, draw: null, standing: null }), "No failure");
   assert.deepEqual(["demand", "demand_and_failure", "link", null].map(caseWord), ["draw", "draw", "failure", "failure"]);
+});
+
+test("the record notice tells the status and leads to the recorded line", async () => {
+  const notice = {
+    status: "refused", source: null, no_questions: false,
+    issues: [{ message: "link 'ab' capacity must be a nonnegative number",
+      places: [{ file: "models/bad.yaml", line: 4, column: 34 }, { file: null, line: 8 }] }],
+  };
+  const visit = { record: { kind: "plan" }, request(path, body) {
+    assert.equal(path, "/screens/record");
+    assert.deepEqual(body, { id: "run", revision: "sha256:record", view: "record_status" });
+    return { notice };
+  } };
+  assert.equal(await recordStatus(visit), null);
+  visit.record = { kind: "run", id: "run", revision: "sha256:record" };
+  assert.equal(await recordStatus(visit), notice);
+  const links = [];
+  const text = recordNotice({ href(page, state) { links.push(writeAddress(page, state)); return links.at(-1); } }, notice);
+  assert.match(text.textContent, /Run refused.*capacity must be a nonnegative number/);
+  assert.equal(links.length, 1);
+  assert.deepEqual(readAddress(links[0]), {
+    page: "model", state: { file: "models/bad.yaml", left: "yaml", line: "4", column: "34" },
+  });
+});
+
+test("a completed model without questions opens the questions control", () => {
+  let link;
+  const shown = recordNotice({ href(page, state) { link = writeAddress(page, state); return link; } },
+    { status: "completed", no_questions: true, source: "model.yaml", issues: [] });
+  assert.match(shown.textContent, /The model has no questions/);
+  assert.deepEqual(readAddress(link), {
+    page: "model", state: { file: "model.yaml", left: "outline", focus: "questions" },
+  });
 });
 
 test("a small loss is not zero, and an almost full link is not full", () => {

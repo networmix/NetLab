@@ -2,6 +2,7 @@
 import { chooser, exactText } from "../../dom.js";
 import { nameText, quantityText, timeText, timeTexts } from "../../quantity.js";
 import { element, input } from "../../frame/controls.js";
+import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { lossChart } from "./chart.js";
@@ -179,6 +180,11 @@ export function mount(host, app) {
     }
     host.append(element("p", { role: "status" }, text.loading));
     const file = visit.record;
+    const notice = await visit(recordStatus(visit));
+    if (notice?.empty) {
+      host.replaceChildren(back, recordNotice(app, notice));
+      return;
+    }
     const data = await visit.request("/screens/run", {
       id: file.id, question: state.question, study: query(state.study), run: query(state.run),
       start: state.from, end: state.to, at: state.at, revision: file.revision, offset: query(state.offset), work_offset: query(state.work_offset),
@@ -186,7 +192,7 @@ export function mount(host, app) {
       network_revision: network?.record === state.record ? network.revision : "new",
     });
     if (!data.questions.length) {
-      host.replaceChildren(back, element("p", { class: "empty" }, text.none));
+      host.replaceChildren(back, notice ? recordNotice(app, notice) : element("p", { class: "empty" }, text.none));
       return;
     }
     const address = { record: state.record, question: data.question, study: data.study, run: data.run };
@@ -223,6 +229,7 @@ export function mount(host, app) {
         String(data.run), run => change({ run })) : "",
     ];
     host.replaceChildren(back, element("h1", {}, titleOf(data.run, data.draw)),
+      recordNotice(app, notice),
       element("div", { class: "run-choices" }, ...choices),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
       element("dl", { class: "run-values" },

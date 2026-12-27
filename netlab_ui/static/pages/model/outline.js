@@ -65,7 +65,7 @@ export function createOutline(host, desk) {
   }
   function section(name, rows) {
     const plus = adding[name] && desk.editable ? button("+", event => adding[name](event.currentTarget), { class: "plus", "aria-label": words.add(words[name]) }) : "";
-    return element("section", {}, element("div", { class: "head" }, tip(element("h3", {}, words[name]), words.tips[name]), plus), ...rows);
+    return element("section", { "data-section": name }, element("div", { class: "head" }, tip(element("h3", {}, words[name]), words.tips[name]), plus), ...rows);
   }
   const named = name => Object.entries(read().section(name)).map(([key, one]) => part(key, notes[name]?.(one, read()), `${name}/${key}`));
 

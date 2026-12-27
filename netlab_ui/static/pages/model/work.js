@@ -375,6 +375,13 @@ export function createWork(host, app) {
     map.open(now.at ? now.at.split("/") : []);
     check.start();
     paint();
+    if (beside === "yaml" && /^[1-9]\d*$/.test(now.line)) {
+      source.reveal(Number(now.line), Number(now.column) || 1);
+    }
+    if (beside === "outline" && now.focus === "questions") {
+      const add = listHost.querySelector('[data-section="questions"] .plus');
+      add?.focus();
+    }
   }
 
   /** Why a run is not possible although the page shows what was checked, or null. The steps after the chosen one can still fail. */
