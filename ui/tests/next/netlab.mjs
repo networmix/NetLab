@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Draft } from "../../../netlab_ui/static/next/editing/draft.js";
+import { modelView } from "../../../netlab_ui/static/next/editing/view.js";
 
 const script = fileURLToPath(new URL("network_view.py", import.meta.url));
 let reader = null;
@@ -28,11 +30,14 @@ function ask(question) {
   });
 }
 
-/** The network of a text, or { refused } with NetLab's reasons. */
-export const check = text => ask(text);
+/** What the workspace answers about a text for drawing it, or { refused } with NetLab's reasons. */
+export const drawing = text => ask(text);
 
-/** What NetLab gives for drawing the network of a text. */
-export const drawing = text => ask({ draw: text });
+/** The network of a text as the edits read it, or { refused }. */
+export async function check(text) {
+  const answer = await drawing(text);
+  return answer.refused ? answer : modelView(answer, new Draft(text));
+}
 
 /** What differs between the models of two texts, as netlab_model.changes tells it, or { refused }. */
 export const compare = (before, after) => ask([before, after]);
