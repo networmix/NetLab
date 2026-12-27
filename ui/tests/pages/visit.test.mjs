@@ -6,7 +6,7 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { createDraft } from "../../../netlab_ui/static/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/frame/files.js";
 import { createInputVersions, inputsMatch, readRecord } from "../../../netlab_ui/static/frame/record.js";
-import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
+import { createVisit, patient, whenRead } from "../../../netlab_ui/static/frame/visit.js";
 import { pages } from "../../../netlab_ui/static/pages/index.js";
 
 const page = id => new URL(`../../../netlab_ui/static/pages/${id}/page.js`, import.meta.url);
@@ -490,4 +490,16 @@ test("Run displays the diagnostic for its refused question", async () => {
   }, { question: "moving" });
   const notice = nodes.find(node => node.attributes?.class === "run-status-notice");
   assert.equal(notice?.textContent, "movingQuestion refusedWrite detection_time on 'a'.");
+});
+
+test("an answer from records that are still read is asked for until it comes, or until the visit is over", async () => {
+  const refusal = code => Object.assign(new Error(code), { code }), codes = ["record-reading", "busy", "record-reading"];
+  let waits = 0;
+  const visit = createVisit(async (path, body) => { if (codes.length) throw refusal(codes.shift()); return [path, body]; });
+  assert.deepEqual(await whenRead(visit, "/table", { rank: 3 }, { pause: 0, waits: () => { waits += 1; } }), ["/table", { rank: 3 }]);
+  assert.equal(waits, 3);
+  await assert.rejects(whenRead(createVisit(async () => { throw refusal("conflict"); }), "/table"), /conflict/);
+  const left = createVisit(async () => { throw refusal("record-reading"); });
+  const asked = whenRead(left, "/table", {}, { waits: () => left.end() });
+  await assert.rejects(asked, { name: "AbortError" });
 });

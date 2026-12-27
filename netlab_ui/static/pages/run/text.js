@@ -1,6 +1,6 @@
 export const text = {
   questionStatus: { refused: "Question refused", not_answered: "Question not answered" },
-  back: "All runs", title: run => `Run ${run}`, drawn: (run, draw) => `Run ${run}, ${draw}`, draw: number => `draw ${number}`, mean: "mean demand", none: "Choose a timed run in Results.",
+  back: "All runs", cases: "All cases", opener: { study: "Study", tables: "Tables" }, title: run => `Run ${run}`, drawn: (run, draw) => `Run ${run}, ${draw}`, draw: number => `draw ${number}`, mean: "mean demand", none: "Choose a timed run in Results.",
   loading: "Reading the run…", question: "Question", study: "Time study", unnamed: "Study",
   tabs: { events: "Events", work: "Maintenance" }, parts: "Run details",
   share: "Lost traffic", intervalShare: "Lost traffic in the interval", notRecorded: "Not recorded",

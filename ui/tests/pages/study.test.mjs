@@ -12,6 +12,9 @@ import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
 import { rowsPanel } from "../../../netlab_ui/static/pages/study/rows.js";
 import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
+import { createVisit } from "../../../netlab_ui/static/frame/visit.js";
+import { up as upOfRun } from "../../../netlab_ui/static/pages/run/page.js";
+import { studyWalk } from "../../../netlab_ui/static/pages/case/study-walk.js";
 import { caseOf, csvName } from "../../../netlab_ui/static/pages/tables/page.js";
 
 class Node {
@@ -173,6 +176,40 @@ test("the link to the tables keeps the question and the seed", () => {
 
 test("the name of a saved table says that runs are missing", () => {
   assert.deepEqual([{ used: 6, planned: 6 }, { used: 1, planned: 6 }].map(runs => csvName("cases.csv", runs)), ["cases.csv", "cases-1-of-6-runs.csv"]);
+});
+
+test("a failure followed in time has its place in the list of the study, as a case has", async () => {
+  const row = (run_index, more) => ({ case_ref: { record_revision: "r", question: "outage", study_index: 0, run_index }, variant_label: "50", ...more });
+  const table = { offset: 0, total: 3, next: null, previous: null, case_records: { r: "1.run.json" }, rows: [row(3), row(12, { seed: 7 }), row(9)] };
+  const above = "#/study?record=plan.json&revision=p&snapshot=s&tab=cases";
+  const state = { record: "1.run.json", revision: "r", question: "outage", run: "12", above, case_walk: JSON.stringify(["outage", "one-line", "50", 1]) };
+  const from = { href: (page, values) => `#/${page}?cursor=${values.cursor ?? ""}`, find: async () => ({ kind: "plan", id: 1 }) };
+  const walk = more => studyWalk({ ...state, ...more }, { request: async () => table }, from);
+  const { rank, failures, previous, next, variant, seed } = await walk();
+  assert.deepEqual([rank, failures, variant, seed], [1, 3, "50", 7]);
+  assert.deepEqual([previous, next].map(({ page, state: one }) => [page, one.run, one.case, JSON.parse(one.case_walk)[3]]), [["case", 3, undefined, 0], ["case", 9, undefined, 2]]);
+  assert.equal(await walk({ run: undefined, case: "12" }), null);
+  // A neighbour with several events has the page of a run, and that leads back to the same list.
+  table.rows[2].several_events = true;
+  const { next: long } = await walk();
+  assert.deepEqual([long.page, long.state.run, long.state.case_walk, long.state.above], ["run", 9, undefined, "#/study?cursor="]);
+  assert.deepEqual(upOfRun(long.state), { page: "study", state: { cursor: "" } });
+});
+
+test("a copied address waits for the list of its study while the server reads the records", async () => {
+  const table = { offset: 0, total: 1, next: null, previous: null, case_records: {}, rows: [{ case_ref: { record_revision: "r", question: "q", study_index: 0, case_index: 4 }, variant_label: "a" }] };
+  const state = { record: "1.run.json", revision: "r", question: "q", case: "4", above: "#/study?record=plan.json&revision=p&snapshot=s&tab=cases", case_walk: JSON.stringify(["q", null, null, 0]) };
+  const asked = [];
+  const visit = createVisit(async (path, body) => {
+    asked.push(body);
+    if (asked.length < 3) throw Object.assign(new Error("The published records are still being read."), { code: "record-reading" });
+    return table;
+  });
+  let waits = 0;
+  const walk = await studyWalk(state, visit, { href: () => "", find: async () => ({ kind: "plan", id: 1 }), waits: () => { waits += 1; }, pause: 0 });
+  assert.deepEqual([walk.rank, walk.failures, walk.variant, waits], [0, 1, "a", 2]);
+  assert.deepEqual(asked[2], asked[0]);
+  assert.deepEqual([asked[2].snapshot, asked[2].plan_revision], ["s", "p"]);
 });
 
 test("a row of a table opens the case that the page of a case can show", () => {

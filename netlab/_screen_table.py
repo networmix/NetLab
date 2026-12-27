@@ -524,6 +524,8 @@ def _base_rows(
             weight=Reading(observation.weight),
             coordinates=dict(row.coordinates),
         )
+        if observation.several_events:
+            base["several_events"] = True
         base["failed"] = observation.failure
         base["affected"] = _affected(observation.causes)
         base["kind"] = " + ".join(
