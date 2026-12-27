@@ -1790,7 +1790,7 @@ class Workspace:
 
     @staticmethod
     def _record_notice_view(project: ProjectFiles, notice: dict) -> dict:
-        """Only offer links to model files in the open project."""
+        """Only offer links to models and recipes in the open project."""
 
         def model_path(location: str | None) -> str | None:
             if not location:
@@ -1803,7 +1803,7 @@ class Workspace:
             if not path.parts or ".." in path.parts:
                 return None
             try:
-                if project.kind(path.parts) == "model":
+                if project.kind(path.parts) in {"model", "recipe"}:
                     return path.as_posix()
             except (WorkspaceError, OSError):
                 pass

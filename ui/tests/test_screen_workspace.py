@@ -787,6 +787,86 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
         workspace.close()
 
 
+def test_record_notices_bound_details_and_keep_links_inside_project(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    recipe = project / "bad.recipe.yaml"
+    external = tmp_path / "external.yaml"
+    invalid = (
+        "network:\n  nodes: {a: {}, b: {}}\n  links:\n"
+        "    ab: {ends: [a, b], capacity: -1}\n"
+    )
+    steps = "recipe:\n  - add:\n      demands:\n        extra: {source: a, destination: b, rate: 1}\n"
+    recipe.write_text(invalid + steps)
+    external.write_text(invalid)
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "axis": "design",
+        "baseline": 0,
+    }
+    jobs = [
+        ModelJob(
+            f"row-{i:02}",
+            external if i == 1 else {},
+            project / f"row-{i:02}.run.json",
+            recipe=() if i == 1 else recipe,
+            workers=1,
+            coordinates={"design": i},
+            **readings(report),
+        )
+        for i in range(26)
+    ]
+    batch = run_jobs(jobs, report=report)
+    empty = project / "empty.recipe.yaml"
+    empty.write_text(invalid.replace("capacity: -1", "capacity: 1") + steps)
+    empty_record = project / "empty.run.json"
+    assert (
+        run_jobs((ModelJob("empty", {}, empty_record, recipe=empty, workers=1),))[
+            "empty"
+        ].status
+        == "completed"
+    )
+    assert all(batch[job.row].status == "refused" for job in jobs)
+    plan = project / "batch.plan.json"
+    write_plan(plan, batch.study)
+    workspace = open_workspace(project)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        empty_notice = workspace.screen_record(
+            {"id": files[empty_record.name], "view": "record_status"}
+        )["notice"]
+        assert empty_notice["no_questions"] and empty_notice["source"] == empty.name
+        plan_id = files[plan.name]
+        opened = workspace.open_file({"id": plan_id})
+        request = {"plan_revision": opened["record_revision"]}
+        if workspace.screen_variants(request)["progress"]["running"]:
+            workspace._screen_reader.join(timeout=30)
+        single = {}
+        for job, link in zip(jobs[:2], (recipe.name, None), strict=True):
+            notice = workspace.screen_record(
+                {"id": files[job.output.name], "view": "record_status"}
+            )["notice"]
+            assert notice["source"] is None
+            (issue,) = notice["issues"]
+            assert "capacity must be a nonnegative number" in issue["message"]
+            (place,) = issue["places"]
+            assert (place["file"], place["line"]) == (link, 4)
+            single[job.row] = {"row": job.row, **notice}
+        for answer in (
+            workspace.screen_variants(request),
+            workspace.screen_table(
+                {**request, "plan": plan_id, "table": "runs", "selection": {}}
+            ),
+        ):
+            notices = answer["record_notices"]
+            assert notices["total"] == 26 and len(notices["rows"]) == 25
+            listed = {row["row"]: row for row in notices["rows"]}
+            assert {name: listed[name] for name in single} == single
+    finally:
+        workspace.close()
+
+
 def test_two_tabs_reuse_readers_and_evict_the_least_recent(three_records):
     workspace, paths, requests = three_records
     # Interleave the requests from both Case pages before either gets its map.

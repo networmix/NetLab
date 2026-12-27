@@ -191,6 +191,13 @@ export function mount(host, app) {
       by: state.by, participant: state.participant, breakdown_offset: query(state.breakdown_offset),
       network_revision: network?.record === state.record ? network.revision : "new",
     });
+    if (data.question_notice) {
+      const { name, status, messages } = data.question_notice;
+      host.replaceChildren(back, recordNotice(app, notice), element("section", { class: "run-status-notice" },
+        element("h3", {}, name), element("p", { role: "status" }, text.questionStatus[status]),
+        messages.length ? element("ul", {}, ...messages.map(message => element("li", {}, message))) : ""));
+      return;
+    }
     if (!data.questions.length) {
       host.replaceChildren(back, notice ? recordNotice(app, notice) : element("p", { class: "empty" }, text.none));
       return;

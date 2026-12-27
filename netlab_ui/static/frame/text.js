@@ -15,12 +15,14 @@ export const text = {
   },
   run: {
     progress: "Progress", running: "Running", ready: (done, total) => `${done} of ${total} runs finished`, stop: "Stop", stopping: "Stopping",
-    done: "The run has finished.", open: "Open the results", none: "The run gave no results.", without: name => `The run gave no result for ${name}.`, lost: "NetLab does not answer.",
+    done: "The run has finished.",
+    status: { completed: "finished", refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" }, open: "Open the results", none: "The run gave no results.", without: name => `The run gave no result for ${name}.`, lost: "NetLab does not answer.",
   },
   record: {
     changed: "Records changed after this link was made", current: "Show current records",
     status: { refused: "Run refused", timeout: "Run timed out", failed: "Run failed", not_answered: "Run not answered" },
     noQuestions: "The model has no questions.", addQuestion: "Add a question", whereToAdd: "To add a question, open the model and use + in Questions.", model: "Open the model",
+    historicalLine: " (line at the time of the run)", fullReason: "Show full reason",
     line: (file, line) => `${file}, line ${line}`, more: (shown, total) => `${shown} of ${total} runs shown`,
   },
   help: {

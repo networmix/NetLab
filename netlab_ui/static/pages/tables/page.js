@@ -3,7 +3,7 @@ import { dataTable } from "../../data-table.js";
 import { chooser, exactText, redraw } from "../../dom.js";
 import { absent, nameText, quantityText, unitText } from "../../quantity.js";
 import { button, element, input } from "../../frame/controls.js";
-import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
+import { recordNotice, recordNotices, recordReason, recordStatus } from "../../frame/record.js";
 import { upLink } from "../../frame/tabs.js";
 import { holds, planOf } from "../study/running.js";
 import { text } from "./text.js";
@@ -214,9 +214,14 @@ export function mount(host, app) {
         return element("li", {}, button(`${label} ×`, () => setFilters(filters.filter((_, n) => n !== index).map(sent)),
           { "aria-label": text.remove(label) }));
       }), element("li", {}, button(text.clear, () => setFilters([]), { class: "quiet" }))) : "";
+    const reasons = new Map();
+    for (const { row, message } of answer.missing ?? []) {
+      if (!reasons.has(message)) reasons.set(message, new Set());
+      reasons.get(message).add(row);
+    }
     const missing = answer.missing_count ? element("details", { class: "tables-missing" },
       element("summary", { "data-focus": "missing" }, text.missing(count(answer.missing_count))),
-      element("ul", {}, ...answer.missing.map(item => element("li", {}, `${item.row} · ${item.message}`)))) : "";
+      element("ul", {}, ...[...reasons].map(([message, names]) => element("li", {}, [...names].join(", "), " · ", recordReason(message))))) : "";
     const page = cursor => app.move({ cursor, snapshot: answer.snapshot });
     const pagination = element("div", { class: "tables-paging", "aria-label": text.pages },
       button(text.previous, () => page(answer.previous), { disabled: answer.previous && !answer.progress.running ? null : "" }),

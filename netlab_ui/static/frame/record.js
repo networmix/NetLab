@@ -137,27 +137,57 @@ export async function recordStatus(visit) {
   return notice;
 }
 
+export function recordReason(message) {
+  const preview = 240;
+  if (message.length <= preview) return message;
+  return element("details", {}, element("summary", {}, `${message.slice(0, preview)}… ${text.record.fullReason}`),
+    element("p", {}, message));
+}
+
 export function recordNotice(app, notice) {
-  if (!notice) return "";
-  const words = text.record;
+  return notice ? noticeGroup(app, [notice]) : "";
+}
+
+function noticeGroup(app, notices) {
+  const [{ status, no_questions: noQuestions }] = notices, words = text.record;
   const model = (file, state, label) => element("a", { href: app.href("model", { file, ...state }) }, label);
-  const issues = notice.issues.map(one => element("li", {}, one.message ?? one.rule,
-    ...(one.places ?? []).filter(place => place.file).flatMap(({ file, line, column }) => [" ",
-      line > 0 ? model(file, { left: "yaml", line, column }, words.line(file, line)) : model(file, {}, file),
-    ])));
-  const source = notice.no_questions
-    ? notice.source ? model(notice.source, { left: "outline", focus: "questions" }, words.addQuestion) : words.whereToAdd
-    : notice.source && model(notice.source, {}, words.model);
+  const reasons = new Map(), sources = new Set();
+  for (const { issues, source } of notices) {
+    if (source) sources.add(source);
+    for (const { message, rule, places = [] } of issues) {
+      const label = message ?? rule, links = reasons.get(label) ?? new Map();
+      for (const { file, line, column } of places) {
+        if (file) links.set(JSON.stringify([file, line, column]), { file, line, column });
+      }
+      reasons.set(label, links);
+    }
+  }
+  const issues = [...reasons].map(([message, links]) => element("li", {}, recordReason(message),
+    ...[...links.values()].map(({ file, line, column }) => element("span", {}, " ", ...line > 0
+      ? [model(file, { left: "yaml", line, column }, words.line(file, line)), words.historicalLine]
+      : [model(file, {}, file)]))));
+  const sourceLinks = [...sources].map(file => element("p", {}, noQuestions
+    ? model(file, { left: "outline", focus: "questions" }, sources.size === 1 ? words.addQuestion : `${words.addQuestion} · ${file}`)
+    : model(file, {}, sources.size === 1 ? words.model : file)));
+  const rows = notices.map(notice => notice.row).filter(Boolean);
   return element("section", { class: "run-status-notice" },
-    notice.row ? element("h3", {}, notice.row) : "",
-    element("p", { role: "status" }, notice.no_questions ? words.noQuestions : words.status[notice.status] ?? notice.status),
+    rows.length ? element("h3", {}, rows.join(", ")) : "",
+    element("p", { role: "status" }, noQuestions ? words.noQuestions : words.status[status] ?? status),
     issues.length ? element("ul", {}, ...issues) : "",
-    source ? element("p", {}, source) : "");
+    ...sourceLinks,
+    noQuestions && !sources.size ? element("p", {}, words.whereToAdd) : "");
 }
 
 export function recordNotices(app, notices) {
   if (!notices) return "";
+  const groups = new Map();
+  for (const notice of notices.rows) {
+    const reasons = [...new Set(notice.issues.map(one => one.message ?? one.rule))].sort();
+    const key = JSON.stringify([notice.status, notice.no_questions, reasons]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(notice);
+  }
   return element("div", {},
-    ...notices.rows.map(notice => recordNotice(app, notice)),
+    ...[...groups.values()].map(group => noticeGroup(app, group)),
     notices.total > notices.rows.length ? element("p", {}, text.record.more(notices.rows.length, notices.total)) : "");
 }

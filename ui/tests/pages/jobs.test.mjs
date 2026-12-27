@@ -1,7 +1,7 @@
 // A run goes on in the server. The page follows it through lost connections and tells its first record once.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createJobs, outcome, shownBy } from "../../../netlab_ui/static/frame/jobs.js";
+import { createJobs, jobMessage, outcome, shownBy } from "../../../netlab_ui/static/frame/jobs.js";
 
 const row = (n, more = {}) => ({ id: `r${n}`, name: `m-${n}`, coordinates: { load: n }, state: "pending", ...more });
 const done = n => row(n, { state: "published", record: { path: `results/${n}.run.json`, content_sha256: `revision-${n}` } });
@@ -75,4 +75,17 @@ test("a study without the row that was asked for names it, and opens with the ro
   assert.deepEqual(outcome(state(3, "completed", done(1), done(2)), then), { missing: null, page: "case", state: { question: "static", record: "results/2.run.json", revision: "revision-2" } });
   assert.deepEqual(outcome(partial, null), { missing: null, page: "study", state: { record: first, revision: "revision-1" } });
   assert.equal(outcome(state(3, "failed", row(1), row(2)), then), null);
+});
+
+
+test("a completed job reports the statuses of its published records", () => {
+  for (const [status, message] of Object.entries({
+    completed: "The run has finished.", refused: "Run refused.", timeout: "Run timed out.",
+    failed: "Run failed.", not_answered: "Run not answered.",
+  })) {
+    const job = state(1, "completed", { ...done(1), status });
+    assert.equal(jobMessage(job, outcome(job)), message);
+  }
+  const job = state(1, "completed", { ...done(1), status: "completed" }, { ...done(2), status: "refused" });
+  assert.equal(jobMessage(job, outcome(job)), "1 finished · 1 refused");
 });

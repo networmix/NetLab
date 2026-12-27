@@ -12,6 +12,7 @@ from typing import cast
 
 from netlab_model import Model, Number
 
+from ._failure_list import messages
 from ._losses import LossKey, losses
 from ._run_course import TrafficPeriod, _loss_integral
 from ._screen_data import Object
@@ -424,6 +425,17 @@ def time_run_view(
         raise ValueError(
             "Choose an exact participant from the loss breakdown"
         ) from error
+    if question is not None and (answer := record.get(question)) is not None:
+        if answer.status in {"refused", "not_answered"}:
+            return {
+                "questions": [],
+                "revision": record.content_sha256,
+                "question_notice": {
+                    "name": question,
+                    "status": answer.status,
+                    "messages": messages(answer),
+                },
+            }
     questions = [
         key
         for key, answer in record.items()

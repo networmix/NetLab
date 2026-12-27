@@ -1,3 +1,5 @@
+import { text } from "./text.js";
+
 // The run that the server computes now. It goes on while the person is on another page, so the frame follows it.
 const pause = 1000, tries = 5;  // A lost connection is tried again this often before the person is asked.
 const active = job => job?.status === "running" || job?.status === "cancelling";
@@ -15,6 +17,20 @@ export function outcome(job, then) {
   const { path: record, content_sha256: revision } = (mine ?? paths[0]).record;
   if (then && mine) return { missing: null, page: then.page, state: { ...then.state, record, revision } };
   return { missing: mine ? null : then.row, page: shownBy(job), state: { record, revision } };
+}
+
+/** The result of a job in the frame, even when its records open elsewhere. */
+export function jobMessage(job, found) {
+  if (job.reason != null) return job.reason;
+  if (!found) return text.run.none;
+  if (found.missing) return text.run.without(found.missing);
+  const statuses = job.rows.filter(row => row.record).map(row => row.status);
+  if (statuses.length === 1 && text.record.status[statuses[0]]) return `${text.record.status[statuses[0]]}.`;
+  if (!statuses.some(status => text.record.status[status])) return text.run.done;
+  return Object.entries(text.run.status).flatMap(([status, label]) => {
+    const count = statuses.filter(value => value === status).length;
+    return count ? [`${count} ${label}`] : [];
+  }).join(" · ");
 }
 
 /**

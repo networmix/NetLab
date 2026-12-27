@@ -749,6 +749,16 @@ both of its ends.
 
 ### List failures and follow one over time
 
+`RunExplorer.record_status()` returns a dictionary with a `notice` key. The value
+is `None` for a completed run whose model has questions. Otherwise the notice
+includes the recorded `status`, any `issues` and the recorded `source` when
+available. `no_questions` marks a completed model with no questions, and `empty`
+marks a record without a model or question outcomes. `failures()` also returns
+this `notice`. When `empty` is true, it returns empty `questions` and `lists`,
+with `list` set to `None`. If an explicitly selected question was refused or
+unanswered, `time_screen(question=...)` returns a `question_notice` with its name,
+status and diagnostic messages.
+
 `failures()` lists the failures of a `placement` or `loss_over_time` question with the
 greatest loss first, and says what the other questions answered. `failure()` opens one of
 them and `failure_moment()` shows the network at one time. A run over time joins the case
@@ -1352,8 +1362,8 @@ or a record in the request has changed.
 ### Build a server on these functions
 
 If one process reads the records and another answers requests, `screen_summary(run)`
-gives JSON data for `ScreenStudy.from_summaries`. Its format can change with the version
-of NetLab. `screen_report` selects the settings of the screens and can add the title of
+gives JSON data for `ScreenStudy.from_summaries`. It includes the same `notice` as
+`RunExplorer.record_status()`. Its format can change with the version of NetLab. `screen_report` selects the settings of the screens and can add the title of
 a plan and the coordinates of the rows. `screen_snapshot` identifies a study by the
 names of the expected rows, the records that are ready, in the order of the plan, and
 these settings.

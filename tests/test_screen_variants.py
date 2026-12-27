@@ -280,17 +280,27 @@ def test_a_run_that_is_missing_is_named_with_its_reason(solved):
     ] == [["thin-10"], ["wide-10"]]
 
 
-def test_run_status_includes_refusals_outside_selected_coordinates(solved):
+@pytest.mark.parametrize(
+    "status", ["refused", "timeout", "failed", "not_answered", "missing"]
+)
+def test_run_status_includes_every_state_outside_selected_coordinates(solved, status):
     _, _, study = solved
     rows = [
-        replace(row, status="refused", observations=()) if row.row == "wide-8" else row
+        replace(row, status=status, observations=()) if row.row == "wide-8" else row
         for row in study.rows
+        if status != "missing" or row.row != "wide-8"
     ]
     study = ScreenStudy.from_rows(rows, expected=study.expected, report=study.report)
     view = variants_view(study, coordinates={"load": [10]})
     visible = [row for variant in view["variants"] for row in variant["rows"]]
     assert {row["row"] for row in visible} == {"thin-10", "wide-10"}
-    assert view["run_status"] == {"completed": 3, "refused": 1}
+    assert view["run_status"] == {
+        "completed": 3,
+        **{
+            name: int(name == status)
+            for name in ("refused", "timeout", "failed", "not_answered", "missing")
+        },
+    }
 
 
 def test_runs_without_a_common_point_say_what_is_missing(solved):

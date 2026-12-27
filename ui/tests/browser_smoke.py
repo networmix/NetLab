@@ -1446,6 +1446,11 @@ demands:
 questions:
   placed: {type: placement, demands: load}
 """
+    pending: list[Route] = []
+
+    def hold_job(route: Route) -> None:
+        pending.append(route)
+
     message = "link 'ab' capacity must be a nonnegative number"
     for width in (1280, 390):
         project = root / f"record-status-{width}"
@@ -1499,6 +1504,18 @@ questions:
                 **readings(report),
             )
         )
+        jobs.extend(
+            ModelJob(
+                name,
+                project / "slow.yaml",
+                project / "study" / f"{name}.run.json",
+                workers=1,
+                timeout=0.00001,
+                coordinates={"choice": name},
+                **readings(report),
+            )
+            for name in ("slow-east", "slow-west")
+        )
         (project / "study").mkdir()
         batch = run_jobs(jobs, report=report)
         assert batch.study and batch["bad"].status == "refused"
@@ -1514,6 +1531,11 @@ questions:
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             address = page.url.partition("#")[0]
+            requested: list[str] = []
+            page.on(
+                "request",
+                lambda request, seen=requested: seen.append(urlsplit(request.url).path),
+            )
             for name, status, detail in (
                 ("bad", "Run refused", message),
                 ("slow", "Run timed out", "Row exceeded its 1e-05 s limit"),
@@ -1523,17 +1545,23 @@ questions:
                     query = {"record": f"{name}.run.json"}
                     if screen == "case" and name != "slow":
                         query["question"] = "placed"
+                    requested.clear()
                     page.goto(f"{address}#/{screen}?{urlencode(query)}")
                     shown = page.locator(
                         f"section.page.{screen}:not([hidden]) .run-status-notice"
                     )
                     expect(shown.get_by_text(status, exact=True)).to_be_visible()
                     expect(shown).to_contain_text(detail)
+                    assert not {
+                        "/api/v1/screens/run",
+                        "/api/v1/screens/variants",
+                    }.intersection(requested)
                     if screen == "results":
                         expect(
                             page.get_by_role("table", name="Questions")
                         ).to_have_count(0)
                 if name == "bad":
+                    expect(shown).to_contain_text("line at the time of the run")
                     with page.expect_response(
                         lambda response: urlsplit(response.url).path
                         == "/api/v1/preview/drawing"
@@ -1595,6 +1623,17 @@ questions:
                 expect(
                     notices.filter(has_text="The model has no questions.")
                 ).to_contain_text("Add a question")
+                timed_out = notices.filter(has_text="Run timed out")
+                expect(timed_out).to_have_count(1)
+                expect(timed_out).to_contain_text("slow-east, slow-west")
+                if screen == "tables":
+                    missing = page.locator(".tables-missing")
+                    missing.locator("summary").click()
+                    reason = missing.locator("li").filter(
+                        has_text="Row exceeded its 1e-05 s limit"
+                    )
+                    expect(reason).to_have_count(1)
+                    expect(reason).to_contain_text("slow-east, slow-west")
             page.goto(f"{address}#/model?file=solve.yaml")
             start = page.get_by_role("button", name="Run", exact=True)
             expect(start).to_be_enabled()
@@ -1603,6 +1642,16 @@ questions:
             expect(
                 results.get_by_role("row").filter(has_text="moving")
             ).to_contain_text("Write detection_time on 'a'", timeout=JOB_WAIT)
+            solved = parse_qs(urlsplit(page.url).fragment.partition("?")[2])
+            selected = urlencode({"record": solved["record"][0], "question": "moving"})
+            page.goto(f"{address}#/run?{selected}")
+            question_notice = page.locator(
+                "section.page.run:not([hidden]) .run-status-notice"
+            )
+            expect(question_notice.get_by_role("status")).to_have_text(
+                "Question refused"
+            )
+            expect(question_notice).to_contain_text("Write detection_time on 'a'")
             page.goto(f"{address}#/model?file=solve.yaml")
             page.get_by_role("button", name="Run options").click()
             page.get_by_label("Time limit of one run").fill("0.00001")
@@ -1617,7 +1666,20 @@ questions:
             page.get_by_role("checkbox", name="moving", exact=True).uncheck()
             page.get_by_role("checkbox", name="Delivered traffic over time").check()
             page.get_by_role("button", name="Use", exact=True).click()
+            jobs_url = "**/api/v1/jobs"
+            page.route(jobs_url, hold_job)
             start.click()
+            for _ in range(WAIT // 50):
+                if pending:
+                    break
+                page.wait_for_timeout(50)
+            assert len(pending) == 1
+            page.goto(f"{address}#/results")
+            pending.pop().continue_()
+            page.unroute(jobs_url, hold_job)
+            banner = page.locator("div.notice")
+            expect(banner).to_contain_text("Run refused.", timeout=JOB_WAIT)
+            banner.get_by_role("button", name="Open the results").click()
             refusal = results.locator(".run-status-notice")
             expect(refusal.get_by_role("status")).to_have_text(
                 "Run refused", timeout=JOB_WAIT
@@ -1687,7 +1749,7 @@ def check_held_run(
         page.get_by_text("Missing results (1)", exact=True).click()
         expect(page.locator(".tables-missing li")).to_have_count(1)
         screen(page, f"study?record={opened_record(page)}")
-        progress(page, "2 of 3 runs finished")
+        progress(page, "2 of 3 runs finished · 1 timed out")
         expect(page.locator("section.left")).to_contain_text(
             "Row exceeded its 20 s limit"
         )

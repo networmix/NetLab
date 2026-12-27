@@ -5,7 +5,7 @@ import { button, dialog, element, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
-import { createJobs, outcome } from "./jobs.js";
+import { createJobs, jobMessage, outcome } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
 import { createInputVersions, currentRecord, isRecordChange, readRecord, recordAddress } from "./record.js";
 import { text } from "./text.js";
@@ -72,7 +72,7 @@ export async function openFrame(root, { transport, files, pages }) {
       refresh();
       const found = outcome(job, next), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
       if (job.status === "cancelled" || job.status === "completed" && opened) return;
-      const message = job.reason ?? (!found ? text.run.none : found.missing ? text.run.without(found.missing) : text.run.done);
+      const message = jobMessage(job, found);
       say(message, ...found && !opened ? [button(text.run.open, () => { notice.hidden = true; results(job); })] : []);
     },
     onLost: again => say(text.run.lost, button(text.start.again, () => { notice.hidden = true; again(); })),

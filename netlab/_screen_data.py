@@ -257,7 +257,13 @@ def record_notice(run: Run) -> Object | None:
     if run.status == "completed" and not no_questions:
         return None
     source = next(
-        (fact["path"] for fact in run.input_files if fact["kind"] == "model"), None
+        (
+            fact["path"]
+            for kind in ("model", "recipe")
+            for fact in run.input_files
+            if fact["kind"] == kind
+        ),
+        None,
     )
     if source is None and (named := _published(run).get("source")):
         source = named["name"]

@@ -130,7 +130,9 @@ export function mount(host, app) {
     const list = parts(answer), tab = chosenTab(list, state), nav = tabs(app, "study", list, { label: text.parts });
     nav.append(element("a", { href: app.href("tables", { record: state.record, ...tableOf(state) }) }, text.tables));
     const runs = variants.flatMap(one => one.rows);
-    const said = progress.running ? text.reading(progress.ready, progress.total) : [text.finished(runStatus.completed, progress.total), ...runStatus.refused ? [text.refused(runStatus.refused)] : []].join(" · ");
+    const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
+    const said = progress.running ? text.reading(progress.ready, progress.total)
+      : [text.finished(runStatus.completed, progress.total), ...counts].join(" · ");
     const view = { overview, loss, growth, distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }) })] }[tab];
     return [...title, element("div", { class: "choices" }, element("p", { role: "status", "aria-label": text.progress }, said, waiting && tab === "overview" ? ` · ${text.readingOther}` : ""), ...pickers()),

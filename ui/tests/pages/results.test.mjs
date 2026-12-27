@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/address.js";
-import { recordNotice, recordStatus } from "../../../netlab_ui/static/frame/record.js";
+import { recordNotice, recordNotices, recordStatus } from "../../../netlab_ui/static/frame/record.js";
 import { readWireKey, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/metrics/values.js";
@@ -54,6 +54,7 @@ test("the record notice tells the status and leads to the recorded line", async 
   const links = [];
   const text = recordNotice({ href(page, state) { links.push(writeAddress(page, state)); return links.at(-1); } }, notice);
   assert.match(text.textContent, /Run refused.*capacity must be a nonnegative number/);
+  assert.match(text.textContent, /line 4 \(line at the time of the run\)/);
   assert.equal(links.length, 1);
   assert.deepEqual(readAddress(links[0]), {
     page: "model", state: { file: "models/bad.yaml", left: "yaml", line: "4", column: "34" },
@@ -468,4 +469,36 @@ test("a row of a plan says its state, or why its record cannot be read", () => {
   // The record in the place of the planned one can be of a refused run.
   assert.deepEqual(["record-foreign", "topology-unknown"].map(rule => row({ status: "refused" }, rule).status), ["The record is not the one that the study saved", "refused"]);
   assert.deepEqual([row({}, "record-reading"), row({}, "record-not-published"), row({}, "other")].map(one => one.status), ["Reading…", "Not finished", "whole reason"]);
+});
+
+test("a record notice names each recorded problem", () => {
+  for (const [status, label] of Object.entries({
+    refused: "Run refused", timeout: "Run timed out", failed: "Run failed", not_answered: "Run not answered",
+  })) {
+    const card = recordNotice({}, { status, issues: [], source: null, no_questions: false });
+    assert.equal(card.textContent, label);
+  }
+});
+
+test("records with equal reasons share one card and keep distinct links", () => {
+  const message = "The input is too long. " + "x".repeat(9000);
+  const notices = ["one", "two", "three"].map((row, i) => ({
+    row, status: "refused", no_questions: false, source: null,
+    issues: [{ message, places: [{ file: i === 1 ? "new.recipe.yaml" : "old.yaml", line: 4, column: 1 }] }],
+  }));
+  const addresses = [];
+  const cards = recordNotices({ href(page, state) { addresses.push(state.file); return writeAddress(page, state); } },
+    { rows: notices, total: 26 });
+  const groups = cards.children.filter(child => child.tag === "section");
+  assert.equal(groups.length, 1);
+  assert.match(groups[0].textContent, /one, two, three/);
+  const list = groups[0].children.find(child => child.tag === "ul");
+  assert.equal(list.children.length, 1);
+  const [details] = list.children[0].children;
+  assert.equal(details.tag, "details");
+  assert.equal(details.children[0].tag, "summary");
+  assert.ok(details.children[0].textContent.length < 300);
+  assert.equal(details.children[1].textContent, message);
+  assert.deepEqual(addresses, ["old.yaml", "new.recipe.yaml"]);
+  assert.match(cards.textContent, /3 of 26 runs shown/);
 });

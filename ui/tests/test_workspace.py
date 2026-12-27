@@ -2228,7 +2228,14 @@ def test_open_cli_results_in_project(tmp_path, monkeypatch):
             screen = workspace.screen_study(request)
         assert screen["progress"] == {"ready": 3, "total": 3, "running": False}
         variants = workspace.screen_variants({})
-        assert variants["run_status"] == {"completed": 3, "refused": 0}
+        assert variants["run_status"] == {
+            "completed": 3,
+            "refused": 0,
+            "timeout": 0,
+            "failed": 0,
+            "not_answered": 0,
+            "missing": 0,
+        }
         assert (
             len(
                 [

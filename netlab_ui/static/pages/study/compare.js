@@ -1,5 +1,6 @@
 // The variants side by side: a column for each one, or a row for each one below every metric where columns do not fit.
 import { button, element } from "../../frame/controls.js";
+import { recordReason } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { quantityText } from "../../quantity.js";
 import { dots, swatch } from "./marks.js";
@@ -113,7 +114,7 @@ export function leftOut(answer) {
   if (!found.size) return "";
   // A record that cannot be used has a short reason, and the whole one is its explanation.
   const short = new Map(answer.variants.flatMap(one => one.rows).filter(row => !row.revision).flatMap(row => row.issues.map(one => [one.message, words.records[one.rule] ?? (row.status === "refused" ? words.damaged : one.message)])));
-  const reasonOf = said => short.has(said) ? tip(element("span", {}, short.get(said)), said) : said;
+  const reasonOf = said => short.has(said) ? tip(element("span", {}, short.get(said)), said) : recordReason(said);
   const lines = new Map(), total = answer.variants.flatMap(one => one.rows).length;
   for (const one of found.values()) {
     const key = JSON.stringify([one.reason, one.metrics.map(each => each?.metric)]);

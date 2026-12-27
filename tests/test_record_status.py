@@ -1,5 +1,7 @@
 """The status of a checked record does not depend on a drawable network."""
 
+from dataclasses import replace
+
 import pytest
 
 from netlab import ModelJob, read_run, run_jobs
@@ -38,3 +40,21 @@ def test_record_status_survives_without_cases(tmp_path, status):
     else:
         assert notice["issues"] == []
         assert notice["source"] == str(source)
+
+
+def test_record_with_model_questions_but_no_outcomes_has_no_notice(tmp_path):
+    source = tmp_path / "model.yaml"
+    source.write_text(
+        "network:\n  nodes: {a: {}, b: {}}\n  links:\n"
+        "    ab: {ends: [a, b], capacity: 10}\n"
+        "domains:\n  all: {nodes: '**', forwarding: {routing: shortest_paths}}\n"
+        "demands:\n  load: {source: a, destination: b, rate: 1}\n"
+        "questions:\n  placed: {type: placement, demands: load}\n"
+    )
+    path = tmp_path / "model.run.json"
+    run_jobs((ModelJob("row", source, path, workers=1),))
+    run = read_run(path)
+    assert run.status == "completed" and run["placed"].status == "answered"
+    without_outcomes = replace(run, _outcomes={})
+    assert RunExplorer(without_outcomes).failures()["notice"] is None
+    assert screen_summary(without_outcomes)["notice"] is None

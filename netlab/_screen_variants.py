@@ -20,6 +20,7 @@ from ._screen_groups import (
     failed_part,
 )
 from .metrics.distributions import common_points, middle_value
+from .run_record import STATUSES
 
 if TYPE_CHECKING:
     from ._screen_study import ScreenStudy
@@ -685,8 +686,8 @@ def variants_view(
 
     ``other`` is another run. Its medians stand beside those of the variants with the
     same name, with a difference where unit, horizon and points are the same.
-    ``run_status`` counts completed and refused records across the study snapshot,
-    regardless of the coordinate selection.
+    ``run_status`` counts each record status and rows without a checked record
+    across the study snapshot, regardless of the coordinate selection.
     """
     from ._screen_capacity import capacity_view
     from ._screen_cost import cost_view
@@ -836,7 +837,10 @@ def variants_view(
         "title": screen_title(report, planned.get("question"), study.expected),
         "source": study.source,
         "progress": study.progress,
-        "run_status": {name: run_status[name] for name in ("completed", "refused")},
+        "run_status": {
+            **{name: run_status[name] for name in STATUSES},
+            "missing": len(study.expected) - len(study.rows),
+        },
         "axes": [
             {**item, "values": [_coordinate(value) for value in item["values"]]}
             for item in study.axes

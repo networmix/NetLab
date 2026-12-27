@@ -19,6 +19,11 @@ edits, each run is saved to a new directory, and time questions with
   `netlab.views` and `netlab screens study` no longer have `at_or_above` and
   `above`. Use `curve_share` for the cumulative share in the direction named
   by `distribution.curve` and `weight` for the weight at the point's value.
+- **Recorded run status**. `RunExplorer.record_status()` reads the run status and
+  its diagnostics without loading the network view. `RunExplorer.failures()` and
+  `screen_summary()` include the same `notice`. When the record has a notice and
+  lacks a model or question outcomes, `failures()` returns the notice and an empty
+  list of failures.
 - **Recorded inputs**. Results, Study and Case show which input files have
   changed since the calculation. A comparison is available when the record
   preserves the exact source text.
