@@ -2627,6 +2627,8 @@ class Workspace:
         folder: ProjectFiles,
         study: ModelJob | None,
     ) -> None:
+        from netlab.views import screen_report
+
         status, reason = "failed", "The local batch stopped before completion."
         try:
             output_parent = folder.identity
@@ -2652,6 +2654,11 @@ class Workspace:
                         self._job_event(
                             job, outputs, folder.path.name, output_parent, *data
                         )
+                    elif kind == "report":
+                        with self._changed:
+                            job.screen_report = screen_report(
+                                data, coordinates=job.screen_report["coordinates"]
+                            )
                     elif kind == "plan":
                         self._read_published_plan(
                             job, folder.path.name, output_parent, data

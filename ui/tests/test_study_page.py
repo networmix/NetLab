@@ -224,6 +224,67 @@ def test_an_answer_about_the_rows_so_far_is_given_while_others_are_read(
     }
 
 
+def test_a_run_of_a_study_has_its_numbers_before_the_others_end(tmp_path, monkeypatch):
+    # The study names no question. The model of a row has the only one it can read.
+    (tmp_path / "study.yaml").write_text("""
+network:
+  nodes: {a: {}, b: {}}
+  links: {ab: {ends: [a, b], capacity: $capacity}}
+domains:
+  net: {nodes: "**", forwarding: {routing: shortest_paths}}
+demands: {main: {source: a, destination: b, rate: 10}}
+questions: {placed: {type: placement, demands: main}}
+study:
+  vars: {capacity: [6, 10]}
+  metrics: [delivered]
+  baseline: {capacity: 6}
+""")
+    workspace = open_workspace(tmp_path)
+    published, go_on = Event(), Event()
+    event, read, seen = workspace._job_event, workspace._read_screen_row, []
+
+    def held(*args):
+        event(*args)
+        if args[6] == "published" and not published.is_set():
+            published.set()
+            assert go_on.wait(60)
+
+    def counted(entry, report):
+        seen.append(entry.name)
+        return read(entry, report)
+
+    monkeypatch.setattr(workspace, "_job_event", held)
+    monkeypatch.setattr(workspace, "_read_screen_row", counted)
+
+    def medians(reply):
+        (found,) = [m for m in reply["metrics"] if m["metric"] == "delivered"]
+        return [
+            [p["value"] and p["value"]["exact"] for p in one["points"]]
+            for one in found["variants"]
+        ]
+
+    try:
+        (entry,) = workspace.project_view()["files"]
+        draft = workspace.source({"id": entry["id"]})
+        chosen = {key: draft[key] for key in ("id", "revision")}
+        job = workspace.start({"study": chosen})
+        assert published.wait(60)
+        workspace.screen_variants({})
+        workspace._screen_reader.join(timeout=60)
+        during = workspace.screen_variants({})
+        assert during["progress"] == {"ready": 1, "total": 2, "running": True}
+        assert medians(during) == [["6/1"], [None]]
+        go_on.set()
+        while workspace.job_snapshot(job["id"])["status"] == "running":
+            sleep(0.05)
+        assert medians(ready(workspace, {})) == [["6/1"], ["10/1"]]
+        # The plan changes nothing in what was read before.
+        assert len(seen) == 2
+    finally:
+        go_on.set()
+        workspace.close()
+
+
 def test_a_run_of_no_project_file_is_refused(project):
     _, workspace = project
     files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}

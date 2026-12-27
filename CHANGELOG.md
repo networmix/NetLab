@@ -167,6 +167,8 @@ edits, each run is saved to a new directory, and time questions with
   proposal in NetLab-Sim before saving.
   See [time runs](docs/time_runs.md#follow-a-static-failure-over-time).
 
+- **Report of a running study**: the `published` event of `run_jobs` has the `report` of
+  the study with the questions that its metrics read.
 - Check offered traffic, maximum component power and platform capacity with
   `netlab.warnings`. The same warnings appear in the CLI, saved runs and preview.
 - The local UI reads CSV, text or GML link lists into a draft. It identifies

@@ -394,8 +394,9 @@ after another on the thread that called `run_jobs`. An event has `kind`, `row`, 
 - `started` and `finished` surround each stage, `build` or `solve`, and `finished` has
   its status. A row whose build failed has no `solve`;
 - `published` follows when the record is saved, also for a refused row. Only this event
-  has `content_sha256`, which is the `Run.content_sha256` of the record. If the record
-  cannot be saved, the event does not come;
+  has `content_sha256`, which is the `Run.content_sha256` of the record. If `run_jobs` got
+  a `report`, the event has it as `report`, with the questions that the metrics read. If
+  the record cannot be saved, the event does not come;
 - `cancelled` replaces what is still missing when the batch is cancelled.
 
 Events are equal if their first four fields are.

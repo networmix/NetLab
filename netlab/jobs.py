@@ -137,6 +137,7 @@ class JobEvent:
     file_sha256: str | None = field(default=None, compare=False, hash=False)
     file_size: int | None = field(default=None, compare=False, hash=False)
     projection: dict | None = field(default=None, compare=False, hash=False, repr=False)
+    report: dict | None = field(default=None, compare=False, hash=False, repr=False)
 
 
 def _plain(value: Any) -> Any:
@@ -2115,6 +2116,7 @@ def _run_jobs(
                 run.file_sha256,
                 run.file_size,
                 run.projection,
+                None if preparation is None else preparation.report,
             )
         )
 
@@ -2201,7 +2203,9 @@ def run_jobs(
 
     ``on_event`` is called on the thread of the caller. ``project_run`` can take a
     few values from each checked ``Run``; it has to be picklable. The ``published``
-    event of the row then has its result, beside the digest of the file.
+    event of the row then has its result, beside the digest of the file. With
+    ``report`` this event also has the report of the study as the plan will have it,
+    with the questions that the model of the row names for its metrics.
     """
     from .pipeline import _prepare_jobs, _validate_steps
 
