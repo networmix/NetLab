@@ -109,7 +109,7 @@ export function pathPanel({ course, moment, units, link, now }) {
     flow?.recovered ? element("p", {}, metricName("recovery"), ` ${time(flow.recovery_time, units.time)}`) : flow?.lasting ? element("p", {}, text.demands.lasting) : "",
     table(text.path.ways, heads(text.path.ways, number("th", text.path.share)), path.ways.map(one => element("tr", {}, element("td", {}, way(one.nodes, one.outcome)), number("td", percent(one.share))))),
     path.ways_total > path.ways.length ? note(text.path.more(path.ways_total - path.ways.length)) : "",
-    paths ? table(text.path.changes, heads(text.when.title, text.path.changes), paths.map(one => opens(one.at === now, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, time(exactNumber(one.at)))),
+    paths ? table(text.path.changes, heads(text.when.title, text.path.changes), paths.map(one => opens(one.at === now, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, time(exactNumber(one.at), units.time))),
       element("td", {}, way(one.nodes, one.outcome), one.ways > 1 ? element("small", {}, ` ${text.path.more(one.ways - 1)}`) : "")))) : "",
     update?.steps.length ? table(text.path.step, heads(text.path.step, text.path.node, number("th", units.time ?? "")), update.steps.map(step => element("tr", {}, element("td", {}, swatch(lookOf[step.kind]), text.steps[step.kind] ?? step.kind),
       element("td", {}, [step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")), number("td", time(step.duration))))) : "",
@@ -127,7 +127,7 @@ export function nodesPanel({ moment, network, units, link, node, place, enter, c
         const one = received.get(name), cells = one ? [amount(one.delivered), amount(one.offered), one.loss_share === null ? "" : percent(one.loss_share)] : ["", "", ""];
         return opens(false, element("td", {}, element("a", { href: link({ node: name }) }, name)), ...counted ? cells.map(said => number("td", said)) : []);
       })), nodes.length > most ? note(text.nodes.more(nodes.length - most)) : "",
-      ...course?.routes ? updated(updates, link, true) : []];
+      ...course?.routes ? updated(updates, link, units.time, true) : []];
   }
   const back = element("a", { class: "up", href: link({ node: null }) }, `‹ ${text.nodes.all}`);
   const own = loadsOf(moment).filter(one => one.from === node || one.to === node), links = own.length ? [element("h3", {}, text.nodes.of(node)), loadsTable(text.nodes.of(node), own, units, link)] : [];
@@ -140,15 +140,15 @@ export function nodesPanel({ moment, network, units, link, node, place, enter, c
       const leaf = leaves(node, row.to);
       return element("tr", { class: row.was ? "changed" : null }, element("td", {}, leaf ? element("a", { href: link({ ...demandAddress(leaf), tab: "path" }) }, row.to) : row.to, row.mesh ? element("small", {}, ` ${row.mesh}`) : ""),
         element("td", {}, ...ways(row), row.was ? element("small", { class: "was" }, text.fib.was(plain(row.was))) : ""), element("td", {}, text.fib.protocols[row.protocol] ?? row.protocol ?? ""),
-        number("td", row.next ? element("a", { href: link({ at: row.next }) }, time(exactNumber(row.next))) : ""));
+        number("td", row.next ? element("a", { href: link({ at: row.next }) }, time(exactNumber(row.next), units.time)) : ""));
     })),
-    fib.total > fib.rows.length ? note(text.fib.first(fib.rows.length)) : "", ...updated(updates, link, false), ...links];
+    fib.total > fib.rows.length ? note(text.fib.first(fib.rows.length)) : "", ...updated(updates, link, units.time, false), ...links];
 }
 
-function updated(updates, link, all) {
+function updated(updates, link, unit, all) {
   if (!updates?.total) return [note(text.nodes.none)];
   return [element("h3", {}, text.nodes.updates), table(text.nodes.updates, heads(text.when.title, ...all ? [text.nodes.node] : [], text.fib.destination), updates.rows.map(one => opens(false,
-    element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, time(exactNumber(one.at)))), ...all ? [element("td", {}, element("a", { href: link({ node: one.node, at: one.at }) }, one.node))] : [],
+    element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, time(exactNumber(one.at), unit))), ...all ? [element("td", {}, element("a", { href: link({ node: one.node, at: one.at }) }, one.node))] : [],
     element("td", {}, one.routes > one.to.length ? text.nodes.routes(one.routes) : list(one.to))))), updates.total > updates.rows.length ? note(text.fib.first(updates.rows.length)) : ""];
 }
 
