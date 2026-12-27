@@ -673,7 +673,8 @@ def test_a_lost_unit_shows_in_the_delivery(tmp_path):
     model = _box(1, rate=10**8)
     model["network"]["links"]["main"]["capacity"] = 10**8 - 2
     run = netlab.run(nm.build_model(model), workers=1)
-    (line,) = answer_text(run, "q")
+    line, chances = answer_text(run, "q")
+    assert "traffic lost with chance 100%" in chances
     assert line.startswith("healthy 99999999 of 100000000 Gb/s")
     assert "worst 1 (lost 99.999999%), case 1" in line
     # Here the offer needs the extra digits, not the delivery.

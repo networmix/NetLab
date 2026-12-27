@@ -14,12 +14,12 @@ from typing import TYPE_CHECKING, Any
 
 from ._draws import Draws, compare_draws, demand_draws, failure_draws, summarize_draws
 from .metrics.distributions import common_points, middle_value
-from .metrics.losses import draw_share, study_losses
+from .metrics.losses import DrawShare, draw_share, study_losses
 
 if TYPE_CHECKING:
     from ._screen_data import ScreenRow
     from ._screen_study import ScreenStudy, StudyPoints
-    from .metrics.losses import DrawShare
+    from .metrics.losses import EventShare
     from .results import Run
 
 Object = dict[str, Any]
@@ -33,6 +33,11 @@ _COLUMNS = {
 
 
 # One record
+
+
+def _count(share: EventShare) -> int:
+    assert isinstance(share, DrawShare)
+    return share.count
 
 
 def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
@@ -77,7 +82,7 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
             facts["classes"] = [
                 {
                     "priority": item.priority,
-                    "losing": item.loss_probability.count,
+                    "losing": _count(item.loss_probability),
                     "volume": text(item.lost_volume_ratio),
                     "satisfied": {
                         str(level): text(item.satisfied_at(level)) for level in levels
@@ -92,7 +97,7 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
             facts["limits"] = [
                 {
                     "text": limit_text(limit_view(item)),
-                    "broken": item.violation_rate.count,
+                    "broken": _count(item.violation_rate),
                     # A limit of the utilization belongs to the links of all traffic.
                     "priorities": [
                         chosen.priority

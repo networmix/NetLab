@@ -126,7 +126,8 @@ edits, each run is saved to a new directory, and time questions with
   [Plan for a forecast that can be wrong](docs/uncertain_demand.md).
 - **Losses of listed failures**: `draw_losses` and `placement_losses` also read a
   question without `iterations`, such as one that fails each link in turn, and count its
-  cases by their exact chances. `worst_lost_ratio` is the greatest share of the demand
+  cases by their exact chances. In Python such a chance is a `CaseShare`, which has no
+  number of draws, and `run` and `inspect` print it. `worst_lost_ratio` is the greatest share of the demand
   that is lost in one case or draw. See [Verdicts in a model
   study](metrics.md#verdicts-in-a-model-study).
 - **`netlab diff`**: compares two result directories or two run records after an edit.

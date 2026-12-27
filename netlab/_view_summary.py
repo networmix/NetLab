@@ -46,7 +46,7 @@ from .views import (
 
 if TYPE_CHECKING:
     from .jobs import ModelJob
-    from .metrics.losses import ClassLosses, DrawShare, LimitLosses, PlacementLosses
+    from .metrics.losses import ClassLosses, EventShare, LimitLosses, PlacementLosses
     from .metrics.model import StaticStudy
     from .results import Case, Delay, LspPlan, Outcome, Run, TimeRun, _StateTask
     from .study import StudyReport
@@ -293,16 +293,23 @@ def _draw_losses(
 ) -> tuple[dict | None, list[str]]:
     from .metrics.losses import study_losses
 
-    if not study.iterations:
-        return None, []
     try:
         losses = study_losses(outcome, study, report.get("significance"))
     except ValueError as error:
-        return {"unavailable": str(error)}, [f"no shares of draws: {error}"]
+        # The line of a study with listed cases gives this reason already.
+        text = [f"no shares of draws: {error}"] if study.iterations else []
+        return {"unavailable": str(error)}, text
     if losses is None:
         return None, []
     view = losses_view(losses, report.get("bw_levels") or (_LEVEL,))
-    return view, [row["text"] for name in ("classes", "limits") for row in view[name]]
+    rows = [row for name in ("classes", "limits") for row in view[name]]
+    if losses.basis == "cases":
+        # That line also says it all if one case has the whole chance or none loses.
+        several = sum(case.weight > 0 for case in study.judged_cases) > 1
+        rates = [losses.classes[0].loss_probability, losses.violation_rate]
+        if not several or not any(rate is not None and rate.share for rate in rates):
+            return view, []
+    return view, [row["text"] for row in rows]
 
 
 def _placement_study(
@@ -447,19 +454,25 @@ def share_parts(view: Mapping, significance: float | None) -> tuple[str, str | N
 
 def share_text(view: Mapping, significance: float | None) -> str:
     share, interval = share_parts(view, significance)
+    if view["basis"] == "cases":
+        return f"with chance {share}"
     if interval is None or significance is None:
-        return f"in {share} of {view['basis']}"
-    return f"in {share} of {view['basis']} ({confidence_text(significance)} interval {interval})"
+        return f"in {share} of draws"
+    return f"in {share} of draws ({confidence_text(significance)} interval {interval})"
 
 
-def share_view(share: DrawShare) -> dict:
+def share_view(share: EventShare) -> dict:
     """Give a share with its counts, which a share of exact chances does not have."""
+    from .metrics.losses import CaseShare
+
+    if isinstance(share, CaseShare):
+        counts = {"basis": "cases", "count": None, "draws": None}
+        return {**counts, **_exact(share.share), "interval": None}
     interval = share.interval
-    listed = isinstance(share.count, Fraction)
     return {
-        "basis": "cases" if listed else "draws",
-        "count": None if listed else share.count,
-        "draws": None if listed else share.draws,
+        "basis": "draws",
+        "count": share.count,
+        "draws": share.draws,
         **_exact(share.share),
         "interval": None
         if interval is None
@@ -495,7 +508,6 @@ def _class_text(view: Mapping, significance: float | None) -> str:
     who = "" if view["priority"] is None else f"priority {view['priority']}: "
     text = f"{who}traffic lost {share_text(view['loss_probability'], significance)}"
     losing = _amount(view["loss_probability"]) > 0
-    basis = view["loss_probability"]["basis"]
     if losing and view["lost_volume_ratio"] is not None:
         volume = _percents([_amount(view["lost_volume_ratio"])])[0]
         text += f", {volume} of the offered volume"
@@ -507,8 +519,11 @@ def _class_text(view: Mapping, significance: float | None) -> str:
             for row, share in zip(satisfied, shares, strict=True)
         )
         text += (
-            f" · {first[0]} of {basis} with positive demand deliver at least "
+            f" · {first[0]} of draws with positive demand deliver at least "
             f"{first[1]} of their demand"
+            if view["loss_probability"]["basis"] == "draws"
+            else f" · cases with positive demand deliver at least {first[1]} of it with "
+            f"chance {first[0]}"
         )
         text += "".join(f", {level} at least {share}" for level, share in others)
     if view["priority"] is not None and view["area"] is not None:

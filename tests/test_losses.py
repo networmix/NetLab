@@ -9,8 +9,8 @@ from netlab_model import build_model
 
 from netlab import ModelJob, losses, measure, read_run, run, run_jobs
 from netlab._screen_study import ScreenStudy, study_view
-from netlab.metrics.losses import placement_losses
-from netlab.views import table_view
+from netlab.metrics.losses import CaseShare, placement_losses
+from netlab.views import summary_text, summary_view, table_view
 
 F = Fraction
 LINK, CABLE = {"link": "a"}, {"physical": "duct"}
@@ -282,8 +282,22 @@ def test_listed_failures_count_by_their_chances(tmp_path):
     assert found.violation_rate.share == F(2, 3)
     # Two of three cases deliver at least 80%, and all of them 70%.
     assert (whole.satisfied_at(0.6), whole.satisfied_at(0.9)) == (F(4, 5), F(7, 10))
-    # Nothing was sampled, so there is no interval even with a significance.
-    assert whole.loss_probability.interval is None
+    # Nothing was sampled: there is a chance, and no number of draws or interval.
+    assert whole.loss_probability == CaseShare(F(1))
+    assert found.violation_rate == CaseShare(F(2, 3))
+
+    # One verdict of four counts the healthy network. The chances stand below it.
+    summary = summary_view(record)
+    (study,) = summary["questions"][0]["studies"]
+    assert study["draw_losses"]["violation_rate"]["exact"] == "2/3"
+    assert study["draw_losses"]["violation_rate"]["draws"] is None
+    lines = summary_text(summary)
+    assert "violated in 2 of 4 cases" in lines
+    assert (
+        "traffic lost with chance 100%, 20.0% of the offered volume · cases with "
+        "positive demand deliver at least 70.0% of it with chance 90%" in lines
+    )
+    assert "max_loss_ratio 15% broken with chance 66.7%" in lines
 
     report = {"metrics": ["draw_losses"], "placement": "q", "bw_levels": [0.9]}
     value = measure(record, report=report)["draw_losses"]["value"]

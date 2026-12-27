@@ -436,7 +436,13 @@ def test_lines_name_the_study_and_the_worst_case(diamonds, failover, backup):
     ]
     assert verdicts(diamonds["states"], "kept") == [
         "under bd-down during upgrade of B: violated in 2 of 2 cases",
+        "under bd-down during upgrade of B: traffic lost with chance 100%, "
+        "50.0% of the offered volume",
+        "under bd-down during upgrade of B: max_loss 0 Gb/s broken with chance 100%",
         "under bd-down during upgrade of C: violated in 1 of 2 cases",
+        "under bd-down during upgrade of C: traffic lost with chance 25.0%, "
+        "25.0% of the offered volume",
+        "under bd-down during upgrade of C: max_loss 0 Gb/s broken with chance 25.0%",
     ]
     assert answer_text(failover, "flow_cut") == [
         "least of 3 pairs: healthy 33 Gb/s · worst 0, case 1"
