@@ -628,7 +628,7 @@ class Limit:
             )
         return OPERATORS[self.operator](reading.value, self.value)
 
-    def view(self) -> Object:
+    def view(self, counted: str) -> Object:
         from .views import _number, _rational_text
 
         quantity = _quantity(self.value, self.unit)
@@ -642,12 +642,12 @@ class Limit:
             exact=quantity["exact"],
             unit=quantity["unit"],
             approx=quantity["approx"],
-            label=self.label,
+            label=self.label(counted),
             input=_rational_text(value) if entered.startswith("about ") else entered,
         )
 
-    @property
-    def label(self) -> str:
+    def label(self, counted: str) -> str:
+        """The limit as a text. ``counted`` is what the shares are of: draws or cases."""
         from ._view_summary import _in_order
 
         operators = {"eq": "=", "ne": "≠", "lt": "<", "le": "≤", "gt": ">", "ge": "≥"}
@@ -661,10 +661,10 @@ class Limit:
             formatted = f"{approx:.6g}"
         comparison = f"{operators[self.operator]} {formatted}"
         if self.metric == "delivery":
-            return f"Draws delivering {comparison}%"
+            return f"{counted} delivering {comparison}%"
         if self.metric == "p99":
-            return f"Draws with p99 stretch {comparison}×"
-        return f"Draws with {METRICS[self.metric].lower()} {comparison}"
+            return f"{counted} with p99 stretch {comparison}×"
+        return f"{counted} with {METRICS[self.metric].lower()} {comparison}"
 
     def filter(self, *, past: bool = True) -> Object:
         quantity = _quantity(self.value, self.unit)
@@ -1409,6 +1409,8 @@ def study_view(
         ]
         if len(siblings) == 1 and not (siblings[0].causes or siblings[0].study):
             open_case = siblings[0].ref.view()
+    drawn_only = {row.weight_kind for row in observations} == {"occurrences"}
+    counted = "Draws" if drawn_only else "Cases"
     timed = bool(observations and all(row.ref.timed for row in observations))
     available = {key for row in observations for key in row.readings}
     if metric is None:
@@ -1667,7 +1669,7 @@ def study_view(
                     snapshot=study.snapshot,
                     selection=narrowed,
                     metric=metric,
-                    limits=[item.view() for item in requested],
+                    limits=[item.view(counted) for item in requested],
                     limit=limit,
                     focus=participants["focus"],
                     page={"block": "failure_members", "group": entry["key"]},
@@ -1739,11 +1741,11 @@ def study_view(
     chosen = next((item for item in metrics if item["distribution"] == metric), None)
     threshold = None if limit is None else requested[limit]
     if threshold is None:
-        counted = "Draws" if kinds == ["occurrences"] else "Cases"
         past_label = f"{counted} losing traffic"
     else:
         op = OPPOSITE[threshold.operator]
-        past_label = Limit(threshold.metric, op, threshold.value, threshold.unit).label
+        past = Limit(threshold.metric, op, threshold.value, threshold.unit)
+        past_label = past.label(counted)
     draw_losses = losses_block(study, selection, axis, points)
     # Beside a choice of the priority, the curve and the failures stay those of all.
     split = draw_losses is not None and len(draw_losses["priorities"]) > 1
@@ -1841,7 +1843,7 @@ def study_view(
         axis_label=axis.replace("_", " ").capitalize() if axis else "Variant",
         pooled=pooled,
         metrics=metrics,
-        limits=[limit.view() for limit in requested],
+        limits=[limit.view(counted) for limit in requested],
         variants=list(variants.values()),
         distribution=dict(
             metric=metric,

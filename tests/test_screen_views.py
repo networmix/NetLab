@@ -380,6 +380,9 @@ def test_source_and_exact_table_links_survive_summary_transport(checked):
         limits=[{"metric": "delivery", "op": "ge", "exact": "1/3", "unit": None}],
     )
     assert precise["limits"][0]["input"] == "100/3"
+    assert precise["limits"][0]["label"] == "Cases delivering ≥ 33.3333%"
+    past = precise["distribution"]["past"]["label"]
+    assert past == "Cases delivering < 33.3333%"
     assert no_threshold["distribution"]["past"]["label"] == "Cases losing traffic"
     assert (
         study_view(
