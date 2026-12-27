@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from netlab_model import Refused, TimeCaseResolver, ask
+from netlab_model import Refused, TimeCaseResolver, ask, build_model
 
+import netlab
 from netlab import (
     ModelJob,
     StaticSelection,
@@ -19,6 +20,7 @@ from netlab import (
 from netlab._question_traffic import traffic_of
 from netlab._screen_data import pack_summary, summarize, unpack_summary
 from netlab._screen_groups import FailureGroups
+from netlab._view_moment import steps
 from netlab.artifacts import fingerprint
 from netlab.run_record import _content_digest
 from netlab.views import RunExplorer
@@ -1970,3 +1972,20 @@ def test_an_answer_names_the_limits_that_it_breaks(tmp_path):
     (line,) = broken["broken"]
     assert line["name"] is None
     assert line["text"].startswith("violated in 2 of 5 cases: max_loss 0 ")
+
+
+def test_an_outage_from_the_start_is_no_cause_after_its_end():
+    text = _MODEL.replace(
+        "timed: {type: loss_over_time, demands: big, failures: one-link, horizon: 20}",
+        "timed: {type: loss_over_time, demands: big, horizon: 20, "
+        "outages: [{failures: cut, start: 0, end: 5}, {failures: cut, start: 8}]}",
+    ).replace("failures:\n", 'failures:\n  cut: {links: "ab"}\n', 1)
+    (study,) = netlab.run(build_model(yaml.safe_load(text)), workers=1)[
+        "timed"
+    ].time_studies
+    states = steps(study.runs[0])
+    assert [(step.start, len(step.causes)) for step in states] == [
+        (0, 1),
+        (5, 0),
+        (8, 1),
+    ]

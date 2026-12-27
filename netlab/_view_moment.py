@@ -44,12 +44,13 @@ def steps(run: TimeRun) -> list[Step]:
     first = run._row["case"]
     held = {name: first[name] for name in _FIELDS if name in first}
     held.setdefault("drained", {"soft": _NOTHING, "hard": _NOTHING})
-    named = {}
-    active: Counter[str] = Counter()
-    for cause in first["causes"]:
-        key = json.dumps(cause, sort_keys=True)
-        named[key] = cause
-        active[key] += 1
+    named = {json.dumps(cause, sort_keys=True): cause for cause in first["causes"]}
+    # An outage from the start is a cause of the first case and has its own event too.
+    active = Counter(named.keys()) - Counter(
+        json.dumps(event["cause"]["cause"], sort_keys=True)
+        for event in run._row["events"]
+        if event["kind"] == "outage_start" and not read_fraction(event["instant"])
+    )
     nominal = {
         json.dumps(name, sort_keys=True): (
             _link(name),
