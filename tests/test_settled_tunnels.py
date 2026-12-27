@@ -257,3 +257,102 @@ def test_other_routing_settles_at_the_same_rates(kind, routing, borders):
     for seed in range(12):
         for placed, timed in compare(seed, kind, routing, borders):
             assert placed == timed, seed
+
+
+def part(draw, names, meshes):
+    """The links and demands of one part, with some demands of each mesh in it."""
+    ordered = [(a, b) for a in names for b in names if a != b]
+    ends = [(draw.choice(names[: i + 1]), b) for i, b in enumerate(names[1:])]
+    ends += [tuple(draw.sample(names, 2)) for _ in range(draw.randint(2, 4))]
+    links = {
+        f"{names[0]}{i}": {
+            "ends": list(pair),
+            "metric": draw.randint(1, 3),
+            "capacity": draw.randint(2, 8),
+            "delay": 1,
+        }
+        for i, pair in enumerate(ends)
+    }
+    demands = {}
+    for mesh, policy in (*meshes.items(), ("", {"priority": draw.randint(0, 3)})):
+        for i in range(draw.randint(1, 3)):
+            a, b = draw.choice(ordered)
+            demands[f"{names[0]}{mesh}{i}"] = {
+                "source": a,
+                "destination": b,
+                "rate": draw.randint(1, 6),
+                "priority": policy["priority"],
+                "attrs": {"mesh": mesh},
+            }
+    return links, demands
+
+
+def loss_question(meshes, *parts, cut):
+    links, demands = (
+        {k: v for x in column for k, v in x.items()}
+        for column in zip(*parts, strict=False)
+    )
+    clock = {k: v for k, v in CLOCK.items() if k in ("spf_delay", "controller_delay")}
+    question = {"type": "loss_over_time", "demands": "**", "horizon": HORIZON}
+    return {
+        "units": {"rate": "Gb/s", "time": "ms", "resolution": 1},
+        "network": {
+            "nodes": {
+                end: dict(FACTS) for link in links.values() for end in link["ends"]
+            },
+            "links": links,
+        },
+        "domains": {
+            "net": {
+                "nodes": "**",
+                **clock,
+                "controller_period": 100,
+                "forwarding": {"routing": "shortest_paths", "admission": "none"},
+                "meshes": {
+                    name: {
+                        "demands": {"match": {"attrs.mesh": name}},
+                        "count": policy["count"],
+                        **MESH,
+                    }
+                    for name, policy in meshes.items()
+                },
+            }
+        },
+        "demands": demands,
+        "failures": {"cut": {"links": cut, "effect": "down"}} if cut else {},
+        "questions": {"timed": question | ({"failures": "cut"} if cut else {})},
+    }
+
+
+def course(doc):
+    """The delivered rate of each demand from each instant at which it changes."""
+    result = run(
+        nm.build_model(doc), workers=1, time_outputs=TimeSelection(delivery=True)
+    )["timed"]
+    assert result.status == "answered", result.issues
+    course = {name: [] for name in doc["demands"]}
+    items = result.answer.studies[0].runs[-1].delivery
+    for item in sorted(items, key=lambda item: item["interval"]):
+        steps = course[item["leaf"]["demand"]]
+        if not steps or steps[-1][1] != item["delivered"]:
+            steps.append((item["interval"][0], item["delivered"]))
+    return course
+
+
+def test_a_failure_elsewhere_changes_nothing():
+    """Two parts without a link between them share the controller and its meshes."""
+    for seed in range(20):
+        draw = random.Random(seed)
+        meshes = {
+            f"m{i}": {
+                "priority": draw.randint(0, 2),
+                "count": draw.choice((1, 2, 3, {"up_to": 3})),
+            }
+            for i in range(3)
+        }
+        here, there = part(draw, "ABCD", meshes), part(draw, "KLMN", meshes)
+        cut = draw.choice(sorted(here[0]))
+        assert course(loss_question(meshes, here, there, cut=cut)) == {
+            **course(loss_question(meshes, here, cut=cut)),
+            **course(loss_question(meshes, there, cut=None)),
+        }, seed
