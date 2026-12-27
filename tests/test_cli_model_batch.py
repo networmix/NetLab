@@ -1256,6 +1256,34 @@ def test_inspect_names_the_option_that_fits_the_question(tmp_path, capsys):
 
 
 @pytest.mark.parametrize(
+    ("flags", "delivery", "recovery"),
+    [
+        (["--no-recovery"], True, False),
+        (["--no-delivery", "--recovery"], False, True),
+        (["--no-delivery", "--no-recovery"], False, False),
+    ],
+)
+def test_run_can_keep_less_from_a_time_question(tmp_path, flags, delivery, recovery):
+    source = Path("tests/data/models/timed_outage.yaml")
+    main(
+        [
+            "run",
+            str(source),
+            "--output-dir",
+            str(tmp_path),
+            "--question",
+            "timed",
+            *flags,
+        ]
+    )
+    record = netlab.read_run(tmp_path / "timed_outage.run.json")
+    assert record.time_outputs.delivery is delivery
+    assert record.time_outputs.recovery is recovery
+    (study,) = record["timed"].time_studies
+    assert study.worst_loss.amount == 4
+
+
+@pytest.mark.parametrize(
     ("flags", "message"),
     [
         (["--jobs", "0"], "--jobs requires a positive integer"),

@@ -20,7 +20,7 @@ netlab run tests/data/models/timed_outage.yaml --question timed --output-dir bui
 ```text
 timed_outage
   timed  lost 4 Gb, stable from 3 s
-         lost for 2 s
+         lost for 2 s, at most 2 Gb/s
   build/time/timed_outage.run.json
 ```
 
@@ -36,6 +36,20 @@ run several files, pass a directory to [`netlab
 run`](../README.md#run-and-build-models-from-the-command-line). A question without an
 answer, or a run that does not reach the end of its window, is saved with the reason,
 and the command exits with code 1.
+
+An ordinary model run keeps delivered traffic over time and the steps of routing
+recovery. This is the default for **Run** in the workspace, `netlab run` (including
+`--seeds`), and Python's `run_jobs` with `ModelJob(time_outputs=None)`. The record can
+show the loss chart, loss by period of convergence, and forwarding changes. Link
+loads over time and snapshots at specified instants are optional.
+
+To keep a smaller record, clear **Delivered traffic over time** or **Recovery steps**
+under **Run options** → **Keep in the results**. On the command line use
+`--no-delivery`, `--no-recovery`, or both. The loss of the whole run is still saved.
+A declared study or recipe build keeps the readings it selects. Set `delivery` and
+`recovery` under `study.time_outputs` in the file. Python's
+`ModelJob(time_outputs=TimeSelection())` keeps only the loss readings. The lower-level
+`run` call keeps the outputs requested with its own `time_outputs` argument.
 
 ## Read the loss line
 
@@ -67,9 +81,9 @@ The next line says how long traffic was lost:
 
 | Line | Meaning |
 | --- | --- |
-| `lost for 50 ms, at most 5 Gb/s` | The run recorded its delivery, as with `--loads`. The time is that in which any demand lost traffic, and the rate is the greatest of all demands together. |
+| `lost for 50 ms, at most 5 Gb/s` | The run recorded its delivery. The time is that in which any demand lost traffic, and the rate is the greatest of all demands together. |
 | `lost for 2 s` | Only one demand lost traffic. The answer has no rate, because the delivery was not recorded. |
-| `2 demands lost traffic, gold the longest: 15 s` | The answer has the time of each demand, but not which of the losses coincide. With `--loads` it has the time and the rate for all of them together. |
+| `2 demands lost traffic, gold the longest: 15 s` | The answer has the time of each demand. Recording delivery gives the time and the rate for all of them together. |
 
 `TimeRun.short_time` has the time of each demand.
 
@@ -215,18 +229,12 @@ failures start at time zero and last through the run. The question copies the de
 selection of the placement, with its wildcards, and offers these demands at constant
 rates.
 
-Without the third argument, one question follows every failure of the placement. It
-names the same failure policies, and if the placement draws its failures, it has the
-same `iterations` and `seed`. A failure that is drawn several times is simulated once:
+Without the third argument, as in `failure_over_time(model, "cut")`, one question follows
+every failure of the placement. It names the same failure policies, and if the placement
+draws its failures, it has the same `iterations` and `seed`. A failure that is drawn
+several times is simulated once.
 
-```python
-from netlab import failure_over_time
-
-proposal = failure_over_time(model, "cut")
-print(proposal.question, proposal.runs)
-```
-
-`runs` is the number of failures to simulate, and the time of the simulation grows with
+`runs` of the answer is the number of failures to simulate, and the time of the simulation grows with
 it. When the answers are in one record, `RunExplorer.failures` puts each run beside its
 static case, by what failed. `during` in a row, the loss before the new routes, needs the
 delivery, so run the model with `TimeSelection(delivery=True)`. If NetLab-Sim refuses one
@@ -253,8 +261,8 @@ routing, installation, controller and propagation are estimated to take, plus th
 for which forwarding must stay quiet. It is rounded up to a whole unit and is at least
 one second. With BGP the estimate allows a decision at each AS hop, and with Open/R it
 includes the timers for reporting a port and for withdrawing a route if the cut splits
-the network. A question with several failures runs for the longest estimate. A run that reaches its horizon before forwarding settles has the status
-`deadline_exceeded`.
+the network. A question with several failures runs for the longest estimate. A run that
+reaches its horizon before forwarding settles has the status `deadline_exceeded`.
 
 If a routing domain needs an `spf_delay` that the model does not state, the proposal has
 a change with `after=None`, and its entry in `times` has `required=True`. State the
@@ -452,7 +460,7 @@ netlab run tests/data/models/rollout.yaml --question nights --output-dir build/t
 ```text
 rollout
   nights  lost 3600 Gb, stable from 1 d 20 min
-          lost for 10 min
+          lost for 10 min, at most 6 Gb/s
           os: 4 done, ended at 1 d 20 min
             work  on    from    to          waited for
             os    S[1]  0 s     20 min
@@ -559,7 +567,7 @@ netlab run tests/data/models/release.yaml --question timed --output-dir build/ti
 ```text
 release
   timed  lost 40 Gb, stable from 150 s
-         lost for 10 s
+         lost for 10 s, at most 4 Gb/s
          release: closed at 140 s, 2 of 2 stages began (0 s, 80 s), sick 40 s (at most 1 of 4 targets, from 100 s), 1 of 4 targets affected: R[2]
          attrs.version: at most 2 values at once, 130 s; 40 on at most 4 of 4, 200 s; 41 on at most 2 of 4, 130 s
          install: 2 done, ended at 100 s
@@ -617,7 +625,9 @@ The command writes `drawn_time__seed3.run.json` and `drawn_time__seed4.run.json`
 the coordinates `{seed: 3}` and `{seed: 4}`. Only the selected time questions that are
 drawn get the new seed, as with NetLab-Model's `model.with_seed(question, seed)`. Other
 questions and maintenance gates do not change. Each drawn answer records its seed and
-the number of iterations.
+the number of iterations. With the default readings the command prints the duration
+and peak rate of loss for each seed. Both rows of this example say
+`lost for 4 s, at most 2 Gb/s`.
 
 `--seeds` is an option of `netlab run`. It needs a single model file, distinct
 nonnegative integers and at least one drawn time question among those selected.
