@@ -1880,12 +1880,19 @@ class Workspace:
 
     def preview_drawing(self, body: object, *, inspection: object = None) -> dict:
         """Draw a draft, or a new model that has no file yet, in a reader that stays."""
+        return self._read_draft(body, "drawing", {"row", "upto"}, inspection)
+
+    def preview_row(self, body: object, *, inspection: object = None) -> dict:
+        """Build one row of a draft, and refuse the draft if the row cannot be built."""
+        return self._read_draft(body, "validate", {"row"}, inspection)
+
+    def _read_draft(
+        self, body: object, operation: str, options: set[str], inspection: object
+    ) -> dict:
         from netlab import ModelJob
 
         named = isinstance(body, dict) and "id" in body
-        request = _body(
-            body, _DRAFT if named else {"text"}, _AUXILIARY | {"row", "upto"}
-        )
+        request = _body(body, _DRAFT if named else {"text"}, _AUXILIARY | options)
         data = _source_bytes(request["text"])
         row, upto = request.get("row", 0), request.get("upto")
         _index(row)
@@ -1918,7 +1925,7 @@ class Workspace:
                 )
             # The reader itself has a deadline, so the build needs no process of its own.
             return inspect(
-                "drawing",
+                operation,
                 data,
                 job,
                 inputs,

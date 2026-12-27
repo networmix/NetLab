@@ -99,6 +99,8 @@ export function createWork(host, app) {
       back = left() === "outline" || back;
       app.move({ select: `record:${address}`, ...wide.matches ? {} : { left: null } }, { replace: true });
     },
+    /** What NetLab refuses in a variant that is not on the screen, or null. */
+    refusedIn: (axis, option) => [...built].find(([at, issue]) => issue && desk.view.rows[at]?.coordinates[axis] === option)?.[1].message ?? null,
     /** Draws a variant of a comparison, with the other comparisons as they are. */
     showVariant(axis, option) {
       const { rows } = desk.view, wanted = { ...rows[row]?.coordinates, [axis]: option }, at = rows.findIndex(({ coordinates }) => Object.entries(wanted).every(([name, value]) => coordinates[name] === value));
@@ -140,10 +142,13 @@ export function createWork(host, app) {
   loadFields().then(found => { desk.schema = found; desk.repaint(); }, error => app.say(error.message));
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
+  let built = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
   const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file) }), {
     onWait: () => app.refresh(),
+    onRow(at, issue) { built.set(at, issue); if (issue) paint(); else app.refresh(); },
     onAnswer({ answer, issues: said }) {
       valid = !said;
+      built = new Map();
       refusals = said ?? [];
       if (answer) {
         const first = whole || !desk.view.nodes.length && !desk.view.places.length;
@@ -268,6 +273,15 @@ export function createWork(host, app) {
     return !valid || !desk.partial ? present() : { ...present(), valid: await check.refusal(source.text) === null };
   };
 
+  const rowName = at => { const { coordinates, name } = desk.view.rows[at]; return Object.values(coordinates).join(", ") || name; };
+  /** The state of the runs that are not on the screen. */
+  function variants() {
+    const all = desk.view.rows.length, bad = [...built].filter(([at, issue]) => issue && desk.view.rows[at]), left = all - 1 - built.size;
+    if (!valid || all < 2 || desk.partial) return [];
+    return [...bad.slice(0, 1).map(([at, issue]) => button(text.status.variant(rowName(at)), () => app.move({ row: at ? String(at) : null }, { replace: true }), { class: "quiet problem", title: issue.message })),
+      ...bad.length > 1 ? [element("span", { class: "problem" }, text.more(bad.length - 1))] : [], ...left > 0 ? [element("span", {}, text.status.built(built.size + 1, all))] : []];
+  }
+
   return {
     show,
     menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: visit => saveCopy(app, visit) }] : [],
@@ -288,6 +302,7 @@ export function createWork(host, app) {
       const said = valid ? [...counts, ...counts.length ? after : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
       return [...[...said, ...check.waiting ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one)),
+        ...variants(),
         valid && desk.view.warnings.length ? button(text.warnings.count(desk.view.warnings.length), () => showWarnings(desk.view.warnings, desk.view.source, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
         draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : ""];
     },

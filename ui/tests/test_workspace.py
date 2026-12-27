@@ -1099,6 +1099,16 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
             {"c": 2, "design": "large"},
         ]
         assert view["row"] == 3
+        assert workspace.preview_row({"text": text, "row": 1}) == {"study": True}
+        made = (
+            "physical: {A: {attrs.kind: metro}}\n"
+            "recipe: [{sites: {pops: $pops, dc_at: []}}]\n"
+            "study: {vars: {pops: [1, nothing]}}\n"
+        )
+        assert workspace.preview_drawing({"text": made})["rows"]
+        assert workspace.preview_row({"text": made, "row": 0})
+        with pytest.raises(WorkspaceError, match="pops"):
+            workspace.preview_row({"text": made, "row": 1})
     finally:
         workspace.close()
 
