@@ -108,10 +108,10 @@ edits, each run is saved to a new directory, and time questions with
   `netlab build` save to a new directory such as `results/fabric-1` and print its
   name. Before, they wrote to the current directory and replaced earlier files. A
   given `--output-dir` must not hold a record or plan with the same name.
-- **Study without metrics**: every file with a `study` section leaves a plan, from the
+- **Study without metrics**: every file that declares a study leaves a plan, from the
   command line, Python and the workspace. Before, a study without metrics left only its
   records. Its folder now opens as a study, `compare` says that it needs a report with
-  metrics, and `netlab diff` calls such a study unfinished if its plan is missing.
+  metrics, and `netlab diff` says if the plan of such a study is missing.
 - **`overwrite` in Python**: **BREAKING** `run_jobs` and `write_plan` no longer
   replace existing files. Pass `overwrite=True` to replace them.
 - **Settings of a run in Python**: **BREAKING** `run` and `ModelJob` take
@@ -306,6 +306,8 @@ edits, each run is saved to a new directory, and time questions with
 - **Variants with one label**: the number `20`, `20.0` and the text `"20"` in one axis
   shared a name, and links from Study to Tables opened the wrong rows or none. The
   screens now find a variant by its typed value and add the type where names coincide.
+- **`netlab diff` after a smaller grid**: the refusal of old records beside a new plan
+  names their files.
 - **Medians on the Study screen**: if a variant had no reading for a seed or a load,
   each median used the points of its own variant, so the variants were compared on
   different points. They now use the points that all variants have, as the text of a

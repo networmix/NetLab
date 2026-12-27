@@ -110,7 +110,9 @@ were already published stay on disk, and no plan is written.
 
 ## Read the results
 
-For each file with a study, `run` and `build` write `NAME.plan.json` beside the records.
+For each declared study, `run` and `build` write `NAME.plan.json` beside the records. A
+file declares a study if `vars` gives its rows coordinates or `study` has any other field.
+An empty section, `study: {}` or `study: {vars: {}}`, declares nothing and leaves no plan.
 It keeps the rows and what the study declares: the selected questions, the metrics, the
 baseline and the claims. The `Plan` line of the output gives its SHA-256. With metrics
 and a baseline the command then compares the rows, and `--jobs` also limits the number
@@ -175,6 +177,7 @@ completes the report with the names of the question and the failure study, or re
 original file, pass it as `source=`.
 
 To save the results, call `netlab.run_jobs(study.jobs, steps=study.steps)`. The batch
-contains a plan if the file has a `study`. Each job carries the path and the digest of
-the file, and the rows fail if the file has changed in the meantime. If you limited the
-inputs of the reader with `inputs=`, pass the same value to `run_jobs`.
+contains a plan if the file [declares a study](#read-the-results). Each job carries the
+path and the digest of the file, and the rows fail if the file has changed in the
+meantime. If you limited the inputs of the reader with `inputs=`, pass the same value to
+`run_jobs`.

@@ -336,7 +336,9 @@ and `results` are tuples of paths or documents, in order, and the worker loads t
 invalid argument of the whole call, or two rows with one name, raise an error before
 anything is saved. If only the inputs or settings of one row are bad, the row is saved
 as refused with its issues, and the others run. `batch.plan` has the jobs as they were
-run. If you pass a `report`, `batch.study` has the [plan of the study](study_plan.md).
+run. If you pass a `report`, or the jobs come from a file that [declares a
+study](study_file.md#read-the-results), `batch.study` has the [plan of the
+study](study_plan.md).
 
 `price_equipment=True` adds CAPEX and watts to the record, and `max_rows` changes the
 [row limit](cli.md#raise-the-row-limit) of the models that the row builds. `outputs`
@@ -1263,8 +1265,9 @@ the jobs and `rows` are `None`.
 
 [`read_study_file`](study_file.md#read-a-study-file-in-python) reads a model with a
 `recipe` or a `study` section. Its `jobs` are ordinary jobs, which you pass to
-`run_jobs` with `steps=study.steps`. If the file has a `study`, `batch.study` has the
-plan. The file and the inputs of its steps must not change until the rows are saved.
+`run_jobs` with `steps=study.steps`. If the file [declares a
+study](study_file.md#read-the-results), `batch.study` has the plan. The file and the
+inputs of its steps must not change until the rows are saved.
 
 ## Compose recipe steps
 

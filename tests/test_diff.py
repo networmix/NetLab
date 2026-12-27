@@ -13,6 +13,7 @@ import yaml
 import netlab
 from netlab._diff_text import diff_text
 from netlab.cli import main
+from netlab.study_file import read_study_file
 
 CAPACITY = Path(__file__).parents[1] / "docs/examples/study/capacity.yaml"
 
@@ -74,7 +75,8 @@ def test_diff_moved_reordered_partial_and_mixed_records(runs, capsys):
     first, second, _ = sorted(before.glob("*.run.json"))
     copyfile(first, partial / first.name)
     main(["diff", str(before), str(partial)])
-    assert "unfinished" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "(plan missing, expected count unknown, 1 record)" in printed
     (group,) = netlab.diff(before, partial)["groups"]
     assert group["after"]["unfinished"] and len(group["pairs"]) == 1
     copyfile(after / second.name, partial / second.name)
@@ -345,6 +347,21 @@ def test_cancel_active_read_cleans_up_staging(runs, monkeypatch, tmp_path):
     with pytest.raises(CancelledError):
         netlab.diff(before, after, cancel=stop)
     assert not list(tmp_path.glob("netlab-diff-*"))
+
+
+def test_records_that_a_new_plan_no_longer_has_are_named(runs):
+    before, _, _ = runs
+    folder = Path("shrunk")
+    source = Path("capacity.yaml")
+    source.write_text(CAPACITY.read_text())
+    main(["run", str(source), "--output-dir", str(folder)])
+    source.write_text(CAPACITY.read_text().replace("[8, 10, 16]", "[8, 10]"))
+    study = read_study_file(source, output_dir=folder)
+    batch = netlab.run_jobs(study.jobs, overwrite=True)
+    netlab.write_plan(folder / "capacity.plan.json", batch.study, overwrite=True)
+    refusal = "outside the plan capacity.plan.json: capacity-3.run.json$"
+    with pytest.raises(ValueError, match=refusal):
+        netlab.diff(before, folder)
 
 
 def test_a_study_without_metrics_has_a_plan(tmp_path, monkeypatch):

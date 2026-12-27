@@ -330,8 +330,9 @@ type, failure study and maintenance state. Rows without a partner are listed.
 The records must lie directly in the directory. `diff` checks them against the plan, and
 refuses the comparison if a planned record is missing or replaced, if two rows have the
 same coordinates, if a record is a link, or if the rows of a source come from different
-versions of it. A study without its plan is marked as unfinished, and the rows
-that it has are compared.
+versions of it. A record of the same source that its plan does not have, for example one
+left from a larger grid, is refused by name. For a study without its plan the report says
+`plan missing, expected count unknown` and compares the rows that are there.
 
 ### What the report shows
 

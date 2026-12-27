@@ -298,7 +298,7 @@ def _folder(
             _read_row, records[name], plans.get(name), parent, staging
         )
     grouped = defaultdict(list)
-    names = set()
+    written = {}
     for name, future in pending.items():
         if cancel is not None:
             while not future.done():
@@ -308,9 +308,9 @@ def _folder(
             row = future.result()
         except ProcessExpired as error:
             raise ValueError(f"{records[name]}: reader process died") from error
-        if row["row"] in names:
+        if row["row"] in written:
             raise ValueError(f"{folder}: duplicate row {row['row']!r}")
-        names.add(row["row"])
+        written[row["row"]] = name
         grouped[row["source"]["path"]].append(row)
     result = {}
     for path, rows in grouped.items():
@@ -318,8 +318,12 @@ def _folder(
         if filename in result:
             raise ValueError(f"{folder}: ambiguous source filename {filename}")
         first = rows[0]
-        if any(r["plan"] != first["plan"] for r in rows):
-            raise ValueError(f"{folder}: records outside the plan for {path}")
+        plan = next((r["plan"] for r in rows if r["plan"] is not None), None)
+        if outside := [written[r["row"]] for r in rows if r["plan"] != plan]:
+            raise ValueError(
+                f"{folder}: records of {path} outside the plan {plan}: "
+                + ", ".join(outside)
+            )
         if first["plan"] is None:
             check_screen_records(rows)
             files: Object = {}

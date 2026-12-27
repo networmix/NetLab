@@ -6,11 +6,12 @@ and adds a digest of each record when the record is published. With the saved pl
 or somebody else can later check that the records answer the declared study, and repeat
 the comparison.
 
-`netlab run` and `netlab build` write a plan for every file with a
-[study](study_file.md). A study without metrics has one too: it keeps the rows, their
-coordinates and the digests of the records, so that the folder opens as a study.
-`compare` then asks for a report with metrics, and its comparison is descriptive. This
-page describes how to write a plan from Python and what a comparison with it checks.
+`netlab run` and `netlab build` write a plan for every file that [declares a
+study](study_file.md#read-the-results). A study without metrics has one too: it keeps
+the rows, their coordinates and the digests of the records, so that the folder opens as
+a study. `compare` then asks for a report with metrics, and its comparison is
+descriptive. This page describes how to write a plan from Python and what a comparison
+with it checks.
 
 ## Save the study
 
