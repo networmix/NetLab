@@ -2,7 +2,7 @@
 const many = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 
 export const text = {
-  none: "No results", run: "Run", status: "Status", study: "Compare the variants", tables: "Tables", course: "Over time", questions: "Questions", question: "Question", answer: "Answer", failures: "Failures",
+  none: "No results", run: "Run", status: "Status", tables: "Tables", course: "Over time", questions: "Questions", question: "Question", answer: "Answer", failures: "Failures",
   states: { refused: "Refused", not_answered: "Not answered" },
   warnings: n => many(n, "warning"),
   kinds: { run: n => `Runs (${n})`, link: n => `Any one link (${n})`, node: n => `Any one node (${n})`, place: n => `Any one place (${n})`, cable: n => `Any one cable (${n})`, other: n => `Failures (${n})` },

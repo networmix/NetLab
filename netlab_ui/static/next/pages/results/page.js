@@ -147,7 +147,7 @@ export function mount(host, app) {
     if (!await visit(openRecord(app, host, record, visit))) return;
     const file = record ? await visit(app.files.find(record, visit)) : null;
     if (file?.kind !== "run") {
-      host.replaceChildren(...file?.kind === "plan" ? [element("nav", { class: "parts" }, element("a", { href: app.href("study", { record }) }, text.study), element("a", { href: app.href("tables", { record }) }, text.tables))] : [], runs());
+      host.replaceChildren(...file?.kind === "plan" ? [element("nav", { class: "parts" }, element("a", { href: app.href("tables", { record }) }, text.tables))] : [], runs());
       return;
     }
     draw(await visit.request("/screens/record", {
