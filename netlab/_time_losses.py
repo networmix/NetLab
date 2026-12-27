@@ -26,7 +26,7 @@ from ._losses import (
     _Traffic,
 )
 from ._run_course import routing_periods
-from ._time_failures import _changes, batch_change, failure_spans, unmasked_link_starts
+from ._time_failures import _changes, batch_change, failure_spans, unmasked_starts
 from .results import Quantity, _facts
 
 if TYPE_CHECKING:
@@ -205,10 +205,14 @@ class _Participants:
 class _Failures(_Participants):
     """Physical causes at an instant and causes that enter the current period."""
 
-    def __init__(self, run: TimeRun) -> None:
+    def __init__(
+        self, run: TimeRun, operations: _Operations, covered: Fraction
+    ) -> None:
         super().__init__()
         spans = failure_spans(run._row)
-        unmasked = unmasked_link_starts(run._row, run._owner_model, spans)
+        unmasked = unmasked_starts(
+            run._row, run._owner_model, spans, operations.down, covered
+        )
         self.values: dict[str, Mapping[str, object] | None] = {}
         self.mask_changes: dict[Fraction, list[tuple[str, int]]] = defaultdict(list)
         self.masked: Counter[str] = Counter()
@@ -285,6 +289,7 @@ class _Operations(_Participants):
     ) -> None:
         super().__init__()
         self.values: dict[str, Mapping[str, object]] = {}
+        self.down: list[tuple[Mapping[str, object], Fraction, Fraction]] = []
         if not has_operations(run):
             return
 
@@ -297,6 +302,7 @@ class _Operations(_Participants):
                     )
 
         running: dict[str, str] = {}
+        working_down: dict[str, tuple[Mapping[str, object], Fraction]] = {}
         campaigns: dict[str, tuple[str, ...]] = {}
         maintenance = run._owner_model.maintenance
         phases: dict[str, Sequence[Mapping[str, object]]] = {}
@@ -312,6 +318,9 @@ class _Operations(_Participants):
             subject = _identity((health, name, section, address))
             at = read_fraction(event["instant"])
             previous = running.get(subject)
+            target = operation_target(section, address)
+            if (down := working_down.pop(subject, None)) is not None:
+                self.down.append((*down, at))
             if kind == "task_start" and event.get("set"):
                 campaigns[subject] = tuple(
                     event.get(
@@ -327,11 +336,10 @@ class _Operations(_Participants):
                         maintenance.value("phases", maintenance.row(name)) or (),
                     )
                 program = phases[name]
-                action = (
-                    "drain"
-                    if program and "drain" in program[event.get("phase", 0)]
-                    else "work"
-                )
+                phase = program[event.get("phase", 0)] if program else {}
+                action = "drain" if "drain" in phase else "work"
+                if phase.get("effect") == "down":
+                    working_down[subject] = target, at
             else:
                 action = (
                     "undrain"
@@ -369,7 +377,7 @@ class _Operations(_Participants):
             key: dict[str, object] = {
                 "kind": action,
                 "name": name,
-                "target": operation_target(section, address),
+                "target": target,
             }
             if len(names) == 1:
                 key["campaign"] = names[0]
@@ -391,6 +399,9 @@ class _Operations(_Participants):
             elif traced[index] > at:
                 self.changes[at].append((identity, 1))
                 self.changes[traced[index]].append((identity, -1))
+        if working_down:
+            covered = run.covered[1].amount
+            self.down.extend((*down, covered) for down in working_down.values())
 
 
 def _unknown_bgp(recovery: Recovery | None) -> dict[Fraction, int]:
@@ -480,8 +491,8 @@ def time_losses(
     delivery = _delivery_changes(run, traffic, rows, by) if stop > first else {}
     leaves = len(run.leaves)
     rates = _Rates()
-    failures = _Failures(run)
     operations = _Operations(run, recovery)
+    failures = _Failures(run, operations, covered)
     operation_names = operations.values
     if merge_work_phases:
         # A Maintenance row is one task even if it includes several actions.

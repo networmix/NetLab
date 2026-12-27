@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from itertools import groupby
 from json import dumps
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
 from ._time_work import element_name
@@ -103,14 +106,54 @@ def failure_spans(row: Object) -> list[FailureSpan]:
     return found
 
 
-def unmasked_link_starts(
-    row: Object, model: Model, spans: Sequence[FailureSpan]
+def _same_element_starts(
+    spans: Sequence[FailureSpan],
+    work_down: Sequence[tuple[Mapping[str, object], Fraction, Fraction]],
+    covered: Fraction,
 ) -> dict[int, Fraction | None]:
-    """Find when a link failure starts acting after its endpoint recovers."""
+    """Find when earlier outages and work release the element of a new failure."""
+    intervals: list[tuple[Fraction, Fraction, str, str, int | None]] = [
+        (start, stop, dumps(element, sort_keys=True), "down", None)
+        for element, start, stop in work_down
+        if start < stop
+    ]
+    intervals.extend(
+        (
+            span.start,
+            covered if span.stop is None else span.stop,
+            dumps(span.cause["element"], sort_keys=True),
+            span.cause["effect"],
+            index,
+        )
+        for index, span in enumerate(spans)
+        if span.cause is not None
+    )
+    until: dict[tuple[str, str], Fraction] = defaultdict(Fraction)
+    starts: dict[int, Fraction | None] = {}
+    for at, batch in groupby(sorted(intervals, key=itemgetter(0)), key=itemgetter(0)):
+        simultaneous = list(batch)
+        for _, stop, element, effect, index in simultaneous:
+            release = max(until[element, effect], until[element, "down"])
+            if index is not None and release > at:
+                starts[index] = release if release < stop else None
+        for _, stop, element, effect, _ in simultaneous:
+            until[element, effect] = max(until[element, effect], stop)
+    return starts
+
+
+def unmasked_starts(
+    row: Object,
+    model: Model,
+    spans: Sequence[FailureSpan],
+    work_down: Sequence[tuple[Mapping[str, object], Fraction, Fraction]],
+    covered: Fraction,
+) -> dict[int, Fraction | None]:
+    """Find when a failure starts acting after an element or endpoint is released."""
     from netlab_model import read_fraction
 
+    starts = _same_element_starts(spans, work_down, covered)
     if not any(span.cause and "link" in span.cause["element"] for span in spans):
-        return {}
+        return starts
     down, drop = row["case"]["down"], row["case"]["drop"]
     states = {Fraction(0): (down, drop)}
     for event in row["events"]:
@@ -121,15 +164,24 @@ def unmasked_link_starts(
     instants = sorted(states)
     nodes = [set(states[at][0]["nodes"]) for at in instants]
     if not any(nodes):
-        return {}
+        return starts
 
-    starts: dict[int, Fraction | None] = {}
     links = model.links
     for index, span in enumerate(spans):
         if span.cause is None or "link" not in (element := span.cause["element"]):
             continue
-        after = bisect_left(instants, span.start)
-        if not after or not nodes[after - 1]:
+        start = starts.get(index, span.start)
+        if start is None:
+            continue
+        if start == span.start:
+            after = bisect_left(instants, start)
+            if not after:
+                continue
+            previous = after - 1
+        else:
+            previous = bisect_right(instants, start) - 1
+            after = previous + 1
+        if not nodes[previous]:
             continue
         ends = element.get("ends")
         if "to" in element:
@@ -141,7 +193,7 @@ def unmasked_link_starts(
             else int(links.link_rows([(name, *ends)])[0])
         )
         endpoints = {links.column(end).value_at(link) for end in ("end_a", "end_b")}
-        if not endpoints & nodes[after - 1] or not links.column("forwards").value_at(
+        if not endpoints & nodes[previous] or not links.column("forwards").value_at(
             link
         ):
             continue
