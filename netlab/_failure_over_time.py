@@ -582,11 +582,12 @@ def failure_over_time(
 def check_failure_over_time(model: Model, proposal: TimeQuestion) -> None:
     """Check a proposal in NetLab-Sim, including transient forwarding.
 
-    Pass the model used to make the proposal. A required SPF delay left
-    blank uses zero only during this check. Once the person fills it in,
-    prepare and check the proposal against the edited draft before saving.
-    An existing question is checked as the model has it, because other edits
-    can make the simulator refuse it. A refusal is raised as
+    Pass the model used to make the proposal. For a new question, a required
+    SPF delay left blank uses zero only during this check. Once the person
+    fills it in, prepare and check the proposal against the edited draft
+    before saving. An existing question is checked as the model has it,
+    because other edits can make the simulator refuse it. It is refused while
+    a required SPF delay is blank. A refusal is raised as
     `netlab_model.Refused`. The actual run reports whether forwarding settled
     within the horizon.
     """

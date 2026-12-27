@@ -356,6 +356,8 @@ def test_existing_question_reports_a_required_missing_spf(routing):
     assert proposal.exists and proposal.question == "timed" and proposal.changes == ()
     (spf,) = [fact for fact in proposal.times if fact.field == "spf_delay"]
     assert spf.value is None and not spf.stated and spf.required
+    with pytest.raises(Refused, match="Write spf_delay on 'net'"):
+        check_failure_over_time(model, proposal)
 
 
 def test_copies_the_demand_selection_written_in_a_rule():

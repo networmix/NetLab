@@ -47,11 +47,12 @@ and `after` for the value. In a grouped section, each group along the address
 contains another section of the same kind.
 
 Call `netlab.check_failure_over_time(model, proposal)` to check a proposal
-in NetLab-Sim before saving an edited model. A provisional check uses zero for a blank
-`spf_delay`. After filling in the delay in the draft, prepare and check the
-proposal again, then save the checked edits and run the named question. An
-existing matching question opens with its own timings and marks any required
-blank `spf_delay`. Fill it in before running that question.
+in NetLab-Sim before saving an edited model. While a new question has a blank
+`spf_delay`, its check is provisional and uses zero. After filling in the delay
+in the draft, prepare and check the proposal again, then save the checked edits
+and run the named question. An existing matching question opens with its own
+timings and marks any required blank `spf_delay`. The check refuses that question
+until the delay is filled in.
 
 The proposal lists the timing facts in the model's time unit, including
 router defaults and the selected horizon. Change timers in the model YAML.
