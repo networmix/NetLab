@@ -2495,6 +2495,7 @@ ACTIONS_MODEL = """\
 network: {nodes: {pod: {blueprint: Pod}}}
 domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
 demands: {d: {source: pod/leaf, destination: pod/spine, rate: 3, mode: combine}}
+failures: {cut: {links: pod/up, any: 1}}
 questions: {q: {type: placement, demands: d}}
 """
 ACTIONS_LIBRARY = """\
@@ -2505,6 +2506,12 @@ blueprints:
 """
 
 ACTIONS_OTHER = "network: {nodes: {a: {}}}\n"
+ACTIONS_NAMES = "network: {nodes: {a: {}, b: {}}}\n"
+ACTIONS_STEPS = """network: {nodes: {a: {}, b: {}}, links: {ab: {ends: [a, b], capacity: 10}}}
+recipe:
+  - add: {demands: {alpha: {source: a, destination: b, rate: 2}}}
+  - add: {demands: {beta: {source: b, destination: a, rate: 2}}}
+"""
 
 
 def check_model_actions(
@@ -2517,6 +2524,8 @@ def check_model_actions(
         (project / "m.yaml").write_text(ACTIONS_MODEL, encoding="utf-8")
         (project / "lib.yaml").write_text(ACTIONS_LIBRARY, encoding="utf-8")
         (project / "other.yaml").write_text(ACTIONS_OTHER, encoding="utf-8")
+        (project / "names.yaml").write_text(ACTIONS_NAMES, encoding="utf-8")
+        (project / "steps.yaml").write_text(ACTIONS_STEPS, encoding="utf-8")
         with workspace(
             browser,
             entrypoint,
@@ -2528,7 +2537,121 @@ def check_model_actions(
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             model_actions(page, project)
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-names-{width}-home",
+            project,
+            address="/next#/model?file=names.yaml&left=none&select=node:a",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_names(page, project / "names.yaml")
+            model_history(page, project / "steps.yaml")
     print("PASS actions of the model page at 1280 and 390 px", flush=True)
+
+
+def model_names(page: Page, file: Path) -> None:
+    """A card goes on under the new name of its object with what was typed since."""
+    held: list[Route] = []
+    holding = False
+
+    def keep(route: Route) -> None:
+        if holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    def wait_held() -> None:
+        for _ in range(WAIT // 50):
+            if held:
+                return
+            page.wait_for_timeout(50)
+        raise AssertionError("The page did not ask for a check")
+
+    page.route("**/api/v1/preview/drawing", keep)
+    save = page.locator("[data-action=save]")
+    status = page.locator("footer.status")
+    name = page.locator(".side").get_by_label("Name", exact=True)
+    marked = page.locator(".side .entry")
+    old = "a"
+    # The next name is typed while NetLab checks the change, or the text after it, and
+    # the answer comes after Tab or before it.
+    for new, changed, tab in (
+        ("c", False, True),
+        ("d", True, True),
+        ("e", True, False),
+    ):
+        expect(name).to_have_value(old)
+        expect(status).not_to_contain_text("Checking")
+        holding = True
+        name.fill(new)
+        name.press("Tab")
+        wait_held()
+        if changed:
+            held.pop(0).continue_()
+            wait_held()
+        name.fill("b")
+        if tab:
+            name.press("Tab")
+            expect(save).to_be_disabled()
+        holding = False
+        while held:
+            held.pop(0).continue_()
+        expect(status).not_to_contain_text("Checking")
+        expect(name).to_have_value("b")
+        if not tab:
+            name.press("Tab")
+        expect(marked).to_contain_text("b already exists.")
+        expect(save).to_be_disabled()
+        marked.get_by_role("button", name="Restore", exact=True).click()
+        expect(name).to_have_value(new)
+        # The check of a new text starts a moment after the change.
+        page.wait_for_timeout(300)
+        expect(status).not_to_contain_text("Checking")
+        with page.expect_response("**/api/v1/save"):
+            save.click()
+        expect(status).to_contain_text("Saved")
+        assert file.read_text(encoding="utf-8") == ACTIONS_NAMES.replace(
+            "a:", f"{new}:"
+        )
+        old = new
+
+
+def model_history(page: Page, file: Path) -> None:
+    """Undo first takes back what is not finished, so that no other record gets it."""
+    page.evaluate(
+        "location.hash = '#/model?file=steps.yaml&left=none&select=record:recipe/1'"
+    )
+    value = page.locator(".side textarea")
+    marked = page.locator(".side .entry")
+    undo = page.locator("[data-action=undo]")
+    status = page.locator("footer.status")
+    expect(value).to_have_value(re.compile("beta"))
+    unfinished = value.input_value().replace("beta", "gamma") + " {"
+    value.fill(unfinished)
+    value.press("Tab")
+    expect(marked).to_have_count(1)
+    page.get_by_role("button", name="Earlier", exact=True).click()
+    expect(page).to_have_url(re.compile("recipe/0$"))
+    expect(value).to_have_value(unfinished)
+    undo.click()
+    expect(marked).to_have_count(0)
+    expect(value).to_have_value(re.compile("beta"))
+    expect(status).to_contain_text("Not saved")
+    undo.click()
+    expect(value).to_have_value(re.compile("alpha"))
+    expect(marked).to_have_count(0)
+    expect(status).not_to_contain_text("Not saved")
+    assert file.read_text(encoding="utf-8") == ACTIONS_STEPS
+
+    # A file that is read again can have other records at the same addresses.
+    value.fill(unfinished)
+    value.press("Tab")
+    expect(marked).to_have_count(1)
+    page.locator("[data-action=file]").click()
+    page.get_by_role("menuitem", name="steps.yaml", exact=True).click()
+    expect(page.get_by_text("What you typed in")).to_be_visible()
+    expect(marked).to_have_count(0)
 
 
 def model_actions(page: Page, project: Path) -> None:
@@ -2656,6 +2779,13 @@ def model_actions(page: Page, project: Path) -> None:
     base = page.url.split("#", 1)[0]
     page.evaluate(
         "address => { location.hash = address; }",
+        "#/model?file=m.yaml&libraries=lib.yaml&left=none&select=record:failures/cut",
+    )
+    expect(page.locator(".side").get_by_label("Names", exact=True)).to_have_value(
+        "pod/up"
+    )
+    page.evaluate(
+        "address => { location.hash = address; }",
         "#/model?file=m.yaml&libraries=lib.yaml&left=none&select=record:demands/d",
     )
     rate = page.locator('.side [data-field$="/rate"] input').first
@@ -2680,6 +2810,45 @@ def model_actions(page: Page, project: Path) -> None:
     rate.fill("4")
     rate.press("Tab")
     expect(actions["run"]).to_be_enabled()
+
+    # A value that cannot be used stays in its field and holds Save, also when the
+    # panel is drawn again, until the person corrects it or takes it back.
+    written, before = file.read_text(encoding="utf-8"), len(sent)
+    marked = page.locator(".side .entry")
+    for back in ("Restore", "Escape"):
+        hold(drawing)
+        rate.fill("7")
+        rate.press("Tab")
+        wait_held()
+        rate.fill("1e")
+        if back == "Restore":
+            actions["save"].click()
+        page.keyboard.press("ControlOrMeta+s")
+        expect(marked).to_be_visible()
+        expect(rate).to_have_value("1e")
+        release()
+        expect(status).not_to_contain_text("Checking")
+        expect(rate).to_have_value("1e")
+        expect(marked).to_be_visible()
+        for action in actions.values():
+            expect(action).to_be_disabled()
+        page.locator("[data-action=file]").click()
+        expect(
+            page.get_by_role("menuitem", name="Save a copy", exact=True)
+        ).to_be_disabled()
+        page.keyboard.press("Escape")
+        assert len(sent) == before, sent[before:]
+        if back == "Restore":
+            marked.get_by_role("button", name=back, exact=True).click()
+        else:
+            rate.press(back)
+        expect(rate).to_have_value("7")
+        expect(marked).to_have_count(0)
+        expect(actions["save"]).to_be_enabled()
+        rate.fill("4")
+        rate.press("Tab")
+        expect(actions["run"]).to_be_enabled()
+    assert file.read_text(encoding="utf-8") == written
 
     hold(drawing)
     changed = ACTIONS_LIBRARY.replace("count: 2", "count: 1")
@@ -2716,6 +2885,39 @@ def model_actions(page: Page, project: Path) -> None:
     expect(actions["save"]).to_be_enabled()
     page.wait_for_timeout(300)
     assert sent[before:] == ["save"], sent[before:]
+
+    # A copy whose dialog is closed before the answer is made, and this file stays open.
+    written, copy = file.read_text(encoding="utf-8"), project / "copy.yaml"
+    page.locator("[data-action=file]").click()
+    page.get_by_role("menuitem", name="Save a copy", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Save a copy", exact=True)
+    dialog.get_by_role("textbox").fill(copy.name)
+    hold("/api/v1/save")
+    dialog.get_by_role("button", name="Save", exact=True).click()
+    wait_held()
+    if page.viewport_size["width"] > 1000:
+        page.keyboard.press("Escape")
+    else:
+        dialog.get_by_role("button", name="Cancel", exact=True).click()
+    expect(dialog).to_have_count(0)
+    release()
+    expect(page.locator(".notice")).to_contain_text("copy.yaml is saved")
+    expect(page).to_have_title(re.compile("^m.yaml"))
+    copied = copy.read_text(encoding="utf-8")
+    with page.expect_response("**/api/v1/save"):
+        actions["save"].click()
+    assert file.read_text(encoding="utf-8") == copied != written
+    rate.fill("8")
+    rate.press("Tab")
+    with page.expect_response("**/api/v1/save"):
+        page.keyboard.press("ControlOrMeta+s")
+    assert "rate: 8" in file.read_text(encoding="utf-8")
+    assert copy.read_text(encoding="utf-8") == copied
+    copy.unlink()
+    expect(actions["run"]).to_be_enabled()
+    rate.fill("9")
+    rate.press("Tab")
+    expect(actions["run"]).to_be_enabled()
 
     before = len(sent)
     actions["run"].evaluate("node => { node.click(); node.click(); }")

@@ -17,9 +17,9 @@ export function createSend({ request, draft, files, start }) {
   let renewing = null;
   /** An error that tells the person that nothing was sent. The code sets it apart from a refusal of the server. */
   const changed = () => Object.assign(new Error(text.changed), { code: "changed" });
-  /** What the action may send now. `own` is what it has changed itself, and `left` tells that its place has ended. */
-  function agreed(mine, left, own) {
-    if (mine.left) throw Object.assign(new Error(left), { code: "left" });
+  /** What the action may send now. `own` is what it has changed itself, `left` tells that its place has ended, and `place` is a dialog of its own. */
+  function agreed(mine, left, own, place) {
+    if (mine.left || place?.aborted) throw Object.assign(new Error(left), { code: "left" });
     if (!mine.still(own)) throw changed();
     return mine.answer;
   }
@@ -33,14 +33,17 @@ export function createSend({ request, draft, files, start }) {
   return {
     /**
      * Saves the text of an answer, where `mine` is what an action gets from `seen.act`. With `name` it makes a new file
-     * beside the open one. A checked text that the draft does not have yet is written into it first, and taken back when
+     * beside the open one, and the draft goes on in it unless `place`, the signal of the dialog that asked for the name,
+     * has ended before the answer. A checked text that the draft does not have yet is written into it first, and taken back when
      * the server refuses. Nothing is sent for a text that the file has already. A save goes on when the person opens another page. Resolves with { file, id, revision }.
      */
-    async save(mine, { name = null } = {}) {
+    async save(mine, { name = null, place = null } = {}) {
       const { text: checked, read } = agreed(mine, text.leftUnsaved), { text: before, file, id, revision, opening } = draft;
+      // This is about the draft alone, so it does not matter whether the person is still there.
+      const takeBack = () => { if (draft.opening === opening && draft.text === checked) draft.edit(before); };
       draft.edit(checked);
       if (name === null && !draft.changed) { mine.keep({ text: checked }); return { file, id, revision }; }
-      const allow = () => { agreed(mine, text.leftUnsaved, { text: checked }); };
+      const allow = () => { agreed(mine, text.leftUnsaved, { text: checked }, place); };
       try {
         const saved = await draft.save(async () => {
           if (name === null) {
@@ -50,15 +53,14 @@ export function createSend({ request, draft, files, start }) {
           const made = await request("/save", { name, text: checked, new_model_prefix: files.project.new_model_prefix, check: false }, { allow });
           await files.refresh({ request });
           return { file: files.pathOf(made), id: made.id, revision: made.revision };
-        });
-        mine.keep({ text: checked, id: saved.id, revision: saved.revision });
+        }, place);
+        if (place?.aborted) takeBack(); else mine.keep({ text: checked, id: saved.id, revision: saved.revision });
         if (name === null && files.project?.launch_file?.name === file) {
           renewing = files.refresh({ request }).catch(() => {});
         }
         return saved;
       } catch (error) {
-        // This is about the draft alone, so it does not matter whether the person is still there.
-        if (draft.opening === opening && draft.text === checked) draft.edit(before);
+        takeBack();
         throw error;
       }
     },

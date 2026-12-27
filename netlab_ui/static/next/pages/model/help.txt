@@ -4,10 +4,11 @@
 - The panel on the right has the properties of what is selected.
 - The text in the YAML tab and the screen are the same file. A change on one side is seen on the other, and comments and the order of the file stay.
 ## Changes and mistakes
-- Undo and Redo in the header work for every change, on the map, in the panel and in the text.
+- Undo and Redo in the header work for every change, on the map, in the panel and in the text. If a field of the panel is not finished, they first take back what you typed there.
 - Deleting something also deletes what cannot be without it, for example the links of a node and the demands that name it. The button says what else goes, and Undo brings all of it back.
 - `⋯` beside a field removes its value, varies it between runs or shows its line.
 - When NetLab refuses a value, the problem is written at the field, and the part in the outline gets a red mark. The network from before the refused step stays on the screen.
+- A value that cannot be used, such as an unfinished number, stays in its field with the reason. Save and Run wait until you correct it or press Restore.
 - A model with errors can be saved but not run.
 - “To check” in the status line counts settings that are allowed but look like a slip: a platform that is too small for its links, a node that sends more than its links carry, a largest power below the typical power, or a cable shorter than the way between its ends. They do not stop a run.
 - Run saves the model first. Save a copy in the file menu keeps the present file and goes on in a new one.

@@ -12,6 +12,7 @@ import { deleteLabel } from "../../editing/text.js";
 import { studyFields } from "./compare.js";
 import { createLists } from "./lists.js";
 import { mix, whatFails } from "./failures.js";
+import { entry } from "./entry.js";
 import { clean, unitChoices, unused } from "./parts.js";
 import { askTimes } from "./times.js";
 import { choice, control, raw } from "./values.js";
@@ -31,7 +32,7 @@ export function createRecord(desk) {
   const wanted = path => { const key = path.join("/"); if (!asked.has(key)) asked.set(key, new Set()); return asked.get(key); };
 
   /** What a field can name, by the name of the field. */
-  function namesFor(spec) {
+  function namesFor({ name, types: [type] = [] }) {
     const { view } = desk, draft = read(), section = one => Object.keys(draft.section(one)), nodes = () => view.nodes.map(one => one.id);
     const all = {
       location: () => view.places.map(one => one.id), nodes, source: nodes, destination: nodes, links: () => [...new Set(view.links.map(one => one.id))],
@@ -40,8 +41,8 @@ export function createRecord(desk) {
       ...Object.fromEntries(["failure_study", "max_scale_study", "time_study"].map(one => [one, () => section("failures")])), shared_through: () => ["start", ...(draft.value(["recipe"]) ?? []).map(one => stepOf(one).name)],
       campaign: () => section("campaigns"), maintenance_plan: () => section("maintenance"), health_policy: () => section("health"), component: () => section("components"), blueprint: () => section("blueprints"), campaigns: () => section("campaigns"), maintenance: () => section("maintenance"),
       scale: () => view.questions.filter(one => one.type === "max_scale").map(one => one.name),
-    }[spec.name];
-    const { metros, dcs, ...rest } = sitesOf(view), [type] = spec.types;
+    }[name];
+    const { metros, dcs, ...rest } = sitesOf(view);
     const made = { file: () => desk.files().map(one => one.name), metros: () => view.places.filter(one => metros.includes(one.id)).map(one => [one.id, one.label ?? one.id]), power: () => dcs, matrix: () => [...new Set(["default", ...view.demands.map(one => one.name.split("/")[0])])], design: () => [...designs, ...section("blueprints")], cards: () => section("components") }[type];
     if (rest[type]) return { rows: rest[type], choices: section("components") };
     return (made ?? all)?.() ?? [];
@@ -69,7 +70,7 @@ export function createRecord(desk) {
 
   /** The name of a field, its control, and what else can be done with it. */
   function row(spec, path, value, set = next => put(path, next)) {
-    const one = (now, change) => control(spec, now, change, namesFor(spec)), node = desk.compare.varied(value, (now, change) => one(now, next => { if (next === undefined) desk.repaint(); else change(next); })) ?? one(value, set), unit = unitFor(spec, path), problems = desk.problems(path);
+    const one = (now, change) => control(spec, now, change, namesFor(spec)), node = desk.compare.varied(value, (now, change) => one(now, next => next === undefined ? words.needValue : change(next))) ?? one(value, set), unit = unitFor(spec, path), problems = desk.problems(path);
     const name = tip(element("span", { class: "name" }, spec.label), spec.about ?? "", { lines: spec.standard == null ? [] : [[words.default, String(spec.standard)]] });
     const more = value === undefined ? "" : button("⋯", event => choose(event.currentTarget, spec.label, [
       ...spec.needed ? [] : [[words.reset, () => set(undefined)]], [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).key.range[0]))], ...desk.compare.items(path, value, spec.label, spec.types),
@@ -123,27 +124,30 @@ export function createRecord(desk) {
   }
 
   function title(path, taken) {
-    const [section, name] = path, node = input({ value: name, class: "title", "aria-label": text.place.name }), say = said => { node.setCustomValidity(said); node.reportValidity(); };
-    node.addEventListener("input", () => node.setCustomValidity(""));
-    node.addEventListener("change", () => {
+    const [section, name] = path, node = input({ value: name, class: "title", "aria-label": text.place.name });
+    return entry(node, () => {
       const next = clean(node.value);
-      if (next === name) { node.value = name; return; }
-      if (!next || taken.includes(next)) { say(next ? text.taken(next) : text.needName); return; }
+      if (next === name) { node.value = name; return null; }
+      if (!next || taken.includes(next)) return next ? text.taken(next) : text.needName;
       let lines = [];
       desk.edit(draft => { lines = renameRecord(draft, path, next); });
-      if (lines.length) say(text.mixed(name, text.list(lines.map(String)))); else desk.select({ kind: "record", address: `${section}/${next}` });
+      if (lines.length) return text.mixed(name, text.list(lines.map(String)));
+      desk.follow({ kind: "record", address: `${section}/${next}` });
+      return null;
     });
-    return node;
   }
+
+  /** A record as one text, when it has no fields of its own. */
+  const whole = (value, set) => { const node = raw(value, set); node.setAttribute("aria-label", words.value); return node; };
 
   /** The panel of a step. The drawing shows the network right after it. */
   function step(path) {
     const [, at] = path, recipe = read().value(["recipe"]), entry = Array.isArray(recipe) ? recipe[at] : null;
     if (!entry) return null;
     const spec = stepOf(entry), inner = [...path, spec.name], value = entry[spec.name] ?? {};
-    const move = to => { desk.edit(draft => draft.shift(["recipe"], at, to)); desk.select({ kind: "record", address: `recipe/${to}` }); };
+    const move = to => { desk.edit(draft => draft.shift(["recipe"], at, to)); desk.follow({ kind: "record", address: `recipe/${to}` }); };
     return [element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
-      ...spec.fields.length && isMap(value) ? fields(fieldsFor(spec, value), inner, value) : [raw(value, next => put(inner, next ?? {}))],
+      ...spec.fields.length && isMap(value) ? fields(fieldsFor(spec, value), inner, value) : [whole(value, next => put(inner, next ?? {}))],
       element("div", { class: "buttons" },
         button(words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))),
         button(words.earlier, () => move(at - 1), { disabled: at === 0 ? "" : null }), button(words.later, () => move(at + 1), { disabled: at === recipe.length - 1 ? "" : null }),
@@ -202,7 +206,7 @@ export function createRecord(desk) {
       const inner = section === "vars" ? [row({ name: path[1], label: words.value, types: ["any"], allowed: [] }, path, value)]
         : section === "failures" && Array.isArray(value.modes) ? mix(path, value, { put, desk, names: namesFor })
         : section === "failures" && isMap(value) ? [...whatFails(value, change, { names: namesFor }), ...fields(all().map(one => ({ ...one, common: false })), path, value, { hide: ["nodes", "links", "physical", "domains", "match", "any"] })]
-        : kind && isMap(value) && section !== "blueprints" ? fields(all(), path, value) : [raw(value, change)];
+        : kind && isMap(value) && section !== "blueprints" ? fields(all(), path, value) : [whole(value, change)];
       return [named ? tip(element("small", { class: "kind" }, said), about ?? "") : "", head, ...inner, buttons(path, value)];
     },
   };

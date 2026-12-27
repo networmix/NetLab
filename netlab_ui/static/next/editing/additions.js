@@ -95,7 +95,7 @@ export function addStep(draft, view, { spec, steps, files = [], sites = {}, own 
     values.dc_power = Object.fromEntries((sites.dcs ?? []).map(name => [name, power]));
   }
   // Variants with different roles leave some of the equipment unused.
-  if (spec.name === "equipment" && recipe.some(one => /^\$/.test(one.wiring?.pop))) values.unused = "allow";
+  if (spec.name === "equipment" && recipe.some(one => /^\$/.test(one.wiring?.pop))) values.unused_names = "allow";
   const matrix = spec.name === "sizing" ? demandSet(view) : null;
   if (matrix && matrix !== "default") values.matrix = matrix;
   const order = steps.map(one => one.name), rank = order.indexOf(spec.name);

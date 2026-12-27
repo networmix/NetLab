@@ -9,6 +9,7 @@ import { cableName, linksOver, parts, routeAround, setRoute } from "../../editin
 import { changeLabel, deleteLabel } from "../../editing/text.js";
 import { number } from "../../editing/yaml.js";
 import { described } from "../../editing/copies.js";
+import { entry } from "./entry.js";
 import { routeOptions } from "./forms.js";
 import { amount, clean, recordsOf } from "./parts.js";
 import { text } from "./text.js";
@@ -16,15 +17,22 @@ import { text } from "./text.js";
 const some = (all, most = 8) => `${all.slice(0, most).join(", ")}${all.length > most ? ` ${text.more(all.length - most)}` : ""}`;
 const shown = value => value == null ? "" : Array.isArray(value) ? value.join(" / ") : String(value);
 
+/** The path in the drawing that a place or a node has once it has another name. */
+export const renamed = ({ kind, path }, name) => [...path.slice(0, -1), kind === "place" ? `>${name}` : name];
+
 export function createCard(desk) {
   const { forms } = desk, read = () => desk.source.draft, inCopy = id => copyOf(desk.view, read(), id);
   const place = id => desk.map.index.byName.get(id).place;
   const lineButton = one => !(one?.line > 0) || one.source !== desk.view.source ? "" : button(text.status.line(one.line), () => desk.reveal(one.line));
 
-  /** A field with a number. Nothing changes when `accepts` refuses what a person typed. */
-  function numberField(label, value, accepts, change, { unit, locked } = {}) {
+  /** Makes a change of a control, or lets it wait while the records of its card have other addresses in the text already. */
+  const current = change => { const from = desk.view; return (...more) => desk.outdated(from) ? text.wait : change(...more); };
+
+  /** A field with a number. Nothing changes when `accepts` refuses what a person typed, and then `bad` says why. */
+  function numberField(label, value, accepts, change, { unit, locked, bad = text.needNumber } = {}) {
     const node = input({ value: locked && typeof value === "number" ? value.toLocaleString("en-US") : shown(value), inputmode: "decimal", "aria-label": label, readonly: locked ? "" : null });
-    node.addEventListener("change", () => { const typed = amount(node.value); if (accepts(typed)) change(typed); else node.value = shown(value); });
+    const put = current(change);
+    entry(node, () => { const typed = amount(node.value); return accepts(typed) ? put(typed) : bad; });
     return field(label, node, null, unit ? element("span", {}, unit) : undefined);
   }
 
@@ -33,9 +41,8 @@ export function createCard(desk) {
     const value = path ? read().value([...path, name]) : null;
     if (value === null || !desk.editable) return node;
     const each = desk.compare.varied(value, (now, set) => {
-      const box = input({ value: shown(now), inputmode: "decimal", "aria-label": label });
-      box.addEventListener("change", () => { const typed = amount(box.value); if (typed >= 0) set(typed); else box.value = shown(now); });
-      return box;
+      const box = input({ value: shown(now), inputmode: "decimal", "aria-label": label }), put = current(set);
+      return entry(box, () => { const typed = amount(box.value); return typed >= 0 ? put(typed) : text.needZero; });
     });
     const items = desk.compare.items([...path, name], value, label);
     if (!items.length) return node;
@@ -56,25 +63,26 @@ export function createCard(desk) {
   function title(item) {
     const path = recordOf(item), old = path && String(path.at(-1)).replace(/\[.*$/, "");
     if (!path || /[$*]/.test(old)) return element("h3", {}, item.name);
-    const node = input({ value: old, class: "title", "aria-label": text.place.name }), say = said => { node.setCustomValidity(said); node.reportValidity(); };
-    node.addEventListener("input", () => node.setCustomValidity(""));
-    node.addEventListener("change", async () => {
+    const node = input({ value: old, class: "title", "aria-label": text.place.name }), change = current(rename);
+    let now = old;  // The name in the text, which this card can be behind of.
+    function rename(name) {
+      const make = (draft, own) => { const lines = renameRecord(draft, own, name); return lines.length ? { problem: text.mixed(old, text.list(lines.map(String))) } : null; };
+      const copy = path[0] === "blueprints" ? inCopy(item.nodes[0].id) : null, to = renamed(item, name), all = draft => make(draft, path);
+      return copy ? forms.scope(copy, { all, only: draft => make(draft, [...separate(draft, copy).inside, ...path.slice(2)]), apart: true, renamed: to }) : desk.change(all, { renamed: to });
+    }
+    return entry(node, () => {
       const name = clean(node.value), others = Object.keys(read().value(path.slice(0, -1)) ?? {}).map(one => one.replace(/\[.*$/, ""));
-      if (name === old) { node.value = old; return; }
-      if (!name || others.includes(name)) { say(name ? text.taken(name) : text.needName); return; }
-      const rename = (draft, own) => { const lines = renameRecord(draft, own, name); return lines.length ? { problem: text.mixed(old, text.list(lines.map(String))) } : null; };
-      const copy = path[0] === "blueprints" ? inCopy(item.nodes[0].id) : null;
-      if (copy) { forms.scope(copy, { all: draft => rename(draft, path), only: draft => rename(draft, [...separate(draft, copy).inside, ...path.slice(2)]), apart: true }); return; }
-      const said = await desk.change(draft => rename(draft, path), { kind: item.kind === "place" ? "physical" : "node", address: [...item.path.slice(0, -1), name].map(step => step.replace(/^>/, "")).join("/") });
-      if (said) say(said);
+      if (name === now) { node.value = now; return null; }
+      if (!name || others.includes(name)) return name ? text.taken(name) : text.needName;
+      const said = change(name);
+      return said.then ? said.then(answer => { if (answer === null) now = name; return answer; }) : said;
     });
-    return node;
   }
 
   /** The button that deletes records with everything that cannot be without them. */
   function remove(kind, paths, count) {
     const found = removal(read(), desk.view, paths);
-    return button(deleteLabel(kind, found, count), () => desk.edit(draft => { removal(draft, desk.view, paths).remove(); }), { class: "danger" });
+    return button(deleteLabel(kind, found, count), () => desk.edit(draft => { removal(draft, desk.view, paths).remove(); }, { apart: true }), { class: "danger" });
   }
   const unique = paths => [...new Map(paths.map(path => [path.join("|"), path])).values()];
 
@@ -97,7 +105,7 @@ export function createCard(desk) {
     const copy = paths[0][0] === "blueprints" && inCopy(item.nodes[0].id);
     if (!copy || !paths.every(path => path[1] === copy.template)) return lineButton(item.nodes[0]);
     const found = removal(read(), desk.view, paths);
-    return button(deleteLabel("nodes", found, found.nodes.length), () => forms.scope(copy, {
+    return button(deleteLabel("nodes", found, found.nodes.length), () => forms.ask(copy, {
       all: draft => { removal(draft, desk.view, paths).remove(); },
       only: draft => { const apart = separate(draft, copy); draft.takeOut(removedInside(draft, apart, paths)); },
       apart: true,
@@ -116,18 +124,18 @@ export function createCard(desk) {
     else if (links.length) made.push(element("p", {}, `${text.status.links(links.length)}: ${some(links.map(link => link.a === node.id ? link.b : link.a))}`));
     if (item.kind === "node" && node.own && view.places.length) {
       const choice = select([...node.place ? [] : [["", text.node.none]], ...view.places.map(one => [one.id, one.id])], node.place ?? "");
-      choice.addEventListener("change", () => forms.move(node, choice.value));
+      entry(choice, current(() => forms.move(node, choice.value)));
       made.push(field(text.node.place, choice));
     }
     if (item.nodes.length) {
       const held = [...new Set(item.nodes.map(one => one.asn ?? null))], one = held.length === 1 ? held[0] : null, known = forms.systems();
       const choice = select([...one === null ? [["", held.length > 1 ? text.as.several : text.as.none]] : [], ...known.map(asn => [String(asn), text.as.name(asn)]), ["new", `${text.as.add}…`]], one === null ? "" : String(one));
-      choice.addEventListener("change", () => { if (choice.value === "new") forms.newSystem(item.nodes); else forms.setSystem(item.nodes, Number(choice.value)); });
+      entry(choice, current(() => choice.value === "new" ? forms.newSystem(item.nodes) : forms.setSystem(item.nodes, Number(choice.value))));
       made.push(field(text.as.title, choice));
     }
     const path = item.kind !== "place" && new Set(item.nodes.map(one => one.path?.join("|"))).size === 1 ? node.path : null;
     if (path?.length >= 3 && path.at(-2) === "nodes" && (item.copies > 1 || item.kind === "node" && !/\]$/.test(node.id)) && !String(path.at(-1)).includes("[")) {
-      made.push(numberField(text.copies, item.nodes.length, value => Number.isInteger(value) && value > 0, value => forms.changeNumber(node.id, path, "count", value)));
+      made.push(numberField(text.copies, item.nodes.length, value => Number.isInteger(value) && value > 0, value => forms.changeNumber(node.id, path, "count", value), { bad: text.needCount }));
     }
     const others = desk.map.level.items.filter(other => other !== item && other.nodes.length);
     if (item.nodes.length && others.length && others.length <= 300) {
@@ -140,7 +148,7 @@ export function createCard(desk) {
     return [...made, element("div", { class: "buttons" },
       item.inner ? button(text.place.open, () => desk.go(opened(desk.map.index, item.path))) : "",
       item.kind === "place" && node ? button(text.copy.go, () => forms.copyPlace(item)) : "",
-      shared ? button(text.copy.separate, () => desk.edit(draft => { separate(draft, copy); }), { title: text.copy.apart(copy.holder.id) }) : "",
+      shared ? button(text.copy.separate, () => desk.edit(draft => { separate(draft, copy); }, { apart: true }), { title: text.copy.apart(copy.holder.id) }) : "",
       removeItem(item))];
   }
 
@@ -174,11 +182,11 @@ export function createCard(desk) {
     return [element("h3", {}, text.link.between(a.name, b.name)), ...records.slice(0, 12).map(({ path, links: mine }) => {
       const [link] = mine, copy = path?.[0] === "blueprints" ? inCopy(link.a) : null, all = path ? described(view, path).links : [], whole = path?.[0] === "network" && all.length === mine.length;
       const change = (name, value) => forms.changeNumber(link.a, path, name, value), single = (name, value) => { const values = new Set(mine.map(one => shown(one[name]))); return values.size === 1 ? value : null; };
-      return element("fieldset", {}, element("legend", {}, mine.length > 1 ? `${link.id}, ${text.status.links(mine.length)}` : text.link.between(link.a, link.b)),
+      return element("fieldset", { "data-record": path?.slice(2).join("/") }, element("legend", {}, mine.length > 1 ? `${link.id}, ${text.status.links(mine.length)}` : text.link.between(link.a, link.b)),
         all.length > mine.length && !copy ? element("p", { class: "note" }, changeLabel({ links: all })) : "",
         element("div", { class: "pair" },
           variedField(text.link.capacity, path, "capacity", numberField(text.link.capacity, single("capacity", link.capacity), value => value > 0, value => change("capacity", value), { unit: view.units.rate, locked: !canState(path, "capacity", copy, link.capacity) }), view.units.rate),
-          variedField(text.link.delay, path, "delay", numberField(text.link.delay, single("delay", link.delay), value => value >= 0, value => change("delay", value), { unit: view.units.time, locked: !canState(path, "delay", copy, link.delay) }), view.units.time)),
+          variedField(text.link.delay, path, "delay", numberField(text.link.delay, single("delay", link.delay), value => value >= 0, value => change("delay", value), { unit: view.units.time, locked: !canState(path, "delay", copy, link.delay), bad: text.needZero }), view.units.time)),
         route(path, mine), whole ? remove("links", [path], mine.length) : lineButton(link));
     }), records.length > 12 ? element("p", {}, text.more(records.length - 12)) : ""];
   }

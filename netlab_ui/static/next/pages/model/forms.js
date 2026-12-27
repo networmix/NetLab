@@ -23,13 +23,20 @@ export function routeName(way) {
 export const routeOptions = ways => ways.map((way, i) => [String(i), routeName(way)]);
 
 export function createForms(desk) {
-  let open = null, asking = false;  // Whether the open form is about a value that stands in a field of the panel.
+  let open = null, settle = null;  // What waits for the end of the open form.
   const cancel = () => button(text.cancel, leave);
-  function close() { open?.remove(); open = null; asking = false; desk.app.refresh(); }
+  /** Ends the open form: with null when its change is made, with false when the person has gone back, else with the reason. */
+  function close(said = text.moved) {
+    const end = settle;
+    open?.remove();
+    open = settle = null;
+    end?.(said);
+    desk.app.refresh();
+  }
   /** Closes a form without its change. The field that opened it shows the value of the model again. */
-  function leave() { close(); desk.repaint(); }
+  const leave = () => close(false);
 
-  /** Opens a form beside a point of the drawing, or in its corner. */
+  /** Opens a form beside a point of the drawing, or in its corner. Resolves as `close` says. */
   function show(node, point) {
     close();
     open = node;
@@ -39,6 +46,7 @@ export function createForms(desk) {
     node.style.top = `${Math.max(8, Math.min(canvas.clientHeight - node.offsetHeight - 8, y - 30))}px`;
     node.addEventListener("keydown", event => { if (event.key === "Escape") { event.stopPropagation(); leave(); } });
     (node.querySelector("[data-first]") ?? node.querySelector("input, select, button"))?.focus();
+    return new Promise(done => { settle = done; });
   }
   const popup = (title, children, submit, action, className = "popup", ready = undefined) => form(className, [title ? element("h3", {}, title) : "", ...children], submit, [cancel()], action, ready);
   const note = said => element("p", { class: "note" }, said);
@@ -48,29 +56,36 @@ export function createForms(desk) {
     show(element("div", { class: "popup", role: "alert" }, element("p", {}, said), element("div", { class: "buttons" }, button(text.close, leave))));
   }
 
-  /** Asks whether a change goes to one copy of a blueprint or to all, and makes it. A single copy needs no question. */
-  async function scope(copy, { all, only, keeps = [], apart = false }) {
-    if (copy.all.length < 2) { const said = await desk.change(all); if (said) refused(said); return; }
+  /**
+   * Asks whether a change goes to one copy of a blueprint or to all, and makes it. A single copy needs no question.
+   * Resolves with why it is not possible, with false when the person has gone back, and with null when it is made.
+   */
+  function scope(copy, { all, only, keeps = [], apart = false, renamed = null }) {
+    if (copy.all.length < 2) return desk.change(all, { renamed });
     const words = text.copy, choice = (value, label, help) => element("label", { class: "choice" }, element("input", { type: "radio", name: "scope", value, checked: value === "all" ? "" : null }),
       element("span", {}, label, help ? element("small", {}, help) : ""));
     const node = popup(words.scope, [choice("all", words.all(copy.all.length), keeps.length ? words.keeps(text.list(keeps)) : null),
       copy.alone ? choice("only", words.only(copy.holder.id), apart ? words.apart(copy.holder.id) : null) : ""], text.change,
-    () => desk.change(node.querySelector("[name=scope]:checked").value === "all" ? all : only));
-    show(node);
-    asking = true;
-    desk.app.refresh();
+    () => { const every = node.querySelector("[name=scope]:checked").value === "all"; return desk.change(every ? all : only, { renamed, apart: apart && !every }); });
+    return show(node);
+  }
+  /** The same for a button, which has no place for a refusal. */
+  async function ask(copy, change) {
+    if (copy.all.length > 1) { scope(copy, change); return; }
+    const said = await desk.change(change.all);
+    if (said) refused(said);
   }
 
-  /** Changes a number of a record, after a question when the record stands in a blueprint. */
+  /** Changes a number of a record, after a question when the record stands in a blueprint. Says the same as `scope`. */
   function changeNumber(id, path, name, value) {
     const copy = path[0] === "blueprints" ? copyOf(desk.view, desk.source.draft, id) : null;
-    if (!copy) { desk.edit(draft => draft.set([...path, name], number(value))); return; }
+    if (!copy) { desk.edit(draft => draft.set([...path, name], number(value))); return null; }
     const direct = path.length === 4;  // A record inside a holder of the blueprint cannot be a parameter of the copy.
     const inOne = draft => {
       if (direct) setInCopy(draft, { copy, path, field: name, value, only: true });
       else draft.set([...separate(draft, copy).inside, ...path.slice(2), name], number(value));
     };
-    scope(copy, { all: draft => { setInCopy(draft, { copy, path, field: name, value, only: false }); }, only: inOne, keeps: direct ? keepers(desk.view, desk.source.draft, copy, path, name) : [], apart: !direct });
+    return scope(copy, { all: draft => { setInCopy(draft, { copy, path, field: name, value, only: false }); }, only: inOne, keeps: direct ? keepers(desk.view, desk.source.draft, copy, path, name) : [], apart: !direct });
   }
 
   function newPlace(spot, city) {
@@ -100,7 +115,7 @@ export function createForms(desk) {
     if ([...view.nodes, ...view.holders].some(one => one.id === [...steps, name].join("/"))) return text.taken(name);
     const holder = view.holders.find(one => one.id === steps.join("/")), copy = holder && copyOf(view, draft, holder.id);
     if (copy?.holder === holder && holder) {
-      scope(copy, { all: one => one.add([...copy.inside, "nodes"], name, "{}"), only: one => one.add([...separate(one, copy).inside, "nodes"], name, "{}"), apart: true });
+      ask(copy, { all: one => one.add([...copy.inside, "nodes"], name, "{}"), only: one => one.add([...separate(one, copy).inside, "nodes"], name, "{}"), apart: true });
     } else if (holder?.own) desk.edit(one => one.add([...holder.path, "nodes"], name, "{}"));
     else desk.edit(one => changes.node(one, { name, place: at.filter(step => step[0] === ">").map(step => step.slice(1)).join("/") || null, asn: onlySystem(view) }));
     return null;
@@ -165,7 +180,7 @@ export function createForms(desk) {
       if (inside) {
         const add = own => draft => { make(draft, { ...link, a: copy.inner(link.a), b: copy.inner(link.b), inside: own(draft).inside }); };
         close();
-        await scope(copy, { all: add(() => copy), only: add(draft => separate(draft, copy)), apart: true });
+        await ask(copy, { all: add(() => copy), only: add(draft => separate(draft, copy)), apart: true });
         return null;
       }
       return desk.change(draft => {
@@ -206,7 +221,7 @@ export function createForms(desk) {
     }), middle(a, b));
   }
 
-  /** Moves a node. Its links over cables take the shortest way from the new place, or none, after a question. */
+  /** Moves a node, and says the same as `scope`. Its links over cables take the shortest way from the new place, or none, after a question. */
   async function move(node, place) {
     const { view } = desk, words = text.cable, far = link => desk.map.index.byName.get(link.a === node.id ? link.b : link.a).place;
     const plan = recordsOf(view.links.filter(link => (link.a === node.id || link.b === node.id) && link.over.length && link.path?.[0] === "network"))
@@ -214,12 +229,12 @@ export function createForms(desk) {
     try {
       for (const one of plan) {
         const ways = await desk.ways.find(place, one.to);
-        if (!ways) { refused(text.moved); return; }
+        if (!ways) return text.moved;
         [one.way] = ways;
       }
-    } catch (error) { refused(error.message); return; }
-    if (!plan.length) { desk.edit(draft => changes.move(draft, { path: node.path, place })); return; }
-    show(popup(words.move(node.id, place), [element("p", {}, words.routes), element("ul", {}, ...plan.map(one => element("li", {}, `${one.name}: ${one.way ? routeName(one.way) : words.none}`)))], words.moveGo, () => desk.change(draft => {
+    } catch (error) { return error.message; }
+    if (!plan.length) { desk.edit(draft => changes.move(draft, { path: node.path, place })); return null; }
+    return show(popup(words.move(node.id, place), [element("p", {}, words.routes), element("ul", {}, ...plan.map(one => element("li", {}, `${one.name}: ${one.way ? routeName(one.way) : words.none}`)))], words.moveGo, () => desk.change(draft => {
       changes.move(draft, { path: node.path, place });
       for (const one of plan) setRoute(draft, { path: one.path, cables: one.way?.cables ?? [] });
     }), "popup wide"));
@@ -257,17 +272,15 @@ export function createForms(desk) {
     }, "popup wide"));
   }
 
-  const setSystem = async (nodes, asn) => { const said = await desk.change(draft => { changes.asn(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), asn }); }); if (said) refused(said); };
+  const setSystem = (nodes, asn) => desk.change(draft => { changes.asn(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), asn }); });
   function newSystem(nodes) {
     const words = text.as, asn = input({ value: String(Math.max(64999, ...systems(desk.view)) + 1), inputmode: "numeric", "data-first": "" });
-    show(popup(words.add, [field(words.number, asn)], text.add, () => {
+    return show(popup(words.add, [field(words.number, asn)], text.add, () => {
       const value = amount(asn.value);
       if (!Number.isInteger(value) || value < 1 || value > 4294967295) return words.need;
-      close();
-      setSystem(nodes, value);
-      return null;
+      return setSystem(nodes, value);
     }));
   }
 
-  return { close, leave, get open() { return open !== null; }, get asking() { return asking; }, refused, scope, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
+  return { close, leave, get open() { return open !== null; }, refused, scope, ask, changeNumber, newPlace, newNode, newLink, move, copyPlace, setSystem, newSystem, systems: () => systems(desk.view) };
 }

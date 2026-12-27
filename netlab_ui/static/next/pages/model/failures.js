@@ -9,14 +9,19 @@ const words = text.fail, kinds = ["links", "nodes", "physical", "domains"], ever
 const row = (label, about, ...nodes) => element("div", { class: "prop" }, tip(element("span", { class: "name" }, label), about ?? ""), element("div", { class: "with-unit" }, ...nodes));
 const labelled = (node, label) => { (node.matches("input, select, textarea") ? node : node.querySelector("input")).setAttribute("aria-label", label); return node; };
 
+const kindOf = value => kinds.find(one => value[one] !== undefined) ?? "links";
+
 /** The controls for one choice of elements. `set` gets the whole new value. */
 export function whatFails(value, set, { names }) {
-  const kind = kinds.find(one => value[one] !== undefined) ?? "links", way = value.match !== undefined ? "condition" : value[kind] === undefined || every(value[kind]) ? "all" : "named";
-  const change = facts => set(Object.fromEntries(Object.entries({ ...value, ...facts }).filter(([, one]) => one !== undefined)));
-  const what = choice(kind, next => { const { any } = value; set({ [next]: "**", any: any ?? 1 }); }, kinds.map(one => [one, words.kinds[one]]));
-  const which = choice(way, next => change({
-    all: { [kind]: "**", match: undefined }, named: { [kind]: names({ name: kind }).slice(0, 1), match: undefined }, condition: { match: { "attrs.name": "" } },
-  }[next]), [["all", words.all], ["named", words.named], ["condition", words.condition]]);
+  const kind = kindOf(value), way = value.match !== undefined ? "condition" : value[kind] === undefined || every(value[kind]) ? "all" : "named";
+  // Two controls can change one after the other before they are drawn again.
+  let now = value;
+  const put = next => { now = next; return set(next); }, change = facts => put(Object.fromEntries(Object.entries({ ...now, ...facts }).filter(([, one]) => one !== undefined)));
+  const what = choice(kind, next => put({ [next]: "**", any: now.any ?? 1 }), kinds.map(one => [one, words.kinds[one]]));
+  const which = choice(way, next => {
+    const chosen = kindOf(now);
+    return change({ all: { [chosen]: "**", match: undefined }, named: { [chosen]: names({ name: chosen }).slice(0, 1), match: undefined }, condition: { match: { "attrs.name": "" } } }[next]);
+  }, [["all", words.all], ["named", words.named], ["condition", words.condition]]);
   const spec = { name: kind, label: words.named, types: ["selection"], allowed: [] };
   return [
     row(words.what, words.tips.what, labelled(what, words.what)), row(words.which, null, labelled(which, words.which)),
@@ -43,12 +48,12 @@ export function mix(path, { modes }, { put, desk, names }) {
   return [
     ...modes.map(({ weight, failures }, i) => {
       const at = [...path, "modes", i], what = [...at, "failures"], each = desk.compare.varied(failures, (now, set, option) => orNothing(now, set, names, option)), items = desk.compare.items(what, failures, words.what);
-      const share = line(weight, next => put([...at, "weight"], next ?? 0), { read: said => { const n = amount(said); return n >= 0 ? n : undefined; }, bad: words.needShare, inputmode: "decimal" });
+      const share = line(weight, next => next === undefined ? words.needShare : put([...at, "weight"], next), { read: said => { const n = amount(said); return n >= 0 ? n : undefined; }, bad: words.needShare, inputmode: "decimal" });
       return element("fieldset", {}, element("legend", {}, words.mode(i + 1)),
         row(words.share, words.tips.share, labelled(share, words.share), shares?.length === modes.length ? element("span", {}, new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 }).format(shares[i].approx)) : ""),
         ...each ? [each] : choices(failures, next => put(what, next), names),
         element("div", { class: "buttons" }, items.length ? button(items[0][0], items[0][1], { class: "quiet" }) : "",
-          modes.length > 1 ? button(words.remove, () => desk.edit(draft => draft.remove(at)), { class: "danger" }) : ""));
+          modes.length > 1 ? button(words.remove, event => { desk.edit(draft => draft.remove(at)); desk.follow({ kind: "record", address: path.join("/") }, event.currentTarget.closest("fieldset")); }, { class: "danger" }) : ""));
     }),
     button(words.add, () => desk.edit(draft => draft.insert([...path, "modes"], modes.length, { weight: 10, failures: [{ links: "**", any: 1 }] }))),
   ];

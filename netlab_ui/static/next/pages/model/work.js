@@ -17,7 +17,7 @@ import { linksOver } from "../../editing/routes.js";
 import { emptyAnswer, modelView } from "../../editing/view.js";
 import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
-import { drawnOf, placeOf } from "../../map/objects.js";
+import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
 import { wireKey } from "../../map/network.js";
 import { rowLike } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
@@ -27,6 +27,7 @@ import { createCheck, keyOf, subjectOf } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
 import { chooseFiles, chosenFiles } from "./inputs.js";
+import { asking, keepEntries, takeBack, takeWaiting } from "./entry.js";
 import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
 import { createOutline } from "./outline.js";
@@ -59,16 +60,31 @@ export function createWork(host, app) {
   const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
-  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, saving = null, options = standard;  // `wanted` is what a change selects once it is drawn.
+  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, moved = null, outdated = null, saving = null, given = 0, options = standard;  // `wanted` is the object of the card under its new name, once it is drawn.
   const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
 
-  const source = createSource(textHost, said => {
+  const source = createSource(textHost, (said, own) => {
     if (!ready) return;
+    // The page knows where its own change puts the record of the panel, and nobody knows it of another one.
+    if (!own) sayLost(giveBack());
     draft.edit(said);
     forms.close();
     check.start(150);
     app.refresh();
-  });
+  }, () => giveBack().length > 0);
+  /**
+   * Takes back everything in the panel that is not in the text, as Restore does for one field. Undo does this first, so that
+   * nothing unfinished gets to another record with an earlier text. Returns the names of the fields.
+   */
+  function giveBack() {
+    const lost = takeBack(side);
+    if (!lost.length) return lost;
+    given += 1;
+    typing = null;
+    forms.close(false);
+    return lost;
+  }
+  const sayLost = lost => { if (lost.length) app.say(text.lost(text.list(lost))); };
   /** A chosen step shows the network right after it: the number of steps that are made then, or null for all. */
   function upto() {
     const at = /^record:recipe\/(\d+)$/.exec(state().select ?? "")?.[1];
@@ -86,27 +102,41 @@ export function createWork(host, app) {
     get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
     problems(path) { const at = source.draft.home(path) ?? path; return refusals.filter(one => about(at, one)); },
     get onMap() { return map.level.mappable && !["diagram", "settings"].includes(state().view); },
-    edit(change) { source.apply(change); },
+    /** Changes the text. `apart` tells that records have other addresses now, so that the open card is about the text before. */
+    edit(change, { apart = false } = {}) { if (apart) outdated = desk.view; source.apply(change); },
+    /** Whether a card that was drawn from `view` is about records that have other addresses now. It is drawn again after the check. */
+    outdated: view => outdated === view,
     write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
     whole() { whole = true; },
-    async change(change, then = null) {
+    /** Makes a change when NetLab accepts it, else says why not. `renamed` is the path in the drawing that the object of the card has then. */
+    async change(change, { renamed = null, apart = false } = {}) {
       // The change is made for the network on the page, which may be that of an earlier text.
       if (check.waiting) return text.wait;
-      const before = source.text, mine = draft.opening, next = new Draft(before);
+      const before = source.text, mine = draft.opening, from = state().select, turn = given, next = new Draft(before);
       let problem = change(next)?.problem;
       if (!problem) {
         changing += 1;
         app.refresh();
         try { problem = await check.refusal(next.file); } finally { changing -= 1; app.refresh(); }
       }
+      if (given !== turn) return false;  // The person has taken it back.
       if (problem) return problem;
       if (source.text !== before || draft.opening !== mine) return text.moved;
-      forms.close();
-      wanted = then;
-      source.apply(change);
+      forms.close(null);
+      wanted = renamed && { from, path: renamed };
+      desk.edit(change, { apart: apart || renamed !== null });
       return null;
     },
     select(object) { app.move({ select: writeObject(object) }, { replace: true }); },
+    /**
+     * Goes on with the open panel, whose object has another name or place in the file. What a person has typed there
+     * stays, but for the fields inside `gone`.
+     */
+    follow(object, gone = null) {
+      moved = { gone };
+      goOn(object);
+      if (writeObject(object) === state().select) paint();
+    },
     /** Opens the panel of a record, with the focus in one of its fields. */
     open(address, field = null) {
       forms.close();
@@ -123,7 +153,8 @@ export function createWork(host, app) {
     },
     /** Closes the panel. On a narrow page this leads back to the outline that it was opened from. */
     close() { app.move({ select: null, ...back && !wide.matches ? { left: "outline" } : {} }, { replace: true }); back = false; },
-    repaint() { drawnFor = null; paint(); },
+    /** Draws the panel with a field that a person has just chosen by typing its name. */
+    repaint() { typing = null; paint(); },
     go(at) { app.move({ at: at.join("/"), select: null }); },
     /** Shows an object at the level where it stands by itself. */
     find(object) {
@@ -164,14 +195,14 @@ export function createWork(host, app) {
   /** The routes over cables between two places. `known` gives those that need no waiting. */
   desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [], length: ways.length };
   /** Whether a field of the panel has a value that is not in the text. */
-  const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || forms.asking || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
+  const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
   const place = () => app.place, seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || unfinished(), changed: () => app.refresh(), place });
   // A save needs only the whole text and its file, so that a person can always keep their work.
   const written = () => ({ text: draft.text, id: draft.id, opening: draft.opening }), kept = createSeen({ holds: written, unfinished: () => seen.acting || halfway(), changed: () => app.refresh(), place, itself: () => ({ text: draft.text, read: null }) });
   const check = createCheck(app.request, question, {
     saving: () => saving,
     onStale() { drawingKey = null; ways.forget(); forms.close(); seen.drop(); },
-    onWait: () => app.refresh(),
+    onWait() { app.refresh(); if (!check.waiting) takeWaiting(side); },
     onMissingRow() { held = null; app.move({ row: null }, { replace: true }); },
     onRow(at, issue) { built.set(at, issue); if (issue && !desk.partial) paint(); else app.refresh(); },
     onAnswer({ answer, issues: said, read }, asked) {
@@ -189,7 +220,9 @@ export function createWork(host, app) {
         if (next !== row) queueMicrotask(() => app.move({ row: next ? String(next) : null }, { replace: true }));
         desk.partial = upto() !== null;
         map.replace(answer, { whole: first, read: desk.view });
-        if (wanted) { const next = wanted; wanted = null; desk.select(next); }
+        const item = wanted && wanted.from === state().select && map.level.items.find(one => one.path.join("/") === wanted.path.join("/"));
+        wanted = null;
+        if (item) goOn(objectOf(item));
       }
       map.lock(!valid || readOnly());
       paint();
@@ -215,6 +248,7 @@ export function createWork(host, app) {
   const taken = () => { if (typing) { typing = null; app.refresh(); } };
   side.addEventListener("change", taken, true);
   side.addEventListener("focusout", () => { taken(); if (late) queueMicrotask(paint); });
+  side.addEventListener("entry", () => { if (late && !asking(side)) queueMicrotask(paint); app.refresh(); });
 
   /** What a person can open in the panel: [its name there, its node]. */
   const groups = () => [...side.querySelectorAll("details")].map(node => [node.closest("[data-field]")?.dataset.field ?? node.querySelector("summary").textContent, node]);
@@ -225,16 +259,30 @@ export function createWork(host, app) {
     button(text.paste.title, () => pasteList(desk)), button(text.start.steps, event => outline.addStep(event.currentTarget), { title: text.outline.tips.recipe }),
     button(text.start.draw, () => finder.focus(), { title: text.start.drawTip }), button(text.start.help, () => app.help("model"), { class: "quiet" }))];
 
-  function paintSide(key, make) {
-    late = Boolean(typing?.isConnected) && key === drawnFor;
+  /** Gives the open panel another address. The panel stays the same, so that nothing in it is lost. */
+  function goOn(object) {
+    drawnFor = writeObject(object);
+    if (drawnFor !== state().select) desk.select(object);
+  }
+
+  function paintSide(key, holds, make) {
+    const same = key === drawnFor;
+    late = same && (typed() || asking(side) || holds);
     if (late) return;
-    const top = side.scrollTop, open = key === drawnFor ? new Map(groups().map(([name, node]) => [name, node.open])) : new Map();
+    const top = side.scrollTop, was = same ? groups() : [], change = moved ?? {};
     drawnFor = key;
-    typing = null;
-    keepFocus(side, () => {
+    typing = moved = null;
+    const draw = () => {
       side.replaceChildren(...make());
-      for (const [name, node] of groups()) if (open.has(name)) node.open = open.get(name);
-    });
+      groups().forEach(([name, node], i) => {
+        const [, old] = (change.gone === null ? was[i] : was.find(one => one[0] === name)) ?? [];
+        if (old) node.open = old.open;
+      });
+    };
+    let lost = [];
+    keepFocus(side, () => { if (same) lost = keepEntries(side, draw, { ...change, moved: "gone" in change }); else draw(); });
+    sayLost(lost);
+    if (!check.waiting) takeWaiting(side);
     side.scrollTop = top;
     if (focus) { record.focusField(focus); focus = null; }
   }
@@ -278,10 +326,12 @@ export function createWork(host, app) {
     map.mark([...over, ...held]);
     const start = !drawn && !panel && valid && !readOnly() && !source.text.trim();
     const leaves = !side.hidden && side.contains(document.activeElement);
-    side.hidden = !drawn && !panel && !start;
+    // The object of a card is not known while NetLab refuses the text. What a person has typed there stays until then.
+    const holds = !valid && !drawn && !panel && chosen !== null && (typed() || side.querySelector(":invalid") !== null) && state().select === drawnFor;
+    side.hidden = !drawn && !panel && !start && !holds;
     paste.hidden ||= start;  // The start has this button too.
     const close = button("×", () => desk.close(), { class: "close", title: text.close, "aria-label": text.close });
-    paintSide(state().select, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
+    paintSide(state().select, holds, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
     if (left() === "outline") outline.paint();
     if (!sheet.hidden && desk.schema && !source.draft.tree.errors.length) paintSettings(sheet, settingsOf(source.draft, desk.view, desk.schema, desk.checked), desk.open);
     if (leaves && side.hidden) focusOrigin(readObject(before));
@@ -294,6 +344,8 @@ export function createWork(host, app) {
     const file = draft.file ?? "";
     // The steps of Undo belong to one opening of one file. A new model that was just saved has a name now, and keeps them.
     if (!ready || source.text !== draft.text || opening !== draft.opening || shownFile && shownFile !== file) {
+      // The same file was read again, and its records can stand elsewhere.
+      if (ready && shownFile === file) sayLost(giveBack());
       ready = false;
       source.open(draft.text, readOnly() ? "json" : "yaml");
       ready = true;
@@ -301,8 +353,9 @@ export function createWork(host, app) {
       map.replace(emptyAnswer(), { whole: true });
       valid = true;
       refusals = [];
-      held = null;
+      held = wanted = moved = null;
       options = standard;
+      drawnFor = null;
       forms.close();
     }
     shownFile = file;
@@ -343,7 +396,7 @@ export function createWork(host, app) {
   const keep = run => visit => {
     typing?.blur();
     if (kept.ready) return saving = kept.act(run)(visit);
-    if (!kept.acting && !seen.acting) app.say(text.held.field);
+    if (!kept.acting && !seen.acting) { side.querySelector(":invalid")?.focus(); app.say(text.held.field); }
     return undefined;
   };
   const onSave = keep((mine, visit) => save(app, mine, visit)), onCopy = keep((mine, visit) => saveCopy(app, mine, visit));
@@ -363,7 +416,7 @@ export function createWork(host, app) {
     actions() {
       const { answer } = seen, waits = answer ? null : unfinished() ? text.held.field : text.held.check, problem = answer ? obstacle(answer) : waits, some = answer && !answer.study && chosen(answer, options);
       return [
-        { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo"), run: source.undo },
+        { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo") && !unfinished(), run: source.undo },
         { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
         { id: "save", label: text.actions.save, disabled: !(draft.changed || typed()) || !kept.ready, waits: halfway() ? text.held.field : null, run: onSave },
         {

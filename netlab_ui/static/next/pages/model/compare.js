@@ -5,6 +5,7 @@ import { tip } from "../../frame/tips.js";
 import { flow } from "../../editing/yaml.js";
 import * as study from "../../editing/vary.js";
 import { line, loose } from "./values.js";
+import { entry } from "./entry.js";
 import { text } from "./text.js";
 
 const words = text.vary, scalar = value => value !== null && typeof value !== "object";
@@ -25,7 +26,7 @@ export function createCompare(desk) {
 
   /** The field for all values of a list. */
   function values(axis) {
-    const node = line(axis.list, next => { if (next) desk.edit(draft => { draft.put(["study", "vars", axis.name], next); study.settle(draft); }); else desk.repaint(); }, { read: said => listed(said) ?? undefined, write: typed, bad: words.needTwo });
+    const node = line(axis.list, next => next ? desk.edit(draft => { draft.put(["study", "vars", axis.name], next); study.settle(draft); }) : words.needTwo, { read: said => listed(said) ?? undefined, write: typed, bad: words.needTwo });
     node.setAttribute("aria-label", words.values);
     return node;
   }
@@ -121,20 +122,19 @@ export function createCompare(desk) {
   /** A field with the name of a comparison or of a variant. */
   function title(old, taken, change, options) {
     const node = input({ value: old, ...options });
-    node.addEventListener("input", () => node.setCustomValidity(""));
-    node.addEventListener("change", () => {
+    return entry(node, () => {
       const next = node.value.trim();
-      if (next === old) return;
-      if (!next || taken.includes(next)) { node.setCustomValidity(next ? text.taken(next) : text.needName); node.reportValidity(); } else change(next);
+      if (next === old) return null;
+      if (!next) return text.needName;
+      return taken.includes(next) ? text.taken(next) : change(next);
     });
-    return node;
   }
 
   function variants(axis, base) {
     const refused = option => { const said = desk.refusedIn(axis.name, option); return said ? element("p", { class: "problem" }, said) : ""; };
-    return element("div", { class: "variants" }, ...axis.options.map(option => element("div", { class: "variant-row" },
+    return element("div", { class: "variants" }, ...axis.options.map(option => element("div", { class: "variant-row", "data-record": option },
       button(option === base ? "★" : "☆", () => desk.edit(draft => study.compareWith(draft, axis.name, option)), { class: "star", "aria-label": `${words.baseline}: ${option}`, "aria-pressed": String(option === base), title: words.baselineTip }),
-      title(option, axis.options, next => desk.edit(draft => study.renameOption(draft, axis, option, next)), { "aria-label": words.name }),
+      title(option, axis.options, next => { desk.edit(draft => study.renameOption(draft, axis, option, next)); desk.follow({ kind: "record", address: `compare/${axis.name}` }); }, { "aria-label": words.name }),
       button("⋯", event => choose(event.currentTarget, option, [
         [words.show, () => desk.showVariant(axis.name, option)], [text.record.duplicate, () => askOption(axis, option)],
         ...axis.options.length > 1 ? [[text.record.remove, () => desk.edit(draft => study.removeOption(draft, axis, option))]] : [],
@@ -156,7 +156,7 @@ export function createCompare(desk) {
     const draft = read(), base = draft.value(["study", "baseline", name]), taken = [...study.axesOf(draft).flatMap(one => [one.name, ...one.vars]), ...Object.keys(draft.value(["vars"]) ?? {})];
     return [
       tip(element("small", { class: "kind" }, text.outline.compare), text.outline.tips.compare),
-      title(name, taken, next => { desk.edit(one => study.renameAxis(one, axis, next)); desk.select({ kind: "record", address: `compare/${next}` }); }, { class: "title", "aria-label": text.place.name }),
+      title(name, taken, next => { desk.edit(one => study.renameAxis(one, axis, next)); desk.follow({ kind: "record", address: `compare/${next}` }); }, { class: "title", "aria-label": text.place.name }),
       ...axis.list ? [field(words.values, values(axis)), baseline(axis, base)] : [variants(axis, base)],
       ...axis.vars.flatMap(one => study.placesOf(draft, one).map(path => axis.list ? element("p", {}, row.label(path)) : row(path))),
       element("div", { class: "buttons" },
