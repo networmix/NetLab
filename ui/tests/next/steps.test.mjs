@@ -1,0 +1,84 @@
+// The steps of a recipe as the page adds and shows them. NetLab-TopoGen runs them, so that the list keeps to its parameters.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { addStep } from "../../../netlab_ui/static/next/editing/additions.js";
+import { Draft } from "../../../netlab_ui/static/next/editing/draft.js";
+import { designs, fieldsFor, sitesOf, stepOf, steps, stepsOf } from "../../../netlab_ui/static/next/editing/steps.js";
+import { emptyAnswer, modelView } from "../../../netlab_ui/static/next/editing/view.js";
+import { generated } from "./netlab.mjs";
+
+const map = `units: {rate: Gb/s, length: km}
+components: {Router: {capex: 1, power: 1, attrs: {capacity: 102400, ports: 128}}, Optic: {capex: 1, power: 1, attrs: {capacity: 800, ports: 1}}}
+physical:
+  A: {attrs: {kind: metro, lat: 40, lon: -100}}
+  B: {attrs: {kind: metro, lat: 41, lon: -95}}
+  C: {attrs: {kind: metro, lat: 38, lon: -97}}
+  ab: {ends: [A, B], length: 430, attrs.kind: segment}
+  corridor-ab: {segments: [ab], attrs.kind: corridor}
+  bc: {ends: [B, C], length: 370, attrs.kind: segment}
+  corridor-bc: {segments: [bc], attrs.kind: corridor}
+  ca: {ends: [C, A], length: 340, attrs.kind: segment}
+  corridor-ca: {segments: [ca], attrs.kind: corridor}
+`;
+const made = async text => { const view = await generated(text); assert.equal(view.refused, undefined, `${view.refused}\n${text}`); return view; };
+const add = (draft, view, name) => addStep(draft, view, { spec: steps.find(one => one.name === name), steps, sites: sitesOf(view) });
+
+/** A recipe as a person makes it: each step from the outline, with what it cannot know filled in. */
+async function study() {
+  const draft = new Draft(map);
+  let view = modelView(emptyAnswer(), draft);
+  add(draft, view, "sites");
+  draft.put(["recipe", 0, "sites", "dc_at"], ["A", "B", "C"]);
+  for (const name of ["site_links", "traffic", "sizing", "wiring"]) { view = await made(draft.text); add(draft, view, name); }
+  return { draft, view: await made(draft.text) };
+}
+
+test("the steps from the outline make a network one after another", async () => {
+  const { draft, view } = await study();
+  assert.deepEqual(stepsOf(draft.value(["recipe"])).map(([one]) => stepOf(one).label), ["Sites", "Site links", "Traffic matrix", "Capacity from traffic", "Design inside sites"]);
+  assert.match(draft.text, /^recipe:\n  - sites:/m, "each step begins a line");
+  assert.deepEqual(draft.value(["recipe", 2, "traffic", "dc_power"]), { "A/dc": 1e8, "B/dc": 1e8, "C/dc": 1e8 });
+  assert.deepEqual(sitesOf(view), { metros: ["A", "B", "C"], dcs: ["A/dc/dc/dc", "B/dc/dc/dc", "C/dc/dc/dc"], roles: ["core"], pairs: sitesOf(view).pairs, inside: [] });
+  assert.deepEqual(new Set(sitesOf(view).pairs), new Set(["core->core", "core->dc", "dc->core"]));
+});
+
+// A value for every parameter that a step has in the list.
+const values = {
+  traffic: { rounding: 10, rounding_policy: "ceil", matrix: "own", priority_ratios: { 0: 0.5, 1: 0.5 }, samples: 1, pair_sets: false, target_crs: "EPSG:5070", coordinate_precision: 1,
+    random_hose: { tilt_exponent: 0, beta: 1, min_distance: 10, carve_top_k: 2, exclude_same_metro: false }, gravity: { alpha: 1, beta: 1, min_distance: 10, max_partners_per_dc: 2, jitter_stddev: 0, exclude_same_metro: false } },
+  sizing: { matrix: "own", headroom: 1.2, quantum: 800, split_over_pops: "even", dc_to_pop_factor: 1, intra_metro_factor: 1, keep_base: false }, wiring: { at: ["A", "B"], wire_capacity: 800, pop: designs[1] },
+  equipment: { platforms: { core: "Router", leaf: "Router", spine: "Router" }, unused: "allow" }, ports: { port_size: 800, ports_per_card: { Router: 32 }, unused: "allow" }, augment: { links: [{ match: { "attrs.kind": "inter_metro_corridor" }, factor: 2 }] },
+};
+
+for (const model of ["random_hose", "gravity"]) {
+  test(`NetLab-TopoGen takes every field of the list with ${model} traffic`, async () => {
+    const { draft } = await study();
+    let view = await made(draft.text);
+    for (const name of ["augment", "equipment", "ports"]) add(draft, view, name);
+    const recipe = draft.value(["recipe"]);
+    draft.put(["recipe", 2, "traffic", "model"], model);
+    recipe.forEach((one, at) => {
+      const spec = stepOf(one), has = { ...one[spec.name], ...spec.name === "traffic" ? { model } : {} };
+      for (const { name, types, inner } of fieldsFor(spec, has)) {
+        const next = values[spec.name]?.[name] ?? has[name];
+        if (["file", "pairs", "inside"].includes(types[0])) continue;
+        assert.notEqual(next, undefined, `${spec.name}.${name}`);
+        if (inner) assert.deepEqual(inner.map(each => each.name).sort(), Object.keys(next).sort());
+        draft.put(["recipe", at, spec.name, name], next);
+      }
+    });
+    view = await made(draft.text);
+    assert.deepEqual(new Set(sitesOf(view).roles), new Set(["core", "leaf", "spine"]));
+    const ends = Object.fromEntries(sitesOf(view).pairs.map(one => [one, "Optic"])), inside = Object.fromEntries(sitesOf(view).inside.filter(one => !one.includes("dc")).map(one => [one, "Optic"])), at = recipe.findIndex(one => one.equipment !== undefined);
+    draft.put(["recipe", at, "equipment", "optics"], ends);
+    draft.put(["recipe", at, "equipment", "fabric_optics"], inside);
+    await made(draft.text);
+  });
+}
+
+test("the fields of a traffic matrix follow its model", () => {
+  const spec = steps.find(one => one.name === "traffic"), names = value => fieldsFor(spec, value).map(one => one.name);
+  assert.deepEqual(names({ file: "saved.yaml" }), ["file"]);
+  assert.ok(!names({ model: "uniform" }).some(one => ["gravity", "random_hose", "rounding"].includes(one)));
+  assert.ok(names({ model: "$which" }).includes("gravity"));
+});

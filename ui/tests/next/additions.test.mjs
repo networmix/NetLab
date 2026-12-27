@@ -48,7 +48,7 @@ test("each kind of failure and question is accepted", async () => {
 
 test("a step takes its place before the steps that need it, and the only file that fits", () => {
   const step = (name, more = {}) => ({ name, fields: [], ...more });
-  const file = { name: "file", is: "file", needed: true, accept: [".json"] };
+  const file = { name: "file", types: ["file"], needed: true };
   const steps = [step("geography", { fields: [file] }), step("sites", { start: { pops: 2 } }), step("traffic", { start: { seed: 1 } }), step("add")];
   const draft = new Draft("recipe:\n  - sites: {pops: 1}\n  - add: {demands: {x: {source: A, destination: B, rate: 1}}}\nstudy: {vars: {seed: [1, 2]}}\n");
   const view = { demands: [] }, files = [{ name: "map.json" }, { name: "notes.csv" }];

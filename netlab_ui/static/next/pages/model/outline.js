@@ -1,7 +1,8 @@
 // The list of all parts of the model beside its drawing, in the order in which a person makes a study.
 import { button, choose, element, keepFocus } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
-import { addDemand, addDomain, addFailure, addOther, addQuestion, addRule } from "../../editing/additions.js";
+import { addDemand, addDomain, addFailure, addOther, addQuestion, addRule, addStep } from "../../editing/additions.js";
+import { sitesOf, stepOf, steps, stepsOf } from "../../editing/steps.js";
 import { flow } from "../../editing/yaml.js";
 import { text } from "./text.js";
 
@@ -34,6 +35,7 @@ export function createOutline(host, desk) {
     },
     questions: anchor => choose(anchor, words.questions, Object.keys(asks).map(type => [asks[type], () => add("questions", draft => addQuestion(draft, desk.view, type))])),
     rules: () => add("rules", addRule),
+    recipe: anchor => choose(anchor, words.recipe, steps.map(spec => [spec.label, () => add("recipe", draft => addStep(draft, desk.view, { spec, steps, files: desk.files(), sites: sitesOf(desk.view) }), spec.fields.find(one => one.common)?.name), spec.about])),
   };
   for (const section of ["components", "vars", "blueprints", "maintenance", "campaigns", "health"]) adding[section] = () => add(section, draft => addOther(draft, desk.view, section));
 
@@ -52,6 +54,14 @@ export function createOutline(host, desk) {
   }
   const named = name => Object.entries(read().section(name)).map(([key, one]) => part(key, notes[name]?.(one), `${name}/${key}`));
 
+  const count = (label, n) => element("p", { class: "count" }, label, element("small", {}, n.toLocaleString("en-US")));
+  /** The sets of demands that a step made. They have no lines of their own. */
+  function madeSets() {
+    const own = new Set(Object.keys(read().section("demands"))), sets = new Map();
+    for (const { name } of desk.view.demands) { const [set] = name.split("/"); if (!own.has(set)) sets.set(set, (sets.get(set) ?? 0) + 1); }
+    return [...sets].map(([name, n]) => count(name, n));
+  }
+
   function paint() {
     const draft = read(), { view } = desk;
     if (draft.tree.errors.length) return;  // The list stays as it was until the text can be read again.
@@ -60,9 +70,11 @@ export function createOutline(host, desk) {
     const others = [["units", units ? [part(Object.values(units).filter(one => typeof one === "string").join(", ") || text.record.unset, "", "units")] : [part(text.record.unset, "", "units")]], ["vars", named("vars")], ["blueprints", named("blueprints")], ["rules", rules],
       ["maintenance", named("maintenance")], ["campaigns", named("campaigns")], ["health", named("health")]];
     const top = host.scrollTop;
+    const made = stepsOf(draft.value(["recipe"])).map(([one, i]) => { const spec = stepOf(one); return part(spec.label, brief(text.record.choices[one[spec.name]?.[spec.note]] ?? one[spec.name]?.[spec.note]), `recipe/${i}`); });
     keepFocus(host, () => host.replaceChildren(
-      section("network", counts.map(([name, all]) => element("p", { class: "count" }, words.counted[name], element("small", {}, all.length.toLocaleString("en-US"))))),
-      ...["domains", "demands", "failures", "questions", "components"].map(name => section(name, named(name))),
+      made.length || more || !view.nodes.length && !view.places.length ? section("recipe", made) : "",
+      section("network", counts.map(([name, all]) => count(words.counted[name], all.length))),
+      ...["domains", "demands", "failures", "questions", "components"].map(name => section(name, [...named(name), ...name === "demands" ? madeSets() : []])),
       ...others.filter(([name, rows]) => more || (name === "units" ? units : rows.length)).map(([name, rows]) => section(name, rows)),
       button(more ? words.less : words.more, () => { more = !more; paint(); }, { class: "quiet" })));
     host.scrollTop = top;
