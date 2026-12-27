@@ -148,6 +148,8 @@ and with `random_failures` over time.
 - **Run and edit status**: **Run** and **Stop** share a place in the header across the
   workspace. The status line shows preparation, elapsed time and how many runs have
   finished. After accepting an edit, NetLab shows which network totals changed.
+- **Model comparisons**: **To check** lists every variant with a short cable. In
+  **Price and power**, **Change** opens the optic's cost field after the model edit.
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
 - **Limits of a calculation**: a study can have more than 32 rows, and the deadline of 180
