@@ -294,6 +294,11 @@ edits, each run is saved to a new directory, and time questions with
 
 - `netlab.cable_routes` suggests ways over laid cables between two places and
   reports their shared cables and length evidence.
+- **Refused records**: `RecordError.issue` says in a code whether a file is a record of
+  another format, a damaged one or no record. See [saved
+  records](docs/python.md#run-model-jobs-in-python).
+- `Case.removed` has what a case takes from the network, to compare cases without the
+  names of their failures. `Case.fullest` has the fullest direction with its exact load.
 - `read_study` checks saved study publications and keeps missing, foreign and
   damaged rows with their reasons. `compare` can use the available pairs.
 - **Model page** at `/next`: draw a network on a map or as a diagram, and edit every part
@@ -412,6 +417,8 @@ edits, each run is saved to a new directory, and time questions with
 - Tables preserves why a reading is missing in groups and pivots. Case counts
   exclude inapplicable readings and explain undefined values, including path
   stretch when no traffic arrives. CSV includes the same reasons.
+
+- `netlab diff` names the damaged record or plan itself, not a temporary copy of it.
 
 - The new UI opens the file supplied to `netlab ui`. Input lists open for reading.
 

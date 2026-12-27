@@ -106,6 +106,11 @@ An empty set of causes means no failure only if `case.causes_known` is true. A r
 table, for example, may have a link down without a record of why, and its empty set
 still has the weight of the case.
 
+`case.removed` has what the case takes from the network, without the names of the
+failures: the nodes, links and directions that are `down` or `drop` traffic, and the
+`circuits` that are lost on a link that stays. Two cases of one model with equal
+`removed` have the same elements out of service, whatever the cause.
+
 If the [demand is drawn](uncertain_demand.md), each draw is a case with its own causes,
 and the healthy reference is the network at the mean demand.
 
@@ -176,6 +181,11 @@ work keep their share, rounded down to whole units of `q`, and a direction that 
 drops its traffic or is hard-drained has zero. The bound is about the whole placement,
 so add the loads of all scopes before you divide. Every record has these capacities,
 even if it was saved without loads.
+
+`case.fullest` is the direction with the highest load for its open capacity, with its
+exact `load`, `capacity` and `share`. A direction without capacity that still has a load
+comes first. Its `share` is `None`, and `reason` is `failed` if the failures of the case
+took the capacity and `closed` if it had none without them.
 
 The model itself defines the units, the search and the draws. The default units are Gb/s
 and s. For static questions `units.resolution` is `auto` and `units.precision` is 0.001
@@ -364,6 +374,15 @@ records](../dev/ARCHITECTURE.md#run-records) lists the fields that are checked. 
 time run both the writer and the reader compare the horizon, the quiet time and the
 precision with the model. A valid partial time run can be read for the period that it
 covers, but has no reuse key.
+
+A file that `read_run` refuses raises `RecordError`, a `ValueError` whose `issue` has the
+reason as a code in `rule`:
+
+| `rule` | The file |
+|---|---|
+| `record-version` | is a record of another format. `args` has its format in `found` and the one that this version reads in `supported` |
+| `record-damaged` | is cut short or changed, or its content does not match its digest |
+| `not-a-record` | is empty or something else |
 
 `record_error_files(error)` returns the `Path` locations named by a run or plan
 reader's error. It returns an empty tuple when the error has no file location.

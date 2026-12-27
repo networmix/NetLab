@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import sys
+from importlib import import_module
 from pathlib import Path
 
 import pytest
@@ -219,6 +220,87 @@ def test_netlab_reads_no_private_part_of_dependencies():
         if _PRIVATE_TEXT.search(line)
     ]
     assert found == []
+
+
+def _closed_uses(source: str) -> list[int]:
+    """Lines of one file that take from NetLab or its packages what is not public.
+
+    A private attribute passes only if the file itself defines the name, whatever
+    object it is read from. A name that is put together at run time is not seen, nor
+    is a name without an underscore that is read as an attribute of a module.
+    """
+    packages = ("netlab", "netlab_model", "netlab_topogen", "netlab_sim", "ngraph")
+    packages += ("netgraph_core", "_netgraph_core")
+    nodes = list(ast.walk(ast.parse(source)))
+    own = {"_exit"}  # of os
+    own |= {node.name for node in nodes if isinstance(node, ast.FunctionDef)}
+    for node in nodes:
+        match node:
+            case ast.Name(id=name, ctx=ast.Store()):
+                own.add(name)
+            case ast.Attribute(ast.Name("self"), name, ast.Store()):
+                own.add(name)
+
+    def closed(module: str, name: str = "") -> bool:
+        if module.split(".")[0] not in packages:
+            return False
+        if "._" in f".{module}.{name}":
+            return True
+        public = getattr(import_module(module), "__all__", None)
+        return bool(name) and public is not None and name not in public
+
+    def private(name: str) -> bool:
+        return name.startswith("_") and not name.endswith("__") and name not in own
+
+    def taken(node: ast.AST) -> bool:
+        match node:
+            case ast.ImportFrom(module=str(module), names=names, level=0):
+                return any(closed(module, one.name) for one in names)
+            case ast.Import(names):
+                parts = [one.name.rpartition(".") for one in names]
+                return any(closed(a or b, b if a else "") for a, _, b in parts)
+            case ast.Call(ast.Name("import_module"), [ast.Constant(str(module))]):
+                return closed(module)
+            case ast.Call(ast.Name("getattr"), [_, ast.Constant(str(name)), *_]):
+                return private(name)
+            case ast.Attribute(attr=name):
+                return private(name)
+        return False
+
+    return [node.lineno for node in nodes if taken(node)]
+
+
+def test_the_local_ui_takes_only_public_names():
+    for probe in (
+        "from netlab import _diff",
+        "from netlab._diff import diff",
+        "from netlab.views import _exact as show",
+        "from netlab import run_record",
+        "import netlab._diff",
+        "import netlab.run_record as records",
+        'views = import_module("netlab._diff")',
+        "rows = run._record",
+        'rows = getattr(run, "_record", None)',
+        "import _netgraph_core",
+    ):
+        assert _closed_uses(probe) == [1], probe
+    for probe in (
+        "from netlab import read_run",
+        "self._rows = own._rows",
+        "class State:\n    _count = 2\n    def count(self): return self._count",
+    ):
+        assert _closed_uses(probe) == [], probe
+    root = Path(__file__).resolve().parents[1]
+    files = sorted((root / "netlab_ui").rglob("*.py"))
+    assert (
+        files
+        and [
+            f"{path.relative_to(root)}:{line}"
+            for path in files
+            for line in _closed_uses(path.read_text())
+        ]
+        == []
+    )
 
 
 def test_core_files_come_from_core_and_a_foreign_file_is_refused(monkeypatch):
