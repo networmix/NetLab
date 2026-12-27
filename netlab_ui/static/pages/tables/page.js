@@ -94,6 +94,9 @@ export function mount(host, app) {
       if (!active(scope)) return;
       if (error.code === "record_changed") throw error;
       problem(scope, error);
+      // What another choice has drawn does not come back under this one.
+      await visit(Promise.resolve());
+      for (const one of host.querySelectorAll("[data-old]")) one.remove();
     } finally {
       if (active(scope)) {
         scope.busy = false;
@@ -183,8 +186,10 @@ export function mount(host, app) {
     const reset = { group: null, pivot: null, value: null, sort: null, filters: null, load: null };
     const selection = answer.selection;
     const selected = ({ question, study, state }) => serial({ question, study, state: state ?? [] });
-    const question = chooser(text.question, "question", answer.choices.map(one => [selected(one), one.label]),
-      selected(selection), value => change({ ...reset, table: null, selection: serial({ ...selection, ...JSON.parse(value) }) }));
+    // A selection without a study has the rows of every study of its question.
+    const fits = answer.choices.filter(one => selected(one) === selected({ ...selection, study: Object.hasOwn(selection, "study") ? selection.study : one.study }));
+    const question = chooser(text.question, "question", [...fits.length === 1 ? [] : [[selected(selection), selection.question ?? ""]],
+      ...answer.choices.map(one => [selected(one), one.label])], selected(fits.length === 1 ? fits[0] : selection), value => change({ ...reset, table: null, selection: serial({ ...selection, ...JSON.parse(value) }) }));
     const tabs = element("nav", { class: "parts tables-tabs", "aria-label": text.title },
       ...answer.tables.filter(one => one.available || one.key === answer.table).map(one => element("a", {
         href: app.href("tables", { ...state, ...reset, table: one.key, snapshot: null, cursor: null,
@@ -304,6 +309,11 @@ export function mount(host, app) {
 
   const actions = () => [{ id: "csv", label: text.csv, run: save,
     disabled: !current || !active(current) || current.busy || !current.shown || current.shown.answer.progress.running }];
-  return { show, up, actions,
-    numbers: [[".tables-content tbody, .tables-count", ["table", "selection", "filters", "sort", "group", "pivot", "value", "load", "cursor"]]] };
+  return { show, up, actions, numbers: [
+    [".tables-tabs", ["selection"]],
+    [".tables-controls > :not(:has([data-focus=question])), .tables-filter, .tables-chips, .tables-missing, .tables-count", ["table", "selection", "load"]],
+    [".tables-paging, .screen-scroll", ["table", "selection", "load", "group", "pivot", "value"]],
+    [".tables-chips, .tables-count, .tables-paging, .screen-scroll tbody, .screen-scroll tfoot", ["filters"]],
+    // The order and the page change neither the totals nor how many rows match.
+    [".tables-paging, .screen-scroll tbody", ["cursor"]], [".tables-paging button, .screen-scroll tbody", ["sort"]]] };
 }

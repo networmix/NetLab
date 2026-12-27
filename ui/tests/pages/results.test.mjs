@@ -853,7 +853,9 @@ test("another run stands below each figure and in a column of the list", async (
   assert.deepEqual(table.children[0].children[0].children.map(one => one.textContent).slice(0, 3), ["Failed link", "Lost traffic after convergence", "big"]);
   assert.deepEqual(classed(table, "other").slice(1).map(one => one.textContent), ["10.0%", "–"]);
   assert.match(classed(host, "versus")[0].textContent, /1 failure only in big1 change in the modeldemands\.d\.rate: 8 → 7/);
-  assert.match(classed(host, "warnings")[0].textContent, /Equal seeds/);
+  // A warning about the comparison stands with it, and not among those of this record.
+  assert.match(classed(classed(host, "versus")[0], "compared")[0].textContent, /Equal seeds/);
+  assert.deepEqual(classed(host, "warnings"), []);
   picker.value = "c.run.json";
   picker.listeners.change();
   assert.deepEqual(moves, [[{ versus: "c.run.json", versus_revision: null }]]);

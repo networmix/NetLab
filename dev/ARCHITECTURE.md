@@ -389,9 +389,11 @@ through `app.move(change)`, or `app.open(page, state)` for another page, and dra
 that is dragged along an axis. `app.href` writes the address for a link. Files are named
 by their path in the project, because an id of the server lasts for one session.
 
-After a choice, the numbers of the choice before may not stand under it while the server reads. The frame compares the
-new address with the one before and hides what `numbers` names for the changed names, in its place, until the page draws
-the new ones. A page that draws its old numbers again before that must leave them out itself.
+After a choice, nothing that a page says of the choice before may stand under it while the server reads: numbers, totals,
+counts, warnings and links. The frame compares the new address with the one before and hides what `numbers` names for the
+changed names, in its place, until the page draws the new answer. What does not depend on the changed names stays. A page
+that draws its old answer again before that must leave out what was said of the choice itself, and it writes every link
+from the new address. A warning about a comparison stands with the comparison, and not with those of the record.
 
 One case or one event of a run is `#/case?record=…&question=…&study=0&run=3&at=1/3`: `run` or, for a question without time, `case` is its place in the study, and `at` is an exact time of the run, `before` or `after`. In a run with several events, `event` is the time of the one that `before` and `after` mean. `demand` is a demand by name or `name:number`, and `failure_group` the key of a group of failures.
 

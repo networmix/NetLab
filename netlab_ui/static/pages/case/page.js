@@ -556,6 +556,7 @@ export function mount(host, app) {
     const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state);
     // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
     waits(Boolean(known.key) && known.key !== key);
+    if (scene && known.key !== key) keepFocus(host, () => scene.parts.replaceChildren(tabs(app, "case", partsOf(known.failure), { label: text.parts })));
     clearTimeout(waiting);
     const empty = notice => {
       clear();
@@ -664,6 +665,6 @@ export function mount(host, app) {
     }
   }
   /** The failure or the event before this one (-1) or after it (1), for the arrow keys. */
-  const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href ? readAddress(new URL(link.href).hash) : null; };
-  return { numbers: [[".figures, .course, .side-body", ["question", "study", "case", "run", "failure_group"]]], show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
+  const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href && !link.closest("[data-old]") ? readAddress(new URL(link.href).hash) : null; };
+  return { numbers: [[".case-top > :not(.up, .run-status-notice), .course, .side-body", ["question", "study", "case", "run", "failure_group"]]], show, beside: next, drawing: () => map?.node, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
 }

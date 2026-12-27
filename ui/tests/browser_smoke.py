@@ -4439,13 +4439,23 @@ export function mount(host) {
 def check_old_numbers(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
-    """After a choice, the numbers of the choice before leave the screen before the server has answered."""
+    """What the pages say of a choice leaves with it, before the server has answered the next one."""
     project = root / "old-numbers"
     project.mkdir()
-    publish_study(entrypoint, project / "study", GROUPED_STUDY)
+    studied = GROUPED_STUDY.replace(
+        "\nquestions:\n",
+        "\n  one: {physical: [e1, n1, k1], any: 1}\nquestions:\n",
+    ).replace(
+        "\nstudy:\n",
+        "\n  single: {type: placement, demands: '*', failures: one}\n"
+        "study:\n  placement: placed\n",
+    )
+    publish_study(entrypoint, project / "study", studied)
     model = project / "net.yaml"
-    model.write_text(RESULTS_MODEL, encoding="utf-8")
     for at, name in enumerate(("other", "old", "new"), 1):
+        # The first run is of another network, so a comparison with it has a warning.
+        rate = "rate: 7" if name == "other" else "rate: 8"
+        model.write_text(RESULTS_MODEL.replace("rate: 8", rate), encoding="utf-8")
         path = project / f"{name}.run.json"
         run_jobs([ModelJob("net", model, path, workers=1)])
         os.utime(path, (at * 1000, at * 1000))
@@ -4454,15 +4464,40 @@ def check_old_numbers(
         button(page, "One node fails (3)").click()
 
     def another_run(page: Page) -> None:
-        page.get_by_label("Compare with", exact=True).select_option("new.run.json")
+        chooser = page.get_by_label("Compare with", exact=True)
+        chooser.focus()
+        chooser.select_option("new.run.json")
+
+    def no_run(page: Page) -> None:
+        page.locator(".results details.compared summary").click()
+        page.get_by_label("Compare with", exact=True).select_option("")
 
     def another_baseline(page: Page) -> None:
         chooser = page.get_by_role("combobox", name="Baseline", exact=True)
         chooser.focus()
         chooser.select_option(label="large")
 
+    def another_study_question(page: Page) -> None:
+        page.locator(".study-questions a:not([aria-current])").click()
+
     def another_table(page: Page) -> None:
         page.locator(".tables-tabs a:not([aria-current])").first.click()
+
+    def another_table_question(page: Page) -> None:
+        chooser = page.locator("[data-focus=question]")
+        chooser.focus()
+        chooser.select_option(label="single · one")
+
+    def another_filter(page: Page) -> None:
+        page.get_by_label("Filter column", exact=True).select_option(label="design")
+        page.get_by_label("Filter value", exact=True).fill("small")
+        page.get_by_label("Filter value", exact=True).press("Enter")
+
+    def another_order(page: Page) -> None:
+        page.locator(".tables-content thead button").first.click()
+
+    def next_failure(page: Page) -> None:
+        page.locator(".head .go[href]").last.click()
 
     held: list[Route] | None = None
 
@@ -4472,31 +4507,96 @@ def check_old_numbers(
         else:
             held.append(route)
 
-    record, compared = "**/api/v1/screens/record", "**/api/v1/screens/compare"
+    record, table = "**/api/v1/screens/record", "**/api/v1/screens/table"
+    variants = "**/api/v1/screens/variants"
     study = "record=study/study.plan.json"
-    # The page, the answer that is held, the choice, the numbers that leave and what stays.
-    choices = (
-        ("results?record=old.run.json", record, second_question, ".losses", ".head"),
+    results = "results?record=old.run.json"
+    totals = ".tables-content tfoot", ".tables-paging [role=status]"
+    # The page, the answer that is held, the choice, what leaves with it and what stays, and the links that have a part
+    # of the new address at once.
+    choices: tuple[
+        tuple[
+            str,
+            str,
+            Callable[[Page], None],
+            tuple[str, ...],
+            tuple[str, ...],
+            tuple[str, str] | None,
+        ],
+        ...,
+    ] = (
+        (results, record, second_question, (".losses", ".figures"), (".head",), None),
         (
-            "results?record=old.run.json&versus=other.run.json",
-            compared,
+            f"{results}&versus=other.run.json",
+            record,
             another_run,
-            ".vs",
-            ".losses",
+            (".vs", "details.compared"),
+            (".losses", "select:focus"),
+            (".losses tbody a", "versus=new.run.json"),
+        ),
+        (
+            f"{results}&versus=other.run.json",
+            record,
+            no_run,
+            (".vs", "details.compared"),
+            (".losses",),
+            None,
         ),
         (
             f"study?{study}&metrics=all",
-            "**/api/v1/screens/variants",
+            variants,
             another_baseline,
-            "table.compare td",
-            "select:focus",
+            ("table.compare td",),
+            ("select:focus",),
+            None,
+        ),
+        (
+            f"study?{study}&metrics=all",
+            variants,
+            another_study_question,
+            ("table.compare td",),
+            (".study-questions",),
+            (".study-detail-links a[href^='#/tables']", "single"),
         ),
         (
             f"tables?{study}",
-            "**/api/v1/screens/table",
+            table,
             another_table,
-            ".tables-content tbody",
-            ".tables-tabs",
+            (".tables-content tbody", ".tables-count", *totals),
+            (".tables-tabs",),
+            None,
+        ),
+        (
+            f"tables?{study}",
+            table,
+            another_table_question,
+            (".tables-content tbody", ".tables-count", ".tables-tabs", *totals),
+            ("select:focus",),
+            None,
+        ),
+        (
+            f"tables?{study}",
+            table,
+            another_filter,
+            (".tables-content tbody", ".tables-count", *totals),
+            (".tables-tabs", "input:focus"),
+            None,
+        ),
+        (
+            f"tables?{study}",
+            table,
+            another_order,
+            (".tables-content tbody",),
+            (".tables-count", *totals),
+            None,
+        ),
+        (
+            "case?record=old.run.json&question=by-link&study=0&case=1",
+            record,
+            next_failure,
+            (".case-top h1", ".figures"),
+            (".go:focus",),
+            (".side-tabs a", "case=2"),
         ),
     )
     for width in WIDTHS:
@@ -4504,23 +4604,37 @@ def check_old_numbers(
             browser, entrypoint, root / f"old-numbers-{width}", project
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
-            for address, answer, choose, numbers, stays in choices:
+            # A page that was open before stays in the document.
+            shown = page.locator("main > section:not([hidden])")
+            for address, answer, choose, leaves, stays, links in choices:
                 screen(page, address)
-                number = page.locator(numbers).first
-                expect(number).to_be_visible()
+                for one in leaves:
+                    expect(shown.locator(one).first).to_be_visible()
                 held = []
                 page.route(answer, hold)
                 with page.expect_request(answer):
                     choose(page)
-                expect(number).to_be_hidden()
-                expect(page.locator(stays).first).to_be_visible()
+                for one in leaves:
+                    # What the page has drawn anew does not have it at all.
+                    expect(shown.locator(one).first).to_be_hidden()
+                for one in stays:
+                    expect(shown.locator(one).first).to_be_visible()
+                if links:
+                    link, part = links
+                    for one in shown.locator(link).all():
+                        expect(one).to_have_attribute(
+                            "href", re.compile(re.escape(part))
+                        )
                 waiting, held = held, None
                 for route in waiting:
                     route.continue_()
-                expect(page.locator(numbers).first).to_be_visible()
+                if choose is not no_run:
+                    for one in leaves:
+                        if one != "details.compared":
+                            expect(shown.locator(one).first).to_be_visible()
                 expect(page.locator("[data-old]")).to_have_count(0)
                 page.unroute(answer, hold)
-    print("PASS the numbers of the choice before leave with the choice", flush=True)
+    print("PASS what a page says of a choice leaves with it", flush=True)
 
 
 def check_busy_server(

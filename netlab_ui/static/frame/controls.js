@@ -28,7 +28,9 @@ export function keepFocus(host, change) {
   const old = host.contains(document.activeElement) ? document.activeElement : null;
   const shown = old?.matches(":focus-visible") && inSight(old);
   change();
-  if (!old || old.isConnected) return;
+  if (!old || document.activeElement === old) return;
+  // A control that the change has moved lost the focus on the way.
+  if (old.isConnected) { if (document.activeElement === document.body) old.focus({ preventScroll: true }); return; }
   const node = focusOn(old, host);
   if (node && shown) node.scrollIntoView({ block: "nearest" });
 }
