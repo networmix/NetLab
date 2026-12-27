@@ -6,7 +6,7 @@ export function fileAddress(kind, name) {
   return { page: kind === "input" ? "input" : "model", state: { file: name } };
 }
 
-export function createFiles(transport, project) {
+export function createFiles(project) {
   let record = null;  // The record that the server has read last.
   let lifetime = new AbortController();
   let projectChanged = () => {};
@@ -69,7 +69,7 @@ export function createFiles(transport, project) {
       }
     },
     /** Opens an example on the server. The frame adopts it once the answer arrives. */
-    openExample: id => transport.request("/open", { example: id }),
+    openExample: (id, visit) => visit.request("/open", { example: id }),
     /** Adopts an opened project and ends outstanding reads of the previous one. */
     replace(opened) {
       lifetime.abort();

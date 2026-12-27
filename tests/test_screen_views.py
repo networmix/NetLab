@@ -1518,7 +1518,8 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
     )
     (variant,) = overview["timed_overview"]
     assert variant["failures"] == 1
-    assert variant["metrics"]["loss"]["maximum"]["exact"] == "250/1"
+    assert variant["metrics"]["loss"]["value"]["exact"] == "250/1"
+    assert variant["metrics"]["loss"]["bound"] == "exact"
     assert variant["metrics"]["loss_during"]["positive"] == 1
     assert variant["metrics"]["loss_after"]["positive"] == 0
     assert variant["series"]["loss_after"] == [[1, 0]]
@@ -1530,7 +1531,7 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
 
 
-def test_incomplete_timed_case_is_excluded_from_comparison_and_csv(
+def test_incomplete_timed_case_bounds_the_volume_but_does_not_rank(
     tmp_path, monkeypatch
 ):
     from netlab_sim import frontend
@@ -1557,7 +1558,11 @@ def test_incomplete_timed_case_is_excluded_from_comparison_and_csv(
     )
     (variant,) = overview["timed_overview"]
     assert variant["failures"] == 0 and not any(variant["series"].values())
-    assert all("maximum" not in metric for metric in variant["metrics"].values())
+    assert variant["metrics"]["loss"]["bound"] == "at_least"
+    assert variant["metrics"]["loss"]["value"]["exact"] == "250/1"
+    assert variant["metrics"]["loss"]["known"] == 0
+    assert variant["metrics"]["loss"]["total"] == 1
+    assert variant["metrics"]["peak_loss"]["value"] is None
     (stopped,) = variant["stopped"]
     assert stopped["reason"] == "budget_exceeded"
     assert (
@@ -1571,6 +1576,7 @@ def test_incomplete_timed_case_is_excluded_from_comparison_and_csv(
     )
     (case,) = [row for row in csv.DictReader(StringIO(export)) if row["time_status"]]
     assert case["time_status"] == "budget_exceeded"
+    assert case["complete"] == "False" and case["loss_bound"] == "at_least"
     assert (
         not case["loss_during"] and not case["loss_after"] and not case["loss_at_end"]
     )
@@ -2308,6 +2314,74 @@ def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
         csv.DictReader(StringIO(table_view(transported, **query, format="csv")))
     )
     assert [row["name"] for row in exported] == ["box", "optic"]
+    assert [row["cost"] for row in exported] == ["10", "12"]
+    power = {**query, "selection": {**query["selection"], "cost_metric": "power"}}
+    exported = list(
+        csv.DictReader(StringIO(table_view(transported, **power, format="csv")))
+    )
+    assert exported and "power (W)" in exported[0]
+
+
+def test_equipment_prices_each_component_and_the_rows_are_the_total(tmp_path):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    doc["components"] = {
+        "box": {
+            "capex": 5,
+            "power": 2,
+            "power_max": 2,
+            "components": {"card": {"capex": 2, "power": 1, "power_max": 1}},
+        },
+        "small": {"capex": 4, "power": 1, "power_max": 1},
+        "optic": {"capex": 3, "power": 1, "power_max": 1},
+        "wide": {"capex": 11, "power": 7, "power_max": 7},
+    }
+    nodes, links = doc["network"]["nodes"], doc["network"]["links"]
+    nodes["A"]["hardware"] = {"component": "box"}
+    nodes["B"]["hardware"] = {"component": "small", "count": 3}
+    # Each end of these links has another optic, so a link has one price for two parts.
+    ends = {"A": {"component": "optic"}, "B": {"component": "wide"}}
+    links["ab"].update({"attrs.kind": "metro", "hardware": ends})
+    links["other"] = {**links["ab"], "attrs.kind": "fabric"}
+    links["plain"] = {
+        "ends": ["A", "B"],
+        "capacity": 10,
+        "hardware": {"component": "optic"},
+    }
+    job = ModelJob(
+        "price", doc, tmp_path / "price.run.json", workers=1, price_equipment=True
+    )
+    run = _publish(job, _run_job(job))
+    study = ScreenStudy.from_runs(
+        [run], report={"placement": "placed", "metrics": ["cost_power"]}
+    )
+    study = ScreenStudy.from_summaries([pack_summary(study.rows[0])])
+    cost = variants_view(study, cost_normalization="total")["cost"]
+    (priced,) = cost["capex"]["runs"]
+    rows = {
+        (row["kind"], row["link_kind"], row["name"]): row["value"]["exact"]
+        for row in priced["inventory"]
+    }
+    assert rows == {
+        ("platforms", None, "box"): "7/1",
+        ("platforms", None, "small"): "12/1",
+        ("optics", "metro", "optic"): "3/1",
+        ("optics", "metro", "wide"): "11/1",
+        ("optics", "fabric", "optic"): "3/1",
+        ("optics", "fabric", "wide"): "11/1",
+        ("optics", None, "optic"): "6/1",
+    }
+    for metric in ("capex", "power"):
+        (priced,) = cost[metric]["runs"]
+        values = [read_fraction(row["value"]["exact"]) for row in priced["inventory"]]
+        assert sum(values) == read_fraction(priced["total"]["exact"])
+    query = {**priced["table_query"], "table": "equipment_summary"}
+    shown = table_view(study, **query)["rows"]
+    assert len({row["id"] for row in shown}) == len(rows)
+    exported = csv.DictReader(StringIO(table_view(study, **query, format="csv")))
+    assert {(row["name"], row["link_kind"]) for row in exported} == {
+        (name, kind or "") for _, kind, name in rows
+    }
 
 
 def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):

@@ -1929,13 +1929,15 @@ def _json_float(text: str) -> float:
 class RunHeader:
     """What a record says about itself in its first fields. Its answers are not checked.
 
-    `source` is the path of the model or study file as the run was given it.
+    `source` is the path of the model or study file as the run was given it, and
+    `source_sha256` is the digest of its text.
     """
 
     row: str
     coordinates: Mapping[str, str | int | float | bool | None]
     status: str
     source: str | None
+    source_sha256: str | None = None
 
 
 _HEADER_BYTES = 64 * 1024
@@ -1986,6 +1988,7 @@ def read_header(path: str | Path, data: BinaryIO | None = None) -> RunHeader:
                         MappingProxyType(coordinates),
                         status,
                         None if source is None else str(source["name"]),
+                        None if source is None else source.get("sha256"),
                     )
             raise ValueError("invalid run header")
     except RecordError:

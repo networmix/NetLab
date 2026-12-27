@@ -12,22 +12,30 @@ import { text } from "./text.js";
 
 const first = 220, column = 148;  // The least widths in which the names and the values of a column can be read.
 const opening = {
-  bandwidth: ["bac.area", "bac.bw_at_99"],
+  bandwidth: ["bac.area"],
   loss: ["draw_losses.lost_volume_ratio", "draw_losses.loss_probability", "draw_losses.violation_rate"],
   growth: ["alpha_star"],
   price: ["equipment.total_cost", "equipment.total_power", "cost_power.cost_per_healthy_delivery", "cost_power.power_per_healthy_delivery"],
 };
+/** The bandwidth levels that a study opens with: those of 99% and more, and the highest one. */
+function openingLevels(metrics) {
+  const levels = metrics.flatMap(one => /^bac\.bw_at_/.test(one.metric) ? [[one.metric, Number(one.metric.slice("bac.bw_at_".length).replace("_", "."))]] : []);
+  const most = Math.max(...levels.map(([, level]) => level));
+  return levels.filter(([, level]) => level >= 99 || level === most).sort(([, one], [, other]) => one - other).map(([name]) => name);
+}
+
 /** The width that a column for each variant takes at least. */
 export const least = variants => first + column * variants.length;
 
 const placeOf = point => point.coordinates.map(one => `${one.name} ${one.value}`).join(", ");
 
-const factor = value => `×${value.toFixed(2)}`;
+const factor = value => `×${value !== 0 && Math.abs(value) < 0.01 ? Number(value.toPrecision(3)) : value.toFixed(2)}`;
 const limitsText = limits => (limits ?? []).map(one => one.text).join(" · ");
 
-function effectOf(effect, { better, share }, baseline, compact, ratio) {
+function effectOf(effect, metric, baseline, compact, cell, showSupport) {
   if (!effect) return "";
-  const words = text.effect;
+  const words = text.effect, { better, share } = metric;
+  const { baseline_ratio: ratio, baseline_ratio_pairs: ratioPairs, baseline_ratio_zeros: ratioZeros } = cell;
   const { pairs, direction } = effect;
   const good = direction && better ? (direction > 0) === (better === "higher") : null;
   const lines = [
@@ -37,10 +45,19 @@ function effectOf(effect, { better, share }, baseline, compact, ratio) {
     [words.pairs, words.of(pairs.usable, pairs.planned)], ...effect.unusable.map(one => ["", one]),
   ].filter(([name]) => effect.interval_text || effect.post_hoc || !name.endsWith("interval"));
   const display = effect.normalization === "difference" ? ratio : effect.estimate;
+  const support = compact && ratioPairs ? ratioPairs : pairs;
+  if (compact && ratioPairs) lines.unshift([words.ratio(baseline), words.of(support.usable, support.planned)]);
   if (display?.exact) lines.unshift([words.ratio(baseline), exactText(display)]);
-  return tip(element("span", { class: `effect ${compact || good == null ? "unclear" : good ? "better" : "worse"}` },
+  const value = tip(element("span", { class: `effect ${compact || good == null ? "unclear" : good ? "better" : "worse"}` },
     compact ? display?.approx == null ? "–" : factor(display.approx) : effectText(effect, share),
-    pairs.usable ? over({ used: pairs.usable, planned: pairs.planned }, words.few) : ""), null, { lines });
+    showSupport && compact ? "" : support.usable ? over({ used: support.usable, planned: support.planned }, words.few) : ""), null, { lines });
+  const zeros = compact && ratioPairs ? ratioZeros : effect.zero_pairs;
+  const notes = [];
+  if (compact && showSupport) notes.push(text.ratioPairs(support.usable, support.planned, baseline));
+  if (zeros?.baseline) notes.push(text.zeroBaseline(zeros.baseline, support.planned, metric.metric === "draw_losses.lost_volume_ratio"));
+  if (zeros?.both) notes.push(text.zeroBoth(zeros.both, support.planned));
+  return notes.length ? element("span", {}, value,
+    ...notes.map(note => element("small", { class: "compare-support" }, note))) : value;
 }
 
 function besideOf(metric, other) {
@@ -49,8 +66,8 @@ function besideOf(metric, other) {
   const change = other.difference?.text;
   const lines = [[text.otherRun, other.text], change ? [text.difference, change] : null].filter(Boolean);
   const units = String(other.units) === String(metric.units) ? "" : ` ${other.units?.join(", ")}`;
-  const value = !other.comparable || !other.median
-    ? tip(element("span", { class: "beside" }, text.vs("–")), other.reason)
+  // Without a counterpart the cell keeps its own number, and `apart` says why above the table.
+  const value = !other.comparable || !other.median ? ""
     : tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
   // Several pairs of rows are often rounded alike.
   const rounded = [...new Set((other.roundings ?? []).map(roundingText))].map(one => element("div", { class: "note" }, one));
@@ -65,9 +82,16 @@ function cellOf(metric, cell, { baseline, other, range, overview }) {
   const value = tip(element("strong", { class: "value" }, medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
   const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
   const limit = !metric.limits?.length && limitsText(cell.limits);
+  const incompleteMedian = metric.variants.length > 1 && cell.runs.used < cell.runs.planned;
+  const pairs = cell.baseline_ratio_pairs ?? cell.effect?.pairs;
   const effect = cell.comparison_reason ? tip(element("span", { class: "effect unclear" }, "–"), cell.comparison_reason)
-    : effectOf(cell.effect, metric, baseline, overview, cell.baseline_ratio);
-  return { value, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect, beside: besideOf(metric, beside), partial: cell.runs.used ? over(cell.runs) : "", dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
+    : effectOf(cell.effect, metric, baseline, overview, cell,
+      incompleteMedian || pairs?.usable < pairs?.planned);
+  const median = incompleteMedian ? element("span", {}, value,
+    element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned))) : value;
+  return { value: median, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect,
+    beside: besideOf(metric, beside), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
+    dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
 
 /** A metric that no variant has does not take a row. The table of what is left out names it with the reason. */
@@ -130,11 +154,12 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     }
   }
   const byKey = new Map(metrics.map(metric => [metric.metric, metric]));
-  const openingKeys = Object.values(opening).flat();
+  const opened = { ...opening, bandwidth: [...opening.bandwidth, ...openingLevels(metrics)] };
+  const openingKeys = Object.values(opened).flat();
   const summary = overview && openingKeys.some(key => byKey.has(key));
   const groupOrder = ["bandwidth", "loss", "growth", "price", "latency", "time", "other"];
   const groups = groupOrder.flatMap(id => {
-    const ordered = (opening[id] ?? []).flatMap(key => totals.has(key) ? [totals.get(key)]
+    const ordered = (opened[id] ?? []).flatMap(key => totals.has(key) ? [totals.get(key)]
       : summary && byKey.has(key) ? [metricRow(byKey.get(key))] : []);
     const extra = metrics.filter(metric => described(metric, answer).group === id && (summary
       ? every && !openingKeys.includes(metric.metric) : every || described(metric, answer).first));

@@ -10,6 +10,7 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from ._combined import PartReading, ReadingGap
 from ._comparison import (
     ScalarReading,
     curve_facts,
@@ -22,7 +23,7 @@ from ._time_failures import time_causes
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
-from .results import Run, _cause_weights, _causes_known, _takes_nothing
+from .results import Quantity, Run, _cause_weights, _causes_known, _takes_nothing
 
 if TYPE_CHECKING:
     from netlab_model import FlagColumn, Model
@@ -63,6 +64,7 @@ _READING_MESSAGES = {
     "no-offered-traffic": "No traffic was offered.",
     "incomplete-horizon": "The run does not cover the full horizon.",
     "did-not-converge": "Did not converge",
+    "no-route-changed": "No route changed",
     "no-time-after-convergence": "No interval after convergence",
     "different-case-readings": "This reading differs among the cases in this row.",
     "different-horizons": "The runs cover different horizons.",
@@ -212,7 +214,53 @@ class Observation:
     group_keys: tuple[str, ...] = ()
     # Whether a run of the same study follows several events in place of one failure.
     several_events: bool = False
-    time_stop: Object | None = None
+    time_gap: ReadingGap | None = None
+
+    @property
+    def time_stop(self) -> Object | None:
+        return None if self.time_gap is None else self.time_gap.view()
+
+
+def _read_time_gap(value: Object | None) -> ReadingGap | None:
+    """Restore the gap packed with a checked time observation."""
+    from netlab_model import read_fraction
+
+    if value is None:
+        return None
+
+    def time(key: str) -> Quantity:
+        item = value[key]
+        return Quantity(read_fraction(item["exact"]), item["unit"])
+
+    covered = (time("start"), time("end")) if value["start"] is not None else None
+    horizon = time("horizon") if value["horizon"] is not None else None
+    return ReadingGap("stopped", value["reason"], covered, horizon)
+
+
+def time_part(row: Observation, key: str) -> tuple[PartReading, str | None]:
+    """The known amount of a time observation, with its missing context."""
+    gap = row.time_gap
+    item = row.readings.get("recorded_loss" if gap and key == "loss" else key)
+    offered = row.readings.get("loss_share")
+    if key != "convergence" and offered and offered.reason == "no-offered-traffic":
+        return PartReading(None, ReadingGap("no_traffic")), "no-offered-traffic"
+    if item is not None and item.value is not None:
+        value = item.value if item.unit is None else Quantity(item.value, item.unit)
+        return PartReading(value, gap), None
+    if gap is not None:
+        return PartReading(None, gap), None
+    reason = item.reason if item and item.reason else "not-recorded"
+    if reason == "no-time-after-convergence":
+        gap = ReadingGap("no_time")
+    elif reason == "no-route-changed":
+        gap = ReadingGap("no_change")
+    elif reason == "no-offered-traffic":
+        gap = ReadingGap("no_traffic")
+    elif reason == "did-not-converge":
+        gap = ReadingGap("not_reached", reason)
+    else:
+        gap = ReadingGap("not_recorded")
+    return PartReading(None, gap), reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -556,13 +604,31 @@ def _timed(
             )
             if course.recorded:
                 if (during := course.during) is not None:
-                    observed["loss_during"] = Reading(during.share)
+                    stop = course.end if course.settled is None else course.settled
+                    offered_during = any(
+                        start < stop and traffic.offered
+                        for start, _, traffic, _ in course.traffic
+                    )
+                    observed["loss_during"] = (
+                        Reading(during.share)
+                        if offered_during
+                        else Reading(None, reason="no-offered-traffic")
+                    )
                 elif course.settled == course.start and course.traffic:
-                    observed["loss_during"] = Reading(Fraction())
+                    observed["loss_during"] = Reading(None, reason="no-route-changed")
                 if (after := course.after) is not None and after.start != after.end:
-                    observed["loss_after"] = Reading(after.share)
+                    observed["loss_after"] = (
+                        Reading(after.share)
+                        if after.offered
+                        else Reading(None, reason="no-offered-traffic")
+                    )
                 if course.traffic and course.traffic[-1][1] == end.amount:
-                    observed["loss_at_end"] = Reading(course.traffic[-1][2].share)
+                    last = course.traffic[-1][2]
+                    observed["loss_at_end"] = (
+                        Reading(last.share)
+                        if last.offered
+                        else Reading(None, reason="no-offered-traffic")
+                    )
                 if course.traffic:
                     observed["peak_loss"] = Reading(
                         max(loss.lost for _, _, loss, _ in course.traffic),
@@ -603,7 +669,7 @@ def _timed(
         causes,
         groups,
         "control" if control else "run",
-        time_stop=None if gap is None else gap.view(),
+        time_gap=gap,
     )
 
 
@@ -827,8 +893,8 @@ def pack_summary(row: ScreenRow) -> Object:
                     "capex": fraction_text(part["capex"]),
                     "power": fraction_text(part["power"]),
                     "components": {
-                        name: fraction_text(count)
-                        for name, count in part.get("components", {}).items()
+                        name: {key: fraction_text(value) for key, value in own.items()}
+                        for name, own in part.get("components", {}).items()
                     },
                 }
                 for part in row.cost["parts"]
@@ -838,10 +904,10 @@ def pack_summary(row: ScreenRow) -> Object:
 
 
 _SUMMARY_FIELDS = {item.name for item in fields(ScreenRow)} | {"failure_wires"}
-_OBSERVATION_FIELDS = {item.name for item in fields(Observation)} - {
-    "group_keys",
-    "several_events",
-}
+_OBSERVATION_FIELDS = (
+    {item.name for item in fields(Observation)}
+    - {"group_keys", "several_events", "time_gap"}
+) | {"time_stop"}
 
 
 def valid_inputs(identity: Object) -> bool:
@@ -966,7 +1032,7 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
                 item["has_loads"],
                 tuple(item.get("group_keys", ())),
                 item.get("several_events", False),
-                item.get("time_stop"),
+                _read_time_gap(item.get("time_stop")),
             )
             for item in row["observations"]
         ),
@@ -982,8 +1048,8 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
                     "capex": fraction(part["capex"]),
                     "power": fraction(part["power"]),
                     "components": {
-                        name: fraction(count)
-                        for name, count in part.get("components", {}).items()
+                        name: {key: fraction(value) for key, value in own.items()}
+                        for name, own in part.get("components", {}).items()
                     },
                 }
                 for part in row["cost"]["parts"]

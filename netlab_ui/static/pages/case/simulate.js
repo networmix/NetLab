@@ -46,7 +46,7 @@ async function openModel(app, source, visit) {
 /** What an answer about the open model depends on. */
 const model = ({ id, text, revision }) => ({ id, text, revision });
 /** Asks again for the same after one of these. After `conflict` a file has changed, and all is read again. */
-const passing = ["busy", "cancelled", "timeout"];
+const passing = ["cancelled", "timeout"];
 
 /**
  * Writes the text that was checked, if the file has another one, and runs it. `mine` is what `act` of `createSeen` gives.

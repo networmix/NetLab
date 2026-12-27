@@ -321,9 +321,13 @@ and with `random_failures` over time.
   the order of the file. The form for deleting from several copies shows the lines of
   demands and failures affected by the selected scope. Beside a selection stands the
   number of elements that it takes.
-  After a change NetLab builds the first 40 rows of a study and the one that you look at,
-  and marks those that it refuses. See [Make a model of your
-  own](ui/README.md#make-a-model-of-your-own).
+  The editor lists study variants before building them. While it checks a draft it
+  shows elapsed time and dims the previous drawing. Run can be queued during the check
+  and canceled by pressing again, editing, or a check error. NetLab builds the first 40
+  rows of a study and the one that you look at, and marks those that it refuses. Metrics
+  offers readings and bindings from the full check of the displayed variant. Apply them
+  individually or together. Study compares its default readings when no metrics are set.
+  See [Make a model of your own](ui/README.md#make-a-model-of-your-own).
 - **Map from Census data**: the step `geography_from_census` has all its settings on the
   Model page. **Build the map** shows the step that it has reached and can be stopped, and
   later checks use the map until its settings change. This build has up to 600 seconds and
@@ -462,6 +466,11 @@ and with `random_failures` over time.
 
 - **Study over time**: the variants show their greatest losses during and after
   convergence, how many failures caused each loss, and ranked loss across the cases.
+  Incomplete readings carry their coverage and reason. A positive maximum from
+  incomplete readings is a lower bound. Cases names each time run and its seed.
+- **Study selections**: Cases and Demands follow the active batch. Changing a
+  question clears the Distribution limit. A baseline ratio reports its own pairs
+  and is unavailable if the baseline is zero against a nonzero value.
 - **Saved results in Files**: the file menu shows the source file and save time for
   saved results and their workspace output folders when the record names a source.
 - **Available bandwidth**: the Study axis makes room for all digits of nearby values.

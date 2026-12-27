@@ -454,7 +454,8 @@ for path in Path("records").glob("*.run.json"):
     print(path.name, header.row, header.status, header.source)
 ```
 
-It does not check the rest of the file. Open the record with `read_run` before you use
+`header.source_sha256` is the digest of that model file, which tells whether two records are
+of the same text. It does not check the rest of the file. Open the record with `read_run` before you use
 its answers.
 
 ## Choose how to publish

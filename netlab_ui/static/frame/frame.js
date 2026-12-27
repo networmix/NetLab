@@ -15,19 +15,33 @@ import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
 import { createSend } from "./send.js";
 import { createStage } from "./stage.js";
-import { hideTip, tip, watchTips } from "./tips.js";
+import { dropDetachedTips, hideTip, tip, watchTips } from "./tips.js";
 import { createVisit, patient } from "./visit.js";
 
 const folder = new URL("../pages/", import.meta.url);
 const pageEntry = { netlabPage: true };
 
 export async function openFrame(root, { transport, files, pages }) {
-  const request = patient(transport.request), draft = createDraft(), known = new Map(pages.map(one => [one.id, one])), open = new Map();
+  const waits = new Set();  // The requests that wait for a server that answers later, each with its reason.
+  const waiting = { onWait(reason) {
+    const one = { reason };
+    waits.add(one);
+    refresh();
+    return () => { waits.delete(one); refresh(); };
+  } };
+  const request = patient(transport.request, waiting), download = patient(transport.download, waiting);
+  const draft = createDraft(), known = new Map(pages.map(one => [one.id, one])), open = new Map();
   const header = element("header", { class: "top" }), host = element("main", { class: "pages" });
   const recordProblem = element("section", { class: "page record-problem", hidden: "" });
   host.append(recordProblem);
   const replacement = element("div", { class: "record-replaced record-notice", hidden: "" });
-  const inputVersions = createInputVersions(visit => { if (visit === stage.visit) follow({ again: true }); });
+  const inputVersions = createInputVersions(visit => { if (visit === stage.visit) follow({ again: true }); }, {
+    open: one => app.open(one.kind === "plan" ? "study" : "results", { record: one.name }),
+    again() {
+      const now = resultAction();
+      if (now?.disabled && (now.waits ?? now.about)) say(now.waits ?? now.about); else press("run");
+    },
+  });
   const recordNotices = element("div", { class: "record-notices" }, replacement, inputVersions.root);
   const showsVersions = new Set(["results", "case", "study"]);
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
@@ -58,7 +72,7 @@ export async function openFrame(root, { transport, files, pages }) {
   let switching = false, refusal = null;
 
   const app = {
-    request, download: transport.download, stream: transport.stream, files, draft,
+    request, download, stream: transport.stream, files, draft,
     /** The state of the page: texts by name. */
     get state() { return stage.state; },
     /** The signal of the shown page with its file. What an action may do ends with it, see `seen.js`. */
@@ -341,9 +355,10 @@ export async function openFrame(root, { transport, files, pages }) {
     // Whether the model is saved is not told below the name of a record.
     const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
     const status = result && usable ? result.status.map(one => element("span", {}, one)) : [];
-    const fileStatus = loading || switching ? text.loading : kept;
+    const [held] = waits, fileStatus = loading || switching ? held ? "" : text.loading : kept;
     footer.classList.toggle("model-status", page === "model");
-    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : ""));
+    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : "", held ? element("span", { role: "status" }, text.waits[held.reason]) : ""));
+    dropDetachedTips();
     if (jobs.running && ticker === null) ticker = setInterval(showSeconds, 250);
     if (!jobs.running && ticker !== null) { clearInterval(ticker); ticker = null; }
     document.title = [stage.shown?.record?.source?.name ?? state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
@@ -497,7 +512,7 @@ export async function openFrame(root, { transport, files, pages }) {
     refresh();
     let project, problem;
     try {
-      project = await files.openExample(id);
+      project = await files.openExample(id, { request });
     } catch (error) {
       problem = error;
     } finally {
@@ -556,6 +571,7 @@ export async function openFrame(root, { transport, files, pages }) {
   /** Goes on at once, or asks first when that would lose changes of the draft. */
   function leaving(run, { explanation = null, keep = null } = {}) {
     if (!draft.changed) { run(); return; }
+    model?.cancelQueuedRun?.();
     const stay = () => { sheet.close(); keep?.(); };
     const buttons = element("div", { class: "buttons" },
       button(text.leave.stay, stay, { class: "primary" }),

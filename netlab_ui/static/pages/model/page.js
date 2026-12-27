@@ -62,6 +62,7 @@ export function mount(host, app, { work: make = createWork } = {}) {
     show, up: state => state.select ? { state: { ...state, select: null, ...part().closed?.() } } : up(state), drawing: () => problem ? null : part().drawing?.(), menu: () => problem ? [] : part().menu(), actions: () => problem ? [] : part().actions(),
     status: () => problem ? [] : part().status(),
     runAction: () => problem ? null : part().runAction?.(),
+    cancelQueuedRun: () => work.cancelQueuedRun?.(),
     watchRun: signal => { if (!problem) part().watchRun?.(signal); },
   };
 }

@@ -3395,6 +3395,31 @@ def _measurement_view(metric: str, reading: Mapping) -> dict:
     return {**result, "value": value}
 
 
+def study_variant_rows_view(source: bytes, *, name: str) -> dict:
+    """List a draft study's declared variants without constructing their models.
+
+    Only the study axes and variables that define the roster are checked here.
+    A plain model has no declared rows.
+    """
+    from netlab_model import read_document
+
+    from .study_file import _study_axes, _study_variants, coordinates_label
+
+    doc = read_document(source, name=name)
+    root = doc.data()
+    if not isinstance(root, dict) or ("recipe" not in root and "study" not in root):
+        return {"rows": None}
+    _, _, axes, _ = _study_axes(doc, root)
+    return {
+        "rows": [
+            dict(
+                name=row, coordinates=coordinates, label=coordinates_label(coordinates)
+            )
+            for _, row, coordinates, _ in _study_variants(Path(name).stem, axes)
+        ]
+    }
+
+
 def prepare_study_input(
     job: ModelJob,
     *,
@@ -3435,6 +3460,38 @@ def prepare_study_input(
         ],
         report=_report_record(cast("StudyReport", study.settings)),
     )
+
+
+def study_row_report_view(
+    job: ModelJob, model: Model, *, include_choices: bool = False
+) -> dict:
+    """Check a study's report against one already built row.
+
+    An editor that requests choices gets report issues alongside them, so a report
+    binding can be repaired even when the network itself was accepted.
+    """
+    from netlab_model import Refused
+
+    from .results import _issue
+    from .study_file import _metric_choices, _model_report, _study_document
+
+    if job._study is None:
+        return {}
+    issues = []
+    try:
+        _model_report(job, model)
+    except Refused as error:
+        if not include_choices:
+            raise
+        issues = [_issue(refusal) for refusal in error.refusals]
+    if not include_choices:
+        return {}
+    return {
+        "metric_choices": _metric_choices(
+            _study_document(job), model, job._study["settings"]
+        ),
+        "report_issues": issues,
+    }
 
 
 def study_metric_choices_view(

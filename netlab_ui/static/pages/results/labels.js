@@ -14,11 +14,11 @@ export function savedAt(files, { year = true, group = one => [one.model, outcome
   return files.map((one, i) => minutes[i] ?? seconds[i] ?? `${time(one, true)} · ${one.name}`);
 }
 
-/** The labels of saved runs, including whether the selected run used the inputs on disk. */
-export function runLabels(files, current = null) {
-  const at = savedAt(files);
-  return files.map((one, i) => [one.name, one.name === current
-    ? text.asCurrent(text.time(one.changed, false, false))
+/** The labels of saved runs. Those of the model as it is now, by the digest `now` of its file, say so. */
+export function runLabels(files, now = null) {
+  const at = savedAt(files), near = savedAt(files, { year: false });
+  return files.map((one, i) => [one.name, now !== null && one.model_sha256 === now
+    ? text.asCurrent(near[i])
     : outcome(one) ? `${at[i]} · ${outcome(one)}` : at[i]]);
 }
 

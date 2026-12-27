@@ -1,4 +1,4 @@
-// A column for each design and a row for each component in the checked equipment inventory.
+// A column for each design and a row for each component: of the platforms, and of the optics of each kind of link.
 import { button, element, segmented } from "../../frame/controls.js";
 import { exactText } from "../../dom.js";
 import { absent } from "../../quantity.js";
@@ -9,11 +9,12 @@ const words = text.equipment;
 const kinds = { cost: "capex", power: "power" };
 const order = ["platforms", "optics", "physical"];
 const rank = item => order.includes(item.kind) ? order.indexOf(item.kind) : order.length;
-const label = item => item.kind === "optics" ? `Optics, ${item.name}` : item.name;
+const label = item => item.kind === "optics" ? words.optics(item.name, item.link_kind) : item.name;
+const keyOf = item => JSON.stringify([item.kind, item.link_kind, item.name]);
 const count = item => item?.count?.exact ? `${words.quantity} ${exactText(item.count)}` : "";
 const head = name => element("th", { scope: "col" }, name);
 
-export function equipment({ cost, progress, variants }, { shows, choose, download, table }) {
+export function equipment({ cost, progress, variants }, { shows, choose, download }) {
   const ready = Object.keys(kinds).filter(id => cost[kinds[id]].status === "ready");
   if (!ready.length) return element("p", { class: "note" }, words.unavailable);
   const kind = ready.includes(shows) ? shows : ready[0], metric = kinds[kind], found = cost[metric];
@@ -23,11 +24,11 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
   }));
   const inventory = new Map();
   for (const column of columns) for (const item of column.run?.inventory ?? []) {
-    if (!inventory.has(item.name)) inventory.set(item.name, { item, readings: new Map() });
-    inventory.get(item.name).readings.set(column.variant_key, item);
+    if (!inventory.has(keyOf(item))) inventory.set(keyOf(item), { item, readings: new Map() });
+    inventory.get(keyOf(item)).readings.set(column.variant_key, item);
   }
   const rows = [...inventory.values()].sort((a, b) =>
-    rank(a.item) - rank(b.item) || a.item.name.localeCompare(b.item.name, "en", { numeric: true }));
+    rank(a.item) - rank(b.item) || (a.item.link_kind ?? "").localeCompare(b.item.link_kind ?? "", "en", { numeric: true }) || a.item.name.localeCompare(b.item.name, "en", { numeric: true }));
   const largest = Math.max(0, ...rows.flatMap(row => [...row.readings.values()].map(item => item.value?.approx ?? 0)));
   const runs = columns.filter(one => one.run).map(one => one.run);
   const template = runs[0]?.table_query;
@@ -41,7 +42,7 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
   const onePlatform = rows.filter(row => row.item.kind === "platforms").length === 1;
   const cell = item => {
     const reading = item?.value;
-    if (absent(reading)) return element("td", { class: "number", title: item && [count(item), words.shared].filter(Boolean).join(" · ") }, "–");
+    if (absent(reading)) return element("td", { class: "number", title: count(item) || null }, "–");
     const bar = element("span", { class: "study-equipment-bar", "aria-hidden": "true" });
     bar.style.inlineSize = `${largest ? 100 * reading.approx / largest : 0}%`;
     return element("td", { class: "number", title: [exactText(reading), count(item)].filter(Boolean).join(" · ") },
@@ -54,7 +55,9 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
     const perRate = rate?.exact ? [exactText(rate), rate.question, rate.study].filter(Boolean).join(" · ") : "";
     const basis = column.bounds.length > 1 || perRate && column.runs.used > 1 ? words.at(column.run?.point) : "";
     return element("td", { class: "number", title: [source, perRate, basis].filter(Boolean).join(" · ") },
-      own?.approx == null ? "–" : number(own.approx, 12), over(column.runs));
+      own?.approx == null ? "–" : number(own.approx, 12),
+      column.run && column.runs.planned > 1 ? element("small", { class: "few" }, words.run(column.run.row)) : "",
+      over(column.runs));
   };
   const layout = element("table", { class: "rows equipment-totals", "aria-label": words[kind] },
     element("thead", {}, element("tr", {}, head(words.part), ...columns.map(column => head(nameOf(column))))),
@@ -62,13 +65,9 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
       onePlatform && row.item.kind === "platforms" ? "Router platforms" : label(row.item)),
       ...columns.map(column => cell(row.readings.get(column.variant_key)))))),
     element("tfoot", {}, element("tr", { class: "sum" }, element("th", { scope: "row" }, "Total"), ...columns.map(total))));
-  const grouped = rows.some(row => [...row.readings.values()].some(item => item.value?.reason === "shared-component-price"));
   return element("section", { class: "study-equipment" },
     element("div", { class: "study-toolbar" }, ready.length > 1 ? segmented(words.shown,
       ready.map(id => ({ id, label: words[id] })), kind, choose) : "",
     query ? button(text.studyRows.csv, () => download(query), { disabled: progress.running || !download ? "" : null }) : ""),
-    element("div", { class: "scroll", tabindex: 0 }, layout), grouped ? element("p", { class: "note" }, words.shared, " ",
-      ...columns.filter(column => column.run).flatMap(column => [element("a", {
-        href: table(column.run.table_query), title: words.lines,
-      }, nameOf(column)), " "])) : "");
+    element("div", { class: "scroll", tabindex: 0 }, layout));
 }

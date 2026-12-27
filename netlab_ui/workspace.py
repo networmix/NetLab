@@ -1281,6 +1281,7 @@ class Workspace:
             path = path.relative_to(self._project.path)
         return changed, {
             "model": path.as_posix() if header.source else None,
+            "model_sha256": header.source_sha256,
             "changed": changed // 1_000_000,
             "status": header.status if entry.kind == "run" else None,
         }
@@ -1777,6 +1778,7 @@ class Workspace:
 
         choice = None
         plan_revision = other_revision = record_revision = job_id = None
+        study_rows = False
         if isinstance(body, dict):
             body = body.copy()
             targets = {"job", "plan", "record"} & body.keys()
@@ -1794,8 +1796,12 @@ class Workspace:
                 choice = _text(body.pop("record")), "run"
                 if (revision := body.pop("record_revision", None)) is not None:
                     record_revision = _text(revision, limit=128)
-            if action == "table" and "job" in targets:
-                job_id = _text(body.pop("job"))
+            if action == "table":
+                study_rows = body.pop("study_rows", False)
+                if not isinstance(study_rows, bool):
+                    raise WorkspaceError("study_rows must be true or false.")
+                if "job" in targets:
+                    job_id = _text(body.pop("job"))
             if "plan_revision" in body:
                 plan_revision = _text(body.pop("plan_revision"), limit=128)
             if action == "variants" and "other_revision" in body:
@@ -1825,6 +1831,7 @@ class Workspace:
                         job_id,
                         abandoned,
                         serving,
+                        study_rows=study_rows,
                     )
             except _ScreenSelectionChanged:
                 if request.get("snapshot") is not None:
@@ -1876,6 +1883,8 @@ class Workspace:
         job_id: str | None,
         abandoned: Callable[[], bool] | None,
         serving: ExitStack,
+        *,
+        study_rows: bool,
     ) -> dict:
         record = None if target is None else target.row
         selected: tuple[_ScreenReadKey, _ScreenRead] | None = None
@@ -1889,7 +1898,7 @@ class Workspace:
 
         def batch_for_record() -> _Job | None:
             if (
-                action != "table"
+                (action != "table" or study_rows)
                 and record is not None
                 and "/".join(record.path) in self._rows
             ):
@@ -3391,17 +3400,18 @@ class Workspace:
         """Draw a draft, or a new model that has no file yet, in a reader that stays."""
         return self._read_draft(body, "drawing", {"row", "upto"}, inspection)
 
-    def preview_metrics(self, body: object, *, inspection: object = None) -> dict:
-        """Find the report questions and failures that fit every variant of a draft."""
-        return self._read_draft(body, "study_metrics", set(), inspection)
+    def preview_variants(self, body: object, *, inspection: object = None) -> dict:
+        """Expand the variants of a draft without building any of them."""
+        return self._read_draft(body, "draft_variants", set(), inspection)
 
     def preview_row(self, body: object, *, inspection: object = None) -> dict:
         """Build one row of a draft while nobody asks for anything else.
 
         The whole model gives the warnings and installed fabric optics of the row.
+        The selected row can also give its metric choices to a partial drawing.
         """
         return self._read_draft(
-            body, "validate_row", {"row"}, inspection, background=True
+            body, "validate_row", {"row", "metric_choices"}, inspection, background=True
         )
 
     def preview_file(self, body: object, *, inspection: object = None) -> dict:
@@ -3473,10 +3483,17 @@ class Workspace:
         named = isinstance(body, dict) and "id" in body
         needed = (_DRAFT if named else {"text"}) | required
         request = _body(body, needed, _AUXILIARY | options)
-        choices = {name: _text(request[name]) for name in required}
+        choices: dict[str, str | bool] = {
+            name: _text(request[name]) for name in required
+        }
         data = _source_bytes(request["text"])
         row, upto = request.get("row", 0), request.get("upto")
         _index(row)
+        if "metric_choices" in request:
+            metric_choices = request["metric_choices"]
+            if type(metric_choices) is not bool:
+                raise WorkspaceError("The metric_choices field must be true or false.")
+            choices["metric_choices"] = metric_choices
         if upto is not None:
             _index(upto)
         with self._reading(inspection, background=background) as stop:

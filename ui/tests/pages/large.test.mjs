@@ -19,7 +19,7 @@ async function opened(check) {
     if (path === "/input") return { revision: disk.revision };
     return path === "/preview/file" ? check() : project;
   };
-  const draft = createDraft(), files = createFiles({ request }, project), runs = [];
+  const draft = createDraft(), files = createFiles(project), runs = [];
   const app = { request, files, draft, place: null, state: {}, say: one => shown.push(one), refresh() {}, move() {}, open: (page, state, options) => show(state.file, options), run: async (mine, options) => { runs.push([mine.answer.proof, options]); } };
   const work = (host, { draft }) => ({ show() { host.replaceChildren(draft.text); }, menu: () => [], actions: () => [], status: () => [] });
   const host = new Node("section"), page = mount(host, app, { work });

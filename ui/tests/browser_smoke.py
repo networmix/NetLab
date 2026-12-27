@@ -657,12 +657,22 @@ def check_model_actions(
             entrypoint,
             root / f"model-actions-{width}-home",
             project,
-            # A check that a save overtakes names the version before it.
-            refusals=("/api/v1/save", *["/api/v1/preview/drawing"] * 2),
+            # An overtaken check names the old revision. The test also queues a broken draft.
+            refusals=("/api/v1/save", *["/api/v1/preview/drawing"] * 3),
             address="/#/model?file=m.yaml&libraries=lib.yaml&left=yaml",
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             model_actions(page, project)
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-first-save-{width}-home",
+            project,
+            address="/#/model?left=yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_actions(page, project, new_draft=True)
+            print(f"PASS queued Run through first Save at {width} px", flush=True)
         with workspace(
             browser,
             entrypoint,
@@ -826,14 +836,13 @@ study:
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             change = button(page.locator(".optic-prices"), "Change 800G-DR4")
-            with page.expect_response(re.compile(r"/api/v1/preview/metrics$")):
-                change.click()
+            change.click()
             price = page.locator('.side [data-field="components/800G-DR4/capex"] input')
             expect(price).to_be_visible()
             expect(price).to_have_value(re.compile(r"^3,?000$"))
             expect(price).to_be_focused()
     print(
-        "PASS Change opens the optic price and keeps its focus through the metric check at both widths",
+        "PASS Change opens the optic price and keeps its focus at both widths",
         flush=True,
     )
 
@@ -863,6 +872,15 @@ study:
 """
 
 
+def model_text(page: Page) -> str:
+    return page.evaluate("""async () => {
+        const {EditorView} = await import('/static/editor-deps.js');
+        const {sourceText} = await import('/static/editor-line-endings.js');
+        const state = EditorView.findFromDOM(document.querySelector('.cm-editor')).state;
+        return sourceText(state, state.doc.toString());
+    }""")
+
+
 def check_model_immediate_edit(
     browser: Browser | BrowserType, entrypoint: Path, root: Path, action: str
 ) -> None:
@@ -870,11 +888,11 @@ def check_model_immediate_edit(
     project.mkdir()
     model = IMMEDIATE_MODEL
     if action == "undo-typing":
-        others = "".join(
-            f"  {name}: {{type: placement, demands: flow}}\n"
-            for name in ("backup", "reserve")
+        model = model.replace(
+            "components:\n",
+            "  backup: {type: placement, demands: flow}\n"
+            "  reserve: {type: placement, demands: flow}\ncomponents:\n",
         )
-        model = model.replace("components:\n", others + "components:\n")
     original = "".join(
         line.replace("\n", "\r\n") if number % 2 == 0 else line
         for number, line in enumerate(model.splitlines(keepends=True))
@@ -883,235 +901,18 @@ def check_model_immediate_edit(
     address = {"kinds": "failures/mix", "undo-typing": "questions/delivery"}.get(
         action, "components/Spare"
     )
-    pattern = "**/api/v1/preview/metrics"
+    pattern = "**/api/v1/preview/drawing"
 
-    def exercise(page: Page, width: int) -> None:
-        page.set_viewport_size({"width": width, "height": 844})
-        status = page.locator("footer.status")
-        expect(status).to_contain_text("No errors")
-        card = page.locator(".model .side")
-        undo, redo = button(page, "Undo"), button(page, "Redo")
-        routes: list[Route] = []
-
-        def source() -> str:
-            return page.evaluate("""async () => {
-                const {EditorView} = await import('/static/editor-deps.js');
-                const {sourceText} = await import('/static/editor-line-endings.js');
-                const state = EditorView.findFromDOM(document.querySelector('.cm-editor')).state;
-                return sourceText(state, state.doc.toString());
-            }""")
-
-        def delete_kind(name: str) -> None:
-            kind = card.locator("fieldset").filter(
-                has=page.locator("legend").filter(has_text=re.compile(rf": {name}$"))
-            )
-            button(kind, "Delete this kind").click()
-
-        def duplicate() -> None:
-            button(card, "Actions").click()
-            page.get_by_role("menuitem", name="Duplicate", exact=True).click()
-
-        def component(name: str) -> None:
-            expect(card.get_by_role("textbox", name="Name", exact=True)).to_have_value(
-                name
-            )
-
-        def wait_checked() -> None:
-            expect(status).not_to_contain_text("Checking")
-            expect(status).not_to_contain_text(re.compile(r"\b[1-9]\d* errors?\b"))
-
-        def take_request(expected: str) -> Route:
-            for _ in range(120):
-                if routes:
-                    break
-                page.wait_for_timeout(50)
-            assert routes, "the metrics request did not reach the server route"
-            route = routes.pop(0)
-            assert route.request.post_data_json["text"] == expected
-            return route
-
-        def release(expected: str) -> None:
-            route = take_request(expected)
-            with page.expect_response(re.compile(r"/api/v1/preview/metrics$")) as reply:
-                route.continue_()
-            assert reply.value.ok
-            reply.value.body()
-
-        assert source() == original
-
-        def hold(route: Route) -> None:
-            routes.append(route)
-
-        page.route(pattern, hold)
-        try:
-            with page.expect_request(re.compile(r"/api/v1/preview/metrics$")) as asked:
-                if action == "kinds":
-                    delete_kind("ab")
-                elif action == "undo-typing":
-                    button(card, "Actions").click()
-                    page.get_by_role(
-                        "menuitem", name=re.compile("^Delete question")
-                    ).click()
-                    expect(
-                        page.get_by_role("dialog", name=re.compile("^Delete question"))
-                    ).to_be_hidden()
-                    expect(page.locator(".notice")).to_contain_text("delivery deleted.")
-                else:
-                    duplicate()
-            first = source()
-            if action == "undo-typing":
-                assert "delivery:" not in first and "placement: delivery" not in first
-                page.locator(".notice").get_by_role(
-                    "link", name="study: placement"
-                ).click()
-                expect(page.locator(".cm-activeLine")).to_contain_text("study:")
-                editor = page.locator(".cm-content")
-                editor.press("ControlOrMeta+End")
-                page.keyboard.insert_text("\n# temporary comment")
-                assert "# temporary comment" in source()
-                expect(page.locator(".notice")).to_be_hidden()
-                undo.click()
-                assert source() == first
-                expect(page.locator("[data-action=run]")).to_be_disabled()
-                release(first)
-                wait_checked()
-                amended = source()
-                assert "placement: backup" in amended
-                assert "temporary comment" not in amended
-                expect(page.locator("[data-action=run]")).to_be_enabled()
-                redo.click()
-                assert (
-                    "temporary comment" in source() and "placement: backup" in source()
-                )
-                undo.click()
-                assert source() == amended
-                undo.click()
-                assert source() == original
-                redo.click()
-                assert source() == amended
-                print(
-                    f"PASS Undo and Redo keep the right report bindings at {width} px",
-                    flush=True,
-                )
-                return
-            if action == "save":
-                assert "Spare-2:" in first
-                run = page.locator("[data-action=run]")
-                save = button(page, "Save")
-                expect(run).to_be_disabled()
-                expect(save).to_be_enabled(timeout=3000)
-                page.locator("[data-action=file]").click()
-                expect(
-                    page.get_by_role("menuitem", name="Save a copy", exact=True)
-                ).to_be_enabled()
-                page.keyboard.press("Escape")
-
-                # The server reads this revision now. The browser receives the reply after Save.
-                route = take_request(first)
-                reply = route.fetch()
-                try:
-                    assert reply.ok
-                    with page.expect_response("**/api/v1/save") as saved:
-                        save.click()
-                    assert saved.value.ok
-                    assert file.read_bytes() == first.encode("utf-8")
-                    expect(status.get_by_text("Saved", exact=True)).to_be_visible()
-                    expect(status).to_contain_text("Checking")
-                    expect(run).to_be_disabled()
-                finally:
-                    route.fulfill(response=reply)
-                wait_checked()
-                expect(status.get_by_text("Not saved", exact=True)).to_be_visible()
-                amended = source()
-                assert amended != first, "metrics did not complete the saved edit"
-                assert (
-                    amended.partition("\nstudy:")[0] == first.partition("\nstudy:")[0]
-                )
-                assert file.read_bytes() == first.encode("utf-8")
-                print(
-                    f"PASS Save writes the visible text while metrics are pending at {width} px",
-                    flush=True,
-                )
-                return
-            if action == "undo":
-                undo.click()
-                assert source() == original
-                release(asked.value.post_data_json["text"])
-                wait_checked()
-                assert source() == original, (
-                    "the held reply brought back the duplicate after Undo"
-                )
-                assert "Spare-2:" in first
-                expect(undo).to_be_disabled()
-                expect(redo).to_be_enabled()
-                expect(
-                    card.get_by_role("textbox", name="Name", exact=True)
-                ).to_have_count(0)
-                redo.click()
-                assert source() == first
-                release(first)
-                wait_checked()
-                assert source() != first, (
-                    "Redo did not resume the metrics for the duplicate"
-                )
-                undo.click()
-                assert source() == original
-                print(f"PASS pending duplicate undo at {width} px", flush=True)
-                return
-            if action == "kinds":
-                assert "failures: [{links: ab}]" not in first, (
-                    "first deletion is still pending"
-                )
-                assert "failures: [{nodes: B}]" in first
-                delete_kind("B")
-                second = source()
-                assert "failures: [{nodes: B}]" not in second
-                assert "failures: [{nodes: A}]" in second
-                expect(card.locator("fieldset")).to_have_count(1)
-            else:
-                assert "Spare-2:" in first, "first duplicate is still pending"
-                component("Spare-2")
-                page.evaluate(
-                    "location.hash = location.hash.replace('Spare-2', 'Spare')"
-                )
-                component("Spare")
-                duplicate()
-                component("Spare-3")
-                second = source()
-                assert "Spare-2:" in second and "Spare-3:" in second
-
-            release(first)
-            # Keep the second reply past CodeMirror's usual history grouping delay.
-            page.wait_for_timeout(600)
-            release(second)
-            wait_checked()
-            amended = source()
-            assert amended != second, "the test needs a change to the metric bindings"
-            assert amended.partition("\nstudy:")[0] == second.partition("\nstudy:")[0]
-            undo.click()
-            assert source() == first
-            undo.click()
-            assert source() == original
-            expect(undo).to_be_disabled()
-            redo.click()
-            assert source() == first
-            redo.click()
-            assert source() == amended
-            print(
-                f"PASS immediate {action} with exact undo and redo at {width} px",
-                flush=True,
-            )
-        finally:
-            for route in routes:
-                route.continue_()
-            page.unroute(pattern, hold)
-
-    def stale_drawing(path: str, status: int, body: str) -> bool:
-        # The drawing queued behind metrics may carry the revision from before Save.
+    def expected_refusal(path: str, status: int, body: str) -> bool:
         return (
             path == "/api/v1/preview/drawing"
             and status == 409
             and error_code(body) == "conflict"
+        ) or (
+            action == "undo-typing"
+            and path == "/api/v1/preview/row"
+            and status == 400
+            and "Select one placement question" in body
         )
 
     for width in WIDTHS:
@@ -1122,10 +923,310 @@ def check_model_immediate_edit(
             root / f"immediate-{action}-{width}",
             project,
             touch=width == 390,
-            allow_refusal=stale_drawing if action == "save" else None,
+            allow_refusal=expected_refusal,
             address=f"/#/model?file=model.yaml&left=none&select=record:{address}",
         ) as page:
-            exercise(page, width)
+            page.set_viewport_size({"width": width, "height": 844})
+            status, card = page.locator("footer.status"), page.locator(".model .side")
+            undo, redo = button(page, "Undo"), button(page, "Redo")
+            expect(status).to_contain_text("No errors")
+            assert model_text(page) == original
+
+            def delete_kind(name: str, card: Locator = card) -> None:
+                kind = card.locator("fieldset").filter(
+                    has=page.locator("legend").filter(
+                        has_text=re.compile(rf": {name}$")
+                    )
+                )
+                button(kind, "Delete this kind").click()
+
+            def duplicate(card: Locator = card) -> None:
+                button(card, "Actions").click()
+                page.get_by_role("menuitem", name="Duplicate", exact=True).click()
+
+            if action == "kinds":
+                delete_kind("ab")
+                first = model_text(page)
+                assert "failures: [{links: ab}]" not in first
+                assert "failures: [{nodes: B}]" in first
+                delete_kind("B")
+                edited = model_text(page)
+                assert "failures: [{nodes: B}]" not in edited
+                assert "failures: [{nodes: A}]" in edited
+                expect(card.locator("fieldset")).to_have_count(1)
+            elif action == "undo-typing":
+                button(card, "Actions").click()
+                page.get_by_role(
+                    "menuitem", name=re.compile("^Delete question")
+                ).click()
+                notice = page.locator(".notice")
+                expect(notice).to_contain_text("delivery deleted.")
+                first = model_text(page)
+                assert "delivery:" not in first and "placement: delivery" not in first
+                notice.get_by_role("link", name="study: placement").click()
+                editor = page.locator(".cm-content")
+                expect(page.locator(".cm-activeLine")).to_contain_text("study:")
+                editor.press("ControlOrMeta+End")
+                page.keyboard.insert_text("\n# temporary comment")
+                edited = model_text(page)
+                assert "# temporary comment" in edited
+                expect(notice).to_be_hidden()
+            else:
+                held: list[Route] = []
+                if action in ("undo", "save"):
+                    page.route(
+                        pattern, lambda route, _request, held=held: held.append(route)
+                    )
+                duplicate()
+                first = model_text(page)
+                assert "Spare-2:" in first
+                if action in ("undo", "save"):
+                    for _ in range(120):
+                        if held:
+                            break
+                        page.wait_for_timeout(50)
+                    assert held and held[0].request.post_data_json["text"] == first
+                    pending = held.pop(0)
+                    expect(status).to_contain_text("Checking")
+                    if action == "undo":
+                        undo.click()
+                        assert model_text(page) == original
+                        pending.continue_()
+                        page.unroute(pattern)
+                        expect(status).not_to_contain_text("Checking")
+                        expect(page.locator(".model .issues")).to_be_hidden()
+                        expect(page.locator("[data-action=run]")).to_be_enabled()
+                        assert model_text(page) == original
+                        redo.click()
+                        expect(status).not_to_contain_text("Checking")
+                        expect(page.locator(".model .issues")).to_be_hidden()
+                        expect(page.locator("[data-action=run]")).to_be_enabled()
+                        assert model_text(page) == first
+                    else:
+                        expect(button(page, "Save")).to_be_enabled()
+                        page.locator("[data-action=file]").click()
+                        expect(
+                            page.get_by_role("menuitem", name="Save a copy", exact=True)
+                        ).to_be_enabled()
+                        page.keyboard.press("Escape")
+                        reply = pending.fetch()
+                        assert reply.ok
+                        with page.expect_response("**/api/v1/save") as saved:
+                            button(page, "Save").click()
+                        assert saved.value.ok
+                        assert file.read_bytes() == first.encode("utf-8")
+                        pending.fulfill(response=reply)
+                        page.unroute(pattern)
+                        expect(status).not_to_contain_text("Checking")
+                        expect(page.locator(".model .issues")).to_be_hidden()
+                        expect(page.locator("[data-action=run]")).to_be_enabled()
+                        expect(status.get_by_text("Saved", exact=True)).to_be_visible()
+                        assert model_text(page) == first
+                    print(
+                        f"PASS immediate {action} with exact YAML at {width} px",
+                        flush=True,
+                    )
+                    continue
+                page.evaluate(
+                    "location.hash = location.hash.replace('Spare-2', 'Spare')"
+                )
+                expect(
+                    card.get_by_role("textbox", name="Name", exact=True)
+                ).to_have_value("Spare")
+                duplicate()
+                edited = model_text(page)
+                assert "Spare-2:" in edited and "Spare-3:" in edited
+
+            expect(status).not_to_contain_text("Checking")
+            assert model_text(page) == edited
+            undo.click()
+            assert model_text(page) == first
+            undo.click()
+            assert model_text(page) == original
+            redo.click()
+            assert model_text(page) == first
+            redo.click()
+            assert model_text(page) == edited
+            if action == "undo-typing":
+                expect(page.locator(".model .issues")).to_contain_text(
+                    "Select one placement"
+                )
+                button(page, "Outline").click()
+                page.locator('.outline [data-address="metrics"]').click()
+                button(card, "Repair binding for Delivered traffic").click()
+                dialog = page.get_by_role(
+                    "dialog", name="Choose a question for Delivered traffic"
+                )
+                dialog.get_by_role("combobox").select_option(label="reserve")
+                button(dialog, "Apply binding").click()
+                expect(page.locator(".model .issues")).to_be_hidden()
+                assert "placement: reserve" in model_text(page)
+                undo.click()
+                assert model_text(page) == edited
+            print(
+                f"PASS immediate {action} with exact Undo and Redo at {width} px",
+                flush=True,
+            )
+
+
+def check_model_metric_choices(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "model-metric-choices"
+    project.mkdir()
+    original = IMMEDIATE_MODEL.replace(
+        "questions:\n",
+        "  far: {modes: [{weight: 1, failures: [{nodes: B}]}]}\n"
+        "questions:\n  aplain: {type: placement, demands: flow}\n",
+    ).replace("failures: mix, iterations:", "failures: $events, iterations:")
+    original = original.replace(
+        "  metrics: [delivered]\n  placement: delivery\n", ""
+    ).replace(
+        "Small: {cap: 100}, Large: {cap: 200}",
+        "Small: {cap: 100, events: mix}, Large: {cap: 200, events: far}",
+    )
+
+    def refused(path: str, status: int, body: str) -> bool:
+        return (
+            path in {"/api/v1/preview/row", "/api/v1/preview/drawing"}
+            and status == 400
+            and "mix" in body
+        ) or (
+            path == "/api/v1/preview/drawing"
+            and status == 408
+            and "Build timed out." in body
+        )
+
+    for width in WIDTHS:
+        file = project / "model.yaml"
+        file.write_text(original, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-metric-choices-{width}",
+            project,
+            touch=width == 390,
+            address="/#/model?file=model.yaml&left=none&select=record:metrics",
+            allow_refusal=refused,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            seen: list[Request] = []
+            page.on("request", lambda request, seen=seen: seen.append(request))
+            card, status = page.locator(".model .side"), page.locator("footer.status")
+            variants = page.get_by_role("combobox", name="Variant", exact=True)
+            bac = card.get_by_role("checkbox", name="Available bandwidth", exact=True)
+            losses = page.get_by_role(
+                "checkbox", name="Loss probability and lost traffic", exact=True
+            )
+            undo, run = button(page, "Undo"), page.locator("[data-action=run]")
+            all_metrics = button(card, "Use suggested metrics")
+            expect(all_metrics).to_be_visible()
+            expect(status).to_contain_text("No errors")
+            expect(bac).not_to_be_checked()
+            expect(undo).to_be_disabled()
+            expect(run).to_be_enabled()
+            assert model_text(page) == original
+
+            binding = card.locator(".ticks > div").filter(has=losses).locator(".note")
+            expect(binding).to_have_text("delivery")
+            losses.click()
+            expect(losses).to_be_checked()
+            expect(bac).not_to_be_checked()
+            bound = model_text(page)
+            assert "placement: delivery" in bound and "failure_study:" not in bound
+            undo.click()
+            expect(losses).not_to_be_checked()
+            expect(all_metrics).to_be_visible()
+            assert model_text(page) == original
+
+            all_metrics.click()
+            expect(bac).to_be_checked()
+            expect(losses).to_be_checked()
+            expect(binding).to_have_text("delivery")
+            bulk = model_text(page)
+            assert "draw_losses" in bulk and "placement: delivery" in bulk, bulk
+            assert "failure_study:" not in bulk
+            variants.select_option("1")
+            expect(status).to_contain_text("No errors")
+            expect(run).to_be_enabled()
+            variants.select_option("0")
+            expect(status).to_contain_text("No errors")
+
+            # An explicit failure name works in Small and can be removed there.
+            button(card, "+ Add a field").click()
+            button(card, "Failures").click()
+            failures = card.get_by_role("combobox", name="Failures", exact=True)
+            failures.select_option(label="mix")
+            other = button(status, "Error in Large")
+            expect(other).to_be_visible()
+            expect(other).to_have_attribute("title", re.compile("mix"))
+            expect(failures.locator("option:checked")).to_have_text("mix")
+            failures.select_option(label="Not set")
+            expect(status).to_contain_text("No errors")
+            expect(other).to_be_hidden()
+            assert "failure_study:" not in model_text(page)
+            undo.click()
+            expect(other).to_be_visible()
+            with page.expect_response(
+                lambda response: urlsplit(response.url).path
+                == "/api/v1/preview/drawing"
+                and response.request.post_data_json["row"] == 1
+            ):
+                variants.select_option("1")
+            issues = page.locator(".model .issues")
+            expect(issues).to_contain_text("mix")
+            expect(button(issues, re.compile(r"Line \d+"))).to_be_visible()
+            expect(run).to_be_disabled()
+            button(card, "Repair binding for Available bandwidth").click()
+            dialog = page.get_by_role(
+                "dialog", name="Choose a question for Available bandwidth"
+            )
+            expect(
+                dialog.get_by_role("option", name="delivery", exact=True)
+            ).to_have_count(1)
+            button(dialog, "Apply binding").click()
+            expect(bac).to_be_checked()
+            expect(issues).to_be_hidden()
+            repaired = model_text(page)
+            assert "failure_study:" not in repaired
+
+            # An absent full answer must leave the edited source untouched.
+            page.route(
+                "**/api/v1/preview/drawing",
+                lambda route: route.fulfill(
+                    status=408,
+                    json={"error": {"code": "timeout", "message": "Build timed out."}},
+                ),
+                times=1,
+            )
+            variants.select_option("0")
+            expect(issues).to_contain_text("Build timed out.")
+            expect(run).to_be_disabled()
+            assert model_text(page) == repaired
+            undo.click()
+            expect(bac).to_be_checked()
+            expect(run).to_be_enabled()
+            undo.click()
+            expect(other).to_be_hidden()
+            expect(bac).to_be_checked()
+            undo.click()
+            expect(bac).not_to_be_checked()
+            expect(all_metrics).to_be_visible()
+            assert model_text(page) == original
+            assert file.read_text(encoding="utf-8") == original
+            with page.expect_response("**/api/v1/jobs") as started:
+                run.click()
+            assert started.value.ok
+            expect(page).to_have_url(re.compile(r"#/study"), timeout=30_000)
+            assert file.read_text(encoding="utf-8") == original
+            assert not any(
+                urlsplit(request.url).path == "/api/v1/preview/metrics"
+                for request in seen
+            )
+            print(
+                f"PASS explicit metrics, repair, timeout and default Study at {width} px",
+                flush=True,
+            )
 
 
 def check_model_warning_places(
@@ -1634,7 +1735,7 @@ study:
 
     def edit(page: Page, action: str, shared: str) -> str:
         button(page.locator(".model .side"), "Actions").click()
-        with page.expect_request("**/api/v1/preview/metrics") as asked:
+        with page.expect_request("**/api/v1/preview/drawing") as asked:
             page.get_by_role("menuitem", name=action, exact=True).click()
         sent = asked.value.post_data_json["text"]
         assert f"shared_through: {shared}\n" in sent
@@ -1713,7 +1814,7 @@ study:
             )
 
 
-def model_actions(page: Page, project: Path) -> None:
+def model_actions(page: Page, project: Path, *, new_draft: bool = False) -> None:
     held: list[Route] = []
     holding: set[str] = set()
     sent: list[str] = []
@@ -1749,12 +1850,23 @@ def model_actions(page: Page, project: Path) -> None:
         while held:
             held.pop(0).continue_()
 
-    def press_nothing() -> None:
-        """Press Run while the check is held, and release its answer."""
+    def ready_to_run() -> None:
+        expect(status).not_to_contain_text("Checking")
+        expect(actions["run"]).to_be_enabled()
+
+    def cancel_run() -> None:
+        """Press Run twice while the check is held, then release its answer."""
         wait_held()
         before = len(sent)
-        expect(actions["run"]).to_be_disabled()
-        actions["run"].evaluate("node => node.click()")
+        expect(status.locator(".model-status-state")).to_have_text(
+            re.compile(r"^Checking, \d+ s$")
+        )
+        expect(actions["run"]).to_be_enabled()
+        label = actions["run"].inner_text()
+        actions["run"].click()
+        expect(actions["run"]).to_have_text("Run after check")
+        actions["run"].click()
+        expect(actions["run"]).to_have_text(label)
         expect(actions["save"]).to_be_enabled()
         page.locator("[data-action=file]").click()
         expect(
@@ -1768,13 +1880,47 @@ def model_actions(page: Page, project: Path) -> None:
         page.wait_for_timeout(300)
         assert len(sent) == before, sent[before:]
 
-    expect(actions["run"]).to_be_enabled(timeout=JOB_WAIT)
+    if new_draft:
+        # The first save gives the unchanged draft a name and a new check.
+        editor = page.locator(".cm-content")
+        hold(drawing)
+        unnamed = IMMEDIATE_MODEL.split("study:", 1)[0].replace("$cap", "100")
+        replace_source(editor, unnamed)
+        wait_held()
+        before = len(sent)
+        actions["run"].click()
+        actions["save"].click()
+        dialog = page.get_by_role("dialog", name="Save the model")
+        expect(dialog).to_be_visible()
+        release()
+        expect(status).not_to_contain_text("Checking")
+        expect(actions["run"]).to_have_text("Run after check")
+        assert len(sent) == before
+        dialog.get_by_role("textbox", name="File name").fill("first")
+        hold(drawing)
+        with page.expect_response("**/api/v1/save") as saved:
+            button(dialog, "Save").click()
+        expect(dialog).to_be_hidden()
+        wait_held()
+        assert held[0].request.post_data_json["text"] == unnamed
+        assert sent[before:] == ["save"], sent[before:]
+        with page.expect_request("**/api/v1/jobs") as started:
+            release()
+        assert (project / "first.yaml").read_text(encoding="utf-8") == unnamed
+        assert (
+            started.value.post_data_json["model"]["revision"]
+            == saved.value.json()["revision"]
+        )
+        assert sent[before:] == ["save", "jobs"], sent[before:]
+        return
+
+    expect(status).to_contain_text("3 nodes", timeout=JOB_WAIT)
     hold(drawing)
     editor = page.locator(".cm-content")
     editor.click()
     page.keyboard.press("ControlOrMeta+Home")
     page.keyboard.insert_text("# one\n")
-    press_nothing()
+    cancel_run()
 
     # Save writes the text of the page while its check is held.
     file, other = project / "m.yaml", project / "other.yaml"
@@ -1790,10 +1936,12 @@ def model_actions(page: Page, project: Path) -> None:
     assert file.read_text(encoding="utf-8") == written
     expect(status).to_contain_text("Saved")
     expect(status).to_contain_text("Checking")
-    expect(actions["run"]).to_be_disabled()
+    actions["run"].click()
+    expect(actions["run"]).to_have_text("Run after check")
     editor.click()
     page.keyboard.press("ControlOrMeta+Home")
     page.keyboard.insert_text("# [\n")
+    expect(actions["run"]).to_have_text("Run")
     with page.expect_response("**/api/v1/save"):
         page.keyboard.press("ControlOrMeta+s")
     written = "# [\n# two\n# one\n" + ACTIONS_MODEL
@@ -1808,20 +1956,30 @@ def model_actions(page: Page, project: Path) -> None:
         }"""
     )
     release()
-    expect(actions["run"]).to_be_enabled()
+    ready_to_run()
     # The held check named the version of the file before the save, and the page asks
     # again without showing that refusal.
     assert page.evaluate("() => window.errorsShown") == []
     assert sent[before:] == ["save", "save"], sent[before:]
 
-    # Another file is being opened: nothing is saved, neither there nor here.
+    # An open discard question cancels Run before the answer to the check arrives.
+    hold(drawing)
     editor.click()
     page.keyboard.press("ControlOrMeta+Home")
     page.keyboard.insert_text("# three\n")
+    wait_held()
+    actions["run"].click()
+    expect(actions["run"]).to_have_text("Run after check")
     expect(actions["save"]).to_be_enabled()
-    hold("/api/v1/source")
     page.evaluate("() => { location.hash = '#/model?file=other.yaml&left=yaml'; }")
-    page.get_by_role("button", name="Discard them", exact=True).click()
+    discard = page.get_by_role("button", name="Discard them", exact=True)
+    expect(discard).to_be_visible()
+    release()
+    expect(status).not_to_contain_text("Checking")
+    expect(actions["run"]).to_have_text("Run")
+    assert sent[before:] == ["save", "save"], sent[before:]
+    hold("/api/v1/source")
+    discard.click()
     wait_held()
     expect(actions["save"]).to_be_disabled()
     actions["save"].evaluate("node => node.click()")
@@ -1849,12 +2007,12 @@ def model_actions(page: Page, project: Path) -> None:
     )
     rate = page.locator('.side [data-field$="/rate"] input').first
     expect(rate).to_have_value("3")
-    expect(actions["run"]).to_be_enabled()
+    ready_to_run()
     rate.fill("4")
     expect(actions["run"]).to_be_disabled()
     hold(drawing)
     rate.press("Tab")
-    press_nothing()
+    cancel_run()
     # Save takes the value of the field that is open.
     rate.fill("6")
     hold(drawing)
@@ -1865,10 +2023,10 @@ def model_actions(page: Page, project: Path) -> None:
         held.pop(0).continue_()
     assert "rate: 6" in file.read_text(encoding="utf-8")
     release()
-    expect(actions["run"]).to_be_enabled()
+    ready_to_run()
     rate.fill("4")
     rate.press("Tab")
-    expect(actions["run"]).to_be_enabled()
+    ready_to_run()
 
     # A value that cannot be used stays in its field and holds Save, also when the
     # panel is drawn again, until the person corrects it or takes it back.
@@ -1906,7 +2064,7 @@ def model_actions(page: Page, project: Path) -> None:
         expect(actions["save"]).to_be_enabled()
         rate.fill("4")
         rate.press("Tab")
-        expect(actions["run"]).to_be_enabled()
+        ready_to_run()
     assert file.read_text(encoding="utf-8") == written
 
     hold(drawing)
@@ -1914,8 +2072,8 @@ def model_actions(page: Page, project: Path) -> None:
     (project / "lib.yaml").write_text(changed, encoding="utf-8")
     page.evaluate("() => window.dispatchEvent(new Event('focus'))")
     wait_held()
-    expect(status).to_contain_text("3 nodes")
-    press_nothing()
+    expect(status).not_to_contain_text("3 nodes")
+    cancel_run()
     expect(status).to_contain_text("2 nodes")
     expect(status).not_to_contain_text("Total traffic 7 → 4 Gb/s")
 
@@ -1926,7 +2084,7 @@ def model_actions(page: Page, project: Path) -> None:
     actions["run"].click()
     expect(page.locator(".notice")).to_contain_text("lib.yaml changed")
     assert file.read_text(encoding="utf-8") == written
-    press_nothing()
+    cancel_run()
 
     # The text changes while Run saves it.
     before = len(sent)
@@ -1941,7 +2099,7 @@ def model_actions(page: Page, project: Path) -> None:
     expect(status).not_to_contain_text("Checking")
     release()
     expect(page.locator(".notice")).to_contain_text("has changed")
-    expect(actions["run"]).to_be_enabled()
+    ready_to_run()
     expect(actions["save"]).to_be_enabled()
     page.wait_for_timeout(300)
     assert sent[before:] == ["save"], sent[before:]
@@ -1974,13 +2132,56 @@ def model_actions(page: Page, project: Path) -> None:
     assert "rate: 8" in file.read_text(encoding="utf-8")
     assert copy.read_text(encoding="utf-8") == copied
     copy.unlink()
-    expect(actions["run"]).to_be_enabled()
-    rate.fill("9")
-    rate.press("Tab")
-    expect(actions["run"]).to_be_enabled()
-
+    ready_to_run()
+    page.evaluate(
+        "address => { location.hash = address; }",
+        "#/model?file=m.yaml&libraries=lib.yaml&left=yaml",
+    )
+    expect(editor).to_be_visible()
+    hold(drawing)
+    editor.press("ControlOrMeta+Home")
+    page.keyboard.insert_text("broken: [\n")
+    wait_held()
+    actions["run"].click()
+    expect(actions["run"]).to_have_text("Run after check")
     before = len(sent)
-    actions["run"].evaluate("node => { node.click(); node.click(); }")
+    release()
+    expect(page.locator(".issues")).to_be_visible()
+    expect(actions["run"]).to_be_disabled()
+    expect(actions["run"]).to_have_text("Run")
+    assert len(sent) == before
+
+    hold(drawing)
+    editor.press("ControlOrMeta+z")
+    editor.press("ControlOrMeta+Home")
+    page.keyboard.insert_text("# Run this draft\n")
+    wait_held()
+    checked = held[0].request.post_data_json["text"]
+    assert checked.startswith("# Run this draft\n") and "broken:" not in checked
+    actions["run"].click()
+    expect(actions["run"]).to_have_text("Run after check")
+    if page.viewport_size["width"] > 1000:
+        actions["run"].hover()
+        expect(page.get_by_role("tooltip")).to_contain_text("Press again to cancel")
+    assert len(sent) == before
+    hold("/api/v1/save")
+    actions["save"].click()
+    wait_held(2)
+    held.pop(0).continue_()
+    expect(status).not_to_contain_text("Checking")
+    expect(actions["run"]).to_have_text("Run after check")
+    assert sent[before:] == ["save"], sent[before:]
+    with (
+        page.expect_response("**/api/v1/save") as saved,
+        page.expect_request("**/api/v1/jobs") as started,
+    ):
+        release()
+    assert file.read_text(encoding="utf-8") == checked
+    assert (
+        started.value.post_data_json["model"]["revision"]
+        == saved.value.json()["revision"]
+    )
+    expect(page.get_by_role("tooltip")).to_have_count(0)
     expect(page).to_have_url(
         re.compile(re.escape(base) + "#/results"), timeout=JOB_WAIT
     )
@@ -2551,7 +2752,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             first_screen(page, width)
             runs = page.get_by_label("Saved results", exact=True)
             expect(runs.locator("option")).to_have_text(
-                [re.compile(": as the model is now$"), re.compile("· completed$")]
+                [re.compile(": as the model is now$")] * 2
             )
             assert len(set(runs.locator("option").all_inner_texts())) == 2
             runs.select_option(first)
@@ -3389,7 +3590,8 @@ def check_study_comparison_scope(
             expect(other.locator(rate).filter(has_text="39").first).to_be_visible()
             expect(page.locator(".paired-answers")).to_have_count(0)
             expect(gone_curve).to_have_count(3)
-            expect(other).to_contain_text("different failure studies")
+            comparison_status = page.locator(".study-versus").get_by_role("status")
+            expect(comparison_status).to_contain_text("different failure studies")
             page.go_back()
             expect(other.locator("h2").first).to_contain_text("west · gone")
             expect(cedar).to_contain_text("6 Gb/s")
@@ -3409,6 +3611,15 @@ def check_study_comparison_labels(
         page.set_viewport_size({"width": 390, "height": 844})
         screen(page, f"study?record={before}&question=west&failures=mix&seed=12")
         progress(page, "9 of 9 runs finished")
+        records, maps = "**/api/v1/screens/record", []
+
+        def hold_map(route: Route) -> None:
+            if route.request.post_data_json.get("view") == "record_map":
+                maps.append(route)
+            else:
+                route.continue_()
+
+        page.route(records, hold_map)
         page.get_by_role("combobox", name="Compare with").select_option(
             value="after/study.plan.json"
         )
@@ -3422,6 +3633,14 @@ def check_study_comparison_labels(
             expect(loss).to_contain_text("Lost traffic")
             expect(price).to_contain_text("CAPEX/(Gb/s)")
             expect(price.locator("[data-tip]")).to_have_count(1)
+        # The numbers of both studies stand there before the map of the first one has come.
+        drawing = page.locator(".study-map-room")
+        assert maps, "nobody asked for the map"
+        expect(drawing).to_have_count(0)
+        for route in maps:
+            route.continue_()
+        expect(drawing).to_be_visible()
+        page.unroute(records, hold_map)
     print(
         "PASS each design in compact Compare with keeps names, units and tooltips",
         flush=True,
@@ -3458,8 +3677,10 @@ def check_study_metric_limits(
             effect = oak.locator(".effect")
             if width == 390:
                 scroller = page.locator(".study-overview-table")
+                limit = oak.get_by_text("limit 15%", exact=True)
+                limit.scroll_into_view_if_needed()
                 scroller.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
-                expect(oak.get_by_text("limit 15%", exact=True)).to_be_in_viewport()
+                expect(limit).to_be_in_viewport()
                 effect.tap()
             else:
                 effect.hover()
@@ -4165,7 +4386,7 @@ test.complete = id => {
   project.inventory.push({ id: `${id}-record`, name: `${id}.run.json`, kind: 'run' });
   waiting.get(id)(project.job);
 };
-const files = createFiles(transport, project);
+const files = createFiles(project);
 await openFrame(document.body, { transport, files, pages: [
   { id: 'model', section: 'model' }, { id: 'results', section: 'results' },
 ] });
@@ -4211,6 +4432,134 @@ export function mount(host) {
         route.fulfill(content_type="text/javascript", body=scripts[name])
 
     page.route(re.compile(r"/static/(main|pages/(model|results)/page)\.js$"), script)
+
+
+def check_busy_server(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Every page waits for as long as the server reads something else, and goes on by itself."""
+    project = root / "busy"
+    project.mkdir()
+    # A folder with a plan is a study, so the runs of the model stand outside it.
+    publish_study(entrypoint, project / "study", GROUPED_STUDY)
+    model = project / "net.yaml"
+    model.write_text(RESULTS_MODEL, encoding="utf-8")
+    for at, name in enumerate(("old", "new"), 1):
+        path = project / f"{name}.run.json"
+        run_jobs([ModelJob("net", model, path, workers=1)])
+        os.utime(path, (at * 1000, at * 1000))
+    waiting = "Waiting for NetLab to finish an earlier reading"
+    readers = re.compile(
+        r"/api/v1/(open|related|source|screens/(inputs|run|record)|preview/)"
+    )
+    studies = re.compile(r"/api/v1/screens/(variants|table)")
+    last = re.compile(f"{studies.pattern}|/api/v1/screens/inputs")
+    refused = re.compile("in progress|unavailable|could not|failed", re.IGNORECASE)
+
+    def at_width(width: int) -> None:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"busy-{width}",
+            project,
+            # The drawing that waits names the version before the save. The page asks for the new one.
+            allow_refusal=lambda path, status, body: (
+                path == "/api/v1/preview/drawing" and error_code(body) == "conflict"
+            ),
+        ) as first:
+            held: re.Pattern[str] | None = None
+
+            def answer(route: Route) -> None:
+                if held is None or not held.search(route.request.url):
+                    route.fallback()
+                    return
+                reason = (
+                    "record-reading" if studies.search(route.request.url) else "busy"
+                )
+                refusal = {"code": reason, "message": "Later", "issues": []}
+                route.fulfill(status=409, json={"error": refusal})
+
+            first.set_viewport_size({"width": width, "height": 844})
+            first.evaluate("location.hash = '#/results?record=new.run.json'")
+            origin = first.url.partition("#")[0]
+            case = first.locator(".losses tbody a").first.get_attribute("href")
+            assert case and case.startswith("#/case?")
+            first.context.route("**/*", answer)
+            first.goto("about:blank")
+            held = readers
+            # Each page is opened cold, as after a reload during a long reading.
+            addresses = {
+                "results": "#/results?record=new.run.json&versus=old.run.json",
+                "study": "#/study?record=study/study.plan.json",
+                "case": case,
+                "tables": "#/tables?record=study/study.plan.json",
+                "model": "#/model?file=net.yaml",
+            }
+            pages = {}
+            for name, address in addresses.items():
+                page = pages[name] = first.context.new_page()
+                page.set_viewport_size({"width": width, "height": 844})
+                page.goto(origin + address, wait_until="domcontentloaded")
+            for page in pages.values():
+                expect(page.locator("footer.status")).to_contain_text(waiting)
+            page.wait_for_timeout(9000)
+            for name, page in pages.items():
+                expect(page.locator("footer.status")).to_contain_text(waiting)
+                expect(page.locator("div.notice")).to_be_hidden()
+                assert not refused.search(page.locator("body").inner_text()), name
+                fits(page)
+
+            # The label of a run is asked for last, so the comparison does not wait for it.
+            held = last
+            results = pages["results"]
+            expect(results.locator(".losses td.other")).to_have_count(3)
+            label = results.get_by_label("Saved results", exact=True).locator(
+                "option:checked"
+            )
+            expect(label).to_have_text(re.compile("· completed$"))
+            expect(results.locator("footer.status")).to_contain_text(waiting)
+            expect(
+                pages["case"].locator(".map-room .wire.failed").first
+            ).to_be_visible()
+            for name in ("study", "tables"):
+                expect(pages[name].locator("footer.status")).to_contain_text(
+                    "Reading the saved results"
+                )
+            held = None
+            expect(pages["study"].locator("table.compare")).to_be_visible()
+            expect(pages["tables"].locator("tbody tr").first).to_be_visible()
+            expect(label).to_have_text(re.compile(": as the model is now$"))
+
+            # A person goes on writing and saves while the check of the text waits.
+            edited = pages.pop("model")
+            for page in pages.values():
+                expect(page.locator("footer.status")).not_to_contain_text(waiting)
+                page.close()
+            edited.bring_to_front()
+            status = edited.locator("footer.status")
+            expect(status).to_contain_text("No errors")
+            held = readers
+            if width == 390:
+                link(edited, "Outline").click()
+            button(edited, "YAML").click()
+            edited.locator(".cm-content").click()
+            edited.keyboard.press("ControlOrMeta+Home")
+            edited.keyboard.insert_text(f"# {width}\n")
+            expect(status).to_contain_text(waiting)
+            expect(status).to_contain_text("Not saved")
+            with edited.expect_response("**/api/v1/save"):
+                edited.keyboard.press("ControlOrMeta+s")
+            assert model.read_text(encoding="utf-8").startswith(f"# {width}\n")
+            expect(status).to_contain_text("Saved")
+            expect(status).to_contain_text(waiting)
+            held = None
+            expect(status).to_contain_text("No errors")
+            expect(status).not_to_contain_text(waiting)
+
+    for width in WIDTHS:
+        model.write_text(RESULTS_MODEL, encoding="utf-8")
+        at_width(width)
+    print("PASS every page waits for a busy server and goes on by itself", flush=True)
 
 
 def check_frame_switch(
@@ -4931,7 +5280,10 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     frames = """() => new Promise(done => {
       const real = window.requestAnimationFrame;
       let asked = 0;
-      window.requestAnimationFrame = call => { asked += 1; return real.call(window, call); };
+      window.requestAnimationFrame = call => {
+        if (new Error().stack.includes("/frame/tips.js")) asked += 1;
+        return real.call(window, call);
+      };
       setTimeout(() => { window.requestAnimationFrame = real; done(asked); }, 200);
     })"""
     assert page.evaluate(frames) > 0
@@ -4951,6 +5303,11 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     scroll(20)
     expect(page.locator("#tip")).to_have_count(0)
     expect(number).to_have_accessible_description(" ".join(words))
+    # The mouse comes to rest over a name before the last event of a scroll.
+    page.mouse.move(1, 1)
+    other.hover()
+    page.evaluate("document.dispatchEvent(new Event('scroll'))")
+    expect(page.locator("#tip")).to_be_visible()
     page.mouse.move(1, 1)
     page.set_viewport_size(window)
 
@@ -5993,6 +6350,7 @@ SECTIONS = {
         *args, "undo-typing"
     ),
     "model-immediate-save": lambda *args: check_model_immediate_edit(*args, "save"),
+    "model-metric-choices": check_model_metric_choices,
     "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
     "recipe-card": check_recipe_card,
@@ -6027,6 +6385,7 @@ SECTIONS = {
     "project-notices": check_project_notices,
     "record-header": check_record_header,
     "frame-switch": check_frame_switch,
+    "busy-server": check_busy_server,
     "stopped-run": check_stopped_run,
     "run-leads": check_run_leads_to_results,
     "single-results": check_single_results,

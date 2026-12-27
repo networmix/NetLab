@@ -1,14 +1,13 @@
 import { readAddress } from "../../frame/address.js";
-import { whenRead } from "../../frame/visit.js";
 import { rowsQuery } from "../study/rows.js";
 
 const numberOf = value => value === undefined || value === null ? undefined : Number(value);
 
 /**
- * Read the same checked, sorted list that opened this case. A server that has just started reads the records first,
- * and `waits()` is told so. A neighbour with several events has the page of a run, with the same way back.
+ * Read the same checked, sorted list that opened this case. A neighbour with several events has the page of a run, with
+ * the same way back.
  */
-export async function studyWalk(state, visit, { href, find, waits, pause }) {
+export async function studyWalk(state, visit, { href, find }) {
   const above = readAddress(state.above);
   if (above?.page !== "study" || above.state.tab !== "cases" ||
       !above.state.record || !above.state.revision || !above.state.snapshot) return null;
@@ -20,7 +19,7 @@ export async function studyWalk(state, visit, { href, find, waits, pause }) {
   const target = file.kind === "plan" ? { plan: file.id, plan_revision: from.revision }
     : { record: file.id, record_revision: from.revision };
   const query = rowsQuery(from, { question, study }, design && { variant_key: design });
-  const read = cursor => whenRead(visit, "/screens/table", { ...target, ...query, cursor }, { waits, pause });
+  const read = cursor => visit.request("/screens/table", { ...target, ...query, cursor });
   const page = await read(from.cursor);
   const index = rank - page.offset;
   const here = page.rows[index]?.case_ref;
@@ -44,6 +43,7 @@ export async function studyWalk(state, visit, { href, find, waits, pause }) {
       : { page: "case", state: { ...place, case: ref.case_index, case_walk: JSON.stringify([question, study, design, nextRank]) } };
   }
   const [previous, next] = await Promise.all([beside(-1, page.previous), beside(1, page.next)]);
-  const { variant_label: variant, seed } = page.rows[index];
-  return { rank, failures: page.total, previous, next, variant, seed };
+  const { variant_label: variant, seed, name, occurrences, total_occurrences: total, chance } = page.rows[index];
+  const often = occurrences?.approx && total?.approx ? { times: occurrences.approx, total: total.approx } : chance?.approx ? { share: chance.approx } : null;
+  return { rank, failures: page.total, previous, next, variant, seed, name, often };
 }

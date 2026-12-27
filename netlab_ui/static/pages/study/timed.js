@@ -8,10 +8,15 @@ import { text } from "./text.js";
 const phases = ["loss_after", "loss_during"];
 const metrics = [...phases, "convergence", "loss"];
 
-function rankedLoss(series, width) {
-  const words = text.timed, after = series.loss_after, during = series.loss_during;
-  if (!after.length && !during.length) return "";
-  const peak = Math.max(after[0]?.[1] ?? 0, during[0]?.[1] ?? 0);
+function rankedLoss(series, width, comparison) {
+  const words = text.timed;
+  const linesFor = (values, name, other = false) => phases.flatMap(phase => values[phase].length
+    ? [{ points: values[phase], phase, style: phase === "loss_after" ? "after" : "during", name, other }]
+    : []);
+  const lines = [...linesFor(series, comparison?.ownName),
+    ...comparison ? linesFor(comparison.series, comparison.name, true) : []];
+  if (!lines.length) return "";
+  const peak = Math.max(...lines.map(({ points }) => points[0][1]));
   const step = peak <= 0.1 ? 0.025 : peak <= 0.5 ? 0.1 : 0.25;
   const marks = Math.max(1, Math.ceil(peak / step));
   const left = 46, right = width - 12, top = 12, base = 276;
@@ -27,18 +32,18 @@ function rankedLoss(series, width) {
     const align = rank === 0 ? "first" : rank === 1 ? "last" : "";
     graph.append(svg("text", { class: align, x: x(rank), y: base + 20 }, rank === 1 ? words.allCases : `${100 * rank}%`));
   }
-  for (const phase of phases) {
-    const points = series[phase];
-    if (!points.length) continue;
-    const rows = points.map(([end, share], i) => `V${y(share)}H${x(end)}`);
+  for (const { points, style, other } of lines) {
+    const rows = points.map(([end, share]) => `V${y(share)}H${x(end)}`);
     const shape = `M${left},${y(points[0][1])}${rows.join("")}`;
-    graph.append(svg("path", phase === "loss_after"
-      ? { class: "after", d: `${shape}V${base}H${left}Z` }
-      : { class: "during", d: shape }));
+    graph.append(svg("path", {
+      class: other ? `${style} other` : style,
+      d: style === "after" && !other ? `${shape}V${base}H${left}Z` : shape,
+    }));
   }
   return element("div", { class: "timed-loss" }, element("h3", {}, words.chart), graph,
-    element("p", { class: "keys" }, ...phases.filter(phase => series[phase].length)
-      .map(phase => element("span", {}, element("i", { class: phase === "loss_after" ? "after" : "during" }), words.phase[phase]))));
+    element("p", { class: "keys" }, ...lines.map(({ phase, style, name, other }) =>
+      element("span", {}, element("i", { class: other ? `${style} other` : style }),
+        name ? `${name} · ${words.phase[phase]}` : words.phase[phase]))));
 }
 
 const caseLink = (ref, link) => {
@@ -65,17 +70,22 @@ function stoppedRuns(rows, variants, link) {
 function reading(key, row, link) {
   const words = text.timed, measured = row?.metrics[key];
   if (!row) return ["–"];
-  const { maximum, positive, recorded, reasons } = measured;
+  const { value: maximum, bound, known, failure_total: total, positive, reasons } = measured;
   const phase = phases.includes(key) || key === "loss_at_end";
   const notes = Object.entries(reasons).map(([reason, count]) => element("small", {},
-    recorded || Object.keys(reasons).length > 1 ? `${words.reasons[reason]} (${count})` : words.reasons[reason]));
-  if (!maximum) return notes.length ? notes : [row.stopped.length ? words.stoppedReading : "–"];
-  return [element("strong", { title: exactText(maximum) },
-    words.upTo(quantityText(maximum, phase ? "percent" : "number", !phase))),
-    phase ? element("small", {}, words.failures(positive, row.failures)) : "",
-    recorded < row.failures ? element("small", {}, words.recorded(recorded, row.failures)) : "",
+    known || Object.keys(reasons).length > 1 ? `${words.reasons[reason]} (${count})` : words.reasons[reason]));
+  const stopped = measured.gaps.filter(gap => gap.kind === "stopped").reduce((n, gap) => n + gap.count, 0);
+  if (stopped) notes.push(element("small", {}, `${stopped} ${words.stoppedReading.toLowerCase()}`));
+  if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
+  if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
+  if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
+  const value = quantityText(maximum, phase ? "percent" : "number", !phase);
+  return [element("span", { class: "timed-reading" },
+    element("strong", { title: exactText(maximum) }, bound === "at_least" ? words.atLeast(value) : words.upTo(value)),
+    bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
+    phase ? element("small", {}, words.failures(positive, known)) : "",
     ...notes,
-    element("small", {}, caseLink(measured.case_ref, link))];
+    element("small", {}, caseLink(measured.case_ref, link)))];
 }
 
 function worstCases(rows, variants, link) {
@@ -85,11 +95,11 @@ function worstCases(rows, variants, link) {
     if (!row.worst) return [];
     const keys = ["peak_loss", "time_with_loss"];
     const different = keys.filter(key => {
-      const ref = row.metrics[key].case_ref;
-      return ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
+      const { case_ref: ref, complete } = row.metrics[key];
+      return !complete || ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
     });
     return [element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
-      element("p", {}, words.worst, " · ", caseLink(row.worst.case_ref, link)),
+      element("p", {}, row.metrics.loss.complete ? words.worst : words.worstRecorded, " · ", caseLink(row.worst.case_ref, link)),
       element("dl", { class: "facts" }, ...keys.flatMap(key => [
         element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ?? quantityText(row.worst.readings[key], "number", true)),
       ]), ...different.flatMap(key => [
@@ -98,7 +108,7 @@ function worstCases(rows, variants, link) {
   });
 }
 
-export function timedComparison(rows, variants, chosen, choose, axis, width, link, more) {
+export function timedComparison(rows, variants, chosen, choose, axis, width, link, more, comparison) {
   const words = text.timed, byVariant = new Map(rows.map(row => [row.variant_key, row]));
   const table = element("table", { class: "compare", "aria-label": words.title });
   const minimum = 128 + 112 * variants.length;
@@ -123,7 +133,7 @@ export function timedComparison(rows, variants, chosen, choose, axis, width, lin
   });
   table.append(element("tbody", {}, ...body));
   const current = byVariant.get(chosen?.variant_key);
-  const chart = current && rankedLoss(current.series, Math.max(280, Math.floor(width)));
+  const chart = current && rankedLoss(current.series, Math.max(280, Math.floor(width)), comparison);
   return [element("div", { class: "scroll study-overview-table", role: "region", "aria-label": words.title,
     tabindex: minimum > width ? 0 : null }, table),
     ...stoppedRuns(rows, variants, link),

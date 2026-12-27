@@ -51,7 +51,7 @@ function shownColumns(found, { timed, narrow, allVariants, sort }) {
   const has = key => found.rows.some(row => !absent(row[key]));
   const variant = allVariants ? ["variant"] : [];
   const keys = found.table === names.cases
-    ? ["name", ...narrow ? [] : ["kind"], ...variant, ...has("occurrences") ? ["occurrences"] : [],
+    ? ["name", ...narrow ? [] : ["kind"], ...variant, ...timed ? ["row", ...has("seed") ? ["seed"] : []] : [], ...has("occurrences") ? ["occurrences"] : [],
       ...has("chance") ? ["chance"] : [], ...timed ? ["lost", ...has("time_status") ? ["time_status", "time_coverage"] : []] : has("path_share") ? ["path_share"] : [], "loss_share"]
     : found.table === names.demands ? ["demand", ...variant, "offered", "loss_probability", "most", "loss"]
       : ["case", "offered", "delivered", "loss"];
@@ -80,7 +80,6 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
   const line = found.rows.length ? words.page(found.offset + 1, found.offset + found.rows.length, found.total) : words.noRows;
 
   const labels = cases ? words.caseColumns : direct ? {} : words.demandColumns;
-  const maxima = Object.fromEntries(["loss_share", "loss"].map(key => [key, Math.max(0, ...found.rows.map(row => row[key]?.approx ?? 0))]));
   function cell(row, column) {
     const key = column.key, value = row[key];
     if (cases && key === "name") return { href: open(row.case_ref, row), note: narrow && row.kind !== row.name ? row.kind : null, title: row.affected?.join(", ") };
@@ -102,10 +101,11 @@ export function rowsPanel(found, state, { timed, narrow, find, open, move, save,
       title: words.occurrences(exactText(value), exactText(row.total_occurrences)),
     };
     const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
+    const amount = key === "lost" && row.loss_bound === "at_least" ? text.timed.atLeast(number(value.approx) + units) : number(value.approx) + units;
     return {
-      text: column.kind === "metric" ? column.display === "percent" ? percent(value.approx) : number(value.approx) + units : undefined,
+      text: column.kind === "metric" ? column.display === "percent" ? percent(value.approx) : amount : undefined,
       title: key === "path_share" && !absent(row.path) ? `${exactText(value)} · ${exactText(row.path)}` : value.exact ? exactText(value) : undefined,
-      bar: (cases ? key === "loss_share" : key === "loss") && value.approx > 0 ? value.approx / maxima[key] : undefined,
+      bar: (cases ? key === "loss_share" : key === "loss") ? row.loss_bar : undefined,
       href: key === "most" && row.most_case_ref && value.approx > 0 ? open(row.most_case_ref, row) : null,
     };
   }

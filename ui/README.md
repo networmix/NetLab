@@ -75,7 +75,9 @@ The outline on the left has all parts of the model and a `+` to add one. The dra
 panel of the selected object, the page **Settings** and the text show the same file. A
 change in one of them appears in the others, and your comments and the order of the file
 stay. NetLab checks the model after every change and shows a problem at the field that
-caused it.
+caused it. During the check, the status shows elapsed time and the previous drawing
+stays available in muted colors. Press **Run** to start after the check. Press it again
+to cancel. An edit, a change of variant or a check error also cancels the request.
 
 The sample in **Paste a list** makes a good first model:
 
@@ -126,14 +128,19 @@ link, at 150 kb/s and at 306 kb/s:
 
 1. Open the question and enter 100 as **Random cases** and 1 as **Random seed**. Each run then draws
    100 failures instead of listing every link once.
-2. Under **Metrics**, choose **Not set** and then **Available bandwidth**. Without a
-   metric a study has answers but no comparison.
-3. Open the demand, choose **Vary between runs** in the `⋯` menu beside **Rate**, then
+2. Open the demand, choose **Vary between runs** in the `⋯` menu beside **Rate**, then
    **New list of values**, and enter `150, 306`. If several fields change together, name
-   the variants instead and give each field a value for every name.
+   the variants and give each field a value for every name.
+3. Under **Metrics**, choose **Not set** and then **Available bandwidth**. The full check
+   of the displayed variant supplies the choices. **Use suggested metrics** applies the
+   compatible suggestions together. Study compares its default readings when you leave
+   the metrics empty.
 4. Choose **Random seeds** with the `+` beside **Compare** and accept the seeds 1 to 5. This
    needs a question that draws something at random.
 5. **Run 10** starts one run for every combination and opens **Study** at the end.
+
+Use **Variant** to choose which network the editor draws. The list and the run count
+are available while the selected variant is still being built.
 
 At 150 kb/s the network delivers everything after any of the failures. At 306 kb/s the
 average available bandwidth is 94%, and in 90% of the cases about 80% of the traffic or
