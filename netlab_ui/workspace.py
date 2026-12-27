@@ -59,8 +59,7 @@ _CANCELLED_INSPECTIONS = 32
 MAX_INPUTS = 64
 MAX_CAUSES = 256
 _CHECK_SECONDS = 24 * 60 * 60
-"""The person sees how far a check has come, and stops it."""
-"""The most time for the simulator to check a question. The person can stop it."""
+"""The most time to check a question. A person sees the count and can stop it earlier."""
 BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
 MAX_SOLVE_SECONDS = 3600
