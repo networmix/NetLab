@@ -73,6 +73,8 @@ def traffic(draw, names, kind):
     else:
         count = {"up_to": 4} if kind == "up to" else draw.randint(1, 4)
         meshes["mesh"] = {"demands": list(demands), "count": count, **MESH}
+        if kind == "forecast":
+            meshes["mesh"]["traffic_matrix"] = "forecast"
     beside = {"older traffic": 0, "equal traffic": 1, "younger traffic": 2}.get(kind)
     if beside is not None:
         for i in range(draw.randint(1, 2)):
@@ -233,6 +235,7 @@ def compare(seed, kind, routing="shortest_paths", borders=False):
         "one demand",
         "several demands",
         "several meshes",
+        "forecast",
         "up to",
         "older traffic",
         "equal traffic",
