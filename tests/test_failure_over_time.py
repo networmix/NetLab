@@ -109,6 +109,7 @@ def test_time_question_matches_static_delivery_after_settling(kind):
     for name, value in expected_times.items():
         assert {fact.value for fact in proposal.times if fact.field == name} == {value}
     assert proposal.times[-1].value == 1000
+    assert proposal.convergence == 5 + 10 + 7
     changed = _apply(model, proposal)
     repeated = failure_over_time(changed, "fit", case.causes)
     assert (
@@ -135,6 +136,9 @@ def test_time_question_matches_static_delivery_after_settling(kind):
     ]
     assert observed.status == "converged"
     assert observed.delivery and observed.convergence
+    assert observed.convergence.amount <= proposal.convergence
+    if kind in ("link", "node", "physical"):
+        assert observed.convergence.amount == proposal.convergence
     settled = [
         entry
         for entry in observed.delivery
@@ -147,6 +151,29 @@ def test_time_question_matches_static_delivery_after_settling(kind):
         assert set(
             cap.amount for key, cap in case.open_capacities.items() if key[0] == "ab"
         ) == {Fraction(5)}
+
+
+@pytest.mark.parametrize("times", [(1.000004, 10, 7), (0.1, 0.1, 0.4)])
+def test_a_forecast_is_the_decimal_sum_of_its_times(times):
+    document = _network("link")
+    document["units"]["resolution"] = 2**-20
+    detection, spf, fib = times
+    document["rules"][0]["set"] = {"detection_time": detection, "fib_update_time": fib}
+    document["domains"]["net"]["spf_delay"] = spf
+    model = build_model(document)
+    case = next(row for row in run(model, names="fit")["fit"].cases if row.causes)
+    proposal = failure_over_time(model, "fit", case.causes)
+    changed, delivery = _apply(model, proposal), TimeSelection(delivery=True)
+    compared = run(changed, names=proposal.question, time_outputs=delivery)[
+        proposal.question
+    ]
+    assert compared.reason is None, compared.issues
+    (observed,) = [
+        row for study in compared.time_studies for row in study.runs if not row.control
+    ]
+    assert observed.convergence is not None
+    assert observed.convergence.amount == Fraction(repr(proposal.convergence))
+    assert observed.convergence.amount == sum(Fraction(repr(one)) for one in times)
 
 
 def test_an_address_of_a_run_opens_that_run_and_a_case_says_which_it_took(tmp_path):

@@ -256,6 +256,9 @@ The answer is a `TimeQuestion`:
   the runs of all its rows, and `ask_runs` is the number for the whole question.
 - `times` lists every time that the simulation uses, in the unit of the model, with the
   defaults of the routers and the horizon. `stated` says whether the model states it.
+- `convergence` is the time by which forwarding is stable, if these times alone tell it: with
+  shortest paths, the same times at all routers and no controller. It is 4 here. Otherwise
+  it is `None`, and the run tells it.
 
 Without a stated `horizon`, a new question runs for twice the time that detection,
 routing, installation, controller and propagation are estimated to take, plus the time
@@ -322,10 +325,11 @@ limit of 16 MiB, the command says that the places are unknown. With `--loads`, e
 model that you run needs a `loss_over_time` question. With `--json` the places are in
 the `summary` of the question.
 
-Open the record with `netlab ui RECORD`. In Results, open the time question and choose a
-run to see its loss and events. Select an interval in Run and open Case to see the
-network at a moment in that interval. The lost volume and events come with the standard
-time answer. Use `--loads` or set the corresponding outputs to see how traffic changes.
+Open the record with `netlab ui RECORD` and choose the time question in Results. If it
+has several runs, choose one from the list. The page of a run has its loss and events.
+Select an interval to limit the page to it, and an event to see the network at that
+moment. The lost volume and events come with the standard time answer. Use `--loads` or
+set the corresponding outputs to see how traffic changes.
 
 The delivery has a row for each demand in each interval between two changes of the
 traffic. With many demands and changes, such as a full mesh whose rates change every

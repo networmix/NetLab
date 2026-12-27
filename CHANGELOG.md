@@ -271,8 +271,8 @@ and with `random_failures` over time.
 
 #### Runs over time
 
-- **Failure of a static answer over time**: **Simulate** in Case follows one failure of a
-  placement through detection, new routes and their installation. In Python
+- **Failure of a static answer over time**: **Simulate** follows one failure of a
+  placement, or all of them, through detection, new routes and their installation. In Python
   `failure_over_time` prepares the question, for one failure or for all of the placement,
   and `check_failure_over_time` checks it in NetLab-Sim before the model is saved and
   counts the failures that it has passed. A refusal names the failure that led to it. See
@@ -310,9 +310,11 @@ and with `random_failures` over time.
   later checks use the map until its settings change. This build has up to 600 seconds and
   12 GiB, also in a run. If the packages of `netlab[geography]` are missing, the page gives
   the command that installs them.
-- **Results** gives the answer of every question as `netlab run` prints it, with each limit
-  that some case breaks, and lists the failures by the traffic that they lose. A question
-  with drawn demand lists its draws. For a plan, the page lists the rows with their states.
+- **Results** opens with the newest results of the open model and lists the earlier ones. It
+  has a tab for each kind of failure, with the greatest loss after and during convergence
+  and the failures by the traffic that they lose. Broken limits stand above, and **All
+  answers** has every answer as `netlab run` prints it. A question with drawn demand lists
+  its draws. For a plan, the page lists the rows with their states.
 - **Case** shows a failure before, during and after convergence, with the paths of a
   demand and the forwarding table of a node at any recorded time. It says why traffic is
   lost, which limits the case breaks, how much the failure counts and which others lose as
@@ -320,9 +322,10 @@ and with `random_failures` over time.
   largest scale of a `max_scale` question, with the links that hold it.
   When a demand needs several simultaneous forwarding updates to recover,
   each of those routers counts it.
-- **Simulate** asks for the times that the model lacks, says of each value whether it is an
-  example, from the model or entered, and lists the lines of the file that will change
-  before it saves them. Undo restores the text.
+- **Simulate** follows one failure over time from its page, or all failures of a question
+  from Results. It asks for the times that the model lacks, says of each value whether it
+  is an example, from the model or entered, and lists the lines of the file that will
+  change before it saves them. Undo restores the text.
 - **Run** has the lost traffic of a run over time and divides it by failed element, node, AS
   or demand for the chosen interval. Maintenance shows the work, its stages and what it
   waited for.
@@ -358,6 +361,9 @@ and with `random_failures` over time.
   `None`. `failure_demands`, `record_links`, `record_map` and `record_status` read large
   records in parts. See [List
   failures](docs/python.md#list-failures-and-follow-one-over-time).
+- **Records of a folder**: `read_header` gives the row, the status and the model file of a
+  record without reading its answers, in the same short time for a record of any size. See
+  [List the records of a folder](docs/python.md#list-the-records-of-a-folder).
 - **Results of `compare`**: `metrics` has the median, all points and the paired effect of
   each variant, and says which points are left out and why. `compare` also takes the rows of
   a study plan under another report, for example with another baseline, and marks the result

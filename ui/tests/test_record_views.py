@@ -20,6 +20,7 @@ from netlab_ui._inspection import _render
 from netlab_ui._project_files import digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from ui.tests.test_server import post, service
+from ui.tests.test_workspace import answered
 
 __all__ = ["service"]  # A fixture.
 
@@ -207,6 +208,14 @@ def test_a_wrong_request_is_refused_and_the_record_stays_open(workspace, body, m
 def test_oversized_link_loads_suggest_filters(workspace, query, monkeypatch):
     key = _file(workspace)
     revision = workspace.open_file({"id": key})["record_revision"]
+    asked = {
+        "record": key,
+        "record_revision": revision,
+        "table": "link_loads",
+        "selection": {"question": "q"},
+    }
+    # A CSV is refused while the record is still being read.
+    answered(workspace, "table", asked)
     inspect = workspace_module.inspect
 
     def limited(operation, *args, **kwargs):
@@ -218,15 +227,7 @@ def test_oversized_link_loads_suggest_filters(workspace, query, monkeypatch):
     with pytest.raises(
         WorkspaceError, match="Filter by Case, Variant or Link"
     ) as error:
-        workspace.screen_table(
-            {
-                "record": key,
-                "record_revision": revision,
-                "table": "link_loads",
-                "selection": {"question": "q"},
-                **query,
-            }
-        )
+        workspace.screen_table(asked | query)
     assert (error.value.code, error.value.status) == ("too_large", 413)
 
 

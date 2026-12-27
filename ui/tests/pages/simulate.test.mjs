@@ -299,7 +299,7 @@ test("a model without times gets the form of times with its proposed values, and
   await one.follow();
   await turn();
   const labels = one.sheet().querySelectorAll("label").map(label => label.textContent);
-  assert.deepEqual(labels, ["Failure detectionsExample", "SPF delaysExample", "FIB updatesExample", "Simulated timesExample", "Local repairExample"]);
+  assert.deepEqual(labels, ["Failure detectionsdetection_time", "SPF delaysspf_delay", "FIB updatesfib_update_time", "Simulated timeshorizon", "Local repairlocal_repair"]);
   assert.deepEqual(one.drawings.map(({ text, inputs }) => [text, inputs]), [[plain, [{ id: "t", revision: "t1" }]]]);
   assert.deepEqual([one.sent, one.disk.a.text], [[], plain], "nothing is written before the person agrees");
   one.sheet().querySelectorAll("input")[3].value = "90";
@@ -323,7 +323,7 @@ test("a time that only the simulator misses opens the same form, and a question 
   await turn();
   const sheet = one.sheet(), lines = sheet.querySelectorAll("label");
   assert.equal(document.body.children.length, 1);
-  assert.deepEqual(lines.map(line => [line.textContent, line.hidden]).slice(-2), [["Simulated timesFrom the model", true], ["Local repairExample", false]]);
+  assert.deepEqual(lines.map(line => [line.textContent, line.hidden]).slice(-2), [["Simulated timeFrom the modelshorizon", true], ["Local repairlocal_repair", false]]);
   // The simulator still misses it, so the reason is shown and the form stays.
   assert.match(sheet.querySelectorAll("p").map(line => line.textContent).join(), /a: write local_repair/);
   assert.equal(one.checked.at(-1).match(/horizon: 6/g).length, 1);

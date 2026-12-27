@@ -35,8 +35,9 @@ both links, and a separate route does.
 
 To see the cut itself, open the menu at the file name in the header and enter the folder
 `results-…`. It has the runs of the plan as `1.run.json` to `3.run.json`, in the order of
-the designs. Open `1.run.json`, choose **Any one cable (1)** under `duct-cut` and then
-**duct**. The page of this case shows the network with the cut:
+the designs. Open `1.run.json`. The results have a tab for each kind of failure and begin
+with the first that lost traffic, **One cable fails (1)**. Choose **duct** in the list.
+The page of this case shows the network with the cut:
 
 - **Loss** says that the demand from DC1 to DC2 delivers 0 of 80 Gb/s, because no path is
   left;
@@ -45,8 +46,9 @@ the designs. Open `1.run.json`, choose **Any one cable (1)** under `duct-cut` an
 Now repair the design. Go up with **../** in the file menu, open `shared.yaml` and choose
 **YAML**. In `vars`, change `south-via: south-route` to `south-via: bypass`, choose
 **Save a copy** in the file menu and name the copy `my-bypass.yaml`. **Run** solves it and
-opens the results. The same case now loses nothing, and **Compute loads** under **Links**
-shows the 80 Gb/s on the way over PoP2, on links of 100 Gb/s.
+opens the results, where no failure loses traffic any more. Choose **One cable fails (1)**
+and **duct** once more: **Compute loads** under **Links** shows the 80 Gb/s on the way over
+PoP2, on links of 100 Gb/s.
 
 The file menu also has other examples, among them outages over time, a maintenance gate,
 a backbone with two planes and a network generated from a recipe. Each opens as a project
@@ -83,9 +85,9 @@ The sample in **Paste a list** makes a good first model:
    is the total in kb/s, the unit of the list.
 3. Add **Any one link** to **Failures** and **Lost traffic** to **Questions**.
 4. Choose **Run** and give the file a name.
-5. Choose **Any one link (22)** in the results. The failures are listed with the greatest
-   loss first. After the failure of BBN-2 – RAND, 22.4% of the traffic is lost, because
-   the links that remain are too small.
+5. The results list the 22 failures with the greatest loss first. After the failure of
+   BBN-2 – RAND, 22.4% of the traffic is lost, because the links that remain are too
+   small. Choose it to see the network without this link.
 
 **Save** keeps a model that still has errors, so you can stop at any point. Only a model
 without errors runs.
@@ -94,6 +96,8 @@ without errors runs.
 
 The answer above describes the network when all routers have adapted. To see what happens
 until then, install `'netlab[sim]'` and choose **Simulate** on the page of the failure.
+**Simulate** above the list of failures does the same for all 22 at once, and the list then
+has the loss during convergence beside the loss after it.
 
 A simulation needs to know how long it takes to detect a failure, to compute new routes
 and to install them. If the model does not state these times, the dialog asks for them
@@ -108,9 +112,9 @@ With the proposed times, the failure of BBN-2 – RAND loses up to 30.9% of the 
 see the paths, the loads and the forwarding tables at any moment.
 
 A question over time can also describe a whole series of failures, repairs and planned
-work. Choose the example **Timed outage** in the file menu. When it has finished, open
-`1.run.json` in its new `results-…` folder and choose **Runs (1)** and **Run 0**. The link
-is down from 1 s to 3 s, and 4 Gb are lost. Select **1 s – 3 s** to limit the page to this
+work. Choose the example **Timed outage** in the file menu, and **Results** when it has
+finished. The question has only one run, so the page of this run opens at once. The link is
+down from 1 s to 3 s, and 4 Gb are lost. Select **1 s – 3 s** to limit the page to this
 interval, or an event to open the network at that moment.
 [Time runs](../docs/time_runs.md) explains these questions.
 
@@ -196,7 +200,10 @@ that run open here like any others.
 ## Reopen and share results
 
 Every run gets a new `results-…` folder beside the model, and earlier results are never
-replaced. Give `netlab ui` a project directory, a model or a record to open it.
+replaced. **Results** opens with the newest ones of the open model, also in a later session.
+If there are earlier ones, **Saved results** beside the tabs lists them all with the time and
+the outcome. Without an open model, the page lists the saved results of the project. You can
+also give `netlab ui` a project directory, a model or a record to open it.
 
 The pages of a result name the model that was run in the header, and its tooltip has the
 path of the record. From there you can go on to the model with **Model**, or press

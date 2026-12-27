@@ -481,6 +481,9 @@ export async function openFrame(root, { transport, files, pages }) {
     else if (key === "escape" && !writes(event.target)) {
       const up = stage.usable && current?.up?.(stage.state);
       if (up) { event.preventDefault(); go(up.page ?? stage.page, up.state); }
+    } else if ((key === "arrowleft" || key === "arrowright") && !command && !event.altKey && !event.shiftKey && (event.target === document.body || event.target.matches?.("a, button"))) {
+      const beside = stage.usable && current?.beside?.(key === "arrowleft" ? -1 : 1);
+      if (beside) { event.preventDefault(); go(beside.page ?? stage.page, beside.state); }
     }
   });
   // A link and the Back button change the address. Anything else there is the key of another session.

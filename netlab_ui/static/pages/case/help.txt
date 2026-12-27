@@ -1,17 +1,19 @@
 # One case {case}
 A case is the network with some elements down, or with none.
 - The map shows what failed, how full the links are and where traffic is lost.
-- Under the name stands how much the failure counts among all failures of the question, and how many others lose as much. The link goes to the next of these. Failures without a weight in the model count equally.
+- More tells how much the failure counts among all failures of the question, and how many others lose as much. The link goes to the next of these. Failures without a weight in the model count equally.
 - Two names with "or" are different failures that leave the same network, so one case answers for both.
 - The arrows beside the title go to the next failure in the order of the list.
-- The field above the map finds nodes, places, links, cables and demands of the whole network, also a demand that loses nothing.
+- The field below the map finds nodes, places, links, cables and demands of the whole network, also a demand that loses nothing.
 - Click a place to list its nodes, or double-click it to open it on the map. A link names its cables, and a cable the links that it carries.
 - A network with too many objects to draw has a table of its links in place of the map. Draw anyway draws it all the same.
 ## Time
 - Before failure, During convergence and After convergence are parts of one time axis. An answer without time has no middle part.
 - Drag the marker on the axis, or press the left and right arrow keys on it. It stops where a route or a loss changes.
 - Each row below the axis is a FIB update that ended a loss, with the steps that led to it. Click it to see the path that it repaired.
-- Events lists all events of the run. Click a time to see the network at it.
+- For an event of a longer run, the strip under the title is the whole run with its losses. Click it, or press the arrows beside the title, to go to another event. Times count from the start of the event. If something else fails or recovers before convergence, both belong to one convergence period: the arrows go from period to period, and a click on an event in the list opens its time.
+- Bars under Down show the outages of several elements that overlap.
+- Events under More lists when the network changed. Click a time to see the network at it.
 - Not simulated means that no run over time has this failure. Not recorded means that the run did not keep this part.
 
 # Simulating a failure {case_simulate}
@@ -37,6 +39,7 @@ A question about traffic growth has no single failure to show. Growth and Tables
 - Demands says when each demand had a working route again. Congestion only marks a demand that always had a route and lost traffic at a full link.
 - Path shows the way of one demand at this time and each change of it. In a loop, the shares of the paths are those by which the routers split all their traffic.
 - Nodes says what each node receives. Click a node to see its forwarding table at this time and the load of its links.
+- FIB lists the updates of all routers with the next hops before and after each, and leads to the table of one router.
 - Links lists what failed and the load of each link in both directions. If the run kept no loads over time, Loads after convergence come from the placement answer, and the map does not show them.
 ## Reasons of loss
 - Without a simulation there are two reasons. No path: the failure has left no way to the destination. Not enough capacity: a way is left, but the links on it are full.

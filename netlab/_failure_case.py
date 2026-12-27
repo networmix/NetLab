@@ -11,6 +11,7 @@ from dataclasses import replace
 from fractions import Fraction
 from functools import cached_property, partial
 from itertools import zip_longest
+from math import ceil, floor
 from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import Index, fraction_text, model_number, read_fraction
@@ -23,6 +24,7 @@ from ._failure_list import (
     Failure,
     FailureList,
     Followed,
+    Loss,
     cause_view,
     direction_view,
     fullest_view,
@@ -108,6 +110,10 @@ def _ends(run: Run, question: str) -> dict[_Leaf, tuple[tuple[str, ...], ...]]:
         )
         for leaf in request.leaves
     }
+
+
+_RUN_COLUMNS = 240
+"""The equal parts of a run whose greatest losses give the shape of its course."""
 
 
 def _exact(at: str) -> Fraction:
@@ -508,20 +514,56 @@ class Course:
         }
 
     def updates(self, node: str | None = None) -> dict:
-        """The FIB updates of one node, or of all, in the order of time."""
+        """The FIB updates of one node, or of all, in the order of time.
+
+        The destinations of an update that change from the same next hops to the same
+        next hops stand together.
+        """
         assert self.recovery is not None
-        rows = [
-            {
-                "at": instant(change.instant.amount),
-                "node": change.node,
-                "to": [*change.routes, *(to for _, to in change.mesh_routes)][:8],
-                "routes": len(change.routes) + len(change.mesh_routes),
-            }
-            for change in self.changes
-            if node in (None, change.node)
+        known = self.recovery
+        total = sum(
+            node in (None, change.node)
             and self.start <= change.instant.amount < self.end
-        ]
-        return {"rows": rows[:_UPDATES], "total": len(rows)}
+            for change in known.changes
+        )
+        rows: list[dict] = []
+        held: dict[str, dict[tuple[str | None, str], Route]] = {}
+        for change in known.changes:
+            if len(rows) == min(total, _UPDATES):
+                break
+            here = change.node
+            if node not in (None, here):
+                continue
+            if here not in held:
+                first = known.initial.get(here, {})
+                held[here] = {(None, to): route for to, route in first.items()}
+                held[here] |= dict(known.initial_mesh.get(here, {}))
+            routes = {(None, to): route for to, route in change.routes.items()}
+            routes |= dict(change.mesh_routes)
+            if change.instant.amount >= self.start:
+                hops: dict[str, dict] = {}
+                for key, route in routes.items():
+                    was, now = (
+                        self._hops(here, held[here].get(key)),
+                        self._hops(here, route),
+                    )
+                    row = hops.setdefault(
+                        repr((was, now)),
+                        {"was": was, "now": now, "to": [], "routes": 0},
+                    )
+                    row["routes"] += 1
+                    if len(row["to"]) < 8:
+                        row["to"].append(key[1])
+                rows.append(
+                    {
+                        "at": instant(change.instant.amount),
+                        "node": here,
+                        "routes": len(routes),
+                        "changes": list(hops.values()),
+                    }
+                )
+            held[here] |= routes
+        return {"rows": rows, "total": total}
 
     # Loads ------------------------------------------------------------------------
 
@@ -534,6 +576,27 @@ class Course:
             for key in loads._source.positions
             if (reading := loads.at(*key, at)).value is not None
             and reading.capacity is not None
+        }
+
+    def fullest(self, topology: Topology) -> dict | None:
+        """The fullest link direction once routes have stopped changing, as of a case."""
+        settled = self.followed.settled
+        rows = None if settled is None else self.loads(settled)
+        if not rows:
+            return None
+        direction = min(
+            (key for key, (_, capacity) in rows.items() if capacity),
+            key=lambda key: (-rows[key][0] / rows[key][1], key),
+            default=None,
+        )
+        if direction is None:
+            return None
+        load, capacity = rows[direction]
+        return {
+            **direction_view(direction, topology),
+            "load": _number(load),
+            "capacity": _number(capacity),
+            "share": _number(load / capacity),
         }
 
     def places(self, at: Fraction) -> list[dict] | None:
@@ -1236,6 +1299,8 @@ class Failures:
             and (course is None or course.before is None)
         )
         if course is not None:
+            if view["row"]["fullest"] is None:
+                view["row"]["fullest"] = course.fullest(self.topology)
             view["time"] = self._time_view(course) | {
                 "static": self._static_twin(one, course)
             }
@@ -1555,6 +1620,7 @@ class Failures:
             "study": part.study,
             "run": part.position,
             "part": part.period is not None,
+            "whole_run": self._whole_run(part),
             "several_events": not part.one_state,
             "events": self._events(part),
             "history": course.events(),
@@ -1593,6 +1659,45 @@ class Failures:
             "flows": course.flows(),
             "last_updates": updates,
             "last_updates_overlap": overlap,
+        }
+
+    @staticmethod
+    def _whole_run(part: Followed) -> dict | None:
+        """The run around one of its convergence periods."""
+        if part.period is None:
+            return None
+        periods = part.run.convergence_periods
+        assert periods is not None
+        begun = [one.start.amount for one in periods if one.events]
+        later = bisect_right(begun, part.start)
+        here = later - 1 if later and begun[later - 1] == part.start else None
+        earlier = (later if here is None else here) - 1
+        start, end = (bound.amount for bound in part.run.covered)
+        peaks: list[Loss | None] = [None] * _RUN_COLUMNS
+        for row in part.run.traffic or ():
+            lost = sum((one.amount for one in row.loss.values()), Fraction(0))
+            loss = Loss(row.offered.amount, lost, row.excused.amount)
+            if not lost:
+                continue
+            first, last = (
+                (at.amount - start) * _RUN_COLUMNS / (end - start)
+                for at in (row.start, row.end)
+            )
+            for i in range(floor(first), max(floor(first) + 1, ceil(last))):
+                peak = peaks[i]
+                if peak is None or loss.share > peak.share:
+                    peaks[i] = loss
+        return {
+            "start": _number(start),
+            "end": _number(end),
+            "position": here,
+            "total": len(begun),
+            "events": sum(len(one.events) for one in periods),
+            "previous": instant(begun[earlier]) if earlier >= 0 else None,
+            "next": instant(begun[later]) if later < len(begun) else None,
+            "peaks": [0 if one is None else _number(one.share) for one in peaks]
+            if part.recorded
+            else None,
         }
 
     def _events(self, part: Followed) -> list[dict]:

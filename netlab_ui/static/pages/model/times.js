@@ -1,6 +1,6 @@
 // Asks for the times that a question about loss during recovery needs, and writes them into the model.
 import { tupleKey } from "../../identity.js";
-import { button, dialog, element, field, form, input } from "../../frame/controls.js";
+import { button, dialog, element, form, input } from "../../frame/controls.js";
 import { changes, common, domainAt, needDomain } from "../../editing/changes.js";
 import { amount, unused } from "./parts.js";
 import { text } from "./text.js";
@@ -61,7 +61,7 @@ export function timesForm(draft, view) {
     const source = () => {
       if (value(node) !== value({ value: was, checked: was })) return expression ? words.replaces(expression, view.rows.length) : known ? words.changed(had) : words.entered;
       if (fixed) return words.fixed(file);
-      return known ? words.stated(expression) : words.example;
+      return known ? words.stated(expression) : null;
     };
     const say = () => [source(), others ? words.own(others, kind(name)) : null].filter(Boolean).join(". "), note = element("small", {}, say());
     node.addEventListener("input", () => { note.textContent = say(); });
@@ -69,15 +69,15 @@ export function timesForm(draft, view) {
   }
   const fields = Object.fromEntries(Object.entries(start).map(([name, value]) => [name, input({ value, inputmode: "decimal" })])), local = element("input", { type: "checkbox", checked: repair ? "" : null });
   const lines = Object.fromEntries(Object.entries(fields).map(([name, node]) => {
-    const line = field(title(name), node, null, element("span", {}, unit));
-    line.append(control(name, node, start[name], one => amount(one.value)));
-    return [name, line];
+    const note = control(name, node, start[name], one => amount(one.value));
+    return [name, element("label", { class: "time-row" }, element("span", {}, title(name), note), node, element("span", {}, unit), element("code", {}, name === "follow" ? "horizon" : stated[name] ?? name))];
   }));
   const fits = (name, value) => Number.isFinite(value) && (above.includes(name) ? value > 0 : value >= 0);
   return {
     lines, controls: [...Object.values(fields), local],
     nodes: [
-      ...Object.values(lines), element("label", { class: "choice" }, local, element("span", {}, words.repair, control("repair", local, repair, one => one.checked))),
+      [...Object.keys(fields), "repair"].some(name => !about(name).known) ? element("p", { class: "note" }, words.examples) : "", ...Object.values(lines),
+      element("label", { class: "time-row" }, element("span", {}, words.repair, control("repair", local, repair, one => one.checked)), local, element("span", {}), element("code", {}, stated.repair)),
       setAdmission ? element("p", { class: "warn" }, words.admission) : "", setSwitchover ? element("p", { class: "warn" }, words.switchover) : "",
     ],
     /** The fields of the model that have a line here. */

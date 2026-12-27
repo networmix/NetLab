@@ -60,6 +60,9 @@ class TimeQuestion:
 
     `runs` counts the failures that the question follows, each in a run of its
     own. Each failure study adds one run without failures.
+
+    `convergence` is the time by which forwarding is stable, if these times alone
+    tell it: with shortest paths, one value for all routers and no controller.
     """
 
     question: str
@@ -67,6 +70,7 @@ class TimeQuestion:
     changes: tuple[Change, ...]
     times: tuple[QuestionTime, ...]
     runs: int
+    convergence: int | float | None = None
 
 
 def _refuse(rule: str, message: str, *elements: str) -> NoReturn:
@@ -444,6 +448,22 @@ def _fault_window(
     return loss_notice + decision + withdrawal
 
 
+def _known_convergence(times: tuple[QuestionTime, ...]) -> int | float | None:
+    """Detection, route computation and installation one after the other."""
+    from netlab_model import model_number
+
+    known = {"detection_time", "spf_delay", "fib_update_time"}
+    if {fact.field for fact in times} != known | {"quiet_time"}:
+        # Another protocol has more steps, and only the simulator orders them.
+        return None
+    values = {(fact.field, fact.value) for fact in times if fact.field in known}
+    if len(values) != len(known) or any(value is None for _, value in values):
+        return None
+    return _plain_number(
+        sum((model_number(cast("Number", value)) for _, value in values), Fraction(0))
+    )
+
+
 def _default_horizon(request: Request, times: tuple[QuestionTime, ...]) -> int:
     maxima: dict[str, Fraction] = {}
     for fact in times:
@@ -661,6 +681,7 @@ def failure_over_time(
                     ),
                 ),
                 len(_faults(old)),
+                _known_convergence(times),
             )
 
     times = _times(prepared, missing_spf=missing_spf)
@@ -683,6 +704,7 @@ def failure_over_time(
             ),
         ),
         len(_faults(prepared)),
+        _known_convergence(times),
     )
 
 

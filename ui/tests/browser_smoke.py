@@ -177,6 +177,13 @@ def browser_context(
             yield context
 
 
+def error_code(body: str) -> str | None:
+    try:
+        return json.loads(body)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 @contextmanager
 def workspace(
     browser: Browser | BrowserType,
@@ -247,6 +254,13 @@ def workspace(
                         except Exception as error:
                             detail = f"\nCould not read the response body: {error}"
                         else:
+                            # The page asks again by itself. If it does not, the
+                            # section misses what it expects to see.
+                            if status == 409 and error_code(body) in (
+                                "busy",
+                                "record-reading",
+                            ):
+                                return
                             if allow_refusal and allow_refusal(path, status, body):
                                 return
                             detail = f"\n{body[:2400]}"
@@ -1325,6 +1339,8 @@ def record_with_cables(page: Page, record: str) -> None:
         page.goto(f"{address}#/case?record={record}&question=duct-cut&case=1")
         expect(page.get_by_role("heading", name="duct fails")).to_be_visible()
         expect(page.locator(".map-room .wire.failed")).to_have_count(2)
+        parts = page.get_by_role("navigation", name="Parts of the case")
+        link(parts, "Loss").click()
         # The record of a placement has no paths, and the map marks the ends.
         demand.click()
         expect(page).to_have_url(re.compile("demand=sync"))
@@ -1947,11 +1963,6 @@ def check_changed_and_missing(
         root / "changed-ui",
         plan.parent,
         refusals=("/api/v1/screens/table",),
-        allow_refusal=lambda path, status, body: (
-            path == "/api/v1/screens/table"
-            and status == 409
-            and json.loads(body)["error"]["code"] == "record-reading"
-        ),
     ) as page:
         screen(page, f"study?record={plan.name}")
         progress(page, "2 of 2 runs finished")
@@ -3207,8 +3218,12 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 expect(case.get_by_text("Failed", exact=True).last).to_be_visible()
                 cross.click()
                 expect(drawing.locator(".chosen")).to_have_count(0)
+                # The list moves up when the answer without the link comes.
+                expect(case.locator(".side-body dl.object")).to_have_count(0)
                 case.get_by_role("link", name="a – b", exact=True).click()
                 expect(drawing.locator(".wire.chosen.failed")).to_have_count(1)
+                # On a phone the map stands above the list. It shows the cross itself.
+                case.locator(".map-room .canvas").scroll_into_view_if_needed()
                 expect(cross).to_be_in_viewport()
                 assert drawing.evaluate(apart), f"{name}: nodes cover each other"
                 fits(page)
@@ -3221,14 +3236,13 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
             cross = case.locator("svg.drawing .broken")
             for closer in (False, True):
                 if closer:
+                    # The map moves if its middle leaves the cross under the buttons.
                     case.get_by_role("button", name="Zoom in", exact=True).click()
-                cross.scroll_into_view_if_needed()
+                # The map is drawn again when an answer comes, and hover() finds the new cross.
+                cross.hover()
                 expect(cross).to_be_in_viewport(ratio=1)
-                box = cross.bounding_box()
-                assert box is not None
-                page.mouse.click(
-                    box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-                )
+                page.mouse.down()
+                page.mouse.up()
                 expect(case.locator("svg.drawing .wire.chosen.failed")).to_have_count(1)
                 page.wait_for_url(re.compile("[?&]wire="))
                 state = parse_qs(urlsplit(page.url).fragment.partition("?")[2])
@@ -3329,7 +3343,7 @@ questions:
             node.get_by_role("button").click()
             expect(page).to_have_url(re.compile(r"node=hub(/|%2F)pop"))
             fits(page)
-            page.goto(f"{address}&question=timed&run=0&at=3&tab=nodes")
+            page.goto(f"{address}&question=timed&run=0&at=3&tab=fib")
             updates = table(page, "FIB updates")
             expect(updates).to_contain_text("Austin: hub/pop[2]")
             expect(updates.locator("tbody td:last-child").first).to_have_text(
@@ -3337,6 +3351,152 @@ questions:
             )
             fits(page)
     print("PASS a case names the city where a node stands", flush=True)
+
+
+def check_case_arrangement(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """An event shows its loss over time and the map together, with the lists below."""
+    project = root / "case-arrangement"
+    project.mkdir()
+    source = project / "square.yaml"
+    source.write_text(
+        """\
+units: {rate: Gb/s, time: s, resolution: 1}
+physical:
+  west: {attrs: {lat: 47.6, lon: -122.3}}
+  north: {attrs: {lat: 41.9, lon: -87.6}}
+  south: {attrs: {lat: 32.8, lon: -96.8}}
+  east: {attrs: {lat: 40.7, lon: -74.0}}
+network:
+  nodes: {a: {location: west}, b: {location: north}, c: {location: south}, d: {location: east}}
+  links:
+    ab: {ends: [a, b], capacity: 10}
+    bd: {ends: [b, d], capacity: 10}
+    ac: {ends: [a, c], capacity: 10, metric: 5}
+    cd: {ends: [c, d], capacity: 10}
+rules: [{nodes: '**', set: {detection_time: 1, fib_update_time: 1}}]
+domains:
+  all: {nodes: '**', spf_delay: 2, forwarding: {routing: shortest_paths, admission: none}}
+demands: {load: {source: a, destination: d, rate: 1}}
+failures: {cut: {links: ab}, late: {links: cd}}
+questions:
+  timed:
+    type: loss_over_time
+    demands: load
+    horizon: 60
+    outages: [{failures: cut, start: 10, end: 40}]
+  both:
+    type: loss_over_time
+    demands: load
+    horizon: 60
+    outages: [{failures: cut, start: 10, end: 40}, {failures: late, start: 12, end: 13}]
+""",
+        encoding="utf-8",
+    )
+    readings = TimeSelection(delivery=True, loads=True, recovery=True)
+    job = ModelJob(
+        "square", source, project / "square.run.json", workers=1, time_outputs=readings
+    )
+    result = run_jobs((job,))
+    assert result["square"].status == "completed", result["square"].reason
+
+    def box(part: Locator) -> tuple[float, float, float, float]:
+        found = part.bounding_box()
+        assert found is not None
+        return (
+            found["x"],
+            found["y"],
+            found["x"] + found["width"],
+            found["y"] + found["height"],
+        )
+
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"case-arrangement-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            case = page.locator("section.page.case:not([hidden])")
+            screen(page, "case?record=square.run.json&question=timed&run=0&event=10")
+            title = case.get_by_role("heading", level=1)
+            expect(title).to_have_text("a – b fails")
+            events = case.get_by_role("navigation", name="The whole run")
+            expect(events).to_contain_text("1 of 2 events")
+            parts = case.get_by_role("navigation", name="Parts of the case")
+            expect(parts.get_by_role("link")).to_have_text(
+                ["Nodes", "Demands", "Path", "FIB", "Loss", "Links"]
+            )
+            # The demand that waited longest is open with the path that it had and has.
+            expect(link(parts, "Path")).to_have_attribute("aria-current", "true")
+            expect(case.get_by_role("heading", name="a → d")).to_be_visible()
+            button(case, "After convergence").click()
+            for kind in ("now", "old"):
+                expect(
+                    case.locator(f".map-room .way-{kind} .head").first
+                ).to_be_visible()
+            # The event counts from its own start.
+            expect(case.locator(".when output")).to_have_text("4 s")
+            chart, picture = (
+                case.locator(".timeline"),
+                case.locator(".map-room .canvas"),
+            )
+            left, upper, right, lower = box(chart)
+            x, y, _, bottom = box(picture)
+            if width > 1050:
+                assert x > right and y < lower and bottom <= 844
+                assert box(parts)[1] >= lower
+                case.evaluate("page => page.scrollTo(0, page.scrollHeight)")
+                _, y, _, bottom = box(picture)
+                assert y >= 0 and bottom <= 844, "the map leaves with the page"
+            else:
+                assert y >= lower and box(parts)[1] >= bottom
+            fits(page)
+            link(parts, "FIB").click()
+            changes = table(page, "FIB updates")
+            link(changes, "a").first.click()
+            expect(table(page, "Forwarding table")).to_contain_text("was b")
+            page.locator("body").press("ArrowRight")
+            expect(title).to_have_text("a – b recovers")
+            expect(events).to_contain_text("2 of 2 events")
+            expect(link(events, "Next event")).to_have_count(0)
+            fits(page)
+            # What fails while routing still converges has a bar of its own.
+            screen(page, "case?record=square.run.json&question=both&run=0&event=10")
+            expect(title).to_contain_text("a – b fails")
+            expect(chart.locator(".outage")).to_have_count(2)
+            expect(events).to_contain_text("1 of 2 convergence periods")
+            fits(page)
+            # Each event of the period opens the network as it is at its own time.
+            ab, cd = "a – b", "c – d"
+            for place, marked, since, failed in (
+                ("event=10", "a – b fails", "0 s", [ab]),
+                ("event=12", "c – d fails", "2 s", [ab, cd]),
+                ("event=12/1", "c – d fails", "2 s", [ab, cd]),
+                ("at=12/1", "c – d fails", "2 s", [ab, cd]),
+                ("event=13", "c – d recovers", "3 s", [ab]),
+                ("event=10&at=before", None, None, []),
+            ):
+                screen(
+                    page,
+                    "case?record=square.run.json&question=both&run=0&tab=links&"
+                    + place,
+                )
+                expect(case.locator(".events [aria-current=true]")).to_have_text(
+                    [marked] if marked else []
+                )
+                if since:
+                    expect(case.locator(".when output")).to_have_text(since)
+                heading = case.get_by_role("heading", name=re.compile("^Failed links"))
+                expect(heading).to_have_count(1 if failed else 0)
+                if failed:
+                    expect(heading).to_have_text(f"Failed links ({len(failed)})")
+                    rows = heading.locator("xpath=following-sibling::table[1]")
+                    expect(rows.get_by_role("link")).to_have_text(failed)
+            expect(button(case, "Before this period")).to_have_attribute(
+                "aria-pressed", "true"
+            )
+            fits(page)
+    print("PASS an event shows its time and its map together", flush=True)
 
 
 def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
@@ -3393,6 +3553,7 @@ SECTIONS = {
     "map": check_map,
     "near-links": check_near_links,
     "case-names": check_case_names,
+    "case-arrangement": check_case_arrangement,
     "refresh": check_refresh,
 }
 
