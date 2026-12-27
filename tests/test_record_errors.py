@@ -1,52 +1,11 @@
-"""A bounded header can be read without trusting the rest of the record."""
+"""A refused record says why in a code, without its text being parsed."""
 
 import json
-from hashlib import sha256
-from pathlib import Path
 from pickle import dumps, loads
 
 import pytest
 
-from netlab import ModelJob, RecordError, read_header, read_run, run_jobs
-
-
-def test_header_reads_only_the_prefix_of_a_checked_record(tmp_path):
-    source = tmp_path / "input.yaml"
-    source.write_bytes(
-        (Path(__file__).parent / "data/models/timed_loads.yaml").read_bytes()
-    )
-    path = tmp_path / "result.run.json"
-    run_jobs((ModelJob("w", source, path, names=("static",), workers=1),))
-    head = read_header(path)
-    assert head is not None
-    assert (head.schema, head.row, head.status, head.verified) == (
-        "netlab-run/8",
-        "w",
-        "completed",
-        False,
-    )
-    assert Path(head.source_name).name == source.name
-    assert head.source_sha256 == "sha256:" + sha256(source.read_bytes()).hexdigest()
-    assert read_run(path).row == "w"
-
-    data = path.read_bytes()
-    prefix, _, _ = data.partition(b',"duration":')
-    path.write_bytes(prefix + b',"duration":' + b"x" * 100_000)
-    assert read_header(path) == head
-    with pytest.raises(RecordError) as damaged:
-        read_run(path)
-    assert damaged.value.issue["rule"] == "record-damaged"
-    restored = loads(dumps(damaged.value))
-    assert restored.locations == (path,)
-    assert restored.message == restored.without_outer_location(path)
-    assert str(restored) == damaged.value.issue["message"]
-    path.write_bytes(prefix + b',"duration":\xff')
-    assert read_header(path) == head
-
-    path.write_bytes(
-        prefix.split(b',"source":', 1)[0] + b',"source":{"name":"' + b"x" * 100_000
-    )
-    assert read_header(path) is None
+from netlab import ModelJob, RecordError, read_run, run_jobs
 
 
 @pytest.mark.parametrize(
@@ -59,12 +18,26 @@ def test_header_reads_only_the_prefix_of_a_checked_record(tmp_path):
 def test_foreign_or_old_schema_is_structured(tmp_path, found, rule):
     path = tmp_path / "result.run.json"
     path.write_text(json.dumps({"schema": found}))
-    for reader in (read_header, read_run):
-        with pytest.raises(RecordError) as error:
-            reader(path)
-        assert error.value.issue["rule"] == rule
-        assert error.value.issue["args"]["found"] == found
-        assert error.value.issue["args"]["supported"] == "netlab-run/8"
+    with pytest.raises(RecordError) as error:
+        read_run(path)
+    assert error.value.issue["rule"] == rule
+    assert error.value.issue["args"] == {"found": found, "supported": "netlab-run/8"}
+
+
+@pytest.mark.parametrize(
+    "content, rule",
+    ((b"", "not-a-record"), (b"text", "not-a-record"), (b"{", "record-damaged")),
+)
+def test_a_file_without_a_whole_record_is_refused_by_a_code(tmp_path, content, rule):
+    path = tmp_path / "result.run.json"
+    path.write_bytes(content)
+    with pytest.raises(RecordError) as error:
+        read_run(path)
+    assert error.value.issue["rule"] == rule
+    restored = loads(dumps(error.value))
+    assert restored.locations == (path,)
+    assert restored.message == restored.without_outer_location(path)
+    assert str(restored) == error.value.issue["message"]
 
 
 def test_record_location_deduplication_does_not_read_the_reason():

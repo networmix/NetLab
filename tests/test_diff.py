@@ -331,6 +331,24 @@ questions:
         assert total == 64
 
 
+def test_a_refused_file_is_named_where_the_user_has_it(runs):
+    before, after, _ = runs
+    record = min(after.glob("*.run.json")).resolve()
+    plan = min(after.glob("*plan.json")).resolve()
+    whole = record.read_bytes()
+    record.write_bytes(whole[:-100])
+    for sides in ((before, after), (min(before.glob("*.run.json")), record)):
+        with pytest.raises(netlab.RecordError) as refused:
+            netlab.diff(*sides)
+        assert str(refused.value).startswith(f"{record}: ")
+        assert refused.value.issue["rule"] == "record-damaged"
+    record.write_bytes(whole)
+    plan.write_bytes(plan.read_bytes()[:-100])
+    with pytest.raises(ValueError) as refused:
+        netlab.diff(before, after)
+    assert str(refused.value).startswith(f"{plan}: ")
+
+
 def test_cancel_active_read_cleans_up_staging(runs, monkeypatch, tmp_path):
     import tempfile
 
