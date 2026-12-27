@@ -21,6 +21,7 @@ function workspace(results = "run", readTable = table, source = "model") {
   const record = { questions: [], lists: [], list: null, warnings: [], issues: [] };
   const request = (path, { id, plan }) => path === "/screens/record" ? Promise.resolve(record) : new Promise(resolve => waiting.push(() => {
     if (path === "/screens/table") resolve(readTable(names[plan]));
+    else if (path === "/screens/run") resolve({ questions: [] });
     else if (path === "/source") resolve({ text: `text of ${names[id]}`, revision: id });
     else resolve(project([{ name: names[id], status: "completed" }]));
   }));
@@ -55,9 +56,9 @@ for (const { id, section } of pages) {
     await settled();
     assert.deepEqual([JSON.stringify(host), app.draft.file, app.draft.text, files(app), said], [before, null, "", [], []]);
     waiting.shift()();
-    if (id === "tables") {
+    if (id === "run" || id === "tables") {
       await settled();
-      assert.equal(waiting.length, 1, "the page has asked for the table of B");
+      assert.equal(waiting.length, 1, `the ${id} page has asked for the checked reading of B`);
       waiting.shift()();
     }
     await shown;
@@ -90,6 +91,24 @@ test("tables: an old query cannot replace the table of the current plan", async 
   answerA();
   await gone;
   assert.deepEqual([JSON.stringify(host), files(app), said], [before, ["B.plan.json"], []]);
+});
+
+test("study shows the checked paths beside a moved plan", async () => {
+  const { mount } = await import(page("study")), host = new Node("section");
+  const { show } = mount(host, {
+    files: { openRecord: async () => true },
+    href: () => "#",
+    state: {},
+  });
+  const visit = createVisit(async (path, body) => {
+    assert.equal(path, "/screens/study");
+    assert.deepEqual(body, { selection: {} });
+    return { missing_publications: ["moved/one.run.json", "moved/two.run.json"] };
+  });
+  await show({ record: "moved/study.plan.json" }, visit);
+  assert.match(host.textContent, /2 published records unavailable/);
+  assert.match(host.textContent, /moved\/one\.run\.json/);
+  assert.match(host.textContent, /moved\/two\.run\.json/);
 });
 
 test("tables: a response that fails to draw cannot be exported", async () => {

@@ -7,6 +7,7 @@ give what one element did and what it waited for.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
@@ -99,6 +100,22 @@ class TaskWork:
     waits: tuple[WorkWait, ...]
     interrupted: tuple[Quantity, ...] = ()
     visits: tuple[TaskVisit, ...] = ()
+
+
+def work_concurrency(tasks: Iterable[TaskWork]) -> int:
+    """The greatest number of visits under way in the same half-open interval."""
+    changes: Counter[Fraction] = Counter()
+    for task in tasks:
+        for visit in task.visits:
+            if visit.interval is not None:
+                start, end = visit.interval
+                changes[start.amount] += 1
+                changes[end.amount] -= 1
+    active = highest = 0
+    for instant in sorted(changes):
+        active += changes[instant]
+        highest = max(highest, active)
+    return highest
 
 
 @dataclass(frozen=True, slots=True)

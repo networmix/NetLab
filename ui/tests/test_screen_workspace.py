@@ -483,6 +483,8 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
             "include_axes": True,
         }
         workspace.open_file({"id": request["plan"]})
+        study = workspace.screen_study({"selection": {}})
+        assert study["missing_publications"] == [job.output.name for job in jobs]
         misplaced = workspace.screen_table(request)
         assert misplaced["progress"] == {"ready": 0, "total": 20, "running": False}
         assert {
@@ -508,6 +510,7 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
         table = workspace.screen_table(request)
         assert table["progress"] == {"ready": 20, "total": 20, "running": False}
         assert not table["missing"]
+        assert not workspace.screen_study({"selection": {}})["missing_publications"]
         assert {row["row"] for row in table["rows"]} == {job.row for job in jobs}
 
         missing, version, damaged, another, *unchanged = jobs

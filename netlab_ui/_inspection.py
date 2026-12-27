@@ -735,6 +735,8 @@ def _case_view(explorer: Any, options: dict) -> dict:
     if (view := options.pop("view", None)) is not None:
         return getattr(explorer, view)(**options)
     try:
+        if "time_run" in options:
+            return explorer.time_screen(**options["time_run"])
         return explorer.case_screen(options)
     except ScreenConflict as error:
         raise WorkspaceError(str(error), code="conflict", status=409) from error
@@ -751,6 +753,9 @@ def _record_header(run: Any) -> dict:
         "coordinates": run.coordinates,
         "source": screen_source_fact(run),
         "identity": screen_record_identity(run),
+        "timed": any(
+            study.runs for answer in run.values() for study in answer.time_studies
+        ),
     }
 
 
@@ -962,6 +967,11 @@ class RunReader:
                 )
                 raise _artifact_error(error, self._subject)
             return self._request(monotonic() + seconds, seconds, payload, cancel=cancel)
+
+    def time_run(
+        self, options: dict, *, cancel: Callable[[], bool] | None = None
+    ) -> dict:
+        return self.case({"time_run": options}, cancel=cancel)
 
     def _request(
         self,

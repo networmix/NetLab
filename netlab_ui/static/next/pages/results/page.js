@@ -19,7 +19,8 @@ export function mount(host, app) {
     const { rows, inventory } = app.files.project, saved = name => inventory.some(one => one.kind === "run" && one.name === name);
     return rows.length ? element("table", { class: "rows" },
       element("thead", {}, element("tr", {}, element("th", {}, text.run), element("th", {}, text.status))),
-      element("tbody", {}, ...rows.map(row => element("tr", {}, element("td", {}, saved(row.name) ? element("a", { href: app.href("results", { record: row.name }) }, row.name) : row.name), element("td", {}, row.status)))))
+      element("tbody", {}, ...rows.map(row => element("tr", {}, element("td", {}, saved(row.name) ? element("a", { href: app.href("results", { record: row.name }) }, row.name) : row.name,
+        ...row.time_record ? [" ", element("a", { class: "quiet", href: app.href("run", { record: row.time_record }) }, text.course)] : []), element("td", {}, row.status)))))
       : element("p", { class: "empty" }, text.none);
   }
 
@@ -146,7 +147,7 @@ export function mount(host, app) {
     if (!await visit(openRecord(app, host, record, visit))) return;
     const file = record ? await visit(app.files.find(record, visit)) : null;
     if (file?.kind !== "run") {
-      host.replaceChildren(...file?.kind === "plan" ? [element("nav", { class: "parts" }, element("a", { href: app.href("tables", { record }) }, text.tables))] : [], runs());
+      host.replaceChildren(...file?.kind === "plan" ? [element("nav", { class: "parts" }, element("a", { href: app.href("study", { record }) }, text.study), element("a", { href: app.href("tables", { record }) }, text.tables))] : [], runs());
       return;
     }
     draw(await visit.request("/screens/record", {

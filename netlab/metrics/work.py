@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from .._time_work import covered_time, unhealthy_time
+from .._time_work import covered_time, unhealthy_time, work_concurrency
 from ..results import Quantity
 from .campaign import length, named, weighted_runs
 
 if TYPE_CHECKING:
-    from .._time_work import TaskWork
     from ..results import TimeStudy
 
 MAINTENANCE_METRICS_VERSION = "2"
@@ -78,21 +76,6 @@ MAINTENANCE_FIELDS = tuple(MaintenanceMetrics.__annotations__)[:-1]
 HEALTH_FIELDS = tuple(HealthMetrics.__annotations__)
 
 
-def _peak_work(tasks: Iterable[TaskWork]) -> int:
-    changes: Counter[Fraction] = Counter()
-    for task in tasks:
-        for visit in task.visits:
-            if visit.interval is not None:
-                start, end = visit.interval
-                changes[start.amount] += 1
-                changes[end.amount] -= 1
-    concurrent = peak = 0
-    for instant in sorted(changes):
-        concurrent += changes[instant]
-        peak = max(peak, concurrent)
-    return peak
-
-
 def maintenance_metrics(
     study: TimeStudy, plan: str | None = None
 ) -> MaintenanceMetrics:
@@ -121,7 +104,7 @@ def maintenance_metrics(
         rows.append((row.done, left))
         waited.append(length(w.interval for task in tasks for w in task.waits))
         interrupted.append(sum(len(task.interrupted) for task in tasks))
-        max_concurrent = max(max_concurrent, _peak_work(tasks))
+        max_concurrent = max(max_concurrent, work_concurrency(tasks))
     return MaintenanceMetrics(
         mean_done=mean(done for done, _ in rows),
         mean_left=mean(left for _, left in rows),

@@ -25,7 +25,7 @@ import netlab
 from netlab import ModelJob, read_run, run_jobs
 from netlab._screen_study import ScreenStudy
 from netlab._view_summary import _question
-from netlab.views import case_screen_view, timeline_view
+from netlab.views import RunExplorer, case_screen_view, timeline_view
 
 pytest.importorskip("netlab_sim")
 
@@ -189,6 +189,62 @@ def test_work_that_ends_with_the_coverage_is_done():
     (task,) = run.tasks
     assert (_spans(task.phases)[-1], task.status) == ((1080, 1200), "done")
     assert run.plans[0].end.amount == 1200
+
+
+def test_run_screen_uses_exact_loss_and_expands_a_selection_to_periods(tmp_path):
+    job = ModelJob(
+        "rollout",
+        ROLLOUT,
+        tmp_path / "rollout.run.json",
+        names="nights",
+        workers=1,
+        time_outputs=netlab.TimeSelection(delivery=True, recovery=True),
+    )
+    run_jobs((job,))
+    explorer = RunExplorer(read_run(job.output))
+    expected = explorer.time_screen(limit=100)
+    assert expected["chart"]["volume"]["exact"] == expected["lost"]["exact"] == "3600/1"
+    assert (
+        sum(Fraction(row["lost"]["exact"]) for row in expected["events"]["rows"])
+        == 3600
+    )
+    assert expected["work"]["max_concurrent"] == 1
+    assert expected["events"]["convergence"]
+    assert [row["start"]["exact"] for row in expected["events"]["rows"]] == sorted(
+        (row["start"]["exact"] for row in expected["events"]["rows"]), key=Fraction
+    )
+    focused = explorer.time_screen(at="1800", limit=1)
+    first, last = (
+        Fraction(value["exact"]) for value in (expected["start"], expected["end"])
+    )
+    assert focused["instant"]["at"]["exact"] == "1800/1"
+    assert Fraction(focused["instant"]["position"]["exact"]) == (1800 - first) / (
+        last - first
+    )
+    assert focused["instant"]["period"] == focused["events"]["offset"] > 0
+    assert "1800/1" in {
+        event["at"]["exact"] for event in focused["events"]["rows"][0]["events"]
+    }
+    assert focused["chart"] == expected["chart"]
+    assert explorer.time_screen(at="1800", offset=0, limit=1)["events"]["offset"] == 0
+    between = explorer.time_screen(at="3601/2", limit=1)
+    assert between["instant"]["at"]["exact"] == "3601/2"
+    assert between["instant"]["period"] == focused["instant"]["period"]
+    assert explorer.time_screen(at="1800", start="0", end="1")["instant"] is None
+    with pytest.raises(ValueError, match="time covered by the run"):
+        explorer.time_screen(at="-1")
+    selected = explorer.time_screen(
+        start="1801", end="1850", revision=expected["revision"]
+    )
+    assert (
+        Fraction(selected["start"]["exact"])
+        <= 1801
+        < 1850
+        <= Fraction(selected["end"]["exact"])
+    )
+    assert sum(
+        Fraction(row["lost"]["exact"]) for row in selected["events"]["rows"]
+    ) == Fraction(selected["chart"]["volume"]["exact"])
 
 
 def test_case_screen_puts_health_and_work_on_the_axis_of_the_losses(tmp_path):

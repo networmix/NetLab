@@ -296,13 +296,12 @@ def _timed(
     if maintenance_plan is None and len(plans) == 1:
         (maintenance_plan,) = plans
     if maintenance_plan in plans:
-        from ._time_work import task_work
-        from .metrics.work import _peak_work
+        from ._time_work import task_work, work_concurrency
 
         observed["max_concurrent"] = (
             Reading(
                 Fraction(
-                    _peak_work(
+                    work_concurrency(
                         task
                         for task in task_work(row, model) or ()
                         if task.plan == maintenance_plan

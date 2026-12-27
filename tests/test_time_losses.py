@@ -2,10 +2,13 @@
 
 from dataclasses import replace
 from fractions import Fraction
+from json import dumps
 
 import pytest
 
 import netlab
+from netlab._time_losses import time_losses
+from netlab.views import RunExplorer
 
 
 def _document(*, independent=False, left_rate=8):
@@ -165,6 +168,49 @@ def test_loss_while_a_bgp_decision_has_no_known_cause(tmp_path):
         0,
         22680,
     )
+    readings = []
+    selected = time_losses(
+        run,
+        "reason",
+        {"element": {"link": "AC"}},
+        Fraction(0),
+        (12, 27),
+        reading=lambda start, end, offered, reasons: readings.append(
+            (start, end, offered, reasons)
+        ),
+    )
+    assert readings == [
+        (15, 22, 30240, {"no_route": Fraction(7560)}),
+        (22, 24, 30240, {}),
+        (24, 27, 30240, {}),
+    ]
+    assert (
+        selected.lost.amount,
+        selected.no_failure.amount,
+        selected.unknown.amount,
+    ) == (
+        52920,
+        0,
+        75600,
+    )
+
+
+def test_run_screen_needs_a_measurement_for_a_part_of_a_lean_run(tmp_path):
+    job = netlab.ModelJob(
+        "timed",
+        _document(),
+        tmp_path / "lean.json",
+        names=("time",),
+        workers=1,
+        time_outputs=netlab.TimeSelection(delivery=False, recovery=False),
+    )
+    netlab.run_jobs((job,))
+    explorer = RunExplorer(netlab.read_run(job.output))
+
+    assert explorer.time_screen()["lost"]["exact"] == "48/1"
+    selected = explorer.time_screen(start="0", end="1")
+    assert selected["lost"] is None
+    assert [row["lost"] for row in selected["events"]["rows"]] == [None]
 
 
 def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
@@ -177,6 +223,24 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
     assert result.offered.amount == 64
     assert (result.no_failure.amount, result.unknown.amount) == (0, 0)
     assert _amounts(result) == {"a": (32, 16), "b": (32, 16)}
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    selected = explorer.time_screen(
+        participant=dumps({"link": "a"}), network_revision="new"
+    )
+    assert selected["lost"]["exact"] == "32/1"
+    assert (
+        sum(Fraction(row["lost"]["exact"]) for row in selected["events"]["rows"]) == 32
+    )
+    assert {
+        row["key"]["link"]: (row["lost"]["exact"], row["alone"]["exact"])
+        for row in selected["breakdown"]["rows"]
+    } == {"a": ("32/1", "16/1"), "b": ("16/1", "0/1")}
+    assert {
+        row["key"]["link"]: row["volume"]["exact"]
+        for row in selected["map_losses"]["element"]
+    } == {"a": "32/1", "b": "16/1"}
+    quiet = explorer.time_screen(participant=dumps({"link": "a"}), start="7", end="8")
+    assert quiet["lost"]["exact"] == "0/1" and quiet["breakdown"]["rows"] == []
     assert [
         (row.loss_weight, row.alone_weight, row.present_weight, row.worst_lost.amount)
         for row in result.rows
@@ -209,6 +273,41 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
         1,
         2,
     )
+
+
+def test_time_screen_uses_attributed_traffic_for_chart_and_event_totals(tmp_path):
+    run = _run(tmp_path, _document())
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    whole = explorer.time_screen()
+    assert whole["chart"]["volume"]["exact"] == "48/1"
+    assert {
+        (row["lost"]["exact"], row["alone"]["exact"])
+        for row in whole["breakdown"]["rows"]
+    } == {("32/1", "16/1")}
+    assert len(whole["breakdown"]["rows"]) == 2
+    key = next(
+        row.key
+        for row in netlab.losses(run, by="element").rows
+        if row.key["link"] == "a"
+    )
+    participant = dumps(dict(key))
+    selected = explorer.time_screen(participant=participant)
+    assert selected["breakdown"]["participant"] == dict(key)
+    assert selected["chart"]["volume"]["exact"] == "32/1"
+    assert (
+        sum(Fraction(row["lost"]["exact"]) for row in selected["events"]["rows"]) == 32
+    )
+    for row in selected["events"]["rows"]:
+        assert Fraction(row["during"]["exact"]) + Fraction(
+            row["after"]["exact"]
+        ) == Fraction(row["lost"]["exact"])
+    later = explorer.time_screen(participant=participant, start="5", end="7")
+    assert (
+        later["chart"]["volume"]["exact"]
+        == later["events"]["rows"][0]["lost"]["exact"]
+        == "0/1"
+    )
+    assert explorer.time_screen(by="demand")["breakdown"]["rows"][0]["key"] == "new"
 
 
 @pytest.mark.parametrize(
