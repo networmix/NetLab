@@ -29,6 +29,9 @@ from ._screen_study import (
     ScreenConflict as ScreenConflict,
 )
 from ._screen_study import (
+    ScreenReading as ScreenReading,
+)
+from ._screen_study import (
     ScreenRecordConflict as ScreenRecordConflict,
 )
 from ._screen_study import (
@@ -46,6 +49,8 @@ from ._screen_study import (
 from ._screen_study import study_view as study_view
 from ._screen_table import table_view as table_view
 from ._screen_variants import variants_view as variants_view
+from ._selections import attribute_value_counts as attribute_value_counts
+from ._selections import selection_counts as selection_counts
 from ._view_attributes import geo_location
 from ._view_graph import (
     _FULL_TOPOLOGY_BUDGET,
@@ -2420,13 +2425,27 @@ class RunExplorer:
 
         ``text`` of a question has its answer in the words of `summary_view`. Each
         study of a ``placement`` has its own in ``studies``, with a ``label`` if there
-        are several, in the order of ``study`` in ``lists``.
+        are several, in the order of ``study`` in ``lists``. ``broken`` has the lines
+        about limits that the answer breaks.
 
         ``lists`` names the lists: one for each study of a ``placement`` or
         ``loss_over_time`` question. A run over time joins the case of a placement
         that takes the same elements down for the same traffic. If all runs of a
         question join a list, ``time_questions`` of the list names the question.
-        ``list`` is that of ``question`` and ``study``, or the first.
+        ``runs`` counts the runs that the failures of the list need, ``total``, and
+        those that the record has, ``timed``. A case that several sets of causes lead
+        to needs one for each. ``ask`` is there if one question over time can follow
+        all failures of the question, and ``ask_runs`` counts them. ``apart`` says
+        what the question of a list asks differently from others about the same kind
+        of failure, or gives its name if that is all.
+
+        Questions and lists keep the order of the model file, and a list that joins
+        several questions stands at the first of them. ``tabs`` has that order for
+        the lists together with the answered questions that have none, whose
+        ``study`` is ``None``.
+
+        ``list`` is that of ``question`` and ``study``, or the first that lost
+        traffic. If none did, it is the first with failures.
         Its ``rows`` start with the greatest loss after convergence, ``after``.
         ``during`` is the greatest loss at any moment before. ``query`` keeps the
         rows with all its words in the names of the failed elements, ``found`` counts
@@ -2440,14 +2459,16 @@ class RunExplorer:
         """
         status = self.record_status()
         if status["notice"] is not None and status["notice"]["empty"]:
-            from ._failure_case import _check_page
+            from ._failure_case import _check_page, record_source
 
             _check_page(query, limit)
             return {
                 **status,
+                "source": record_source(self._run),
                 "warnings": [one["message"] for one in self._run.warnings],
                 "issues": [one["message"] for one in status["notice"]["issues"]],
                 "questions": [],
+                "tabs": [],
                 "lists": [],
                 "list": None,
             }

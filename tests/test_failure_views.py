@@ -108,9 +108,10 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
         "higher": 2,
         "lower": 0,
     }
+    assert summary["simulated"]["differs"] == 0
     assert summary["convergence"]["most"] == 3
-    assert [one["name"] for one in view["questions"]] == ["growth", "static", "timed"]
-    assert "1.25" in " ".join(line["text"] for line in view["questions"][0]["text"])
+    assert [one["name"] for one in view["questions"]] == ["static", "timed", "growth"]
+    assert "1.25" in " ".join(line["text"] for line in view["questions"][2]["text"])
 
 
 def test_a_list_can_be_searched_and_cut(small):
@@ -1305,6 +1306,7 @@ def test_the_placement_keeps_its_loss_beside_a_demand_that_changes(tmp_path):
     lists = {one["question"]: one for one in explorer.failures()["lists"]}
     summary = lists["start"]["summary"]
     assert (summary["after"]["most"], summary["simulated"]["most"]) == (0.25, 0.625)
+    assert summary["simulated"]["differs"] == 1
     # Without a placement, the run itself answers for the end.
     alone = explorer.failure("later")["row"]
     assert (alone["after"]["share"], alone["simulated"]) == (0.625, None)
@@ -1804,3 +1806,119 @@ def test_every_question_says_its_answer_in_words(small):
     said = {one["name"]: one for one in small.failures()["questions"]}
     assert all(one["text"] or one["studies"] for one in said.values())
     assert said["growth"]["text"][0]["text"].startswith("scale 1.25")
+
+
+def test_lists_say_what_tells_two_of_one_kind_apart(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    static = model["questions"]["static"]
+    model["failures"] |= {
+        "any-node": {"nodes": "B", "any": 1},
+        "some": {"links": ["ab", "bd"], "any": 1},
+    }
+    model["questions"] = {
+        "a-nodes": static | {"failures": "any-node"},
+        "b-healthy": {"type": "placement", "demands": "**"},
+        "doubled": static | {"scale": 2},
+        "one": static,
+        "one-again": static | {"max_loss": 0},
+        "part": static | {"failures": "some"},
+    }
+    view = _publish(tmp_path, model).failures()
+    lists = {one["question"]: one for one in view["lists"]}
+    assert [one["kind"] for one in view["lists"]] == ["node", None, *["link"] * 4]
+    # Only the name tells two questions about the same loss apart.
+    assert lists["one"]["apart"][0] == {"label": None, "value": "one"}
+    assert lists["a-nodes"]["apart"] == lists["b-healthy"]["apart"] == []
+
+    del model["questions"]["one-again"]
+    (tmp_path / "again").mkdir()
+    view = _publish(tmp_path / "again", model).failures()
+    assert {
+        one["question"]: [(word["label"], word["value"]) for word in one["apart"]]
+        for one in view["lists"]
+        if one["kind"] == "link"
+    } == {
+        "doubled": [("Scale", "2"), ("Failures", static["failures"])],
+        "one": [("Failures", static["failures"])],
+        "part": [("Failures", "some")],
+    }
+
+
+def test_a_record_opens_with_the_first_list_of_the_file_that_lost_traffic(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    static = model["questions"]["static"]
+    model["failures"]["any-node"] = {"nodes": "B", "any": 1}
+    model["questions"] = {
+        "whole": {"type": "placement", "demands": "**"},
+        "work": {"questions": {"idle": static | {"scale": 0.001}}},
+        "small": static,
+        "large": static | {"failures": "any-node", "scale": 3},
+        "growth": model["questions"]["growth"],
+        "again": static | {"scale": 0.001},
+    }
+    view = _publish(tmp_path, model).failures()
+    names = ["whole", "work/idle", "small", "large", "growth", "again"]
+    assert [one["name"] for one in view["questions"]] == names
+    assert [one["question"] for one in view["lists"]] == [
+        one for one in names if one != "growth"
+    ]
+    peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
+    assert peaks["work/idle"] == 0 < peaks["small"] < peaks["large"]
+    assert view["list"]["question"] == "small"
+
+    for name in ("small", "large"):
+        del model["questions"][name]
+    (tmp_path / "idle").mkdir()
+    view = _publish(tmp_path / "idle", model).failures()
+    assert view["list"]["question"] == "work/idle"
+
+
+def test_joined_questions_stand_at_the_first_of_them_in_the_file(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    static, timed = (model["questions"][name] for name in ("static", "timed"))
+    model["questions"] = {
+        "over-time": timed,
+        "growth": model["questions"]["growth"],
+        "middle": static | {"scale": 2},
+        "after": static,
+    }
+    view = _publish(tmp_path, model).failures()
+    assert view["tabs"] == [
+        {"question": "after", "study": 0},
+        {"question": "growth", "study": None},
+        {"question": "middle", "study": 0},
+    ]
+    assert [one["question"] for one in view["lists"]] == ["after", "middle"]
+    assert view["lists"][0]["time_questions"] == ["over-time"]
+    # Both lost traffic, and the pair is written first.
+    assert view["list"]["question"] == "after"
+
+
+def test_a_record_opens_with_a_run_that_kept_only_its_lost_volume(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    timed = model["questions"]["timed"]
+    model["questions"] = {
+        "idle": model["questions"]["static"] | {"scale": 0.001},
+        "timed": timed,
+    }
+    selected = TimeSelection(recovery=True)
+    view = _publish(tmp_path, model, time_outputs=selected).failures()
+    peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
+    assert peaks == {"idle": 0, "timed": None}
+    assert view["list"]["question"] == "timed"
+
+
+def test_an_answer_names_the_limits_that_it_breaks(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    static = model["questions"]["static"]
+    model["questions"] = {
+        "broken": static | {"max_loss": 0},
+        "kept": static | {"max_loss_ratio": 1},
+        "plain": static,
+    }
+    view = _publish(tmp_path, model).failures()
+    broken = {one["name"]: one["broken"] for one in view["questions"]}
+    assert broken["kept"] == broken["plain"] == []
+    (line,) = broken["broken"]
+    assert line["name"] is None
+    assert line["text"].startswith("violated in 2 of 5 cases: max_loss 0 ")

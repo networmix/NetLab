@@ -7,6 +7,7 @@ import json
 import os
 import pickle
 import tempfile
+from base64 import b64decode, b64encode
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -21,6 +22,7 @@ from tempfile import TemporaryDirectory
 from threading import Condition, Event, Lock, Thread
 from time import monotonic
 from typing import Any
+from zlib import compress, decompress
 
 from ._editor_reply import MAX_VIEW_BYTES, editor_json
 from ._project_files import MAX_SOURCE, Artifact, ProjectFiles, digest, file_kind
@@ -42,6 +44,26 @@ def _encode(value: Any, *, ascii_only: bool = True) -> bytes:
     return json.dumps(
         value, ensure_ascii=ascii_only, allow_nan=False, separators=(",", ":")
     ).encode("utf-8", "backslashreplace")
+
+
+def _pack_screen_questions(row: dict) -> dict:
+    """Keep the per-record comparison definitions packed in the workspace cache."""
+    facts, inventory = row["question_facts"], row["question_inventory"]
+    packed = b64encode(compress(_encode([facts, inventory]), level=1)).decode("ascii")
+    return {
+        **row,
+        "question_facts": {},
+        "question_inventory": {},
+        "_packed_questions": packed,
+    }
+
+
+def _unpack_screen_questions(row: dict, *, compare: bool) -> dict:
+    packed = row.get("_packed_questions")
+    if packed is None or not compare:
+        return row
+    facts, inventory = json.loads(decompress(b64decode(packed)))
+    return {**row, "question_facts": facts, "question_inventory": inventory}
 
 
 def _source_names(model: Any, files: Sequence[str]) -> dict[str, str]:
@@ -607,6 +629,7 @@ def _screen(operation: str, values: tuple) -> dict:
     from netlab import RecordError
     from netlab.views import (
         ScreenConflict,
+        ScreenReading,
         ScreenRecordConflict,
         ScreenStudy,
         failure_population_view,
@@ -688,7 +711,7 @@ def _screen(operation: str, values: tuple) -> dict:
                         or model is None
                         or screen_cache.has_model(model, directory[0])
                     ):
-                        return cached
+                        return _pack_screen_questions(cached)
                 with screen_cache.record_allocations():
                     try:
                         run, _ = checked(
@@ -702,13 +725,13 @@ def _screen(operation: str, values: tuple) -> dict:
                     if directory:
                         screen_cache.remember_model(run, directory[0])
                     if cached is not None:
-                        return cached
+                        return _pack_screen_questions(cached)
                     packed = {
                         **screen_summary(run, report=report),
                         "_file_sha256": file_sha256,
                     }
                 screen_cache.write_summary(file_sha256, report, packed)
-                return packed
+                return _pack_screen_questions(packed)
             finally:
                 target.unlink(missing_ok=True)
         (
@@ -723,7 +746,10 @@ def _screen(operation: str, values: tuple) -> dict:
             unavailable,
         ) = args
         study = ScreenStudy.from_summaries(
-            rows,
+            (
+                _unpack_screen_questions(row, compare=action == "variants")
+                for row in rows
+            ),
             expected=expected,
             report=report,
             plan_receipts=plan_receipts,
@@ -766,7 +792,7 @@ def _screen(operation: str, values: tuple) -> dict:
         if action == "variants":
             pending: set[tuple[str, str]] = set()
             if (beside := request.pop("other", None)) is not None:
-                rows, expected, report, plan_receipts, unavailable, _ = beside
+                rows, expected, report, plan_receipts, unavailable, running = beside
                 known = request.pop("_network_results", {})
 
                 def compare_networks(before: str, after: str) -> dict | None:
@@ -798,11 +824,12 @@ def _screen(operation: str, values: tuple) -> dict:
 
                 request["network_changes"] = compare_networks
                 request["other"] = ScreenStudy.from_summaries(
-                    rows,
+                    (_unpack_screen_questions(row, compare=True) for row in rows),
                     expected=expected,
                     report=report,
                     plan_receipts=plan_receipts,
                     unavailable=unavailable,
+                    running=running,
                 )
             reply = variants_view(study, **request)
             if pending:
@@ -825,6 +852,8 @@ def _screen(operation: str, values: tuple) -> dict:
                 "csv_reasons": sorted({item["reason"] for item in missing}),
             }
         return view
+    except ScreenReading as error:
+        raise WorkspaceError(str(error), code="record-reading", status=409) from error
     except ScreenRecordConflict as error:
         raise WorkspaceError(str(error), code="mixed_records", status=409) from error
     except ScreenConflict as error:

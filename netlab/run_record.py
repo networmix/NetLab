@@ -6,12 +6,13 @@ import json
 import math
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from fractions import Fraction
 from hashlib import sha256
 from io import TextIOWrapper
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, BinaryIO, TypedDict
 
 from .artifacts import fingerprint
@@ -1892,6 +1893,77 @@ def _json_float(text: str) -> float:
     if not math.isfinite(value):
         raise ValueError(f"nonfinite JSON number {text}")
     return value
+
+
+@dataclass(frozen=True, slots=True)
+class RunHeader:
+    """What a record says about itself in its first fields. Its answers are not checked.
+
+    `source` is the path of the model or study file as the run was given it.
+    """
+
+    row: str
+    coordinates: Mapping[str, str | int | float | bool | None]
+    status: str
+    source: str | None
+
+
+_HEADER_BYTES = 64 * 1024
+_HEADER_FIELDS = frozenset({"schema", "row", "coordinates", "status", "source"})
+
+
+def _first_fields(text: str) -> dict:
+    """The fields that name a record. They stand before all others."""
+    decode = json.JSONDecoder(object_pairs_hook=_json_object).raw_decode
+
+    def after(at: int, sign: str) -> int:
+        """The place behind a sign and the spaces around it."""
+        found = re.compile(rf"\s*{sign}\s*").match(text, at)
+        if found is None:
+            raise ValueError(f"expected {sign!r} at character {at}")
+        return found.end()
+
+    fields: dict = {}
+    at = after(0, "{")
+    while True:
+        key, at = decode(text, at)
+        if key not in _HEADER_FIELDS:
+            return fields
+        fields[key], at = decode(text, after(at, ":"))
+        if key == "schema":
+            _check_schema(fields[key])
+        at = after(at, ",")
+
+
+def read_header(path: str | Path, data: BinaryIO | None = None) -> RunHeader:
+    """Read the first fields of a record, from its path or from an open file.
+
+    This takes the same short time for a record of any size, so a program can list the
+    records of a folder. `read_run` checks a record before its answers are used.
+    """
+    try:
+        with _located(Path(path)):
+            with Path(path).open("rb") if data is None else nullcontext(data) as file:
+                text = file.read(_HEADER_BYTES).decode("utf-8", errors="ignore")
+            if not text.lstrip().startswith("{"):
+                _check_schema(None)
+            fields = _first_fields(text)
+            source = fields.get("source")
+            match fields["row"], fields["coordinates"], fields["status"]:
+                case str(row), dict(coordinates), str(status) if status in STATUSES:
+                    return RunHeader(
+                        row,
+                        MappingProxyType(coordinates),
+                        status,
+                        None if source is None else str(source["name"]),
+                    )
+            raise ValueError("invalid run header")
+    except RecordError:
+        raise
+    except _LocatedError as error:
+        raise RecordError(
+            error.message, "record-damaged", locations=error.locations
+        ) from error
 
 
 def _read_record(path: str | Path, data: BinaryIO | None = None) -> dict:

@@ -66,7 +66,7 @@ function pretty(value, depth = 0) {
 /** Some of the names, each with a box to mark. `names` are [name, label]. */
 function several(value, set, names) {
   const chosen = new Set(value ?? []), labels = new Map(names), all = [...new Set([...labels.keys(), ...chosen])], label = one => labels.get(one) ?? one;
-  return element("details", { class: "several" }, element("summary", {}, chosen.size ? [...chosen].map(label).join("; ") : words.unset),
+  return element("details", { class: "several" }, element("summary", { title: [...chosen].map(label).join("; ") }, chosen.size > 3 ? words.some(chosen.size, all.length) : [...chosen].map(label).join("; ") || words.unset),
     ...all.map(name => {
       const box = element("input", { type: "checkbox", checked: chosen.has(name) ? "" : null });
       box.addEventListener("change", () => { if (box.checked) chosen.add(name); else chosen.delete(name); set(all.filter(one => chosen.has(one))); });
@@ -82,7 +82,7 @@ function table(value, set, rows, cell) {
     const node = cell(value?.[name], next => {
       now = Object.fromEntries(all.map(one => [one, one === name ? next : now[one]]).filter(([, one]) => one !== undefined));
       return set(Object.keys(now).length ? now : undefined);
-    });
+    }, name);
     node.setAttribute("aria-label", name.replace("->", " → "));
     return element("tr", {}, element("th", { scope: "row" }, name.replace("->", " → ")), element("td", {}, node));
   }));
@@ -107,9 +107,24 @@ const special = {
   matrix: (value, set, names, spec) => choice(value, set, names.map(one => [one, one]), standard(spec)), design: (value, set, names, spec) => choice(value, set, names.map(one => [one, words.choices[one] ?? one]), standard(spec)),
   cards: (value, set, names) => table(value, set, names, (one, change) => line(one, change, { read: said => Number.isInteger(amount(said)) ? amount(said) : undefined, bad: words.needWhole, inputmode: "numeric" })),
 };
-for (const name of ["roles", "pairs", "inside"]) special[name] = (value, set, { rows, choices }) => table(value, set, rows, (one, change) => choice(one, change, choices.map(each => [each, each]), words.unset));
+/** The equipment of every role or pair of roles. With many of them, one line sets all. `brought` has the optics that the design of a PoP has by itself. */
+function equipment(value, set, { rows, choices, brought = {} }, spec) {
+  const options = choices.map(one => [one, one]), unset = name => spec.types[0] === "inside" ? words.designed(brought[name] ?? []) : words.unset;
+  if (!rows.length && value === undefined) return element("small", {}, words.noneHere);
+  const all = [...new Set([...rows, ...Object.keys(value ?? {})])], node = table(value, set, rows, (one, change, name) => choice(one, change, options, unset(name)));
+  const line = (kind, label, cell) => element("tr", { class: kind }, element("th", { scope: kind === "head" ? "col" : "row" }, label), cell);
+  if (all.length > 3) {
+    const now = new Set(all.map(one => value?.[one])), same = now.size === 1, each = choice(same ? [...now][0] : undefined, one => set(one === undefined ? undefined : Object.fromEntries(all.map(name => [name, one]))), options, same ? unset(null) : words.mixed);
+    each.setAttribute("aria-label", words.all);
+    node.prepend(line("all", words.all, element("td", {}, each)));
+  }
+  node.prepend(line("head", words.role, element("th", { scope: "col" }, spec.types[0] === "roles" ? words.platform : words.optic)));
+  return node;
+}
+for (const name of ["roles", "pairs", "inside"]) special[name] = equipment;
 
-const readable = one => words.choices[one] ?? String(one)[0].toUpperCase() + String(one).slice(1).replaceAll("_", " ");
+/** The word for a choice that the file names. */
+export const readable = one => words.choices[one] ?? String(one)[0].toUpperCase() + String(one).slice(1).replaceAll("_", " ");
 const plain = value => value === undefined || typeof value !== "object" || Array.isArray(value) && value.every(one => typeof one !== "object");
 const standard = spec => spec.standard == null ? words.unset : words.standard(typeof spec.standard === "boolean" ? spec.standard ? words.yes : words.no : readable(spec.standard));
 

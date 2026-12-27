@@ -322,7 +322,7 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .jobs import ModelJob, _check_paths
     from .pipeline import InputError, preview
     from .results import TimeSelection
-    from .study_file import declares_study, read_study_file, record_loads
+    from .study_file import read_study_file, record_loads
 
     build = args.command == "build"
     loads = not build and args.loads
@@ -361,7 +361,7 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
                 path, output_dir=args.output_dir, inputs=grants, max_rows=args.max_rows
             )
             expanded = list(file.jobs)
-            if expanded and declares_study(expanded[0]):
+            if expanded and expanded[0]._declares_study():
                 if delivery is not None or recovery is not None:
                     args.parser.error(
                         f"{path}: set delivery and recovery in study.time_outputs"
@@ -388,7 +388,7 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
                 )
             ]
         for job in expanded:
-            if loads and (declares_study(job) or job.recipe):
+            if loads and (job._declares_study() or job.recipe):
                 job = record_loads(job)
             elif readings is not None:
                 job = replace(job, time_outputs=readings)
@@ -526,7 +526,6 @@ def _run_files(
 
     from .jobs import run_jobs
     from .run_record import PublicationError
-    from .study_file import declares_study
     from .views import summary_text, summary_view
 
     published: dict[str, str | None] = {}
@@ -561,7 +560,7 @@ def _run_files(
             inputs=grants,
             on_event=on_event,
             output_parent=args.output_parent,
-            plan_path=plan_path if declares_study(jobs[0]) else None,
+            plan_path=plan_path if jobs[0]._declares_study() else None,
         )
     except Refused as error:
         return replace(_file_error(error, source), data=committed())

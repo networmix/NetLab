@@ -4,7 +4,7 @@ from fractions import Fraction
 from hashlib import sha256
 from json import dumps
 from multiprocessing import get_context
-from os import kill, sep
+from os import kill, sep, utime
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
 from shutil import copyfile
@@ -704,12 +704,22 @@ def _finished(workspace, job):
     pytest.fail("The example did not reach a terminal state.")
 
 
+def wait_for_screen_rows(workspace, timeout):
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        with workspace._changed:
+            if workspace._screen_rows_active == 0:
+                return
+        sleep(0.01)
+    pytest.fail("The workspace row queue did not drain.")
+
+
 def answered(workspace, action, request):
     """Ask a screen again until its records are read."""
     ask = getattr(workspace, f"screen_{action}")
     reply = ask(request)
     while reply["progress"]["running"]:
-        workspace._screen_reader.join(timeout=15)
+        wait_for_screen_rows(workspace, timeout=15)
         reply = ask(request)
     return reply
 
@@ -2191,10 +2201,36 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
         workspace.close()
 
 
-def test_run_refuses_a_plain_model_as_a_study_and_runs_a_wide_study(tmp_path):
-    rates = ", ".join(map(str, range(1, 21)))
-    (tmp_path / "wide.yaml").write_text(STUDY.replace("[10, 15]", f"[{rates}]"))
+def test_run_refuses_a_plain_model_as_a_study_and_runs_a_wide_study(
+    tmp_path, monkeypatch
+):
+    # One row over the former 32-row limit, with no questions to solve.
+    capacities = ", ".join(map(str, range(1, 34)))
+    (tmp_path / "wide.yaml").write_text(
+        "network:\n"
+        "  nodes: {A: {}, B: {}}\n"
+        "  links: {ab: {ends: [A, B], capacity: $cap}}\n"
+        f"study: {{vars: {{cap: [{capacities}]}}}}\n"
+    )
     (tmp_path / "plain.yaml").write_text("network: {}\n")
+
+    @contextmanager
+    def publish(jobs, *args, **kwargs):
+        # Stand in for the batch worker at its publication event boundary.
+        def updates():
+            for job in jobs:
+                content = job.row.encode()
+                job.output.write_bytes(content)
+                revision = digest(content)
+                yield (
+                    "event",
+                    (job.row, None, "published", "completed", revision, revision),
+                )
+            yield "completed", None
+
+        yield updates()
+
+    monkeypatch.setattr(service, "run_batch", publish)
     workspace = open_workspace(tmp_path, rows_at_once=2)
     try:
         plain, wide = workspace.project_view()["files"]
@@ -2202,12 +2238,16 @@ def test_run_refuses_a_plain_model_as_a_study_and_runs_a_wide_study(tmp_path):
             workspace.start({"study": workspace.input_revision({"id": plain["id"]})})
         assert workspace.project_view()["job"] is None
         job = workspace.start({"study": workspace.input_revision({"id": wide["id"]})})
-        assert len(job["rows"]) == 40
+        assert len(job["rows"]) == 33
         finished = _finished(workspace, job)
         assert finished["status"] == "completed", finished
-        plan = netlab.read_plan(Path(finished["location"]) / "plan.json")
-        assert len(plan.rows) == len(plan.receipts) == 40
-        assert all(row["status"] == "completed" for row in finished["rows"])
+        folder = Path(finished["location"])
+        for index, row in enumerate(finished["rows"], 1):
+            assert (row["state"], row["status"]) == ("published", "completed")
+            name = f"{index}.run.json"
+            assert row["record"]["name"] == name
+            assert (folder / name).read_text() == row["name"]
+        assert len(list(folder.glob("*.run.json"))) == 33
     finally:
         workspace.close()
 
@@ -2240,6 +2280,166 @@ def test_published_studies_do_not_exhaust_the_file_registry(tmp_path, monkeypatc
             assert found == run
             assert workspace.open_file({"id": run["id"]})["record_revision"] == revision
         assert all(run["id"] not in workspace._entries for run, _ in previous)
+    finally:
+        workspace.close()
+
+
+def test_result_grant_covers_only_the_published_numbers(tmp_path, monkeypatch):
+    make_example("shared", tmp_path)
+    source = tmp_path / "shared.yaml"
+    seed = tmp_path / "seed.run.json"
+    job = netlab.ModelJob("shared", source, seed, names="duct-cut", workers=1)
+    netlab.run_jobs([job])
+    saved = netlab.read_run(seed)
+
+    @contextmanager
+    def one_published(jobs, *args, **kwargs):
+        published = jobs[1]
+        copyfile(seed, published.output)
+        yield iter(
+            [
+                (
+                    "event",
+                    (
+                        published.row,
+                        None,
+                        "published",
+                        "completed",
+                        saved.content_sha256,
+                        digest(seed.read_bytes()),
+                    ),
+                ),
+                ("cancelled", None),
+            ]
+        )
+
+    monkeypatch.setattr(service, "run_batch", one_published)
+    with closing(open_workspace(source)) as workspace:
+        jobs = (job, netlab.ModelJob("second", source, seed))
+        with workspace._changed:
+            started = workspace._launch(jobs, {}, None, 30)
+        finished = _finished(workspace, started)
+        assert finished["status"] == "cancelled"
+        skipped, published = finished["rows"]
+        assert skipped["state"] == "cancelled"
+        assert published["state"] == "published"
+
+        folder = Path(finished["location"])
+        key = published["id"]
+        assert (
+            workspace.open_file({"id": key})["record_revision"] == saved.content_sha256
+        )
+        for number in (1, 3):
+            relative = f"{folder.name}/{number}.run.json"
+            copyfile(seed, tmp_path / relative)
+            assert workspace.result_files({"path": relative})["files"] == []
+            with pytest.raises(WorkspaceError, match="Unknown file"):
+                workspace.open_file({"id": relative})
+
+        archived = folder.with_name("archived")
+        folder.rename(archived)
+        folder.mkdir()
+        copyfile(seed, folder / "2.run.json")
+        assert workspace.result_files({"path": key})["files"] == []
+        with pytest.raises(WorkspaceError, match="Unknown file"):
+            workspace.open_file({"id": key})
+        (folder / "2.run.json").unlink()
+        folder.rmdir()
+        archived.rename(folder)
+        assert (
+            workspace.open_file({"id": key})["record_revision"] == saved.content_sha256
+        )
+
+        # Starting a new project session revokes handles even for the same folder.
+        with workspace._changed:
+            workspace._activate(tmp_path)
+            workspace._activate(source)
+        assert workspace.result_files({"path": key})["files"] == []
+        with pytest.raises(WorkspaceError, match="Unknown file"):
+            workspace.open_file({"id": key})
+
+
+def test_the_results_of_a_model_are_listed_the_newest_first(tmp_path, monkeypatch):
+    (tmp_path / "net").mkdir()
+    for name in ("one.yaml", "net/two.yaml"):
+        (tmp_path / name).write_text(
+            "network: {nodes: {A: {}, B: {}}, "
+            "links: {ab: {ends: [A, B], capacity: 1}}}\n"
+            "questions: {cut: {type: max_flow, source: A, destination: B}}\n"
+        )
+    (tmp_path / "study.yaml").write_text(STUDY)
+
+    def publish(source, folder):
+        output = tmp_path / folder / "1.run.json"
+        netlab.run_jobs((netlab.ModelJob("w", tmp_path / source, output, workers=1),))
+        return f"{folder}/1.run.json"
+
+    first = publish("one.yaml", "results-b")
+    other = publish("net/two.yaml", "results-c")
+    second = publish("one.yaml", "results-a")
+    for at, name in enumerate((first, other, second)):
+        utime(tmp_path / name, (1000 + at, 1000 + at))
+    (tmp_path / "damaged.run.json").write_text("{")
+    workspace = open_workspace(tmp_path, rows_at_once=2)
+    try:
+        selected = workspace.input_revision(
+            {
+                "id": next(
+                    one["id"]
+                    for one in workspace.project_view()["files"]
+                    if one["name"] == "study.yaml"
+                )
+            }
+        )
+        job = _finished(workspace, workspace.start({"study": selected}))
+        assert job["model"] == "study.yaml"
+        plan = f"{Path(job['location']).name}/plan.json"
+    finally:
+        workspace.close()
+
+    # A server that starts later finds the same in the folder.
+    workspace = open_workspace(tmp_path)
+    try:
+
+        def results(model):
+            found = workspace.result_files({"model": model})
+            assert not found["truncated"]
+            return [
+                (one["name"], one["kind"], one["status"], one["changed"])
+                for one in found["files"]
+            ]
+
+        assert results("one.yaml") == [
+            (second, "run", "completed", 1_002_000),
+            (first, "run", "completed", 1_000_000),
+        ]
+        assert results("net/two.yaml") == [(other, "run", "completed", 1_001_000)]
+        ((name, kind, status, _),) = results("study.yaml")
+        assert (name, kind, status) == (plan, "plan", None)
+        assert results("none.yaml") == []
+        every = workspace.result_files({"model": None})["files"]
+        assert [one["model"] for one in every] == [
+            "study.yaml",
+            "one.yaml",
+            "net/two.yaml",
+            "one.yaml",
+        ]
+        with monkeypatch.context() as patch:
+            patch.setattr(service, "MAX_INVENTORY", 1)
+            cut = workspace.result_files({"model": "one.yaml"})
+            assert [one["name"] for one in cut["files"]] == [second]
+            assert cut["truncated"]
+            assert not workspace.result_files({"model": "net/two.yaml"})["truncated"]
+        (newest, *_) = workspace.result_files({"model": "one.yaml"})["files"]
+        opened = workspace.open_file({"id": newest["id"]})
+        view = workspace.screen_record(
+            {
+                "id": newest["id"],
+                "revision": opened["record_revision"],
+                "view": "failures",
+            }
+        )
+        assert view["source"]["name"] == "one.yaml"
     finally:
         workspace.close()
 
@@ -2304,7 +2504,7 @@ def test_open_cli_results_in_project(tmp_path, monkeypatch):
         request = {"selection": {"question": "placed"}}
         screen = workspace.screen_study(request)
         if screen["progress"]["running"]:
-            workspace._screen_reader.join(timeout=20)
+            wait_for_screen_rows(workspace, timeout=20)
             screen = workspace.screen_study(request)
         assert screen["progress"] == {"ready": 3, "total": 3, "running": False}
         variants = workspace.screen_variants({})

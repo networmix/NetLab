@@ -34,7 +34,7 @@ test("the usual fields are fields of the language", () => {
 test("a path of the model leads to the description of its field", () => {
   assert.equal(specOf(["demands", "all-pairs", "rate"]).unit, "rate");
   assert.deepEqual(specOf(["domains", "net", "forwarding", "admission"]).allowed, ["controlled", "none"]);
-  assert.equal(specOf(["network", "nodes", "pod", "nodes", "leaf", "asn"]).label, "AS");
+  assert.equal(specOf(["network", "nodes", "pod", "nodes", "leaf", "asn"]).label, "AS number");
   assert.equal(specOf(["failures", "mix", "modes", 0, "weight"]).name, "weight");
   assert.equal(specOf(["units", "rate"]).allowed.includes("kb/s"), true);
   assert.equal(specOf(["rules", 0, "set"]).name, "set");

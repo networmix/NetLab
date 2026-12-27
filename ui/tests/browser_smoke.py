@@ -234,24 +234,26 @@ def workspace(
                 def response_seen(response: Response) -> None:
                     path = urlsplit(response.url).path
                     status = response.status
-                    if 400 <= status < 500 and path in refusals:
-                        rejected.append(path)
-                    elif (
-                        status >= 400
-                        and (path, status) != ("/favicon.ico", 404)
-                        and not cancelled_preview(response)
+                    if (
+                        status < 400
+                        or (path, status) == ("/favicon.ico", 404)
+                        or cancelled_preview(response)
                     ):
-                        detail = ""
-                        if 400 <= status < 500:
-                            try:
-                                body = response.text()
-                            except Exception as error:
-                                detail = f"\nCould not read the response body: {error}"
-                            else:
-                                if allow_refusal and allow_refusal(path, status, body):
-                                    return
-                                detail = f"\n{body[:2400]}"
-                        errors.append(f"HTTP {status} for {path}{detail}")
+                        return
+                    detail = ""
+                    if status < 500:
+                        try:
+                            body = response.text()
+                        except Exception as error:
+                            detail = f"\nCould not read the response body: {error}"
+                        else:
+                            if allow_refusal and allow_refusal(path, status, body):
+                                return
+                            detail = f"\n{body[:2400]}"
+                        if path in refusals:
+                            rejected.append(path)
+                            return
+                    errors.append(f"HTTP {status} for {path}{detail}")
 
                 def console_seen(message: ConsoleMessage) -> None:
                     # Check Chromium's HTTP diagnostics through response_seen.
@@ -471,6 +473,31 @@ study:
 """
 
 
+RESULTS_MODEL = """\
+units: {rate: Gb/s}
+network:
+  nodes: {A: {}, B: {}, C: {}}
+  links:
+    ab: {ends: [A, B], capacity: 10}
+    ac: {ends: [A, C], capacity: 10}
+    bc: {ends: [B, C], capacity: 10}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  wide: {source: A, destination: B, rate: 8}
+  thin: {source: A, destination: C, rate: 6}
+  last: {source: B, destination: C, rate: 1}
+failures:
+  one-link: {links: '**', any: 1}
+  one-node: {nodes: '**', any: 1}
+questions:
+  by-link: {type: placement, demands: '**', failures: one-link, max_loss: 0}
+  by-node: {type: placement, demands: '**', failures: one-node}
+  cut: {type: max_flow, source: A, destination: B}
+  late: {type: max_scale, demands: '**'}
+"""
+
+
 OUTAGE_STUDY = """\
 units: {time: s, rate: Gb/s, resolution: 1}
 network:
@@ -620,6 +647,142 @@ def check_model_actions(
     print("PASS actions of the model page at 1280 and 390 px", flush=True)
 
 
+WORDS_MODEL = """study: {vars: {design: {thin: {width: 1}, wide: {width: 2}}}}
+vars: {width: 1}
+units: {rate: Gb/s}
+physical:
+  W: {attrs: {kind: metro, lat: 40, lon: -100}}
+  E: {attrs: {kind: metro, lat: 40, lon: -90}}
+  way: {ends: [W, E], length: 900, attrs.kind: fibre}
+network:
+  nodes:
+    a: {location: W, attrs.role: leaf}
+    b: {location: W, attrs.role: leaf}
+    c: {location: E, attrs.role: core}
+  links: {ab: {ends: [a, b], capacity: 10}, bc: {ends: [b, c], capacity: $width}}
+domains: {net: {nodes: "**", forwarding: {routing: shortest_paths, admission: none}}}
+demands: {all: {source: "**", destination: c, rate: 1200, mode: pairwise}}
+failures:
+  duct: {physical: "**", match: {attrs.kind: fibre}, any: 1}
+  long: {physical: "**", match: {attrs.kind: fibre}, any: 1, weight_by: length}
+  few: {nodes: [a, c], match: {attrs.role: leaf}, any: 1}
+questions: {lost: {type: placement, demands: all, failures: duct}}
+components: {Big: {capex: 650000, power: 900, attrs.capex: 7}}
+"""
+
+
+def check_model_words(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """The outline, the cards and the settings say in words what is chosen."""
+    for width in (1280, 390):
+        project = root / f"model-words-{width}"
+        project.mkdir()
+        (project / "m.yaml").write_text(WORDS_MODEL, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-words-{width}-home",
+            project,
+            address="/#/model?file=m.yaml&left=outline",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_words(page, width)
+    print("PASS words of the model page at 1280 and 390 px", flush=True)
+
+
+def model_words(page: Page, width: int) -> None:
+    def part(address: str) -> Locator:
+        return page.locator(f'.outline .part[data-address="{address}"] small')
+
+    def show(address: str) -> None:
+        # On a phone the panel takes the place of the outline.
+        page.evaluate(
+            "address => { location.hash ="
+            " `#/model?file=m.yaml&left=outline&select=record:${address}`; }",
+            address,
+        )
+
+    side = page.locator(".model .side")
+    expect(part("failures/duct")).to_have_text("1 × cables and places: fibre")
+    expect(part("failures/long")).to_have_text(
+        "1 × cables and places: fibre, by length"
+    )
+    expect(part("domains/net")).to_have_text("Shortest paths, no admission")
+    expect(part("demands/all")).to_have_text("1,200")
+    expect(part("components/Big")).to_have_text("650,000")
+    expect(part("compare/design")).to_have_text("2 variants")
+    expect(page.locator(".outline [data-section=compare] .head small")).to_have_text(
+        "2 runs"
+    )
+    show("demands/all")
+    source = side.locator('[data-field="demands/all/source"]')
+    expect(source.locator(".found-count")).to_have_text("3 nodes")
+    name, box = source.locator(".name").bounding_box(), source.locator("input")
+    field = box.bounding_box()
+    assert name and field
+    beside = name["x"] + name["width"] <= field["x"]
+    above = name["y"] + name["height"] <= field["y"]
+    assert (beside, above) == ((True, False) if width > 840 else (False, True))
+    show("questions/lost")
+    expect(side.get_by_text("Random cases", exact=True)).to_be_visible()
+    expect(side.locator('[data-field="questions/lost/scale"] input')).to_have_attribute(
+        "placeholder", "1"
+    )
+    expect(
+        side.locator('[data-field="questions/lost/demands"] .found-count')
+    ).to_have_text("1 demand")
+    # Names and a condition stand together, and a change of one keeps the other.
+    show("failures/few")
+    which, few = (
+        side.get_by_label("Which of them", exact=True),
+        side.get_by_label("Names", exact=True),
+    )
+    expect(few).to_have_value("a, c")
+    assert few.bounding_box()["width"] > 100
+    expect(side.locator(".found-count")).to_have_text("1 node")
+    expect(side.locator(".chip")).to_have_text(["leaf", "core"])
+    side.locator(".chip", has_text="core").click()
+    expect(side.locator(".found-count")).to_have_text("2 nodes")
+    which.select_option(label="Names")
+    expect(side.locator(".chip")).to_have_count(0)
+    expect(few).to_have_value("a, c")
+    # Beside names an attribute only opens its values, and the text waits for a click.
+    which.select_option(label="By role")
+    expect(side.locator(".chip")).to_have_text(["leaf", "core"])
+    expect(side.locator(".chip[aria-pressed=true]")).to_have_count(0)
+    expect(side.locator(".note")).to_have_text("Choose a value to add a condition.")
+    expect(part("failures/few")).to_have_text("1 × nodes: a, c")
+    expect(side.locator(".found-count")).to_have_text("2 nodes")
+    side.locator(".chip", has_text="core").click()
+    expect(side.locator(".note")).to_have_count(0)
+    expect(part("failures/few")).to_have_text("1 × nodes: a, c; core")
+    expect(side.locator(".found-count")).to_have_text("1 node")
+    # A failure is chosen by the kind of its elements, and the text gets the condition.
+    show("failures/duct")
+    chips = side.get_by_role("group", name="By kind", exact=True)
+    expect(side.locator(".found-count")).to_have_text("1 cable or place")
+    expect(chips.get_by_role("button", pressed=True)).to_have_text("fibre1")
+    # The first click after the choice of an attribute replaces its value, but only there.
+    chips.get_by_role("button", name="metro").click()
+    expect(side.locator(".found-count")).to_have_text("3 cables and places")
+    expect(part("failures/duct")).to_have_text(re.compile("metro.*fibre|fibre.*metro"))
+    side.get_by_role("button", name="Actions", exact=True).click()
+    expect(page.get_by_role("menuitem")).to_have_text(
+        ["Show in YAML", "Duplicate", "Delete failure, 1 question"]
+    )
+    page.keyboard.press("Escape")
+    side.get_by_role("button", name="Close", exact=True).click()
+    page.get_by_role("button", name="Settings", exact=True).click()
+    settings = page.locator(".model .settings")
+    expect(settings).to_contain_text("1 × cables and places: ")
+    expect(settings.locator("table th[scope=col]")).to_have_text(
+        ["Cost", "Power, typical W", "Power, maximum W", "Capex (attribute)"]
+    )
+    expect(settings.locator("table tbody tr")).to_have_text("Big650,000900–7")
+    expect(settings).not_to_contain_text(re.compile(r"[{}\[\]]|attrs\."))
+
+
 def page_styles(page: Page) -> None:
     """Another page leaves the look of the model page as it was."""
 
@@ -725,7 +888,8 @@ def model_history(page: Page, file: Path) -> None:
     value.fill(unfinished)
     value.press("Tab")
     expect(marked).to_have_count(1)
-    page.get_by_role("button", name="Earlier", exact=True).click()
+    page.get_by_role("button", name="Actions", exact=True).click()
+    page.get_by_role("menuitem", name="Earlier", exact=True).click()
     expect(page).to_have_url(re.compile("recipe/0$"))
     expect(value).to_have_value(unfinished)
     undo.click()
@@ -1242,6 +1406,12 @@ def run_model(page: Page, name: str) -> None:
     button(page, "Run").click()
 
 
+def answers(page: Page) -> Locator:
+    """Open all answers in words, which are closed below the results."""
+    page.get_by_text("All answers", exact=True).click(timeout=JOB_WAIT)
+    return table(page, "Questions")
+
+
 def progress(page: Page, value: str) -> None:
     expect(page.get_by_role("status", name="Study progress")).to_have_text(
         value, timeout=JOB_WAIT
@@ -1418,7 +1588,7 @@ def check_results_words(
             touch=width == 390,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
-            timed = page.locator("table.questions tr").filter(has_text="nights")
+            timed = answers(page).get_by_role("row").filter(has_text="nights")
             expect(timed.get_by_text(re.compile("^Lost 14400 Gb"))).to_be_visible()
             for name in ("cuts", "dark"):
                 (line,) = [
@@ -1434,6 +1604,194 @@ def check_results_words(
             expect(page.get_by_text(re.compile("^Healthy 18 Gb/s"))).to_have_count(2)
             fits(page)
     print("PASS Results capitals and exact deadline names at both widths", flush=True)
+
+
+def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
+    """The first screen of the results, and the results of a folder after a restart."""
+    project = root / "results"
+    project.mkdir()
+    (project / "net.yaml").write_text(RESULTS_MODEL, encoding="utf-8")
+    kinds = ["One link fails (3)", "One node fails (3)", "Maximum flow"]
+
+    def tabs(page: Page) -> Locator:
+        return page.get_by_role("group", name="Failures", exact=True)
+
+    def first_screen(page: Page, width: int) -> None:
+        expect(tabs(page).get_by_role("button")).to_have_text(kinds)
+        # Only the failure of a link loses traffic here.
+        expect(tabs(page).locator("[aria-pressed=true]")).to_have_text(kinds[0])
+        expect(tabs(page).locator("[aria-pressed=true]")).to_be_in_viewport(ratio=0.9)
+        if width > 390:
+            tabs(page).get_by_role("button").nth(1).hover()
+            expect(page.get_by_role("tooltip")).to_have_text("Question by-node")
+            page.mouse.move(0, 400)
+        top = page.get_by_text("Broken limits", exact=True)
+        expect(top).to_be_in_viewport()
+        expect(page.get_by_text(re.compile("^by-link: violated in"))).to_be_visible()
+        expect(page.get_by_text(re.compile("^late: "))).to_be_visible()
+        expect(table(page, "Questions")).to_have_count(0)
+        rows = table(page, "Any one link (3)").locator("tbody tr")
+        expect(rows).to_have_count(3)
+        box = rows.first.locator("svg.bar").bounding_box()
+        assert box is not None and box["width"] >= 60, box
+        expect(rows.first).to_be_in_viewport()
+        fits(page)
+        button(tabs(page), kinds[1]).click()
+        expect(table(page, "Any one node (3)").locator("tbody tr")).to_have_count(3)
+        button(tabs(page), kinds[2]).click()
+        expect(page.get_by_text(re.compile("^Healthy 20 Gb/s")).first).to_be_visible()
+        page.go_back()
+        page.go_back()
+        expect(rows).to_have_count(3)
+
+    with workspace(browser, entrypoint, root / "results-first", project) as page:
+        model_file(page, "net.yaml")
+        link(page, "Results").click()
+        expect(page.get_by_text("No results", exact=True)).to_be_visible()
+        link(page, "Model").click()
+        button(page, "Run").click()
+        expect(tabs(page)).to_be_visible(timeout=JOB_WAIT)
+        first = opened_record(page)
+        expect(page.get_by_label("Saved results", exact=True)).to_have_count(0)
+        link(page, "Model").click()
+        button(page, "Run").click()
+        page.wait_for_function(
+            "one => location.hash.includes('record=') && !location.hash.includes(one)",
+            arg=first,
+            timeout=JOB_WAIT,
+        )
+        second = opened_record(page)
+        first_screen(page, WIDTHS[0])
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"results-{width}", project, touch=width == 390
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            # Before a model is open, the results of the whole folder are listed.
+            link(page, "Results").click()
+            saved = page.get_by_role("main").get_by_role("link", name="net.yaml")
+            expect(saved).to_have_count(2)
+            link(page, "Model").click()
+            model_file(page, "net.yaml")
+            link(page, "Results").click()
+            expect(tabs(page)).to_be_visible()
+            assert opened_record(page) == second
+            first_screen(page, width)
+            runs = page.get_by_label("Saved results", exact=True)
+            expect(runs.locator("option")).to_have_text(
+                [re.compile("· completed$")] * 2
+            )
+            assert len(set(runs.locator("option").all_inner_texts())) == 2
+            runs.select_option(first)
+            expect(tabs(page)).to_be_visible()
+            expect(runs).to_have_value(first)
+            assert opened_record(page) == first
+            words = answers(page)
+            expect(words.get_by_text(re.compile("^Violated in"))).to_be_visible()
+            fits(page)
+    print("PASS Results open with failures, and after a restart the newest", flush=True)
+
+    # Two models of one name each keep their own results, and a third one has none.
+    several = root / "results-several"
+    records = {}
+    for name, rate in (("a", 8), ("b", 7), ("c", 8)):
+        (several / name).mkdir(parents=True)
+        source = several / name / "net.yaml"
+        source.write_text(RESULTS_MODEL.replace("rate: 8", f"rate: {rate}"))
+        if name != "c":
+            records[name] = f"{name}/net.run.json"
+            run_jobs([ModelJob("net", source, several / records[name], workers=1)])
+    older = several / "a/older.run.json"
+    run_jobs([ModelJob("older", several / "a/net.yaml", older, workers=1)])
+    os.utime(older, (1000, 1000))
+    for width in WIDTHS:
+        # On the narrow screen the person goes on before the model is read.
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"results-several-{width}",
+            several,
+            allow_refusal=lambda path, status, body: '"cancelled"' in body,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+
+            def choose(name: str, step: int, read: bool) -> None:
+                button(page, re.compile("No file|net.yaml")).click()
+                if step:
+                    page.get_by_role("menuitem", name="../", exact=True).click()
+                page.get_by_role("menuitem", name=f"{name}/", exact=True).click()
+                page.get_by_role("menuitem", name="net.yaml", exact=True).click()
+                expect(page).to_have_url(re.compile(f"file={name}(/|%2F)net.yaml"))
+                if read:
+                    expect(page.locator("footer").get_by_text("Saved")).to_be_visible()
+
+            for step, name in enumerate("abca"):
+                choose(name, step, width > 390)
+                link(page, "Results").click()
+                if name == "c":
+                    expect(page.get_by_text("No results", exact=True)).to_be_visible()
+                    expect(page.get_by_role("main").get_by_role("link")).to_have_count(
+                        0
+                    )
+                else:
+                    expect(tabs(page)).to_be_visible()
+                    assert opened_record(page) == records[name]
+                    # The tab returns to the same record of the same model.
+                    link(page, "Model").click()
+                    link(page, "Results").click()
+                    expect(tabs(page)).to_be_visible()
+                    assert opened_record(page) == records[name]
+                link(page, "Model").click()
+            # After Back the tab keeps to the record that is shown, not to the editor.
+            link(page, "Results").click()
+            runs = page.get_by_label("Saved results", exact=True)
+            runs.select_option("a/older.run.json")
+            expect(page).to_have_url(re.compile("older.run.json"))
+            expect(tabs(page)).to_be_visible()
+            choose("b", 1, True)
+            link(page, "Results").click()
+            expect(page).to_have_url(re.compile(f"record={records['b']}"))
+            expect(tabs(page)).to_be_visible()
+            page.go_back()
+            page.go_back()
+            expect(page).to_have_url(re.compile("older.run.json"))
+            expect(tabs(page)).to_be_visible()
+            shown = page.url
+            link(page, "Results").click()
+            page.wait_for_timeout(300)
+            expect(page).to_have_url(shown)
+            expect(runs).to_have_value("a/older.run.json")
+    print("PASS Results belong to the model that is open", flush=True)
+
+    timed = root / "results-timed"
+    timed.mkdir()
+    (timed / "net.yaml").write_text(RESULTS_MODEL, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "results-timed-ui", timed) as page:
+        run_model(page, "net.yaml")
+        during = page.get_by_role(
+            "group", name="Lost traffic during convergence", exact=True
+        )
+        expect(during.get_by_text("3 failures", exact=True)).to_be_visible(
+            timeout=JOB_WAIT
+        )
+        button(during, "Simulate").click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog.get_by_text("Simulate 3 failures", exact=True)).to_be_visible()
+        save = button(dialog, "Save and simulate")
+        expect(save).to_be_enabled(timeout=JOB_WAIT)
+        save.click()
+        # The results of the whole question open again, now with both losses.
+        expect(page).to_have_url(
+            re.compile(r"#/results\?.*question=by-link"), timeout=JOB_WAIT
+        )
+        expect(during.get_by_text(re.compile("^up to "))).to_be_visible()
+        expect(button(during, "Simulate")).to_have_count(0)
+        rows = table(page, "Any one link (3)").locator("tbody tr")
+        expect(rows.first.locator("td.number")).to_have_text(
+            [re.compile(r"^[\d.]+%$")] * 2
+        )
+        assert "by-link-over-time" in (timed / "net.yaml").read_text(encoding="utf-8")
+    print("PASS Results simulate all failures of a question", flush=True)
 
 
 def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
@@ -1560,9 +1918,8 @@ def check_later_runs(
         )
     with workspace(browser, entrypoint, root / "later-runs-ui", project) as page:
         run_model(page, "first.yaml")
-        answer = "Any one link (1)"
-        link(table(page, "Questions"), answer).click(timeout=JOB_WAIT)
-        link(table(page, answer), "A – B").click()
+        failures = table(page, "Any one link (1)")
+        link(failures, "A – B").click(timeout=JOB_WAIT)
         link(page, "Links").click()
         button(page, "Compute loads").click()
         loads = table(page, "Links")
@@ -1571,7 +1928,7 @@ def check_later_runs(
         address = page.url
         first = opened_record(page)
         run_model(page, "second.yaml")
-        expect(table(page, "Questions")).to_be_visible(timeout=JOB_WAIT)
+        expect(failures).to_be_visible(timeout=JOB_WAIT)
         assert opened_record(page) != first
         page.goto(address, wait_until="domcontentloaded")
         expect(button(page, "first.yaml")).to_have_attribute(
@@ -1592,6 +1949,11 @@ def check_changed_and_missing(
         root / "changed-ui",
         plan.parent,
         refusals=("/api/v1/screens/table",),
+        allow_refusal=lambda path, status, body: (
+            path == "/api/v1/screens/table"
+            and status == 409
+            and json.loads(body)["error"]["code"] == "record-reading"
+        ),
     ) as page:
         screen(page, f"study?record={plan.name}")
         progress(page, "2 of 2 runs finished")
@@ -1841,7 +2203,7 @@ questions:
             start.click()
             results = page.locator("section.page.results:not([hidden])")
             expect(
-                results.get_by_role("row").filter(has_text="moving")
+                results.locator(".problems").filter(has_text="moving")
             ).to_contain_text("Write detection_time on 'a'", timeout=JOB_WAIT)
             solved = parse_qs(urlsplit(page.url).fragment.partition("?")[2])
             for selection in ({"question": "moving"}, {}):
@@ -2037,9 +2399,9 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     with workspace(browser, entrypoint, root / "outages-ui", plan.parent) as page:
         record = min(plan.parent.glob("*.run.json"))
         screen(page, f"results?record={record.name}")
-        runs = link(page, re.compile(r"^Runs \("))
-        expect(runs.first).to_be_visible()
-        runs.first.click()
+        # The only run of a record opens at once, and the way up leads to its list.
+        expect(page).to_have_url(re.compile(r"#/run\?"))
+        link(page, "‹ All runs").click()
         link(page, "Run 0").click()
         loss = page.get_by_role("group", name="Lost volume", exact=True)
         expect(loss.get_by_role("status")).to_have_text("2 Gb")
@@ -2070,7 +2432,7 @@ def check_launch(browser: Browser | BrowserType, entrypoint: Path, root: Path) -
             elif target == plan:
                 expect(link(page.get_by_role("main"), "Study")).to_be_visible()
             elif target == record:
-                expect(table(page, "Questions")).to_be_visible()
+                expect(answers(page)).to_be_visible()
             else:
                 expect(button(page, source.name)).to_be_visible()
                 expect(
@@ -2499,15 +2861,13 @@ def check_single_results(
     timed = publish_study(entrypoint, root / "single-timed", OUTAGE_STUDY)
     record = min(timed.parent.glob("*.run.json"))
     with workspace(browser, entrypoint, root / "single-timed-ui", record) as page:
-        expect(table(page, "Questions")).to_be_visible()
+        events = table(page, "Events over time")
+        expect(events).to_be_visible()
         link(page, "Model").click()
         expect(button(page, "study.yaml")).to_be_visible()
         expect(page.get_by_role("group", name="Network", exact=True)).to_be_visible()
         model_address = "/#" + urlsplit(page.url).fragment
         link(page, "Results").click()
-        link(page, re.compile(r"^Runs \(")).first.click()
-        link(page, "Run 0").click()
-        events = table(page, "Events over time")
         expect(events).to_be_visible()
         link(events, re.compile(r"^1 s – 3 s$")).click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
@@ -2524,8 +2884,8 @@ def check_single_results(
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         page.go_back()
         expect(events).to_be_visible()
-        page.go_back()
-        expect(table(page, "Questions")).to_be_visible()
+        link(page, "‹ All runs").click()
+        expect(answers(page)).to_be_visible()
         link(page.get_by_role("main"), "Tables").click()
         expect(page).to_have_url(re.compile(r"#/tables\?"))
     with workspace(
@@ -3148,7 +3508,7 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         menu.get_by_role("menuitem", name="Read the folder again", exact=True).click()
         expect(fresh).to_be_visible()
         fresh.click()
-        expect(table(page, "Questions")).to_be_visible()
+        expect(answers(page)).to_be_visible()
     print(
         "PASS the file menu refresh finds and opens a new external answer", flush=True
     )
@@ -3156,8 +3516,10 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 
 SECTIONS = {
     "model-actions": check_model_actions,
+    "model-words": check_model_words,
     "census-choice": check_census_choice,
     "study-growth": check_study_growth,
+    "results": check_results,
     "results-words": check_results_words,
     "tables": check_tables_address,
     "run-map": check_run_map,

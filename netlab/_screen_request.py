@@ -206,6 +206,8 @@ _REQUESTS = {
             seed_keys=_list(_TEXT),
             question=_optional(_TEXT),
             failures=_optional(_TEXT),
+            cost_normalization=_choice("total", "healthy_delivery"),
+            use_study_question=_FLAG,
             pair=_optional(
                 _object(dict(before=_COORDINATE, after=_COORDINATE), {"after"})
             ),

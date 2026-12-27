@@ -889,13 +889,23 @@ def _other_run(
         grouped["own"].append(left)
         grouped["other"].append(right)
 
-    if chosen is not None and question is not None and same_axis:
+    if same_axis:
         right = {key: name for name, key in other_keys.items()}
         for name, key in keys.items():
             if key not in right or _cell_key(_coordinate(key[0][1])) not in selected:
                 continue
             other_name = right[key]
             before, after = ready.get(name), others.get(other_name)
+            if (
+                study.unavailable.get(name, {}).get("reason") == "record-reading"
+                or other.unavailable.get(other_name, {}).get("reason")
+                == "record-reading"
+            ):
+                network_status["pairs"] += 1
+                network_status["pending"] += 1
+                continue
+            if chosen is None or question is None:
+                continue
             if (
                 before is None
                 or after is None
@@ -1016,6 +1026,91 @@ def _questions(study: ScreenStudy) -> list[Object]:
     ]
 
 
+def _study_questions(
+    study: ScreenStudy, selection: Object, axis: str | None
+) -> tuple[list[Object], Object | None]:
+    """Keep authored order and choose the first question with a recorded loss."""
+    from ._question_choice import first_question
+
+    answered: dict[tuple[str, str | None], Object] = {}
+    asked: dict[str, Object] = {}
+    for _, row, *_ in study.selected_rows(selection, axis):
+        if row is None:
+            continue
+        for name in row.questions:
+            fact = row.question_facts.get(name, {})
+            asked.setdefault(
+                name,
+                dict(
+                    question=name,
+                    study=None,
+                    panel=None,
+                    status="unanswered",
+                    reason=fact.get("reason")
+                    or "This question has no recorded answer.",
+                ),
+            )
+        for entry in row.observations:
+            if entry.basis == "control":
+                continue
+            name = entry.ref.question
+            kind = row.question_facts.get(name, {}).get("type")
+            panel = (
+                "growth"
+                if kind == "max_scale" or "scale" in entry.readings
+                else "time"
+                if entry.ref.timed
+                else "placement"
+            )
+            item = answered.setdefault(
+                (name, entry.study),
+                dict(
+                    question=name,
+                    study=entry.study,
+                    panel=panel,
+                    status="answered",
+                    loss=Reading(None),
+                    lost_traffic=False,
+                    has_failures_or_works=False,
+                ),
+            )
+            item["has_failures_or_works"] |= bool(entry.causes or entry.state)
+            if not entry.weight or panel == "growth":
+                continue
+            if entry.ref.timed:
+                share = entry.readings.get("loss_share", Reading(None))
+            else:
+                delivery = entry.readings.get("delivery", Reading(None)).value
+                share = Reading(None if delivery is None else 1 - delivery)
+            loss = entry.readings.get("loss", Reading(None)).value
+            recorded = entry.readings.get("recorded_loss", Reading(None)).value
+            item["lost_traffic"] |= any(
+                value is not None and value > 0
+                for value in (share.value, loss, recorded)
+            )
+            current = item["loss"]
+            if share.value is not None and (
+                current.value is None or share.value > current.value
+            ):
+                item.update(loss=share, case_ref=entry.ref.view())
+            elif current.value is None and current.reason is None and share.reason:
+                item["loss"] = share
+    by_name: dict[str, list[Object]] = defaultdict(list)
+    for (name, _), item in answered.items():
+        by_name[name].append({**item, "loss": item["loss"].view()})
+    for name in by_name:
+        asked.setdefault(name, {})
+    tabs = [
+        item for name, missing in asked.items() for item in by_name.get(name, [missing])
+    ]
+    default = first_question(
+        [item for item in tabs if item["status"] == "answered"],
+        loses=lambda item: item["lost_traffic"],
+        has_failures_or_works=lambda item: item["has_failures_or_works"],
+    )
+    return tabs, default
+
+
 def _seeds(study: ScreenStudy, axis: str | None) -> list[Object]:
     """The seeds of the plan, also of the rows that have no record yet."""
     from ._screen_study import _key
@@ -1044,6 +1139,8 @@ def variants_view(
     question: str | None = None,
     failures: str | None = None,
     pair: Object | None = None,
+    cost_normalization: str | None = None,
+    use_study_question: bool = False,
     steps: int = _STEPS,
     sources: int = _SOURCES,
     network_changes: Callable[[str, str], Object | None] | None = None,
@@ -1075,6 +1172,13 @@ def variants_view(
     scope and typed coordinates.
     ``run_status`` counts each record status and rows without a checked record
     across the study snapshot, regardless of the coordinate selection.
+    ``study_questions`` keeps authored order. ``default_study_question`` identifies
+    the first measured loss, or the first answered question about failures or works.
+    ``use_study_question`` uses that default for screen readings when no explicit
+    question was requested.
+    The denominator is the offered traffic of the same case or full timed run.
+    ``cost_normalization`` selects total equipment figures or those per unit of
+    healthy delivery. Equipment counts are physical quantities in either view.
     """
     from ._screen_capacity import capacity_view
     from ._screen_cost import cost_view
@@ -1104,12 +1208,12 @@ def variants_view(
     selection = dict(rows_asked)
     groups, keys, addresses = _planned(study, selection, axis)
     if seed_keys and not groups:
-        raise ValueError("The study has no row with these seeds")
+        raise study.missing("The study has no row with these seeds")
     base: _Key | None = None
     if axis is not None and baseline is not None:
         base = _typed(decode_coordinate(baseline))
         if base not in groups:
-            raise ValueError("The study has no such variant for a baseline")
+            raise study.missing("The study has no such variant for a baseline")
     elif axis == report.get("axis") and "baseline" in report:
         planned = _typed(report["baseline"])
         base = planned if planned in groups else None
@@ -1121,7 +1225,7 @@ def variants_view(
     if asked.keys() - {"before", "after"} or any(
         k not in groups for k in asked.values()
     ):
-        raise ValueError("The study has no such variants to compare")
+        raise study.missing("The study has no such variants to compare")
     # The baseline of the page is the first of the pair, and nothing compares with itself.
     before = asked.get("before", base)
     if before is None:
@@ -1135,15 +1239,26 @@ def variants_view(
         else {"before": addresses[before], "after": addresses[after]}
     )
     questions = _questions(study)
+    study_questions, default_study_question = _study_questions(study, rows_asked, axis)
     chosen = questions[0] if questions and "metrics" not in report else {}
     if "placement" in report:
         chosen = {"question": report["placement"], "study": report.get("failure_study")}
     # The offers and the added capacity stand beside the metrics, which are the plan's.
     planned = {**selection, **{k: v for k, v in chosen.items() if v is not None}}
+    if use_study_question and default_study_question is not None:
+        chosen = {key: default_study_question[key] for key in ("question", "study")}
     if question is not None:
         chosen = {"question": question, "study": failures}
         # A record that is still to be read can have it.
-        if chosen not in questions and not study.running:
+        if (
+            chosen not in questions
+            and not any(
+                item["status"] == "answered"
+                and (item["question"], item["study"]) == (question, failures)
+                for item in study_questions
+            )
+            and not study.running
+        ):
             raise ValueError("The study has no such question under these failures")
     selection.update({k: v for k, v in chosen.items() if v is not None})
     ready = {row.row: row for row in study.rows}
@@ -1215,8 +1330,16 @@ def variants_view(
     )
     for curve in curves or ():
         curve["variant"] = _coordinate(curve["variant"])
+    cost_selection = dict(selection)
+    if cost_normalization is not None:
+        cost_selection["cost_normalization"] = cost_normalization
     prices = {
-        metric: cost_view(study, {**selection, "cost_metric": metric}, points)
+        metric: cost_view(
+            study,
+            {**cost_selection, "cost_metric": metric},
+            points,
+            inventory=cost_normalization is not None,
+        )
         for metric in ("capex", "power")
     }
     metrics = _metrics(study, groups, keys, axis, base)
@@ -1266,6 +1389,10 @@ def variants_view(
         "question": selection.get("question", report.get("loss_over_time")),
         "study": selection.get("study"),
         "questions": questions,
+        "study_questions": study_questions,
+        "default_study_question": None
+        if default_study_question is None
+        else {key: default_study_question[key] for key in ("question", "study")},
         "variants": variants,
         "metrics": metrics,
         "bw_levels": list(report.get("bw_levels", ())),

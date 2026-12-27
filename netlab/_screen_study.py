@@ -168,6 +168,13 @@ class ScreenConflict(ValueError):
     """The request was made for records that the study no longer has."""
 
 
+class ScreenReading(ValueError):
+    """Rows that are still being read could supply the requested data."""
+
+    def __init__(self) -> None:
+        super().__init__("The published records are still being read.")
+
+
 def page_start(cursor: object, tag: str, message: str) -> int:
     if cursor is None:
         return 0
@@ -444,6 +451,12 @@ class ScreenStudy:
                 selection, axis, baseline=True
             )
         )
+
+    def missing(self, message: str, error: type[ValueError] = ValueError) -> ValueError:
+        """Refuse a selection whose answer can depend on unread rows."""
+        if self.running and len(self.rows) < len(self.expected):
+            return ScreenReading()
+        return error(message)
 
     def verify(self, snapshot: str | None) -> None:
         check_snapshot(snapshot, self.snapshot)
@@ -1310,7 +1323,7 @@ def failure_page(
     ]
     facts = _group_facts(study, observations).get(group)
     if facts is None:
-        raise ScreenConflict("The selected failure group changed")
+        raise study.missing("The selected failure group changed", ScreenConflict)
     reply = dict(snapshot=study.snapshot, progress=study.progress)
     if page.get("block") != "failure_composition":
         return {
@@ -1445,10 +1458,14 @@ def study_view(
         )
     else:
         requested = tuple(map(Limit.parse, limits))
-    if limit is not None and (
-        type(limit) is not int or not 0 <= limit < len(requested)
-    ):
-        raise ValueError("Choose a limit from the returned list")
+    if limit is not None:
+        message = "Choose a limit from the returned list"
+        if type(limit) is not int or limit < 0:
+            raise ValueError(message)
+        if limit >= len(requested):
+            if limits is None and limit < len(study.report.get("bw_levels", ())):
+                raise study.missing(message)
+            raise ValueError(message)
     if distributed:
         if limit is None:
             limit = next(

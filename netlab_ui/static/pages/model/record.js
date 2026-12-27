@@ -31,6 +31,10 @@ export function createRecord(desk) {
   const list = createLists(desk), asked = new Map(), read = () => desk.source.draft;  // The fields that a person has just asked for, by the path of their record.
   const wanted = path => { const key = path.join("/"); if (!asked.has(key)) asked.set(key, new Set()); return asked.get(key); };
 
+  // What a person has just chosen in the fields of the record in the panel. It ends when the panel shows another one.
+  let shown = null, chosen = new Map();
+  const own = field => { if (!chosen.has(field)) chosen.set(field, {}); return chosen.get(field); };
+
   /** What a field can name, by the name of the field. */
   function namesFor({ name, types: [type] = [] }) {
     const { view } = desk, draft = read(), section = one => Object.keys(draft.section(one)), nodes = () => view.nodes.map(one => one.id);
@@ -44,7 +48,7 @@ export function createRecord(desk) {
     }[name];
     const { metros, dcs, ...rest } = sitesOf(view);
     const made = { file: () => desk.files().map(one => one.name), metros: () => view.places.filter(one => metros.includes(one.id)).map(one => [one.id, one.label ?? one.id]), power: () => dcs, matrix: () => [...new Set(["default", ...view.demands.map(one => one.name.split("/")[0])])], design: () => [...designs, ...section("blueprints")], cards: () => section("components") }[type];
-    if (rest[type]) return { rows: rest[type], choices: section("components") };
+    if (rest[type]) return { rows: rest[type], choices: section("components"), brought: type === "inside" ? view.fabricOptics : {} };
     return (made ?? all)?.() ?? [];
   }
 
@@ -68,14 +72,22 @@ export function createRecord(desk) {
     return ["W", "percent"].includes(spec.unit) ? element("span", {}, words.units[spec.unit]) : "";
   }
 
+  /** How many elements the selection at a path takes, as NetLab found in the network on the page, or nothing for another field. */
+  function found(path) {
+    const [section, name, field] = path, n = desk.checked && path.length === 3 ? desk.view.selections[section]?.[name]?.[field] : undefined;
+    return n === undefined ? "" : element("small", { class: "found-count" }, text.elements[["source", "destination"].includes(field) ? "nodes" : field](n));
+  }
+
   /** The name of a field, its control, and what else can be done with it. */
   function row(spec, path, value, set = next => put(path, next)) {
-    const one = (now, change) => control(spec, now, change, namesFor(spec)), node = desk.compare.varied(value, (now, change) => one(now, next => next === undefined ? words.needValue : change(next))) ?? one(value, set), unit = unitFor(spec, path), problems = desk.problems(path);
+    const one = (now, change) => control(spec, now, change, namesFor(spec)), count = found(path);
+    // The number is that of the variant on the page.
+    const varied = desk.compare.varied(value, (now, change, option) => { const each = one(now, next => next === undefined ? words.needValue : change(next)); return count && desk.compare.shows(value, option) ? element("div", {}, each, count) : each; }), node = varied ?? one(value, set), unit = unitFor(spec, path), problems = desk.problems(path);
     const name = tip(element("span", { class: "name" }, spec.label), spec.about ?? "", { lines: spec.standard == null ? [] : [[words.default, String(spec.standard)]] });
     const more = value === undefined ? "" : button("⋯", event => choose(event.currentTarget, spec.label, [
       ...spec.needed ? [] : [[words.reset, () => set(undefined)]], [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).key.range[0]))], ...desk.compare.items(path, value, spec.label, spec.types),
     ]), { class: "more", "aria-label": words.more(spec.label), "aria-haspopup": "menu" });
-    return element("div", { class: `prop${problems.length ? " bad" : ""}`, "data-field": path.join("/") }, name, element("div", { class: "with-unit" }, node, unit), more,
+    return element("div", { class: `prop${problems.length ? " bad" : ""}`, "data-field": path.join("/") }, name, element("div", { class: "with-unit" }, node, unit), more, varied ? "" : count,
       ...problems.map(one => element("p", { class: "problem" }, one.message)));
   }
 
@@ -140,18 +152,21 @@ export function createRecord(desk) {
   /** A record as one text, when it has no fields of its own. */
   const whole = (value, set) => { const node = raw(value, set); node.setAttribute("aria-label", words.value); return node; };
 
+  /** What can be done with a record as a whole, in a menu beside its name. */
+  const actions = (label, items) => items.length ? button("⋯", event => choose(event.currentTarget, label, items), { class: "actions", "aria-label": words.actions, "aria-haspopup": "menu" }) : "";
+
   /** The panel of a step. The drawing shows the network right after it. */
   function step(path) {
     const [, at] = path, recipe = read().value(["recipe"]), entry = Array.isArray(recipe) ? recipe[at] : null;
     if (!entry) return null;
     const spec = stepOf(entry), inner = [...path, spec.name], value = entry[spec.name] ?? {};
     const move = to => { desk.edit(draft => draft.shift(["recipe"], at, to)); desk.follow({ kind: "record", address: `recipe/${to}` }); };
-    return [element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
-      ...spec.fields.length && isMap(value) ? fields(fieldsFor(spec, value), inner, value) : [whole(value, next => put(inner, next ?? {}))],
-      element("div", { class: "buttons" },
-        button(words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))),
-        button(words.earlier, () => move(at - 1), { disabled: at === 0 ? "" : null }), button(words.later, () => move(at + 1), { disabled: at === recipe.length - 1 ? "" : null }),
-        button(words.remove, () => { desk.edit(draft => draft.remove(path)); desk.select(null); }, { class: "danger" }))];
+    return [actions(spec.label, [
+      [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))],
+      ...at > 0 ? [[words.earlier, () => move(at - 1)]] : [], ...at < recipe.length - 1 ? [[words.later, () => move(at + 1)]] : [],
+      [words.remove, () => { desk.edit(draft => draft.remove(path)); desk.select(null); }],
+    ]), element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
+      ...spec.fields.length && isMap(value) ? fields(fieldsFor(spec, value), inner, value) : [whole(value, next => put(inner, next ?? {}))]];
   }
 
   /** The field at a path of the file, in the panel of a comparison. */
@@ -172,21 +187,20 @@ export function createRecord(desk) {
     return [tip(element("h3", {}, text.outline.metrics), text.outline.tips.metrics), desk.compare.metrics(), ...now.metrics ? fields(studyFields, ["study"], now, { hide: ["vars", "metrics", "baseline"] }) : []];
   }
 
-  function buttons(path, value) {
+  /** The menu of a record. What goes with a deleted record is known only when the page has the whole model. */
+  function menu(path, value) {
     const [section, name] = path, draft = read(), pair = draft.pair(path), counted = !["components", "blueprints", "vars", "rules", "units"].includes(section);
-    const drop = () => {
-      const found = counted ? removal(draft, desk.view, [path]) : null;
-      return button(found ? deleteLabel(section, found) : words.remove, () => { desk.edit(one => { if (counted) removal(one, desk.view, [path]).remove(); else one.remove(path); }); desk.select(null); }, { class: "danger", disabled: counted && desk.partial ? "" : null });
-    };
-    return element("div", { class: "buttons" },
-      pair ? button(words.yaml, () => desk.reveal(draft.lineOf(pair.key?.range[0] ?? pair.value.range[0]))) : "",
-      path.length > 1 && section !== "rules" ? button(words.duplicate, () => {
+    const found = counted && path.length > 1 && !desk.partial ? removal(draft, desk.view, [path]) : null;
+    const drop = () => { desk.edit(one => { if (counted) removal(one, desk.view, [path]).remove(); else one.remove(path); }); desk.select(null); };
+    return actions(String(path.at(-1)), [
+      ...pair ? [[words.yaml, () => desk.reveal(draft.lineOf(pair.key?.range[0] ?? pair.value.range[0]))]] : [],
+      ...path.length > 1 && section !== "rules" ? [[words.duplicate, () => {
         const next = free(name, new Set(Object.keys(draft.section(section))));
         desk.edit(one => one.put([section, next], value));
         desk.select({ kind: "record", address: `${section}/${next}` });
-      }) : "",
-      value?.type === "loss_over_time" ? button(text.times.open, () => askTimes(desk)) : "",
-      path.length > 1 ? drop() : "");
+      }]] : [],
+      ...path.length > 1 && (found || !counted) ? [[found ? deleteLabel(section, found) : words.remove, drop]] : [],
+    ]);
   }
 
   return {
@@ -194,6 +208,7 @@ export function createRecord(desk) {
     /** The panel of the record at an address, or null if the text has none. */
     panel(address) {
       if (address.startsWith("list/")) return list(address.slice("list/".length));
+      if (shown !== address) { shown = address; chosen = new Map(); }
       const path = pathOf(address), [section] = path, kind = kindOf(section), draft = read();
       if (section === "recipe") return desk.schema ? step(path) : null;
       if (section === "study") return !desk.schema ? null : path.length > 1 ? desk.compare.panel(path[2], variedRow) : metrics();
@@ -204,10 +219,11 @@ export function createRecord(desk) {
       const named = path.length > 1 && section !== "rules", head = named ? title(path, Object.keys(draft.section(section))) : element("h3", {}, section === "rules" ? words.rule(path[1] + 1) : said);
       const change = next => put(path, next), all = () => desk.schema.fieldsOf(kind, value);
       const inner = section === "vars" ? [row({ name: path[1], label: words.value, types: ["any"], allowed: [] }, path, value)]
-        : section === "failures" && Array.isArray(value.modes) ? mix(path, value, { put, desk, names: namesFor })
-        : section === "failures" && isMap(value) ? [...whatFails(value, change, { names: namesFor }), ...fields(all().map(one => ({ ...one, common: false })), path, value, { hide: ["nodes", "links", "physical", "domains", "match", "any"] })]
+        : section === "failures" && Array.isArray(value.modes) ? mix(path, value, { put, desk, names: namesFor, own })
+        : section === "failures" && isMap(value) ? [...whatFails(value, change, { names: namesFor, desk, own: own(""), count: desk.checked ? Object.values(desk.view.selections.failures?.[path[1]] ?? {})[0] : undefined }), ...fields(all().map(one => ({ ...one, common: false })), path, value, { hide: ["nodes", "links", "physical", "domains", "match", "any", "modes", "weight_by"] })]
         : kind && isMap(value) && section !== "blueprints" ? fields(all(), path, value) : [whole(value, change)];
-      return [named ? tip(element("small", { class: "kind" }, said), about ?? "") : "", head, ...inner, buttons(path, value)];
+      return [menu(path, value), named ? tip(element("small", { class: "kind" }, said), about ?? "") : "", head, ...inner,
+        value?.type === "loss_over_time" ? element("div", { class: "buttons" }, button(text.times.open, () => askTimes(desk))) : ""];
     },
   };
 }

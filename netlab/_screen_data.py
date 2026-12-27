@@ -60,6 +60,7 @@ _READING_MESSAGES = {
     "no-delivered-paths": "No traffic reached a destination.",
     "no-offered-traffic": "No traffic was offered.",
     "incomplete-horizon": "The run does not cover the full horizon.",
+    "different-case-readings": "This reading differs among the cases in this row.",
     "different-horizons": "The runs cover different horizons.",
     "no-common-points": "No point has a reading for every measured variant.",
     "no-feasible-scale": "The search found no feasible scale.",
@@ -426,6 +427,33 @@ def _static(
     )
 
 
+def _time_loss_share(row: Object, loss: Fraction | None) -> Reading:
+    """A full-horizon loss and its own offered volume from the same record."""
+    from netlab_model import read_fraction
+
+    if loss is None:
+        return Reading(None, reason="incomplete-horizon")
+    if "delivery" not in row:
+        return Reading(None, reason="not-recorded")
+    coverage: dict[tuple[str, int], Fraction] = defaultdict(Fraction)
+    offered = Fraction()
+    for leaf in row["delivery"]:
+        start, stop = map(read_fraction, leaf["interval"])
+        duration = stop - start
+        key = leaf["leaf"]["demand"], leaf["leaf"]["expansion"]
+        coverage[key] += duration
+        offered += duration * read_fraction(leaf["offered"])
+    horizon = read_fraction(row["run"]["horizon"])
+    roster = {
+        (leaf["leaf"]["demand"], leaf["leaf"]["expansion"]) for leaf in row["loss"]
+    }
+    if any(coverage[key] != horizon for key in roster):
+        return Reading(None, reason="incomplete-horizon")
+    if not offered:
+        return Reading(None, reason="no-offered-traffic")
+    return Reading(loss / offered)
+
+
 def _timed(
     ref: CaseRef, study: Object, model: Model, maintenance_plan: str | None
 ) -> Observation:
@@ -436,15 +464,21 @@ def _timed(
     kind = "chance" if "chance" in case else "occurrences"
     weight = read_fraction(case["chance"] if kind == "chance" else case["count"])
     full = run.get("covered") == [0, run["horizon"]]
-    amount = _covered_loss(row) if full else None
+    reported_loss = _covered_loss(row)
+    amount = reported_loss if full else None
     observed = {
         "loss": Reading(
             amount,
             (run["rate_unit"], run["time_unit"]),
             "incomplete-horizon" if amount is None else None,
             f"{run['horizon']} {run['time_unit']}",
-        )
+        ),
+        "loss_share": _time_loss_share(row, amount),
     }
+    if not full and reported_loss is not None:
+        observed["recorded_loss"] = Reading(
+            reported_loss, (run["rate_unit"], run["time_unit"])
+        )
     plans = tuple(plan["plan"] for plan in row.get("tasks", ()))
     if maintenance_plan is None and len(plans) == 1:
         (maintenance_plan,) = plans
@@ -485,6 +519,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     """Take the readings of the screens from a run, with the address of each case."""
     from ._added_capacity import capacity_facts
     from ._bottleneck import healthy_bottleneck
+    from ._question_choice import written_questions
     from ._screen_claims import measured_readings, plan_readings
     from ._screen_cost import summarize_cost
     from ._screen_losses import loss_facts
@@ -566,7 +601,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         run.status,
         issues,
         run.warnings,
-        tuple(run),
+        written_questions(run),
         tuple(observations),
         summarize_cost(run),
         None
@@ -690,6 +725,10 @@ def pack_summary(row: ScreenRow) -> Object:
                     **part,
                     "capex": fraction_text(part["capex"]),
                     "power": fraction_text(part["power"]),
+                    "components": {
+                        name: fraction_text(count)
+                        for name, count in part.get("components", {}).items()
+                    },
                 }
                 for part in row.cost["parts"]
             ],
@@ -836,6 +875,10 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
                     **part,
                     "capex": fraction(part["capex"]),
                     "power": fraction(part["power"]),
+                    "components": {
+                        name: fraction(count)
+                        for name, count in part.get("components", {}).items()
+                    },
                 }
                 for part in row["cost"]["parts"]
             ],

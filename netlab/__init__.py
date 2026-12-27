@@ -61,6 +61,8 @@ from .results import (
 from .run_record import (
     PublicationError,
     RecordError,
+    RunHeader,
+    read_header,
     read_run,
     record_error_files,
 )
@@ -123,6 +125,7 @@ __all__ = [
     "RouteTunnel",
     "RoutingChange",
     "Run",
+    "RunHeader",
     "StaticSelection",
     "StaticStudy",
     "StudyClaim",
@@ -153,6 +156,7 @@ __all__ = [
     "losses",
     "measure",
     "preview",
+    "read_header",
     "read_plan",
     "read_run",
     "read_study",
