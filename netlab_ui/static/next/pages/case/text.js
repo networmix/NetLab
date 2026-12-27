@@ -42,7 +42,7 @@ export const text = {
     name: "Name", state: "State", failed: "Failed", either: names => `Either ${names} failed`, section: names => `Cut at ${names}`, ends: "Ends", length: "Length", unknown: "Not stated", sections: "Sections", within: "Part of", cables: "Cables", beside: "Beside it",
     through: n => `Links through it (${n})`, allLinks: "All links", nodes: n => many(n, "node"), enter: "Show on the map",
   },
-  weight: { draws: (n, all) => `${n} of ${many(all, "draw")}`, chance: share => `Chance ${share}`, tip: "How much this failure counts in the metrics over all failures of the question" },
+  weight: { draws: (n, all) => `${n} of ${many(all, "draw")}`, chance: share => `Chance ${share}`, tip: "How much this failure counts in the metrics over all failures of its study" },
   sameLoss: n => `${many(n, "more failure")} ${n === 1 ? "loses" : "lose"} as much`,
   loss: { or: " or ", whole: all => `Delivered in full, ${all}`, of: (some, all, lost) => `Delivered ${some} of ${all}, lost ${lost}`, places: "Where traffic is lost", demands: "Lost traffic by demand", place: "Place", cause: "Cause", demand: "Demand", healthy: "Without failures", delivered: "Delivered", lost: "Lost", none: "Nothing is lost", notRecorded: "Lost traffic is not recorded", unknown: "Places of loss are not recorded", more: n => `${many(n, "more demand")}` },
   demands: { from: "From", to: "To", corner: "Src \\ Dst", none: "No loss", lasting: "Not recovered", upTo: value => `up to ${value}`, noTimes: "This answer has no times", notRecorded: "Recovery times are not recorded", full: "Congestion only", other: n => `${many(n, "demand")} without loss` },

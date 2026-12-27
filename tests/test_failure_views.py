@@ -573,6 +573,7 @@ def test_failures_that_leave_the_same_network_are_one_case_with_their_weight(tmp
     assert view["weight"]["kind"] == "chance"
     assert view["weight"]["share"] == pytest.approx(2 / 3)
     # Without either link the traffic goes over C, so both cases lose the same.
+    assert view["weight"]["study"] == "under one-link"
     # Only one of the two failed, whichever it is, and the link over them is down.
     down = explorer.failure_moment("static", case=both["case"], at="after")["down"]
     assert (down["physical"], sorted(down["either"])) == ([], [["far"], ["near"]])

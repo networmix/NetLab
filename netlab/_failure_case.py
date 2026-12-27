@@ -947,7 +947,7 @@ class Failures:
 
     @staticmethod
     def _weight(listed: FailureList, one: Failure) -> dict | None:
-        """How much the failure counts among all of its study: draws or a chance."""
+        """How much the failure counts among all of its ``study``: draws or a chance."""
 
         def basis(failure: Failure) -> Case | TimeRun | None:
             if failure.case is not None or failure.timed is None:
@@ -971,6 +971,9 @@ class Failures:
             "amount": _number(Fraction(own.weight)),
             "total": _number(total),
             "share": _number(own.weight / total),
+            "study": _study_label(listed.name, listed.state).strip()
+            if listed.name or listed.state
+            else None,
         }
 
     def _same_loss(self, listed: FailureList, one: Failure) -> dict | None:

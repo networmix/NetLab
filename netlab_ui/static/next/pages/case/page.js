@@ -147,7 +147,7 @@ export function mount(host, app) {
     const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const above = back(app.state) ?? results();
     const { weight, same_loss: same } = known.failure, counts = [
-      ...weight ? [tip(element("span", {}, weight.kind === "occurrences" ? text.weight.draws(weight.amount, weight.total) : text.weight.chance(percent(weight.share))), text.weight.tip)] : [],
+      ...weight ? [tip(element("span", {}, [weight.kind === "occurrences" ? text.weight.draws(weight.amount, weight.total) : text.weight.chance(percent(weight.share)), weight.study].filter(Boolean).join(" ")), text.weight.tip)] : [],
       ...same?.next ? [element("a", { href: to(same.next) }, text.sameLoss(same.failures))] : [],
     ];
     return [upLink(app, above, known.failure.scale && above.page === "results" ? text.scale.back : text.from[above.page] ?? text.back), mark, element("div", { class: "head" }, title,
