@@ -14,6 +14,7 @@ import { often } from "../../../netlab_ui/static/pages/study/loss.js";
 import { behind, fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/pages/study/running.js";
 import { createVisit } from "../../../netlab_ui/static/frame/visit.js";
 import { up as upOfRun } from "../../../netlab_ui/static/pages/run/page.js";
+import { equipment } from "../../../netlab_ui/static/pages/study/equipment.js";
 import { studyWalk } from "../../../netlab_ui/static/pages/case/study-walk.js";
 import { caseOf, csvName } from "../../../netlab_ui/static/pages/tables/page.js";
 
@@ -210,6 +211,15 @@ test("a copied address waits for the list of its study while the server reads th
   assert.deepEqual([walk.rank, walk.failures, walk.variant, waits], [0, 1, "a", 2]);
   assert.deepEqual(asked[2], asked[0]);
   assert.deepEqual([asked[2].snapshot, asked[2].plan_revision], ["s", "p"]);
+});
+
+test("the optics of each kind of link have their own row and price", () => {
+  const value = approx => ({ exact: `${approx}/1`, approx }), part = (kind, link_kind, name, price) => ({ kind, link_kind, name, count: value(1), value: value(price) });
+  const inventory = [part("optics", "metro", "wide", 11), part("optics", null, "optic", 6), part("optics", "fabric", "wide", 5), part("platforms", null, "box", 7), part("platforms", null, "small", 1)];
+  const capex = { status: "ready", variants: [{ variant: "a", variant_key: "a", runs: { used: 1, planned: 1 }, bounds: [{ row: "r" }] }], runs: [{ row: "r", total: value(30), inventory }] };
+  const page = equipment({ cost: { capex, power: { status: "unavailable" } }, progress: {}, variants: [{ variant_key: "a", label: "a" }] }, { choose() {} });
+  const lines = page.find("tr").slice(1).map(row => [row.find("th")[0].textContent, row.find("td")[0].textContent]);
+  assert.deepEqual(lines, [["box", "7"], ["small", "1"], ["Optics, optic", "6"], ["Optics, fabric links: wide", "5"], ["Optics, metro links: wide", "11"], ["Total", "30"]]);
 });
 
 test("a row of a table opens the case that the page of a case can show", () => {

@@ -66,7 +66,7 @@ export const text = {
     added: (after, before) => `${after} against ${before}`, corridors: "Between", step: "units.resolution (Step in Units)" },
   equipment: { cost: "Cost", power: "Power", part: "Part", quantity: "Count", shown: "What to show",
     totalPower: "Total power", pricePerDelivery: "Price per delivered unit", powerPerDelivery: "Power per delivered unit",
-    parts: design => `Parts · ${design}`, at: point => `Parts at ${point}`, details: "Grouped costs", lines: "Costs by line in Tables",
-    unavailable: "This variant has no recorded equipment prices.", shared: "The grouped costs include a joint price for these components.",
+    parts: design => `Parts · ${design}`, at: point => `Parts at ${point}`, details: "Grouped costs", optics: (name, kind) => kind ? `Optics, ${kind} links: ${name}` : `Optics, ${name}`,
+    unavailable: "This variant has no recorded equipment prices.",
     partsTip: "The total of the run whose parts are shown, which can differ from the median of an even number of runs." },
 };

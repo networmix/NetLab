@@ -316,7 +316,7 @@ export function mount(host, app) {
     const view = { overview, loss, growth, cases: readingRows, demands: readingRows,
       distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }),
-        download: saveCsv, table: query => app.href("tables", tableAddress(state.record, query)) })] }[tab];
+        download: saveCsv })] }[tab];
     const reading = list.find(one => one.id === tab).reading;
     const content = reading ? [element("p", { class: "note", role: "status" }, text.readingTab)]
       : unanswered && tab !== "equipment" && (tab !== "overview" || !variants.length)

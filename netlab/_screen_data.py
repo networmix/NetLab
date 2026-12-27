@@ -734,8 +734,8 @@ def pack_summary(row: ScreenRow) -> Object:
                     "capex": fraction_text(part["capex"]),
                     "power": fraction_text(part["power"]),
                     "components": {
-                        name: fraction_text(count)
-                        for name, count in part.get("components", {}).items()
+                        name: {key: fraction_text(value) for key, value in own.items()}
+                        for name, own in part.get("components", {}).items()
                     },
                 }
                 for part in row.cost["parts"]
@@ -888,8 +888,8 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
                     "capex": fraction(part["capex"]),
                     "power": fraction(part["power"]),
                     "components": {
-                        name: fraction(count)
-                        for name, count in part.get("components", {}).items()
+                        name: {key: fraction(value) for key, value in own.items()}
+                        for name, own in part.get("components", {}).items()
                     },
                 }
                 for part in row["cost"]["parts"]

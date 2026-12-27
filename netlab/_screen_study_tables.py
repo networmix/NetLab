@@ -53,6 +53,7 @@ _EQUIPMENT = (
     Column("row", "Run"),
     Column("variant", "Variant"),
     Column("name", "Part"),
+    Column("link_kind", "Kind of link"),
     Column("count", "Count", "metric"),
     Column("value", "Total for this part", "metric"),
 )

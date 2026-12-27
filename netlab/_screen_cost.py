@@ -5,14 +5,44 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from ._screen_data import Object, Reading, runs_view
 from .metrics.distributions import common_points
 
 if TYPE_CHECKING:
+    from netlab_model import CostPart, Model, NumericColumn, ReferenceColumn
+
     from ._screen_study import ScreenStudy, StudyPoints
     from .results import Run
+
+
+def _unit_prices(model: Model) -> dict[str, list[Fraction]]:
+    """The cost and the power of one piece of each component, with the parts inside it."""
+    from netlab_model import State, model_number
+
+    table = model.components
+    prices = []
+    for key in ("capex", "power"):
+        column = cast("NumericColumn | None", table.get_column(key))
+        prices.append(
+            [
+                Fraction(model_number(column.value_at(row)))
+                if column is not None and column.state[row] == State.STATED
+                else Fraction()
+                for row in range(len(table))
+            ]
+        )
+    # A component comes after the one that holds it.
+    holders = cast("ReferenceColumn", table.column("holder")).targets
+    for row in reversed(range(len(table))):
+        if (holder := int(holders[row])) >= 0:
+            for values in prices:
+                values[holder] += values[row]
+    return {
+        name: [values[row] for values in prices]
+        for row, name in enumerate(table.addresses)
+    }
 
 
 def summarize_cost(run: Run) -> Object | None:
@@ -57,6 +87,30 @@ def summarize_cost(run: Run) -> Object | None:
     for use in priced.physical:
         key = "physical", run.model.physical.addresses[use.element]
         inventory[key][components[use.component]] += 1
+    unit = _unit_prices(run.model)
+
+    def shares(part: CostPart) -> Object:
+        """Each component of a part with its own price. Together they are the part."""
+        counts = inventory[part.kind, part.address]
+        whole = [Fraction(part.capex), Fraction(part.power)]
+        # A cable can cost by its length, and it is one component.
+        own = (
+            {name: whole for name in counts}
+            if part.kind == "physical"
+            else {
+                name: [count * price for price in unit[name]]
+                for name, count in counts.items()
+            }
+        )
+        if [sum(each) for each in zip(*own.values(), strict=True)] != whole:
+            raise ValueError(
+                f"Component prices disagree with the priced record for {run.row!r}"
+            )
+        return {
+            name: {"count": count, "capex": own[name][0], "power": own[name][1]}
+            for name, count in counts.items()
+        }
+
     return {
         "totals": {"capex": Fraction(priced.capex), "power": Fraction(priced.power)},
         "parts": [
@@ -70,7 +124,7 @@ def summarize_cost(run: Run) -> Object | None:
                 else None,
                 "capex": Fraction(part.capex),
                 "power": Fraction(part.power),
-                "components": dict(inventory[part.kind, part.address]),
+                "components": shares(part),
             }
             for part in priced.parts
         ],
@@ -98,14 +152,18 @@ def _coalesce_optics(parts: list[Object], *, inventory: bool) -> list[Object]:
         if key in grouped:
             for metric in ("capex", "power"):
                 grouped[key][metric] += part[metric]
-            for name, count in part.get("components", {}).items():
-                grouped[key]["components"][name] += count
+            for name, own in part.get("components", {}).items():
+                kept = grouped[key]["components"][name]
+                for field in own:
+                    kept[field] += own[field]
         else:
             grouped[key] = {
                 **part,
                 "item": list(key),
                 "label": label,
-                "components": dict(part.get("components", {})),
+                "components": {
+                    name: dict(own) for name, own in part.get("components", {}).items()
+                },
             }
     return list(grouped.values())
 
@@ -183,6 +241,15 @@ def _cost_runs(
                 {
                     **part,
                     **{key: amount(part[key], key) for key in ("capex", "power")},
+                    "components": {
+                        name: {
+                            "count": own["count"],
+                            **{
+                                key: amount(own[key], key) for key in ("capex", "power")
+                            },
+                        }
+                        for name, own in part.get("components", {}).items()
+                    },
                 }
                 for part in parts
             ],
@@ -213,7 +280,7 @@ def cost_rows(study: ScreenStudy, selection: Object) -> Iterator[Object]:
 
 
 def _inventory(part: Object) -> Object:
-    counts = part["components"]
+    counts = {name: own["count"] for name, own in part["components"].items()}
     return {
         "count": Reading(sum(counts.values(), Fraction()) if counts else None).view(),
         "components": [
@@ -224,32 +291,28 @@ def _inventory(part: Object) -> Object:
 
 
 def _component_rows(parts: Iterable[Object], metric: str) -> list[Object]:
-    counts: dict[str, Fraction] = defaultdict(Fraction)
-    prices: dict[str, Fraction] = defaultdict(Fraction)
-    shared = set()
-    kinds: dict[str, set[str]] = defaultdict(set)
-    unit = None
+    """Each component of the platforms, of the optics of one kind of link and so on."""
+    found: dict[tuple[str, str, str], Object] = {}
     for part in parts:
-        value = part[metric]
-        unit = value.unit
-        components = part["components"]
-        for name, count in components.items():
-            counts[name] += count
-            kinds[name].add(part["item"][0])
-            if len(components) == 1 and value.value is not None:
-                prices[name] += value.value
-            else:
-                shared.add(name)
+        kind, link_kind = part["item"][0], part.get("link_kind")
+        for name, own in part["components"].items():
+            key = kind, link_kind or "", name
+            value = own[metric]
+            if (row := found.get(key)) is None:
+                found[key] = {
+                    "name": name,
+                    "kind": kind,
+                    "link_kind": link_kind,
+                    "count": Reading(own["count"]),
+                    "value": value,
+                }
+                continue
+            row["count"] = Reading(row["count"].value + own["count"])
+            if value.value is not None:
+                row["value"] = Reading(row["value"].value + value.value, value.unit)
     return [
-        {
-            "name": name,
-            "kind": next(iter(kinds[name])) if len(kinds[name]) == 1 else None,
-            "count": Reading(counts[name]),
-            "value": Reading(None, reason="shared-component-price")
-            if name in shared
-            else Reading(prices[name], unit),
-        }
-        for name in sorted(counts, key=str.casefold)
+        found[key]
+        for key in sorted(found, key=lambda key: (key[2].casefold(), key[0], key[1]))
     ]
 
 
@@ -262,7 +325,7 @@ def equipment_rows(study: ScreenStudy, selection: Object) -> list[Object]:
     return [
         {
             **item,
-            "id": _key([run["row"], item["name"]]),
+            "id": _key([run["row"], item["kind"], item["link_kind"], item["name"]]),
             "row": run["row"],
             "variant": run["variant"],
         }

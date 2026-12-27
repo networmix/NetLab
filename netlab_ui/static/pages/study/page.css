@@ -163,6 +163,7 @@
   .study .study-toolbar input[type=search] { width: min(14rem, 70%); }
   .study .equipment-totals { width: max-content; min-width: 100%; }
   .study .equipment-totals :is(th, td) { white-space: nowrap; }
+  .study .equipment-totals tbody th { min-width: 9rem; white-space: normal; overflow-wrap: anywhere; }
   .study .equipment-totals th:first-child {
     position: sticky;
     inset-inline-start: 0;
