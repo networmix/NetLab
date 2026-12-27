@@ -13,6 +13,13 @@ export function sentence({ kind, address, status, field, before, after }, label)
   return status !== "changed" ? `${of} ${words.said[status]}` : `${of}${field ? `, ${label(kind, field)}` : ""}: ${words.from(shown(before), shown(after))}`;
 }
 
+/** Shows the settings that NetLab takes but that look like a slip. `reveal` leads to a line of the text. */
+export function showWarnings(warnings, own, reveal) {
+  const sheet = dialog(text.warnings.title, element("div", {},
+    element("ul", { class: "change-list" }, ...warnings.map(({ message, place }) => element("li", {}, message, " ", place.source === own && place.line > 0 ? button(text.status.line(place.line), () => { sheet.close(); reveal(place.line, place.column); }, { class: "quiet" }) : ""))),
+    element("div", { class: "buttons" }, button(text.close, () => sheet.close()))));
+}
+
 /** Shows the changes of a draft that has a file. */
 export async function showChanges(app, row, label) {
   const { draft } = app, asked = draft.text, inputs = await inputsOf(app, asked, draft.id, app);

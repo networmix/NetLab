@@ -88,6 +88,25 @@ def name_sources(topology: dict, names: Mapping[str, str]) -> None:
                 item["fields"][field] = bound
 
 
+def _warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
+    """The warnings of a model, each with its place apart from its words."""
+    from netlab import warnings
+
+    found = []
+    for row in warnings(model):
+        place = row["place"]
+        where = f"{place['source']}:{place['line']}:{place['column']}: "
+        source = names.get(place["source"], place["source"])
+        found.append(
+            {
+                "code": row["code"],
+                "message": row["message"].removeprefix(where),
+                "place": {**place, "source": source},
+            }
+        )
+    return found
+
+
 def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     """Describe a model for drawing and for the forms that change it.
 
@@ -119,6 +138,7 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         "source": source and names.get(source, source),
         "failures": list(model.failures.addresses),
         "questions": questions_view(model),
+        "warnings": _warnings(model, names),
         "times": {
             **{
                 one: _stated(model, names, model.nodes, leaves, one)
