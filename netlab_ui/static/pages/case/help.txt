@@ -11,7 +11,7 @@ A case is the network with some elements down, or with none.
 - Before failure, During convergence and After convergence are parts of one time axis. An answer without time has no middle part.
 - Drag the marker on the axis, or press the left and right arrow keys on it. It stops where a route or a loss changes.
 - Each row below the axis is a FIB update that ended a loss, with the steps that led to it. Click it to see the path that it repaired.
-- For an event of a longer run, the strip under the title is the whole run with its losses. Click it, or press the arrows beside the title, to go to another event. Times count from the start of the event.
+- For an event of a longer run, the strip under the title is the whole run with its losses. Click it, or press the arrows beside the title, to go to another event. Times count from the start of the event. If something else fails or recovers before convergence, both belong to one convergence period: the arrows go from period to period, and a click on an event in the list opens its time.
 - Bars under Down show the outages of several elements that overlap.
 - Events under More lists when the network changed. Click a time to see the network at it.
 - Not simulated means that no run over time has this failure. Not recorded means that the run did not keep this part.

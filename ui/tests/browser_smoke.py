@@ -3095,6 +3095,37 @@ questions:
             screen(page, "case?record=square.run.json&question=both&run=0&event=10")
             expect(title).to_contain_text("a – b fails")
             expect(chart.locator(".outage")).to_have_count(2)
+            expect(events).to_contain_text("1 of 2 convergence periods")
+            fits(page)
+            # Each event of the period opens the network as it is at its own time.
+            ab, cd = "a – b", "c – d"
+            for place, marked, since, failed in (
+                ("event=10", "a – b fails", "0 s", [ab]),
+                ("event=12", "c – d fails", "2 s", [ab, cd]),
+                ("event=12/1", "c – d fails", "2 s", [ab, cd]),
+                ("at=12/1", "c – d fails", "2 s", [ab, cd]),
+                ("event=13", "c – d recovers", "3 s", [ab]),
+                ("event=10&at=before", None, None, []),
+            ):
+                screen(
+                    page,
+                    "case?record=square.run.json&question=both&run=0&tab=links&"
+                    + place,
+                )
+                expect(case.locator(".events [aria-current=true]")).to_have_text(
+                    [marked] if marked else []
+                )
+                if since:
+                    expect(case.locator(".when output")).to_have_text(since)
+                heading = case.get_by_role("heading", name=re.compile("^Failed links"))
+                expect(heading).to_have_count(1 if failed else 0)
+                if failed:
+                    expect(heading).to_have_text(f"Failed links ({len(failed)})")
+                    rows = heading.locator("xpath=following-sibling::table[1]")
+                    expect(rows.get_by_role("link")).to_have_text(failed)
+            expect(button(case, "Before this period")).to_have_attribute(
+                "aria-pressed", "true"
+            )
             fits(page)
     print("PASS an event shows its time and its map together", flush=True)
 

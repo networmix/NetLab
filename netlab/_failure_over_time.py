@@ -443,6 +443,8 @@ def _fault_window(
 
 def _known_convergence(times: tuple[QuestionTime, ...]) -> int | float | None:
     """Detection, route computation and installation one after the other."""
+    from netlab_model import model_number
+
     known = {"detection_time", "spf_delay", "fib_update_time"}
     if {fact.field for fact in times} != known | {"quiet_time"}:
         # Another protocol has more steps, and only the simulator orders them.
@@ -451,7 +453,7 @@ def _known_convergence(times: tuple[QuestionTime, ...]) -> int | float | None:
     if len(values) != len(known) or any(value is None for _, value in values):
         return None
     return _plain_number(
-        sum((Fraction(cast("Number", value)) for _, value in values), Fraction(0))
+        sum((model_number(cast("Number", value)) for _, value in values), Fraction(0))
     )
 
 

@@ -831,6 +831,7 @@ def test_an_event_knows_its_place_in_the_whole_run(tmp_path):
     # The time before the first event is no event of the run.
     assert place("0")[0] == (None, None, "10")
     assert (whole["start"], whole["end"], whole["total"]) == (0, 60, 2)
+    assert whole["events"] == 2
     # Every part of the run has the greatest loss of the times that it covers.
     peaks, size = whole["peaks"], 60 / len(whole["peaks"])
     # The network after convergence is that of the placement, with the same fullest link.
@@ -845,6 +846,36 @@ def test_an_event_knows_its_place_in_the_whole_run(tmp_path):
     assert max(peaks) == max(part["share"] for part in time["course"]) > 0
     assert not any(peaks[: int(10 / size)])
     assert peaks[int(29 / size)] == time["course"][-1]["share"]
+
+
+def test_a_period_with_several_events_shows_the_network_at_each(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["failures"] = {"one": {"links": "bd"}, "other": {"links": "ab"}}
+    model["questions"]["static"]["failures"] = "one"
+    del model["questions"]["timed"]
+    model["questions"]["events"] = {
+        "type": "loss_over_time",
+        "demands": "big",
+        "horizon": 60,
+        "outages": [
+            {"failures": "one", "start": 10, "end": 40},
+            {"failures": "other", "start": 10.5, "end": 11.5},
+        ],
+    }
+    explorer = _publish(tmp_path, model, **_ALL)
+    time = explorer.failure("events", run=0, at="21/2")["time"]
+    whole = time["whole_run"]
+    assert (whole["position"], whole["total"], whole["events"]) == (0, 2, 4)
+    assert [one["at"] for one in time["events"]] == ["10", "21/2", "23/2"]
+    down = {
+        at: {
+            wire[0]
+            for wire in explorer.failure_moment("events", run=0, at=at)["down"]["wires"]
+        }
+        for at in ("10", "10.5", "21/2", "23/2")
+    }
+    both = {"ab", "bd"}
+    assert down == {"10": {"bd"}, "10.5": both, "21/2": both, "23/2": {"bd"}}
 
 
 def _walk(explorer, question=None):

@@ -2480,7 +2480,7 @@ class RunExplorer:
         with the steps before them. Of a run with several events it is the
         convergence period that contains ``at``, ``history`` has all events of the
         run, ``whole_run`` its bounds, the ``position`` of this period among the
-        ``total`` with events, the starts of the ``previous`` and the ``next`` one,
+        ``total`` with events, the number of ``events`` in them, the starts of the ``previous`` and the ``next`` one,
         and the greatest share of lost traffic, ``peaks``, in equal parts of the run, and ``static`` names the case of a placement with the same elements
         down. What the run did not record is ``None``. ``failure_group`` is the key of a
         group of alike failures, as in a row of the table of demands. ``group`` then

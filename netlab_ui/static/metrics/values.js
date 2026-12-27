@@ -1,7 +1,7 @@
 // How numbers of NetLab's answers are written on the pages of the results.
 import { readableQuantities, unitText } from "../quantity.js";
 
-const write = (value, digits) => Number(value).toLocaleString("en-US", { maximumSignificantDigits: digits });
+const write = (value, digits, more) => Number(value).toLocaleString("en-US", { maximumSignificantDigits: digits, ...more });
 
 /** A share as a percentage. What is lost never reads as nothing, and what is left never as everything. */
 export function percent(share) {
@@ -13,6 +13,9 @@ export function percent(share) {
 export const amount = (value, unit) => unit ? `${write(value, 4)} ${unit}` : write(value, 4);
 /** A time of a run. It keeps more digits, because close steps have to differ. */
 export const time = (value, unit) => unit ? `${write(value, 7)} ${unit}` : write(value, 7);
+
+/** A time that another one does not exceed: it is rounded up, so that the text keeps the promise. */
+export const timeAtMost = (value, unit) => [write(value, 7, { roundingMode: "ceil" }), unit].filter(Boolean).join(" ");
 
 /** A rate that lasts a time, in a unit of its size: 133300 of Gb/s and ms are 133 Gb. */
 export function volume(value, rate, unit) {
