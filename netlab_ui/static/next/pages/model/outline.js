@@ -3,7 +3,7 @@ import { button, choose, element, keepFocus } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { addDemand, addDomain, addFailure, addOther, addQuestion, addRule, addStep } from "../../editing/additions.js";
 import { sitesOf, stepOf, steps, stepsOf } from "../../editing/steps.js";
-import { axisOf, variableOf } from "../../editing/vary.js";
+import { axisOf, valueIn, variableOf } from "../../editing/vary.js";
 import { flow } from "../../editing/yaml.js";
 import { pathOf } from "./record.js";
 import { askTimes } from "./times.js";
@@ -16,7 +16,7 @@ const kinds = { links: "link", nodes: "node", physical: "element", domains: "dom
 /** A value that varies, as its values in the runs. */
 const each = (draft, value) => {
   const variable = variableOf(value), axis = variable && axisOf(draft, variable);
-  return axis ? (axis.list ?? axis.options.map(one => axis.values[one]?.[variable])).filter(one => typeof one !== "object").join(" / ") : value;
+  return axis ? (axis.list ?? axis.options.map(one => valueIn(draft, axis, one, variable))).filter(one => typeof one !== "object").join(" / ") : value;
 };
 
 /** What stands beside the name of a part. */

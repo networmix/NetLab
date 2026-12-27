@@ -32,3 +32,8 @@ test("a value that differs between runs is shown for each variant", async () => 
   assert.deepEqual(at(parts, "demands/d").Rate, [[["Today", "1 Gb/s"], ["Later", "2 Gb/s"]]]);
   assert.deepEqual(at(parts, "metrics").Runs, ["2"]);
 });
+
+test("a variant without a value of its own shows the default that it takes", async () => {
+  const text = `${source.replace("load: 1200", "load: 7")}study: {vars: {growth: {Today: {seed: 1}, Later: {seed: 2, load: 9}}}}\n`, draft = new Draft(text);
+  assert.deepEqual(at(settingsOf(draft, modelView(await drawing(source), draft), schema), "demands/d").Rate, [[["Today", "7 Gb/s"], ["Later", "9 Gb/s"]]]);
+});
