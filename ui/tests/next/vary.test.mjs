@@ -95,3 +95,14 @@ test("the variant on the screen stays when the comparisons change", () => {
   assert.equal(rowLike(rows({ seed: 1 }), old, 1), 0, "the comparison is gone");
   assert.equal(rowLike([], old, 1), 0);
 });
+
+test("one value for all runs is that of the baseline, also when it is a default of the file", async () => {
+  const start = plain.replace("capacity: 10", "capacity: $wire").replace("rate: 12", "rate: $load"), tail = "study: {vars: {load: [12, 14], design: {Large: {wire: 20}, Small: {}}}, metrics: [delivered], baseline: {";
+  const listed = new Draft(`${start}vars: {wire: 5}\n${tail}load: 14}}\n`), named = new Draft(`${start}vars: {wire: 5}\n${tail}design: Small}}\n`);
+  assert.equal((await rows(listed)).length, 4, "NetLab gives a variant without the variable the default");
+  fix(listed, "load");
+  fix(named, "wire");
+  assert.deepEqual([listed.value(["demands", "d", "rate"]), named.value(capacity)], [14, 5]);
+  assert.equal((await rows(listed)).length, 2);
+  assert.equal((await rows(named)).length, 2);
+});
