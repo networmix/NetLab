@@ -1113,7 +1113,7 @@ def table_view(
             i for i, item in enumerate(columns) if item.key in {"seed", "kind"}
         )
         columns = (*columns[:place], _FAILURE_GROUP, *columns[place:])
-    if axis is not None and axis != "variant":
+    if not include_axes and axis is not None and axis != "variant":
         columns = tuple(
             Column("variant", axis.replace("_", " ").capitalize())
             if column.key == "variant"
@@ -1146,7 +1146,12 @@ def table_view(
             }
         # Keep a separate key even when an axis is named like a metric or a row field.
         coordinates = tuple(Column(_COORDINATE + name, name) for name in names)
-        columns = (*coordinates, *columns)
+        # Keep the link to the source case in view even with many study axes.
+        columns = (
+            *(column for column in columns if column.key == "case"),
+            *coordinates,
+            *(column for column in columns if column.key != "case"),
+        )
         for entry in bases:
             entry.update(coordinate_values[entry["row"]])
     published_loads = any(row["_has_loads"] for row in bases)

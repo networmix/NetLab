@@ -168,7 +168,8 @@ export function mount(host, app) {
     const pagination = element("div", { class: "tables-paging", "aria-label": text.pages },
       button(text.previous, () => page(answer.previous), { disabled: answer.previous && !answer.progress.running ? null : "" }),
       element("span", { role: "status" }, rows.length
-        ? text.page(count(answer.offset + 1), count(answer.offset + rows.length), count(answer.total)) : text.empty),
+        ? text.page(count(answer.offset + 1), count(answer.offset + rows.length), count(answer.total))
+        : answer.message ?? table.message ?? text.empty),
       button(text.next, () => page(answer.next), { disabled: answer.next && !answer.progress.running ? null : "" }));
     const lead = columns.find(one => one.key === "case")?.key ?? columns.find(one => one.kind === "dimension")?.key;
     const grid = dataTable({
