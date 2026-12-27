@@ -1560,6 +1560,9 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         if name != "c":
             records[name] = f"{name}/net.run.json"
             run_jobs([ModelJob("net", source, several / records[name], workers=1)])
+    older = several / "a/older.run.json"
+    run_jobs([ModelJob("older", several / "a/net.yaml", older, workers=1)])
+    os.utime(older, (1000, 1000))
     for width in WIDTHS:
         # On the narrow screen the person goes on before the model is read.
         with workspace(
@@ -1570,15 +1573,19 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             allow_refusal=lambda path, status, body: '"cancelled"' in body,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
-            for step, name in enumerate("abca"):
+
+            def choose(name: str, step: int, read: bool) -> None:
                 button(page, re.compile("No file|net.yaml")).click()
                 if step:
                     page.get_by_role("menuitem", name="../", exact=True).click()
                 page.get_by_role("menuitem", name=f"{name}/", exact=True).click()
                 page.get_by_role("menuitem", name="net.yaml", exact=True).click()
                 expect(page).to_have_url(re.compile(f"file={name}(/|%2F)net.yaml"))
-                if width > 390:
+                if read:
                     expect(page.locator("footer").get_by_text("Saved")).to_be_visible()
+
+            for step, name in enumerate("abca"):
+                choose(name, step, width > 390)
                 link(page, "Results").click()
                 if name == "c":
                     expect(page.get_by_text("No results", exact=True)).to_be_visible()
@@ -1594,6 +1601,25 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
                     expect(tabs(page)).to_be_visible()
                     assert opened_record(page) == records[name]
                 link(page, "Model").click()
+            # After Back the tab keeps to the record that is shown, not to the editor.
+            link(page, "Results").click()
+            runs = page.get_by_label("Saved results", exact=True)
+            runs.select_option("a/older.run.json")
+            expect(page).to_have_url(re.compile("older.run.json"))
+            expect(tabs(page)).to_be_visible()
+            choose("b", 1, True)
+            link(page, "Results").click()
+            expect(page).to_have_url(re.compile(f"record={records['b']}"))
+            expect(tabs(page)).to_be_visible()
+            page.go_back()
+            page.go_back()
+            expect(page).to_have_url(re.compile("older.run.json"))
+            expect(tabs(page)).to_be_visible()
+            shown = page.url
+            link(page, "Results").click()
+            page.wait_for_timeout(300)
+            expect(page).to_have_url(shown)
+            expect(runs).to_have_value("a/older.run.json")
     print("PASS Results belong to the model that is open", flush=True)
 
     timed = root / "results-timed"

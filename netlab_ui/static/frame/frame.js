@@ -328,13 +328,15 @@ export async function openFrame(root, { transport, files, pages }) {
   function sections(section) {
     const names = [...new Set(pages.map(one => one.section))];
     // A model that is still being read counts already, so that Results never lead to those of the one before.
-    const model = stage.opening && known.get(stage.page).section === "model" ? stage.state.file ?? null : draft.file;
+    const opens = stage.opening && known.get(stage.page).section === "model", model = opens ? stage.state.file ?? null : draft.file;
+    // On a page of Results the tab keeps to what is shown, whatever model the editor has.
+    const back = name => last[name] && (name === section && !opens || name === "model" || last[name].model === model);
     return element("nav", { class: "tabs" }, ...names.map(name => {
       const source = stage.shown?.record?.source;
       const file = name === "model" ? source?.id && source.name || files.project.record_model : model;
       return element("a", {
         href: name === "model" && source?.id && draft.file !== file ? writeAddress("model", { file })
-          : last[name] && (name === "model" || last[name].model === model) ? last[name].address : writeAddress(pages.find(one => one.section === name).id, file ? { file } : {}),
+          : back(name) ? last[name].address : writeAddress(pages.find(one => one.section === name).id, file ? { file } : {}),
         "aria-current": name === section ? "page" : null,
       }, text.sections[name]);
     }));
