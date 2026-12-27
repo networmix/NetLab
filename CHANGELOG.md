@@ -67,6 +67,8 @@ edits, each run is saved to a new directory, and time questions with
   be run. Before, one with an error did not open, and after a visit to another
   page an empty editor stood under its name. When another program changes the
   file, Model checks it again before it can be run.
+- A change to one value of a comparison keeps the type of the others. Before, `'10'`
+  became a number, `'007'` became 7, and `'a,b'` became two values.
 - **Study workspace**: opening plans and reading study views reuses a bounded
   pool of local readers. A reader that fails or exceeds a limit is discarded.
 

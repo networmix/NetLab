@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Draft } from "../../../netlab_ui/static/editing/draft.js";
 import { addOption, addSeeds, axesOf, choose, compareWith, fix, metricsFor, removeAxis, removeOption, renameAxis, renameOption, rowLike, vary } from "../../../netlab_ui/static/editing/vary.js";
+import { listed, typed } from "../../../netlab_ui/static/pages/model/values.js";
 import { studied } from "./netlab.mjs";
 
 const plain = `# two nodes
@@ -104,4 +105,22 @@ test("one value for all runs is that of the baseline, also when it is a default 
   assert.deepEqual([listed.value(["demands", "d", "rate"]), named.value(capacity)], [14, 5]);
   assert.equal((await rows(listed)).length, 2);
   assert.equal((await rows(named)).length, 2);
+});
+
+test("a list of values that a person sees is read again as the same values", () => {
+  for (const [values, shown] of [
+    [["10", "20"], "'10', '20'"],
+    [["007", "x"], "'007', x"],
+    [["a,b", "c"], "'a,b', c"],
+    [[1, "true", "dc 1", 0.5, false], "1, 'true', dc 1, 0.5, false"],
+    [["", " a ", "null"], "'', ' a ', 'null'"],
+    [["it's", "'q'", "a: b"], "it's, '''q''', 'a: b'"],
+    [["*", "dc%/x"], "*, dc%/x"],
+  ]) {
+    assert.equal(typed(values), shown);
+    assert.deepEqual(listed(shown), values);
+  }
+  for (const values of [["a\\b, c", "d"], ['"r', '"a, b"', "'s"], ["# z", "[1", "{a", "- b"]]) assert.deepEqual(listed(typed(values)), values);
+  assert.deepEqual(listed("'10', 20,new,"), ["10", 20, "new"]);
+  assert.deepEqual([listed("5"), listed("5, 5"), listed("")], [null, null, null]);
 });

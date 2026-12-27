@@ -16,6 +16,17 @@ export function loose(said) {
   return tree.errors.length || /^[*&!|>%@`]/.test(said.trim()) ? said.trim() : tree.toJS() ?? undefined;
 }
 
+export const scalar = value => value !== null && typeof value !== "object";
+
+/** The values of a list that a person typed, or null if fewer than two differ. A comma in quotes is part of its value. */
+export function listed(said) {
+  const parts = [...said.matchAll(/\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,]*)\s*(?:,|$)/g)], all = parts.map(([, one]) => one.trim()).filter(Boolean).map(loose);
+  return all.length > 1 && all.every(scalar) && new Set(all).size === all.length ? all : null;
+}
+
+/** The same list as text. A name has quotes where it would be read as something else without them. */
+export const typed = values => values.map(one => typeof one !== "string" || /^['"]|,/.test(one) || loose(one) !== one ? flow(one) : one).join(", ");
+
 /** A field of one line. `read` gives undefined for what cannot be used, and then `bad` says why. */
 export function line(value, set, { read = said => said.trim(), write = String, bad = words.needNumber, options = [], ...more } = {}) {
   const node = input({ value: value == null ? "" : write(value), ...more });
