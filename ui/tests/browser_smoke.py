@@ -17,7 +17,7 @@ import signal
 import subprocess
 import sys
 import sysconfig
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, nullcontext, suppress
 from importlib import import_module, metadata
 from importlib.resources import files as package_files
@@ -134,6 +134,30 @@ def cancelled_preview(response: Response) -> bool:
     )
 
 
+def incomplete_keyboard_demand(path: str, status: int, body: str) -> bool:
+    """A demand added before the first drawing has no nodes to take its ends from."""
+    if path != "/api/v1/preview/drawing" or status != 400:
+        return False
+    try:
+        error = json.loads(body)["error"]
+        found = [
+            (issue["rule"], tuple(place["key_path"]))
+            for issue in error["issues"]
+            for place in issue["places"]
+        ]
+        return (
+            error["code"] == "invalid"
+            and len(error["issues"]) == 2
+            and sorted(found)
+            == [
+                ("type", ("demands", "demand", "destination")),
+                ("type", ("demands", "demand", "source")),
+            ]
+        )
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 @contextmanager
 def browser_context(
     browser: Browser | BrowserType, *, touch: bool = False
@@ -160,6 +184,7 @@ def workspace(
     *,
     touch: bool = False,
     address: str | None = None,
+    allow_refusal: Callable[[str, int, str], bool] | None = None,
 ) -> Iterator[Page]:
     home = directory / "home"
     home.mkdir(parents=True, mode=0o700)
@@ -212,7 +237,17 @@ def workspace(
                         and (path, status) != ("/favicon.ico", 404)
                         and not cancelled_preview(response)
                     ):
-                        errors.append(f"HTTP {status} for {path}")
+                        detail = ""
+                        if 400 <= status < 500:
+                            try:
+                                body = response.text()
+                            except Exception as error:
+                                detail = f"\nCould not read the response body: {error}"
+                            else:
+                                if allow_refusal and allow_refusal(path, status, body):
+                                    return
+                                detail = f"\n{body[:2400]}"
+                        errors.append(f"HTTP {status} for {path}{detail}")
 
                 def console_seen(message: ConsoleMessage) -> None:
                     # Check Chromium's HTTP diagnostics through response_seen.
@@ -1600,7 +1635,13 @@ def check_keyboard(
     source = project / "one.yaml"
     source.write_text(MODEL, encoding="utf-8")
     for width in WIDTHS:
-        with workspace(browser, entrypoint, root / f"keyboard-{width}", source) as page:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"keyboard-{width}",
+            source,
+            allow_refusal=incomplete_keyboard_demand,
+        ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             file = button(page, source.name)
             press(file)
@@ -1665,8 +1706,11 @@ def check_draft_recovery(
             with page.expect_response(
                 lambda reply: reply.status == 400
                 and reply.url.endswith("/preview/drawing")
-            ):
+            ) as preview:
                 replace_source(editor, "network: [\n")
+            issue = preview.value.json()["error"]["issues"][0]
+            assert issue["rule"] == "invalid-yaml"
+            expect(page.locator(".model .issues")).to_contain_text(issue["message"])
             stale = page.get_by_text("Drawing from before the error", exact=True)
             expect(stale).to_be_visible()
             expect(wire).to_have_attribute("aria-label", previous)

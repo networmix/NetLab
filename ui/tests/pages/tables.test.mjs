@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { setImmediate } from "node:timers/promises";
+import test from "node:test";
+import { writeAddress } from "../../../netlab_ui/static/frame/address.js";
+import { createVisit } from "../../../netlab_ui/static/frame/visit.js";
+import { mount } from "../../../netlab_ui/static/pages/tables/page.js";
+import { Node } from "./document.mjs";
+
+const record = "results-study/1.run.json";
+const plan = "results-study/plan.json";
+const selection = { question: "duct-cut", study: "duct-down" };
+const filters = [{ key: "coordinate:design", op: "eq", value: "shared" }];
+const address = {
+  record, revision: "record-revision", table: "cases",
+  selection: JSON.stringify(selection), filters: JSON.stringify(filters),
+};
+const runs = [{ name: record, kind: "run" }];
+const plans = [{ name: plan, kind: "plan" }];
+const job = { id: "job-id", location: "/project/results-study", rows: [{}, {}] };
+const planFile = { id: "plan-id", revision: "plan-revision", kind: "plan" };
+
+function tables(request) {
+  const host = new Node("section"), moves = [];
+  const page = mount(host, {
+    href: writeAddress,
+    move: (state, options) => moves.push([state, options]),
+    refresh() {},
+  });
+  async function show(state, record) {
+    const visit = createVisit(request);
+    visit.record = record;
+    await page.show(state, visit);
+    return visit;
+  }
+  return { host, moves, show, actions: page.actions };
+}
+
+function cases(running) {
+  return {
+    progress: { running }, table: "cases", tables: [{ key: "cases", label: "Cases" }],
+    selection, choices: [], available_columns: [], columns: [], rows: [], filters: [],
+    sort: [], group_by: [], matched: 0, available: 0,
+  };
+}
+
+const toPlan = [{ record: plan, revision: null, cursor: null, snapshot: null }, { replace: true }];
+
+test("Tables reads the active job and follows its published plan with the same filters", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const requests = [];
+  let published = false;
+  const { host, moves, show, actions } = tables(async (path, body) => {
+    requests.push([path, body]);
+    if (path === "/results") return { files: published ? plans : runs };
+    if (path === "/project") return { job };
+    return cases(!published);
+  });
+  const visit = await show(address, { kind: "run" });
+  const query = {
+    include_axes: true, limit: 100, selection, table: "cases", filters,
+    snapshot: undefined, cursor: undefined, sort: [], group_by: [],
+    pivot: undefined, value: undefined, load_ref: undefined,
+  };
+  const readJob = ["/screens/table", { job: job.id, ...query }];
+  assert.deepEqual(requests, [["/results", {}], ["/project", undefined], readJob]);
+  assert.match(host.textContent, /Reading results/);
+  assert.equal(actions()[0].disabled, true);
+  assert.deepEqual(moves, []);
+
+  published = true;
+  t.mock.timers.tick(650);
+  await setImmediate();
+  assert.deepEqual(requests.slice(3), [readJob, ["/results", {}]]);
+  assert.deepEqual(moves, [toPlan]);
+  visit.end();
+
+  await show({ ...address, ...moves[0][0], revision: planFile.revision }, planFile);
+  assert.deepEqual(requests.at(-1), ["/screens/table", {
+    ...query, plan: planFile.id, plan_revision: planFile.revision, cursor: null, snapshot: null,
+  }]);
+  assert.equal(actions()[0].disabled, false);
+});
+
+test("Tables follows an already published plan without reading the old job", async () => {
+  const requests = [];
+  const { moves, show } = tables(async (path, body) => {
+    requests.push([path, body]);
+    return path === "/results" ? { files: plans } : { job };
+  });
+  await show({ ...address, cursor: "old-page", snapshot: "old-snapshot" }, { kind: "run" });
+  assert.deepEqual(requests, [["/results", {}]]);
+  assert.deepEqual(moves, [toPlan]);
+});
