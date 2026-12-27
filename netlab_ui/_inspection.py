@@ -269,14 +269,14 @@ def _render(operation: str, values: tuple) -> dict:
         return _source(*values)
     if operation == "revision":
         return {"sha256": values[0].read()}
-    if operation == "input":
+    if operation in {"input", "model_source"}:
         artifact, staging = values
         target = staging / artifact.path.name
         sha256 = _snapshot(artifact, target)
-        small = artifact.stamp[2] <= MAX_SOURCE
+        classify = operation == "model_source" or artifact.stamp[2] <= MAX_SOURCE
         return {
             "sha256": sha256,
-            "study": small and _declares_study(target.read_bytes(), target.name),
+            "study": classify and _declares_study(target.read_bytes(), target.name),
         }
     if operation == "revisions":
         return {"sha256": [artifact.read() for artifact in values[0]]}
@@ -466,7 +466,7 @@ def _answer(
     previous = tempfile.tempdir
     tempfile.tempdir = staging
     try:
-        if operation in {"source", "input", "plan"}:
+        if operation in {"source", "input", "model_source", "plan"}:
             values = (values[0], Path(staging), *values[1:])
         if operation in {"screen_summary", "screen_view", "screen_composition"}:
             values = (Path(staging), *values)
@@ -517,6 +517,20 @@ def _case_view(explorer: Any, options: dict) -> dict:
         raise WorkspaceError(str(error), code="conflict", status=409) from error
 
 
+def _record_header(run: Any) -> dict:
+    """Project the checked header for reopened records."""
+    from netlab.views import screen_record_identity, screen_source_fact
+
+    return {
+        "row": run.row,
+        "status": run.status,
+        "content_sha256": run.content_sha256,
+        "coordinates": run.coordinates,
+        "source": screen_source_fact(run),
+        "identity": screen_record_identity(run),
+    }
+
+
 def _read_record(
     receive: Connection,
     send: Connection,
@@ -549,14 +563,7 @@ def _read_record(
             # The record stays until the worker ends: collections leave it out.
             gc.freeze()
             explorer = views.RunExplorer(run)
-            row = {
-                "row": run.row,
-                "status": run.status,
-                "content_sha256": run.content_sha256,
-                "coordinates": run.coordinates,
-                "source": views.screen_source_fact(run),
-                "identity": views.screen_record_identity(run),
-            }
+            row = _record_header(run)
             return row if revision is None else {**row, "_file_sha256": revision}
 
         if not _send_result(send, open_record, memory=memory):

@@ -2030,9 +2030,61 @@ class Workspace:
             self._close_run_reader()
         return result
 
+    def _start_model(self, body: object) -> dict:
+        """Publish one run from the authorized revision of an ordinary model."""
+        request = _body(
+            body,
+            {"id", "revision"},
+            _AUXILIARY | {"questions", "settings", "timeout", "build_timeout"},
+        )
+        timeout = _deadline(
+            request.get("timeout", self._solve_seconds), self._solve_seconds
+        )
+        build_timeout = _deadline(
+            request.get("build_timeout", self._build_seconds), self._build_seconds
+        )
+        names = tuple(
+            _text(question) for question in _items(request.get("questions", []), 128)
+        )
+        views = import_module("netlab.views")
+        settings = _row_settings(request.get("settings", {}), views)
+        with self._changed:
+            self._require_idle()
+            project = self._project
+            entry = self._entry(request["id"], "model", "recipe")
+            source, inputs, _ = self._editor_job(request, entry, project)
+            primary = source.output
+            artifact = self._artifact(project, entry.relative)
+            checked = inspect("model_source", artifact, closing=self._closing)
+            self._check_artifact(project, artifact)
+            if checked["sha256"] != inputs[primary]:
+                raise WorkspaceError(
+                    "The source changed. Reopen it before continuing.",
+                    code="conflict",
+                    status=409,
+                )
+            if checked["study"]:
+                raise WorkspaceError("Use the study run for this file.")
+            recipe = entry.kind == "recipe"
+            job = replace(
+                source,
+                row=primary.stem,
+                model={} if recipe else primary,
+                names=names,
+                workers=1,
+                timeout=timeout,
+                recipe=primary if recipe else (),
+                **settings,
+            )
+            result = self._launch((job,), inputs, None, build_timeout, None)
+            self._close_run_reader()
+        return result
+
     def start(self, body: object) -> dict:
         from netlab import ModelJob
 
+        if isinstance(body, dict) and "model" in body:
+            return self._start_model(_body(body, {"model"})["model"])
         if isinstance(body, dict) and "study" in body:
             return self._start_study(_body(body, {"study"})["study"])
         request = _body(body, {"rows"}, frozenset({"report"}))
@@ -2284,6 +2336,10 @@ class Workspace:
             row.update(stage=stage, state=state, status=status)
             if published is not None:
                 self._rows[row["id"]] = published
+                row["record"] = {
+                    "name": published.path[-1],
+                    "content_sha256": published.content_sha256,
+                }
             job.revision += 1
             self._progress.notify_all()
 

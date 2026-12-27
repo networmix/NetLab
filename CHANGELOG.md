@@ -82,6 +82,8 @@ edits, each run is saved to a new directory, and time questions with
   open project folder.
 - **Workspace calculations**: startup options set solve and build deadlines
   and how many rows may run at once. Each row has a memory budget of 3 GiB.
+  A calculation can run selected questions of one saved model and publish a
+  record that opens with `netlab inspect`.
 - **Limits by class in Python**: **BREAKING** `Outcome.violations`, `Delay` and
   `targets` of a case view give the place of a limit in its list as `key`, and what it
   selects as `demands`. Write `Delay(key=0, demands="gold", limit=limit)` for
