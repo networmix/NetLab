@@ -81,6 +81,21 @@ def _apply(model, proposed):
     return build_model(document)
 
 
+def _recorded(tmp_path, document, name="r"):
+    """The published answers of a model, with the delivery over time if it has any."""
+    kinds = {asked["type"] for asked in document["questions"].values()}
+    job = ModelJob(
+        name,
+        document,
+        tmp_path / f"{name}.run.json",
+        time_outputs=TimeSelection(delivery=True)
+        if "loss_over_time" in kinds
+        else None,
+        workers=1,
+    )
+    return RunExplorer(run_jobs([job])[name])
+
+
 @pytest.mark.parametrize("kind", ["link", "two", "node", "drop", "physical", "partial"])
 def test_time_question_matches_static_delivery_after_settling(kind):
     model = build_model(_network(kind))
@@ -226,25 +241,108 @@ def test_every_failure_of_a_question_gets_its_own_run(tmp_path, drawn):
     assert not failure_over_time(changed, "fit", one).exists
     assert failure_over_time(changed, "fit", one).runs == 1
 
-    found = {}
-    for name, asked in (("before", model), ("after", changed)):
-        job = ModelJob(
-            name,
-            model_document(asked),
-            tmp_path / f"{name}.run.json",
-            time_outputs=TimeSelection(delivery=True) if name == "after" else None,
-            workers=1,
-        )
-        found[name] = RunExplorer(run_jobs([job])[name])
+    before = _recorded(tmp_path, model_document(model), "before")
+    after = _recorded(tmp_path, model_document(changed))
     # Until the runs exist, each list offers to follow its question.
-    lists = found["before"].failures()["lists"]
+    lists = before.failures()["lists"]
     assert [one["ask"] for one in lists] == [{"question": "fit"}] * 2
-    lists = found["after"].failures()["lists"]
+    lists = after.failures()["lists"]
     assert [(one["question"], one["ask"]) for one in lists] == [("fit", None)] * 2
+    assert [one["time_questions"] for one in lists] == [[proposal.question]] * 2
+    timed = after._run[proposal.question].time_studies
     for study in (0, 1):
-        listed = found["after"].failures(question="fit", study=study)["list"]
-        assert len(listed["rows"]) == 3
-        assert all(row["timed"] and row["during"] for row in listed["rows"])
+        rows = after.failures(question="fit", study=study)["list"]["rows"]
+        assert len(rows) == 3 and all(row["timed"] and row["during"] for row in rows)
+        for row in rows:
+            time = after.failure("fit", study, case=row["case"])["time"]
+            assert (time["question"], time["study"]) == (proposal.question, study)
+            down = timed[study].runs[time["run"]].causes
+            assert sorted(cause["element"]["link"] for cause in down) == sorted(
+                cause["address"] for cause in row["causes"]
+            )
+
+
+def test_a_question_with_the_same_failures_under_other_policies_is_another():
+    # Both seeds fail {ab}, {ax} and pairs, but another policy draws each of them.
+    document = _network("link")
+    document["failures"] = {
+        "one": {"links": "**", "any": 1, "weight_by": "capacity"},
+        "two": {"links": "**", "probability": 0.32},
+    }
+    asked = {"demands": "d", "failures": ["one", "two"], "iterations": 2}
+    timed = {"type": "loss_over_time", "horizon": 1000}
+    document["questions"] = {
+        "fit": {"type": "placement", **asked, "seed": 12},
+        "old": {**timed, **asked, "seed": 6},
+    }
+    model = build_model(document)
+
+    def laws(question):
+        return [
+            {
+                frozenset(target for _, (_, _, target) in case)
+                for case in study.cases.causes
+            }
+            for study in ask(model, question).studies
+        ]
+
+    assert laws("fit") != laws("old")
+    assert set().union(*laws("fit")) == set().union(*laws("old"))
+    proposal = failure_over_time(model, "fit")
+    assert (proposal.exists, proposal.question) == (False, "fit-over-time")
+
+
+def test_an_element_that_two_records_fail_at_once_is_one_failure(tmp_path):
+    document = _network("link")
+    both = {"links": ["ab", "ax"], "any": "all"}
+    document["failures"] = {
+        "mix": {"modes": [{"weight": 1, "failures": [{"links": "ab"}, both]}]},
+        "other": both,
+    }
+    document["questions"]["fit"]["failures"] = "mix"
+    document["questions"]["old"] = {
+        "type": "loss_over_time",
+        "demands": "d",
+        "failures": "other",
+        "horizon": 1000,
+    }
+    proposal = failure_over_time(build_model(document), "fit")
+    assert (proposal.question, proposal.exists) == ("old", True)
+    result = _recorded(tmp_path, document)
+    (listed,) = result.failures()["lists"]
+    assert (listed["time_questions"], listed["ask"]) == (["old"], None)
+
+
+def test_a_case_is_simulated_when_each_of_its_sets_of_causes_is(tmp_path):
+    # The cut of the link and that of its cable leave the same network.
+    document = _network("physical")
+    link, cable = {"links": "ab"}, {"physical": "duct"}
+    modes = [{"weight": 2, "failures": [link]}, {"weight": 1, "failures": [cable]}]
+    document["failures"] = {"mix": {"modes": modes}, "part": link}
+    document["questions"]["fit"]["failures"] = "mix"
+    timed = {"type": "loss_over_time", "demands": "d", "horizon": 1000}
+    document["questions"]["aaa"] = timed | {"failures": "part"}
+
+    explorer = _recorded(tmp_path, document)
+    (row,) = explorer.failures()["list"]["rows"]
+    assert (row["timed"], row["timed_sets"]) == (False, {"timed": 1, "total": 2})
+    assert explorer.failures()["lists"][0]["ask"] == {"question": "fit"}
+    found = explorer.failure("fit", case=row["case"])
+    assert found["time"]["question"] == "aaa"
+    # What is left to simulate is the cable, though the link fails more often.
+    (cause,) = found["ask"]["causes"]
+    assert cause["element"] == {"physical": "duct"}
+    assert found["asked_set"] in row["cause_sets"]
+
+    proposal = failure_over_time(build_model(document), "fit")
+    assert (proposal.exists, proposal.runs) == (False, 2)
+    (added,) = proposal.changes
+    document["questions"][added.address] = added.after
+    explorer = _recorded(tmp_path, document, "whole")
+    (row,) = explorer.failures()["list"]["rows"]
+    assert (row["timed"], row["timed_sets"]) == (True, {"timed": 2, "total": 2})
+    assert explorer.failures()["lists"][0]["ask"] is None
+    assert explorer.failure("fit", case=row["case"])["ask"] is None
 
 
 def test_a_question_that_nothing_follows_over_time_is_refused_whole():

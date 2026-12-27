@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -202,21 +203,42 @@ def _together(picks: Iterable[Picked]) -> frozenset:
     return frozenset((effect, kind, target) for effect, (_, kind, target) in picks)
 
 
-def _failure_sets(request: Request) -> frozenset[frozenset]:
-    return frozenset(_together(fault.causes) for fault in _faults(request))
+def _followed(request: Request) -> list[Counter[frozenset]]:
+    """The failures of each policy of a question over time, by the number of runs."""
+    if not _faults(request):
+        return []
+    return [
+        Counter(
+            _together(run.initial.causes)
+            for run in study.time_runs
+            if run.initial.causes
+        )
+        for study in request.studies
+    ]
 
 
-def _static_sets(model: Model, question: str) -> tuple[frozenset, tuple[Picked, ...]]:
-    """Each set of failures that a placement answers, and all that fails in them."""
+def _same_runs(one: list[Counter[frozenset]], other: list[Counter[frozenset]]) -> bool:
+    """Whether two questions simulate the same policy by policy, in any order."""
+
+    def policies(laws: list[Counter[frozenset]]) -> Counter[frozenset]:
+        return Counter(frozenset(law.items()) for law in laws)
+
+    return policies(one) == policies(other)
+
+
+def _static_sets(model: Model, question: str) -> tuple[list[set], tuple[Picked, ...]]:
+    """The failures of each policy of a placement, and all that fails in them."""
     from netlab_model import ask
 
-    sets, picks = set(), {}
+    laws, picks = [], {}
     for study in ask(model, question).studies:
-        cases = study.cases
+        cases, sets = study.cases, set()
+        laws.append(sets)
         for causes, weights in zip(cases.causes, cases.cause_weights, strict=True):
             picks.update(dict.fromkeys(causes))
             sets.update(_together(causes[i] for i in chosen) for chosen, _ in weights)
-    return frozenset(sets - {frozenset()}), tuple(picks)
+        sets.discard(frozenset())
+    return laws, tuple(picks)
 
 
 def _stated(table: Table, row: int, field: str) -> bool:
@@ -498,11 +520,11 @@ def failure_over_time(
     question = question.removeprefix("/")
     members = None if causes is None else failure_members(model, causes)
     check_placement(model, question, causes or ())
-    expected = frozenset()
+    expected: list[set] = []
     if causes is None:
         expected, picks = _static_sets(model, question)
         _check_followed(model, question, picks)
-        if not expected:
+        if not any(expected):
             _refuse("invalid-failure", f"{question} has no failures", question)
 
     row = model.questions.row(question)
@@ -581,13 +603,15 @@ def failure_over_time(
             "The written demand selection did not give the same demands",
             question,
         )
-    followed = _failure_sets(prepared)
-    if members is not None and [len(found) for found in followed] != [len(members)]:
+    followed = _followed(prepared)
+    if members is not None and [len(one) for law in followed for one in law] != [
+        len(members)
+    ]:
         _refuse(
             "ambiguous-failure",
             "The supplied elements do not identify one exact set of failures",
         )
-    if members is None and followed != expected:
+    if members is None and [set(law) for law in followed] != expected:
         _refuse(
             "invalid-question",
             "The question over time did not give the same failures",
@@ -611,7 +635,7 @@ def failure_over_time(
         assert old.time is not None
         if (
             same_traffic(lookup, question, other)
-            and _failure_sets(old) == followed
+            and _same_runs(_followed(old), followed)
             and (horizon is None or old.time.horizon == prepared.time.horizon)
         ):
             times = _times(old, missing_spf=missing_spf)

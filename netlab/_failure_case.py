@@ -15,6 +15,7 @@ from netlab_model import fraction_text, read_fraction
 
 from ._case_limits import limits_view
 from ._case_time import static_case
+from ._draws import cause_key
 from ._failure_list import (
     STRETCH_SHARE,
     Failure,
@@ -806,7 +807,11 @@ class Failures:
             ),
             "loss_recorded": one.loss_recorded,
             "stretch": None if one.stretch is None else _number(one.stretch),
-            "timed": timed is not None,
+            # Each of its `cause_sets` is a run of its own, and all have to be there.
+            "timed": one.simulated_whole,
+            "timed_sets": {"timed": sum(one.sets.values()), "total": len(one.sets)}
+            if len(one.sets) > 1
+            else None,
             "settled": None
             if timed is None or timed.settled is None
             else _number(timed.settled),
@@ -993,7 +998,7 @@ class Failures:
         row = self._row(listed, one, named)
         followed = (
             None
-            if one.case is None or one.timed is not None
+            if one.case is None or one.simulated_whole
             else self._to_follow(listed, one)
         )
         view = {
@@ -1081,7 +1086,7 @@ class Failures:
         from ._failure_over_time import check_placement
 
         if listed.type != "placement" or all(
-            one.timed is not None or not one.causes for one in listed.rows
+            one.simulated_whole or not one.causes for one in listed.rows
         ):
             return False
         question = listed.question
@@ -1104,7 +1109,7 @@ class Failures:
     def _to_follow(
         self, listed: FailureList, one: Failure
     ) -> tuple[list[int] | None, tuple] | None:
-        """What a question over time can follow: the likeliest set of causes that has one.
+        """What a question over time can follow: the likeliest set of causes without a run.
 
         The first part is the set by its places, or None if the failure has only one.
         ``failure_over_time`` makes the same check first. What else it refuses, such as
@@ -1122,6 +1127,8 @@ class Failures:
             return None
         for places in self._sets(one) or [None]:
             causes = one.causes if places is None else [one.causes[i] for i in places]
+            if one.sets.get((one.draw, cause_key(causes))):
+                continue
             try:
                 failure_members(self._model, causes)
                 check_placement(self._model, listed.question, causes)
