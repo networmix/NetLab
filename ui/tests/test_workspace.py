@@ -1060,6 +1060,13 @@ network:
         workspace.close()
 
 
+def _drawn_from(view):
+    """Name the files that the objects of a drawing come from."""
+    items = [*view["physical"], *view["nodes"], *view["wires"]]
+    fields = [field for item in items for field in item["fields"].values()]
+    return {place["source"] for field in fields for place in field["places"]}
+
+
 def test_a_draft_of_a_study_is_drawn_with_the_files_that_it_names(tmp_path):
     (tmp_path / "links.csv").write_text("a,b,10\n")
     (tmp_path / "study.yaml").write_text("""network:
@@ -1078,6 +1085,8 @@ study: {vars: {capacity: [10, 20]}}
             request = {**draft, "row": row, "inputs": [granted]}
             view = workspace.preview_drawing(request)
             assert (view["row"], len(view["rows"])) == (row, 2)
+            # A row of a study is built from its values, which are in no file.
+            assert _drawn_from(view) == {view["source"]} == {"<records#1>"}
             side = view["wires"][0]["directions"][0]
             capacities.append(side["capacity"]["approx"])
         assert capacities == [10, 20]
@@ -1144,6 +1153,11 @@ def test_preview_binds_library_places_to_checked_source(tmp_path):
         reversed_grants = {role: selection[::-1] for role, selection in grants.items()}
         reversed_result = workspace.preview({**draft, **reversed_grants})
         assert result["topology"] == reversed_result["topology"]
+        assert _drawn_from(result["topology"]) == {str(path), str(library)}
+        for given in (grants, reversed_grants):
+            view = workspace.preview_drawing({**draft, **given})
+            assert view["source"] == str(path)
+            assert _drawn_from(view) == {str(path), str(library)}
         assert result["locations"] == reversed_result["locations"]
         for role, files in order.items():
             expected = [
