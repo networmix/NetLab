@@ -90,17 +90,22 @@ if TYPE_CHECKING:
     from .metrics.paired import Normalization
     from .plan import StudyPlan
     from .results import Case, Outcome, TimeSelection
+    from .study_file import StudyFile
 
 
 def study_changes(
-    recorded: Run | Mapping[str, Any] | None, current: ModelJob | None
+    recorded: Run | Mapping[str, Any] | None, current: StudyFile | ModelJob | None
 ) -> dict | None:
-    """Compare a run's saved study with the study that declares the current job.
+    """Compare a run's saved study settings and row definitions with the current ones.
 
     ``recorded`` may also be the data from ``RunExplorer.recorded_study()``.
-    ``current`` is any job from the current study file, or None for a plain model.
-    The result describes changes to the whole study, or None when none were found.
-    Older records may lack the evidence needed to compare row definitions.
+    ``current`` is the current study file or one of its jobs. None stands for a
+    plain model. Settings such as baseline and outputs are compared by name.
+    For changed axes and default variables, the result lists their names.
+    None means that the comparison found no differences in those study declarations.
+    Use ``netlab_model.changes`` with a preview of the matching row to compare the
+    effective models, including the result of recipe steps. Older records may lack
+    the evidence needed to compare row definitions.
     """
     saved: Mapping[str, Any] | None
     if isinstance(recorded, Run):

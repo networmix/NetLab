@@ -389,6 +389,7 @@ def test_case_groups_equal_field_changes_before_limiting_the_readings():
         (1, 2, 202),
     ]
     assert nodes[0]["address"] == "A"
+    assert nodes[1]["addresses"] == ["B", "N000", "N001"]
     assert any(one["kind"] == "demands" for one in grouped["changes"])
 
     ungrouped = model_changes(before, after)

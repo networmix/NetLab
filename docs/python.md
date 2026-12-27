@@ -1405,27 +1405,37 @@ the jobs and `rows` are `None`.
 study](study_file.md#read-the-results), `batch.study` has the plan. The file and the
 inputs of its steps must not change until the rows are saved.
 
-Use `netlab.study_changes(recorded, current)` to compare the study saved with one run
-against the whole study that declares a current job. Read the recorded row with
-`read_run` and take any job from the current `StudyFile`. The comparison covers row
-count, axis definitions and order, default variables and settings such as `baseline`
-and `outputs`. It returns `None` if it finds no difference, or a dictionary with the
-changed fields. With an older record and a changed source, `definition_unavailable`
-means the record cannot establish whether the row definitions or variables changed.
+Use `netlab.study_changes(recorded, current)` to compare the row count, axis
+definitions and order, default variables and settings such as `baseline` and
+`outputs` saved with one run against those of a current study. Read the recorded
+row with `read_run` and pass the current `StudyFile`. The result is a
+dictionary of changes, or `None` when the comparison finds no differences in
+those study declarations. The record stores fingerprints for axes and default
+variables, so the result lists which names changed. With an older record and a
+changed source, `definition_unavailable` means the record cannot establish
+whether the row definitions or variables changed.
+
+Compare the effective network, demands and other model fields separately.
+Preview the current job with the same coordinates to include the model
+produced by its recipe.
 
 ```python
 from pathlib import Path
 
 from netlab import read_run, study_changes
 from netlab.study_file import read_study_file
+from netlab_model import changes
 
 recorded = read_run("records/capacity-1.run.json")
 current = read_study_file(Path("capacity.yaml"), output_dir=Path("records"))
-print(study_changes(recorded, next(current.jobs)))
+print(study_changes(recorded, current))
+matching = next(job for job in current.jobs if job.coordinates == recorded.coordinates)
+print(changes(recorded.model, current.preview(matching)))
 ```
 
 You can pass data from `RunExplorer.recorded_study()` in place of the run.
-Pass `None` for either side when it has no study declaration.
+You can pass any job of the current study if you already have it. Pass `None`
+for either side when it has no study declaration.
 
 ## Compose recipe steps
 

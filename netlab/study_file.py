@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from itertools import product
 from json import dumps
 from math import prod
@@ -467,6 +468,9 @@ class StudyFile:
     _input_max_bytes: int | None
     _source: bytes
     _recipe_partial: bool = False
+    _study: dict[str, Any] | None = dataclass_field(
+        default=None, repr=False, compare=False
+    )
 
     @property
     def jobs(self) -> Iterator[ModelJob]:
@@ -951,6 +955,11 @@ def read_study_file(
         ],
         "vars": {name: _expansion(value, []) for name, value in defaults.items()},
     }
+    study_record = (
+        None
+        if plain
+        else {"sha256": sha, "settings": source_settings, "definition": definition}
+    )
 
     def rows() -> Iterator[ModelJob]:
         for number, choices in enumerate(product(*axes.values()), 1):
@@ -1000,12 +1009,11 @@ def read_study_file(
                 _document=None if plain else doc,
                 _written_step_paths=written_paths,
                 _study=None
-                if plain
+                if study_record is None
                 else {
+                    **study_record,
                     "path": str(path),
-                    "sha256": sha,
                     "settings": deepcopy(source_settings),
-                    "definition": definition,
                     "coordinates": dict(coordinates),
                     "expansion": _expansion(start, entries),
                 },
@@ -1013,5 +1021,14 @@ def read_study_file(
             )
 
     return StudyFile(
-        doc, sha, definitions, settings, rows, inputs, input_max_bytes, data, partial
+        doc,
+        sha,
+        definitions,
+        settings,
+        rows,
+        inputs,
+        input_max_bytes,
+        data,
+        partial,
+        _study=study_record,
     )

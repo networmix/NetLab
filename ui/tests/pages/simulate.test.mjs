@@ -97,8 +97,9 @@ const outside = { "file on disk": one => { one.disk.a.turn += 1; }, "library on 
 test("Simulate shows the effective changes and pins before starting a run", async () => {
   const one = await page(filled, { inputChanges: [{
     name: "a.yaml", recorded: ["sha256:0123456789"], current: "sha256:abcdef0123",
-    basis: "Draft", fields: { total: 20, changes: [
-      { kind: "nodes", address: "A", field: "detection_time", status: "changed", before: null, after: 1, count: 18 },
+    basis: "Draft", fields: { total: 22, changes: [
+      { kind: "nodes", address: "A", field: "detection_time", status: "changed", before: null, after: 1, count: 18, addresses: ["A", "B", "C"] },
+      { kind: "links", address: "east", field: "capacity", status: "changed", before: 10, after: 20, count: 2, addresses: ["east", "west"] },
       { kind: "demands", address: "d", field: "rate", status: "changed", before: 2, after: 8 },
     ] },
   }] });
@@ -106,9 +107,10 @@ test("Simulate shows the effective changes and pins before starting a run", asyn
   await turn();
   const shown = one.sheet();
   assert.match(shown.textContent, /a.yaml · Recorded 01234567 · Draft abcdef01/);
-  assert.match(shown.querySelector("details").textContent, /18 nodes \/ detection_time changed from unset to 1/);
+  assert.match(shown.querySelector("details").textContent, /18 nodes \/ detection_time changed from unset to 1 \(A, B, C and 15 more\)/);
+  assert.match(shown.querySelector("details").textContent, /2 links \/ capacity changed from 10 to 20 \(east, west\)/);
   assert.match(shown.querySelector("details").textContent, /demands \/ d \/ rate changed from 2 to 8/);
-  assert.match(shown.textContent, /Showing 19 of 20 changes/);
+  assert.match(shown.textContent, /Showing 21 of 22 changes/);
   assert.deepEqual(one.sent, []);
   await one.press();
   assert.deepEqual(one.sent.map(([path]) => path), ["/jobs"]);

@@ -43,7 +43,11 @@ export function launchInputVersions(changes) {
     : [one.kind, one.address, one.field]).filter(Boolean).join(" / ");
   const value = one => one === null ? "unset" : typeof one === "string" ? one : JSON.stringify(one);
   const describe = one => {
-    if (one.status === "changed") return `${field(one)} changed from ${value(one.before)} to ${value(one.after)}`;
+    if (one.status === "changed") {
+      const remainder = one.count - (one.addresses?.length ?? 0);
+      const members = one.addresses?.length ? ` (${one.addresses.join(", ")}${remainder > 0 ? ` and ${remainder} more` : ""})` : "";
+      return `${field(one)} changed from ${value(one.before)} to ${value(one.after)}${members}`;
+    }
     const details = one.after && Object.entries(one.after).map(([name, item]) => `${name} ${value(item)}`).join(", ");
     return `${field(one)} ${one.status}${details ? ` (${details})` : ""}`;
   };

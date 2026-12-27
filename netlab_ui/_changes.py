@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from netlab_model import Change, Model
 
 MAX_CHANGES = 200
+_GROUP_NAMES = 3
 
 
 def _plain(value: Any) -> Any:
@@ -42,11 +43,11 @@ def model_changes(
         for one in changes(before, after)
         if one.status != "added" or one.kind not in omit_additions
     )
-    rows = (_group_fields(found) if group_fields else [(one, 1) for one in found])[
+    rows = (_group_fields(found) if group_fields else [(one, 1, []) for one in found])[
         :MAX_CHANGES
     ]
     added_demands = {}
-    if any(one.kind == "demands" and one.status == "added" for one, _ in rows):
+    if any(one.kind == "demands" and one.status == "added" for one, _, _ in rows):
         added_demands = model_document(after).get("demands", {})
     return {
         "total": len(found),
@@ -63,9 +64,9 @@ def model_changes(
                     if one.kind == "demands" and one.status == "added"
                     else one.after
                 ),
-                **({"count": count} if count > 1 else {}),
+                **({"count": count, "addresses": addresses} if count > 1 else {}),
             }
-            for one, count in rows
+            for one, count, addresses in rows
         ],
     }
 
@@ -83,8 +84,8 @@ def _value_key(value: Any) -> object:
     )
 
 
-def _group_fields(found: tuple[Change, ...]) -> list[tuple[Change, int]]:
-    groups: dict[tuple[object, ...], tuple[Change, int]] = {}
+def _group_fields(found: tuple[Change, ...]) -> list[tuple[Change, int, list[str]]]:
+    groups: dict[tuple[object, ...], tuple[Change, int, list[str]]] = {}
     for one in found:
         if one.status == "changed" and one.field is not None:
             key = (
@@ -95,8 +96,10 @@ def _group_fields(found: tuple[Change, ...]) -> list[tuple[Change, int]]:
             )
         else:
             key = (one.kind, one.address, one.status)
-        first, count = groups.get(key, (one, 0))
-        groups[key] = (first, count + 1)
+        first, count, addresses = groups.get(key, (one, 0, []))
+        if len(addresses) < _GROUP_NAMES:
+            addresses.append(one.address)
+        groups[key] = (first, count + 1, addresses)
     return list(groups.values())
 
 

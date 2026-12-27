@@ -132,11 +132,14 @@ edits, each run is saved to a new directory, and time questions with
   model after consent, runs it and opens the failure before, during and after
   convergence with the forwarding tables. Undo restores the text.
   Before saving or starting, the dialog compares the recorded model and the whole study
-  with the chosen inputs. The dialog shows the number of elements that share the same
-  field change and lists distinct changes separately. The run reuses the recorded
-  libraries and external results, and the dialog names any missing inputs.
-- `netlab.study_changes` compares the study retained with a run against the whole
-  study that declares a current job, including the other rows and study settings.
+  with the chosen inputs. The dialog shows the number and a few names of elements
+  that share the same field change and lists distinct changes separately. The run
+  reuses the recorded libraries and external results, and the dialog names any
+  missing inputs.
+- `netlab.study_changes` compares saved row definitions and settings such as
+  `baseline` and `outputs` with a current `StudyFile`. The result names changed
+  axes and default variables. Use `netlab_model.changes` on the effective models
+  to compare the network and demands.
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and

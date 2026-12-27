@@ -11,6 +11,7 @@ from netlab_model import (
     Index,
     Refused,
     build_model,
+    changes,
     read_document,
     view_digest,
     write_model,
@@ -97,7 +98,7 @@ def test_study_changes_uses_the_whole_study_saved_with_one_row(tmp_path):
     changed = text.replace("[8, 10, 16]", "[8, 1]").replace(
         "baseline: {cap: 8}", "baseline: {cap: 1}\n  outputs: {loads: true}"
     )
-    current = next(study(tmp_path, changed).jobs)
+    current = study(tmp_path, changed)
     expected = {
         "axes": ["cap"],
         "rows": {"before": 3, "after": 2},
@@ -107,6 +108,15 @@ def test_study_changes_uses_the_whole_study_saved_with_one_row(tmp_path):
         ],
     }
     assert study_changes(record, current) == expected
+    assert study_changes(record, next(current.jobs)) == expected
+    with_model_edit = study(tmp_path, text.replace("rate: 12", "rate: 14"))
+    assert study_changes(record, with_model_edit) is None
+    previewed = with_model_edit.preview(next(with_model_edit.jobs))
+    assert any(
+        (one.kind, one.address, one.field, one.before, one.after)
+        == ("demands", "d", "rate", 12, 14)
+        for one in changes(record.model, previewed)
+    )
     saved = RunExplorer(record).recorded_study()
     assert study_changes(saved, current) == expected
     del saved["definition"]
