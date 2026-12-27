@@ -13,7 +13,7 @@ A case is the network with some elements down, or with none.
 - Each row below the axis is a FIB update that ended a loss, with the steps that led to it. Click it to see the path that it repaired.
 - For an event of a longer run, the strip under the title is the whole run with its losses. Click it, or press the arrows beside the title, to go to another event. Times count from the start of the event.
 - Bars under Down show the outages of several elements that overlap.
-- History under More lists when the network changed. Click a time to see the network at it.
+- Events under More lists when the network changed. Click a time to see the network at it.
 - Not simulated means that no run over time has this failure. Not recorded means that the run did not keep this part.
 
 # Simulating a failure {case_simulate}
