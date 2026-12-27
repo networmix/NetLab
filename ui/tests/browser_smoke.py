@@ -177,6 +177,13 @@ def browser_context(
             yield context
 
 
+def error_code(body: str) -> str | None:
+    try:
+        return json.loads(body)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 @contextmanager
 def workspace(
     browser: Browser | BrowserType,
@@ -247,6 +254,13 @@ def workspace(
                         except Exception as error:
                             detail = f"\nCould not read the response body: {error}"
                         else:
+                            # The page asks again by itself. If it does not, the
+                            # section misses what it expects to see.
+                            if status == 409 and error_code(body) in (
+                                "busy",
+                                "record-reading",
+                            ):
+                                return
                             if allow_refusal and allow_refusal(path, status, body):
                                 return
                             detail = f"\n{body[:2400]}"
@@ -1711,10 +1725,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             entrypoint,
             root / f"results-several-{width}",
             several,
-            # The page asks a busy server again.
-            allow_refusal=lambda path, status, body: (
-                '"cancelled"' in body or '"busy"' in body
-            ),
+            allow_refusal=lambda path, status, body: '"cancelled"' in body,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
 
@@ -1952,11 +1963,6 @@ def check_changed_and_missing(
         root / "changed-ui",
         plan.parent,
         refusals=("/api/v1/screens/table",),
-        allow_refusal=lambda path, status, body: (
-            path == "/api/v1/screens/table"
-            and status == 409
-            and json.loads(body)["error"]["code"] == "record-reading"
-        ),
     ) as page:
         screen(page, f"study?record={plan.name}")
         progress(page, "2 of 2 runs finished")
