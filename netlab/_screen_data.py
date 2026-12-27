@@ -604,9 +604,14 @@ def _timed(
             )
             if course.recorded:
                 if (during := course.during) is not None:
+                    stop = course.end if course.settled is None else course.settled
+                    offered_during = any(
+                        start < stop and traffic.offered
+                        for start, _, traffic, _ in course.traffic
+                    )
                     observed["loss_during"] = (
                         Reading(during.share)
-                        if during.offered
+                        if offered_during
                         else Reading(None, reason="no-offered-traffic")
                     )
                 elif course.settled == course.start and course.traffic:
