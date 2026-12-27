@@ -73,6 +73,16 @@ test("an action goes on after its own save, and not after another change", async
   assert.deepEqual(said, [false, true, false]);
 });
 
+test("after a save of the same text the next action is possible at once", async () => {
+  const one = page(), asked = one.fields;
+  one.seen.take(asked, "drawn");
+  await one.seen.act(mine => { one.fields = { text: "a", revision: 2 }; mine.keep({ revision: 2 }); })();
+  assert.equal(one.seen.ready, true);
+  assert.deepEqual(asked, { text: "a", revision: 1 });
+  await one.seen.act(mine => { one.fields = { text: "b", revision: 3 }; assert.equal(mine.keep({ revision: 3 }), false); })();
+  assert.equal(one.seen.ready, false);
+});
+
 test("one action at a time, and a failed one leaves the next possible", async () => {
   const one = page(), wait = later(), sent = [];
   one.seen.take(one.fields, "drawn");
