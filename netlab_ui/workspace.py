@@ -2038,7 +2038,9 @@ class Workspace:
             project = self._project
             artifact = self._artifact(project, entry.relative)
         operation = "input" if asked else "revision"
-        result = inspect(operation, artifact, closing=self._closing)
+        result = inspect(
+            operation, artifact, closing=self._closing, readers=self._screen_readers
+        )
         with self._changed:
             self._check_artifact(project, artifact)
             return {
