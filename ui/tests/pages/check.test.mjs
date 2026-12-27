@@ -95,6 +95,37 @@ test("a check leaves with its draft and can restart in another project", async (
   assert.deepEqual(published, ["current"]);
 });
 
+test("the results of the same draft use its pending check and Model can reuse the answer", async () => {
+  const { question } = page(undefined, { files: [], chosen: { libraries: [], results: [] } });
+  const draft = new AbortController(), model = new AbortController(), results = new AbortController();
+  const sent = [], published = [];
+  let release, started, answered;
+  const inFlight = new Promise(done => { started = done; });
+  const response = new Promise(done => { release = done; });
+  const ready = new Promise(done => { answered = done; });
+  const check = createCheck(async (path, body, { signal }) => {
+    sent.push(signal);
+    started();
+    return response;
+  }, () => question, {
+    onAnswer({ answer }) { published.push(answer); answered(); },
+    onWait() {},
+  });
+  check.show(model.signal, draft.signal);
+  await inFlight;
+  model.abort();
+  check.watch(results.signal);
+  assert.equal(check.waiting, true);
+  const drawing = {};
+  release(drawing);
+  await ready;
+  results.abort();
+  check.show(new AbortController().signal, draft.signal);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent, [draft.signal]);
+  assert.deepEqual(published, [drawing]);
+});
+
 test("a run takes the library that was checked, and not the one that came after it", async () => {
   const { check, seen, question, library, quiet } = page(), app = frame(question), press = seen.act(mine => run(app, mine, standard, null));
   check.start();
