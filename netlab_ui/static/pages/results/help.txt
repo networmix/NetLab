@@ -1,5 +1,6 @@
 # Results {results}
 The file menu opens a saved run or the plan of a study.
+- A plan lists its runs with their states. Study compares them, and Tables has their rows.
 - Questions lists what the model asks, each with its answer or the reason why there is none. If a limit is broken, the verdict names it. A question with several failure sets or maintenance states has an answer for each.
 - A failure list starts with the greatest loss after convergence. A row opens the failure on the map.
 - The bar is the loss after convergence. The dot is the greatest loss during convergence.

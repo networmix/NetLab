@@ -182,6 +182,8 @@ edits, each run is saved to a new directory, and time questions with
   the limits of the question, what the case has instead of a broken one, and the demands
   that arrive too late. In Python these are `limits` and `late` of `RunExplorer.failure`,
   and `text` and `studies` of the questions in `failures`.
+- **Results of a plan**: the page lists the rows of the plan with their states. Before, it
+  listed the runs that were opened in the session, or none.
 - **Limits on the Study screen**: a limit speaks of draws only where failures or demand were
   drawn, and of cases elsewhere. Before, it said `Draws delivering < 90%` everywhere.
 - **`overwrite` in Python**: **BREAKING** `run_jobs` and `write_plan` no longer

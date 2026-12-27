@@ -11,7 +11,7 @@ import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
 import { cableCard, groupOf, linkCard, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
 import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
-import { caseName, caseWord, failureName, sentence } from "../../../netlab_ui/static/pages/results/page.js";
+import { caseName, caseWord, failureName, planned, sentence } from "../../../netlab_ui/static/pages/results/page.js";
 import "./document.mjs";
 
 test("the time of a mark or of an address need not be one that the part of a run has", () => {
@@ -399,4 +399,10 @@ test("lost demands with the same ends have their names", () => {
 
 test("a line of an answer begins as a sentence, and a name of the model stays as it is", () => {
   assert.deepEqual(["violated: max_loss 5 Gb/s", "finish_by 1 h: met", "14 of 38 Gb/s"].map(sentence), ["Violated: max_loss 5 Gb/s", "finish_by 1 h: met", "14 of 38 Gb/s"]);
+});
+
+test("a row of a plan says its state, or why its record cannot be read", () => {
+  const row = (more, rule, message = "whole reason") => planned({ row: "a", record: null, revision: null, status: null, issues: rule ? [{ rule, message }] : [], ...more });
+  assert.deepEqual(row({ record: "s/a.run.json", revision: "r", status: "completed" }), { name: "a", record: "s/a.run.json", content_sha256: "r", status: "completed" });
+  assert.deepEqual([row({}, "record-reading"), row({}, "record-not-published"), row({}, "other")].map(one => one.status), ["Reading…", "Not finished", "whole reason"]);
 });

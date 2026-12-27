@@ -7,9 +7,14 @@ import { recordNotice } from "../../frame/record.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { amount, percent, ticks, time } from "../../metrics/values.js";
 import { holds, isStudy } from "../study/running.js";
+import { text as studyText } from "../study/text.js";
 import { text } from "./text.js";
 
-const first = 30, every = 1000, few = 3;
+const first = 30, every = 1000, few = 3, pause = 700;
+/** A row of a plan for the list of runs. A record that cannot be read says why in place of its state. */
+export function planned({ row, record, revision, status, issues: [issue] }) {
+  return { name: row, record, content_sha256: revision, status: status ?? (issue.rule === "record-reading" ? text.reading : studyText.left.records[issue.rule] ?? issue.message) };
+}
 /** The name of one failed element. The nodes do not name a link that has others beside it. */
 export const causeName = one => !one.ends ? one.address : one.parallel ? `${text.between(...one.ends)} (${one.address})` : text.between(...one.ends);
 const drawn = kind => kind === "demand" || kind === "demand_and_failure";
@@ -39,11 +44,10 @@ export function mount(host, app) {
   let asked = null, typing = null;
 
   /** The runs of the project, when the address names no record. */
-  function runs() {
-    const { rows } = app.files.project;
+  function runs(rows) {
     return rows.length ? element("table", { class: "rows" },
       element("thead", {}, element("tr", {}, element("th", {}, text.run), element("th", {}, text.status))),
-      element("tbody", {}, ...rows.map(row => element("tr", {}, element("td", {}, element("a", { href: app.href("results", { record: row.record, revision: row.content_sha256 }) }, row.name),
+      element("tbody", {}, ...rows.map(row => element("tr", {}, element("td", {}, row.record ? element("a", { href: app.href("results", { record: row.record, revision: row.content_sha256 }) }, row.name) : row.name,
         ...row.time_record ? [" ", element("a", { class: "quiet", href: app.href("run", { record: row.time_record, revision: row.content_sha256 }) }, text.course)] : []), element("td", {}, row.status)))))
       : element("p", { class: "empty" }, text.none);
   }
@@ -187,7 +191,15 @@ export function mount(host, app) {
       const { job } = app.files.project, part = (page, name) => element("a", { href: app.href(page, { record }) }, name);
       // A study that is still computed has no plan yet.
       const parts = file?.kind === "plan" ? [part("study", text.study), part("tables", text.tables)] : (record ? holds(job, record) : isStudy(job)) ? [part("study", text.study)] : [];
-      host.replaceChildren(...parts.length ? [element("nav", { class: "parts" }, ...parts)] : [], runs());
+      const nav = parts.length ? [element("nav", { class: "parts" }, ...parts)] : [];
+      if (file?.kind !== "plan") { host.replaceChildren(...nav, runs(app.files.project.rows)); return; }
+      // The rows of the plan, whatever else is open. They are read one after the other.
+      for (let reading = true; reading;) {
+        const { variants, progress } = await visit.request("/screens/variants", { plan_revision: file.revision });
+        keepFocus(host, () => host.replaceChildren(...nav, runs(variants.flatMap(one => one.rows.map(planned)))));
+        reading = progress.running;
+        if (reading) await visit(new Promise(done => { setTimeout(done, pause); }));
+      }
       return;
     }
     const tables = element("nav", { class: "parts" }, element("a", {
