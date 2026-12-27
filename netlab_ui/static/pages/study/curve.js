@@ -51,9 +51,9 @@ export function curves(lines, levels, width, { title = text.curve.title, number 
   for (const line of thin) if (line.steps.length) root.append(svg("path", { class: "curve thin", stroke: hue(line.at), d: `M${path(line.steps, 2).join("L")}` }));
   for (const line of known.filter(one => one.chosen && !one.other)) root.append(svg("path", { class: "band", fill: hue(line.at), d: `M${path(line.steps, 3).join("L")}L${path(line.steps, 1).reverse().join("L")}Z` }));
   // Curves that lie on each other are drawn one inside the other, so that every color is seen.
-  const order = known.filter(one => !one.other).sort((a, b) => a.chosen - b.chosen), alike = (a, b) => a.steps.filter(([cases,, median]) => Math.abs(median - stepAt(b.steps, cases)[2]) < 0.005 * (scale.at(-1) - scale[0])).length > a.steps.length / 2;
+  const order = known.filter(one => !one.other).sort((a, b) => Boolean(a.chosen) - Boolean(b.chosen)), alike = (a, b) => a.steps.filter(([cases,, median]) => Math.abs(median - stepAt(b.steps, cases)[2]) < 0.005 * (scale.at(-1) - scale[0])).length > a.steps.length / 2;
   for (const line of known.filter(one => one.other)) root.append(svg("path", { class: "curve other", stroke: hue(line.at), d: `M${path(line.steps, 2).join("L")}` }));
-  for (const [i, line] of order.entries()) root.append(svg("path", { class: "curve", stroke: hue(line.at), "stroke-width": 2 + 3 * order.slice(i + 1).filter(one => alike(line, one)).length, d: `M${path(line.steps, 2).join("L")}` }));
+  for (const [i, line] of order.entries()) root.append(svg("path", { class: "curve", stroke: hue(line.at), "stroke-width": (line.baseline ? 3 : 2) + 3 * order.slice(i + 1).filter(one => alike(line, one)).length, d: `M${path(line.steps, 2).join("L")}` }));
   if (limit !== null) root.append(svg("line", { class: "limit", x1: left, x2: width - right, y1: y(limit), y2: y(limit) }));
 
   const cross = svg("line", { class: "ruler", y1: top, y2: base, visibility: "hidden" }), box = element("div", { class: "reading", hidden: "" }), host = element("div", { class: "chart" }, root, box);

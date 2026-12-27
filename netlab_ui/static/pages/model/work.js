@@ -717,7 +717,7 @@ export function createWork(host, app) {
   function runAction(answer = seen.answer, problem = runProblem(answer)) {
     const some = answer && !answer.study && chosen(answer, options);
     return {
-      id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true,
+      id: "run", label: text.run.label(desk.view.rows.length), primary: true,
       about: problem ?? (some ? text.run.some(some.length, answer.questions.length) : text.run.tip), disabled: app.running || problem !== null, waits: answer ? null : problem, run: onRun,
     };
   }

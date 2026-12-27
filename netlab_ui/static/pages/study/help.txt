@@ -1,9 +1,9 @@
 # Comparing results {study}
 - Every row is a metric and every column a variant. On a narrow screen the variants stand in rows below each metric. Point at a value to see it in every run.
 - A value is the median of the runs that every variant has. The dots under it are the single runs. Loss and Distribution can take the cases of all runs together, which gives another number for the same variant. The table says beside each number which of the two it is.
-- The effect against the baseline is taken between runs with the same seed, and the median of these differences is shown. The runs of a pair can still differ in more than the design, for example if the variants offer different traffic. The effect has a color when its interval leaves out no difference, and only an effect that the study declared before the run has an interval.
+- The ratio against the baseline is the mean of the ratios of paired runs with the same seed. The runs of a pair can still differ in more than the design, for example if the variants offer different traffic. The effect has a color when its interval leaves out no difference, and only an effect that the study declared before the run has an interval.
 - Runs that are left out of the comparison are named with the reason. A number that does not stand on all runs or pairs says on how many it stands.
-- Seed keeps the runs of one seed on every tab, and the links to Tables keep it too. Question chooses whose failures Distribution and Loss show, if the study answers several. The metrics of Overview stay those that the study names.
+- Seed keeps the runs of one seed on every tab, and the links to Tables keep it too. Question chooses which answer to show. Overview shows its measured metrics or its default readings, alongside study-wide cost and power.
 - While a study is being computed, the page shows the runs that are ready and adds the others as they finish.
 - Available bandwidth shows how much of the traffic delivered without failures is left in at least a given share of the cases. The band is the range over the runs of the variant that you select in the head of the table.
 ## Setting a limit

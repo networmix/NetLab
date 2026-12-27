@@ -609,7 +609,33 @@ def _base_rows(
                 "affected": _affected(causes),
                 "weight": Reading(weight),
                 **(
-                    {"causes": sorted(causes, key=_key)}
+                    {
+                        "causes": sorted(causes, key=_key),
+                        "failed_set": sorted(
+                            {
+                                _key([cause["effect"], kind, member])
+                                for key, cause in combination.items()
+                                for group in (row.failure_groups.get(key, {}),)
+                                for kind, members in (
+                                    ("node", group.get("nodes", ())),
+                                    ("wire", group.get("wires", ())),
+                                    (
+                                        "element",
+                                        ()
+                                        if group.get("nodes") or group.get("wires")
+                                        else (cause,),
+                                    ),
+                                )
+                                for member in members
+                            }
+                        ),
+                        "name": " + ".join(
+                            caption(row.failure_groups[key])
+                            if key in row.failure_groups
+                            else cause_label(cause)
+                            for key, cause in sorted(combination.items())
+                        ),
+                    }
                     if table == "case_summary"
                     else {}
                 ),
@@ -1447,17 +1473,20 @@ def _csv(
     columns: Sequence[Column],
     source_rows: list[Object],
     value_key: str | None,
+    *,
+    fixed_header: bool = False,
 ) -> str:
     from .views import _unit_text
 
     file = StringIO(newline="")
     writer = csv.writer(file)
 
+    header_rows = source_rows if fixed_header else rows
     headings = []
     layout = []
     for column in columns:
         source_key = (value_key or column.key) if column.pivot else column.key
-        units = _units_in(rows, column.key) or _units_in(source_rows, source_key)
+        units = _units_in(header_rows, column.key) or _units_in(source_rows, source_key)
         unit = next(iter(units)) if len(units) == 1 else None
         suffix = (
             " (mixed units)"
@@ -1476,18 +1505,18 @@ def _csv(
             extra.append("unit")
         if any(
             isinstance(reading := row.get(column.key), Reading) and reading.recording
-            for row in rows
+            for row in header_rows
         ):
             extra.append("recording")
         if any(
             isinstance(reading := row.get(column.key), Reading)
             and reading.omission_message() is not None
-            for row in rows
+            for row in header_rows
         ):
             extra.append("reason")
         if any(
             isinstance(reading := row.get(column.key), Reading) and reading.evidence
-            for row in rows
+            for row in header_rows
         ):
             extra.append("evidence")
         headings.extend([heading + suffix, *(f"{heading} {label}" for label in extra)])
@@ -1682,7 +1711,7 @@ def table_view(
     """
     study.verify(snapshot)
     snapshot = study.snapshot
-    if table in {"case_summary", "demand_summary"}:
+    if table in {"case_summary", "demand_summary", "equipment_summary"}:
         from ._screen_study_tables import study_table
 
         if group_by or pivot is not None or value is not None or load_ref is not None:

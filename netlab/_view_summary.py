@@ -6,7 +6,7 @@ either one shows the same answer.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Context, Decimal
 from fractions import Fraction
@@ -1301,12 +1301,22 @@ def _listed(part: Mapping) -> Iterator[str]:
         yield part["rest"]["text"]
 
 
-def _reported_time(outcome: Outcome) -> tuple[TimeRun | None, int, int]:
-    runs = [run for study in outcome.time_studies for run in study.runs if run.weight]
+def _reported_time(
+    outcome: Outcome, studies: Container[str | None] | None = None
+) -> tuple[TimeRun | None, int, int]:
+    runs = [
+        run
+        for study in outcome.time_studies
+        if studies is None or study.name in studies
+        for run in study.runs
+        if run.weight
+    ]
     return _telling_run(runs), sum(not run.complete for run in runs), len(runs)
 
 
-def answer_readings(outcome: Outcome) -> list[dict]:
+def answer_readings(
+    outcome: Outcome, *, studies: Container[str | None] | None = None
+) -> list[dict]:
     """Read the descriptive traffic measurements that NetLab reports for a question.
 
     Each entry names its study and basis (healthy, worst, or first incomplete)
@@ -1317,7 +1327,7 @@ def answer_readings(outcome: Outcome) -> list[dict]:
     if outcome.status != "answered":
         return []
     if outcome.type == "loss_over_time":
-        run, stopped, _ = _reported_time(outcome)
+        run, stopped, _ = _reported_time(outcome, studies)
         if run is None:
             return []
         state = _loss_state(run)

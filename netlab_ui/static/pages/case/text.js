@@ -29,6 +29,7 @@ export const text = {
   },
   more: "More", moreEvents: n => `${many(n, "more event")}`, quiet: "Before the first event", simulatedTime: "Simulated time", same: "The same loss",
   rank: (at, all) => `${at} of ${all}`, previous: one => `Previous ${one}`, next: one => `Next ${one}`,
+  studyList: "Study cases",
   when: { title: "Time", before: "Before failure", beforeEvent: "Before the event", beforePeriod: "Before this period", mean: "Mean demand", draw: "This draw", during: "During convergence", now: time => `At ${time}`, after: "After convergence" },
   earlier: "Earlier", later: "Later", unfinished: "Not reached before the end of the run", notTimed: "Not simulated", notRecorded: "Not recorded", unmoved: "–", span: (from, to) => `${from} to ${to}`,
   times: value => `${Number(Number(value).toPrecision(3))}×`, at: (name, when) => `${name}, ${when}`,

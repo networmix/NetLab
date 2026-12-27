@@ -76,6 +76,8 @@ def apply_offers(
     selection: Object,
     axis: str | None,
     claims: Iterable[Object],
+    *,
+    fallback_to_plan: bool = True,
 ) -> Object | None:
     """Put the healthy load beside each variant and claim, and compare them all.
 
@@ -92,7 +94,7 @@ def apply_offers(
         if key in selection
     }
     if "question" not in chosen or not any(_healthy(row, chosen) for row in study.rows):
-        chosen = planned
+        chosen = planned if fallback_to_plan else None
     rows = {row.row: row for row in study.rows}
 
     def member(
@@ -209,7 +211,11 @@ def apply_offers(
 
 
 def bottleneck_view(
-    study: ScreenStudy, selection: Mapping[str, Any], axis: str | None
+    study: ScreenStudy,
+    selection: Mapping[str, Any],
+    axis: str | None,
+    *,
+    question: str | None = None,
 ) -> Object | None:
     """Put the rows that one boundary holds together, by scale question."""
     from ._screen_study import _key
@@ -221,6 +227,8 @@ def bottleneck_view(
         selection, axis, baseline=True
     ):
         for found in () if row is None else row.bottlenecks:
+            if question is not None and found["question"] != question:
+                continue
             boundary = found["boundary"]
             entry = {
                 "row": name,

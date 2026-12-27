@@ -366,14 +366,14 @@ class FailureGroups:
                 if model.links.column("forwards").value_at(row)
                 else {"kind": "link", "id": model.links.addresses[row]}
             )
-            (_, a), (_, b) = self._pair(row)
             name, left, right = self._wire(row)
             label = self._labels.label(name, (left, right))
-            member["label"] = (
-                label
-                if label != name or self._labels.blocked(left, right)
-                else _pair_label(a, b, _place_labels([a, b]))
-            )
+            if label == name and not self._labels.blocked(left, right):
+                (_, a), (_, b) = self._pair(row)
+                label = _pair_label(a, b, _place_labels([a, b]))
+                if self._labels.parallel(left, right):
+                    label = f"{label} · {name}"
+            member["label"] = label
             member["direct"] = True
         elif section in {"nodes", "physical"}:
             member["ref"] = {

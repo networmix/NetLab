@@ -1,0 +1,120 @@
+// Cases and Demands use the checked table order for the screen, links and CSV.
+import { dataTable } from "../../data-table.js";
+import { exactText } from "../../dom.js";
+import { button, element, input } from "../../frame/controls.js";
+import { percent } from "../../metrics/values.js";
+import { absent, unitText } from "../../quantity.js";
+import { number, over } from "./names.js";
+import { text } from "./text.js";
+
+const pageSize = 50;
+const names = { cases: "case_summary", demands: "demand_summary" };
+export const isRowsTab = name => Object.hasOwn(names, name);
+
+export function designOf(variants, key, readKey, same) {
+  const wanted = key && readKey(key);
+  return variants.find(one => wanted && same(one.variant, wanted)) ?? variants.find(one => one.baseline) ?? variants[0];
+}
+
+export function rowsQuery(state, answer, chosen) {
+  const panel = state.tab, direct = panel === "demands" && state.demand;
+  const variant = direct && state.demand_variant ? state.demand_variant : chosen?.variant_key;
+  const selection = {
+    question: answer.question, study: answer.study ?? null,
+    ...variant ? { variant_keys: [variant] } : {},
+    ...state.seed ? { seed_keys: [state.seed] } : {},
+  };
+  const filter = (key, op, value) => ({ key, op, value });
+  const find = state.find?.trim();
+  const filters = direct ? [filter("demand", "eq", state.demand)]
+    : !find ? [] : panel === "cases"
+      ? [{ any: ["name", "kind"].map(key => filter(key, "contains", find)) }]
+      : [{ any: ["demand", "from", "to"].map(key => filter(key, "contains", find)) }];
+  return {
+    selection, table: direct ? "demands" : names[panel], filters, include_axes: true,
+    sort: state.sort ? [{ key: state.sort, order: state.order ?? "asc" }]
+      : direct ? [{ key: "loss", order: "desc" }] : [],
+    limit: pageSize, cursor: state.cursor, snapshot: state.snapshot,
+  };
+}
+
+function shownColumns(found, { timed, narrow, allVariants, sort }) {
+  const all = found.columns;
+  const has = key => found.rows.some(row => !absent(row[key]));
+  const variant = allVariants ? ["variant"] : [];
+  const keys = found.table === names.cases
+    ? ["name", ...narrow ? [] : ["kind"], ...variant, ...has("occurrences") ? ["occurrences"] : [],
+      ...has("chance") ? ["chance"] : [], ...timed ? ["lost"] : has("path_share") ? ["path_share"] : [], "loss_share"]
+    : found.table === names.demands ? ["demand", ...variant, "offered", "loss_probability", "most", "loss"]
+      : ["case", "offered", "delivered", "loss"];
+  const active = sort ?? found.sort[0]?.key;
+  const index = keys.indexOf(active);
+  if (narrow && index > 1) keys.splice(1, 0, ...keys.splice(index, 1));
+  return keys.flatMap(key => all.filter(column => column.key === key));
+}
+
+/** The query and its snapshot are also the address of the neighbouring cases. */
+export function rowsPanel(found, state, { timed, narrow, find, open, move, save, href, table }) {
+  const words = text.studyRows;
+  const direct = Boolean(state.demand), cases = state.tab === "cases";
+  const search = input({ type: "search", value: state.find ?? "", "aria-label": cases ? words.findCase : words.findDemand,
+    placeholder: cases ? words.findCase : words.findDemand, "data-action": "study-find" });
+  search.addEventListener("input", () => find(search.value));
+  const waiting = !found || found.progress?.running;
+  const toolbar = element("div", { class: "study-toolbar" }, direct ? element("a", {
+    href: href({ ...state, demand: null, demand_variant: null, cursor: null, snapshot: null, sort: null, order: null }),
+  }, words.allDemands) : search,
+  button(words.csv, save, { disabled: waiting || !save ? "" : null }));
+  const reading = () => element("p", { class: "note", role: "status" }, text.readingTab);
+  if (!found) return [toolbar, reading()];
+  const columns = shownColumns(found, { timed, narrow, allVariants: state.variant === "all", sort: state.sort });
+  const changePage = cursor => move({ cursor, snapshot: found.snapshot });
+  const line = found.rows.length ? words.page(found.offset + 1, found.offset + found.rows.length, found.total) : words.noRows;
+
+  const labels = cases ? words.caseColumns : words.demandColumns;
+  const maxima = Object.fromEntries(["loss_share", "loss"].map(key => [key, Math.max(0, ...found.rows.map(row => row[key]?.approx ?? 0))]));
+  function cell(row, column) {
+    const key = column.key, value = row[key];
+    if (cases && key === "name") return { href: open(row.case_ref, row), note: narrow && row.kind !== row.name ? row.kind : null, title: row.affected?.join(", ") };
+    if (direct && key === "case") return {
+      href: open(row.case_ref, row),
+      text: row.affected?.length ? row.affected.join(", ") : row.kind ?? String(row.case),
+      note: row.affected?.length ? row.kind : null,
+    };
+    if (key === "demand") return {
+      href: href({ ...state, demand: row.demand, demand_variant: row.variant_key, cursor: null, snapshot: found.snapshot, sort: null, order: null }),
+      text: row.from && row.to ? `${row.from} → ${row.to}` : row.demand,
+      title: row.demand,
+    };
+    if (key === "variant") return { text: row.variant_label };
+    if (absent(value)) return {};
+    if (key === "occurrences" && !absent(row.total_occurrences)) return {
+      text: number(value.approx, 12),
+      title: words.occurrences(exactText(value), exactText(row.total_occurrences)),
+    };
+    const units = !column.unit && value.unit ? ` ${unitText(value.unit)}` : "";
+    return {
+      text: column.kind === "metric" ? column.display === "percent" ? percent(value.approx) : number(value.approx) + units : undefined,
+      title: key === "path_share" && !absent(row.path) ? `${exactText(value)} · ${exactText(row.path)}` : value.exact ? exactText(value) : undefined,
+      bar: (cases ? key === "loss_share" : key === "loss") && value.approx > 0 ? value.approx / maxima[key] : undefined,
+      href: key === "most" && row.most_case_ref && value.approx > 0 ? open(row.most_case_ref, row) : null,
+    };
+  }
+  return [
+    toolbar,
+    over(found.runs),
+    direct ? element("h2", {}, state.demand) : "",
+    table ? element("p", {}, element("a", { href: table }, text.tables)) : "",
+    waiting ? reading() : "",
+    found.rows.length ? dataTable({
+      label: text.tabs[state.tab], columns: columns.map(col => ({ ...col, label: labels[col.key] ?? col.label,
+        numeric: col.kind === "metric" || col.numeric })),
+      rows: found.rows, sort: found.sort[0], cell, className: "study-rows",
+      onSort: ({ key, order }) => move({ sort: key, order, cursor: null, snapshot: null }),
+    }) : found.message ? element("p", { class: "note", role: "status" }, found.message) : "",
+    element("div", { class: "study-toolbar", "aria-label": words.pages },
+      button(words.previous, () => changePage(found.previous), { disabled: found.previous && !waiting ? null : "" }),
+      element("span", { role: "status" }, line),
+      button(words.next, () => changePage(found.next), { disabled: found.next && !waiting ? null : "" })),
+  ];
+}

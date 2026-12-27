@@ -101,6 +101,7 @@ export function createJobs({ request, stream }, job, { onChange, onRecord, onEnd
   }
 
   return {
+    get job() { return job; },
     get id() { return job?.id; },
     get running() { return active(job); },
     get preparing() { return submitting !== null; },

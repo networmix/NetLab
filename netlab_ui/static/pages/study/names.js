@@ -3,6 +3,7 @@ import { readTupleKey, tupleKey } from "../../identity.js";
 import { element } from "../../frame/controls.js";
 import { metricName } from "../../metrics/metric.js";
 import { quantityText } from "../../quantity.js";
+import { percent } from "../../metrics/values.js";
 import { text } from "./text.js";
 
 // [pattern of the reading in a report, group, id of its text, shown at first]
@@ -35,8 +36,15 @@ const signed = value => value < 0 ? "−" : value > 0 ? "+" : "";
 
 const multiple = /^alpha_star$|^latency_stretch\.\w+_p\d+$/;  // A multiple of the traffic, or of the shortest path.
 
-/** The median of a cell. `netlab compare` prints as many digits as tell near values apart, and here they are rounded. */
-export const medianOf = (metric, cell) => cell.median && cell.median.approx != null ? quantityText(cell.median, metric.share ? "percent" : multiple.test(metric.metric) ? "ratio" : "number") : cell.text;
+export const number = (value, digits = 3) => Number(value).toLocaleString("en-US", { maximumSignificantDigits: digits });
+
+/** The Overview rounds its medians, with the exact readings in the tooltips. */
+export function medianOf(metric, cell, { compact = false } = {}) {
+  if (cell.median?.approx == null) return cell.text;
+  const ratio = multiple.test(metric.metric);
+  if (!compact) return quantityText(cell.median, metric.share ? "percent" : ratio ? "ratio" : "number");
+  return metric.share ? percent(cell.median.approx) : `${number(cell.median.approx)}${ratio ? "×" : ""}`;
+}
 
 /** An effect as a factor, or as a difference: in percentage points for a share. */
 export function effectText({ normalization, estimate, text }, share) {
