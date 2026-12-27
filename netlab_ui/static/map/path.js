@@ -4,6 +4,7 @@ import { readTupleKey, tupleKey } from "../identity.js";
 export const drawingPath = (kind, address) => address.split("/").map(name => ({ kind, name }));
 export const drawingAddress = (path, kind) => path.filter(step => step.kind === kind).map(step => step.name).join("/");
 export const sameStep = (a, b) => Boolean(a && b && a.kind === b.kind && a.name === b.name);
+export const samePath = (a, b) => a.length === b.length && a.every((step, i) => sameStep(step, b[i]));
 export const writeDrawingPath = path => path.length ? tupleKey(path.map(({ kind, name }) => [kind, name])) : null;
 
 export function readDrawingPath(key) {

@@ -19,7 +19,7 @@ import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
 import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
 import { readWireKey, wireKey } from "../../map/network.js";
-import { readDrawingPath, writeDrawingPath } from "../../map/path.js";
+import { readDrawingPath, samePath, writeDrawingPath } from "../../map/path.js";
 import { rowLike } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
 import { createBuilding, unbuilt } from "./building.js";
@@ -225,7 +225,7 @@ export function createWork(host, app) {
         if (next !== row) queueMicrotask(() => app.move({ row: next ? String(next) : null }, { replace: true }));
         desk.partial = upto() !== null;
         map.replace(answer, { whole: first, read: desk.view });
-        const item = wanted && wanted.from === state().select && map.level.items.find(one => one.path.join("/") === wanted.path.join("/"));
+        const item = wanted && wanted.from === state().select && map.level.items.find(one => samePath(one.path, wanted.path));
         wanted = null;
         if (item) goOn(objectOf(item));
       }

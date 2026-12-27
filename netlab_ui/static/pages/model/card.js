@@ -20,7 +20,7 @@ const some = (all, most = 8) => `${all.slice(0, most).join(", ")}${all.length > 
 const shown = value => value == null ? "" : Array.isArray(value) ? value.join(" / ") : String(value);
 
 /** The path in the drawing that a place or a node has once it has another name. */
-export const renamed = ({ kind, path }, name) => [...path.slice(0, -1), kind === "place" ? `>${name}` : name];
+export const renamed = ({ path }, name) => [...path.slice(0, -1), { ...path.at(-1), name }];
 
 export function createCard(desk) {
   const { forms } = desk, read = () => desk.source.draft, inCopy = id => copyOf(desk.view, read(), id);
