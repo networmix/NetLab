@@ -1084,6 +1084,25 @@ def test_a_drawing_stops_after_the_chosen_step(tmp_path):
         workspace.close()
 
 
+def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
+    text = (
+        "network: {nodes: {A: {}, B: {}}, links: {ab: {ends: [A, B], capacity: $c}}}\n"
+        "study: {vars: {c: [1, 2], design: {small: {}, large: {}}}}\n"
+    )
+    workspace = open_workspace(tmp_path)
+    try:
+        view = workspace.preview_drawing({"text": text, "row": 3})
+        assert [row["coordinates"] for row in view["rows"]] == [
+            {"c": 1, "design": "small"},
+            {"c": 1, "design": "large"},
+            {"c": 2, "design": "small"},
+            {"c": 2, "design": "large"},
+        ]
+        assert view["row"] == 3
+    finally:
+        workspace.close()
+
+
 def _drawn_from(view):
     """Name the files that the objects of a drawing come from."""
     items = [*view["physical"], *view["nodes"], *view["wires"]]
@@ -1972,6 +1991,7 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
         assert first["rows"][3] == {
             "name": "inline-4",
             "label": "rate=15, design=Large",
+            "coordinates": {"rate": 15, "design": "Large"},
         }
         assert last["provenance"]["row"] == "inline-4"
         documents = [item["provenance"]["document_sha256"] for item in (first, last)]

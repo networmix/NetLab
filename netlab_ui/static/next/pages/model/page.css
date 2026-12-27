@@ -80,3 +80,19 @@
   .model .work:is(.with-text, .with-outline) { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .model .side { width: auto; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
 }
+
+.model .varied { display: grid; flex: 1; gap: var(--space-2); min-width: 0; }
+.model .variant small { display: block; }
+.model .variant-row { display: grid; grid-template-columns: var(--control-small) minmax(0, 1fr) var(--control-small); gap: var(--space-1); align-items: center; margin-bottom: var(--space-1); }
+.model .variant-row :is(.star, .more) { min-width: 0; min-height: var(--control-small); padding: 0; border-color: transparent; }
+.model .star[aria-pressed="true"] { color: var(--accent); }
+.model :is(.variants, .ticks) { margin-bottom: var(--space-4); }
+.sheet .menu-list { margin-block: var(--space-2); }
+.sheet .menu-list button { display: flex; gap: var(--space-3); justify-content: space-between; align-items: center; }
+.model .may-vary { display: grid; grid-template-columns: minmax(0, 1fr) var(--control-small); gap: var(--space-1); align-items: end; }
+.model .may-vary .more { min-width: 0; padding: 0; border-color: transparent; }
+.model .pair:has(.may-vary) { grid-template-columns: minmax(0, 1fr); }
+.model .views > select { max-width: 180px; }
+.model .variant + .variant { margin-top: var(--space-1); }
+.model .start { display: grid; gap: var(--space-2); }
+.model .start button { text-align: start; }

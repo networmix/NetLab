@@ -9,15 +9,18 @@ import { renameRecord } from "../../editing/rename.js";
 import { kindOf } from "../../editing/schema.js";
 import { designs, fieldsFor, sitesOf, stepOf } from "../../editing/steps.js";
 import { deleteLabel } from "../../editing/text.js";
+import { studyFields } from "./compare.js";
 import { mix, whatFails } from "./failures.js";
 import { clean, unitChoices, unused } from "./parts.js";
 import { choice, control, raw } from "./values.js";
 import { text } from "./text.js";
 
 const words = text.record, isMap = value => value !== null && typeof value === "object" && !Array.isArray(value);
-/** The path of a record from its address: "demands/all-pairs", "rules/0", "recipe/2" or "units". */
+/** The path of a record from its address: "demands/all-pairs", "rules/0", "recipe/2", "compare/design", "metrics" or "units". */
 export const pathOf = address => {
   const [section, ...name] = address.split("/");
+  if (section === "metrics") return ["study"];
+  if (section === "compare") return ["study", "vars", name.join("/")];
   return name.length ? [section, ["rules", "recipe"].includes(section) ? Number(name.join("/")) : name.join("/")] : [section];
 };
 
@@ -31,7 +34,9 @@ export function createRecord(desk) {
     const all = {
       location: () => view.places.map(one => one.id), nodes, source: nodes, destination: nodes, links: () => [...new Set(view.links.map(one => one.id))],
       physical: () => [...view.places, ...view.cables].map(one => one.id), demands: () => [...new Set(view.demands.map(one => one.name.split("/")[0]))], domains: () => view.domains.map(one => one.name),
-      failures: () => section("failures"), component: () => section("components"), blueprint: () => section("blueprints"), campaigns: () => section("campaigns"), maintenance: () => section("maintenance"),
+      failures: () => section("failures"), ...Object.fromEntries(["placement", "max_scale", "loss_over_time"].map(type => [type, () => view.questions.filter(one => one.type === type).map(one => one.name)])),
+      ...Object.fromEntries(["failure_study", "max_scale_study", "time_study"].map(one => [one, () => section("failures")])), shared_through: () => ["start", ...(draft.value(["recipe"]) ?? []).map(one => stepOf(one).name)],
+      campaign: () => section("campaigns"), maintenance_plan: () => section("maintenance"), health_policy: () => section("health"), component: () => section("components"), blueprint: () => section("blueprints"), campaigns: () => section("campaigns"), maintenance: () => section("maintenance"),
       scale: () => view.questions.filter(one => one.type === "max_scale").map(one => one.name),
     }[spec.name];
     const { metros, dcs, ...rest } = sitesOf(view), [type] = spec.types;
@@ -62,10 +67,10 @@ export function createRecord(desk) {
 
   /** The name of a field, its control, and what else can be done with it. */
   function row(spec, path, value, set = next => put(path, next)) {
-    const node = control(spec, value, set, namesFor(spec)), unit = unitFor(spec, path), problems = desk.problems(path);
+    const one = (now, change) => control(spec, now, change, namesFor(spec)), node = desk.compare.varied(value, (now, change) => one(now, next => { if (next === undefined) desk.repaint(); else change(next); })) ?? one(value, set), unit = unitFor(spec, path), problems = desk.problems(path);
     const name = tip(element("span", { class: "name" }, spec.label), spec.about ?? "", { lines: spec.standard == null ? [] : [[words.default, String(spec.standard)]] });
     const more = value === undefined ? "" : button("⋯", event => choose(event.currentTarget, spec.label, [
-      ...spec.needed ? [] : [[words.reset, () => set(undefined)]], [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).key.range[0]))],
+      ...spec.needed ? [] : [[words.reset, () => set(undefined)]], [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).key.range[0]))], ...desk.compare.items(path, value, spec.label, spec.types),
     ]), { class: "more", "aria-label": words.more(spec.label), "aria-haspopup": "menu" });
     return element("div", { class: `prop${problems.length ? " bad" : ""}`, "data-field": path.join("/") }, name, element("div", { class: "with-unit" }, node, unit), more,
       ...problems.map(one => element("p", { class: "problem" }, one.message)));
@@ -143,6 +148,24 @@ export function createRecord(desk) {
         button(words.remove, () => { desk.edit(draft => draft.remove(path)); desk.select(null); }, { class: "danger" }))];
   }
 
+  /** The field at a path of the file, in the panel of a comparison. */
+  function fieldAt(path) {
+    const home = read().homes.find(one => one.every((step, i) => step === path[i])), at = home ? path.slice(home.length) : path, [section] = at;
+    const { fieldsOf, inside } = desk.schema, named = section === "recipe" ? text.record.step(at[1] + 1) : at[section === "network" ? 2 : 1];
+    const from = section === "recipe" ? 3 : section === "network" ? 3 : 2, record = read().value(at.slice(0, from));
+    let specs = section === "recipe" ? fieldsFor(stepOf(read().value(at.slice(0, 2))), record) : kindOf(section === "network" ? at[1] : section) ? fieldsOf(kindOf(section === "network" ? at[1] : section), record) : [], spec = null;
+    for (const step of at.slice(from)) { spec = specs.find(one => one.name === step) ?? null; specs = spec ? spec.inner ?? inside(spec) : []; }
+    const plain = { name: String(at.at(-1)), types: ["any"], allowed: [], ...spec };
+    return { at, spec: { ...plain, label: `${named}: ${spec?.label ?? text.words(plain.name)}` } };
+  }
+  const variedRow = Object.assign(path => { const { at, spec } = fieldAt(path); return row(spec, at, read().value(at)); }, { label: path => fieldAt(path).spec.label });
+
+  /** The panel of the metrics: what is measured, and the settings that this needs. */
+  function metrics() {
+    const now = read().value(["study"]) ?? {};
+    return [tip(element("h3", {}, text.outline.metrics), text.outline.tips.metrics), desk.compare.metrics(), ...now.metrics ? fields(studyFields, ["study"], now, { hide: ["vars", "metrics", "baseline"] }) : []];
+  }
+
   function buttons(path, value) {
     const [section, name] = path, draft = read(), pair = draft.pair(path), counted = !["components", "blueprints", "vars", "rules", "units"].includes(section);
     const drop = () => {
@@ -165,6 +188,7 @@ export function createRecord(desk) {
     panel(address) {
       const path = pathOf(address), [section] = path, kind = kindOf(section), draft = read();
       if (section === "recipe") return desk.schema ? step(path) : null;
+      if (section === "study") return !desk.schema ? null : path.length > 1 ? desk.compare.panel(path[2], variedRow) : metrics();
       const value = draft.value(path) ?? (draft.pair(path) || section === "units" ? {} : null);
       if (value === null || !desk.schema) return null;
       const said = section === "questions" ? words.asks[value.type] ?? text.outline[section] : text.outline[section];
