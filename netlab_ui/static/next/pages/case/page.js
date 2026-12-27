@@ -2,8 +2,9 @@
 // parts beside them all show the same time. Address: record, question, study, case or run (the failure), at (before,
 // after or an exact time of the run), event (a time of the event that before and after mean, in a run with several),
 // tab, node (its forwarding table), demand (its path, by name:number or by its name), failure_group (its elements are
-// marked), link, layer (the color of the map), loads (compute them), find (words to look for in the tables), all (every
-// demand that loses traffic), above (the address of the page above, such as a table of a study).
+// marked), link, layer (the color of the map), hide and stacked (what lies over the map, as on the page of a model),
+// loads (compute them), find (words to look for in the tables), all (every demand that loses traffic), above (the
+// address of the page above, such as a table of a study).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { readAddress } from "../../frame/address.js";
 import { openRecord } from "../../frame/record.js";
@@ -18,7 +19,7 @@ import { text } from "./text.js";
 import { createTimeline } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
-const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label })), own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "loads", "find", "all", "above"];
+const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label })), own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "hide", "stacked", "loads", "find", "all", "above"];
 
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
@@ -36,14 +37,14 @@ export const up = state => state.node || state.link ? { page: "case", state: wit
 const back = state => state.above ? readAddress(state.above) : null;
 
 /** What stays chosen on the way to the next failure. */
-const kept = ["above", "tab", "layer", "node", "link", "demand", "find", "all"];
+const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "demand", "find", "all"];
 const nameOf = causes => causes.map(one => one.ends ? text.between(...one.ends) : one.address).join(" + ");
 /** What changes in a part of a run with several events, in the order of time. */
 const eventsOf = (course, unit) => course.events.map(one => [nameOf([one]), text.changes[one.event]].filter(Boolean).join(" ")).join(", ") || text.event(time(course.start, unit));
 const place = ({ question, study, case: one, run }) => ({ question, study: study || null, case: one, run });
 
 export function mount(host, app) {
-  let known = {}, map = null, timeline = null, layerOf = null, waiting = null, typing = null, scene = null;
+  let known = {}, map = null, timeline = null, looks = {}, waiting = null, typing = null, scene = null;
   let shown = null;  // The visit of the page as it is now. What a button asks for ends with it.
 
   function clear() {
@@ -222,7 +223,8 @@ export function mount(host, app) {
     timeline?.show(onAxis(now), known.update);
     map.mark((failure.group?.wires ?? []).map(wireKey));
     map.show(drawn(moment, tab === "path" || Boolean(state.demand)));
-    layerOf = state.layer ?? null;
+    looks = { layer: state.layer ?? null, hide: state.hide ?? null, stacked: state.stacked ?? null };
+    map.overlays({ hidden: state.hide?.split(",") ?? [], stacked: state.stacked === "1" });
     map.layer(state.layer === "none" ? null : state.layer);
     map.select(state.node ? { kind: "node", address: state.node } : state.link ? wireOf(state.link) : null);
   }
@@ -260,7 +262,10 @@ export function mount(host, app) {
       const network = await visit(ask("network"));
       clear();
       Object.assign(known, { id, record, network });
-      map = createMap(element("div", {}), { view: network, onSelect: selected, onLayer: ({ color }) => { const layer = color === null ? "none" : color ?? null; if (layer !== layerOf) app.move({ layer }, { replace: true }); } });
+      map = createMap(element("div", {}), { view: network, onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
+        const next = { layer: color === null ? "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
+        if (Object.entries(next).some(([key, value]) => value !== looks[key])) app.move(next, { replace: true });
+      } });
     }
     if (known.key !== key || !isIn(chosen, known.failure.time)) {
       let failure;
