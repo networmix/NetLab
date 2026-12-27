@@ -141,6 +141,13 @@ export async function openFrame(root, { transport, files, pages }) {
       const done = await stage.show(target, async visit => {
         const made = await visit(open.get(next.id));
         const { state } = target;
+        visit.pin = change => {
+          visit.signal.throwIfAborted();
+          Object.assign(state, change);
+          followed = target.address = writeAddress(next.id, state);
+          history.replaceState(null, "", target.address);
+          if (stage.shown === target) last[next.section] = target.address;
+        };
         const showOnly = page => { for (const node of host.children) node.hidden = node !== page; };
         const problem = (...parts) => {
           target.blocked = true;
@@ -151,11 +158,7 @@ export async function openFrame(root, { transport, files, pages }) {
           if (state.record && next.section === "results") {
             const record = await visit(readRecord(files, state, visit, again));
             if (!record) { problem(element("p", {}, text.missing.file(state.record))); return; }
-            if (!state.revision) {
-              state.revision = record.revision;
-              followed = target.address = writeAddress(next.id, state);
-              history.replaceState(null, "", target.address);
-            }
+            if (!state.revision) visit.pin({ revision: record.revision });
           }
           showOnly(made.node);
           const showing = made.show(state, visit, { again });
@@ -163,8 +166,8 @@ export async function openFrame(root, { transport, files, pages }) {
           const refused = await visit(showing);
           if (refused && shown && !back) throw new Error(refused);
         } catch (error) {
-          if (error.code !== "record_changed") throw error;
-          const current = currentRecord(next.id, state);
+          if (error.code !== "record_changed" && error.code !== "comparison_changed") throw error;
+          const current = currentRecord(next.id, state, error.code === "comparison_changed");
           problem(element("p", {}, text.record.changed),
             button(text.record.current, () => go(current.page, current.state, { replace: true, again: true })));
         }

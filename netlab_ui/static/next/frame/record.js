@@ -18,6 +18,7 @@ export async function readRecord(files, state, visit, again) {
 }
 
 /** Goes to the current record. A case number only has meaning in the record it came from. */
-export function currentRecord(page, { record }) {
-  return { page: page === "case" ? "results" : page, state: { record, revision: null } };
+export function currentRecord(page, state, comparison = false) {
+  if (comparison) return { page, state: { ...state, versus_revision: null } };
+  return { page: page === "case" ? "results" : page, state: { record: state.record, revision: null } };
 }

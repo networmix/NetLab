@@ -46,6 +46,8 @@ test("links within one record keep its revision and recovery opens the current f
   }
   assert.equal(recordAddress({ record: "b.run.json" }, from).revision, undefined);
   assert.equal(recordAddress({ record: from.record, revision: "new" }, from).revision, "new");
+  const compared = { record: "study.plan.json", revision: "own", versus: "other.plan.json", versus_revision: "other" };
+  assert.deepEqual(currentRecord("study", compared, true), { page: "study", state: { ...compared, versus_revision: null } });
 });
 
 test("an opening reports the checked revision and can read the same path again", async () => {
