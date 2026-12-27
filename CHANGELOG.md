@@ -136,6 +136,9 @@ edits, each run is saved to a new directory, and time questions with
 - The local UI reads CSV, text or GML link lists into a draft. It identifies
   missing link capacities and node coordinates and reports invalid rows by line.
 
+- `netlab.cable_routes` suggests ways over laid cables between two places and
+  reports their shared cables and length evidence.
+
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.
 

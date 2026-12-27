@@ -2,6 +2,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
+from ._cable_routes import CableRoute, cable_routes
 from ._diff import diff
 from ._losses import LossBreakdown, LossRow, losses
 from ._preview import PreviewStep
@@ -56,6 +57,7 @@ except PackageNotFoundError:
 
 __all__ = [
     "Batch",
+    "CableRoute",
     "Case",
     "Delay",
     "InputError",
@@ -91,6 +93,7 @@ __all__ = [
     "Topology",
     "__version__",
     "builtin_steps",
+    "cable_routes",
     "check_row",
     "compare",
     "diff",
