@@ -580,10 +580,12 @@ A placement question has an entry in `studies` for each failure study. It states
 `verdict`, `loses_traffic`, `excuses_traffic` and `complete`, which is false if some
 cases have no answer, so that the worst case is known only among the others.
 
-If the run kept the plans of meshes, `short_plans` names the demands whose LSPs are
-planned with less than was asked for, up to five with the largest gap, and their
-`count`. This is not itself a loss. Ask for the plans with
-`outputs=StaticSelection(plan=True)`. `case.lsp_plans` then has an `LspPlan` for each
+`short_plans` names the demands whose LSPs are planned with less than was asked for.
+This is not itself a loss. It is about the case with the largest gap, `ref`, and has up
+to five demands with the largest gaps in `largest` and their number in `count`.
+`case_count` is the number of cases with such a demand. A run keeps the plans of meshes
+only with `outputs=StaticSelection(plan=True)`. Without them `recorded` is false, and
+the summary says so. `case.lsp_plans` has an `LspPlan` for each
 demand, head and tail: `requested` and `planned`, for all demands on these LSPs, and
 `lsps` and `lsps_up`, the number of LSPs and how many are up. See [how a controller lays
 LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).

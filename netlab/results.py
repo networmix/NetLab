@@ -617,6 +617,14 @@ class Case:
         return self._has_loads and (self.kind == "placement" or self.scale is not None)
 
     @property
+    def _uses_meshes(self) -> bool:
+        """Whether a demand of the question is forwarded by a mesh."""
+        if self._live is not None:
+            return any(kind == "mesh" for kind, _ in self._live.study.scopes)
+        scopes = (row["scope"] for row in self._case.get("scopes", ()))
+        return any(scope["kind"] == "mesh" for scope in scopes)
+
+    @property
     def has_delay_bounds(self) -> bool:
         return bool(self._delay_bounds)
 

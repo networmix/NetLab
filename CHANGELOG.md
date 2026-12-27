@@ -109,8 +109,9 @@ edits, each run is saved to a new directory, and time questions with
 ### Added
 
 - **Plans below the demand**: if a run keeps the plans of meshes with
-  `StaticSelection(plan=True)`, its summary names the demand whose LSPs miss the most
-  bandwidth, and `case.lsp_plans` has all of them. See [the summary of a
+  `StaticSelection(plan=True)`, its summary names the case and the demand whose LSPs miss
+  the most bandwidth, and `case.lsp_plans` has all of them. Without the plans, the
+  summary of a question with meshes says that they were not recorded. See [the summary of a
   run](docs/python.md#read-the-summary-of-a-run).
 - **Risk of a wrong forecast**: a placement with uncertain demand says in what share
   of the draws the network loses traffic, how much it loses, for each `priority` too if

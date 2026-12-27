@@ -521,4 +521,24 @@ def test_the_summary_names_the_largest_gap_of_a_plan(tmp_path):
             for p in study.judged_cases[0].lsp_plans
         ] == [("one", ("S1",), "T", 14, 13), ("two", ("S2",), "T", 8, 7)]
     plain = run(nm.read_model(path), names="fit")
-    assert answer_text(plain, "fit") == ["healthy 20 of 22 Gb/s"]
+    record = tmp_path / "plain.run.json"
+    run_jobs([ModelJob("plain", path, record, names="fit")])
+    for result in (plain, read_run(record)):
+        assert answer_text(result, "fit") == [
+            "healthy 20 of 22 Gb/s",
+            "plans of the LSPs not recorded: StaticSelection(plan=True) in outputs "
+            "shows those below demand",
+        ]
+    # With the short way cut, the other one has room for 10. The healthy case comes first.
+    document["failures"] = {"cut": {"links": "short", "effect": "down"}}
+    document["questions"]["fit"]["failures"] = "cut"
+    document["demands"]["one"]["rate"] = 12
+    path.write_text(yaml.safe_dump(document))
+    failed = run(nm.read_model(path), names="fit", outputs=selection)
+    text = answer_text(failed, "fit")[1]
+    assert text.startswith("plan below demand: one, S1 to T, ")
+    assert text.endswith(" LSPs up, case 1 (largest gap of 2)")
+    # Without meshes there is nothing to record.
+    del document["domains"]["net"]["meshes"]
+    path.write_text(yaml.safe_dump(document))
+    assert len(answer_text(run(nm.read_model(path), names="fit"), "fit")) == 1

@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from .jobs import ModelJob
     from .metrics.losses import ClassLosses, DrawShare, LimitLosses, PlacementLosses
     from .metrics.model import StaticStudy
-    from .results import Case, Delay, Outcome, Run, TimeRun
+    from .results import Case, Delay, LspPlan, Outcome, Run, TimeRun
     from .study import StudyReport
 
 _LEVEL = 0.9
@@ -595,24 +595,56 @@ def _lost(case: Case) -> Fraction:
     return _total(case.offered) - _total(case.delivered)
 
 
-def _short_plans(case: Case) -> dict:
-    """The mesh demands whose LSPs are planned with less than was asked for."""
-    if case.kind != "placement" or case.failure is not None:
-        return {"count": 0, "largest": [], "text": None}
-    short = [p for p in case.lsp_plans if p.planned.amount < p.requested.amount]
-    short.sort(key=lambda p: p.planned.amount - p.requested.amount)
-    text = None
-    if short:
-        plan = short[0]
-        planned, asked = _in_order([plan.planned.amount, plan.requested.amount], 6)
-        text = (
-            f"plan below demand: {plan.demand}, {', '.join(plan.sources)} to "
-            f"{plan.destination}, {planned} of {asked} {case.rate_unit}, "
-            f"{plan.lsps_up} of {plan.lsps} LSPs up"
+def _plan_gap(plan: LspPlan) -> Fraction:
+    return plan.requested.amount - plan.planned.amount
+
+
+def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
+    """The mesh demands whose LSPs are planned with less than was asked for.
+
+    They are those of the case with the largest gap of one plan.
+    """
+    judged = study.judged_cases
+    answered = [case for case in judged if case.failure is None and case._uses_meshes]
+    kept = [(case, plans) for case in answered if (plans := case.lsp_plans)]
+    view: dict = {
+        "recorded": bool(kept) if answered else None,
+        "case_count": 0,
+        "ref": None,
+        "count": 0,
+        "largest": [],
+        "text": None,
+    }
+    if answered and not kept:
+        view["text"] = (
+            "plans of the LSPs not recorded: StaticSelection(plan=True) in outputs "
+            "shows those below demand"
         )
-        if len(short) > 1:
-            text += f" (largest gap of {len(short)})"
+    rows = [
+        (case, short)
+        for case, plans in kept
+        if (short := [plan for plan in plans if _plan_gap(plan) > 0])
+    ]
+    if not rows:
+        return view
+    case, short = max(rows, key=lambda row: max(map(_plan_gap, row[1])))
+    short.sort(key=_plan_gap, reverse=True)
+    plan = short[0]
+    planned, asked = _in_order([plan.planned.amount, plan.requested.amount], 6)
+    text = (
+        f"plan below demand: {plan.demand}, {', '.join(plan.sources)} to "
+        f"{plan.destination}, {planned} of {asked} {case.rate_unit}, "
+        f"{plan.lsps_up} of {plan.lsps} LSPs up"
+    )
+    offset = offsets[id(case)]
+    if len(judged) > 1:
+        text += f", case {offset}"
+    if len(short) > 1:
+        text += f" (largest gap of {len(short)})"
     return {
+        **view,
+        "case_count": len(rows),
+        "ref": _case_ref(case, offset),
         "count": len(short),
         "largest": [
             {
@@ -636,7 +668,7 @@ def _placement(outcome: Outcome, report: Mapping) -> dict:
         studies.append(view)
         label = _study_label(study.name, study.state).strip()
         view["draw_losses"], lines = _draw_losses(outcome, study, report)
-        view["short_plans"] = short = _short_plans(study.judged_cases[0])
+        view["short_plans"] = short = _short_plans(study, offsets)
         lines = [line, *([short["text"]] if short["text"] else []), *lines]
         text.extend(f"{label}: {item}" if several else item for item in lines)
     drawn = drawn_text(outcome.drawn_scales)
