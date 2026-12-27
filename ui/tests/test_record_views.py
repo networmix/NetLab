@@ -516,7 +516,9 @@ def test_a_check_that_finds_the_reader_busy_leaves_the_count_of_the_other(
         assert workspace.checked_over_time({}) == {"checked": None, "runs": None}
 
 
-def test_time_proposal_compares_the_effective_yaml_model_with_the_record(tmp_path):
+def test_time_proposal_compares_the_effective_yaml_model_with_the_record(
+    tmp_path, monkeypatch
+):
     model = _time_model()
     original = yaml.safe_dump(model)
     path = tmp_path / "model.yaml"
@@ -524,6 +526,7 @@ def test_time_proposal_compares_the_effective_yaml_model_with_the_record(tmp_pat
     record = tmp_path / "r.run.json"
     run_jobs((ModelJob("r", path, record, workers=1),), inputs=(path,))
     cause = {"failure": "any", "effect": "down", "element": {"link": "one"}}
+    inspect = workspace_module.inspect
     with closing(open_workspace(tmp_path)) as workspace:
         files = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
         source = workspace.source({"id": files[path.name]})
@@ -538,55 +541,80 @@ def test_time_proposal_compares_the_effective_yaml_model_with_the_record(tmp_pat
             "name": "model",
             "record": ref,
         }
-        assert workspace.preview_over_time(request)["input_changes"] == []
-        edited = yaml.safe_dump(
-            model | {"demands": {"d": model["demands"]["d"] | {"rate": 8}}}
-        )
-        prepared = request | {"text": edited}
-        (change,) = workspace.preview_over_time(prepared)["input_changes"]
-        assert change["recorded"] == [f"sha256:{digest(original.encode())}"]
-        assert change["current"] == f"sha256:{digest(edited.encode())}"
-        assert change["basis"] == "Draft"
-        assert {
-            "kind": "demands",
-            "address": "d",
-            "status": "changed",
-            "field": "rate",
-            "before": 2,
-            "after": 8,
-        } in change["fields"]["changes"]
-        assert workspace.check_over_time(prepared)["input_changes"] == [change]
-        more = deepcopy(model)
-        more["demands"]["extra"] = {"source": "A", "destination": "B", "rate": 1}
-        more["questions"]["q"]["max_loss"] = 1
-        more["failures"]["any"]["any"] = 2
-        (notice,) = workspace.preview_over_time(
-            request | {"text": yaml.safe_dump(more)}
-        )["input_changes"]
-        assert set(notice["fields"]["counts"]) >= {"demands", "questions", "failures"}
-        added = next(
-            row for row in notice["fields"]["changes"] if row["status"] == "added"
-        )
-        assert added["kind"] == "demands"
-        assert added["after"] == {"source": "A", "destination": "B", "rate": 1}
-        extended = deepcopy(model)
         first = workspace.preview_over_time(request)
-        for item in first["changes"]:
-            section, name = item["path"]
-            extended[section][name] = item["value"]
-        for link in ("one", "two"):
-            again = request | {
-                "text": yaml.safe_dump(extended),
-                "causes": [
-                    {"failure": "any", "effect": "down", "element": {"link": link}}
-                ],
+        assert first["input_changes"] == []
+
+        # That preview and the check below go through processes of their own, as for a
+        # user. The other drafts are built here, and the record stays open for them,
+        # since most of the time is the start of processes.
+        def here(operation, *values, **options):
+            if operation != "over_time":
+                return inspect(operation, *values, **options)
+            *draft, limits = values
+            return _render(operation, (*draft, limits | {"build_timeout": None}))
+
+        close = workspace._close_run_reader
+
+        def close_refused(key=None):
+            if key is not None:
+                close(key)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(workspace_module, "inspect", here)
+            patched.setattr(workspace, "_close_run_reader", close_refused)
+            edited = yaml.safe_dump(
+                model | {"demands": {"d": model["demands"]["d"] | {"rate": 8}}}
+            )
+            prepared = request | {"text": edited}
+            (change,) = workspace.preview_over_time(prepared)["input_changes"]
+            assert change["recorded"] == [f"sha256:{digest(original.encode())}"]
+            assert change["current"] == f"sha256:{digest(edited.encode())}"
+            assert change["basis"] == "Draft"
+            assert {
+                "kind": "demands",
+                "address": "d",
+                "status": "changed",
+                "field": "rate",
+                "before": 2,
+                "after": 8,
+            } in change["fields"]["changes"]
+            assert workspace.check_over_time(prepared)["input_changes"] == [change]
+            more = deepcopy(model)
+            more["demands"]["extra"] = {"source": "A", "destination": "B", "rate": 1}
+            more["questions"]["q"]["max_loss"] = 1
+            more["failures"]["any"]["any"] = 2
+            (notice,) = workspace.preview_over_time(
+                request | {"text": yaml.safe_dump(more)}
+            )["input_changes"]
+            assert set(notice["fields"]["counts"]) >= {
+                "demands",
+                "questions",
+                "failures",
             }
-            assert workspace.preview_over_time(again)["input_changes"] == []
-        with pytest.raises(WorkspaceError, match="records changed") as error:
-            workspace.preview_over_time(request | {"record": ref | {"revision": "old"}})
-        assert error.value.code == "record_changed"
-        assert workspace.screen_inputs(ref)["changes"] == []
-        assert path.read_text() == original
+            added = next(
+                row for row in notice["fields"]["changes"] if row["status"] == "added"
+            )
+            assert added["kind"] == "demands"
+            assert added["after"] == {"source": "A", "destination": "B", "rate": 1}
+            extended = deepcopy(model)
+            for item in first["changes"]:
+                section, name = item["path"]
+                extended[section][name] = item["value"]
+            for link in ("one", "two"):
+                again = request | {
+                    "text": yaml.safe_dump(extended),
+                    "causes": [
+                        {"failure": "any", "effect": "down", "element": {"link": link}}
+                    ],
+                }
+                assert workspace.preview_over_time(again)["input_changes"] == []
+            with pytest.raises(WorkspaceError, match="records changed") as error:
+                workspace.preview_over_time(
+                    request | {"record": ref | {"revision": "old"}}
+                )
+            assert error.value.code == "record_changed"
+            assert workspace.screen_inputs(ref)["changes"] == []
+            assert path.read_text() == original
 
 
 def test_case_launch_names_changes_to_the_rest_of_a_study(tmp_path):
