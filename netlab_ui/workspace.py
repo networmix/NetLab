@@ -62,6 +62,7 @@ _PAGE = frozenset({"offset", "limit"})
 _OBJECT_OPTIONS = _PAGE | {"query", "sites", "route", "through"}
 _FACT_OPTIONS = _PAGE | {"focus"}
 _SECTION = frozenset({"section"})
+_ROUTE_ENDS = frozenset({"source", "destination"})
 
 
 def _unknown(what: str) -> WorkspaceError:
@@ -1738,6 +1739,9 @@ class Workspace:
         choices = _options(request, required | options)
         if "row" in choices:
             _index(choices["row"])
+        if operation == "preview_cable_routes":
+            for name in _ROUTE_ENDS:
+                _text(choices[name])
         values: tuple = ({**choices, "build_timeout": self._draft_seconds},)
         with self._reading(inspection) as stop:
             with self._changed:
@@ -1817,6 +1821,15 @@ class Workspace:
     def preview_facts(self, body: object) -> dict:
         return self._inspect_draft(
             body, "preview_facts", _FACT_OPTIONS | {"row"}, _SECTION
+        )
+
+    def preview_cable_routes(self, body: object, *, inspection: object = None) -> dict:
+        return self._inspect_draft(
+            body,
+            "preview_cable_routes",
+            frozenset({"row"}),
+            _ROUTE_ENDS,
+            inspection=inspection,
         )
 
     def _creation_entry(self, request: dict, kind: str) -> _Entry:

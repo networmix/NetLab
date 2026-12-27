@@ -123,6 +123,11 @@ length. It searches for the best route and for the best route that avoids each o
 its cables in turn. For each returned route, `shared[i]` lists cables that also occur
 in route `i`. The entry for the route itself is empty.
 
+For JSON, `netlab.views.cable_routes_view(model, source=..., destination=...)`
+returns the same paths in `routes`, with `exact`, `approx` and `unit` for each
+known length. The local workspace accepts the same endpoints and the draft's
+source revision, text, inputs and optional row at `POST /api/v1/preview/routes`.
+
 `topology(model, case=case)` shows how a case affects the physical network. For the
 [shared-duct example](../README.md#run-and-build-models-from-the-command-line), take the
 cut with `cut = read_run("records/shared.run.json")["duct-cut"].cases[1]` and call

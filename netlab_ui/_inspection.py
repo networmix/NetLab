@@ -37,6 +37,7 @@ _PREVIEW_PAGES = {
     "preview_objects": "objects",
     "preview_facts": "facts",
     "preview_sites": "preview_sites",
+    "preview_cable_routes": "cable_routes_view",
 }
 
 

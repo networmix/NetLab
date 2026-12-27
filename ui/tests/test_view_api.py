@@ -9,6 +9,7 @@ import yaml
 from netlab_model import build_model, read_document
 
 from netlab.views import (
+    cable_routes_view,
     facts,
     objects,
     preview_sites,
@@ -247,6 +248,44 @@ def test_draft_preview_and_pages_share_one_checked_binding(project, client):
     assert client.ok("/preview/objects", {**edited, "sites": places}) == _sdk(
         objects(model, sites=places)
     )
+
+
+def test_preview_routes_uses_draft_cable_lengths_and_checks_the_revision(
+    project, client
+):
+    path = project / "clos.yaml"
+    opened = client.ok("/source", {"id": client.files()[path.name]})
+    draft = {key: opened[key] for key in ("id", "revision", "text")}
+    pair = {"source": "row[1]", "destination": "row[2]"}
+    document = yaml.safe_load(draft["text"])
+    document["units"] = {"length": "m"}
+    document["physical"]["trunk-1"]["length"] = 400
+    document["physical"]["trunk-2"]["length"] = 600
+    edited = {**draft, "text": yaml.safe_dump(document, sort_keys=False)}
+
+    (unknown,) = client.ok("/preview/routes", {**draft, **pair})["routes"]
+    assert unknown["length"] is None
+    assert unknown["unknown"] == ["trunk-1", "trunk-2"]
+    reply = client.ok("/preview/routes", {**edited, **pair})
+    assert reply == _sdk(cable_routes_view(_model(edited["text"], path), **pair))
+    assert reply["routes"] == [
+        {
+            "cables": ["trunk-1", "trunk-2"],
+            "through": ["core"],
+            "length": {"exact": "1000/1", "approx": 1000, "unit": "m"},
+            "estimated": [],
+            "unknown": [],
+            "shared": [[]],
+        }
+    ]
+    client.refused("/preview/routes", {**edited, **pair, "source": "trunk-1"})
+    client.refused("/preview/routes", {**edited, **pair, "source": []})
+    original = path.read_bytes()
+    try:
+        path.write_bytes(original + b"\n")
+        client.refused("/preview/routes", {**edited, **pair}, 409, "conflict")
+    finally:
+        path.write_bytes(original)
 
 
 def test_binding_places_leaves_the_sdk_answer_unchanged(project):
