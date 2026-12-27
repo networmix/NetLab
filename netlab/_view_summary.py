@@ -542,14 +542,17 @@ def limit_view(limit: QuestionLimit, unit: str | None, percentile: Fraction) -> 
     }
 
 
+def _limit_amount(value: Fraction, unit: str | None) -> str:
+    return f"{_number(value)} {unit}" if unit else f"{_number(100 * value)}%"
+
+
 def limit_text(view: Mapping) -> str:
     """Name a limit by its field, its threshold and what it selects.
 
     The threshold is written in full, so that close limits read differently. A limit
     of the delay also says how much of the traffic has to arrive within it.
     """
-    value, unit = _amount(view["limit"]), view["limit"]["unit"]
-    amount = f"{_number(value)} {unit}" if unit else f"{_number(100 * value)}%"
+    amount = _limit_amount(_amount(view["limit"]), view["limit"]["unit"])
     chosen = view["demands"]
     if view["delay_percentile"] is not None:
         percent = _amount(view["delay_percentile"])
@@ -559,7 +562,12 @@ def limit_text(view: Mapping) -> str:
 
 
 def beside_limit(value: Fraction, limit: Fraction, unit: str | None) -> str:
-    """Write what a case has, with the digits that tell it from the limit."""
+    """Write what a case has, with the digits that tell it from the limit.
+
+    A value at the limit reads as the limit does, which is written in full.
+    """
+    if value == limit:
+        return _limit_amount(value, unit)
     if unit:
         return f"{_in_order([value, limit], 6)[0]} {unit}"
     return f"{_in_order([100 * value, 100 * limit, 0, 100], 6)[0]}%"

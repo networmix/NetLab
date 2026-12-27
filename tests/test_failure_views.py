@@ -1440,6 +1440,33 @@ def test_a_limit_and_the_loss_beside_it_keep_their_order(tmp_path):
     assert "max_loss_ratio 16.666666%" in said["tight"][0]
 
 
+@pytest.mark.parametrize(
+    ("bound", "limit", "text"),
+    [
+        ("max_loss_ratio", 0.0029296875, "0.29296875%"),
+        ("max_loss", 0.0029296875, "0.0029296875 Gb/s"),
+    ],
+)
+def test_a_loss_at_its_limit_reads_as_the_limit(tmp_path, bound, limit, text):
+    """The loss is 3 of 1024 parts, and in six digits it would read above the limit."""
+    source = yaml.safe_load(_CLOSE)
+    source["units"]["resolution"] = 0.0009765625
+    source["network"]["links"]["primary"]["capacity"] = 0.9970703125
+    source["network"]["links"]["spare"]["capacity"] = 0.9970703125
+    source["demands"]["users"]["rate"] = 1
+    source["questions"] = {
+        "equal": {
+            "type": "placement",
+            "demands": "users",
+            "failures": "cut",
+            bound: limit,
+        }
+    }
+    (row,) = _publish(tmp_path, source).failure("equal", case=1)["limits"]["rows"]
+    assert not row["broken"]
+    assert (row["text"], row["value"]["text"]) == (f"{bound} {text}", text)
+
+
 def test_a_kept_limit_has_the_loss_that_a_broken_one_has(tmp_path):
     """The loss is read from the record, and has to be the one that was judged."""
     source = yaml.safe_load(_CLOSE)
