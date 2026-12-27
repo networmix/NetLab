@@ -1,4 +1,4 @@
-// The world in Web Mercator: places, lines over its side, and the outline of land and states that NetLab gives.
+// The world in Web Mercator: places, the shortest lines between them, and the outline of land and states that NetLab gives.
 const world = 1000;
 export const project = ([lat, lon]) => {
   const y = Math.min(85, Math.max(-85, lat)) * Math.PI / 180;
@@ -17,12 +17,39 @@ export function sideOf(spots) {
 /** The place of x on a map that begins at a side. */
 export const onMap = (x, side) => side + ((x - side) % world + world) % world;
 
-/** A line between two points in pixels: one part, or two if the shorter way leads over the side of the map. */
-export function partsOf([ax, ay], [bx, by], left, across) {
-  if (Math.abs(bx - ax) <= across / 2) return [[ax, ay, bx, by]];
-  const shift = bx > ax ? across : -across, edge = bx > ax ? left : left + across;
-  const y = ay + (by - ay) * (edge - ax) / (bx - shift - ax || 1);
-  return [[ax, ay, edge, y], [edge + shift, y, bx, by]];
+const vector = ([lat, lon]) => {
+  const [a, b] = [lat * Math.PI / 180, lon * Math.PI / 180];
+  return [Math.cos(a) * Math.cos(b), Math.cos(a) * Math.sin(b), Math.sin(a)];
+};
+/** The shortest way over the ground between two points, as places on the map. It goes on over the date line. */
+export function arcOf(from, to) {
+  const [p, q] = [vector(from), vector(to)], angle = Math.acos(Math.min(1, Math.max(-1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2])));
+  const parts = Math.min(48, Math.max(1, Math.ceil(angle * 180 / Math.PI))), whole = Math.sin(angle), points = [project(from)];
+  for (let i = 1; i <= parts; i += 1) {
+    // Between two opposite ends of the world every way is the shortest, so the line is straight there.
+    const [m, n] = whole < 1e-9 ? [1 - i / parts, i / parts] : [Math.sin((1 - i / parts) * angle) / whole, Math.sin(i / parts * angle) / whole];
+    const [x, y, z] = [0, 1, 2].map(k => m * p[k] + n * q[k]), last = points.at(-1)[0];
+    const next = i === parts ? project(to) : project([Math.atan2(z, Math.hypot(x, y)) * 180 / Math.PI, Math.atan2(y, x) * 180 / Math.PI]);
+    points.push([next[0] + Math.round((last - next[0]) / world) * world, next[1]]);
+  }
+  return points;
+}
+
+/** The parts of an arc on a map that begins at a side. A line that leaves over one side comes in at the other. */
+export function partsOf(points, side) {
+  const turn = x => Math.floor((x - side) / world), parts = [[]];
+  let last = null;
+  for (const [x, y] of points) {
+    const now = turn(x);
+    if (last && now !== last.turn) {
+      const right = now > last.turn, edge = side + world * Math.max(now, last.turn), cut = last.y + (y - last.y) * (edge - last.x) / (x - last.x);
+      parts.at(-1).push([right ? side + world : side, cut]);
+      parts.push([[right ? side : side + world, cut]]);
+    }
+    parts.at(-1).push([x - now * world, y]);
+    last = { x, y, turn: now };
+  }
+  return parts;
 }
 
 let loading;

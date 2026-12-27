@@ -32,6 +32,10 @@
   --session: light-dark(#8c7ae0, #a497ea); --work: light-dark(#1f5d78, #6fb3d0); --automation: light-dark(#b06f00, #dfa04a);
   --detection: light-dark(#5b6b69, #93a5a2); --propagation: light-dark(#5aa9e6, #5aa9e6); --computation: light-dark(#1f5fae, #7fb0ee); --deletion: light-dark(#e3a008, #e3a008);
   --controller: light-dark(#c98bb9, #c98bb9); --install: light-dark(#00897b, #35b3a4);
+  /* A sequence from little to much, the load of a link, and the autonomous systems of a map. */
+  --step-1: light-dark(#a3bfe8, #31507f); --step-2: light-dark(#6b97d8, #4270b5); --step-3: light-dark(#3a6dbf, #6b97d8); --step-4: light-dark(#1c478f, #a3bfe8); --step-5: light-dark(#0d2857, #dbe7fa);
+  --load-1: light-dark(#a9cfc8, #2c5d56); --load-2: light-dark(#6db0a5, #3b8478); --load-3: light-dark(#2f8a7e, #5cb3a5); --load-4: light-dark(#0b5f56, #9bd8cc); --load-5: light-dark(#062f2c, #e6faf5);
+  --as-1: light-dark(#1b3bd2, #8c9dff); --as-2: light-dark(#e9a128, #e9a128); --as-3: light-dark(#b7589f, #dd84c6); --as-4: light-dark(#4b5e00, #a7c04a); --as-5: light-dark(#0cc1fd, #0cc1fd); --as-rest: light-dark(#7b8a88, #8a9896);
   font: var(--text-body)/20px system-ui, sans-serif;
   color: var(--ink);
   background: var(--paper);
