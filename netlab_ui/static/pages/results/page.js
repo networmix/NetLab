@@ -90,10 +90,10 @@ export function mount(host, app) {
   }
 
   function figures(list, units) {
-    const { after, during, convergence, excused, fullest, stretch } = list.summary, base = list.healthy?.after?.share ?? 0, one = caseWord(list.kind);
+    const { after, during, simulated, convergence, excused, fullest, stretch } = list.summary, base = list.healthy?.after?.share ?? 0, one = caseWord(list.kind);
     const loss = (id, found) => metric(id, found.most > 0 ? text.upTo(percent(found.most)) : percent(0), { below: base > 0 ? text.change(found.higher, found.lower, found.known, one) : text.lossIn(found.losing, found.known, one) });
     return element("div", { class: "figures" },
-      after ? loss("loss_after", after) : metric("loss_after", missing(list.summary)), during ? loss("loss_before", during) : list.kind === "demand" && !convergence ? "" : metric("loss_before", missingDuring(list.summary)),
+      after ? loss("loss_after", after) : metric("loss_after", missing(list.summary)), during ? loss("loss_before", during) : list.kind === "demand" && !convergence ? "" : metric("loss_before", missingDuring(list.summary)), simulated ? loss("loss_simulated", simulated) : "",
       ...convergence ? [metric("convergence", settled(convergence, units.time), { below: convergence.unfinished ? text.unfinished(convergence.unfinished) : null })] : [],
       ...base > 0 ? [metric(drawn(list.kind) ? "loss_mean_demand" : "loss_healthy", percent(base))] : [],
       ...fullest?.share != null ? [metric("utilization", text.upTo(percent(fullest.share)), { below: text.between(fullest.from, fullest.to) })] : [],
@@ -112,24 +112,27 @@ export function mount(host, app) {
       ...during > after ? [svg("line", { class: "stem", x1: at(after), x2: at(during), y1: 8, y2: 8 })] : [], ...during > 0 ? [svg("circle", { class: "dot", cx: at(during), cy: 8, r: 4 })] : []);
   }
 
+  /** A loss of a simulation, with the time at which it held. A placement has no time. */
+  const share = (loss, unit) => [percent(loss.share), ...loss.interval ? [element("small", {}, text.span(time(loss.interval.start, unit), time(loss.interval.end, unit)))] : []];
+
   function table(list, view) {
-    const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
+    const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), simulated = rows.some(row => row.simulated), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
     const most = Math.max(base, ...rows.flatMap(row => [row.after?.share ?? 0, row.during?.share ?? 0])), marks = ticks(Math.max(most, 0.001), 5).filter(one => one <= 1), end = Math.max(marks.at(-1), most);
     const line = row => {
       const link = element("a", { href: opens(list, row) }, caseName(row));
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
         ...full ? [element("td", {}, row.fullest ? text.between(row.fullest.from, row.fullest.to) : ""), element("td", { class: "number strong" }, row.fullest?.share == null ? text.unmoved : percent(row.fullest.share)),
           element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
-          : [...timed ? [element("td", { class: "number" }, row.during ? percent(row.during.share) : missingDuring(row))] : [], element("td", { class: "number strong" }, row.after ? percent(row.after.share) : missing(row)), element("td", { class: "bars" }, bar(row, base, end))]);
+          : [...timed ? [element("td", { class: "number" }, ...row.during ? share(row.during, view.units.time) : [missingDuring(row)])] : [], ...simulated ? [element("td", { class: "number" }, ...row.simulated ? share(row.simulated, view.units.time) : [missingDuring(row)])] : [], element("td", { class: "number strong" }, ...row.after ? share(row.after, view.units.time) : [missing(row)]), element("td", { class: "bars" }, bar(row, base, end))]);
       node.addEventListener("click", event => { if (event.target !== link) link.click(); });
       return node;
     };
     const scale = svg("svg", { class: "scale", "aria-hidden": "true" }, ...marks.map((one, i) => svg("text", { x: `${one / end * 100}%`, y: 12, "text-anchor": i ? i === marks.length - 1 ? "end" : "middle" : "start" }, `${Number((one * 100).toPrecision(3))}%`)));
     const heads = full ? [element("th", {}, text.fullest), element("th", { class: "number" }, metricName("utilization")), element("th", { class: "bars" })]
-      : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], element("th", { class: "number" }, metricName("loss_after")), element("th", { class: "bars" }, scale)];
+      : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], ...simulated ? [element("th", { class: "number" }, metricName("loss_simulated"))] : [], element("th", { class: "number" }, metricName("loss_after")), element("th", { class: "bars" }, scale)];
     const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, base));
     return [
-      element("table", { class: "rows losses", "aria-label": text.kinds[kindOf(view)](view.failures) }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...traffic ? [element("th", { class: "number" }, text.draw.traffic)] : [], ...heads)), element("tbody", {}, ...rows.map(line))),
+      element("div", { class: "scroll" }, element("table", { class: "rows losses", "aria-label": text.kinds[kindOf(view)](view.failures) }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...traffic ? [element("th", { class: "number" }, text.draw.traffic)] : [], ...heads)), element("tbody", {}, ...rows.map(line)))),
       rest(list, caseWord(view.kind)),
       full ? "" : element("p", { class: "key" }, ...base > 0 ? [key("common", drawn(view.kind) ? text.key.mean : text.key.healthy)] : [], key("after", text.key.after), ...more ? [key("more", text.key.more)] : [], ...timed ? [key("dot", text.key.during)] : []),
     ];

@@ -752,8 +752,9 @@ both of its ends.
 `failures()` lists the failures of a `placement` or `loss_over_time` question with the
 greatest loss first, and says what the other questions answered. `failure()` opens one of
 them and `failure_moment()` shows the network at one time. A run over time joins the case
-of a placement in which the same elements are down and the same traffic is offered, so
-that one row has the loss `during` and `after` convergence:
+of a placement if both questions offer the same by their definitions and the same elements
+fail. The demands, the seed of the draws and the time of the failure must be the same, and
+equal totals are not enough. One row then has the loss `during` and `after` convergence:
 
 ```python
 from pathlib import Path
@@ -787,6 +788,11 @@ view = explorer.failure_moment(
 assert "blackhole" in [way["outcome"] for way in view["path"]["ways"]]
 ```
 
+`after` of a joined case is the loss of the placement. `simulated` is the loss at the end
+of the run, which differs if the demand changes with time. A loss that a run answers has
+the `interval` in which it held. `ask` in `failure()` is given only if nobody simulated the
+failure and `failure_over_time()` can prepare the question.
+
 `at` is `before`, `after` or an exact time of the run such as `1/3`. A static case has
 only the first two. Of a run with several events, the time chooses the event, from its
 start until the next one begins. Paths and FIBs need `recovery`, and the places where
@@ -809,9 +815,11 @@ network: each set has the places of the `causes` that failed together.
 
 If a question draws its demand, its cases are draws. `kind` of the list is then `demand`,
 or `demand_and_failure` if some draws also have failures. `draw` of a row has the
-`number`, which is `None` for the mean demand, and the `traffic` against the mean.
+`number`, which is `None` for the mean demand, and the `traffic` against the mean, by the
+factors before the record rounds the demands.
 `demand_factors` in `failure()` has the factor of each drawn demand, those furthest from
-the mean first. `failures(query="draw 7")` finds one draw. A run over time joins only the
+the mean first. `failures(query="draw 7")` finds one draw, and so does its title, such as
+"Draw 7: B – D". A run over time joins only the
 placement case with the same draw. `standing` names the maintenance of a case, or what a
 replayed table has out of service, because neither has `causes`.
 

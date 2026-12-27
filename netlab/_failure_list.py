@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import cached_property
 from itertools import islice
-from json import dumps
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from ._question_traffic import case_failures, run_failure, same_traffic
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
 from .metrics.model import _published as published
@@ -21,16 +21,11 @@ if TYPE_CHECKING:
     from .results import Case, Leaf, Outcome, Run, TimeRun
     from .topology import Topology
 
-_KINDS = {"link": "link", "wire": "link", "node": "node"}
-_WHOLE: Mapping[str, Any] = {
-    "down": {"nodes": [], "links": [], "edges": []},
-    "drop": {"nodes": [], "links": [], "edges": []},
-    "circuits": [],
-}
-
 
 STRETCH_SHARE = 0.99
 """The share of delivered traffic whose path stretch a row states."""
+
+_KINDS = {"link": "link", "wire": "link", "node": "node"}
 
 
 class Loss(NamedTuple):
@@ -39,6 +34,9 @@ class Loss(NamedTuple):
     offered: Fraction
     lost: Fraction
     excused: Fraction
+    start: Fraction | None = None
+    end: Fraction | None = None
+    """The interval of a run over time with this loss. A placement has none."""
 
     @property
     def share(self) -> Fraction:
@@ -50,28 +48,15 @@ class Loss(NamedTuple):
             "lost": float(self.lost),
             "share": float(self.share),
             "excused": float(self.excused),
+            "interval": None
+            if self.start is None or self.end is None
+            else {"start": float(self.start), "end": float(self.end)},
         }
 
 
 def instant(value: Fraction) -> str:
     """A time as text that keeps it exact, such as ``12`` or ``1/3``."""
     return str(value)
-
-
-def _removed(case: Mapping, drained: Mapping | None, one: Failure) -> str:
-    """What is out of service. Different causes can take the same elements.
-
-    A draw of the demand is a case of its own, whatever is out of service in it.
-    """
-    held = {name: case.get(name, nothing) for name, nothing in _WHOLE.items()}
-    held["drained"] = [
-        [sorted(dumps(one, sort_keys=True) for one in names) for names in kind.values()]
-        for kind in (drained or {}).values()
-        if any(kind.values())
-    ]
-    if one.demand_factors is not None:
-        held["draw"] = [one.draw, one.demand_factors]
-    return dumps(held, sort_keys=True)
 
 
 @dataclass(eq=False)
@@ -123,20 +108,27 @@ class Followed:
 
     @property
     def during(self) -> Loss | None:
-        """The greatest loss at any moment while routes still changed."""
-        found = [
-            loss
-            for start, _, loss, _ in self.traffic
-            if self.settled is None or start < self.settled
-        ]
-        return max(found, key=lambda loss: loss.share, default=None)
+        """The greatest loss at any moment while routes still changed, with its interval."""
+        stop = self.end if self.settled is None else self.settled
+        rows = [row for row in self.traffic if row[0] < stop]
+        if not rows:
+            return None
+        worst = max(range(len(rows)), key=lambda i: rows[i][2].share)
+        loss, last = rows[worst][2], worst
+        while last + 1 < len(rows) and rows[last + 1][2] == loss:
+            last += 1
+        return loss._replace(start=rows[worst][0], end=min(rows[last][1], stop))
 
     @property
     def after(self) -> Loss | None:
-        """The loss at the end, if routes have stopped changing by then."""
+        """The loss at the end, if routes have stopped changing by then, with its interval."""
         if self.settled is None or not self.traffic:
             return None
-        return self.traffic[-1][2]
+        first, loss = len(self.traffic) - 1, self.traffic[-1][2]
+        while first and self.traffic[first - 1][2] == loss:
+            first -= 1
+        start = max(self.traffic[first][0], self.settled)
+        return loss._replace(start=start, end=self.traffic[-1][1])
 
 
 @dataclass(eq=False)
@@ -173,15 +165,6 @@ class Failure:
         return self.timed.run.occurrence
 
     @property
-    def offered(self) -> Fraction | None:
-        """The traffic that all demands offer at the start."""
-        if self.static is not None:
-            return self.static.offered
-        if self.timed is None or not self.timed.traffic:
-            return None
-        return self.timed.traffic[0][2].offered
-
-    @property
     def leaves(self) -> tuple[Leaf, ...]:
         """What each flow of the case offers and delivers."""
         assert self.case is not None
@@ -191,10 +174,17 @@ class Failure:
 
     @property
     def after(self) -> Loss | None:
-        # One run holds the loss during and after convergence in the same units, so
-        # they can be compared. The case without time stands in when there is none.
-        followed = None if self.timed is None else self.timed.after
-        return followed or self.static
+        """The loss of the case itself. Only without a placement a run answers for it."""
+        if self.static is not None or self.timed is None:
+            return self.static
+        return self.timed.after
+
+    @property
+    def simulated(self) -> Loss | None:
+        """The loss at the end of the run that stands beside a placement."""
+        if self.static is None or self.timed is None:
+            return None
+        return self.timed.after
 
     @property
     def during(self) -> Loss | None:
@@ -269,16 +259,19 @@ def _static_lists(
     assert answer is not None and outcome.q is not None
     cases, found = iter(outcome.cases), []
     for index, study in enumerate(answer["result"]["studies"]):
-        rows, removed = [], {}
+        rows, failing = [], {}
         for position, row in enumerate(study["cases"]):
             whole = position == 0 and _takes_nothing(study)
-            one = Failure(position, row["causes"], whole, next(cases))
+            one = Failure(position, row["causes"], whole, case := next(cases))
             one.static = _static_loss(row, outcome.q)
             if references is not None and one.static is not None:
                 delivered = sum(part["delivered_units"] for part in row["demands"])
                 one.stretch = path_stretch(row, references, delivered).value
             rows.append(one)
-            removed[_removed(row, study["drained"], one)] = one
+            for failure in case_failures(case):
+                failing.setdefault(failure, one)
+            if whole:
+                failing[None, ()] = one
         healthy = rows.pop(0) if rows and rows[0].healthy else None
         listed = FailureList(
             question,
@@ -290,7 +283,7 @@ def _static_lists(
             healthy,
             rows,
         )
-        found.append((listed, removed))
+        found.append((listed, failing))
     return found
 
 
@@ -367,24 +360,22 @@ def _time_lists(question: str, outcome: Outcome) -> list[FailureList]:
     return found
 
 
-def _join(listed: FailureList, removed: dict, timed: FailureList) -> bool:
-    """Give the cases of a static study the runs with the same elements down.
+def _join(listed: FailureList, failing: dict, timed: FailureList) -> bool:
+    """Give the cases of a placement the runs over time with the same failures.
 
-    Tells whether every run has found its case. The others need a list of their own.
+    The two questions offer the same by their definitions. Tells whether every run has
+    found its case. The others need a list of their own.
     """
     pairs, complete = [], True
     for one in timed.failures:
         assert one.timed is not None
         if not one.timed.one_state:
             return False
-        row = one.timed.run._row["case"]
-        if (twin := removed.get(_removed(row, row.get("drained"), one))) is None:
+        if (
+            twin := failing.get(run_failure(one.timed.run, one.timed.steps[0].causes))
+        ) is None:
             complete = False
             continue
-        # Another question can ask about other traffic. Its loss is not that of the case.
-        start = one.timed.traffic[0][2] if one.timed.traffic else None
-        if start and twin.static and start.offered != twin.static.offered:
-            return False
         pairs.append((twin, one.timed))
     # Any two questions have the network without failures in common, and it joins nothing.
     if all(twin.healthy for twin, _ in pairs):
@@ -423,11 +414,15 @@ def gather(run: Run) -> list[FailureList]:
             timed.extend(_time_lists(question, outcome))
         elif outcome.type == "placement":
             static.extend(_static_lists(question, outcome, references[question]))
-    apart = []
+    model, apart = run.model, []
     for listed in timed:
         # Of several studies with these failures, the one with the same name comes first.
         order = sorted(static, key=lambda one: one[0].name != listed.name)
-        joined = any(_join(one, removed, listed) for one, removed in order)
+        joined = any(
+            _join(one, failing, listed)
+            for one, failing in order
+            if model is not None and same_traffic(model, one.question, listed.question)
+        )
         if not joined:
             apart.append(listed)
     return [*(one for one, _ in static), *apart]

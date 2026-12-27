@@ -25,6 +25,8 @@ _MODEL = {
             "two": {"ends": ["A", "B"], "capacity": 5},
         },
     },
+    # A question over time needs these times. The case offers one only with them.
+    "rules": [{"nodes": "**", "set": {"detection_time": 1, "fib_update_time": 1}}],
     "domains": {"all": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}},
     "demands": {"d": {"source": "A", "destination": "B", "rate": 12}},
     "failures": {"any": {"links": "**", "any": 1}},

@@ -93,6 +93,12 @@ edits, each run is saved to a new directory, and time questions with
   failures, what failed in it. `RunExplorer.failures` gives them as `draw`, and `failure`
   as `demand_factors`. A replayed table and maintenance say what is out of service, and
   Run names each run by its place in the list.
+- A run over time joins the failures of a placement only if both questions offer the same
+  by their definitions. Equal totals of other demands, seeds or times joined them before,
+  and Case then showed the loss of another question. The placement keeps its own loss, and
+  the loss at the end of the simulation, `simulated`, stands beside it with its `interval`.
+  **Simulate** is offered where `failure_over_time` can prepare the question. A case is
+  also found by its title.
 - Case finds any node, place, link, cable or demand of the network. A place lists its
   nodes, a link its cables, and a cable the links that it carries.
   `RunExplorer.failure_demands` finds the demands.

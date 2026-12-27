@@ -30,6 +30,7 @@ from ._failure_list import (
     order,
     parallel_pairs,
 )
+from ._question_traffic import traffic_share
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
 from ._view_moment import Moments
@@ -50,6 +51,8 @@ from ._view_work import member_text
 from .results import Quantity, _cause_weights
 
 if TYPE_CHECKING:
+    from netlab_model import Model
+
     from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route
     from .results import Case, Leaf, Run, TimeRun
     from .topology import Topology
@@ -65,6 +68,7 @@ _ROUTES = 500
 _UPDATES = 300
 _PATHS = 64
 _FACTORS = 100
+_SIGNS = ":–+(),"
 _DRAW = re.compile(r"\bdraw\s+(\d+)\b", re.IGNORECASE)
 _FACTOR_DIGITS = 3
 
@@ -496,6 +500,8 @@ class Failures:
         self._courses: dict[tuple, Course] = {}
         self._loads: tuple[Case, dict] | None = None
         self._largest: dict[tuple[str, int], FailureList | None] = {}
+        self._shares: dict[str, Callable[[Mapping], Fraction] | None] = {}
+        self._follows_question: dict[str, bool] = {}
         self._groups: FailureGroups | None = None
 
     def _list(self, question: object, study: object) -> FailureList:
@@ -611,7 +617,7 @@ class Failures:
             losing = any(
                 loss is not None and loss.lost
                 for one in listed.rows
-                for loss in (one.after, one.during)
+                for loss in (one.after, one.during, one.simulated)
             )
             fullest = (
                 {}
@@ -672,13 +678,14 @@ class Failures:
         """The draw of the demand that a case is, and its traffic in means."""
         if one.demand_factors is None:
             return None
-        mean = None if listed.healthy is None else listed.healthy.offered
-        offered = one.offered
+        if listed.question not in self._shares:
+            self._shares[listed.question] = traffic_share(self._model, listed.question)
+        share = self._shares[listed.question]
         return {
             "number": one.draw,
             "with_failures": listed.varies != "demand",
-            "traffic": scale_quantity(offered / mean, _FACTOR_DIGITS)
-            if one.draw is not None and offered is not None and mean
+            "traffic": scale_quantity(share(one.demand_factors), _FACTOR_DIGITS)
+            if one.draw is not None and share is not None
             else None,
         }
 
@@ -715,13 +722,15 @@ class Failures:
         return _causes_text(names[:3], len(names[3:])) if names else None
 
     def _words(self, listed: FailureList, one: Failure, named: dict) -> str:
-        """The words that find a case in its list."""
+        """The words that find a case in its list, those of its title among them."""
         draw = "" if one.draw is None else f"draw {one.draw} "
         found = name_key(named["causes"][one.position]) or self._standing(listed, one)
-        return draw + (found or "no failure")
+        sets = self._sets(one)
+        more = f" or {len(sets) - 1} more" if sets else ""
+        return f"{draw}{found or 'no failure'}{more}".casefold()
 
     def _row(self, listed: FailureList, one: Failure, named: dict) -> dict:
-        after, during = one.after, one.during
+        after, during, simulated = one.after, one.during, one.simulated
         timed = one.timed
         fullest = named["fullest"]
         return {
@@ -732,8 +741,13 @@ class Failures:
             "standing": self._standing(listed, one),
             "after": None if after is None else after.view(),
             "during": None if during is None else during.view(),
+            "simulated": None if simulated is None else simulated.view(),
             "peak_share": max(
-                (_number(loss.share) for loss in (after, during) if loss is not None),
+                (
+                    _number(loss.share)
+                    for loss in (after, during, simulated)
+                    if loss is not None
+                ),
                 default=None,
             ),
             "loss_recorded": one.loss_recorded,
@@ -751,7 +765,7 @@ class Failures:
         if healthy is not None and healthy.after is not None:
             base = healthy.after.share
         view: dict[str, Any] = {}
-        for name in ("after", "during"):
+        for name in ("after", "during", "simulated"):
             shares = [
                 loss.share
                 for one in listed.rows
@@ -859,19 +873,22 @@ class Failures:
         named = self._named(listed)
         # The number of a draw is whole, so that 1 does not also find 10.
         numbers = {int(found) for found in _DRAW.findall(query)}
-        words = _DRAW.sub(" ", query).casefold().split()
+        # A title joins its names with signs of its own, such as "Draw 2: B – D".
+        words = [
+            word
+            for said in _DRAW.sub(" ", query).casefold().split()
+            if (word := said.strip(_SIGNS))
+        ]
         found = [
             one
             for one in listed.rows
             if (not numbers or {one.draw} == numbers)
-            and all(
-                word in self._words(listed, one, named).casefold() for word in words
-            )
+            and all(word in self._words(listed, one, named) for word in words)
         ]
         rest = [
             loss.share
             for one in found[limit:]
-            for loss in (one.after, one.during)
+            for loss in (one.after, one.during, one.simulated)
             if loss is not None
         ]
         view["list"] = {
@@ -920,11 +937,9 @@ class Failures:
             "stretch_share": STRETCH_SHARE,
             "source": self._source(),
             "ask": None
-            # A question over time about one failure needs a demand that is not drawn.
-            if not one.causes
-            or one.case is None
+            if one.case is None
             or one.timed is not None
-            or one.demand_factors is not None
+            or not self._follows(listed, one)
             else {"question": listed.question, "causes": self._one_set(one)},
             "row": {**row, "fullest": fullest_view(one.case, self.topology)},
             "healthy": None
@@ -977,6 +992,46 @@ class Failures:
                     ],
                 }
         return view
+
+    @property
+    def _model(self) -> Model:
+        """The model of the record. A record that answers a question has one."""
+        assert self.run.model is not None
+        return self.run.model
+
+    def _follows(self, listed: FailureList, one: Failure) -> bool:
+        """Whether ``failure_over_time`` can ask what this failure does over time.
+
+        What it refuses about the question it refuses for every case, so it is asked
+        about one case of each question.
+        """
+        from netlab_model import Refused
+
+        from ._failure_over_time import (
+            FAILURE_RULES,
+            failure_members,
+            failure_over_time,
+        )
+
+        known = self._follows_question.get(listed.question)
+        if one.healthy or not one.causes or known is False:
+            return False
+        causes = self._one_set(one)
+        try:
+            failure_members(self._model, causes)
+        except Refused:
+            return False
+        if known is None:
+            try:
+                failure_over_time(self._model, listed.question, causes)
+                known = True
+            except Refused as refused:
+                known = False
+                if any(one.rule in FAILURE_RULES for one in refused.refusals):
+                    # Another failure of this question can still be asked about.
+                    return known
+            self._follows_question[listed.question] = known
+        return known
 
     def _scale_of(self, listed: FailureList, one: Failure) -> dict | None:
         """The largest scale that fits, and the links that hold it."""

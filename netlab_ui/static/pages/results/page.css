@@ -19,6 +19,10 @@
 :is(.results, .case) .figures { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-12); margin: var(--space-3) 0 var(--space-4); }
 .find { display: flex; gap: var(--space-3); align-items: center; margin-bottom: var(--space-3); }
 .find input { width: min(320px, 100%); }
+.results .scroll { overflow-x: auto; }
+.losses .number { overflow-wrap: normal; }
+.losses .number small { display: block; white-space: nowrap; }
+.losses tr > :first-child { min-width: 88px; }
 .losses .bars { width: 45%; padding-right: 0; }
 .losses tbody :is(th, td) { vertical-align: middle; }
 .bar, .scale { display: block; width: 100%; height: 16px; overflow: visible; }

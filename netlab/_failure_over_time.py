@@ -8,6 +8,7 @@ from fractions import Fraction
 from math import ceil, isfinite
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
+from ._question_traffic import same_traffic
 from .simulation import _make_controller
 
 if TYPE_CHECKING:
@@ -19,6 +20,9 @@ if TYPE_CHECKING:
         Table,
         TimedFault,
     )
+
+FAILURE_RULES = ("invalid-failure", "unknown-element", "ambiguous-failure")
+"""The rules by which one failure of a question is refused, and not the question."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +112,16 @@ def _one_failure(cause: Mapping[str, object], model: Model) -> dict:
         elif len(rows) != 1:
             _refuse("ambiguous-failure", f"Name both ends of {name!r}", name)
     return failure
+
+
+def failure_members(model: Model, causes: Sequence[Mapping[str, object]]) -> list[dict]:
+    """The failures that take down the causes of one case, as a file writes them."""
+    members: list[dict] = []
+    for cause in causes:
+        member = _one_failure(cause, model)
+        if member not in members:
+            members.append(member)
+    return members
 
 
 def _free_name(section: Mapping[str, object], prefix: str) -> str:
@@ -395,6 +409,7 @@ def failure_over_time(
         ask,
         build_model,
         model_document,
+        planned_demands,
         resolved_network,
     )
 
@@ -432,6 +447,14 @@ def failure_over_time(
         _refuse(
             "not-implemented", "A time question has no placement scale field", question
         )
+    planned = planned_demands(model, question).demands
+    if planned.drawn_scales or planned.profiles:
+        _refuse(
+            "not-implemented",
+            "A fixed static case needs constant, undrawn demand",
+            question,
+        )
+    members = failure_members(model, causes)
 
     document: dict = model_document(model)
     questions, failures = (
@@ -462,11 +485,6 @@ def failure_over_time(
     prefix = question.replace("/", "-")
     failure_name = _free_name(failures, f"{prefix}-case")
     question_name = _free_name(questions, f"{prefix}-over-time")
-    members = []
-    for cause in causes:
-        member = _one_failure(cause, model)
-        if member not in members:
-            members.append(member)
     failure = {"modes": [{"weight": 1, "failures": members}]}
     written_horizon = None if horizon is None else _plain_number(horizon)
     timed = {
@@ -494,12 +512,6 @@ def failure_over_time(
         spf_changes.append(Change("domains", name, "changed", field="spf_delay"))
     prepared = ask(build_model(document), question_name)
     assert prepared.time is not None
-    if prepared.demands.drawn_scales or prepared.demands.profiles:
-        _refuse(
-            "not-implemented",
-            "A fixed static case needs constant, undrawn demand",
-            question,
-        )
     if set(map(int, prepared.demands.rows)) != wanted:
         _refuse(
             "invalid-question",
@@ -529,12 +541,10 @@ def failure_over_time(
             continue
         assert old.time is not None
         if (
-            set(map(int, old.demands.rows)) == wanted
+            same_traffic(lookup, question, other)
             and _failure_key(old) == expected
             and (horizon is None or old.time.horizon == prepared.time.horizon)
         ):
-            if old.demands.drawn_scales or old.demands.profiles:
-                continue
             times = _times(old, missing_spf=missing_spf)
             return TimeQuestion(
                 other,

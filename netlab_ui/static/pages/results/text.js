@@ -13,7 +13,7 @@ export const text = {
   or: " or ", others: n => `${n} more`, healthy: "No failure", scale: (factor, fit) => `No failure, traffic ${fit === "at_least" ? "at least " : ""}${factor}`, upTo: value => `up to ${value}`, lossIn: (n, all, one) => `in ${n} of ${many(all, one)}`,
   one: { failure: "failure", draw: "draw" },
   change: (more, less, all, one) => `higher in ${more}, lower in ${less} of ${many(all, one)}`,
-  unfinished: n => `${many(n, "run")} ended earlier`, notTimed: "Not simulated", notRecorded: "Not recorded", unsettled: "longer than simulated", unmoved: "–",
+  unfinished: n => `${many(n, "run")} ended earlier`, notTimed: "Not simulated", notRecorded: "Not recorded", unsettled: "longer than simulated", unmoved: "–", span: (from, to) => `${from} to ${to}`,
   loss: (after, during) => during === null ? `${after} lost` : `${after} lost, ${during} during convergence`,
   moving: (during, time) => `${during} lost during convergence, ${time}`,
   key: { healthy: "without failures", mean: "at mean demand", after: "after convergence", more: "added by rerouting", during: "during convergence" },

@@ -19,7 +19,7 @@ export const text = {
   },
   rank: (at, all) => `${at} of ${all}`, previous: one => `Previous ${one}`, next: one => `Next ${one}`,
   when: { title: "Time", before: "Before failure", mean: "Mean demand", draw: "This draw", during: "During convergence", after: "After convergence" },
-  earlier: "Earlier", later: "Later", unfinished: "longer than simulated", notTimed: "Not simulated", notRecorded: "Not recorded", unmoved: "–",
+  earlier: "Earlier", later: "Later", unfinished: "longer than simulated", notTimed: "Not simulated", notRecorded: "Not recorded", unmoved: "–", span: (from, to) => `${from} to ${to}`,
   times: value => `${Number(Number(value).toPrecision(3))}×`, at: (name, when) => `${name}, ${when}`,
   find: "Find", found: n => many(n, "row"), nothing: "Nothing found", all: "Show all",
   history: { title: n => `Events (${n})`, name: "Events", first: n => `First ${n}` },

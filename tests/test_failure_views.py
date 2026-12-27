@@ -6,8 +6,17 @@ from pathlib import Path
 
 import pytest
 import yaml
+from netlab_model import Refused, TimeCaseResolver, ask
 
-from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run_jobs
+from netlab import (
+    ModelJob,
+    StaticSelection,
+    TimeSelection,
+    failure_over_time,
+    read_run,
+    run_jobs,
+)
+from netlab._question_traffic import traffic_of
 from netlab._screen_data import pack_summary, summarize, unpack_summary
 from netlab._screen_groups import FailureGroups
 from netlab.views import RunExplorer
@@ -973,6 +982,209 @@ def test_a_draw_joins_only_the_run_with_the_same_demand(tmp_path):
         run = explorer.failure("static", case=row["case"])["time"]["run"]
         same = explorer.failure("same", run=run)
         assert same["row"]["draw"]["number"] == row["draw"]["number"]
+
+
+_CUT = {"cut": {"links": "bd"}}
+
+
+def _asked(folder, demands, questions, **selection):
+    """Records of a cut of BD, with the demands and questions given."""
+    model = yaml.safe_load(_MODEL)
+    model |= {"demands": demands, "failures": _CUT, "questions": questions}
+    return _publish(folder, model, **selection)
+
+
+def _joined(explorer):
+    return {
+        one["question"]: one["time_questions"] for one in explorer.failures()["lists"]
+    }
+
+
+@pytest.mark.parametrize("other", [{"destination": "B"}, {"priority": 1}])
+def test_equal_totals_of_other_demands_do_not_join_two_questions(tmp_path, other):
+    left = {"source": "A", "destination": "D", "rate": 12}
+    explorer = _asked(
+        tmp_path,
+        {"left": left, "right": left | other},
+        {
+            "static": {"type": "placement", "demands": "left", "failures": "cut"},
+            "other": {
+                "type": "loss_over_time",
+                "demands": "right",
+                "failures": "cut",
+                "horizon": 20,
+            },
+        },
+        **_ALL,
+    )
+    assert _joined(explorer) == {"static": [], "other": ["other"]}
+    one = explorer.failure("static")
+    # C has room for 6 of the 12. The demand to B loses only 2 of 12.
+    assert one["row"]["after"]["share"] == 0.5
+    assert one["time"] is None and one["ask"]["question"] == "static"
+
+
+@pytest.mark.parametrize("change", [{"seed": 4}, {"demands": ["big", "side"]}])
+def test_a_draw_joins_by_its_definition_and_not_by_its_factor(tmp_path, change):
+    # So small a sigma gives every draw of every seed the factor 1.
+    scale = {"mean": 1, "distribution": "lognormal", "sigma": 1e-20}
+    big = {"source": "A", "destination": "D", "rate": 8, "scale": scale}
+    # Without the traffic of the runs, no sum can tell these questions apart.
+    demands = {"big": big, "side": {"source": "A", "destination": "C", "rate": 5}}
+    drawn = {"demands": "big", "failures": "cut", "iterations": 3, "seed": 3}
+    timed = drawn | {"type": "loss_over_time", "horizon": 20}
+    explorer = _asked(
+        tmp_path,
+        demands,
+        {
+            "static": drawn | {"type": "placement"},
+            "same": timed,
+            "other": timed | change,
+        },
+    )
+    assert _joined(explorer) == {"static": ["same"], "other": ["other"]}
+
+
+def test_the_placement_keeps_its_loss_beside_a_demand_that_changes(tmp_path):
+    scale = {"values": [1, 2], "every": 5}
+    explorer = _asked(
+        tmp_path,
+        {"big": {"source": "A", "destination": "D", "rate": 8, "scale": scale}},
+        {
+            "start": {
+                "type": "placement",
+                "demands": "big",
+                "failures": "cut",
+                "at": 0,
+            },
+            "later": {
+                "type": "placement",
+                "demands": "big",
+                "failures": "cut",
+                "at": 6,
+            },
+            "timed": {
+                "type": "loss_over_time",
+                "demands": "big",
+                "failures": "cut",
+                "horizon": 9,
+            },
+        },
+        **_ALL,
+    )
+    # The failure begins at 0, and so does only the first placement.
+    assert _joined(explorer) == {"start": ["timed"], "later": []}
+    row = explorer.failure("start")["row"]
+    assert (row["after"]["share"], row["after"]["interval"]) == (0.25, None)
+    assert row["during"]["interval"] == {"start": 0, "end": 3}
+    # From 5 s on the demand is 16, and C still has room for 6.
+    assert row["simulated"]["share"] == 0.625
+    assert row["simulated"]["interval"] == {"start": 5, "end": 9}
+    lists = {one["question"]: one for one in explorer.failures()["lists"]}
+    summary = lists["start"]["summary"]
+    assert (summary["after"]["most"], summary["simulated"]["most"]) == (0.25, 0.625)
+    # Without a placement, the run itself answers for the end.
+    alone = explorer.failure("later")["row"]
+    assert (alone["after"]["share"], alone["simulated"]) == (0.625, None)
+
+
+def test_a_simulation_is_offered_only_where_it_can_be_asked(tmp_path):
+    big = {"source": "A", "destination": "D", "rate": 8}
+    later = big | {"scale": {"values": [1, 2], "every": 5}}
+    asked = {"type": "placement", "demands": "big", "failures": "cut"}
+    explorer = _asked(
+        tmp_path,
+        {"big": big, "later": later, "drawn": big | {"scale": _DRAWN}},
+        {
+            "yes": asked,
+            "sampled": asked | {"iterations": 4, "seed": 3},
+            "scaled": asked | {"scale": 2},
+            "instant": asked | {"demands": "later", "at": 6},
+            "drawn": asked | {"demands": "drawn", "iterations": 4, "seed": 3},
+        },
+    )
+    offered = {}
+    for question, outcome in explorer._run.items():
+        case = next(one for one in outcome.cases if one.causes)
+        try:
+            failure_over_time(explorer._run.model, question, case.causes)
+            accepted = True
+        except Refused:
+            accepted = False
+        view = explorer.failure(question, case=case.index)
+        offered[question] = view["ask"] is not None
+        assert offered[question] == accepted
+    assert [name for name, said in offered.items() if said] == ["sampled", "yes"]
+
+
+def test_the_answer_of_a_gate_is_not_that_of_the_question(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["demands"]["big"]["scale"] = _DRAWN
+    drawn = {"demands": "big", "iterations": 4, "seed": 3}
+    timed = drawn | {"type": "loss_over_time", "horizon": 40}
+    model["maintenance"] = {
+        "work": {
+            "select": {"links": "ac"},
+            "duration": 5,
+            "phases": [{"effect": "down"}],
+            "gate": ["safe"],
+        }
+    }
+    model["questions"] = {
+        "safe": {
+            "questions": {"static": drawn | {"type": "placement", "max_loss": 100}}
+        },
+        "same": timed,
+        "worked": timed | {"maintenance": ["work"]},
+    }
+    explorer = _publish(tmp_path, model, **_ALL)
+    # The gate asks the same definition on the state of a run and draws other demand.
+    model, name = explorer._run.model, "safe/static"
+    static = ask(model, name).studies[0].demand_factors
+    gate = ask(model, name, base=TimeCaseResolver(model).resolve(()))
+    assert gate.studies[0].demand_factors != static
+    joined = _joined(explorer)
+    assert joined == {name: ["same"], "worked": ["worked"]}
+    assert traffic_of(model, "worked") is None
+    for row in explorer.failures(question=name)["list"]["rows"]:
+        (said,) = static[row["draw"]["number"] + 1]
+        assert row["draw"]["traffic"]["approx"] == pytest.approx(float(said), rel=0.01)
+
+
+def test_the_traffic_of_a_draw_is_its_factor_and_not_a_rounded_volume(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["units"]["resolution"] = 1
+    model["demands"]["big"] |= {"rate": 1, "scale": _DRAWN}
+    drawn = {"demands": "big", "iterations": 4, "seed": 3}
+    model["questions"] = {
+        "static": drawn | {"type": "placement"},
+        "timed": drawn | {"type": "loss_over_time", "horizon": 20, "seed": 4},
+    }
+    # Runs without their traffic know the factor too.
+    explorer = _publish(tmp_path, model)
+    for question in ("static", "timed"):
+        rows = explorer.failures(question=question)["list"]["rows"]
+        assert len({row["draw"]["traffic"]["text"] for row in rows}) == 4
+        for row in rows:
+            address = {"case" if question == "static" else "run": row["case"]}
+            view = explorer.failure(question, **address)
+            (factor,) = view["demand_factors"]["rows"]
+            assert factor["factor"] == row["draw"]["traffic"]
+
+
+def test_a_case_is_found_by_the_title_that_the_page_shows(tmp_path):
+    explorer = _drawn(
+        tmp_path, {"type": "placement", "demands": "big", "failures": "mode"}
+    )
+    rows = explorer.failures()["list"]["rows"]
+    failed = next(row for row in rows if row["causes"])
+    whole = next(row for row in rows if not row["causes"])
+    for row, name in ((failed, "B – D"), (whole, "No failure")):
+        title = f"Draw {row['draw']['number']}: {name}"
+        found = explorer.failures(query=title)["list"]["rows"]
+        assert [one["case"] for one in found] == [row["case"]]
+    wrong = f"Draw {whole['draw']['number']}: B – D"
+    assert explorer.failures(query=wrong)["list"]["rows"] == []
 
 
 _REPLAY = """

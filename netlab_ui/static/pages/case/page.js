@@ -111,7 +111,8 @@ export function mount(host, app) {
     if (healthy) return "before";
     // A run that ended before convergence has nothing after it.
     if (course && course.settled === null) return row.during?.lost > 0 ? worst() : instants().at(-1).exact;
-    if (!course || row.after?.lost > 0) return row.after ? "after" : worst();
+    const last = row.simulated ?? row.after;
+    if (!course || last?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
   }
   const worst = () => known.failure.time.worst_at ?? instants()[0].exact;
@@ -171,16 +172,18 @@ export function mount(host, app) {
   const results = () => known.failure.scale ? { page: "results", state: { record: app.state.record } } : several() || app.state.run !== undefined && app.state.at ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
 
   function figures() {
-    const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, settled, fullest, stretch, loss_recorded: recorded } = row;
+    const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, simulated, settled, fullest, stretch, loss_recorded: recorded } = row, last = simulated ?? after;
+    const span = loss => loss?.interval ? { below: text.span(time(loss.interval.start, units.time), time(loss.interval.end, units.time)) } : {};
     // The placement answers for the network after convergence, whatever time is shown.
     const placed = [full(fullest, course), stretch ? metric("case_stretch", text.times(stretch), { share: known.failure.stretch_share, below: course ? text.when.after : null }) : ""];
     const least = row.draw ? "loss_mean_demand" : "loss_healthy";
     if (whole) return element("div", { class: "figures" }, metric(least, after ? percent(after.share) : text.notRecorded), ...placed);
-    return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
-      stands() && !course ? "" : metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: known.follow = button(text.simulate.run, follow) } : {}),
+    return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded, span(after)),
+      stands() && !course ? "" : metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: known.follow = button(text.simulate.run, follow) } : span(during)),
+      simulated ? metric("loss_simulated", percent(simulated.share), span(simulated)) : "",
       course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.duration, units.time)) }) : "", base > 0 ? metric(least, percent(base)) : "",
       // While traffic is still lost at the end, the volume only tells how long the simulation is.
-      course?.volume > 0 && !(after?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", ...placed);
+      course?.volume > 0 && !(last?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", ...placed);
   }
   /** Asks for the question over time about this failure, and shows it before anything is written. */
   function follow() {
