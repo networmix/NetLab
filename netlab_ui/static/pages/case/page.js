@@ -8,6 +8,7 @@
 // address of the page above, such as a table of a study).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { readAddress } from "../../frame/address.js";
+import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
@@ -268,7 +269,7 @@ export function mount(host, app) {
     known.now = now;
     known.update = failure.time?.last_updates.find(one => moment.path && leafKey(one.leaf) === leafKey(moment.path.leaf)) ?? null;
     keepFocus(host, () => {
-      scene.top.replaceChildren(...head(), figures());
+      scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures());
       scene.phases.replaceChildren(phases(now));
       scene.parts.replaceChildren(tabs(app, "case", list, { label: text.parts }));
       scene.panel.replaceChildren(...panel(state, now));
@@ -316,13 +317,19 @@ export function mount(host, app) {
     // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
     waits(Boolean(known.key) && known.key !== key);
     clearTimeout(waiting);
-    if (!record || !question || Object.values(one).some(Number.isNaN)) {
+    const empty = notice => {
       clear();
-      host.replaceChildren(upLink(app, { page: "results", state: without(state, "case", "run", ...own) }, text.scale.back), element("p", { class: "empty" }, text.none));
-      return;
-    }
+      host.replaceChildren(upLink(app, { page: "results", state: without(state, "case", "run", ...own) }, text.scale.back),
+        notice ? recordNotice(app, notice) : element("p", { class: "empty" }, text.none));
+    };
+    if (!record) { empty(null); return; }
     const { id, revision } = visit.record;
     if (record !== known.record || revision !== known.revision) { clear(); host.replaceChildren(); }
+    const notice = known.id === id ? known.notice : await visit(recordStatus(visit));
+    if (notice?.empty || !question || Object.values(one).some(Number.isNaN)) {
+      empty(notice);
+      return;
+    }
     const ask = (view, more) => visit.request("/screens/record", { id, revision, view, ...more });
     const named = { question, study, ...one };
     const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
@@ -330,7 +337,7 @@ export function mount(host, app) {
     if (known.id !== id || known.revision !== revision) {
       const network = await visit(ask("network"));
       clear();
-      Object.assign(known, { id, record, network, revision });
+      Object.assign(known, { id, record, network, revision, notice });
       map = createMap(element("div", {}), { view: network, onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
         const next = { layer: color === null ? "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
         if (Object.entries(next).some(([key, value]) => value !== looks[key])) app.move(next, { replace: true });

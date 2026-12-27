@@ -3,6 +3,7 @@
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
 import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
+import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { tableAddress } from "../tables/page.js";
@@ -68,6 +69,12 @@ export function mount(host, app) {
     if (!state.record) { await visit(current(title, visit)); return; }
     const { files } = await visit.request("/results", {});
     if (followPlan(state, files)) return;
+    const notice = await visit(recordStatus(visit));
+    if (notice?.empty) {
+      drawn = null;
+      host.replaceChildren(...title, recordNotice(app, notice));
+      return;
+    }
     const plan_revision = visit.record.kind === "plan" ? visit.record.revision : undefined;
     const query = { ...asked(state), plan_revision };
     const beside = files.find(one => one.name === state.versus);
@@ -113,7 +120,8 @@ export function mount(host, app) {
     const view = { overview, loss, growth, distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }) })] }[tab];
     return [...title, element("div", { class: "choices" }, element("p", { role: "status", "aria-label": text.progress }, said, waiting && tab === "overview" ? ` · ${text.readingOther}` : ""), ...pickers()),
-      answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "", nav, ...variants.length ? view() : []];
+      answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "", nav,
+      recordNotices(app, answer.record_notices), ...variants.length ? view() : []];
 
     function pickers() {
       const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], base ? written(base.variant) : "");

@@ -2,6 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTransport } from "../../netlab_ui/static/transport.js";
 
+test("the transport keeps an unexpected response body with its status and reason", async t => {
+  const body = '{"error":{"code":"invalid","message":"The preview request has no text"},"detail":"extra"}';
+  globalThis.window = { location: { origin: "http://127.0.0.1" } };
+  t.after(() => { delete globalThis.window; });
+  t.mock.method(globalThis, "fetch", () => new Response(body, { status: 400 }));
+  const transport = createTransport("test-token");
+  await assert.rejects(transport.request("/preview/drawing", {}), {
+    status: 400, message: "The preview request has no text", code: "invalid", body,
+  });
+});
+
 test("a save without a check does not wait for the reader", async (t) => {
   const reading = Promise.withResolvers(), paths = [];
   globalThis.window = { location: { origin: "http://127.0.0.1" } };

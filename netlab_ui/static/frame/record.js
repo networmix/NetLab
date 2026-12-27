@@ -128,3 +128,36 @@ export function createInputVersions(replaced) {
 
   return { root, clear, read };
 }
+
+/** The notice about the run itself, regardless of the kind of answer a page reads. */
+export async function recordStatus(visit) {
+  const file = visit.record;
+  if (file?.kind !== "run") return null;
+  const { notice } = await visit.request("/screens/record", { id: file.id, revision: file.revision, view: "record_status" });
+  return notice;
+}
+
+export function recordNotice(app, notice) {
+  if (!notice) return "";
+  const words = text.record;
+  const model = (file, state, label) => element("a", { href: app.href("model", { file, ...state }) }, label);
+  const issues = notice.issues.map(one => element("li", {}, one.message ?? one.rule,
+    ...(one.places ?? []).filter(place => place.file).flatMap(({ file, line, column }) => [" ",
+      line > 0 ? model(file, { left: "yaml", line, column }, words.line(file, line)) : model(file, {}, file),
+    ])));
+  const source = notice.no_questions
+    ? notice.source ? model(notice.source, { left: "outline", focus: "questions" }, words.addQuestion) : words.whereToAdd
+    : notice.source && model(notice.source, {}, words.model);
+  return element("section", { class: "run-status-notice" },
+    notice.row ? element("h3", {}, notice.row) : "",
+    element("p", { role: "status" }, notice.no_questions ? words.noQuestions : words.status[notice.status] ?? notice.status),
+    issues.length ? element("ul", {}, ...issues) : "",
+    source ? element("p", {}, source) : "");
+}
+
+export function recordNotices(app, notices) {
+  if (!notices) return "";
+  return element("div", {},
+    ...notices.rows.map(notice => recordNotice(app, notice)),
+    notices.total > notices.rows.length ? element("p", {}, text.record.more(notices.rows.length, notices.total)) : "");
+}
