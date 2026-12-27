@@ -40,40 +40,60 @@ export function jobMessage(job, found) {
  */
 export function createJobs({ request, stream }, job, { onChange, onRecord, onEnd, onLost, wait = pause }) {
   let known = null, wanted = null;  // The run whose first record was told, and the row that it is about.
+  let watching = new AbortController();
   const record = () => job.rows.find(row => row.record && (wanted === null || row.name === wanted))?.record.path;
 
-  async function accept(next) {
-    if (job && (next.id !== job.id || next.revision < job.revision)) return;
+  async function accept(next, signal) {
+    if (signal.aborted || next.id !== job?.id || next.revision < job.revision) return;
     job = next;
-    if (known !== job.id && record()) { known = job.id; await onRecord(record(), job); }
-    onChange();
+    if (known !== job.id && record()) { known = job.id; await onRecord(record(), job, signal); }
+    if (!signal.aborted) onChange();
   }
 
-  async function follow() {
+  async function follow(signal) {
+    if (signal.aborted) return;
     const { id } = job;
-    for (let left = tries; left && active(job) && job.id === id; left -= 1) {
+    for (let left = tries; left && active(job) && !signal.aborted; left -= 1) {
       try {
-        for await (const next of stream(`/jobs/${encodeURIComponent(id)}/events`)) { left = tries; await accept(next); }
+        for await (const next of stream(`/jobs/${encodeURIComponent(id)}/events`, { signal })) {
+          if (signal.aborted) return;
+          left = tries;
+          await accept(next, signal);
+        }
       } catch { /* The next try tells whether the server is there. */ }
-      if (active(job)) await new Promise(done => { setTimeout(done, wait); });
+      if (active(job) && !signal.aborted) await new Promise(done => { setTimeout(done, wait); });
     }
-    if (job.id !== id) return;
-    if (active(job)) onLost(follow); else onEnd(job);
+    if (signal.aborted) return;
+    if (active(job)) onLost(() => follow(signal)); else onEnd(job);
   }
-  if (active(job)) follow();
+
+  function replace(next, row = null) {
+    watching.abort();
+    watching = new AbortController();
+    job = next;
+    known = null;
+    wanted = row;
+    onChange();
+    if (active(job)) follow(watching.signal);
+    else if (job) onEnd(job);
+  }
+  if (active(job)) follow(watching.signal);
 
   return {
     get running() { return active(job); },
     get stopping() { return job?.status === "cancelling"; },
     /** How many runs have finished, and how many there are. */
     get progress() { return [job.rows.filter(row => row.state === "published").length, job.rows.length]; },
+    /** Takes the run of a newly opened project, including one that has already finished. */
+    replace: next => replace(next),
     /** Starts the run of a saved file: { model: … } or { study: … }. `row` is the only one whose record is told. */
     async start(body, row = null) {
-      wanted = row;
-      job = await request("/jobs", body);
-      onChange();
-      follow();
+      const { signal } = watching, next = await request("/jobs", body);
+      if (!signal.aborted) replace(next, row);
     },
-    async stop() { await accept(await request(`/jobs/${encodeURIComponent(job.id)}/cancel`, {})); },
+    async stop() {
+      const { signal } = watching;
+      await accept(await request(`/jobs/${encodeURIComponent(job.id)}/cancel`, {}), signal);
+    },
   };
 }

@@ -19,6 +19,13 @@ export function createStage(request, changed) {
     get opening() { return opening; },
     /** Whether the actions of the page are about what it shows. */
     get usable() { return usable; },
+    /** A project switch ends both the shown file and the one that was being read. */
+    clear() {
+      visit.end();
+      place.abort();
+      shown = wanted = null;
+      usable = opening = false;
+    },
     /**
      * Shows a target with `draw(visit)`. One that `covers` puts another file or page on the screen, and it counts from
      * the moment when `visit.opened()` says that its file has been read, or when it is drawn. Resolves to false when

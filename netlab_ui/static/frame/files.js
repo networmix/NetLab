@@ -8,12 +8,20 @@ export function fileAddress(kind, name) {
 
 export function createFiles(transport, project) {
   let record = null;  // The record that the server has read last.
+  let lifetime = new AbortController();
   const known = path => project.inventory.find(one => one.name === path);
-  const open = async (body, visit) => project = await visit.request("/open", body);
+  async function readProject(path, body, visit) {
+    const { signal } = lifetime, found = await visit.request(path, body);
+    signal.throwIfAborted();
+    if (found) project = found;
+    return found;
+  }
+  const open = (body, visit) => readProject("/open", body, visit);
   const named = (name, kind) => project.files.find(one => one.name === name && (one.kind === "folder") === kind);
 
   return {
     get project() { return project; },
+    get signal() { return lifetime.signal; },
     /** The path in the project of a file of the shown folder. */
     pathOf: file => project.inventory.find(one => one.id === file.id)?.name ?? file.name,
     /** The files in the folder of a file, or those of the shown folder for a model that has no file yet. */
@@ -25,30 +33,37 @@ export function createFiles(transport, project) {
     },
     /** Reads the shown folder again. */
     async refresh(visit) {
-      project = await visit.request("/files", {});
+      await readProject("/files", {}, visit);
       record = null;
     },
     /** Shows a folder. */
     open: (id, visit) => open({ id }, visit),
     /** The checked record or plan at this path, with the revision of the answer. */
     async openRecord(path, visit, { expected, again } = {}) {
+      const { signal } = lifetime;
       try {
         const found = await visit(this.find(path, visit, { again }));
+        signal.throwIfAborted();
         if (!found || !["run", "plan"].includes(found.kind)) return null;
         if (again || found.id !== record?.id || expected && expected !== record.revision) {
           const answer = await visit(open({ id: found.id }, visit));
+          signal.throwIfAborted();
           record = { ...found, revision: answer.record_revision };
         }
         return record;
       } catch (error) {
+        signal.throwIfAborted();
         if (error.code !== "not_found") throw error;
         if (record?.name === path) record = null;
         return null;
       }
     },
-    /** Opens an example. The server then has another project, so its answer counts even when the person has gone on. */
+    /** Opens an example and ends outstanding reads of the previous project. */
     async openExample(id) {
-      project = await transport.request("/open", { example: id });
+      const opened = await transport.request("/open", { example: id });
+      lifetime.abort();
+      lifetime = new AbortController();
+      project = opened;
       record = null;
       return project;
     },
@@ -72,9 +87,8 @@ export function createFiles(transport, project) {
         if (files.length) return files[0];
       }
       if (related) {
-        const opened = await visit.request("/related", { name: path });
+        const opened = await readProject("/related", { name: path }, visit);
         if (!opened) return null;
-        project = opened;
         return known(path) ?? null;
       }
       if (path === "plan.json" || path.endsWith("/plan.json") || path.endsWith(".plan.json")) {

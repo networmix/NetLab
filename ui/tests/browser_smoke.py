@@ -1906,6 +1906,53 @@ def check_launch(browser: Browser | BrowserType, entrypoint: Path, root: Path) -
     print("PASS netlab ui opens a folder, model, record and plan at /", flush=True)
 
 
+def check_project_notices(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    held: list[Route] = []
+    holding = False
+
+    def hold_events(route: Route) -> None:
+        if holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    for width in WIDTHS:
+        with workspace(browser, entrypoint, root / f"project-notices-{width}") as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            banner = page.locator("div.notice")
+            results = banner.get_by_role("button", name="Open the results")
+            expect(banner).to_contain_text("The run has finished.", timeout=JOB_WAIT)
+            expect(results).to_be_visible()
+
+            events = "**/api/v1/jobs/*/events"
+            holding = True
+            page.route(events, hold_events)
+            page.locator("button[data-action=file]").click()
+            with page.expect_response(
+                lambda reply: reply.url.endswith("/api/v1/open")
+            ) as opened:
+                page.get_by_role("menuitem", name="Timed outage", exact=True).click()
+            job = opened.value.json()["job"]
+            record = job["rows"][0]["id"]
+            expect(page.locator("button[data-action=file]")).to_have_attribute(
+                "title", "timed_outage.yaml", timeout=JOB_WAIT
+            )
+            if job["status"] == "running":
+                expect(banner).to_be_hidden()
+            holding = False
+            while held:
+                held.pop(0).continue_()
+            expect(banner).to_contain_text("The run has finished.", timeout=JOB_WAIT)
+            results.click()
+            expect(page).to_have_url(re.compile(rf"record={re.escape(record)}(?:&|$)"))
+            expect(table(page, "Questions")).to_be_visible(timeout=JOB_WAIT)
+            expect(table(page, "Questions")).to_contain_text("timed")
+            fits(page)
+        print(f"PASS example run notices and results at {width} px", flush=True)
+
+
 def check_single_results(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -2459,6 +2506,7 @@ SECTIONS = {
     "failure-weights": check_failure_weights,
     "outages": check_outages,
     "launch": check_launch,
+    "project-notices": check_project_notices,
     "single-results": check_single_results,
     "workbench": check_workbench,
     "keyboard": check_keyboard,

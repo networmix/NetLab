@@ -3315,12 +3315,21 @@ class Workspace:
             self._write_project_file(project, entry, data, revision, parent, key=key)
             return header
 
-    def _require_idle(self, *, writing: bool = False) -> None:
+    def _require_idle(
+        self, *, writing: bool = False, changing_project: bool = False
+    ) -> None:
         """Refuse while a run goes on. It reads its files up to its last row."""
         with self._progress:
             if self._closing.is_set():
                 raise _busy()
             if self._job is not None and self._job.status not in _TERMINAL:
+                if changing_project:
+                    raise WorkspaceError(
+                        "The run is still going in this project. Wait for it to finish "
+                        "or stop it before opening another project.",
+                        code="running",
+                        status=409,
+                    )
                 if not writing:
                     raise _busy()
                 raise WorkspaceError(
@@ -3334,11 +3343,12 @@ class Workspace:
         if example not in examples.EXAMPLES:
             raise _unknown("example")
         with self._changed:
+            self._require_idle(changing_project=True)
             self._take_reader(_Inspection(None))
         try:
             self._close_run_reader()
             with self._changed:
-                self._require_idle()
+                self._require_idle(changing_project=True)
                 try:
                     home = ProjectFiles(Path.home())
                     try:

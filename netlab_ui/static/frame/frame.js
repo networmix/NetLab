@@ -62,28 +62,29 @@ export async function openFrame(root, { transport, files, pages }) {
     ended: () => jobs.running ? new Promise(done => { ends.push(done); }) : Promise.resolve(),
   };
   const ends = [];
+  const settleEnds = () => { for (const done of ends.splice(0)) done(); };
   const send = createSend({ request, draft, files, async start(body, then = null) { here = location.hash; next = then; await jobs.start(body, then?.row); } });
   let next = null;  // What opens instead of the results.
   let here = null;  // Where the person pressed Run. The results open by themselves only when they are still there.
   const jobs = createJobs(transport, files.project.job, {
     onChange: () => refresh(),
-    async onRecord(path, job) {
-      await files.refresh(transport).catch(() => {});  // The records can be opened by their paths.
-      if (here === location.hash && !draft.changed) results(job);
+    async onRecord(path, job, signal) {
+      await files.refresh({ request: (path, body) => transport.request(path, body, { signal }) }).catch(() => {});
+      if (!signal.aborted && here === location.hash && !draft.changed) results(job, next);
     },
     onEnd(job) {
       refresh();
-      for (const done of ends.splice(0)) done();
-      const found = outcome(job, next), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
+      settleEnds();
+      const target = next, found = outcome(job, target), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
       if (job.status === "cancelled" || job.status === "completed" && opened) return;
       const message = jobMessage(job, found);
-      say(message, ...found && !opened ? [button(text.run.open, () => { notice.hidden = true; results(job); })] : []);
+      say(message, ...found && !opened ? [button(text.run.open, () => { clearNotice(); results(job, target); })] : []);
     },
-    onLost: again => say(text.run.lost, button(text.start.again, () => { notice.hidden = true; again(); })),
+    onLost: again => say(text.run.lost, button(text.start.again, () => { clearNotice(); again(); })),
   });
 
-  function results(job) {
-    const { page, state } = outcome(job, next);
+  function results(job, target) {
+    const { page, state } = outcome(job, target);
     go(page, state);
   }
 
@@ -97,10 +98,12 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** Tells something until it is closed or something else is told. Buttons can stand beside it. */
   function say(message, ...buttons) {
-    const close = button("×", () => { notice.hidden = true; }, { class: "close", "aria-label": text.close });
+    const close = button("×", clearNotice, { class: "close", "aria-label": text.close });
     notice.replaceChildren(element("span", {}, message), ...buttons, close);
     notice.hidden = false;
   }
+
+  function clearNotice() { notice.hidden = true; notice.replaceChildren(); }
 
   /** The style of a page counts only while the page is shown, because pages use the same names for different things. */
   function counts(style, on) { if (style?.sheet) style.sheet.disabled = !on; }
@@ -290,7 +293,8 @@ export async function openFrame(root, { transport, files, pages }) {
 
   /** Runs a step that asks the server, and tells why it did not go through. */
   async function attempt(step) {
-    try { await step(); } catch (error) { if (error.name !== "AbortError") say(error.message); }
+    const { signal } = files;
+    try { await step(); } catch (error) { if (!signal.aborted && error.name !== "AbortError") say(error.message); }
   }
 
   /** The header may have been drawn again since the menu was opened, so the button is looked up each time. */
@@ -323,11 +327,28 @@ export async function openFrame(root, { transport, files, pages }) {
     else go(target.page, target.state);
   }
 
+  let switching = false;
   async function openExample(id) {
-    const project = await stage.visit(files.openExample(id)), first = project.files.find(one => one.kind === "model" || one.kind === "recipe");
-    for (const section of Object.keys(last)) delete last[section];
-    draft.start();  // The files of the project before are not there any more.
-    go("model", first ? { file: files.pathOf(first) } : {}, { again: true });
+    if (switching) return;
+    switching = true;
+    notice.inert = true;
+    try {
+      const project = await files.openExample(id), first = project.files.find(one => one.kind === "model" || one.kind === "recipe");
+      stage.clear();
+      for (const node of host.children) node.hidden = true;
+      recordProblem.replaceChildren();
+      replacement.replaceChildren();
+      clearNotice();
+      for (const section of Object.keys(last)) delete last[section];
+      here = next = null;
+      settleEnds();
+      jobs.replace(project.job);
+      draft.start();
+      await go("model", first ? { file: files.pathOf(first) } : {}, { replace: true, again: true });
+    } finally {
+      notice.inert = false;
+      switching = false;
+    }
   }
 
   /** Goes on at once, or asks first when that would lose changes of the draft. */
