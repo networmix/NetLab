@@ -224,7 +224,7 @@ def _equal_to(key: str, value: Any) -> Object:
 
 
 def _parse_filters(
-    filters: Sequence[Object], columns: Sequence[Object]
+    study: ScreenStudy, filters: Sequence[Object], columns: Sequence[Object]
 ) -> list[Object]:
     from netlab_model import fraction_text, read_fraction
 
@@ -247,14 +247,14 @@ def _parse_filters(
     parsed = []
     for item in filters:
         if "any" in item:
-            nested = _parse_filters(item["any"], columns)
+            nested = _parse_filters(study, item["any"], columns)
             parsed.append(
                 {"any": nested, "text": " or ".join(part["text"] for part in nested)}
             )
             continue
         key = item.get("key")
         if not isinstance(key, str) or key not in fields:
-            raise ValueError(f"{key}: unknown table column")
+            raise study.missing(f"{key}: unknown table column")
         if "typed" in item:
             try:
                 item = {**item, "value": json.loads(item["typed"])}
@@ -556,6 +556,15 @@ def _base_rows(
         )
         for key in METRICS:
             base[key] = observation.readings.get(key, unavailable_metric)
+        if table == "case_summary":
+            delivery = base["delivery"]
+            base["loss_share"] = (
+                observation.readings.get("loss_share", Reading(None))
+                if ref.timed
+                else Reading(1 - delivery.value)
+                if delivery.value is not None
+                else delivery
+            )
         if table == "demands" and not grouped_failures:
             groups = combination_groups(
                 observation, tuple(range(len(observation.causes)))
@@ -599,6 +608,11 @@ def _base_rows(
                 "kind": " + ".join(kinds) or "No failure",
                 "affected": _affected(causes),
                 "weight": Reading(weight),
+                **(
+                    {"causes": sorted(causes, key=_key)}
+                    if table == "case_summary"
+                    else {}
+                ),
             }
 
 
@@ -1277,6 +1291,7 @@ def _weight_kind(rows: Sequence[Object]) -> str | None:
 
 
 def _aggregate(
+    study: ScreenStudy,
     rows: list[Object],
     columns: Sequence[Column],
     group_by: Sequence[str],
@@ -1291,10 +1306,12 @@ def _aggregate(
         for column in columns
         if column.kind == "dimension" and column.groupable
     }
-    if not set(group_by) <= dimensions or (
-        pivot is not None and pivot not in dimensions - set(group_by)
-    ):
+    if pivot is not None and pivot in group_by:
         raise ValueError("Group and pivot by dimensions of the table")
+    if not set(group_by) <= dimensions or (
+        pivot is not None and pivot not in dimensions
+    ):
+        raise study.missing("Group and pivot by dimensions of the table")
     groups: dict[str, list[Object]] = defaultdict(list)
     for row in rows:
         groups[_key([row.get(key) for key in group_by])].append(row)
@@ -1370,7 +1387,7 @@ def _aggregate(
         (col for col in columns if col.kind == "metric" and col.key == value), None
     )
     if metric is None:
-        raise ValueError("A pivot needs one value column")
+        raise study.missing("A pivot needs one value column")
     pivot_keys = {
         key: _key([metric.key, category]) for key, category in categories.items()
     }
@@ -1656,12 +1673,34 @@ def table_view(
 
     With ``include_axes``, give each study coordinate its own column and include
     the report's question choices and the total count of missing readings.
+    ``case_summary`` groups typed cause sets with identical loss readings.
+    ``demand_summary`` reports a demand's weighted readings and its worst case.
+    Both summaries filter, sort and export the same rows they paginate.
     ``csv_missing`` receives missing readings without adding them to the CSV.
     ``csv_metadata`` receives the name of the table used for the export.
     ``loads`` gives cached link load snapshots by record revision.
     """
     study.verify(snapshot)
     snapshot = study.snapshot
+    if table in {"case_summary", "demand_summary"}:
+        from ._screen_study_tables import study_table
+
+        if group_by or pivot is not None or value is not None or load_ref is not None:
+            raise ValueError("Study summaries have fixed columns and groups")
+        if format == "csv" and csv_metadata is not None:
+            csv_metadata["table"] = table
+        return study_table(
+            study,
+            selection,
+            table,
+            filters,
+            sort,
+            cursor,
+            limit,
+            format,
+            load,
+            csv_missing,
+        )
     selection, choices = (
         study.observation_selection(selection) if include_axes else (selection, [])
     )
@@ -1790,7 +1829,10 @@ def table_view(
             )
         bases = [row for row in bases if row["case_ref"] == load_ref]
         if not bases:
-            raise ScreenConflict("The selected case changed")
+            message = "The selected case changed"
+            if any(row.revision == load_ref.get("record_revision") for row in study.rows):
+                raise ScreenConflict(message)
+            raise study.missing(message, ScreenConflict)
     missing = _missing_readings(
         study, selection, axis, bases if table != "cost" else []
     )
@@ -1859,7 +1901,7 @@ def table_view(
         columns = tuple(column for column in columns if column.key != "failed")
     filter_columns = columns
     available_columns = [column.view(raw_rows) for column in filter_columns]
-    filters = _parse_filters(filters, available_columns)
+    filters = _parse_filters(study, filters, available_columns)
     if not grouped_failures:
         columns = tuple(column for column in columns if column.key != "failure_group")
     if grouped_failures:
@@ -1966,7 +2008,7 @@ def table_view(
     )
     if group_by or pivot is not None:
         rows, columns, matched = _aggregate(
-            rows, columns, group_by, pivot, value, measured_bases, query, post
+            study, rows, columns, group_by, pivot, value, measured_bases, query, post
         )
         if "failure_group" in failure_dimensions:
             matched = list({entry["id"]: entry for entry in matched}.values())
@@ -1981,10 +2023,13 @@ def table_view(
     by_key = {column.key: column for column in columns}
     for item in reversed(sort):
         key, order = item["key"], item.get("order", "asc")
-        if key not in by_key or order not in ("asc", "desc"):
-            raise ValueError(
-                "Choose a visible table column and an ascending or descending sort order."
-            )
+        message = (
+            "Choose a visible table column and an ascending or descending sort order."
+        )
+        if order not in ("asc", "desc"):
+            raise ValueError(message)
+        if key not in by_key:
+            raise study.missing(message)
         rows.sort(key=lambda row: _sort_value(row.get(key)), reverse=order == "desc")
         if key in _WEIGHT_COLUMNS:
             rows.sort(key=lambda row: row.get("weight_kind") or "")

@@ -16,13 +16,25 @@ from netlab import ModelJob, TimeSelection, read_run, readings, run_jobs
 from netlab._place_names import PlaceNames
 from netlab._screen_case import _cause_statement
 from netlab._screen_claims import _ratio_texts
-from netlab._screen_data import Reading, demand_address, pack_summary, unpack_summary
+from netlab._screen_data import (
+    Reading,
+    _time_loss_share,
+    demand_address,
+    pack_summary,
+    unpack_summary,
+)
 from netlab._screen_study import ScreenConflict, ScreenRecordConflict, ScreenStudy
 from netlab._view_topology import record_links
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
 from netlab.topology import topology
-from netlab.views import case_screen_view, screen_summary, study_view, table_view
+from netlab.views import (
+    case_screen_view,
+    screen_summary,
+    study_view,
+    table_view,
+    variants_view,
+)
 
 MODEL = Path(__file__).parent / "data/models/timed_loads.yaml"
 EXAMPLES = Path(__file__).parents[1] / "docs/examples/study"
@@ -63,6 +75,240 @@ def checked(tmp_path):
     study = ScreenStudy.from_runs([run], report={"bw_levels": [0.95]})
     selection = {"question": "placed", "study": "cable", "state": []}
     return source, run, study, selection
+
+
+def test_study_case_summary_keeps_typed_causes_and_exact_weights(checked):
+    _, run, study, selection = checked
+    (original,) = study.rows
+    failed = original.observations[-1]
+    same = {"link": "ab", "ends": ["A", "B"]}
+    cable = {"failure": "one-cable", "effect": "down", "element": same}
+    link = {**cable, "failure": "one-link"}
+    row = replace(
+        original,
+        observations=(
+            replace(
+                failed,
+                weight_kind="occurrences",
+                weight=Fraction(4),
+                causes=(cable, link),
+                group_keys=(),
+                cause_weights=(((0,), Fraction(2)), ((1,), Fraction(2))),
+            ),
+            replace(
+                failed,
+                weight_kind="occurrences",
+                weight=Fraction(2),
+                causes=(cable,),
+                group_keys=(),
+                cause_weights=(((0,), Fraction(2)),),
+            ),
+        ),
+    )
+    study = ScreenStudy.from_rows([row])
+    query = {"selection": selection, "table": "case_summary", "limit": 1}
+    first = table_view(study, **query)
+    second = table_view(study, **query, cursor=first["next"])
+    assert first["total"] == second["total"] == 2
+    assert second["next"] is None
+    cases = first["rows"] + second["rows"]
+    assert [(item["kind"], item["occurrences"]["exact"]) for item in cases] == [
+        ("one-cable", "4/1"),
+        ("one-link", "2/1"),
+    ]
+    assert {item["total_occurrences"]["exact"] for item in cases} == {"6/1"}
+    assert {item["loss_share"]["exact"] for item in cases} == {"1/1"}
+    info = case_screen_view(
+        study, ref=cases[0]["case_ref"], load=lambda _: run, map=False
+    )
+    assert info["statement"]["lost"]["exact"] == "10/1"
+    filters = [{"key": "kind", "op": "contains", "value": "link"}]
+    filtered = table_view(study, **query, filters=filters)
+    summary = table_view(study, **query, filters=filters, format="csv")
+    (line,) = csv.DictReader(StringIO(summary))
+    assert line["kind"] == filtered["rows"][0]["kind"] == "one-link"
+    assert line["occurrences"] == "2"
+
+
+def test_study_demand_probability_counts_healthy_traffic(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+    healthy, failed = row.observations
+    row = replace(
+        row,
+        observations=(
+            replace(healthy, weight=Fraction(3), weight_kind="occurrences"),
+            replace(failed, weight=Fraction(1), weight_kind="occurrences"),
+        ),
+    )
+    study = ScreenStudy.from_summaries([pack_summary(row)])
+    page = table_view(study, selection=selection, table="demand_summary")
+    assert "variant" not in {column["key"] for column in page["columns"]}
+    (demand,) = page["rows"]
+    assert demand["demand"] == "d"
+    assert demand["offered"]["exact"] == "10/1"
+    assert demand["loss_probability"]["exact"] == "1/4"
+    assert demand["most"]["exact"] == "10/1"
+    assert demand["loss"]["exact"] == "5/2"
+    assert demand["most_case_ref"] == failed.ref.view()
+    assert table_view(study, **demand["table_query"])["total"] == 2
+
+
+def test_study_summaries_keep_typed_designs_separate(tmp_path):
+    source = STATIC.replace("study: {}\n", "")
+    plain = yaml.safe_load(source)
+    protected = yaml.safe_load(source)
+    protected["network"]["links"]["backup"] = {"ends": ["A", "B"], "capacity": 10}
+    runs = []
+    for name, design, model in (("plain", 1, plain), ("protected", "1", protected)):
+        job = ModelJob(
+            name,
+            model,
+            tmp_path / f"{name}.run.json",
+            coordinates={"design": design},
+            workers=1,
+        )
+        run = _publish(job, _run_job(job))
+        assert run.status == "completed", run.issues
+        runs.append(read_run(job.output))
+
+    study = ScreenStudy.from_runs(runs, report={"axis": "design"})
+    selection = {"question": "placed", "study": "cable", "state": []}
+    tables = {}
+    for table in ("case_summary", "demand_summary"):
+        options = {"table": table, "selection": selection}
+        tables[table] = page = table_view(study, **options)
+        assert ("variant", "Variant") in {
+            (column["key"], column["label"]) for column in page["columns"]
+        }
+        exported = list(
+            csv.DictReader(StringIO(table_view(study, **options, format="csv")))
+        )
+        assert [row["variant"] for row in exported] == [
+            row["variant_label"] for row in page["rows"]
+        ]
+        assert len({row["variant"] for row in exported}) == 2
+        assert len({row["id"] for row in page["rows"]}) == len(page["rows"])
+
+    losses = {}
+    for row in tables["case_summary"]["rows"]:
+        design = row["variant"]
+        loss = Fraction(row["loss_share"]["exact"])
+        losses[design] = max(losses.get(design, Fraction()), loss)
+    assert losses == {1: Fraction(1), "1": Fraction(0)}
+
+    page = tables["demand_summary"]
+    assert page["total"] == 2
+    demands = {row["variant"]: row for row in page["rows"]}
+    assert demands[1]["most"]["exact"] == "10/1"
+    assert Fraction(demands[1]["loss_probability"]["exact"]) > 0
+    assert Fraction(demands[1]["loss"]["exact"]) > 0
+    for key in ("most", "loss_probability", "loss"):
+        assert demands["1"][key]["exact"] == "0/1"
+    for demand in demands.values():
+        assert demand["demand"] == "d"
+        assert (demand["runs"]["used"], demand["runs"]["planned"]) == (1, 1)
+        details = table_view(study, **demand["table_query"])
+        assert {row["variant_label"] for row in details["rows"]} == {
+            demand["variant_label"]
+        }
+
+
+def test_study_questions_use_their_own_offered_traffic(checked):
+    _, _, study, _ = checked
+    (row,) = study.rows
+    failed = row.observations[-1]
+    leaf = {"demand": "d", "expansion": 0}
+    timed = dict(
+        run={"horizon": 20},
+        loss=[{"leaf": leaf}],
+        delivery=[
+            {"leaf": leaf, "interval": [0, 10], "offered": "80"},
+            {"leaf": leaf, "interval": [10, 20], "offered": "20"},
+        ],
+    )
+    timed_share = _time_loss_share(timed, Fraction(300))
+    assert timed_share.value == Fraction(3, 10)
+    timed["delivery"].pop()
+    assert _time_loss_share(timed, Fraction(300)).reason == "incomplete-horizon"
+    study = ScreenStudy.from_rows(
+        [
+            replace(
+                row,
+                questions=("growth", "placed", "works", "unanswered"),
+                question_facts={"unanswered": {"reason": "Missing work inputs"}},
+                observations=(
+                    replace(
+                        failed,
+                        ref=replace(failed.ref, question="growth"),
+                        readings={"scale": Reading(Fraction(5))},
+                    ),
+                    replace(
+                        failed,
+                        readings={
+                            "delivery": Reading(Fraction(4, 5)),
+                            "loss": Reading(Fraction(2000), "Gb/s"),
+                        },
+                    ),
+                    replace(
+                        failed,
+                        ref=replace(failed.ref, question="works", timed=True),
+                        basis="run",
+                        study=None,
+                        readings={"loss_share": timed_share},
+                    ),
+                ),
+            ),
+        ]
+    )
+    answer = variants_view(study, use_study_question=True)
+    growth, placed, works, unanswered = answer["study_questions"]
+    assert [(item["question"], item["panel"]) for item in (growth, placed, works)] == [
+        ("growth", "growth"),
+        ("placed", "placement"),
+        ("works", "time"),
+    ]
+    assert answer["default_study_question"] == {
+        "question": "placed",
+        "study": placed["study"],
+    }
+    assert answer["question"] == "placed"
+    assert [item["loss"]["exact"] for item in (works, placed)] == ["3/10", "1/5"]
+    assert unanswered["reason"] == "Missing work inputs"
+    explicit = variants_view(study, question="works", use_study_question=True)
+    assert explicit["question"] == "works"
+
+
+def test_timed_study_reports_recorded_loss_without_a_loss_share(checked):
+    _, _, study, _ = checked
+    (row,) = study.rows
+    healthy = replace(
+        row.observations[0],
+        weight=Fraction(1),
+        readings={"delivery": Reading(Fraction(1))},
+    )
+    timed = replace(
+        healthy,
+        ref=replace(healthy.ref, question="works", timed=True),
+        basis="run",
+        study=None,
+        readings={
+            "loss_share": Reading(None, reason="not-recorded"),
+            "loss": Reading(Fraction(9), ("Gb/s", "s")),
+        },
+    )
+    study = ScreenStudy.from_rows(
+        [replace(row, questions=("placed", "works"), observations=(healthy, timed))]
+    )
+    answer = variants_view(study, use_study_question=True)
+    placed, works = answer["study_questions"]
+    assert placed["loss"]["exact"] == "0/1"
+    assert works["lost_traffic"]
+    assert works["loss"]["reason"] == "not-recorded"
+    assert answer["default_study_question"] == {"question": "works", "study": None}
+    page = table_view(study, selection={"question": "works"}, table="demand_summary")
+    assert page["status"] == "unavailable"
+    assert page["reason"] == "placement-required"
 
 
 def test_case_explains_why_a_scale_search_has_no_loads(tmp_path):
@@ -1815,6 +2061,15 @@ def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
     } == {
         ("optics", "ab"),
         ("optics", "second"),
+    }
+    transported = ScreenStudy.from_summaries([pack_summary(study.rows[0])])
+    equipment = variants_view(transported, cost_normalization="total")["cost"]["capex"]
+    assert equipment["normalization"] == "total"
+    (priced,) = equipment["runs"]
+    assert priced["total"]["exact"] == "22/1"
+    assert {part["label"]: part["count"]["exact"] for part in priced["parts"]} == {
+        "Router platforms": "2/1",
+        "Optics · metro": "4/1",
     }
 
 
