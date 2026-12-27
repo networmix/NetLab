@@ -5,18 +5,19 @@
 #   bash dev/check_installed.sh WORK STAGE    run one stage; CI gives each its own step
 #
 # Stages:
-#   packages     build the archives of NetLab and a wheel of every dependency
+#   packages     build and check the NetLab archives, and wheel every dependency
 #   environment  install all of them for the metrics and ui stages
-#   wheel        check the archives and the wheel, without and with the sim extra
+#   wheel        check the installed wheel, without and with the sim extra
 #   metrics      verify live metrics and reopen their records
 #   ui           run the UI tests; a skipped test is a failure
-#   browser      run the UI scenario in Chromium
+#   node         test the JavaScript from the installed wheel
+#   browser      run all UI scenarios in Chromium
 #
 # PYTHON selects the Python of the environments. NETLAB_TEST_VENV moves the
 # environment of the metrics and ui stages; a relative path starts at the checkout.
 set -euo pipefail
 
-[ "$#" -eq 1 ] || [ "$#" -eq 2 ] || { sed -n '2,16s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ "$#" -eq 1 ] || [ "$#" -eq 2 ] || { sed -n '2,17s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 checkout="$(cd "$(dirname "$0")/.." && pwd -P)"
 mkdir -p "$1"
 work="$(cd "$1" && pwd -P)"
@@ -33,7 +34,7 @@ export NETLAB_CHECK_EVERY_BUILD=1
 if [ "$#" -eq 1 ]; then
   bash dev/check_installed.sh "$work" packages
   failed=""
-  for stage in environment wheel metrics ui browser; do
+  for stage in environment wheel metrics ui node browser; do
     echo "== $stage"
     bash dev/check_installed.sh "$work" "$stage" || failed="$failed $stage"
   done
@@ -68,8 +69,9 @@ case "$2" in
     python="$work/netlab-build/bin/python"
     "$python" -m pip install build
     "$python" -m build --outdir "$packages/dist" .
+    "$python" -I "$checkout/dev/check_distributions.py" archives "$packages/dist"
     wheel=("$packages/dist"/netlab-*.whl)
-    requirements=("${wheel[0]}[dev,sim]")
+    requirements=("${wheel[0]}[dev,sim]" "playwright==1.55.0")
     if [ "$2" = local-packages ]; then
       # dev/accept.py supplies only the selected source archives. Resolve the
       # remaining dependencies from the index within the project's bounds.
@@ -148,17 +150,43 @@ PY
     "$tests_python" -I "$checkout/dev/suite_parts.py" check "$version" \
       netlab-ui-suite.txt results/junit.xml
     ;;
+  node)
+    unset NODE_OPTIONS NODE_PATH
+    if ! command -v node > /dev/null || ! node -e '
+      const [major, minor] = process.versions.node.split(".").map(Number);
+      process.exit(major > 22 || (major === 22 && minor >= 12) ? 0 : 1);
+    '; then
+      echo "The installed UI tests require Node.js 22.12 or later." >&2
+      exit 1
+    fi
+    new_environment "$work/netlab-node"
+    python="$work/netlab-node/bin/python"
+    install_built "$python" "${wheel[0]}[sim]" "netlab-topogen[geography]"
+    installed="$("$python" -I -c 'from sysconfig import get_path; print(get_path("purelib"))')"
+    cd "$(mktemp -d "$work/netlab-node-tests.XXXXXX")"
+    # The test files import the app through relative paths. Copy the tests so
+    # Node resolves those paths here and loads the package from the wheel.
+    mkdir ui
+    cp -R "$checkout/ui/tests" ui/tests
+    ln -s "$installed/netlab_ui" netlab_ui
+    NETLAB_PYTHON="$python" node --test --test-reporter=tap ui/tests/*.mjs ui/tests/pages/*.test.mjs |
+      tee node.tap
+    grep -Eq '^# tests [1-9][0-9]*$' node.tap
+    grep -qx '# skipped 0' node.tap
+    grep -qx '# todo 0' node.tap
+    ;;
   browser)
     new_environment "$work/netlab-browser"
     python="$work/netlab-browser/bin/python"
     cd "$work"
-    install_built "$python" "${wheel[0]}[sim]"
-    "$python" -m pip install playwright==1.55.0
-    "$python" -m pip check
+    install_built "$python" "${wheel[0]}[sim]" playwright
     # Playwright removes old browsers from its folder, so it gets one of its own.
     export PLAYWRIGHT_BROWSERS_PATH="$work/netlab-chromium"
-    # A CI runner also needs the system libraries and fonts of Chromium.
-    "$python" -m playwright install ${CI:+--with-deps} chromium
+    if [ -n "${CI:-}" ] && [ "$(uname -s)" = Linux ]; then
+      "$python" -m playwright install --with-deps chromium
+    else
+      "$python" -m playwright install chromium
+    fi
     "$python" -I "$checkout/ui/tests/browser_smoke.py"
     ;;
   *)

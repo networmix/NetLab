@@ -51,7 +51,8 @@ not stop the others:
 - lint and types;
 - three parts of the tests, with coverage;
 - the archives, live metrics and UI tests against the installed wheel;
-- the UI in Chromium, on Python 3.12 only.
+- all Chromium sections and the Node.js suite against the installed UI on
+  Ubuntu and macOS, with Python 3.12.
 
 The last job, "All checks", passes only if every other job succeeded. For each Python
 version it also compares the results with the list of all collected tests: each test
@@ -62,7 +63,7 @@ count as passed. The job also prints the coverage of the three parts together.
 
 `make check-installed` does here what CI does with the wheel. It builds the packages,
 installs them in clean environments under `build/installed/` and runs the archive
-checks, the live metrics, the UI tests and the Chromium scenario. CI calls the same
+checks, the live metrics, the UI tests in Python and Node.js, and all Chromium sections. CI calls the same
 script, [check_installed.sh](../dev/check_installed.sh), one stage at a time. The UI
 tests need Node.js 22.12 or later, because the client imports JSON modules with `with {
 type: "json" }`. As in CI, a skipped test fails the stage.
@@ -94,8 +95,8 @@ python dev/suite_parts.py times results-3.13-part-*/junit.xml
 
 `dev/accept.py` runs the CI matrix on your machine. It exports the commit at `HEAD` and
 tests the export, so uncommitted changes are not included. The command needs
-`python3.11`, `python3.12`, `python3.13`, Git, Make, Node.js and a C++20 toolchain on
-PATH and native Cairo. It downloads packages and Chromium and binds a loopback port.
+`python3.11`, `python3.12`, `python3.13`, Git, Make, Node.js 22.12 or later and a C++20
+toolchain on PATH and native Cairo. It downloads packages and Chromium and binds a loopback port.
 Give it a work directory outside the source trees:
 
 ```bash
@@ -123,7 +124,8 @@ the pinned revisions of all five projects.
 
 The Python versions run one after another, and within a version up to five jobs run at
 the same time. They are those of CI, including `twine check --strict` for both archives
-and the Chromium scenario on 3.12. The Linux environment of CI is not reproduced.
+and the installed Node.js and Chromium checks on 3.12. The command runs on the
+local operating system. CI runs its own checks on Ubuntu and macOS.
 
 The table at the end lists the commit of every source with the number of uncommitted
 paths that were ignored, and the status and time of each check. `INDEX` marks a project

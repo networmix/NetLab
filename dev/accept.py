@@ -25,6 +25,7 @@ PROJECTS = {
 }
 VERSIONS = ("3.11", "3.12", "3.13")
 PARTS = ("part-1", "part-2", "part-3")
+UI_STAGES = ("node", "browser")
 STAGES = (
     "packages",
     "environment",
@@ -35,7 +36,7 @@ STAGES = (
     "wheel",
     "metrics",
     "ui",
-    "browser",
+    *UI_STAGES,
     "each-test-once",
     "coverage",
 )
@@ -291,7 +292,7 @@ def check_version(work: Path, version: str, rows: dict[str, Row]) -> None:
                 log,
                 options,
                 terminal=stage in reports or stage == "browser",
-                timeout={"metrics": 120, "browser": 600}.get(stage, 1800),
+                timeout={"metrics": 120, "node": 600, "browser": 600}.get(stage, 1800),
             )
             if command[: len(installed)] == installed:
                 marker = f"Finished installed check: {command[-1]}"
@@ -324,20 +325,21 @@ def check_version(work: Path, version: str, rows: dict[str, Row]) -> None:
             if row.status != "PASS":
                 row.note += f" ({version}/{log.name})"
 
-    # The wheel and browser stages install into separate environments. They
-    # still run if the development environment cannot be installed.
+    # These checks have their own environments and can run if the
+    # development environment cannot be installed.
+    independent_stages = ("wheel", *UI_STAGES)
     for row in rows.values():
         row.note = "packages unavailable"
     check("packages")
     if rows["packages"].status != "PASS":
         return
     with ThreadPoolExecutor(max_workers=min(5, os.cpu_count() or 1)) as pool:
-        independent = [pool.submit(check, s) for s in ("wheel", "browser") if s in rows]
+        independent = [pool.submit(check, s) for s in independent_stages if s in rows]
         for stage in ("environment", "imports"):
             pool.submit(check, stage).result()
             if rows[stage].status != "PASS":
                 for name, row in rows.items():
-                    if name not in ("wheel", "browser") and row.status == "NOT RUN":
+                    if name not in independent_stages and row.status == "NOT RUN":
                         row.note = f"{stage} unavailable"
                 break
         else:
@@ -375,7 +377,7 @@ def main() -> int:
         else:
             sources[name] = Row("INDEX", "published within dependency bounds")
     matrix = {
-        version: {s: Row() for s in STAGES if s != "browser" or version == "3.12"}
+        version: {s: Row() for s in STAGES if s not in UI_STAGES or version == "3.12"}
         for version in VERSIONS
     }
     for name, (repo, ref) in selected.items():
@@ -431,7 +433,7 @@ def main() -> int:
             print(
                 f"{label:7} {name:16} {row.status:8} {row.seconds:8.2f}  {note}".rstrip()
             )
-    print("Not checked: Linux CI.")
+    print(f"Local checks on {os.uname().sysname}. CI runs separately.")
     if interrupted:
         failures.insert(0, "interrupted")
     failures = failures or unrun
