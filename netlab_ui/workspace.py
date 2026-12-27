@@ -1263,6 +1263,8 @@ class Workspace:
         *,
         plan_path: Relative | None = None,
         job_id: str | None = None,
+        record: tuple[Relative, str | None] | None = None,
+        abandoned: Callable[[], bool] | None = None,
     ) -> dict:
         from netlab.views import check_screen_request
 
@@ -1284,7 +1286,14 @@ class Workspace:
         while True:
             try:
                 return self._screen_answer(
-                    action, request, plan_path, plan_revision, other_revision, job_id
+                    action,
+                    request,
+                    plan_path,
+                    plan_revision,
+                    other_revision,
+                    job_id,
+                    record,
+                    abandoned,
                 )
             except _ScreenSelectionChanged:
                 if request.get("snapshot") is not None:
@@ -1298,7 +1307,12 @@ class Workspace:
         plan_revision: str | None,
         other_revision: str | None,
         job_id: str | None,
+        record: tuple[Relative, str | None] | None,
+        abandoned: Callable[[], bool] | None,
     ) -> dict:
+        record_path, record_revision = record if record is not None else (None, None)
+        export = action == "table" and request.get("format") == "csv"
+
         def current_plan() -> dict | None:
             plan = self._screen_plan
             wrong_plan = plan_path is not None and (
@@ -1319,20 +1333,45 @@ class Workspace:
             )
             return plan
 
-        with self._changed, self._progress:
+        def collect(project: ProjectFiles) -> _ScreenState:
+            if record_path is not None:
+                return self._collect_screen(
+                    project, None, None, record_path, record_revision
+                )
+            return self._collect_screen(project, self._job, current_plan())
+
+        with self._changed:
             project = self._project
-            screen_plan = current_plan()
-            previous = self._screen_previous
-            if (
-                plan_path is None
-                and plan_revision is None
-                and job_id is None
-                and previous is not None
-                and request.get("snapshot") == previous.snapshot
-            ):
-                state = previous
-            else:
-                state = self._collect_screen(project, self._job, screen_plan)
+        while True:
+            with self._changed, self._progress:
+                if project is not self._project:
+                    raise WorkspaceError("Records changed", code="conflict", status=409)
+                previous = self._screen_previous
+                if (
+                    record is None
+                    and plan_path is None
+                    and plan_revision is None
+                    and job_id is None
+                    and previous is not None
+                    and request.get("snapshot") == previous.snapshot
+                ):
+                    state = previous
+                else:
+                    state = collect(project)
+                if request.get("snapshot") not in (None, state.snapshot):
+                    raise WorkspaceError("Records changed", code="conflict", status=409)
+                reader = self._screen_reader
+                if (
+                    not export
+                    or state is previous
+                    or request.get("snapshot") is not None
+                    or reader is None
+                    or not reader.is_alive()
+                ):
+                    break
+            while reader.is_alive():
+                _check_cancelled(abandoned=abandoned)
+                reader.join(_CASE_WAIT_POLL if abandoned else None)
         archived = state is previous
 
         def check_current() -> bool:
@@ -1349,7 +1388,7 @@ class Workspace:
                 # The caller holds _changed, so selection and publication share
                 # the same lock as updates from the job and the record reader.
                 with self._progress:
-                    current = self._collect_screen(project, self._job, current_plan())
+                    current = collect(project)
                     if (
                         state.identity != current.identity
                         or state.unavailable != current.unavailable
@@ -1369,6 +1408,8 @@ class Workspace:
             reply = self._screen_failure_page(request, state)
         else:
             summaries = state.summaries.values()
+            if record is not None:
+                request = {"include_axes": True, **request}
             if request.get("table") != "demands":
                 summaries = ({**row, "demand_readings": None} for row in summaries)
             if (other := request.get("other")) is not None:
@@ -1395,7 +1436,13 @@ class Workspace:
         with self._changed:
             latest = check_current()
             self._check_screen_artifacts(project, state)
-            if latest and not archived and state.summaries and "page" not in request:
+            if (
+                latest
+                and record is None
+                and not archived
+                and state.summaries
+                and "page" not in request
+            ):
                 self._screen_current = state
             if action in {"study", "variants"}:
                 reply["plan"] = state.plan and {"sha256": state.plan}
@@ -1538,7 +1585,12 @@ class Workspace:
                         del self._screen_population_pending[identity]
 
     def _collect_screen(
-        self, project: ProjectFiles, job: _Job | None, screen_plan: dict | None
+        self,
+        project: ProjectFiles,
+        job: _Job | None,
+        screen_plan: dict | None,
+        record_path: Relative | None = None,
+        record_revision: str | None = None,
     ) -> _ScreenState:
         from netlab.views import (
             ScreenRecordConflict,
@@ -1576,7 +1628,15 @@ class Workspace:
                     )
                 )
         else:
-            if job is not None and job.rows and not self._screen_opened:
+            if record_path is not None:
+                opened = [row for row in self._rows.values() if row.path == record_path]
+                if not opened:
+                    raise WorkspaceError(
+                        "The record is not open", code="conflict", status=409
+                    )
+                _check_record_revision(record_revision, opened[0].content_sha256)
+                expected = (opened[0].name,)
+            elif job is not None and job.rows and not self._screen_opened:
                 report = dict(job.screen_report)
                 plan = job.plan_sha256
                 plan_receipts = job.plan_receipts
@@ -2060,19 +2120,36 @@ class Workspace:
     def screen_variants(self, body: object) -> dict:
         return self._screen_view("variants", body)
 
-    def screen_table(self, body: object) -> dict:
-        if isinstance(body, dict) and "job" in body:
-            request = body.copy()
-            job_id = _text(request.pop("job"))
-            return self._screen_view("table", request, job_id=job_id)
-        if not isinstance(body, dict) or "plan" not in body:
-            return self._screen_view("table", body)
+    def screen_table(
+        self, body: object, *, abandoned: Callable[[], bool] | None = None
+    ) -> dict:
+        if not isinstance(body, dict):
+            return self._screen_view("table", body, abandoned=abandoned)
         request = body.copy()
-        with self._changed:
-            entry = self._entry(_text(request.pop("plan")))
-            if entry.kind != "plan":
-                raise _unknown("study plan")
-        return self._screen_view("table", request, plan_path=entry.relative)
+        targets = {"job", "plan", "record"} & request.keys()
+        if len(targets) > 1:
+            raise WorkspaceError("Choose a study job, study plan or run record.")
+        if "job" in targets:
+            job_id = _text(request.pop("job"))
+            return self._screen_view(
+                "table", request, job_id=job_id, abandoned=abandoned
+            )
+        if "record" in targets:
+            revision = request.pop("record_revision", None)
+            if revision is not None:
+                revision = _text(revision, limit=128)
+            with self._changed:
+                entry = self._entry(_text(request.pop("record")), "run")
+            return self._screen_view(
+                "table", request, record=(entry.relative, revision), abandoned=abandoned
+            )
+        if "plan" in targets:
+            with self._changed:
+                entry = self._entry(_text(request.pop("plan")), "plan")
+            return self._screen_view(
+                "table", request, plan_path=entry.relative, abandoned=abandoned
+            )
+        return self._screen_view("table", request, abandoned=abandoned)
 
     def _row_label(self, row: _Row) -> str:
         """Name an open run, with its file when another open run has the same name."""

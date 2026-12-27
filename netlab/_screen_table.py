@@ -1323,11 +1323,13 @@ def table_view(
     include_axes: bool = False,
     load: LoadRun | None = None,
     loads: Loads | None = None,
+    csv_missing: list[Object] | None = None,
 ) -> Object | str:
     """Filter, reduce and then page a table of observations in one snapshot.
 
     With ``include_axes``, give each study coordinate its own column and include
     the report's question choices and the total count of missing readings.
+    ``csv_missing`` receives missing readings without adding them to the CSV.
     ``loads`` gives cached link load snapshots by record revision.
     """
     study.verify(snapshot)
@@ -1655,6 +1657,8 @@ def table_view(
                 if column.key in demand_dimensions or _column_has_values(column, rows)
             )
     if format == "csv":
+        if csv_missing is not None:
+            csv_missing.extend(missing)
         return _csv(rows, columns, raw_rows, value)
     tag = sha256(
         _key(

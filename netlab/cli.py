@@ -876,6 +876,8 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         )
     except ValueError as error:
         raise ValueError(f"{args.request}: {error}") from error
+    if args.screen == "table" and args.plan is None and len(args.runs) == 1:
+        request.setdefault("include_axes", True)
     report, readings, expected, receipts = {}, {}, None, None
     if args.plan is not None:
         plan = read_plan(args.plan)
@@ -919,6 +921,8 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         rows = {key: row for key, row in records.items() if key in revisions}
         return screen_cache.record_parts(part, rows, processes=args.jobs)
 
+    missing: list[dict] = []
+    missing: list[dict] = []
     if args.screen == "study":
         populations = partial(parts, "composition")
         answer = study_view(study, load=load, populations=populations, **request)
@@ -926,7 +930,9 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         answer = case_screen_view(study, load=load, **request)
     else:
         loads = partial(parts, "loads")
-        answer = table_view(study, load=load, loads=loads, **request)
+        answer = table_view(
+            study, load=load, loads=loads, csv_missing=missing, **request
+        )
     if isinstance(answer, str):
         # The table has no place for it, so whoever saves the file learns it here.
         runs = table_runs(study, request["selection"])
@@ -934,9 +940,14 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         return _Reply(
             data={"csv": answer, "runs": runs},
             text=answer.rstrip("\n"),
-            warnings=[f"The table has {runs['used']} of {runs['planned']} runs"]
-            if partial_table
-            else [],
+            warnings=[
+                *(
+                    [f"The table has {runs['used']} of {runs['planned']} runs"]
+                    if partial_table and (args.plan is not None or not missing)
+                    else []
+                ),
+                *(f"{item['row']}: {item['message']}" for item in missing),
+            ],
         )
     return _Reply(data=answer, text=json.dumps(answer, indent=2, allow_nan=False))
 

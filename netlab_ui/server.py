@@ -101,7 +101,9 @@ _ServerRequest = socket.socket | tuple[bytes, socket.socket]
 class Workspace(Protocol):
     def project_view(self) -> JsonObject: ...
     def screen_study(self, body: object) -> JsonObject: ...
-    def screen_table(self, body: object) -> JsonObject: ...
+    def screen_table(
+        self, body: object, *, abandoned: Callable[[], bool] | None = None
+    ) -> JsonObject: ...
     def screen_record(
         self, body: object, *, abandoned: Callable[[], bool]
     ) -> JsonObject: ...
@@ -448,13 +450,16 @@ class Handler(BaseHTTPRequestHandler):
                     limit=MAX_STUDY_BYTES if action == "preview_drawing" else None,
                 )
             elif action == "screen_table":
-                result = workspace.screen_table(body)
+                result = workspace.screen_table(body, abandoned=self._client_left)
                 if "csv" in result:
+                    name = body.get("table", "cases")
+                    if reasons := result["csv_reasons"]:
+                        name = "-".join((name, "partial", *reasons))
                     self._send(
                         200,
                         "text/csv; charset=utf-8",
                         result["csv"].encode("utf-8"),
-                        filename=f"{body.get('table', 'cases')}.csv",
+                        filename=f"{name}.csv",
                     )
                 else:
                     self._json(200, result)
