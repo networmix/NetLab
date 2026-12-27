@@ -243,6 +243,7 @@ export function createWork(host, app) {
   };
   const map = desk.map = createMap(drawing, {
     view: emptyAnswer(),
+    overlay: cut,
     // The panel could cover the mark before the second click that opens it.
     onSelect: (object, drawn) => {
       forms.close();
@@ -262,7 +263,6 @@ export function createWork(host, app) {
         ? button(`+ ${text.as.add}`, () => forms.newSystem(), { class: "new-as" }) : null,
     },
   });
-  map.canvas.append(cut);
   desk.compare = createCompare(desk);
   const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk), record = createRecord(desk), outline = createOutline(listHost, desk);
   const paste = button(text.paste.title, () => pasteList(desk));
