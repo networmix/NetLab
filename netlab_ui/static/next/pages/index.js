@@ -3,6 +3,7 @@
 // A section is a tab in the header, and the first page of a section opens with it.
 export const pages = [
   { id: "model", section: "model" },
+  { id: "input", section: "model" },
   { id: "results", section: "results" },
   { id: "case", section: "results" },
   { id: "run", section: "results" },

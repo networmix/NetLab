@@ -575,6 +575,16 @@ class Workspace:
                     if self._single is None
                     else self._project.path.joinpath(*self._single.relative)
                 ),
+                **(
+                    {
+                        "launch_file": {
+                            "name": "/".join(self._single.relative),
+                            "kind": self._single.kind,
+                        }
+                    }
+                    if self._single is not None
+                    else {}
+                ),
                 "can_create_model": new_model_prefix is not None,
                 "new_model_prefix": new_model_prefix,
                 "limits": {
@@ -1632,7 +1642,7 @@ class Workspace:
         with self._reading(request.get("operation")) as stop:
             self._close_run_reader()
             with self._changed:
-                entry = self._entry(request["id"], "model", "recipe")
+                entry = self._entry(request["id"], "model", "recipe", "input")
                 project = self._project
                 artifact = self._artifact(project, entry.relative)
                 # The worker needs the HTTP envelope size. Both digests have fixed widths.

@@ -153,6 +153,7 @@ def test_directory_lists_only_supported_regular_entries(tmp_path):
     try:
         project = workspace.project_view()
         assert project["location"] == str(tmp_path)
+        assert "launch_file" not in project
         assert project["can_create_model"] is True
         assert [(item["name"], item["kind"]) for item in project["files"]] == [
             ("folder", "folder"),
@@ -179,6 +180,10 @@ def test_single_file_does_not_authorize_siblings(tmp_path):
     workspace = open_workspace(first)
     try:
         assert workspace.project_view()["location"] == str(first)
+        assert workspace.project_view()["launch_file"] == {
+            "name": "a.yaml",
+            "kind": "model",
+        }
         (entry,) = workspace.project_view()["files"]
         assert workspace.project_view()["can_create_model"] is False
         assert entry["name"] == "a.yaml"
@@ -192,6 +197,27 @@ def test_single_file_does_not_authorize_siblings(tmp_path):
                 }
             )
         assert not (tmp_path / "new.yaml").exists()
+    finally:
+        workspace.close()
+
+
+def test_open_a_list_as_a_read_only_input(tmp_path):
+    source = tmp_path / "links.csv"
+    contents = "source,target,capacity\nA,B,10\n"
+    source.write_text(contents, encoding="utf-8")
+    workspace = open_workspace(source)
+    try:
+        project = workspace.project_view()
+        assert project["launch_file"] == {"name": source.name, "kind": "input"}
+        (file,) = project["files"]
+        reply = workspace.source({"id": file["id"]})
+        assert reply["text"] == contents
+        assert reply["study"] is False
+        with pytest.raises(WorkspaceError):
+            workspace.save(
+                {"id": file["id"], "revision": reply["revision"], "text": "a"}
+            )
+        assert source.read_text(encoding="utf-8") == contents
     finally:
         workspace.close()
 
