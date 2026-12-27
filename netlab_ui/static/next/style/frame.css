@@ -14,6 +14,7 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .right, .actions { display: flex; gap: var(--space-2); align-items: center; }
 
 .pages { grid-row: 3; min-width: 0; min-height: 0; }
+.pages.opening { visibility: hidden; }
 .page { height: 100%; overflow: auto; background: var(--surface); }
 .empty { display: grid; place-content: center; height: 100%; margin: 0; padding: var(--space-6); color: var(--muted); text-align: center; }
 .up { display: inline-block; min-height: var(--control-least); text-decoration: none; }
