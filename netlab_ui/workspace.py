@@ -32,7 +32,8 @@ from ._project_files import (
     file_kind,
     simple_name,
 )
-from ._worker_limits import PROCESS_MEMORY
+from ._step_build import StepBuild
+from ._worker_limits import CENSUS_MEMORY, PROCESS_MEMORY
 from .errors import WorkspaceError
 
 if TYPE_CHECKING:
@@ -451,6 +452,11 @@ class Workspace:
         self._solve_seconds = solve_seconds
         self._build_seconds = BUILD_SECONDS if build_seconds is None else build_seconds
         self._draft_seconds = 10 if build_seconds is None else build_seconds
+        # A build that a person starts has more time than the usual one, unless the limit is given.
+        self._longest_build = (
+            MAX_BUILD_SECONDS if build_seconds is None else build_seconds
+        )
+        self._steps = StepBuild()
         self._rows_at_once = rows_at_once
         self._changed = RLock()
         self._progress = Condition()
@@ -690,6 +696,7 @@ class Workspace:
                 "limits": {
                     "solve_seconds": self._solve_seconds,
                     "build_seconds": self._build_seconds,
+                    "longest_build_seconds": self._longest_build,
                     "rows_at_once": self._rows_at_once,
                     "row_memory_bytes": PROCESS_MEMORY,
                     "folder_depth": MAX_DEPTH,
@@ -2173,7 +2180,11 @@ class Workspace:
         choices = _options(request, required | options)
         if "row" in choices:
             _index(choices["row"])
-        values: tuple = ({**choices, "build_timeout": self._draft_seconds},)
+        limits = {
+            "build_timeout": self._draft_seconds,
+            "built": str(self._steps.built),
+        }
+        values: tuple = ({**choices, **limits},)
         with self._reading(inspection, background=background) as stop:
             with self._changed:
                 project = self._project
@@ -2252,6 +2263,32 @@ class Workspace:
         """
         return self._read_draft(body, "validate", {"row"}, inspection, background=True)
 
+    def _draft_job(
+        self, request: dict, project: ProjectFiles, folder: Relative, stop: Event | None
+    ) -> tuple:
+        """The job and the granted files of a draft, or of a new model that has no file yet."""
+        from netlab import ModelJob
+
+        if "id" in request:
+            entry = self._entry(request["id"], "model", "recipe")
+            job, inputs, _ = self._editor_job(request, entry, project, cancel=stop)
+            return job, inputs
+        steps, libraries, results = self._auxiliary(request)
+        primary = project.path.joinpath(*folder, "model.yaml")
+        granted = self._input_paths(
+            [*steps, *libraries, *results], project=project, cancel=stop
+        )
+        job = ModelJob(
+            "preview",
+            primary,
+            primary,
+            libraries=tuple(
+                project.path.joinpath(*item.relative) for item, _ in libraries
+            ),
+            results=tuple(project.path.joinpath(*item.relative) for item, _ in results),
+        )
+        return job, (primary, *granted)
+
     def _read_draft(
         self,
         body: object,
@@ -2262,8 +2299,6 @@ class Workspace:
         *,
         background: bool = False,
     ) -> dict:
-        from netlab import ModelJob
-
         named = isinstance(body, dict) and "id" in body
         needed = (_DRAFT if named else {"text"}) | required
         request = _body(body, needed, _AUXILIARY | options)
@@ -2276,41 +2311,69 @@ class Workspace:
         with self._reading(inspection, background=background) as stop:
             with self._changed:
                 project, folder = self._project, self._folder
-            inputs: dict[Path, str] | tuple[Path, ...]
-            if named:
-                entry = self._entry(request["id"], "model", "recipe")
-                job, inputs, _ = self._editor_job(request, entry, project, cancel=stop)
-            else:
-                steps, libraries, results = self._auxiliary(request)
-                primary = project.path.joinpath(*folder, "model.yaml")
-                granted = self._input_paths(
-                    [*steps, *libraries, *results], project=project, cancel=stop
-                )
-                inputs = (primary, *granted)
-                job = ModelJob(
-                    "preview",
-                    primary,
-                    primary,
-                    libraries=tuple(
-                        project.path.joinpath(*item.relative) for item, _ in libraries
-                    ),
-                    results=tuple(
-                        project.path.joinpath(*item.relative) for item, _ in results
-                    ),
-                )
+            job, inputs = self._draft_job(request, project, folder, stop)
             # The reader itself has a deadline, so the build needs no process of its own.
             return inspect(
                 operation,
                 data,
                 job,
                 inputs,
-                {**choices, "row": row, "build_timeout": None, "upto": upto},
+                {
+                    **choices,
+                    "row": row,
+                    "build_timeout": None,
+                    "upto": upto,
+                    "built": str(self._steps.built),
+                },
                 source=job.output,
                 closing=self._closing,
                 cancel=stop,
                 seconds=self._draft_seconds + 5,
                 readers=self._screen_readers,
             )
+
+    def build_steps(self, body: object) -> dict:
+        """Start the build of all steps of a draft, whose Census step no check begins."""
+        named = isinstance(body, dict) and "id" in body
+        request = _body(
+            body, _DRAFT if named else {"text"}, _AUXILIARY | {"row", "build_timeout"}
+        )
+        data = _source_bytes(request["text"])
+        row = request.get("row", 0)
+        _index(row)
+        limit = _deadline(
+            request.get("build_timeout", self._longest_build), self._longest_build
+        )
+        with self._changed:
+            _check_cancelled(self._closing)
+            project, folder = self._project, self._folder
+        job, inputs = self._draft_job(request, project, folder, None)
+
+        def build(progress: str, stop: Event) -> None:
+            options = {"row": row, "build_timeout": limit, "progress": progress}
+            inspect(
+                "build",
+                data,
+                job,
+                inputs,
+                {**options, "built": str(self._steps.built)},
+                source=job.output,
+                closing=self._closing,
+                cancel=stop,
+                # The build ends by its own limit, which names the step.
+                seconds=int(limit) + 15,
+                memory=CENSUS_MEMORY,
+            )
+
+        return self._steps.start(build, request.get("id"))
+
+    def step_build(self, body: object) -> dict:
+        _body(body, set())
+        return self._steps.view()
+
+    def cancel_step_build(self, body: object) -> dict:
+        _body(body, set())
+        return self._steps.cancel()
 
     def preview_changes(self, body: object) -> dict:
         """List what a draft changes in the model of its file, whose text is `before`."""
@@ -2659,6 +2722,11 @@ class Workspace:
         finally:
             self._release_reader()
 
+    def _build_limit(self, request: dict, census: bool) -> float:
+        """The deadline of a run's builds. A map from Census data has all the time there is."""
+        usual = self._longest_build if census else self._build_seconds
+        return _deadline(request.get("build_timeout", usual), self._longest_build)
+
     def _start_study(self, body: object) -> dict:
         """Run every row a study file declares, with the readings it selects."""
         from netlab import ModelJob
@@ -2671,9 +2739,6 @@ class Workspace:
         timeout = _solve_deadline(
             request.get("timeout", self._solve_seconds), self._solve_seconds
         )
-        build_timeout = _deadline(
-            request.get("build_timeout", self._build_seconds), self._build_seconds
-        )
         with self._changed:
             self._require_idle()
             entry = self._entry(request["id"], "model", "recipe")
@@ -2685,6 +2750,7 @@ class Workspace:
                 source=study.output,
                 closing=self._closing,
             )
+            build_timeout = self._build_limit(request, declared["census"])
             rows = declared["rows"]
             if rows is None:
                 raise WorkspaceError("This file declares no study or recipe.")
@@ -2710,6 +2776,7 @@ class Workspace:
                 build_timeout,
                 None,
                 study=study,
+                census=declared["census"],
             )
             self._close_run_reader()
         return result
@@ -2723,9 +2790,6 @@ class Workspace:
         )
         timeout = _deadline(
             request.get("timeout", self._solve_seconds), self._solve_seconds
-        )
-        build_timeout = _deadline(
-            request.get("build_timeout", self._build_seconds), self._build_seconds
         )
         names = tuple(
             _text(question) for question in _items(request.get("questions", []), 128)
@@ -2749,6 +2813,7 @@ class Workspace:
                 )
             if checked["study"]:
                 raise WorkspaceError("Use the study run for this file.")
+            build_timeout = self._build_limit(request, checked["census"])
             recipe = entry.kind == "recipe"
             job = replace(
                 source,
@@ -2760,7 +2825,9 @@ class Workspace:
                 recipe=primary if recipe else (),
                 **settings,
             )
-            result = self._launch((job,), inputs, None, build_timeout, None)
+            result = self._launch(
+                (job,), inputs, None, build_timeout, None, census=checked["census"]
+            )
             self._close_run_reader()
         return result
 
@@ -2868,6 +2935,8 @@ class Workspace:
         build_timeout: float,
         submitted_settings: dict[str, frozenset[str]] | None,
         study: ModelJob | None = None,
+        *,
+        census: bool = False,
     ) -> dict:
         from netlab.views import screen_report
 
@@ -2917,6 +2986,7 @@ class Workspace:
                 submitted_settings,
                 folder,
                 study,
+                CENSUS_MEMORY if census else PROCESS_MEMORY,
             ),
             daemon=True,
         )
@@ -2945,6 +3015,7 @@ class Workspace:
         submitted_settings: dict[str, frozenset[str]] | None,
         folder: ProjectFiles,
         study: ModelJob | None,
+        row_memory: int,
     ) -> None:
         from netlab.views import screen_report
 
@@ -2967,6 +3038,7 @@ class Workspace:
                 study=study,
                 cancel=job.stop,
                 rows_at_once=self._rows_at_once,
+                row_memory=row_memory,
             ) as updates:
                 for kind, data in updates:
                     if kind == "event":
@@ -3137,6 +3209,7 @@ class Workspace:
             if self._job is not None:
                 self._job.stop.set()
             self._progress.notify_all()
+        self._steps.close()
         self._screen_readers.close()
         if self._thread is not None:
             self._thread.join()

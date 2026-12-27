@@ -132,6 +132,7 @@ export function control(spec, value, set, names = []) {
       };
       return line(value, set, { read, bad: has("number") ? words.needNumber : words.needWhole, placeholder: spec.standard ?? null, inputmode: mixed ? null : "decimal", options: [...spec.allowed, ...names], write: one => typeof one === "object" ? flow(one) : String(one) });
     }
+    if (has("texts")) return line(value, set, { read: said => said.trim().startsWith("$") ? loose(said) : said.split(",").map(one => one.trim()).filter(Boolean), write: one => [one].flat().join(", ") });
     if (["name", "text", "path", "share", "any", "Free", "file", "matrix", "design", "per_mega"].some(has)) return line(value, set, { read: loose, options: names, write: one => typeof one === "object" ? flow(one) : String(one) });
     return raw(value, set);
   }

@@ -78,6 +78,9 @@ _POST_ROUTES = {
     "/api/v1/preview/facts": "preview_facts",
     "/api/v1/preview/sites": "preview_sites",
     "/api/v1/preview/routes": "preview_cable_routes",
+    "/api/v1/preview/build": "build_steps",
+    "/api/v1/preview/build/state": "step_build",
+    "/api/v1/preview/build/cancel": "cancel_step_build",
     "/api/v1/save": "save",
     "/api/v1/upload": "upload",
     "/api/v1/import-list": "import_list",
@@ -94,6 +97,7 @@ _EDITOR_ROUTES = {
     "/api/v1/preview/facts",
     "/api/v1/preview/sites",
     "/api/v1/preview/routes",
+    "/api/v1/preview/build",
     "/api/v1/save",
     "/api/v1/import-list",
 }
