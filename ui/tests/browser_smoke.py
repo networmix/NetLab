@@ -1336,9 +1336,9 @@ def check_later_runs(
         )
     with workspace(browser, entrypoint, root / "later-runs-ui", project) as page:
         run_model(page, "first.yaml")
-        questions = table(page, "Questions")
-        link(questions, re.compile(r"^Any one link")).click(timeout=JOB_WAIT)
-        table(page, "Failures").get_by_role("link").first.click()
+        answer = "Any one link (1)"
+        link(table(page, "Questions"), answer).click(timeout=JOB_WAIT)
+        link(table(page, answer), "A – B").click()
         link(page, "Links").click()
         button(page, "Compute loads").click()
         loads = table(page, "Links")
