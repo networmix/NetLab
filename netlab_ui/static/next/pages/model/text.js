@@ -9,7 +9,7 @@ export const text = {
   actions: { undo: "Undo", redo: "Redo", save: "Save" },
   save: { title: "Save the model", copy: "Save a copy", name: "File name", first: "model.yaml", form: "End the name with .yaml.", folder: "Open a project folder to save the model." },
   bar: { source: "YAML", map: "Map", diagram: "Diagram", variant: "Variant" },
-  status: { nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", errors: n => count(n, "error"), line: n => `Line ${n}` },
+  status: { nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", after: n => `After step ${n}`, before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}` },
   find: { place: "Find a city, airport or node", node: "Name of a node", show: "Show", nothing: "Nothing found", airport: (code, city, area) => `${code}: ${city}, ${area}`, city: (name, area) => `${name}, ${area}` },
   paste: {
     title: "Paste a list", label: "Links and coordinates, CSV or GML", sample: "BBN RAND 50\nnode BBN 42.36 -71.06", example: "ARPANET, 1971",
@@ -17,6 +17,7 @@ export const text = {
     count: (n, one) => count(n, one), unplaced: n => `${count(n, "node")} without coordinates`,
     need: "Paste a list of links.", needCapacity: "Enter a capacity above zero.", needNear: "Enter a distance in km.",
   },
+  start: { title: "New model", open: "Open a file", steps: "Generate in steps", draw: "Draw on the map", drawTip: "Find a city or click the map, and drag between two places to connect them.", help: "How to make a model" },
   place: { title: "New place", name: "Name", nodes: "Nodes, separated by commas", go: "Add place", open: "Open" },
   node: { place: "Place", none: "No place" },
   link: { title: "New link", from: "From", to: "To", capacity: "Capacity", delay: "Delay", go: "Add link", needNodes: name => `${name} has no nodes.`, to_: "Add a link to", choose: "Choose a node", between: (a, b) => `${a} – ${b}`, total: "Total capacity" },
@@ -35,11 +36,11 @@ export const text = {
   },
   as: { title: "AS", name: asn => `AS ${asn}`, none: "No AS", several: "Several", add: "New AS", number: "AS number", need: "Enter a whole number from 1 to 4294967295." },
   outline: {
-    title: "Outline", recipe: "Steps", network: "Network", domains: "Routing", demands: "Traffic", failures: "Failures", questions: "Questions", components: "Equipment", units: "Units", vars: "Variables", blueprints: "Blueprints",
+    title: "Outline", recipe: "Steps", compare: "Compare", metrics: "Metrics", network: "Network", domains: "Routing", demands: "Traffic", failures: "Failures", questions: "Questions", components: "Equipment", units: "Units", vars: "Variables", blueprints: "Blueprints",
     rules: "Rules", maintenance: "Planned work", campaigns: "Campaigns", health: "Health policies", more: "More", less: "Less", add: name => `Add to ${name}`, all: "Between every pair of nodes", one: "Between two nodes",
     counted: { places: "Places", nodes: "Nodes", links: "Links", cables: "Cables" },
     tips: {
-      recipe: "What makes the network, one step after another.", network: "What the model has now.", domains: "How nodes choose paths and admit traffic.", demands: "Who sends how much to whom.", failures: "What can fail and how often.", questions: "What NetLab computes.",
+      recipe: "What makes the network, one step after another.", network: "What the model has now.", domains: "How nodes choose paths and admit traffic.", demands: "Who sends how much to whom.", failures: "What can fail and how often.", questions: "What NetLab computes.", compare: "Values that differ between the runs.", metrics: "What the results show for every variant.",
       components: "Routers and optics with their price and power.", units: "The units of all rates, lengths and times.", vars: "Values that the file uses in several places as `$name`.", blueprints: "Groups of nodes and links that several places share.", rules: "Values for many objects at once.",
       maintenance: "Work that takes parts of the network out of service.", campaigns: "Software changes that reach nodes in stages.", health: "When a group of nodes or links counts as unhealthy.",
     },
@@ -56,8 +57,25 @@ export const text = {
     },
     choices: { shortest_paths: "Shortest paths", open_r: "Open/R", bgp: "BGP", centralized_te: "Centralized TE", distributed_te: "Distributed TE", wcmp_controller: "WCMP controller", drop: "Drop traffic", random_hose: "Random hose", by_metric: "By metric", even: "Evenly", single_router: "One router", clos_l16_s4: "Clos: 16 leaf, 4 spine", dragonfly_a3_h2_g7: "Dragonfly: 7 groups of 3", dragonfly_custom_g4: "Dragonfly: 4 groups of 4", per_group: "One for each group", group_pairwise: "Each pair of groups" },
   },
+  vary: {
+    vary: "Vary between runs", stop: "Stop varying", end: "Stop comparing", title: name => `Vary: ${name}`, between: "Between", named: "New named variants", list: "New list of values", options: "Names of the variants, separated by commas", values: "Values, separated by commas", go: "Vary",
+    needTwo: "Enter at least two different ones, separated by commas.", seeds: "Random seeds", noSeed: "Nothing in this model takes a random seed.", field: "Vary a field", add: "Add a variant", name: "Name of the variant", like: "Start with the values of",
+    baseline: "Baseline", baselineTip: "The other variants are compared with this one.", none: "None", show: "Show this variant", variants: n => count(n, "variant"), count: n => count(n, "value"),
+  },
+  metrics: {
+    bac: ["Availability of bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],
+    cost_power: ["Cost and power", "Price and power of the equipment for each unit of delivered traffic."], latency_stretch: ["Path stretch", "Length of the paths compared with the shortest ones."], delivered: ["Delivered traffic", "Traffic that is delivered without failures."], time_metrics: ["Loss over time", "Largest and average loss during recovery."],
+    campaigns: ["Software campaigns", "How the campaigns end."], maintenance: ["Planned work", "How long planned work takes and waits."], health: ["Health of groups", "How often groups break their policy."], finish_by: ["Work done in time", "The part of the runs in which the work ends before the deadline."],
+  },
+  study: {
+    bw_levels: ["Availability levels", "For each level, the traffic that is delivered in at least this part of the cases."], reliable_bw_level: ["Level for reliable cost", "Cost and power are also divided by the traffic that is delivered in this part of the cases."],
+    placement: ["Question with failures", "The question whose cases the metrics use."], failure_study: ["Failures", "The failures of this question that the metrics use."], max_scale: ["Question on growth", "The question that finds the growth limit."], max_scale_study: ["Failures of the growth question"], loss_over_time: ["Question over time", "The simulated question."], time_study: ["Failures over time"],
+    shared_through: ["Same up to step", "NetLab checks that the variants do not differ up to this step."], campaign: ["Campaign"], campaign_field: ["Field of the campaign"], maintenance_plan: ["Maintenance plan"], health_policy: ["Health policy"], claims: ["Claims to test", "Statements to test on the paired runs."], family: ["Claims tested together"], significance: ["Significance level", "The chance of a false claim that you accept."],
+  },
+  /** The name of a field that NetLab does not describe. */
+  words: name => { const said = String(name).replace(/^attrs\./, "").replaceAll("_", " "); return said[0].toUpperCase() + said.slice(1); },
   fail: {
-    what: "What fails", which: "Which of them", many: "How many at once", kinds: { links: "Links", nodes: "Nodes", physical: "Cables and places", domains: "Domains" }, all: "Any", named: "Names", condition: "Condition",
+    nothing: "Nothing fails", what: "What fails", which: "Which of them", many: "How many at once", kinds: { links: "Links", nodes: "Nodes", physical: "Cables and places", domains: "Domains" }, all: "Any", named: "Names", condition: "Condition",
     any: { link: "Any one link", node: "Any one node", cable: "Any one cable", place: "Any one place", mix: "Mix of kinds" }, mix: "Mix of kinds", mode: n => `Kind ${n}`, share: "Share", add: "Add a kind of failure", remove: "Delete this kind",
     needMany: "Enter a whole number above zero, or all.", needShare: "Enter zero or more.",
     tips: { what: "One case takes elements from these.", condition: "Only elements with these values can fail, such as `attrs.kind: conduit`.", many: "The number of elements that fail together in one case.", share: "How often this kind happens compared with the others." },

@@ -207,7 +207,10 @@ def _draft(
     )
     declared = prepared["rows"]
     return model, {
-        "rows": [{"name": row["name"], "label": row["label"]} for row in declared]
+        "rows": [
+            {key: row[key] for key in ("name", "label", "coordinates")}
+            for row in declared
+        ]
         if declared is not None
         else None
     }
