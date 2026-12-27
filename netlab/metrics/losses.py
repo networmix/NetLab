@@ -9,6 +9,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
 from .._limits import limit_unit
+from .._losses import WeightedLoss
 from .bandwidth import Availability, _availability
 from .model import (
     _outcome,
@@ -142,17 +143,14 @@ def _class_losses(
     draws: int,
     significance: float | None,
 ) -> ClassLosses:
-    offered = lost = Fraction(0)
-    losing = 0
+    total = WeightedLoss()
     satisfied: dict[int, Fraction | None] = {}
     weights: list[tuple[Fraction, int]] = []
     for case, offers, deliveries in amounts:
         weight = int(case.weight)
         offer = sum((offers[name] for name in names), Fraction(0))
         delivery = sum((deliveries[name] for name in names), Fraction(0))
-        offered += weight * offer
-        lost += weight * (offer - delivery)
-        losing += weight * (delivery < offer)
+        total.add(weight, offer, offer - delivery)
         share = delivery / offer if offer else None
         satisfied[case.index] = share
         if share is not None:
@@ -164,8 +162,8 @@ def _class_losses(
     return ClassLosses(
         priority,
         names,
-        draw_share(losing, draws, significance),
-        lost / offered if offered else None,
+        draw_share(int(total.losing), draws, significance),
+        Fraction(total.lost) / total.offered if total.offered else None,
         satisfied,
         area,
         curve,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
 from json import dumps
@@ -154,6 +154,15 @@ def combination_groups(row: Observation, indices: tuple[int, ...]) -> dict[str, 
     if row.group_keys:
         return {row.group_keys[i]: row.causes[i] for i in indices}
     return {object_key(row.causes[i]): row.causes[i] for i in indices}
+
+
+def combinations(
+    row: Observation,
+) -> Iterator[tuple[tuple[int, ...], list[str], dict[str, Object], Fraction]]:
+    """Each recorded combination: its causes, their failures and groups, its weight."""
+    for indices, weight in row.cause_weights or ():
+        failures = sorted({row.causes[i]["failure"] for i in indices})
+        yield indices, failures, combination_groups(row, indices), weight
 
 
 def member_length(members: Object) -> Fraction | None:

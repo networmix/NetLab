@@ -979,6 +979,39 @@ class Case:
             ordinals[name] += 1
         return tuple(leaves)
 
+    def _traffic_units(
+        self, by_leaf: bool
+    ) -> Iterator[tuple[str, tuple[str, ...], tuple[str, ...], Mapping[str, int]]]:
+        """Read what each demand, or each leaf with its ends, offers and loses.
+
+        A demand of a placement also has its loss by reason.
+        """
+        if by_leaf:
+            for leaf in self.leaves:
+                yield (
+                    leaf.demand,
+                    leaf.sources,
+                    leaf.destinations,
+                    {
+                        "offered": int(leaf.offered.amount / self._q),
+                        "delivered": int(leaf.delivered.amount / self._q),
+                    },
+                )
+            return
+        self._check("delivery", "placement", "replay")
+        names = ("offered", "delivered")
+        if self._kind == "placement":
+            names += ("lost_capacity", "lost_path")
+        if self._live is None:
+            for row in self._case["demands"]:
+                units = {name: row[f"{name}_units"] for name in names}
+                yield row["demand"], (), (), units
+            return
+        columns = [self._live.study.value(name, self.index) for name in names]
+        for demand, *amounts in zip(self._live.demands, *columns, strict=True):
+            units = [int(Fraction(amount) / self._q) for amount in amounts]
+            yield demand, (), (), dict(zip(names, units, strict=True))
+
     @property
     def lsp_plans(self) -> tuple[LspPlan, ...]:
         """The plan of each mesh demand, if the run kept `plan`."""

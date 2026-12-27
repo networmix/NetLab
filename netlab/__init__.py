@@ -3,6 +3,7 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from ._diff import diff
+from ._losses import LossBreakdown, LossRow, losses
 from ._recovery import (
     NextHop,
     Recovery,
@@ -83,6 +84,8 @@ __all__ = [
     "LoadLoss",
     "LoadPeriod",
     "LoadReading",
+    "LossBreakdown",
+    "LossRow",
     "ModelJob",
     "NextHop",
     "Outcome",
@@ -120,6 +123,7 @@ __all__ = [
     "check_row",
     "compare",
     "diff",
+    "losses",
     "measure",
     "preview",
     "read_header",

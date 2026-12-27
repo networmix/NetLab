@@ -11,6 +11,7 @@ from hashlib import sha256
 from operator import eq, ge, gt, le, lt, ne
 from typing import Any, NoReturn
 
+from ._losses import Participation
 from ._screen_data import (
     DISPLAY,
     METRICS,
@@ -31,6 +32,7 @@ from ._screen_groups import (
     cause_address,
     cause_label,
     combination_groups,
+    combinations,
     failure_kind_labels,
     failure_populations,
     member_label,
@@ -682,10 +684,6 @@ def _series(
     )
 
 
-def _kinds(causes: Sequence[Object]) -> tuple[str, ...]:
-    return tuple(sorted({cause["failure"] for cause in causes}))
-
-
 def _failure_label(kinds: Sequence[str], labels: Mapping[str, str]) -> str:
     return (
         " + ".join(labels.get(kind, kind) for kind in kinds) if kinds else "No failure"
@@ -729,8 +727,8 @@ def _attribution(
 ) -> tuple[list[Object], Object, Fraction]:
     groups: dict[tuple[str, ...], Fraction] = defaultdict(Fraction)
     unknown = Fraction()
-    participant: dict[str, Object] = {}
-    exposed: dict[str, Fraction] = defaultdict(Fraction)
+    causes: dict[str, Object] = {}
+    beyond_limits, exposed = Participation(), Participation()
     uncertain: set[str] = set()
     uncertain_all = False
     worst: dict[str, tuple[Reading, CaseRef]] = {}
@@ -744,8 +742,7 @@ def _attribution(
         if not row.weight:
             continue
         past = _past(row, limits)
-        weights = row.cause_weights
-        if weights is None:
+        if row.cause_weights is None:
             if past:
                 unknown += row.weight
             if focus_kinds is not None:
@@ -756,30 +753,17 @@ def _attribution(
                 elif not row.healthy:
                     uncertain_all = True
             continue
-        for indices, weight in weights:
-            causes = [row.causes[i] for i in indices]
-            kinds = _kinds(causes)
+        for _, kinds, combination, weight in combinations(row):
             if past:
-                groups[kinds] += weight
+                groups[tuple(kinds)] += weight
             if focus_kinds is None:
                 continue
-            combination = combination_groups(row, indices)
+            exposed.add(combination, weight)
+            if kinds != focus_kinds or not past:
+                continue
+            beyond_limits.add(combination, weight)
             for key, cause in combination.items():
-                exposed[key] += weight
-                if list(kinds) != focus_kinds or not past:
-                    continue
-                part = participant.setdefault(
-                    key,
-                    {
-                        "key": key,
-                        "cause": cause,
-                        "alone": Fraction(),
-                        "with_others": Fraction(),
-                        "past": Fraction(),
-                    },
-                )
-                part["alone" if len(combination) == 1 else "with_others"] += weight
-                part["past"] += weight
+                causes.setdefault(key, cause)
                 reading = row.readings.get(metric)
                 if reading is None or reading.value is None:
                     continue
@@ -788,8 +772,10 @@ def _attribution(
                 if previous_value is None or worse(reading.value, previous_value):
                     worst[key] = reading, row.ref
     part_rows = []
-    for key, row in participant.items():
-        fields = ("alone", "with_others", "past")
+    for key, cause in causes.items():
+        weight = beyond_limits.whole[key]
+        alone = beyond_limits.alone.get(key, Fraction())
+        parts = {"alone": alone, "with_others": weight - alone, "past": weight}
         reading, ref = worst.get(key, (None, None))
         group = (facts or {}).get(key)
         members = {} if group is None else group["members"]
@@ -803,21 +789,24 @@ def _attribution(
         ]
         part_rows.append(
             {
-                **row,
-                "label": cause_label(row["cause"]) if group is None else caption(group),
-                "address": cause_address(row["cause"]) if failed == 1 else None,
+                "key": key,
+                "cause": cause,
+                "label": cause_label(cause) if group is None else caption(group),
+                "address": cause_address(cause) if failed == 1 else None,
                 "failed_count": failed,
                 "note": size_note((), None, failed) if failed > 1 else None,
                 "member_count": None,
                 "member_count_range": None,
                 "length": None,
-                **{name: _quantity(row[name]) for name in fields},
+                **{name: _quantity(part) for name, part in parts.items()},
                 "shares": {
-                    **{name: _share(row[name], total) for name in fields},
-                    "exposed": _share(exposed[key], total) if complete else unavailable,
+                    **{name: _share(part, total) for name, part in parts.items()},
+                    "exposed": _share(exposed.whole[key], total)
+                    if complete
+                    else unavailable,
                 },
-                "exposed": _quantity(exposed[key]) if complete else unavailable,
-                "past_share": _share(row["past"], exposed[key])
+                "exposed": _quantity(exposed.whole[key]) if complete else unavailable,
+                "past_share": _share(weight, exposed.whole[key])
                 if complete
                 else unavailable,
                 "table_query": _jump(snapshot, selection, rows, beyond),
