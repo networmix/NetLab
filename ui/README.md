@@ -33,10 +33,10 @@ each design. **Average available bandwidth (BAC area)** is 0% for `shared` and
 `upgraded` and 100% for `rerouted`: twice the capacity does not help when one cut takes
 both links, and a separate route does.
 
-To see the cut itself, open the menu at the file name in the header. It lists the runs of
-the plan as `1.run.json` to `3.run.json`, in the order of the designs. Open
-`1.run.json`, choose **Any one cable (1)** under `duct-cut` and then **duct**. The page
-of this case shows the network with the cut:
+To see the cut itself, open the menu at the file name in the header and enter the folder
+`results-…`. It has the runs of the plan as `1.run.json` to `3.run.json`, in the order of
+the designs. Open `1.run.json`, choose **Any one cable (1)** under `duct-cut` and then
+**duct**. The page of this case shows the network with the cut:
 
 - **Loss** says that the demand from DC1 to DC2 delivers 0 of 80 Gb/s, because no path is
   left;
@@ -55,7 +55,7 @@ of its own.
 ## Make a model of your own
 
 Run `netlab ui PROJECT` with the directory that is to hold your models. **New model** in
-the file menu offers four ways to begin:
+the file menu offers three ways to begin:
 
 - **Draw on the map**: find a city or click the map to add a place with nodes, and drag
   from one place to another to connect them.
@@ -64,8 +64,10 @@ the file menu offers four ways to begin:
   the list has none.
 - **Generate in steps**: metros and roads, sites, links, a traffic matrix, capacity,
   routers, optics and ports. The map comes from a file or from Census data of the United
-  States.
-- **YAML**, if you prefer to write the model as text.
+  States. A map from Census data and a traffic matrix by gravity or random hose need the
+  packages of `'netlab[geography]'`. Install them before you start the workspace.
+
+If you prefer to write the model as text, choose **YAML** above the drawing.
 
 The outline on the left has all parts of the model and a `+` to add one. The drawing, the
 panel of the selected object, the page **Settings** and the text show the same file. A
@@ -114,21 +116,35 @@ interval, or an event to open the network at that moment.
 
 ## Compare designs in a study
 
-A study runs one model with different values. Choose **Vary between runs** in the `⋯`
-menu beside a field and enter the values, or name the variants if several fields change
-together. `+` beside **Compare** adds random seeds. **Run** then shows the number of
-runs, one for every combination.
+A study runs one model with different values and compares the answers by metrics. Take the
+ARPANET model from above and ask how much of its traffic survives a random failure of a
+link, at 306 kb/s and at half of that:
 
-**Study** compares the variants, seed by seed where there are seeds. **Baseline** chooses
-the design with which the others are compared, and **Compare with** sets the numbers of
-another run beside them. Besides **Overview**, a study has these tabs:
+1. Open the question and enter 100 as **Iterations** and 1 as **Seed**. Each run then draws
+   100 failures instead of listing every link once.
+2. Under **Metrics**, choose **Not set** and then **Availability of bandwidth**. Without a
+   metric a study has answers but no comparison.
+3. Open the demand, choose **Vary between runs** in the `⋯` menu beside **Rate**, then
+   **New list of values**, and enter `150, 306`. If several fields change together, name
+   the variants instead and give each field a value for every name.
+4. Choose **Random seeds** with the `+` beside **Compare** and accept the seeds 1 to 5. This
+   needs a question that draws something at random.
+5. **Run 10** starts one run for every combination and opens **Study** at the end.
 
-| Tab | Shows |
-| --- | --- |
-| **Distribution** | A metric over all cases, and the share of the cases that miss a limit |
-| **Loss** | The failed elements by the traffic that was lost with them |
-| **Growth** | How far the traffic can grow, and which links limit it |
-| **Equipment** | Cost and power by part |
+At 150 kb/s the network delivers everything after any of the failures. At 306 kb/s the
+average available bandwidth is 94%, and in 90% of the cases about 80% of the traffic or
+more arrives. These are medians of the five seeds.
+
+**Baseline** chooses the variant with which the others are compared, seed by seed, and
+**Compare with** sets the numbers of another run beside them. The other tabs depend on what
+the study asks:
+
+| Tab | Shows | Needs |
+| --- | --- | --- |
+| **Distribution** | A metric over all cases, and the share of the cases that miss a limit | A question with failures or drawn demand |
+| **Loss** | The failed elements by the traffic that was lost with them | A question with failures |
+| **Growth** | How far the traffic can grow, and which links limit it | A question **Traffic growth limit** and its metric |
+| **Equipment** | Cost and power by part | Equipment with prices and the metric **Cost and power** |
 
 Follow a number to the rows behind it. **Tables** has all cases, demands, runs and link
 loads. You can filter and sort a column, group the rows, set one dimension as columns with
@@ -143,8 +159,9 @@ finished runs stay.
 
 Case and Run show their numbers before the map. When a network has too many objects to
 draw, they offer a table instead: the links of the network in Case, and the losses in Run.
-**Draw anyway** draws the map all the same. The search field above the map finds nodes,
-links and demands of the whole network in either case.
+**Draw anyway** draws the map all the same. In Case, the search field finds nodes, links and
+demands of the whole network, drawn or not. In Run, choose what to divide the loss by under
+**Break down by**, for example **Demands**, and the table names those that lost traffic.
 
 The **Link loads** table has every direction of every link in every case. Filter it by
 case, variant or link if the workspace reports that the answer is too large.
@@ -164,7 +181,9 @@ unavailable**.
 
 A model can use libraries and recorded forwarding tables from other files of the project.
 Choose them under **Libraries and results…** in the file menu. If an input has changed
-since a run, Results, Study and Case say so and can show the difference.
+since a run, Results, Study and Case say so. They show the difference between the two
+versions if the record has the text of the input. Each version can have up to 128 KiB, and
+both together 4000 lines.
 
 The address in the browser names the record, the case and the moment on the screen. It
 works as long as the session does. Its `revision` identifies the record: if the file has

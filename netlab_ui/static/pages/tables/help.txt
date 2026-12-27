@@ -12,7 +12,7 @@ Tables has the rows behind the numbers of a run or a study. Open the plan of a s
 - If a table of link loads is too large to show, filter it by case, variant or link.
 ## Missing values
 - The line above the table counts the matching rows, and Missing results lists the runs without a record.
-- If values are missing in a group, the table says how many it used. The CSV has the same note, and its name says when runs are missing, as in `cases-1-of-6-runs.csv`.
+- If values are missing in a group, the table says how many it used. The CSV has the same note, and its name ends with the number of runs that it has, as in `-11-of-20-runs.csv`.
 - Not recorded means that the run did not keep the value.
 ## How some columns are calculated
 - Load is all traffic on a direction of a link. Open capacity is what the failure leaves for traffic, and Utilization divides the load by it. A closed direction has no utilization.

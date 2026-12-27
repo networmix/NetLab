@@ -699,9 +699,10 @@ read itself. The `controller` line names the word that the question chose. Both 
 refer to a failure at zero. One that starts later waits for the next read after it.
 
 `mean` is one run with the average wait. Its loss is the average over all phases only if
-the loss grows linearly with the wait. To compute the average itself, write
-`controller_phase: $phase` and `vars: {phase: worst}` in the model and run phases that
-are spread evenly over the period:
+the loss grows linearly with the wait. To check this, run phases that are spread evenly
+over the period. Copy the example to `backbone.yaml`, add `vars: {phase: worst}` at the
+top level and `controller_phase: $phase` to the question `timed`, and take the mean of ten
+phases:
 
 ```python
 from netlab_model import read_model
@@ -721,11 +722,12 @@ print(float(sum(losses) / len(losses)))
 321000.0
 ```
 
-This is equal to the loss of `mean`, because `gold` loses 20 Gb/s for as long as it
-waits. Ten phases do not include a read in the first 20 ms, before the IGP knows of the
-failure. Such a read does not help, so the traffic waits for the next one, and the loss
-can exceed that of `worst` by up to 400 Mb. Over all phases the average is 321400 Mb. A
-question cannot list several phases itself.
+The mean of these ten phases equals the loss of `mean`, because `gold` loses 20 Gb/s for
+as long as it waits. The exact mean over all phases is slightly higher. A read in the
+first 20 ms comes before the IGP knows of the failure and does not help, so the traffic
+waits for the next one, and the loss can exceed that of `worst` by up to 400 Mb. None of
+the ten phases falls into these 20 ms. With them the mean is 321400 Mb. A question cannot
+list several phases itself.
 
 ## Static questions on BGP domains
 

@@ -27,10 +27,10 @@
 
 # Generating a network {steps}
 A large network is made in steps. Each step takes the network of the step before it. Select a step to see the network right after it.
-1. Map: metros and road corridors, from a map file or from Census data of the United States. For Census data, put the three archives that the step names into the folder of the model and press Build the map. This takes longer than a check, and you can stop it. The map then serves every later change until you close NetLab, but another number of cities or another setting of the map needs a new build. A run builds the map for itself.
+1. Map: metros and road corridors, from a map file or from Census data of the United States. Census data needs the packages of `netlab[geography]`, installed before NetLab starts. Put the three archives that the step names into the folder of the model and press Build the map. This takes longer than a check, and you can stop it. The map then serves every later change until you close NetLab, but another number of cities or another setting of the map needs a new build. A run builds the map for itself.
 2. Sites: PoPs in every metro and data centres in the metros that you choose.
 3. Site links: links inside metros and along the corridors, with a starting capacity.
-4. Traffic matrix: demands between the data centres from their power.
+4. Traffic matrix: demands between the data centres from their power. Gravity and random hose need the packages of `netlab[geography]` too.
 5. Capacity from traffic: raises the capacity of the links until the traffic fits with headroom.
 6. Design inside sites: replaces each PoP by its routers, for example one router, a Clos fabric or a Dragonfly.
 7. Platforms and optics: equipment with a price and power for the routers. Add the components under Equipment first. The design of a PoP brings the optics of the links inside it. Under Optics inside a PoP you can choose others, and Price and power copies the present ones to Equipment, where you can change them.
@@ -63,11 +63,11 @@ A comparison runs the same file with different values.
 1. Open the field that should differ, for example Design of PoPs in Design inside sites.
 2. Choose Vary between runs in its `⋯` menu, and give the variants names, or enter a list of values.
 3. The field now has one value for each variant. Vary other fields between the same variants when they belong to the design, such as platforms and optics.
-- `+` beside Compare adds random seeds. Every place that takes a seed uses the same list.
+- `+` beside Compare adds random seeds. Something in the model has to be drawn at random, for example the failures of a question with Iterations. Every place that takes a seed uses the same list.
 - The star marks the baseline. Results show the difference from it.
 - NetLab runs every combination: 4 variants with 5 seeds are 20 runs.
 - NetLab builds every variant after a change and marks the ones with errors.
-Then choose what to measure under Metrics.
+Before you run, choose what to measure under Metrics. Without a metric, Study has nothing to compare. Each metric needs its question: Traffic growth limit needs the question of that name, and Cost and power needs equipment with prices.
 
 # Rules and blueprints {rules}
 - A rule sets values for many objects at once, for example a delay for all links of one kind.
