@@ -843,17 +843,21 @@ def model_words(page: Page, width: int) -> None:
     which.select_option(label="Names")
     expect(side.locator(".chip")).to_have_count(0)
     expect(few).to_have_value("a, c")
+    show_outline()
+    expect(part("failures/few")).to_have_text("1 × nodes: a, c")
+    if width == 390:
+        show("failures/few")
     # Beside names an attribute only opens its values, and the text waits for a click.
     which.select_option(label="By role")
     expect(side.locator(".chip")).to_have_text(["leaf", "core"])
     expect(side.locator(".chip[aria-pressed=true]")).to_have_count(0)
     expect(side.locator(".note")).to_have_text("Choose a value to add a condition.")
-    expect(part("failures/few")).to_have_text("1 × nodes: a, c")
     expect(side.locator(".found-count")).to_have_text("2 nodes")
     side.locator(".chip", has_text="core").click()
     expect(side.locator(".note")).to_have_count(0)
-    expect(part("failures/few")).to_have_text("1 × nodes: a, c; core")
     expect(side.locator(".found-count")).to_have_text("1 node")
+    show_outline()
+    expect(part("failures/few")).to_have_text("1 × nodes: a, c; core")
     # A failure is chosen by the kind of its elements, and the text gets the condition.
     show("failures/duct")
     chips = side.get_by_role("group", name="By kind", exact=True)
@@ -1823,7 +1827,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             page.set_viewport_size({"width": width, "height": 844})
 
             def choose(name: str, step: int, read: bool) -> None:
-                button(page, re.compile("No file|net.yaml")).click()
+                page.locator("header button[data-action=file]").click()
                 if step:
                     page.get_by_role("menuitem", name="../", exact=True).click()
                 page.get_by_role("menuitem", name=f"{name}/", exact=True).click()
@@ -3269,22 +3273,21 @@ def check_capacity_directions(
 ) -> None:
     project = root / "capacity"
     project.mkdir()
-    model = MODEL.replace("A, B], capacity: 10", "{ends}, capacity: {capacity}")
-    assert model != MODEL
-    for width, order in zip(WIDTHS, ("A, B]", "B, A]"), strict=True):
+    for width, order in zip(WIDTHS, ("A, B", "B, A"), strict=True):
         source = project / f"direction-{width}.yaml"
-        original = model.replace("{ends}", order).replace(
-            "{capacity}", "{A: 100, B: 30}"
+        original = MODEL.replace(
+            "[A, B], capacity: 10", f"[{order}], capacity: {{A: 100, B: 30}}"
         )
+        assert original != MODEL
         source.write_text(original, encoding="utf-8")
         with workspace(
             browser, entrypoint, root / f"capacity-{width}", source, touch=width == 390
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
-            open_yaml(page)
-            editor = page.get_by_role("textbox", name="Source text")
             status = page.locator("footer.status")
             expect(status).to_contain_text("✓ No errors")
+            open_yaml(page)
+            editor = page.get_by_role("textbox", name="Source text")
             rows = status.locator("span").filter(has_text=re.compile(r"^Capacity "))
             for capacity, expected in (
                 ("{A: 120, B: 30}", ["Capacity A → B 100 → 120 Gb/s"]),
@@ -3311,6 +3314,9 @@ def check_capacity_directions(
             expect(rows).to_have_count(0)
             expect(status).to_contain_text("Total capacity 50 → 60 Gb/s")
             fits(page)
+            print(
+                f"PASS capacity directions for ends [{order}] at {width} px", flush=True
+            )
     print(
         "PASS capacity directions follow both fields in both orders of ends", flush=True
     )
