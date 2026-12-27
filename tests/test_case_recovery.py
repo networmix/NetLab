@@ -5,6 +5,7 @@ from dataclasses import replace
 from fractions import Fraction
 
 import pytest
+from netlab_model import build_model
 
 from netlab import (
     Fullest,
@@ -13,11 +14,14 @@ from netlab import (
     RecoveryPath,
     StaticSelection,
     TimeSelection,
+    diff,
     read_run,
+    run,
     run_jobs,
 )
 from netlab.artifacts import fingerprint
 from netlab.run_record import _content_digest
+from netlab.views import RunExplorer
 
 
 def _network():
@@ -93,27 +97,46 @@ def test_case_refs_and_removal_across_two_causes(tmp_path):
     assert cut.removed == cable.removed != healthy.removed
     assert cut.removed.down.links == (("BT",),)
     assert healthy.fullest == Fullest(
-        ("AT", "A", None), Quantity(4, "Gb/s"), Quantity(10, "Gb/s"), Fraction(2, 5)
+        ("AT", "A", None), Quantity(4, "Gb/s"), Quantity(10, "Gb/s"), Fraction(2, 5), 0
     )
     assert run.loads_of(run.case(healthy.ref)) == healthy.loads
 
 
 @pytest.mark.parametrize("effect", ["down", "drop"])
-@pytest.mark.parametrize(("capacity", "reason"), [(10, "failed"), (0, "closed")])
-def test_fullest_of_a_case_with_zero_capacity(tmp_path, capacity, reason, effect):
+def test_a_case_without_any_capacity_has_no_fullest_link(tmp_path, effect):
     model = _network()
-    model["network"]["links"] = {"AT": {"ends": ["A", "T"], "capacity": capacity}}
+    model["network"]["links"] = {"AT": {"ends": ["A", "T"], "capacity": 10}}
     model["failures"] = {"cut": {"links": "AT", "effect": effect}}
     model["questions"] = {"placed": model["questions"]["placed"]}
     _, run = _publish(tmp_path, model)
-    _, failed = run["placed"].cases
-    peak = failed.fullest
-    assert peak.direction == ("AT", "A", None)
-    assert (peak.capacity.amount, peak.load.amount, peak.share, peak.reason) == (
-        0,
-        0,
-        None,
-        reason,
+    healthy, failed = run["placed"].cases
+    assert healthy.fullest.share == Fraction(2, 5)
+    assert failed.fullest is None
+
+
+def test_every_placement_has_its_fullest_link_without_loads(tmp_path):
+    model = _network()
+    model["questions"] = {
+        "placed": model["questions"]["placed"],
+        "most": {"type": "max_scale", "demands": "**", "resolution": 0.5},
+    }
+    path = tmp_path / "bare.run.json"
+    run_jobs([ModelJob("bare", model, path, workers=1)])
+    saved, live = read_run(path), run(build_model(model), workers=1)
+    _, kept = _publish(tmp_path, model)
+    for one, other, full in zip(
+        saved["placed"].cases, live["placed"].cases, kept["placed"].cases, strict=True
+    ):
+        assert one.fullest == other.fullest == full.fullest
+    # A search keeps the loads of the case that it reports, and they say the same.
+    healthy = kept["most"].cases[0]
+    found, (carried,) = healthy.fullest, healthy.loads.values()
+    carried = {key: load.amount for key, load in carried.items()}
+    assert found.load == Quantity(carried[found.direction], "Gb/s")
+    assert found.share == max(
+        carried[direction] / capacity.amount
+        for direction, capacity in healthy.open_capacities.items()
+        if capacity.amount
     )
 
 
@@ -294,3 +317,73 @@ def test_walk_records_unusable_mesh_branches(tmp_path, multipath):
     assert (
         sum(path.share for path in paths if path.outcome == "delivered") == 1 - missing
     )
+
+
+def test_the_fullest_link_counts_the_others_that_are_as_full(tmp_path):
+    model = _network()
+    model["network"] = {
+        "nodes": {"A": {}, "M": {}, "T": {}},
+        "links": {
+            "AM": {"ends": ["A", "M"], "capacity": 10},
+            "MT": {"ends": ["M", "T"], "capacity": 10},
+        },
+    }
+    model["questions"] = {"placed": model["questions"]["placed"]}
+    model["questions"]["placed"].pop("failures", None)
+    model.pop("failures", None)
+    (live,) = run(build_model(model), workers=1)["placed"].cases
+    _, saved = _publish(tmp_path, model)
+    for case in (live, saved["placed"].cases[0]):
+        # Both links carry the whole demand, and the other directions nothing.
+        assert (case.fullest.direction[0], case.fullest.ties) == ("AM", 1)
+
+
+def test_an_answer_can_leave_out_the_fullest_link(tmp_path):
+    model = _network()
+    model["questions"] = {"placed": model["questions"]["placed"]}
+    path = tmp_path / "bare.run.json"
+    run_jobs([ModelJob("bare", model, path, workers=1)])
+    listed = RunExplorer(read_run(path)).failures()["lists"][0]
+    assert listed["summary"]["fullest_recorded"] is True
+    record = json.loads(path.read_text())
+    (question,) = record["questions"]
+    document = question["observation"]["document"]
+    for case in document["answers"][0]["result"]["studies"][0]["cases"]:
+        del case["fullest"]
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    record["content_sha256"] = _content_digest(record)
+    path.write_text(json.dumps(record))
+    left = read_run(path)
+    assert not any(case.has_fullest for case in left["placed"].cases)
+    with pytest.raises(ValueError, match="fullest is unavailable: not recorded"):
+        _ = left["placed"].cases[0].fullest
+    listed = RunExplorer(left).failures()["lists"][0]
+    assert listed["summary"]["fullest"] is None
+    assert listed["summary"]["fullest_recorded"] is False
+    rows = RunExplorer(left).failures()["list"]["rows"]
+    assert [row["fullest"] for row in rows] == [None]
+    (answer,) = diff(path, path)["groups"][0]["pairs"][0]["answers"]
+    assert "largest.utilization" not in answer["metrics"]
+
+
+def test_another_link_with_the_same_share_is_no_difference(tmp_path):
+    for folder, first in (("one", "AT"), ("two", "ZT")):
+        model = _network()
+        links = model["network"]["links"]
+        links[first] = links.pop("AT")
+        links["MT"] = links["BT"] | {"ends": ["B", "T"]}
+        model["demands"]["other"] = {"source": "B", "destination": "T", "rate": 8}
+        model["failures"] = {"idle": {"links": "AB"}}
+        model["questions"] = {
+            "placed": {"type": "placement", "demands": "**", "failures": "idle"},
+        }
+        (tmp_path / folder).mkdir()
+        path = tmp_path / folder / "net.run.json"
+        run_jobs([ModelJob("net", model, path, workers=1)])
+        _, case = read_run(path)["placed"].cases
+        # A – T carries 4 of 10, and each of the two links from B to T as much.
+        assert (case.fullest.share, case.fullest.ties) == (Fraction(2, 5), 2)
+        assert case.fullest.direction[0] == ("AT" if folder == "one" else "BT")
+    (group,) = diff(tmp_path / "one", tmp_path / "two")["groups"]
+    (answer,) = group["pairs"][0]["answers"]
+    assert answer["metrics"]["largest.utilization"]["delta"]["approx"] == 0

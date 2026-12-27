@@ -538,14 +538,14 @@ def direction_view(
 
 def fullest_view(case: Case | None, topology: Topology) -> dict | None:
     """The link direction with the greatest share of its remaining capacity in use."""
-    found = None if case is None or not case.has_loads else case.fullest
-    if found is None:
+    if case is None or not case.has_fullest or (found := case.fullest) is None:
         return None
     return {
         **direction_view(found.direction, topology),
         "load": float(found.load.amount),
         "capacity": float(found.capacity.amount),
-        "share": None if found.share is None else float(found.share),
+        "share": float(found.share),
+        "ties": found.ties,
     }
 
 

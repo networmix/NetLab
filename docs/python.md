@@ -187,9 +187,11 @@ placement, so add the loads of all scopes before you divide. Every record has th
 capacities, even if it was saved without loads.
 
 `case.fullest` is the direction with the highest load for its open capacity, with its
-exact `load`, `capacity` and `share`. A direction without capacity that still has a load
-comes first. Its `share` is `None`, and `reason` is `failed` if the failures of the case
-took the capacity and `closed` if it had none without them.
+exact `load`, `capacity` and `share`. Every case of a computed placement has it, also in
+a record without loads. A case of a `max_scale` question needs its loads for it.
+Directions without capacity do not take part, and it is `None` if there are no others.
+Among directions with the same share it is the first in address order, and `ties` counts
+the others. An answer of another engine can leave it out: ask `case.has_fullest`.
 
 The model itself defines the units, the search and the draws. The default units are Gb/s
 and s. For static questions `units.resolution` is `auto` and `units.precision` is 0.001
@@ -1498,8 +1500,8 @@ values cannot be subtracted](cli.md#when-there-is-no-difference), and a missing 
 never counts as zero.
 
 A `placement` has the largest reading over its failures as `largest.lost_share`,
-`largest.excused`, `largest.path_stretch` and, if nothing is lost and the loads were
-kept, `largest.utilization`. A `loss_over_time` question has `largest.during.lost_share`,
+`largest.excused`, `largest.path_stretch` and, if nothing is lost,
+`largest.utilization`. A `loss_over_time` question has `largest.during.lost_share`,
 the greatest loss at any moment while routes change, and `largest.end.lost_share`, that
 at the end of the runs whose routes came to rest. Its `cases` are the runs with one
 failure from start to end. They are matched by what fails, or by the number of the draw

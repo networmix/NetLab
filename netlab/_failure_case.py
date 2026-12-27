@@ -596,11 +596,14 @@ class Course:
         if direction is None:
             return None
         load, capacity = rows[direction]
+        share = load / capacity
+        tied = sum(units * share == amount for amount, units in rows.values() if units)
         return {
             **direction_view(direction, topology),
             "load": _number(load),
             "capacity": _number(capacity),
-            "share": _number(load / capacity),
+            "share": _number(share),
+            "ties": tied - 1,
         }
 
     def places(self, at: Fraction) -> list[dict] | None:
@@ -810,7 +813,7 @@ class Failures:
             )
             fullest = (
                 {}
-                if losing or len(listed.rows) > _FLOWS
+                if losing
                 else {
                     one.position: fullest_view(one.case, self.topology)
                     for one in listed.rows
@@ -819,14 +822,20 @@ class Failures:
 
             def share(one: Failure) -> float:
                 found = fullest.get(one.position)
-                if found is None:
-                    return -1
-                return float("inf") if found["share"] is None else found["share"]
+                return -1 if found is None else found["share"]
 
             order(listed.rows, names, share if fullest else None)
             self._ordered[key] = {
                 "causes": causes,
                 "fullest": fullest if any(fullest.values()) else None,
+                # Without any loss the reader asks for it, and a record can lack it.
+                "fullest_recorded": None
+                if losing
+                else all(
+                    one.case.has_fullest
+                    for one in listed.rows
+                    if one.case is not None and one.case.failure is None
+                ),
                 "kind": kind_of([causes[one.position] for one in listed.rows])
                 if listed.varies == "failure"
                 else listed.varies,
@@ -1036,11 +1045,8 @@ class Failures:
             if timed
             else None,
             "excused": _number(max(excused, default=Fraction(0))),
-            "fullest": max(
-                fullest,
-                key=lambda one: float("inf") if one["share"] is None else one["share"],
-                default=None,
-            ),
+            "fullest": max(fullest, key=lambda one: one["share"], default=None),
+            "fullest_recorded": named["fullest_recorded"],
         }
 
     def _apart(self, lists: Sequence[FailureList]) -> dict[tuple[str, int], list[dict]]:

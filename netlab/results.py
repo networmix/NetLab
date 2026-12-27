@@ -705,8 +705,8 @@ class Fullest:
     direction: _Direction
     load: Quantity
     capacity: Quantity
-    share: Fraction | None
-    reason: Literal["failed", "closed"] | None = None
+    share: Fraction
+    ties: int
 
 
 def _ref_state(tasks: Sequence[Any]) -> tuple[str, ...]:
@@ -801,6 +801,15 @@ class Case:
         if self._live is None:
             return any("loads" in scope for scope in self._case.get("scopes", ()))
         return self._has_loads and (self.kind == "placement" or self.scale is not None)
+
+    @property
+    def has_fullest(self) -> bool:
+        """Whether ``fullest`` is known. An answer of another engine can leave it out."""
+        if self.kind == "max_scale":
+            return self.has_loads
+        if self.kind not in {"placement", "replay"} or self.failure is not None:
+            return False
+        return self._live is not None or "fullest" in self._case
 
     @property
     def _uses_meshes(self) -> bool:
@@ -1305,46 +1314,54 @@ class Case:
 
     @property
     def fullest(self) -> Fullest | None:
-        """The fullest of the recorded directions with exact rate and capacity."""
-        from netlab_model import read_fraction
+        """The direction with the greatest share of its open capacity in use.
 
-        loads: defaultdict[_Direction, Fraction] = defaultdict(Fraction)
-        for scope in self.loads.values():
-            for direction, amount in scope.items():
-                loads[direction] += amount.amount
-        capacities = self.open_capacities
-        if not capacities:
-            return None
+        Every computed placement has it, also without ``loads``. A search needs the
+        loads of the case. It is None if no direction has capacity. Among equal shares
+        the first in address order stands for the case, and ``ties`` counts the others.
+        """
+        from netlab_model import address_order, read_fraction
 
-        def rank(direction: _Direction) -> tuple:
-            capacity = capacities[direction].amount
-            load = loads[direction]
-            link, sender, receiver = direction
-            return (
-                not (load and not capacity),
-                not capacity,
-                -load / capacity if capacity else 0,
-                link,
-                sender,
-                receiver or "",
+        self._check("fullest", "placement", "replay", "max_scale")
+        if self.kind == "max_scale":
+            loads: defaultdict[_Direction, Fraction] = defaultdict(Fraction)
+            for scope in self.loads.values():
+                for direction, amount in scope.items():
+                    loads[direction] += amount.amount
+            capacities = {
+                key: capacity
+                for key, capacity in self.open_capacities.items()
+                if capacity.amount
+            }
+            if not capacities:
+                return None
+            shares = {key: loads[key] / capacities[key].amount for key in capacities}
+            most = max(shares.values())
+            tied = [key for key, share in shares.items() if share == most]
+            direction = min(
+                tied,
+                key=lambda one: tuple(map(address_order, (*one[:2], one[2] or ""))),
             )
-
-        direction = min(capacities, key=rank)
-        capacity = capacities[direction]
-        load = Quantity(read_fraction(loads[direction]), self._unit)
-        if capacity.amount:
-            return Fullest(direction, load, capacity, load.amount / capacity.amount)
-        nothing = {"nodes": (), "links": (), "edges": ()}
-        held = {
-            **self._case,
-            "down": nothing,
-            "drop": nothing,
-            "circuits": (),
-            "drained": self._study["drained"],
-        }
-        open_ = _capacities(self.model, held, self._q, self._unit)
-        reason = "failed" if open_[direction].amount else "closed"
-        return Fullest(direction, load, capacity, None, reason)
+            load = Quantity(read_fraction(loads[direction]), self._unit)
+            return Fullest(direction, load, capacities[direction], most, len(tied) - 1)
+        if self._live is not None:
+            found = self._live.study.fullest(self.index)
+            if found is None:
+                return None
+            link, sender = found.edge
+            wire = self._live.request.model.links.reference(link, sender)
+            units, ties = (found.load, found.capacity), found.ties
+        else:
+            if "fullest" not in self._case:
+                raise self._error("fullest", "not recorded")
+            wire = self._case["fullest"]
+            if wire is None:
+                return None
+            units = wire["load_units"], wire["capacity_units"]
+            ties = wire["ties"]
+        load, capacity = map(self._rate, units)
+        direction = cast(_Direction, (wire["link"], wire["from"], wire.get("to")))
+        return Fullest(direction, load, capacity, load.amount / capacity.amount, ties)
 
 
 def _capacities(

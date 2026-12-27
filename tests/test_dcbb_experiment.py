@@ -60,6 +60,8 @@ def _resealed(record):
 
 def _healthy_cut(record):
     case = _cases(record)[0]
+    # It has the capacity of the healthy case, and the reader would refuse that first.
+    del case["fullest"]
     case["down"]["links"].append({"link": "wan-a1"})
     case["causes"].append(
         {"failure": "one-wire", "effect": "down", "element": {"link": "wan-a1"}}

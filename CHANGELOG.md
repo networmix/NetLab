@@ -441,9 +441,10 @@ and with `random_failures` over time.
   report progress and cancel a running build. See [Build a recipe prefix and resume
   it](docs/python.md#build-a-recipe-prefix-and-resume-it).
 - **Loads of a case**: `case.open_capacities` has the capacity left in each link direction,
-  under the keys of `case.loads`, and `case.fullest` the fullest direction. `Run.loads_of`
-  solves a static case again if the run did not keep its loads. `case.removed` has what the
-  case takes from the network.
+  under the keys of `case.loads`, and `case.fullest` the fullest direction with capacity
+  and how many others are as full. Every case of a placement keeps it, also without its
+  loads. `Run.loads_of` solves a static case again if the run did not keep its loads.
+  `case.removed` has what the case takes from the network.
 - **Cables**: `cable_routes` suggests ways over laid cables between two places, with the
   cables that they share and the evidence for their length. `Topology.wires_partly_over`
   selects the links with only some circuits over a cable, and
