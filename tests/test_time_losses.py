@@ -498,8 +498,14 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     scope = {"by": "node", "participant_by": "element", "participant": participant}
     regrouped = explorer.time_screen(**scope)["breakdown"]["rows"]
     csv = explorer.time_screen(**scope, format="csv")["csv"]
-    assert {row["key"] for row in regrouped} == {"Y", "T"}
-    assert {row["Node"] for row in DictReader(StringIO(csv))} == {"Y", "T"}
+    # Both outages stay in force after b starts, keeping losses at all four ends.
+    assert {row["key"]: Fraction(row["lost"]["exact"]) for row in regrouped} == {
+        node: 40 for node in ("A", "T", "X", "Y")
+    }
+    assert [
+        (row["Node"], Fraction(row["Lost volume (Gb)"]))
+        for row in DictReader(StringIO(csv))
+    ] == [(row["key"], Fraction(row["lost"]["exact"])) for row in regrouped]
     assert netlab.losses(run, by="pair", where={"pair": ["Y", "T"]}).rows[0].key == (
         "Y",
         "T",
