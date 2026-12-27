@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ._geography import EARTH_KM, Point, distance_km, estimate, leading, vector
 from ._lengths import Chain, Known, lengths
-from ._map import Plane, bend, outline, simplified
+from ._map import Plane, outline, simplified
 from ._view_graph import ref_json
 
 if TYPE_CHECKING:
@@ -513,7 +513,7 @@ class NetworkMap:
             [
                 part
                 for line in route.lines
-                for part in self.plane.lines(bend(geography.line(line)))
+                for part in self.plane.lines(geography.line(line))
             ]
             for route in self.routes
         ]
@@ -630,7 +630,7 @@ class NetworkMap:
         line = self.geography.line(places)
         if not len(line):
             return []
-        return [self._flat(part) for part in self.plane.lines(bend(line))]
+        return [self._flat(part) for part in self.plane.lines(line)]
 
     def wire_paths(self, key: WireID) -> list[list[float]]:
         """The whole course of a wire between cities."""

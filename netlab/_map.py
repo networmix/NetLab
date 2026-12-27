@@ -65,7 +65,33 @@ class Plane:
         )
 
     def lines(self, vectors: np.ndarray) -> list[np.ndarray]:
-        return self.split(self.project(vectors))
+        """Project the shorter great-circle arcs between the given vectors."""
+        import numpy as np
+
+        x, y, z = vectors.T
+        meridian = np.arctan2(y, x)
+        # A great circle through a pole approaches and leaves on opposite
+        # meridians. There is no horizontal segment on the Mercator plane.
+        polar = np.isclose(abs(np.diff(meridian)), pi, rtol=0, atol=1e-14)
+        polar &= abs(z[:-1] + z[1:]) > 1e-14
+        if not polar.any():
+            return self.split(self.project(bend(vectors)))
+
+        parts, start, entry = [], 0, np.empty((0, 2))
+        for at in np.flatnonzero(polar):
+            segment = self.split(self.project(bend(vectors[start : at + 1])))
+            segment[0] = np.vstack((entry, segment[0]))
+            before, after = self.project(vectors[at : at + 2])
+            pole_y = self.equator_y - EARTH_KM * asinh(
+                tan(np.copysign(_POLE, z[at] + z[at + 1]))
+            )
+            segment[-1] = np.vstack((segment[-1], (before[0], pole_y)))
+            parts.extend(segment)
+            entry = np.array([[after[0], pole_y]])
+            start = at + 1
+        segment = self.split(self.project(bend(vectors[start:])))
+        segment[0] = np.vstack((entry, segment[0]))
+        return parts + segment
 
     def split(self, line: np.ndarray) -> list[np.ndarray]:
         """Split a projected line where it leaves one side for the other."""

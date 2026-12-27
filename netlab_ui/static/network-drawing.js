@@ -147,6 +147,8 @@ export function createDrawing({ signal, onPick, onOpen }) {
     const upper = points.map(spot => links[marks.indexOf(spot)]);
     const held = chosen.boundary && corridorsOf(view, chosen.boundary, links);
     const room = layered ? height : place?.room ?? height;
+    // The local scale is taken at the latitude in the middle of the window.
+    const perKm = place && place.perKm * stretch(view.map.projection, (place.room / 2 - place.y) / place.perKm);
     // On a map the routes show the corridors; elsewhere, and between the layers, their lines do.
     const straight = item => layered || !item.routes.length;
     const along = held && !layered ? spotsOf(held.corridors, place, width, room) : [];
@@ -166,7 +168,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
     const put = (...nodes) => layers.push(...nodes);
     if (place) {
       ground.setAttribute("transform", `matrix(${plane.routes.matrix.join(" ")}) translate(${place.x} ${place.y}) scale(${place.perKm})`);
-      ground.toggleAttribute("data-close", width / place.perKm < outlineKm);
+      ground.toggleAttribute("data-close", width / perKm < outlineKm);
       put(layered ? svgElement("g", { "clip-path": "url(#net-lower)" }, ground) : ground);
       if (layered) layers.unshift(...drawPlanes(plane, width, height));
       if (place.room < height && !layered) {
@@ -190,9 +192,7 @@ export function createDrawing({ signal, onPick, onOpen }) {
     put(...drawNames(shown, ends, width, room, insets, filled, layered ? [] : amounts));
     if (layered) put(...drawNames(links, ends, width, height, [], filled, amounts));
     if (place && !layered) {
-      // The bar is true along the middle of the window.
-      const across = stretch(view.map.projection, (place.room / 2 - place.y) / place.perKm);
-      const bar = scaleBar(place.perKm * across, 110), y = place.room - 12;
+      const bar = scaleBar(perKm, 110), y = place.room - 12;
       put(svgElement("path", { class: "net-scale", d: `M12 ${y}h${bar.width}` }),
         svgElement("text", { class: "net-label", x: 18 + bar.width, y: y + 4 }, bar.text));
     }

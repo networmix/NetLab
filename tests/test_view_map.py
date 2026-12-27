@@ -72,11 +72,11 @@ def test_the_map_ends_in_the_widest_gap_between_places():
 def test_a_line_over_the_side_of_the_map_has_two_parts():
     plane = _plane((41, -74), (51, 0), (36, 140))
     side = plane.around / 2
-    left, right = plane.lines(bend(vectors([(41, -74), (36, 140)])))
+    left, right = plane.lines(vectors([(41, -74), (36, 140)]))
     assert left[-1] == pytest.approx([-side, right[0, 1]])
     assert right[0, 0] == pytest.approx(side)
     assert max(abs(np.diff(part[:, 0])).max() for part in (left, right)) < 1000
-    assert len(plane.lines(bend(vectors([(41, -74), (51, 0)])))) == 1
+    assert len(plane.lines(vectors([(41, -74), (51, 0)]))) == 1
 
 
 def test_high_latitudes_stay_distinct():
@@ -85,10 +85,17 @@ def test_high_latitudes_stay_distinct():
     assert low[0] == high[0] == pole[0]
     assert pole[1] < high[1] < low[1]
     # The great circle between the two 89° sites reaches about 89.293°.
-    line = bend(vectors([(89, -45), (89, 45)]))
-    (path,) = _plane((89, -45), (89, 45)).lines(line)
-    middle = _plane((89, -45), (89, 45)).project(vectors([(89.29286, 0)]))[0]
+    plane = _plane((89, -45), (89, 45))
+    (path,) = plane.lines(vectors([(89, -45), (89, 45)]))
+    middle = plane.project(vectors([(89.29286, 0)]))[0]
     assert path[:, 1].min() == pytest.approx(middle[1], abs=15)
+
+
+def test_an_arc_through_a_pole_follows_two_meridians():
+    plane = _plane((88, -60), (89, 120))
+    up, down = plane.lines(vectors([(88, -60), (89, 120)]))
+    assert np.ptp(up[:, 0]) == np.ptp(down[:, 0]) == 0
+    assert up[0, 1] > up[-1, 1] == down[0, 1] < down[-1, 1]
 
 
 # Lines

@@ -740,7 +740,8 @@ remain distinct. The poles themselves are drawn at finite endpoints.
 The map ends at the sides of the largest gap in longitudes between its places.
 Each route follows great-circle arcs between its waypoints. A route going
 through the seam has separate paths ending and resuming on opposite edges.
-Land rings and inner borders are clipped to the same map sheet.
+At a pole the two meridians of an arc are drawn separately. Land rings and
+inner borders are clipped to the same map sheet.
 
 - `routes` are the courses of the links. A part that several links share is one route,
   with their number in `links` and the sum of their `capacity` in the `unit` of the
