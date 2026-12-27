@@ -441,6 +441,26 @@ def _screen(operation: str, values: tuple) -> dict:
                 current, _ = checked(*artifacts[revision], receipt=revision)
             return current
 
+        def loads(revisions: set[str]) -> dict[str, dict]:
+            snapshots = {}
+            for revision in revisions:
+                if revision not in artifacts:
+                    raise ScreenConflict("Records changed")
+                artifact, file_sha256 = artifacts[revision]
+                stored = screen_cache.read_part("loads", file_sha256, revision)
+                if stored is not None:
+                    artifact.check()
+                else:
+                    with screen_cache.record_allocations():
+                        run, file_sha256 = checked(
+                            artifact, file_sha256, receipt=revision
+                        )
+                        stored = screen_cache.cache_link_loads(
+                            run, file_sha256, revision
+                        )
+                snapshots[revision] = stored
+            return snapshots
+
         if action == "study":
             return study_view(study, load=load, **request)
         if action == "variants":
@@ -454,7 +474,7 @@ def _screen(operation: str, values: tuple) -> dict:
                     unavailable=unavailable,
                 )
             return variants_view(study, **request)
-        view = table_view(study, load=load, **request)
+        view = table_view(study, load=load, loads=loads, **request)
         return {"csv": view} if isinstance(view, str) else view
     except ScreenRecordConflict as error:
         raise WorkspaceError(str(error), code="mixed_records", status=409) from error

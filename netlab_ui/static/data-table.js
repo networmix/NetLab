@@ -6,6 +6,8 @@ import { absent, nameText, quantityText, unitText } from "./quantity.js";
 const orders = { asc: "ascending", desc: "descending" };
 
 function cellText(value, column) {
+  if (value?.reason === "not-recorded") return value.message;
+  if (value?.reason === "mixed-units") return "Mixed units";
   return column.kind === "metric" ? quantityText(value, column.display) : nameText(value);
 }
 
@@ -57,6 +59,8 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     const content = [
       extra.control ?? (extra.href ? element("a", { href: extra.href }, text) : text),
       extra.note ? element("small", {}, extra.note) : "",
+      value?.recording ? element("small", {}, `${value.recording.recorded} of ${value.recording.total} recorded`) : "",
+      value?.evidence ? element("small", {}, value.evidence) : "",
     ];
     if (extra.bar !== undefined) {
       const bar = element("span", { class: "screen-bar", "aria-hidden": "true" });

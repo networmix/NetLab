@@ -140,10 +140,12 @@ def test_a_repeated_question_reads_no_record_again(published, folder, reads, ask
     )
     assert reads == []
 
-    # Reading a record has also stored its link loads.
+    # Link capacities are read on demand and then reused for the same records.
     table["table"] = "link_loads"
     expected = printed(table_view(study, load=load, **table))
     assert json.loads(expected)["rows"]
+    assert ask("table", paths, table, *options) == expected and reads == names
+    reads.clear()
     assert ask("table", paths, table, *options) == expected and reads == []
     for entry in folder.iterdir():
         if b'"loads":' in entry.read_bytes()[:400]:
