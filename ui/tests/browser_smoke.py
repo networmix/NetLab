@@ -2681,6 +2681,45 @@ def model_actions(page: Page, project: Path) -> None:
     rate.press("Tab")
     expect(actions["run"]).to_be_enabled()
 
+    # A value that cannot be used stays in its field and holds Save, also when the
+    # panel is drawn again, until the person corrects it or takes it back.
+    written, before = file.read_text(encoding="utf-8"), len(sent)
+    marked = page.locator(".side .entry")
+    for back in ("Restore", "Escape"):
+        hold(drawing)
+        rate.fill("7")
+        rate.press("Tab")
+        wait_held()
+        rate.fill("1e")
+        if back == "Restore":
+            actions["save"].click()
+        page.keyboard.press("ControlOrMeta+s")
+        expect(marked).to_be_visible()
+        expect(rate).to_have_value("1e")
+        release()
+        expect(status).not_to_contain_text("Checking")
+        expect(rate).to_have_value("1e")
+        expect(marked).to_be_visible()
+        for action in actions.values():
+            expect(action).to_be_disabled()
+        page.locator("[data-action=file]").click()
+        expect(
+            page.get_by_role("menuitem", name="Save a copy", exact=True)
+        ).to_be_disabled()
+        page.keyboard.press("Escape")
+        assert len(sent) == before, sent[before:]
+        if back == "Restore":
+            marked.get_by_role("button", name=back, exact=True).click()
+        else:
+            rate.press(back)
+        expect(rate).to_have_value("7")
+        expect(marked).to_have_count(0)
+        expect(actions["save"]).to_be_enabled()
+        rate.fill("4")
+        rate.press("Tab")
+        expect(actions["run"]).to_be_enabled()
+    assert file.read_text(encoding="utf-8") == written
+
     hold(drawing)
     changed = ACTIONS_LIBRARY.replace("count: 2", "count: 1")
     (project / "lib.yaml").write_text(changed, encoding="utf-8")
@@ -2716,6 +2755,39 @@ def model_actions(page: Page, project: Path) -> None:
     expect(actions["save"]).to_be_enabled()
     page.wait_for_timeout(300)
     assert sent[before:] == ["save"], sent[before:]
+
+    # A copy whose dialog is closed before the answer is made, and this file stays open.
+    written, copy = file.read_text(encoding="utf-8"), project / "copy.yaml"
+    page.locator("[data-action=file]").click()
+    page.get_by_role("menuitem", name="Save a copy", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Save a copy", exact=True)
+    dialog.get_by_role("textbox").fill(copy.name)
+    hold("/api/v1/save")
+    dialog.get_by_role("button", name="Save", exact=True).click()
+    wait_held()
+    if page.viewport_size["width"] > 1000:
+        page.keyboard.press("Escape")
+    else:
+        dialog.get_by_role("button", name="Cancel", exact=True).click()
+    expect(dialog).to_have_count(0)
+    release()
+    expect(page.locator(".notice")).to_contain_text("copy.yaml is saved")
+    expect(page).to_have_title(re.compile("^m.yaml"))
+    copied = copy.read_text(encoding="utf-8")
+    with page.expect_response("**/api/v1/save"):
+        actions["save"].click()
+    assert file.read_text(encoding="utf-8") == copied != written
+    rate.fill("8")
+    rate.press("Tab")
+    with page.expect_response("**/api/v1/save"):
+        page.keyboard.press("ControlOrMeta+s")
+    assert "rate: 8" in file.read_text(encoding="utf-8")
+    assert copy.read_text(encoding="utf-8") == copied
+    copy.unlink()
+    expect(actions["run"]).to_be_enabled()
+    rate.fill("9")
+    rate.press("Tab")
+    expect(actions["run"]).to_be_enabled()
 
     before = len(sent)
     actions["run"].evaluate("node => { node.click(); node.click(); }")

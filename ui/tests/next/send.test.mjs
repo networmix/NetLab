@@ -123,10 +123,32 @@ test("a busy server gets no second request when its place has ended", async () =
   }
 });
 
+test("a busy server gets no second request for a copy whose dialog was closed", async () => {
+  const dialog = new AbortController(), tried = [];
+  const { draft, seen, holds } = await page(), request = patient(async one => { tried.push(one); dialog.abort(); throw Object.assign(new Error("Busy"), { code: "busy" }); }, { pause: 0, tries: 2 });
+  const send = createSend({ request, draft, files: { project: {} }, start: assert.fail });
+  seen.take(holds(), { text: "a", read });
+  await assert.rejects(seen.act(mine => send.save(mine, { name: "C.yaml", place: dialog.signal }))(), { code: "left" });
+  assert.deepEqual([tried, draft.file], [["/save"], "A.yaml"]);
+});
+
 test("a proposed text is taken back also when the server refuses it after its place has ended", async () => {
   const place = new AbortController();
   const { draft, seen, holds, send } = await page(() => { place.abort(); throw new Error("conflict"); }, { place: () => place.signal });
   seen.take(holds(), { text: "a and more", read, proof: byCheck("a and more") });
   await seen.act(mine => assert.rejects(send.save(mine), /conflict/))();
   assert.deepEqual([draft.text, draft.changed, seen.ready], ["a", false, false]);
+});
+
+test("a copy whose dialog was closed before the answer leaves the open file as it is", async () => {
+  const dialog = new AbortController();
+  const { sent, draft, seen, holds, send } = await page(() => { dialog.abort(); return { id: "C", path: "C.yaml", revision: "9" }; });
+  draft.edit("b");
+  seen.take(holds(), { text: "b", read });
+  const made = await seen.act(mine => send.save(mine, { name: "C.yaml", place: dialog.signal }))();
+  assert.deepEqual([made.file, draft.file, draft.id, draft.revision, draft.text, draft.changed], ["C.yaml", "A.yaml", "A", "1", "b", true]);
+  // The next save goes to the open file, at its own version.
+  seen.take(holds(), { text: "b", read });
+  await seen.act(send.save)();
+  assert.deepEqual([sent[1][1].id, sent[1][1].revision, draft.changed], ["A", "1", false]);
 });

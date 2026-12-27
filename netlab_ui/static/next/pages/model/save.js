@@ -6,17 +6,22 @@ import { text } from "./text.js";
 function name(app, mine, visit, { title, label, first }) {
   const { files } = app;
   if (!files.project.can_create_model) throw new Error(text.save.folder);
+  const place = new AbortController();
   let saved = null;
   return new Promise(done => {
     const box = input({ value: first }), sheet = dialog(title, form("", [field(text.save.name, box)], label, [button(text.cancel, () => sheet.close())], async () => {
       const wanted = box.value.trim();
       if (!/^[^/\\]+\.ya?ml$/.test(wanted)) return text.save.form;
       if (files.project.files.some(one => one.name === wanted)) return text.taken(wanted);
-      try { saved = await app.save(mine, { name: wanted }); } catch (error) { return error.message; }
+      let made;
+      try { made = await app.save(mine, { name: wanted, place: place.signal }); } catch (error) { return error.message; }
+      // The file was made although the person has closed the dialog, and the open one stays open.
+      if (place.signal.aborted) { app.say(text.run.saved(made.file)); return null; }
+      saved = made;
       if (!visit.signal.aborted) app.move({ file: saved.file }, { replace: true });
       sheet.close();
       return null;
-    }), { onClose: () => done(saved) });
+    }), { onClose: () => { place.abort(); done(saved); } });
     box.focus();
     box.setSelectionRange(0, box.value.lastIndexOf("."));
   });
