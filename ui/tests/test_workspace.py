@@ -4,7 +4,7 @@ from fractions import Fraction
 from hashlib import sha256
 from json import dumps
 from multiprocessing import get_context
-from os import kill, sep
+from os import kill, sep, utime
 from pathlib import Path
 from selectors import EVENT_READ, DefaultSelector
 from shutil import copyfile
@@ -2220,6 +2220,84 @@ def test_published_studies_do_not_exhaust_the_file_registry(tmp_path, monkeypatc
             assert found == run
             assert workspace.open_file({"id": run["id"]})["record_revision"] == revision
         assert all(run["id"] not in workspace._entries for run, _ in previous)
+    finally:
+        workspace.close()
+
+
+def test_the_results_of_a_model_are_listed_the_newest_first(tmp_path):
+    (tmp_path / "net").mkdir()
+    for name in ("one.yaml", "net/two.yaml"):
+        (tmp_path / name).write_text(
+            "network: {nodes: {A: {}, B: {}}, "
+            "links: {ab: {ends: [A, B], capacity: 1}}}\n"
+            "questions: {cut: {type: max_flow, source: A, destination: B}}\n"
+        )
+    (tmp_path / "study.yaml").write_text(STUDY)
+
+    def publish(source, folder):
+        output = tmp_path / folder / "1.run.json"
+        netlab.run_jobs((netlab.ModelJob("w", tmp_path / source, output, workers=1),))
+        return f"{folder}/1.run.json"
+
+    first = publish("one.yaml", "results-b")
+    other = publish("net/two.yaml", "results-c")
+    second = publish("one.yaml", "results-a")
+    for at, name in enumerate((first, other, second)):
+        utime(tmp_path / name, (1000 + at, 1000 + at))
+    (tmp_path / "damaged.run.json").write_text("{")
+    workspace = open_workspace(tmp_path, rows_at_once=2)
+    try:
+        selected = workspace.input_revision(
+            {
+                "id": next(
+                    one["id"]
+                    for one in workspace.project_view()["files"]
+                    if one["name"] == "study.yaml"
+                )
+            }
+        )
+        job = _finished(workspace, workspace.start({"study": selected}))
+        plan = f"{Path(job['location']).name}/plan.json"
+    finally:
+        workspace.close()
+
+    # A server that starts later finds the same in the folder.
+    workspace = open_workspace(tmp_path)
+    try:
+
+        def results(model):
+            found = workspace.result_files({"model": model})
+            assert not found["truncated"]
+            return [
+                (one["name"], one["kind"], one["status"], one["changed"])
+                for one in found["files"]
+            ]
+
+        assert results("one.yaml") == [
+            (second, "run", "completed", 1_002_000),
+            (first, "run", "completed", 1_000_000),
+        ]
+        assert results("net/two.yaml") == [(other, "run", "completed", 1_001_000)]
+        ((name, kind, status, _),) = results("study.yaml")
+        assert (name, kind, status) == (plan, "plan", None)
+        assert results("none.yaml") == []
+        every = workspace.result_files({"model": None})["files"]
+        assert [one["model"] for one in every] == [
+            "study.yaml",
+            "one.yaml",
+            "net/two.yaml",
+            "one.yaml",
+        ]
+        (newest, *_) = workspace.result_files({"model": "one.yaml"})["files"]
+        opened = workspace.open_file({"id": newest["id"]})
+        view = workspace.screen_record(
+            {
+                "id": newest["id"],
+                "revision": opened["record_revision"],
+                "view": "failures",
+            }
+        )
+        assert view["source"]["name"] == "one.yaml"
     finally:
         workspace.close()
 
