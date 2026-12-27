@@ -24,6 +24,7 @@
 .study thead th { color: var(--muted); font-weight: 500; }
 .study thead small { display: block; }
 .study .number { text-align: end; white-space: nowrap; }
+.study thead .number { white-space: normal; }
 .study .place { white-space: nowrap; }
 .study .number small { display: block; }
 .study .rows ul, .study details ul { margin: 0; padding: 0; list-style: none; }

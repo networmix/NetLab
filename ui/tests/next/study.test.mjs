@@ -104,6 +104,18 @@ test("the kinds of failure have rows for the variants where columns do not fit",
   assert.equal(drawn(800).find("a")[0].attributes.href, "#cut a");
 });
 
+test("a kind of failure opens its elements, and says when there are more", () => {
+  const share = approx => ({ exact: String(approx), approx, unit: null }), kinds = ["cut"], cell = variant => ({ variant, kinds, weight_kind: "chance", label: "cut", share: share(0.5), table_query: "cut" });
+  const variants = ["a", "b"].map(label => ({ label, rows: [] })), series = ["a", "b"].map(variant => ({ variant, seed: null, weight_kind: "chance", points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.5), unmeasured_weight: share(0), table_query: "all" } }));
+  const rows = Array.from({ length: 21 }, (_, i) => ({ label: i ? `A – ${i}` : "A – 1", address: `x${i}`, failed_count: 1, shares: { past: share(0.25), alone: share(0) }, past_share: share(1), table_query: `row ${i}` }));
+  const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
+    failure_kinds: ["a", "b"].map(cell), participants: { ...cell("b"), focus: { variant: "b", weight_kind: "chance", kinds }, rows } };
+  const inside = every => distribution(found, variants, { width: 800, move() {}, table: query => query, every }).find("table").find(one => one.attributes["aria-label"] === "Failed elements").find("tr").slice(1);
+  assert.deepEqual([inside(false).length, inside(true).length], [20, 21]);
+  assert.deepEqual(inside(false).slice(0, 3).map(one => one.textContent), ["A – 1 x025.00%0%100%", "A – 1 x125.00%0%100%", "A – 225.00%0%100%"]);
+  assert.deepEqual(asked({ kind: JSON.stringify(["b", "chance", kinds]) }, { question: "q" }).focus, found.participants.focus);
+});
+
 test("the reasons for no difference are those of the metrics on the page", () => {
   const metrics = [metric("shown", [point("r1", true)]), metric("hidden", [point("r1", false, "x")])];
   const other = { metrics: [metric("shown", []), metric("hidden", [])].map((one, i) => ({ ...one, variants: [{ reason: `reason ${i}` }, { reason: `reason ${i}` }] })) };

@@ -6,6 +6,7 @@
 - Available bandwidth shows how much of the healthy delivery is left in at least a given share of the cases. The band is the range over the runs of the variant that you select in the head of the table.
 ## Setting a limit
 - Distribution shows one value of every case: how large it is in each share of the cases, over all runs of a variant. Type a limit to see in which share of the cases it is broken, by the kind of failure.
+- Click a kind of failure to see which elements failed in its cases.
 - Click a share to open its cases in Tables. The metric and the limit stay in the address.
 ## From the summary to one failure
 1. Open Loss and select a variant. Each failed element has the whole loss of the cases in which it failed, so the shares can add up to more than 100%. Sole cause is the part in which nothing else had failed.

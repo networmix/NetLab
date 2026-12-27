@@ -5,7 +5,7 @@ import { tip } from "../../frame/tips.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { quantityText } from "../../../quantity.js";
 import { bar } from "./marks.js";
-import { partOf, same } from "./names.js";
+import { elementName, partOf, same } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.loss;
@@ -24,12 +24,10 @@ export function sources(answer, variant, caseLink, all) {
     const href = caseLink(row.worst.ref), shown = share(row.worst.value);
     return href ? element("a", { href, "aria-label": `${shown}, ${words.open(row.label)}` }, shown) : shown;
   };
-  // Parallel links have one label, so their names tell them apart.
-  const labels = found.rows.map(row => row.label), name = row => labels.indexOf(row.label) < labels.lastIndexOf(row.label) && row.address ? element("small", {}, ` ${row.address}`) : "";
   const names = [words.failed, metricName("cause_share"), metricName("sole"), tip(element("span", { class: "metric-label" }, words.cases), words.casesTip), words.worst];
   return element("section", { class: "sources" }, element("h2", {}, words.title), head, found.rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.title },
     element("thead", {}, element("tr", {}, ...names.map((one, i) => element("th", { scope: "col", class: i ? "number" : null }, one)))),
-    element("tbody", {}, ...found.rows.map(row => element("tr", {}, element("th", { scope: "row" }, row.label, name(row), row.failed_count > 1 ? element("small", {}, ` ×${row.failed_count}`) : ""),
+    element("tbody", {}, ...found.rows.map(row => element("tr", {}, element("th", { scope: "row" }, ...elementName(row, found.rows)),
       element("td", { class: "number" }, share(row.share), bar(row.share.approx, row.alone.approx)), element("td", { class: "number" }, share(row.alone)), element("td", { class: "number" }, share(row.cases)), element("td", { class: "number" }, worst(row)))))))
     : element("p", {}, some(found.lost) ? words.noCause : some(found.unanswered) ? words.answered : words.none), found.count > found.rows.length ? element("p", { class: "note" }, `${words.first(found.rows.length, found.count)} `, button(words.every, all, { class: "quiet", "data-action": "sources" })) : "");
 }

@@ -1,6 +1,7 @@
 // A study: its variants side by side. Address: record, tab, variant (the one that the curve and the losses show),
 // baseline (instead of the one of the plan), versus (the record beside it), metrics and failed ("all" of them), shows
-// (cost or power), metric and limit (of the distribution).
+// (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
+// ("all" of these elements).
 import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
 import { openRecord } from "../../frame/record.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
@@ -17,7 +18,7 @@ import { readKey, same, written } from "./names.js";
 import { text } from "./text.js";
 
 const most = 1000;  // The failed elements that one answer can name.
-const pause = 700;  // Between two questions about a study that is still being read.
+const pause = [700, 5000];  // Least and most, between two questions about a study that is still being read.
 
 /** One level up: from a variant to the study, and from the study to the results. */
 export const up = state => state.variant ? { page: "study", state: without(state, "variant") }
@@ -41,11 +42,14 @@ export function mount(host, app) {
     if (!await visit(openRecord(app, host, state.record, visit)) || !state.record) return;
     const { files } = await visit.request("/results", {}), beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
-    let answer = null;
+    let answer = null, took = 0;
     // The other run can take long to read, so the page shows this one first.
     while (!(kept && beside) && (!answer || answer.progress.running)) {
-      if (answer) await visit(new Promise(done => { setTimeout(done, pause); }));
+      // An answer takes the place of a record that could be read, so a long one is asked for less often.
+      if (answer) await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
+      const began = performance.now();
       answer = await visit.request("/screens/variants", asked(state));
+      took = performance.now() - began;
       draw({ key, state, title, files, answer, waiting: Boolean(beside) });
     }
     if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", askedCases(state, drawn.answer)) });
@@ -69,7 +73,7 @@ export function mount(host, app) {
     nav.append(element("a", { href: app.href("tables", { record: state.record }) }, text.tables));
     const runs = variants.flatMap(one => one.rows), refused = runs.filter(row => row.status === "refused").length;
     const said = progress.running ? text.reading(progress.ready, progress.total) : [text.finished(runs.filter(row => row.status === "completed").length, progress.total), ...refused ? [text.refused(refused)] : []].join(" · ");
-    const view = { overview, loss, growth, distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
+    const view = { overview, loss, growth, distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }) })] }[tab];
     return [...title, element("div", { class: "tools" }, element("p", { role: "status", "aria-label": text.progress }, said, waiting && tab === "overview" ? ` · ${text.readingOther}` : ""), ...pickers()),
       answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "", nav, ...variants.length ? view() : []];

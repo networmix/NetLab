@@ -62,3 +62,9 @@ export function partOf({ rows }) {
   const read = rows.filter(row => row.revision && row.status !== "refused").length;
   return read < rows.length ? text.few(read, rows.length) : null;
 }
+
+/** The name of a failed element among `rows`. Parallel links have one label, so their addresses tell them apart. */
+export function elementName(row, rows) {
+  const alike = rows.filter(one => one.label === row.label).length > 1;
+  return [row.label, alike && row.address ? element("small", {}, ` ${row.address}`) : "", row.failed_count > 1 ? element("small", {}, ` ×${row.failed_count}`) : ""];
+}
