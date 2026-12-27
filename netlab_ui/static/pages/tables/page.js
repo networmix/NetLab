@@ -1,7 +1,7 @@
 // A study's checked table. Controls and page cursors are stored in the address.
 import { dataTable } from "../../data-table.js";
 import { chooser, exactText, redraw } from "../../dom.js";
-import { absent, nameText, quantityText, unitText } from "../../quantity.js";
+import { absent, nameText, numberFormat, quantityText, unitText } from "../../quantity.js";
 import { button, element, input } from "../../frame/controls.js";
 import { recordNotice, recordNotices, recordReason, recordStatus } from "../../frame/record.js";
 import { upLink } from "../../frame/tabs.js";
@@ -14,7 +14,7 @@ const pollDelay = 650;
 const filtersOf = value => value ? JSON.parse(value) : [];
 const selectionOf = value => value ? JSON.parse(value) : {};
 const serial = value => JSON.stringify(value);
-const count = value => value.toLocaleString("en-US");
+const count = numberFormat();
 // The typed text of a value keeps 20.0 apart from 20, which are one number here.
 const sent = ({ key, op, value, typed, any }) => any ? { any: any.map(sent) } : typed ? { key, op, typed } : { key, op, value };
 

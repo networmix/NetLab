@@ -21,12 +21,12 @@ test("a rounded display amount promotes the whole group to the next unit", () =>
   assert.deepEqual(readableQuantities([quantity("9994/10", 999.4, "Mb")]), ["999 Mb"]);
   assert.deepEqual(readableQuantities([quantity("-1999/2", -999.5, "Mb/s")]), ["−1 Gb/s"]);
   assert.deepEqual(readableQuantities([quantity("9999/10", 999.9, "ms")]), ["1 s"]);
-  assert.deepEqual(readableQuantities([quantity("9999/10", 999.9, "Eb")]), ["1\u202f000 Eb"]);
+  assert.deepEqual(readableQuantities([quantity("9999/10", 999.9, "Eb")]), ["1,000 Eb"]);
 });
 
 test("a compared volume keeps its smaller readings legible", () => {
   assert.deepEqual(readableQuantities([quantity("2318772/1", 2318772, "Mb"), quantity("76200/1", 76200, "Mb"),
-    quantity("0/1", 0, "Mb")]), ["2\u202f319 Gb", "76.2 Gb", "0 Gb"]);
+    quantity("0/1", 0, "Mb")]), ["2,319 Gb", "76.2 Gb", "0 Gb"]);
 });
 
 test("units of volume and long times agree with the text of an answer", () => {
@@ -46,13 +46,13 @@ test("a rounded share does not claim all or nothing", () => {
 });
 
 test("numbers keep their unit, their absence and their exact form", () => {
-  assert.equal(quantityText(quantity("120954/1", 120954, "Gb/s"), "number", true), "120\u202f954 Gb/s");
+  assert.equal(quantityText(quantity("120954/1", 120954, "Gb/s"), "number", true), "120,954 Gb/s");
   assert.equal(quantityText(quantity("2907/1000", 2.907), "ratio"), "2.907×");
   assert.equal(quantityText(quantity("12/1", 12, ["Gb/s", "s"]), "number", true), "12 Gb");
   assert.equal(quantityText({ status: "unavailable", reason: "no-delivered-paths" }), "–");
   assert.equal(quantityText(null), "–");
   assert.equal(quantityText({ approx: 1.375, unit: null }, "ratio"), "1.375×");
-  assert.equal(quantityText(quantity("9007199254740993/1", null)), "9007199254740993");
+  assert.equal(quantityText(quantity("9007199254740993/1", null)), "9,007,199,254,740,993");
   assert.equal(nameText({ design: "Clos", ports: 16 }), "design Clos · ports 16");
   assert.equal(nameText(0), "0");
 });
@@ -60,10 +60,15 @@ test("numbers keep their unit, their absence and their exact form", () => {
 test("a time of ten minutes or more is in days, hours, minutes and seconds", () => {
   const at = (above, below = 1, unit = "s") => timeText(quantity(`${above}/${below}`, above / below, unit));
   assert.equal(at(599), "599 s");
+  assert.equal(at(599949, 1000), "599.9 s");
+  assert.equal(at(59995, 100), "10 min");
+  assert.equal(at(599999, 1, "ms"), "599,999 ms");
+  assert.equal(at(1199999, 2, "ms"), "10 min");
   assert.equal(at(600), "10 min");
   assert.equal(at(59999999, 100000), "10 min");
   assert.equal(at(86399), "23 h 59 min 59 s");
   assert.equal(at(86400), "1 d");
+  assert.equal(at(86400000), "1,000 d");
   assert.equal(at(8639999999, 100000), "1 d");
   assert.equal(at(2700003, 10), "3 d 3 h 0.3 s");
   assert.equal(at(5400250, 1, "ms"), "1 h 30 min 0.25 s");

@@ -1,10 +1,10 @@
 import { element, exactText, svgElement } from "../../dom.js";
-import { atLeastMinute, isLong, quantityText, timeText } from "../../quantity.js";
+import { atLeastMinute, isLong, numberFormat, quantityText, timeText } from "../../quantity.js";
 import { ticks } from "../../metrics/values.js";
 import { text } from "./text.js";
 
 const percent = share => `${Number((share * 100).toPrecision(3))}%`;
-const clockSeconds = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
+const clockSeconds = numberFormat({ maximumFractionDigits: 3 });
 
 export function timeOnAxis({ ticks }, schedule) {
   const first = ticks[0]?.at, last = ticks.at(-1)?.at;
@@ -25,7 +25,7 @@ export function timeOnAxis({ ticks }, schedule) {
         const clock = new Date(total % 86400 * 1000).toISOString().slice(11, 19);
         return days ? `${days} d ${clock}` : clock;
       }
-      return clockInSeconds ? `${clockSeconds.format(at.approx / second)} s` : timeText(at);
+      return clockInSeconds ? `${clockSeconds(at.approx / second)} s` : timeText(at);
     },
   };
 }

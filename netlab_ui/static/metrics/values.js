@@ -1,7 +1,9 @@
 // How numbers of NetLab's answers are written on the pages of the results.
-import { readableQuantities, unitText } from "../quantity.js";
+import { numberFormat, readableQuantities, unitText } from "../quantity.js";
 
-const write = (value, digits, more) => Number(value).toLocaleString("en-US", { maximumSignificantDigits: digits, ...more });
+const amountText = numberFormat({ maximumSignificantDigits: 4 });
+const timeText = numberFormat({ maximumSignificantDigits: 7 });
+const timeCeiling = numberFormat({ maximumSignificantDigits: 7, roundingMode: "ceil" });
 
 /** A share as a percentage. What is lost never reads as nothing, and what is left never as everything. */
 export function percent(share) {
@@ -10,12 +12,12 @@ export function percent(share) {
   return share < 0.001 ? "<0.1%" : share > 0.999 ? ">99.9%" : `${(share * 100).toFixed(1)}%`;
 }
 
-export const amount = (value, unit) => unit ? `${write(value, 4)} ${unit}` : write(value, 4);
+export const amount = (value, unit) => unit ? `${amountText(value)} ${unit}` : amountText(value);
 /** A time of a run. It keeps more digits, because close steps have to differ. */
-export const time = (value, unit) => unit ? `${write(value, 7)} ${unit}` : write(value, 7);
+export const time = (value, unit) => unit ? `${timeText(value)} ${unit}` : timeText(value);
 
 /** A time that another one does not exceed: it is rounded up, so that the text keeps the promise. */
-export const timeAtMost = (value, unit) => [write(value, 7, { roundingMode: "ceil" }), unit].filter(Boolean).join(" ");
+export const timeAtMost = (value, unit) => [timeCeiling(value), unit].filter(Boolean).join(" ");
 
 /** A rate that lasts a time, in a unit of its size: 133300 of Gb/s and ms are 133 Gb. */
 export function volume(value, rate, unit) {

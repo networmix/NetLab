@@ -1,6 +1,9 @@
 // The words of the map.
-const number = value => Number(value).toLocaleString("en-US", { maximumSignificantDigits: 4 });
-const many = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
+import { numberFormat } from "../quantity.js";
+
+const number = numberFormat({ maximumSignificantDigits: 4 });
+const count = numberFormat();
+const many = (n, one) => `${count(n)} ${one}${n === 1 ? "" : "s"}`;
 const measured = (value, unit) => unit ? `${number(value)} ${unit}` : number(value);
 
 export const text = {

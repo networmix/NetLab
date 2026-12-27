@@ -2,14 +2,17 @@
 
 import displayUnits from "../../netlab/quantity.json" with { type: "json" };
 
-const grouped = options => {
+/** Format numbers for display, keeping the caller's precision and rounding. */
+export function numberFormat(options) {
   const format = new Intl.NumberFormat("en-US", options);
-  return value => format.format(value).replaceAll(",", "\u202f").replace("-", "\u2212");
-};
-const whole = grouped({ maximumFractionDigits: 0 });
-const short = grouped({ minimumSignificantDigits: 4, maximumSignificantDigits: 4 });
-const hundredths = grouped({ minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const readable = grouped({ maximumSignificantDigits: 3 });
+  return value => format.format(value).replace("-", "\u2212");
+}
+
+const shortDigits = 4;
+const whole = numberFormat({ maximumFractionDigits: 0 });
+const short = numberFormat({ minimumSignificantDigits: shortDigits, maximumSignificantDigits: shortDigits });
+const hundredths = numberFormat({ minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const readable = numberFormat({ maximumSignificantDigits: 3 });
 const trafficUnits = ["b", "kb", "Mb", "Gb", "Tb", "Pb", "Eb"];
 
 export const absent = value => value == null || typeof value === "object" && !Object.hasOwn(value, "exact") && !Object.hasOwn(value, "approx");
@@ -50,7 +53,7 @@ export function quantityText(quantity, display = "number", showUnit = false) {
   const { exact, approx, unit } = quantity;
   const number = value => (Math.abs(value) >= 1000 || Number.isInteger(value) ? whole : short)(value);
   let text;
-  if (approx == null) text = exact.endsWith("/1") ? exact.slice(0, -2) : exact;
+  if (approx == null) text = exact.endsWith("/1") ? whole(BigInt(exact.slice(0, -2))) : exact;
   else if (display === "percent") text = percent(quantity);
   // The scale of a search has a text that never reads as the next probe.
   else if (display === "ratio") text = `${quantity.text ?? number(approx)}×`;
@@ -104,11 +107,15 @@ export function readableQuantityFormatter(quantities) {
 }
 
 // An exact amount with some significant digits, never rounded inside its whole part.
-function rounded([above, below], digits) {
+function roundedValue([above, below], digits) {
   let exponent = `${above}`.length - `${below}`.length;
   if (exponent < 0 ? above * 10n ** BigInt(-exponent) < below : above < below * 10n ** BigInt(exponent)) exponent -= 1;
   const places = above ? Math.max(0, digits - 1 - exponent) : 0, scale = 10n ** BigInt(places);
   const number = (2n * above * scale + below) / (2n * below);
+  return { number, scale, places };
+}
+
+function decimalText({ number, scale, places }) {
   const rest = places ? `${number % scale}`.padStart(places, "0").replace(/0+$/, "") : "";
   return `${whole(number / scale)}${rest && `.${rest}`}`;
 }
@@ -135,7 +142,7 @@ function distinct(quantities, write) {
   }
   return texts;
 }
-export const distinctTexts = (...quantities) => distinct(quantities, (quantity, digits) => digits ? rounded(fraction(quantity), digits) : quantityText(quantity));
+export const distinctTexts = (...quantities) => distinct(quantities, (quantity, digits) => digits ? decimalText(roundedValue(fraction(quantity), digits)) : quantityText(quantity));
 export const timeTexts = (times, { composite = false } = {}) => distinct(times, (at, digits) => timeText(at, digits, composite));
 
 // Whether a time is written in days, hours, minutes and seconds.
@@ -144,16 +151,25 @@ export const isLong = ({ approx, unit }) => approx >= displayUnits.longTime[unit
 // A time as "3 d 1 h 30 min" from ten minutes on, or in its own unit, as in the text of an answer.
 export function timeText(quantity, digits, composite = false) {
   if (absent(quantity)) return quantityText(quantity);
-  const { unit } = quantity;
+  const { approx, unit } = quantity;
   if (!composite && !isLong(quantity)) {
-    const text = digits ? rounded(fraction(quantity), digits) : quantityText(quantity);
-    return isLong({ approx: Number(text.replaceAll("\u202f", "")), unit }) ? "10 min" : `${text} ${unit}`;
+    const limit = displayUnits.longTime[unit];
+    if (digits) {
+      const rounded = roundedValue(fraction(quantity), digits);
+      return limit && rounded.number >= BigInt(limit) * rounded.scale ? "10 min" : `${decimalText(rounded)} ${unit}`;
+    }
+    // The usual display rounds to whole milliseconds or four significant digits in seconds.
+    const step = limit >= 1000 ? 1 : 10 ** (Math.floor(Math.log10(limit)) + 1 - shortDigits);
+    return approx >= limit - step / 2 ? "10 min" : `${quantityText(quantity)} ${unit}`;
   }
   const [above, below] = fraction(quantity), minute = 60n * below * (unit === "ms" ? 1000n : 1n);
-  let minutes = above / minute, seconds = rounded([60n * (above % minute), minute], digits ?? 4);
-  if (seconds === "60") [minutes, seconds] = [minutes + 1n, "0"];
-  return [[minutes / 1440n, "d"], [minutes / 60n % 24n, "h"], [minutes % 60n, "min"], [seconds, "s"]]
-    .filter(([count]) => `${count}` !== "0").map(part => part.join(" ")).join(" ") || "0 s";
+  const seconds = roundedValue([60n * (above % minute), minute], digits ?? shortDigits);
+  const carry = seconds.number === 60n * seconds.scale;
+  const minutes = above / minute + (carry ? 1n : 0n);
+  const parts = [[minutes / 1440n, "d"], [minutes / 60n % 24n, "h"], [minutes % 60n, "min"]]
+    .flatMap(([count, unit]) => count ? [`${whole(count)} ${unit}`] : []);
+  if (!carry && seconds.number) parts.push(`${decimalText(seconds)} s`);
+  return parts.join(" ") || "0 s";
 }
 
 export const atLeastMinute = ({ approx, unit }) => approx >= (unit === "ms" ? 60000 : 60);
