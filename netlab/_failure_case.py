@@ -747,9 +747,15 @@ class Reference:
 
     @property
     def last(self) -> Fraction | None:
-        """The last time of this part at which either network changed."""
+        """The last time of this part at which either network changed.
+
+        If the reference is not known up to the end, that is where it stops being known.
+        """
         if self.course is None:
             return None
+        known, why = self.until
+        if why is not None:
+            return known
         found = [*self.course.instants, *(self.calm.instants if self.calm else ())]
         return max(at for at in found if at < self.course.end)
 
