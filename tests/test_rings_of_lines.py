@@ -108,9 +108,28 @@ def in_core(capacities, demands):
     return {f"d{d}": row.call_delivered for d, row in enumerate(results)}
 
 
-def in_a_run(capacities, demands):
-    """The same from a run over the same LSPs, once it has settled."""
+def in_a_run(capacities, demands, meet=None):
+    """The same from a run over the same LSPs, once it has settled.
+
+    With `meet` False, other traffic is in a loop between U and V from 3 to 27 ms. With
+    True, it also shares a full link, M1-M2, with all LSPs after the ring. The result
+    is then all that each line of the ring carries in the course of the run.
+    """
     rows = wires(capacities, demands)
+    metric = Counter()
+    if meet is not None:
+        rows |= {
+            "sm": ("S", "M1", WIDE),
+            "mm": ("M1", "M2", 3),
+            "mu": ("M2", "U", WIDE),
+        }
+        rows |= {"uv": ("U", "V", WIDE), "vg": ("V", "G", WIDE)}
+        rows |= {"uw": ("U", "W", WIDE), "wg": ("W", "G", WIDE)}
+        metric |= {"uw": 3, "wg": 2}
+    if meet:
+        rows |= {f"q{i}": (f"n{i}b", "M1", WIDE) for i in range(len(capacities))}
+        rows |= {f"z{d}": ("M2", f"tail{d}", WIDE) for d in range(len(demands))}
+        metric |= {name: 50 for name in rows if name[0] in "qz"}
     model = nm.build_model(
         {
             "units": {"rate": "Gb/s", "time": "ms", "resolution": 1},
@@ -118,15 +137,20 @@ def in_a_run(capacities, demands):
                 "nodes": {
                     name: {
                         "detection_time": 1,
-                        "fib_update_time": 1,
-                        "local_repair": True,
+                        "fib_update_time": 25 if name == "U" else 1,
+                        "local_repair": False,
                         "switchover": False,
                     }
                     for a, b, _ in rows.values()
                     for name in (a, b)
                 },
                 "links": {
-                    name: {"ends": [a, b], "metric": 1, "capacity": c, "delay": 1}
+                    name: {
+                        "ends": [a, b],
+                        "metric": 1 + metric[name],
+                        "capacity": c,
+                        "delay": 1,
+                    }
                     for name, (a, b, c) in rows.items()
                 },
             },
@@ -155,14 +179,25 @@ def in_a_run(capacities, demands):
                     "rate": offer,
                 }
                 for d, (offer, _) in enumerate(demands)
-            },
+            }
+            | (
+                {}
+                if meet is None
+                else {"other": {"source": "S", "destination": "G", "rate": 5}}
+            ),
+            "failures": {} if meet is None else {"cut": {"links": "vg"}},
             "questions": {
-                "t": {"type": "loss_over_time", "demands": "**", "horizon": 10}
+                "t": {"type": "loss_over_time", "demands": "**", "horizon": 40}
+                | ({} if meet is None else {"failures": "cut"})
             },
         }
     )
     request = nm.ask(model, "t")
     number = {model.links.identity(i).split()[0]: i for i in range(len(rows))}
+
+    def way(d, path):
+        names = route(d, path, capacities)
+        return [*names[:-1], f"q{path[-1]}", "mm", f"z{d}"] if meet else names
 
     def controller(call):
         ends = {offer.mesh: (offer.head, offer.tail) for offer in call.offers}
@@ -170,7 +205,7 @@ def in_a_run(capacities, demands):
             nm.Tunnel(
                 mesh,
                 *ends[mesh],
-                tuple(number[n] for n in route(d, path, capacities)),
+                tuple(number[n] for n in way(d, path)),
                 (i,),
             )
             for d, (_, paths) in enumerate(demands)
@@ -178,13 +213,27 @@ def in_a_run(capacities, demands):
             for i, path in enumerate(paths)
         ]
 
-    outputs = sim.Outputs(delivery=True)
+    outputs = sim.Outputs(delivery=True, loads=True)
     try:
         result = sim.run(request, controller=controller, outputs=outputs)
     except nm.Refused as refused:
         assert "Capacity sharing did not settle" in refused.refusals[0].message
         return None
-    (row,) = nm.attach(model, request, result).studies[0].runs
+    (study,) = nm.attach(model, request, result).studies
+    if meet is not None:
+        row = study.runs[-1]
+        looped = {
+            r["leaf"]["demand"] for r in row.delivery if "loop" in dict(r["loss"])
+        }
+        assert looped == {"other"}
+        lines = {name for name in rows if name[0] == "n"}
+        (roster,), (loads,) = study.scopes, row.loads
+        return {
+            (key.link, key.from_): {part.value for part in parts}
+            for key, parts in zip(roster.directions, loads.directions, strict=True)
+            if key.link in lines and key.from_ == rows[key.link][0]
+        }
+    (row,) = study.runs
     end = max(tuple(item["interval"]) for item in row.delivery)
     got = Counter({f"d{d}": 0 for d in range(len(demands))})
     for item in row.delivery:
@@ -203,6 +252,20 @@ def test_both_engines_come_to_one_state():
         assert in_a_run(*network) == core, seed
         outcomes[core is None] += 1
     assert outcomes[True] and outcomes[False]
+
+
+def test_a_loop_elsewhere_changes_nothing_in_a_ring():
+    outcomes = Counter()
+    # Settling all full links in one way, the loop's too, refuses the first five.
+    for seed in (16, 33, 49, 136, 161, *range(4)):
+        network = ring(random.Random(seed))
+        core = in_core(*network)
+        apart, meeting = (in_a_run(*network, meet=meet) for meet in (False, True))
+        assert apart == meeting, seed
+        assert (apart is None) == (core is None), seed
+        assert apart is None or all(len(values) == 1 for values in apart.values())
+        outcomes[core is None] += 1
+    assert outcomes[False]
 
 
 def next_state(capacities, demands, carried):
