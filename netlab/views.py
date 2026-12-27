@@ -2437,6 +2437,10 @@ class RunExplorer:
             }
         )
 
+    def archived_model(self) -> dict:
+        """Return the retained authored text for a checked run."""
+        return {"text": self._run.model_text, "row": self._run.row}
+
     def record_status(self) -> dict:
         """Return the record notice without opening its topology."""
         from ._screen_data import record_notice

@@ -419,6 +419,14 @@ time run both the writer and the reader compare the horizon, the quiet time and 
 precision with the model. A valid partial time run can be read for the period that it
 covers, but has no reuse key.
 
+Use `run.model_text` to read the exact authored text of a saved run. For a study
+use `plan.model_text(row)` for a named row or `plan.model_text()` when there is
+one archived source. The plan archives a file-backed SDK model from its
+published record. These methods return `None` when no archived text is
+available for the requested source. `model_text_changes(recorded, current)`
+accepts text or UTF-8 bytes and returns the differing written values with their
+paths. It ignores presentation such as line endings and comments.
+
 A file that `read_run` or `read_header` refuses raises `RecordError`, a `ValueError` whose `issue` has
 the reason as a code in `rule`:
 

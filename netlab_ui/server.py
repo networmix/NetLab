@@ -58,6 +58,7 @@ _POST_ROUTES = {
     "/api/v1/screens/record": "screen_record",
     "/api/v1/screens/compare": "screen_compare",
     "/api/v1/screens/inputs": "screen_inputs",
+    "/api/v1/screens/model-differences": "model_differences",
     "/api/v1/screens/run": "screen_run",
     "/api/v1/screens/table": "screen_table",
     "/api/v1/files": "refresh_files",

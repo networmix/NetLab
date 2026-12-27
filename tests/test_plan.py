@@ -25,6 +25,7 @@ from netlab import (
     TimeSelection,
     check_row,
     compare,
+    model_text_changes,
     preview,
     read_plan,
     read_run,
@@ -292,6 +293,13 @@ def test_named_model_is_checked_against_source_even_with_matching_plan_and_recor
     record["source"] = original_record["source"]
     _seal_record(record)
     other_jobs[1].output.write_text(json.dumps(record))
+    with pytest.raises(
+        ValueError, match="source_text does not match the captured input"
+    ):
+        read_run(other_jobs[1].output)
+    record["provenance"]["source_text"] = original_record["provenance"]["source_text"]
+    record["content_sha256"] = _content_digest(record)
+    other_jobs[1].output.write_text(json.dumps(record))
     data["rows"][1]["effective"] = other.study._study_plan_document["rows"][1][
         "effective"
     ]
@@ -372,6 +380,10 @@ def test_comparison_rejects_conflicting_versions_before_opening_runs(
     if alias == "hardlink.yaml":
         Path(alias).hardlink_to(jobs[0].model)
         grants.append(Path(alias).absolute())
+    original_path = later["files"][0]["path"]
+    for source in document["source_texts"]:
+        if source["kind"] == "model" and source["path"] == original_path:
+            source["path"] = alias
     later["job"]["model"]["path"] = alias
     later["files"][0]["path"] = alias
     encoded = json.dumps(document).encode()
@@ -1279,6 +1291,65 @@ def test_a_plan_is_not_written_more_often_than_it_is_worth(tmp_path, monkeypatch
     run_jobs(study.jobs, plan_path=path)
     assert written == [0, 1, 10]
     assert len(read_plan(path).receipts) == 10
+
+
+def test_study_preserves_one_exact_source_even_after_it_changes(tmp_path):
+    source = tmp_path / "capacity.yaml"
+    original = b"\xef\xbb\xbf# original\r\n" + (
+        EXAMPLES / "capacity.yaml"
+    ).read_bytes().replace(b"\n", b"\r\n").rstrip(b"\r\n")
+    source.write_bytes(original)
+    declared = read_study_file(source, output_dir=tmp_path)
+    path = tmp_path / "study.plan.json"
+    run_jobs(declared.jobs, plan_path=path)
+    source.write_bytes(b"# changed on disk\n")
+    plan = read_plan(path)
+    assert plan.model_text().encode("utf-8") == original
+    for row in plan.rows:
+        assert plan.model_text(row.row).encode("utf-8") == original
+    wire = json.loads(path.read_bytes())
+    assert len(wire["source_texts"]) == 1
+    wire["source_texts"][0]["text"] += " "
+    path.write_text(json.dumps(wire))
+    with pytest.raises(ValueError, match="invalid or duplicate study source text"):
+        read_plan(path)
+
+
+def test_a_run_keeps_the_original_text_with_an_effective_model(tmp_path):
+    source = tmp_path / "model.yaml"
+    original = b"\xef\xbb\xbf# authored\r\n" + DIAMOND.read_bytes().replace(
+        b"\n", b"\r\n"
+    ).rstrip(b"\r\n")
+    source.write_bytes(original)
+    library = tmp_path / "components.yaml"
+    library.write_text("components: {Box: {}}\n")
+    path = tmp_path / "model.run.json"
+    (run,) = run_jobs(
+        [ModelJob("model", source, path, workers=1, libraries=(library,))]
+    ).values()
+    assert run.status == "completed", run.issues
+    source.unlink()
+    library.unlink()
+    assert read_run(path).model_text.encode("utf-8") == original
+
+
+def test_model_text_changes_name_the_old_values_at_their_paths():
+    past = 'failures: {mix: {links: "*"}}\nrecipe: [{sizing: {headroom: 1.5}}]'
+    now = past.replace('"*"', '"**"').replace("1.5", "1.2")
+    assert model_text_changes(past, now) == [
+        {
+            "path": ["failures", "mix", "links"],
+            "recorded": "*",
+            "current": "**",
+            "status": "changed",
+        },
+        {
+            "path": ["recipe", 0, "sizing", "headroom"],
+            "recorded": 1.5,
+            "current": 1.2,
+            "status": "changed",
+        },
+    ]
 
 
 def test_a_name_in_use_is_refused_before_the_study_starts(tmp_path):

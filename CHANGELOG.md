@@ -28,6 +28,11 @@ and with `random_failures` over time.
   `netlab-answers/8`. Run the models and studies again. A program that reads the answers
   itself finds the renamed and added fields under **Answers files** in the [changes of
   NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **Original model text**: a saved run or study plan keeps the original text
+  and checks it against the captured input digest. **Use the model of this run**
+  copies that text into the editor as one Undo step. A study with several
+  sources offers a choice of row. Saved runs name changed inputs and show
+  the recorded model values that differ from the file on disk.
 - **Saved models**: **BREAKING** `netlab_model.load_model` does not open a model that
   `save_model` of 0.4.1 wrote. Build it from its source and save it again. YAML that
   `netlab build --save-model` wrote is a source like any other.
