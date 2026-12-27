@@ -40,6 +40,8 @@ class Reading:
     reason: str | None = None
     # The time that a total over a run covers, such as "300 s".
     horizon: str | None = None
+    recording: tuple[int, int] | None = None
+    evidence: str | None = None
 
     def view(self) -> Object:
         from .views import _exact, _replay_loss
@@ -47,7 +49,10 @@ class Reading:
         if self.reason == "replay-loss":
             return _replay_loss()
 
-        if self.value is None:
+        result: Object
+        if self.value is not None:
+            result = _exact(self.value, self.unit)
+        else:
             reason = self.reason or "reading-unavailable"
             messages = {
                 "path-costs-unpublished": "The record does not contain healthy reference path costs.",
@@ -58,6 +63,8 @@ class Reading:
                 "no-common-points": "No point has a reading for every measured variant.",
                 "no-feasible-scale": "The search found no feasible scale.",
                 "not-recorded": "Not recorded",
+                "closed-link": "Utilization is undefined at zero open capacity.",
+                "mixed-units": "The readings use different units.",
                 "placement-unavailable": "This case has no measured placement.",
                 "solver-refused": "The solver did not return a measurement for this case.",
                 "no-weight": "The selection has no weighted draws.",
@@ -67,14 +74,19 @@ class Reading:
                 "cause-weights-unpublished": "These records do not give the weights of each combination of causes.",
                 "mixed-weight-kinds": "This selection contains both exact probabilities and counts of draws.",
             }
-            return {
+            result = {
                 "status": "unavailable",
                 "reason": reason,
                 "message": messages.get(
                     reason, "The selected records do not give this reading."
                 ),
             }
-        return _exact(self.value, self.unit)
+        if self.recording is not None:
+            recorded, total = self.recording
+            result["recording"] = {"recorded": recorded, "total": total}
+        if self.evidence is not None:
+            result["evidence"] = self.evidence
+        return result
 
 
 @dataclass(frozen=True, slots=True)

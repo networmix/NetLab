@@ -286,6 +286,37 @@ def test_a_link_of_two_domains_shows_its_whole_load(tmp_path):
     assert (direction["load"], direction["capacity"]) == (_rate(20), _rate(20))
 
 
+def test_tables_keep_the_case_and_direction_of_peak_utilization(tmp_path):
+    record = _publish(tmp_path, _model())
+    request = dict(
+        selection={"question": "fit"},
+        load=lambda _: record,
+        table="link_loads",
+        include_axes=True,
+    )
+    study = ScreenStudy.from_runs([record])
+    grouped = table_view(study, **request, group_by=["link"])
+    (line,) = grouped["rows"]
+    assert line["capacity"]["exact"] == "41/1"
+    assert line["load"]["exact"] == "20/1"
+    assert line["utilization"]["exact"] == "1/1"
+    assert line["utilization"]["evidence"] == "Case 1 · m · a → b · 20 of 20 Gb/s"
+
+    model = _model(m={"capacity": 41, "via": "d2"})
+    closed_folder = tmp_path / "closed"
+    closed_folder.mkdir()
+    closed = _publish(closed_folder, model)
+    closed_table = table_view(
+        ScreenStudy.from_runs([closed]),
+        **{**request, "load": lambda _: closed},
+        filters=[{"key": "case", "op": "eq", "value": 1}],
+        group_by=["link"],
+    )
+    (line,) = closed_table["rows"]
+    assert line["capacity"]["exact"] == "0/1"
+    assert line["utilization"]["reason"] == "closed-link"
+
+
 def test_a_run_in_time_shows_the_same_share(tmp_path):
     pytest.importorskip("netlab_sim")
     model = _model()

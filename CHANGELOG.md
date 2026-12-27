@@ -37,7 +37,10 @@ edits, each run is saved to a new directory, and time questions with
   it could not be opened or is still being read.
   Link loads compares the recorded traffic and open capacity by case and
   direction. Group by Link to see the highest recorded load. Missing load
-  readings appear as Not recorded in the table and CSV.
+  readings appear as Not recorded in the table and CSV. Partial aggregates
+  give their count of recorded values. Numeric filters require matching
+  units, and a mixed-unit CSV gives the unit of each value. The maximum
+  utilization names its case and direction.
 - **Model preview** uses checked project paths for drawing sources, regardless
   of the order in which the user grants access to the libraries.
 - **Maps**. Geographic views and their JSON use spherical Mercator. Routes

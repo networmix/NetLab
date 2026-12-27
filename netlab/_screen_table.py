@@ -110,6 +110,7 @@ class Column:
             unit=next(iter(units)) if len(units) == 1 else None,
             aggregate=self.aggregate,
             summary_label=reducer,
+            **({"mixed_units": True} if len(units) > 1 else {}),
             **(
                 {"groupable": False}
                 if self.kind == "dimension" and not self.groupable
@@ -188,6 +189,7 @@ _COLUMNS = {
         Column("to", "To"),
         Column("load", "Load", "metric", "max"),
         Column("capacity", "Open capacity", "metric", "max"),
+        Column("utilization", "Utilization", "metric", "max", "percent"),
     ),
     "cost": (
         _DIMENSIONS[0],
@@ -239,13 +241,18 @@ def _parse_filters(
         key = item.get("key")
         if not isinstance(key, str) or key not in fields:
             raise ValueError(f"{key}: unknown table column")
+        column = fields[key]
+        if column.get("mixed_units"):
+            raise ValueError(
+                f"{column['label']}: cannot filter readings with different units"
+            )
         if "text" not in item or "op" in item:
             if item.get("op") not in (*OPERATORS, "contains") or "value" not in item:
                 raise ValueError(f"{key}: choose a known operator and value")
             value = item["value"]
-            shown = _filter_text(value, fields[key].get("display"))
+            shown = _filter_text(value, column.get("display"))
             text = item.get("text") or _operator_text(item["op"], shown)
-            parsed.append({**item, "text": text, "label": fields[key]["label"]})
+            parsed.append({**item, "text": text, "label": column["label"]})
             continue
         if not isinstance(item["text"], str) or not item["text"].strip():
             raise ValueError(f"{key}: enter a filter value")
@@ -259,7 +266,6 @@ def _parse_filters(
             ),
             None,
         )
-        column = fields[key]
         if column.get("kind") == "metric":
             operator, text = op or ("eq", text)
             try:
@@ -417,7 +423,9 @@ def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
             else expected.get("unit")
         )
         if actual.unit != unit:
-            return False
+            raise ValueError(
+                f"{expression.get('label', key)}: the filter and reading use different units"
+            )
         return OPERATORS[op](actual.value, Fraction(expected["exact"]))
     if op in ("eq", "ne"):
         return OPERATORS[op](_key(actual), _key(expected))
@@ -690,18 +698,25 @@ def _load_rows(
             zip(record["directions"], record["capacities"][state], strict=True)
         ):
             amount = amounts.get(str(position))
+            rate = Fraction(amount) if amount is not None else None
+            left = Fraction(capacity) if capacity is not None else None
+            if left == 0:
+                utilization = Reading(None, reason="closed-link")
+            elif rate is None or left is None:
+                utilization = Reading(None, reason="not-recorded")
+            else:
+                utilization = Reading(rate / left)
             yield {
                 **base,
                 "id": _key([base["id"], link, sender, receiver]),
                 "link": link,
                 "from": sender,
                 "to": receiver,
-                "load": Reading(Fraction(amount), unit)
-                if amount is not None
-                else Reading(None, unit, reason="not-recorded"),
-                "capacity": Reading(
-                    Fraction(capacity) if capacity is not None else None, unit
+                "load": Reading(
+                    rate, unit, reason="not-recorded" if rate is None else None
                 ),
+                "capacity": Reading(left, unit),
+                "utilization": utilization,
             }
 
 
@@ -750,6 +765,22 @@ def _run_rows(
     return result
 
 
+def _utilization_evidence(row: Object, multiple_runs: bool) -> str:
+    from .views import _number, _unit_text
+
+    load, capacity = row["load"], row["capacity"]
+    case = f"Case {row['case']}"
+    if multiple_runs:
+        case = f"{row['row']} · {case}"
+    direction = (
+        f"{unquote(row['link'])} · {unquote(row['from'])} → {unquote(row['to'])}"
+    )
+    amount = (
+        f"{_number(load.value)} of {_number(capacity.value)} {_unit_text(load.unit)}"
+    )
+    return " · ".join((case, direction, amount))
+
+
 def _summary(
     rows: Sequence[Object], columns: Sequence[Column], run_count: int
 ) -> Object:
@@ -760,43 +791,50 @@ def _summary(
     for column in columns:
         if column.kind != "metric":
             continue
-        readings = [
-            (reading.unit, amount, row)
-            for row in rows
-            if isinstance(reading := row.get(column.key), Reading)
-            and (amount := reading.value) is not None
-        ]
+        readings = []
+        eligible = len(rows)
+        for row in rows:
+            reading = row.get(column.key)
+            if isinstance(reading, Reading):
+                if reading.value is not None:
+                    readings.append((reading.unit, reading.value, row))
+                elif reading.reason == "closed-link":
+                    eligible -= 1
+        recording = (len(readings), eligible) if len(readings) < eligible else None
         if not readings:
             units = _units_in(rows, column.key)
             output[column.key] = Reading(
                 None,
                 next(iter(units)) if len(units) == 1 else None,
-                reason="not-recorded"
-                if any(
-                    isinstance(reading := row.get(column.key), Reading)
-                    and reading.reason == "not-recorded"
-                    for row in rows
-                )
-                else None,
+                reason="not-recorded" if eligible else "closed-link" if rows else None,
+                recording=recording,
             )
             continue
         units = {unit for unit, _, _ in readings}
         if len(units) != 1:
-            output[column.key] = Reading(None, reason="mixed-units")
+            output[column.key] = Reading(
+                None, reason="mixed-units", recording=recording
+            )
             continue
         if (
             column.aggregate in {"sum", "weighted_mean", "mean_per_run"}
             and len({row.get("weight_kind") for _, _, row in readings}) > 1
         ):
-            output[column.key] = Reading(None, reason="mixed-weight-kinds")
+            output[column.key] = Reading(
+                None, reason="mixed-weight-kinds", recording=recording
+            )
             continue
         unit = next(iter(units))
         values = [amount for _, amount, _ in readings]
         value: Fraction | None
+        evidence = None
         if column.aggregate == "sum":
             value = sum(values, Fraction())
         elif column.aggregate == "max":
             value = max(values)
+            if column.key == "utilization":
+                peak = next(row for _, amount, row in readings if amount == value)
+                evidence = _utilization_evidence(peak, output["present_runs"] > 1)
         elif column.aggregate == "mean":
             value = sum(values, Fraction()) / len(values)
         elif column.aggregate == "count":
@@ -838,7 +876,9 @@ def _summary(
             )
         else:
             value = median(values)
-        output[column.key] = Reading(value, unit)
+        output[column.key] = Reading(
+            value, unit, recording=recording, evidence=evidence
+        )
     return output
 
 
@@ -1001,6 +1041,7 @@ def _csv(
     writer = csv.writer(file)
 
     headings = []
+    layout = []
     for column in columns:
         source_key = (value_key or column.key) if column.pivot else column.key
         units = _units_in(rows, column.key) or _units_in(source_rows, source_key)
@@ -1017,25 +1058,55 @@ def _csv(
             if column.pivot and column.pivot["key"] == "failure_group"
             else column.key
         )
-        headings.append(heading + suffix)
+        extra = []
+        if len(units) > 1:
+            extra.append("unit")
+        if any(
+            isinstance(reading := row.get(column.key), Reading) and reading.recording
+            for row in rows
+        ):
+            extra.append("recording")
+        if any(
+            isinstance(reading := row.get(column.key), Reading) and reading.evidence
+            for row in rows
+        ):
+            extra.append("evidence")
+        headings.extend([heading + suffix, *(f"{heading} {label}" for label in extra)])
+        layout.append((column, extra))
     writer.writerow(headings)
     for row in rows:
         values = []
-        for column in columns:
+        for column, extra in layout:
             value = (
                 row.get("failure_group_label") or row.get(column.key)
                 if column.key == "failure_group"
                 else row.get(column.key)
             )
             if isinstance(value, Reading):
+                reading = value
                 value = (
-                    value.view()["message"]
-                    if value.reason == "not-recorded"
-                    else _csv_number(value.value)
+                    "Not recorded"
+                    if reading.reason == "not-recorded"
+                    else "Mixed units"
+                    if reading.reason == "mixed-units"
+                    else _csv_number(reading.value)
                 )
+                fields = {
+                    "unit": _unit_text(reading.unit)
+                    if reading.unit is not None
+                    else "unitless"
+                    if reading.value is not None
+                    else None,
+                    "recording": f"{reading.recording[0]} of {reading.recording[1]} recorded"
+                    if reading.recording
+                    else None,
+                    "evidence": reading.evidence,
+                }
+            else:
+                fields = {}
             if isinstance(value, (list, dict)):
                 value = _key(value)
-            values.append(value)
+            values.extend([value, *(fields.get(field) for field in extra)])
         writer.writerow(values)
     return file.getvalue()
 
@@ -1100,7 +1171,10 @@ def _column_has_values(column: Column, rows: Sequence[Object]) -> bool:
     if column.kind == "metric":
         return any(
             isinstance(value := row.get(column.key), Reading)
-            and (value.value is not None or value.reason == "not-recorded")
+            and (
+                value.value is not None
+                or value.reason in {"not-recorded", "closed-link", "mixed-units"}
+            )
             for row in rows
         )
     return any(row.get(column.key) is not None for row in rows)

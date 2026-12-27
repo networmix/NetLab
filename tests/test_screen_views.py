@@ -389,6 +389,90 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         )
 
 
+def test_table_aggregates_report_incomplete_readings(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+
+    def variant(name, amounts):
+        return replace(
+            row,
+            row=name,
+            coordinates={"design": name},
+            observations=tuple(
+                replace(
+                    item,
+                    readings={
+                        **item.readings,
+                        "p99": Reading(
+                            Fraction(amount) if amount is not None else None
+                        ),
+                    },
+                )
+                for item, amount in zip(row.observations, amounts, strict=True)
+            ),
+        )
+
+    study = ScreenStudy.from_rows(
+        [variant("Partial", (0, None)), variant("Empty", (None, None))]
+    )
+    request = dict(include_axes=True, selection=selection, table="cases")
+    plain = table_view(study, **request)
+    assert plain["summary"]["p99"]["exact"] == "0/1"
+    assert plain["summary"]["p99"]["recording"] == {"recorded": 1, "total": 4}
+
+    grouping = {"group_by": ["coordinate:design"]}
+    grouped = table_view(study, **request, **grouping)
+    values = {row["coordinate:design"]: row["p99"] for row in grouped["rows"]}
+    assert values["Partial"]["recording"] == {"recorded": 1, "total": 2}
+    assert values["Empty"]["recording"] == {"recorded": 0, "total": 2}
+    assert values["Empty"]["message"] == "Not recorded"
+    assert "exact" not in values["Empty"]
+
+    for dimensions in (grouping, {"pivot": "coordinate:design", "value": "p99"}):
+        exported = table_view(study, **request, **dimensions, format="csv")
+        assert "1 of 2 recorded" in exported and "0 of 2 recorded" in exported
+        assert "Not recorded" in exported
+
+
+def test_table_refuses_a_mixed_unit_filter_and_exports_row_units(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+
+    def with_unit(name, unit, value):
+        return replace(
+            row,
+            row=name,
+            coordinates={"design": name},
+            observations=tuple(
+                replace(
+                    item,
+                    readings={**item.readings, "loss": Reading(Fraction(value), unit)},
+                )
+                for item in row.observations
+            ),
+        )
+
+    study = ScreenStudy.from_rows(
+        [with_unit("G", "Gb/s", 5), with_unit("M", "Mb/s", 5000)]
+    )
+    request = dict(include_axes=True, selection=selection, table="cases")
+    for clause in (
+        {"key": "loss", "text": ">0"},
+        {"key": "loss", "op": "gt", "value": {"exact": "0", "unit": None}},
+    ):
+        with pytest.raises(ValueError, match="different units"):
+            table_view(study, **request, filters=[clause])
+    exported = table_view(study, **request, format="csv")
+    rows = list(csv.DictReader(StringIO(exported)))
+    assert {(row["loss (mixed units)"], row["loss unit"]) for row in rows} == {
+        ("5", "Gb/s"),
+        ("5000", "Mb/s"),
+    }
+    grouped = table_view(study, **request, group_by=["kind"])
+    assert any(column["key"] == "loss" for column in grouped["columns"])
+    assert {row["loss"]["reason"] for row in grouped["rows"]} == {"mixed-units"}
+
+
 def test_csv_exports_decimal_half_with_units_and_json_preserves_the_fraction(tmp_path):
     source = tmp_path / "half.yaml"
     source.write_text(
