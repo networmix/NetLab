@@ -68,3 +68,10 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
   .tabs { grid-area: 2 / 1 / auto / -1; height: auto; }
   .status { padding-inline: var(--space-4); }
 }
+/* On a phone the name of the file needs the room of the logo. */
+@media (max-width: 599px) {
+  .top { grid-template-columns: minmax(0, 1fr) auto; }
+  .logo { display: none; }
+  .file { padding-inline: 0; }
+  .right { gap: var(--space-1); }
+}

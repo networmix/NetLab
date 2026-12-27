@@ -113,7 +113,7 @@ export function openMenu(anchor, label, items, { onClose } = {}) {
   return close;
 }
 
-/** A menu of [label, what it does]. */
+/** A menu of [label, what it does, its explanation if it needs one]. */
 export function choose(anchor, label, choices) {
-  const close = openMenu(anchor, label, choices.map(([name, run]) => button(name, () => { close(); run(); }, { role: "menuitem" })));
+  const close = openMenu(anchor, label, choices.map(([name, run, about]) => button(name, () => { close(); run(); }, { role: "menuitem", title: about ?? null })));
 }

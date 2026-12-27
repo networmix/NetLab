@@ -60,10 +60,17 @@ export function createWork(host, app) {
     check.start(150);
     app.refresh();
   });
+  /** A chosen step shows the network right after it: the number of steps that are made then, or null for all. */
+  function upto() {
+    const at = /^record:recipe\/(\d+)$/.exec(state().select ?? "")?.[1];
+    return at !== undefined && Array.isArray(source.draft.value(["recipe"])) ? Number(at) + 1 : null;
+  }
   /** Tells whether an issue of NetLab is about the part of the text at a path. */
   const about = (path, { places }) => places?.some(({ key_path: keys }) => keys?.length && path.every((step, i) => String(keys[i]?.position ?? keys[i]?.value ?? keys[i]) === String(step)));
   const desk = {
-    app, source, side, schema: null, cities: null, view: modelView(emptyAnswer(), new Draft("")),
+    app, source, side, schema: null, partial: false, cities: null, view: modelView(emptyAnswer(), new Draft("")),
+    /** The files that a step can read. */
+    files: () => files.beside(draft.file).filter(one => one.id !== draft.id && ["model", "input"].includes(one.kind)),
     get editable() { return !readOnly(); },
     /** The address of the record that the panel shows. */
     get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
@@ -121,7 +128,7 @@ export function createWork(host, app) {
   loadFields().then(found => { desk.schema = found; desk.repaint(); }, error => app.say(error.message));
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
-  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row, files: files.beside(draft.file) }), {
+  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row, upto: upto(), files: files.beside(draft.file) }), {
     onWait: () => app.refresh(),
     onAnswer({ answer, issues: said }) {
       valid = !said;
@@ -130,6 +137,7 @@ export function createWork(host, app) {
         const first = whole || !desk.view.nodes.length && !desk.view.places.length;
         whole = false;
         desk.view = modelView(answer, source.draft);
+        desk.partial = upto() !== null;
         map.replace(answer, { whole: first });
         if (wanted) { const next = wanted; wanted = null; desk.select(next); }
       }
@@ -146,13 +154,19 @@ export function createWork(host, app) {
   side.addEventListener("change", () => { typing = null; }, true);
   side.addEventListener("focusout", () => { typing = null; if (late) queueMicrotask(paint); });
 
+  /** What a person can open in the panel: [its name there, its node]. */
+  const groups = () => [...side.querySelectorAll("details")].map(node => [node.closest("[data-field]")?.dataset.field ?? node.querySelector("summary").textContent, node]);
+
   function paintSide(key, make) {
     late = Boolean(typing?.isConnected) && key === drawnFor;
     if (late) return;
+    const top = side.scrollTop, open = key === drawnFor ? new Map(groups().map(([name, node]) => [name, node.open])) : new Map();
     drawnFor = key;
     typing = null;
-    const top = side.scrollTop;
-    keepFocus(side, () => side.replaceChildren(...make()));
+    keepFocus(side, () => {
+      side.replaceChildren(...make());
+      for (const [name, node] of groups()) if (open.has(name)) node.open = open.get(name);
+    });
     side.scrollTop = top;
     if (focus) { record.focusField(focus); focus = null; }
   }
@@ -221,8 +235,12 @@ export function createWork(host, app) {
     paint();
   }
 
-  const present = () => ({ valid, questions: desk.view.questions, study: desk.view.study });
-  const checked = async () => { await check.settled(); return present(); };
+  // The network after a chosen step has no questions yet, and the steps after it can still fail.
+  const present = () => ({ valid, questions: desk.partial ? Object.keys(source.draft.section("questions")) : desk.view.questions, study: desk.view.study });
+  const checked = async () => {
+    await check.settled();
+    return !valid || !desk.partial ? present() : { ...present(), valid: await check.refusal(source.text) === null };
+  };
 
   return {
     show,

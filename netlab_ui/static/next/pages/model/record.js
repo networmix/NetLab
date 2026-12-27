@@ -7,6 +7,7 @@ import { free } from "../../editing/draft.js";
 import { removal } from "../../editing/removal.js";
 import { renameRecord } from "../../editing/rename.js";
 import { kindOf } from "../../editing/schema.js";
+import { designs, fieldsFor, sitesOf, stepOf } from "../../editing/steps.js";
 import { deleteLabel } from "../../editing/text.js";
 import { mix, whatFails } from "./failures.js";
 import { clean, unitChoices, unused } from "./parts.js";
@@ -14,10 +15,10 @@ import { choice, control, raw } from "./values.js";
 import { text } from "./text.js";
 
 const words = text.record, isMap = value => value !== null && typeof value === "object" && !Array.isArray(value);
-/** The path of a record from its address: "demands/all-pairs", "rules/0" or "units". */
+/** The path of a record from its address: "demands/all-pairs", "rules/0", "recipe/2" or "units". */
 export const pathOf = address => {
   const [section, ...name] = address.split("/");
-  return name.length ? [section, section === "rules" ? Number(name.join("/")) : name.join("/")] : [section];
+  return name.length ? [section, ["rules", "recipe"].includes(section) ? Number(name.join("/")) : name.join("/")] : [section];
 };
 
 export function createRecord(desk) {
@@ -33,7 +34,10 @@ export function createRecord(desk) {
       failures: () => section("failures"), component: () => section("components"), blueprint: () => section("blueprints"), campaigns: () => section("campaigns"), maintenance: () => section("maintenance"),
       scale: () => view.questions.filter(one => one.type === "max_scale").map(one => one.name),
     }[spec.name];
-    return all?.() ?? [];
+    const { metros, dcs, ...rest } = sitesOf(view), [type] = spec.types;
+    const made = { file: () => desk.files().map(one => one.name), metros: () => view.places.filter(one => metros.includes(one.id)).map(one => [one.id, one.label ?? one.id]), power: () => dcs, matrix: () => [...new Set(["default", ...view.demands.map(one => one.name.split("/")[0])])], design: () => [...designs, ...section("blueprints")], cards: () => section("components") }[type];
+    if (rest[type]) return { rows: rest[type], choices: section("components") };
+    return (made ?? all)?.() ?? [];
   }
 
   function put(path, value) {
@@ -46,6 +50,7 @@ export function createRecord(desk) {
   function unitFor(spec, path) {
     if (path[0] === "units" || !spec.unit) return "";
     const { view } = desk, options = unitChoices[spec.unit];
+    if (spec.types[0] === "per_mega") return element("span", {}, words.perMega(view.units.rate));
     if (options && unused(view, spec.unit)) {
       const node = choice(view.units[spec.unit], unit => desk.edit(draft => changes.measure(draft, spec.unit, unit)), options.map(one => [one, one]));
       node.setAttribute("aria-label", words.unit);
@@ -100,8 +105,9 @@ export function createRecord(desk) {
     return [
       ...shown.map(one => {
         const at = [...path, one.name], now = has[one.name], { inside } = desk.schema;
-        if (!one.types.includes("record") || !inside(one).length || now !== undefined && !isMap(now) || now === undefined && one.types.length > 1) return row(one, at, now);
-        return element("details", { class: "group", open: now !== undefined || open.has(one.name) ? "" : null, "data-field": at.join("/") }, element("summary", {}, one.label), ...fields(inside(one), at, now));
+        const inner = one.inner ?? inside(one);
+        if (!one.types.includes("record") || !inner.length || now !== undefined && !isMap(now) || now === undefined && one.types.length > 1) return row(one, at, now);
+        return element("details", { class: "group", open: now !== undefined || open.has(one.name) ? "" : null, "data-field": at.join("/") }, element("summary", {}, one.label), ...fields(inner, at, now));
       }),
       // What the description does not know, such as a dotted path to an attribute.
       ...Object.keys(has).filter(name => !known.has(name) && !hide.includes(name)).map(name => row({ name, label: name.replace(/^attrs\./, ""), types: ["any"], allowed: [] }, [...path, name], has[name])),
@@ -123,11 +129,25 @@ export function createRecord(desk) {
     return node;
   }
 
+  /** The panel of a step. The drawing shows the network right after it. */
+  function step(path) {
+    const [, at] = path, recipe = read().value(["recipe"]), entry = Array.isArray(recipe) ? recipe[at] : null;
+    if (!entry) return null;
+    const spec = stepOf(entry), inner = [...path, spec.name], value = entry[spec.name] ?? {};
+    const move = to => { desk.edit(draft => draft.shift(["recipe"], at, to)); desk.select({ kind: "record", address: `recipe/${to}` }); };
+    return [element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
+      ...spec.fields.length && isMap(value) ? fields(fieldsFor(spec, value), inner, value) : [raw(value, next => put(inner, next ?? {}))],
+      element("div", { class: "buttons" },
+        button(words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))),
+        button(words.earlier, () => move(at - 1), { disabled: at === 0 ? "" : null }), button(words.later, () => move(at + 1), { disabled: at === recipe.length - 1 ? "" : null }),
+        button(words.remove, () => { desk.edit(draft => draft.remove(path)); desk.select(null); }, { class: "danger" }))];
+  }
+
   function buttons(path, value) {
     const [section, name] = path, draft = read(), pair = draft.pair(path), counted = !["components", "blueprints", "vars", "rules", "units"].includes(section);
     const drop = () => {
       const found = counted ? removal(draft, desk.view, [path]) : null;
-      return button(found ? deleteLabel(section, found) : words.remove, () => { desk.edit(one => { if (counted) removal(one, desk.view, [path]).remove(); else one.remove(path); }); desk.select(null); }, { class: "danger" });
+      return button(found ? deleteLabel(section, found) : words.remove, () => { desk.edit(one => { if (counted) removal(one, desk.view, [path]).remove(); else one.remove(path); }); desk.select(null); }, { class: "danger", disabled: counted && desk.partial ? "" : null });
     };
     return element("div", { class: "buttons" },
       pair ? button(words.yaml, () => desk.reveal(draft.lineOf(pair.key?.range[0] ?? pair.value.range[0]))) : "",
@@ -144,6 +164,7 @@ export function createRecord(desk) {
     /** The panel of the record at an address, or null if the text has none. */
     panel(address) {
       const path = pathOf(address), [section] = path, kind = kindOf(section), draft = read();
+      if (section === "recipe") return desk.schema ? step(path) : null;
       const value = draft.value(path) ?? (draft.pair(path) || section === "units" ? {} : null);
       if (value === null || !desk.schema) return null;
       const said = section === "questions" ? words.asks[value.type] ?? text.outline[section] : text.outline[section];
