@@ -161,6 +161,12 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Added
 
+- `failure_over_time` prepares a time question for one static failure at time
+  zero, preserves the placement's written demand selection, and lists the timing
+  facts and any required SPF delay. `check_failure_over_time` checks the new
+  proposal in NetLab-Sim before saving.
+  See [time runs](docs/time_runs.md#follow-a-static-failure-over-time).
+
 - Check offered traffic, maximum component power and platform capacity with
   `netlab.warnings`. The same warnings appear in the CLI, saved runs and preview.
 - The local UI reads CSV, text or GML link lists into a draft. It identifies

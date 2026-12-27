@@ -29,6 +29,50 @@ question needs a fixed rate quantum, which this model sets with `units.resolutio
 unit of time is that of the model. If it were the millisecond, the same numbers would
 mean 4 Mb and 3 ms.
 
+## Follow a static failure over time
+
+`netlab.failure_over_time(model, question, causes, *, horizon=None)` prepares
+a `loss_over_time` question from a placement question and one simultaneous
+set of `Case.causes`. If a case represents distinct sets of causes, choose one
+entry of `Case.cause_weights`. The chosen failures start at time zero and
+last through the run. The question copies the placement's demand selection,
+including any wildcard. It offers those demands at constant rates.
+
+The proposal names the question and says whether it already exists. For a new
+question, it proposes a failure and a question. If a routing domain needs an
+unwritten `spf_delay`, fill in the blank field before saving. Its change has
+`after=None` and its timing fact has `required=True`. Each change uses `kind`
+for the YAML section, `address` for the element, optional `field` for a field,
+and `after` for the value. In a grouped section, each group along the address
+contains another section of the same kind.
+
+Call `netlab.check_failure_over_time(model, proposal)` to check a new proposal
+in NetLab-Sim before saving. A provisional check uses zero for a blank
+`spf_delay`. After filling in the delay in the draft, prepare and check the
+proposal again, then save the checked edits and run the named question. An
+existing matching question opens with its own timings and marks any required
+blank `spf_delay`. Fill it in before running that question.
+
+The proposal lists the timing facts in the model's time unit, including
+router defaults and the selected horizon. Change timers in the model YAML.
+For a new question, the default horizon allows twice the estimated routing,
+forwarding, controller and propagation time, plus the time forwarding must
+stay quiet. The BGP allowance includes a decision at each possible AS hop.
+For Open/R it uses the failure's port reporting and route recalculation
+timers, including the route withdrawal delay if the cut splits the network.
+The horizon is rounded up to a whole unit with a one-second minimum.
+An existing matching question keeps its own horizon unless you request a
+different one. A run that reaches the horizon without settling reports
+`deadline_exceeded`.
+
+The placement needs constant, undrawn demand with unit scale. Replayed
+forwarding, maintenance and snapshots taken at a selected time are refused.
+A link can go down in both directions. A one-way link effect can drop traffic.
+The [routing limits of NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/docs/reference.md#supported-routing)
+apply to the generated question.
+
+## Run a time question
+
 `--question` can be repeated, and without it NetLab runs every question of the model. To
 run several files, pass a directory to [`netlab
 run`](../README.md#run-and-build-models-from-the-command-line). A question without an

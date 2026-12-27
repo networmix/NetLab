@@ -4,6 +4,12 @@ from importlib.metadata import PackageNotFoundError, version
 
 from ._cable_routes import CableRoute, cable_routes
 from ._diff import diff
+from ._failure_over_time import (
+    QuestionTime,
+    TimeQuestion,
+    check_failure_over_time,
+    failure_over_time,
+)
 from ._losses import LossBreakdown, LossRow, losses
 from ._preview import PreviewStep
 from ._recovery import (
@@ -99,6 +105,7 @@ __all__ = [
     "PreviewStep",
     "PublicationError",
     "Quantity",
+    "QuestionTime",
     "RecordError",
     "Recovery",
     "RecoveryPath",
@@ -121,6 +128,7 @@ __all__ = [
     "TableCapture",
     "TimeDelivery",
     "TimeLoads",
+    "TimeQuestion",
     "TimeRun",
     "TimeSelection",
     "TimeStudy",
@@ -129,9 +137,11 @@ __all__ = [
     "__version__",
     "builtin_steps",
     "cable_routes",
+    "check_failure_over_time",
     "check_row",
     "compare",
     "diff",
+    "failure_over_time",
     "losses",
     "measure",
     "preview",
