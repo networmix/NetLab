@@ -320,6 +320,15 @@ _TIME_METRICS = (
 )
 
 
+def _timed_failure(entry: Observation) -> bool:
+    return (
+        entry.ref.timed
+        and not entry.healthy
+        and bool(entry.weight)
+        and entry.basis == "run"
+    )
+
+
 def _time_overview(rows: Sequence[Observation], planned: int) -> Object:
     """Compare full horizons and describe excluded cases separately."""
     complete = []
@@ -587,6 +596,7 @@ def _metrics(
                 item["baseline_ratio"] = (
                     None if estimate is None else _paired_amount(estimate, None)
                 )
+                item["baseline_ratio_pairs"] = ratio["pairs"]
             if effect is not None and effect["estimate"] is not None:
                 interval = effect["interval"]
                 effect.update(
@@ -1122,10 +1132,12 @@ def _other_run(
     own = current["descriptions"] or describe(study, ready, scope, own_variants)
     own_selected = [item for item in own if _cell_key(item["variant"]) in selected]
     descriptions = describe(other, others, chosen, their_variants)
+    declared_pair = current["declared"] and declared_here
+    timed = current["timed"]
     paired, reading_notes = (
         pair_readings(
             own_selected,
-            descriptions,
+            [item for item in descriptions if _cell_key(item["variant"]) in pairs],
             ready,
             scope,
             others,
@@ -1137,9 +1149,41 @@ def _other_run(
         and chosen is not None
         and scope_reason is None
         and same_axis
-        and not (current["declared"] and declared_here)
+        and (not declared_pair or timed)
         else ([], [])
     )
+    timed_series = []
+    if chosen is not None and chosen in matching and timed:
+        timed_pairs = {
+            match["other_row"]: match["row"]
+            for match in paired
+            if match["own"].get("horizon") is not None
+        }
+        own_points = {
+            _cell_key(item["variant"]): set(item["names"]) for item in own_variants
+        }
+        for item in their_variants:
+            address = _cell_key(item["variant"])
+            matched = {timed_pairs.get(name) for name in item["names"]}
+            if address not in pairs or matched != own_points[address]:
+                continue
+            observations = [
+                entry
+                for name in item["names"]
+                for entry in others[name].observations
+                if _timed_failure(entry)
+                and entry.ref.question == chosen.question
+                and entry.study == chosen.study
+            ]
+            if observations:
+                timed_series.append(
+                    {
+                        "variant": item["variant"],
+                        "series": _time_overview(observations, len(item["names"]))[
+                            "series"
+                        ],
+                    }
+                )
     curves = _question_curves(
         chosen, theirs, other_keys, others, report.get("bw_levels", ()), steps
     )
@@ -1291,8 +1335,9 @@ def _other_run(
         "declared": declared_here,
         "variants": all_variants,
         "descriptions": descriptions if not declared_here else [],
-        "paired": paired,
+        "paired": [] if declared_pair else paired,
         "reading_notes": reading_notes,
+        "timed_series": timed_series,
         "network_differences": list(differences.values()),
         "network_comparison": network_status,
         "paired_variants": [
@@ -1637,7 +1682,7 @@ def variants_view(
                     continue
                 if not entry.ref.timed:
                     observed[entry.weight_kind].append(entry)
-                elif not entry.healthy and entry.weight and entry.basis == "run":
+                elif _timed_failure(entry):
                     timed.append(entry)
         if timed:
             timed_overview.append(
@@ -1851,7 +1896,7 @@ def variants_view(
             study,
             other,
             metrics,
-            current,
+            {**current, "timed": bool(timed_overview)},
             groups,
             keys,
             axis,

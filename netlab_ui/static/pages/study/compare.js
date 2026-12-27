@@ -32,7 +32,7 @@ const placeOf = point => point.coordinates.map(one => `${one.name} ${one.value}`
 const factor = value => `×${value.toFixed(2)}`;
 const limitsText = limits => (limits ?? []).map(one => one.text).join(" · ");
 
-function effectOf(effect, { better, share }, baseline, compact, ratio) {
+function effectOf(effect, { better, share }, baseline, compact, ratio, ratioPairs, showSupport) {
   if (!effect) return "";
   const words = text.effect;
   const { pairs, direction } = effect;
@@ -44,10 +44,14 @@ function effectOf(effect, { better, share }, baseline, compact, ratio) {
     [words.pairs, words.of(pairs.usable, pairs.planned)], ...effect.unusable.map(one => ["", one]),
   ].filter(([name]) => effect.interval_text || effect.post_hoc || !name.endsWith("interval"));
   const display = effect.normalization === "difference" ? ratio : effect.estimate;
+  const support = compact && ratioPairs ? ratioPairs : pairs;
+  if (compact && ratioPairs) lines.unshift([words.ratio(baseline), words.of(support.usable, support.planned)]);
   if (display?.exact) lines.unshift([words.ratio(baseline), exactText(display)]);
-  return tip(element("span", { class: `effect ${compact || good == null ? "unclear" : good ? "better" : "worse"}` },
+  const value = tip(element("span", { class: `effect ${compact || good == null ? "unclear" : good ? "better" : "worse"}` },
     compact ? display?.approx == null ? "–" : factor(display.approx) : effectText(effect, share),
-    pairs.usable ? over({ used: pairs.usable, planned: pairs.planned }, words.few) : ""), null, { lines });
+    showSupport && compact ? "" : support.usable ? over({ used: support.usable, planned: support.planned }, words.few) : ""), null, { lines });
+  return compact && showSupport ? element("span", {}, value,
+    element("small", { class: "compare-support" }, text.ratioPairs(support.usable, support.planned, baseline))) : value;
 }
 
 function besideOf(metric, other) {
@@ -72,9 +76,16 @@ function cellOf(metric, cell, { baseline, other, range, overview }) {
   const value = tip(element("strong", { class: "value" }, medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
   const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
   const limit = !metric.limits?.length && limitsText(cell.limits);
+  const incompleteMedian = metric.variants.length > 1 && cell.runs.used < cell.runs.planned;
+  const pairs = cell.baseline_ratio_pairs ?? cell.effect?.pairs;
   const effect = cell.comparison_reason ? tip(element("span", { class: "effect unclear" }, "–"), cell.comparison_reason)
-    : effectOf(cell.effect, metric, baseline, overview, cell.baseline_ratio);
-  return { value, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect, beside: besideOf(metric, beside), partial: cell.runs.used ? over(cell.runs) : "", dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
+    : effectOf(cell.effect, metric, baseline, overview, cell.baseline_ratio, cell.baseline_ratio_pairs,
+      incompleteMedian || pairs?.usable < pairs?.planned);
+  const median = incompleteMedian ? element("span", {}, value,
+    element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned))) : value;
+  return { value: median, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect,
+    beside: besideOf(metric, beside), partial: !incompleteMedian && cell.runs.used ? over(cell.runs) : "",
+    dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
 
 /** A metric that no variant has does not take a row. The table of what is left out names it with the reason. */

@@ -375,18 +375,20 @@ def pair_readings(
     }
     paired = []
     reasons: dict[str, None] = {}
+    visited = set()
+    missing = "Some points have no matching reading"
     for variant in own:
         for row in variant["rows"]:
-            match = right.get(keys[row["row"]])
+            point = keys[row["row"]]
+            visited.add(point)
+            match = right.get(point)
             if match is None:
-                reasons[row["reason"] or "Some points have no matching reading"] = None
+                reasons[row["reason"] or missing] = None
                 continue
             if not row["readings"] or not match["readings"]:
                 for item in (row, match):
                     if not item["readings"]:
-                        reasons[
-                            item["reason"] or "Some points have no matching reading"
-                        ] = None
+                        reasons[item["reason"] or missing] = None
                 continue
             if not same_point(ready, scope, row["row"], others, chosen, match["row"]):
                 reasons["The questions have different definitions at some points"] = (
@@ -400,12 +402,14 @@ def pair_readings(
             if why := demand_difference(*facts):
                 reasons[why] = None
             identity = ("study", "state", "basis")
+            second_bases = set()
             for left in row["readings"]:
                 matched_basis = False
-                for beside in match["readings"]:
+                for index, beside in enumerate(match["readings"]):
                     if any(left.get(key) != beside.get(key) for key in identity):
                         continue
                     matched_basis = True
+                    second_bases.add(index)
                     if (
                         not left["complete"]
                         or not beside["complete"]
@@ -418,19 +422,27 @@ def pair_readings(
                             "The readings cover different cases or times, or coverage is incomplete"
                         ] = None
                         continue
-                    measured = left["values"].keys() & beside["values"].keys()
+                    first_values = {
+                        key
+                        for key, value in left["values"].items()
+                        if value is not None
+                    }
+                    second_values = {
+                        key
+                        for key, value in beside["values"].items()
+                        if value is not None
+                    }
+                    if first_values != second_values or not first_values:
+                        reasons[missing] = None
+                    measured = first_values & second_values
                     shared = [
                         key
                         for key in left["values"]
                         if key in measured
-                        and left["values"][key] is not None
-                        and beside["values"][key] is not None
                         and left["values"][key]["unit"] == beside["values"][key]["unit"]
                     ]
                     if any(
-                        left["values"][key] is not None
-                        and beside["values"][key] is not None
-                        and left["values"][key]["unit"] != beside["values"][key]["unit"]
+                        left["values"][key]["unit"] != beside["values"][key]["unit"]
                         for key in measured
                     ):
                         reasons["Some readings use different units"] = None
@@ -447,5 +459,9 @@ def pair_readings(
                             }
                         )
                 if not matched_basis:
-                    reasons["Some points have no matching reading"] = None
+                    reasons[missing] = None
+            if len(second_bases) != len(match["readings"]):
+                reasons[missing] = None
+    if right.keys() - visited:
+        reasons[missing] = None
     return paired, list(reasons)

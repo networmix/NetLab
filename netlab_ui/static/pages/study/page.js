@@ -450,9 +450,40 @@ export function mount(host, app) {
       const reason = state.versus && !others.some(one => one.name === state.versus) ? text.lost
         : other?.scope_reason ?? (other?.no_answers ? waiting ? "" : text.otherNoAnswers
           : other && !other.matching_scopes.length ? text.noMatchingQuestion
-          : unmatched ? text.differentQuestion : "");
+          : unmatched ? text.differentQuestion : other?.question && !waiting ? compareCoverage(other) : "");
       return comparePicker(others.map(one => [one.name, named(one.name)]), state.versus,
         versus => app.move({ versus, versus_revision: null, other_question: null, other_variant: null }), reason);
+    }
+
+    function compareCoverage(other) {
+      const their = other.variants.filter(one => !state.other_variant || written(one.variant) === state.other_variant);
+      const unpaired = (items, run) => items.filter(one => !other.paired_variants.some(each => same(each, one.variant)))
+        .map(one => `${run} · ${one.label}`);
+      const unpairedVariants = [
+        ...unpaired(variants.filter(one => !state.other_variant || their.some(each => same(each.variant, one.variant))), named(state.record)),
+        ...unpaired(their, named(state.versus)),
+      ];
+      const metrics = other.metrics.flatMap(one => one.variants?.filter(cell => cell.shown !== false) ?? []);
+      const notes = [...new Set([...(other.reading_notes ?? []),
+        ...other.metrics.filter(one => !one.variants).map(one => one.reason),
+        ...metrics.filter(cell => !cell.difference && cell.reason && other.paired_variants.some(each => same(each, cell.variant)))
+          .map(cell => cell.reason),
+      ])];
+      if (!unpairedVariants.length && !notes.length) return "";
+
+      const pairedMetrics = metrics.filter(cell => cell.difference);
+      const comparable = new Set([
+        ...other.paired.map(one => one.variant),
+        ...pairedMetrics.flatMap(cell => variants.filter(one => same(one.variant, cell.variant)).map(one => one.label)),
+      ]);
+      const readings = other.paired.reduce((count, row) => count + row.keys.length, 0);
+      return [
+        unpairedVariants.length ? text.unmatchedVariants(unpairedVariants.join(", ")) : "",
+        notes.length ? `${text.unmatchedReadings}: ${notes.join(" · ")}` : "",
+        readings || pairedMetrics.length
+          ? text.compared(readings || pairedMetrics.length, readings ? "reading pair" : "metric", [...comparable].join(", "))
+          : text.noComparedReadings,
+      ].filter(Boolean).join(" · ");
     }
 
     function runPicker() {
@@ -523,7 +554,12 @@ export function mount(host, app) {
       const own = hasMetrics(answer);
       const heading = current?.question && other ? element("h2", {}, text.studyQuestion(named(state.record), current)) : "";
       const timed = currentQuestion?.panel === "time" && (answer.timed_overview ?? []).length;
-      const body = [apart(answer, { ...state, versus: named(state.versus) }), ...timed ? [metricsButton(), ...timedComparison(answer.timed_overview, variants, chosen, selectDesign, answer.axis, room, link, every)] : !own ? [
+      const beside = other?.timed_series?.find(one => same(one.variant, chosen.variant));
+      const ranked = beside && { series: beside.series, name: named(state.versus), ownName: named(state.record) };
+      const body = [apart(answer, { ...state, versus: named(state.versus) }), ...timed ? [
+        metricsButton(),
+        ...timedComparison(answer.timed_overview, variants, chosen, selectDesign, answer.axis, room, link, every, ranked),
+      ] : !own ? [
         element("p", { class: "note" }, text.netlabQuestionReadings),
         ...readingTable(current?.descriptions ?? []),
       ] : [], comparisonRoom, own && !growing && !timed ? metricsButton() : ""];
@@ -547,21 +583,13 @@ export function mount(host, app) {
         other.variants.length > 1 ? pick(text.itsVariant, [["", text.allVariants], ...other.variants.map(one => [written(one.variant), one.label])],
           variant ?? "", "other_variant") : "",
       );
-      const unmatched = other.question && !other.matching_scopes.some(scope => questionKey(scope) === questionKey(other));
-      const unmatchedVariants = other.question && !unmatched ? [
-        ...variants.filter(one => !other.paired_variants.some(each => same(each, one.variant))).map(one => `${named(state.record)} · ${one.label}`),
-        ...other.variants.filter(one => !other.paired_variants.some(each => same(each, one.variant))).map(one => `${name} · ${one.label}`),
-      ] : [];
       const selected = chosenOther ? [chosenOther] : other.variants;
       const otherMetrics = other.declared_metrics.map(metric => ({
         ...metric, variants: metric.variants.filter(cell => selected.some(one => same(one.variant, cell.variant))),
       }));
-      const rowReasons = new Set((other.network_differences ?? []).flatMap(entry => Object.values(entry.network.missing ?? {})));
       return element("section", { class: "other-study" },
         element("h2", {}, other.question ? text.studyQuestion(name, other) : name),
         controls,
-        ...(other.reading_notes ?? []).filter(note => !rowReasons.has(note)).map(note => element("p", { class: "note" }, note)),
-        unmatchedVariants.length ? element("p", { class: "note" }, text.unmatchedVariants(unmatchedVariants.join(", "))) : "",
         !other.question ? "" : other.declared
           ? comparison({ ...other, other: null, metrics: otherMetrics, variants: selected },
             { wide: least(selected) <= room, every, chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }) })
