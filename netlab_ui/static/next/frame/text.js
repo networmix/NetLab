@@ -4,7 +4,7 @@ export const text = {
   file: { none: "No file", menu: "Files", fresh: "New model", empty: "No files", examples: "Examples", refresh: "Read the folder again" },
   missing: { page: page => `There is no page “${page}”.`, file: path => `There is no file ${path} in this project.` },
   theme: { title: "Theme", system: "System", light: "Light", dark: "Dark" },
-  leave: { title: "Your last changes are not saved.", stay: "Keep editing", go: "Discard them" },
+  leave: { title: "Your last changes are not saved.", stay: "Keep editing", go: "Discard them", meanwhile: "The open model changed while the other file was read." },
   close: "Close", saved: "Saved", unsaved: "Not saved", loading: "Loading",
   start: {
     noKey: "Open the address that netlab ui printed.", ended: "This session has ended. Run netlab ui again.",

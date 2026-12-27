@@ -147,7 +147,7 @@ export function createWork(host, app) {
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   let built = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
-  const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()) }), ways = createWays(app.request, question);
+  const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()), opening: draft.opening }), ways = createWays(app.request, question);
   /** The routes over cables between two places. `known` gives those that need no waiting. */
   desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [] };
   const check = createCheck(app.request, question, {
@@ -294,11 +294,19 @@ export function createWork(host, app) {
   }
 
   // The network after a chosen step has no questions yet, and the steps after it can still fail.
-  const present = () => ({ valid, questions: desk.partial ? Object.entries(source.draft.section("questions")).map(([name, one]) => ({ name, type: one?.type })) : desk.view.questions, study: desk.view.study });
+  const present = () => ({ valid, questions: desk.partial ? Object.entries(source.draft.section("questions")).map(([name, one]) => ({ name, type: one?.type })) : desk.view.questions, study: desk.view.study, read: check.read });
   const checked = async () => {
     await check.settled();
     return !valid || !desk.partial ? present() : { ...present(), valid: await check.refusal(source.text) === null };
   };
+
+  /** A run is refused when a file has another version than the one that was checked. The page then shows what NetLab says about that one. */
+  async function start(visit) {
+    try { await run(app, checked, options, visit); } catch (error) {
+      const changed = error.code === "conflict" ? await check.look() : [];
+      throw changed.length ? new Error(text.run.changed(changed.join(", "))) : error;
+    }
+  }
 
   const rowName = at => { const { coordinates, name } = desk.view.rows[at]; return Object.values(coordinates).join(", ") || name; };
   /** The state of the runs that are not on the screen. */
@@ -319,7 +327,7 @@ export function createWork(host, app) {
       {
         id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true,
         about: missing(present()) ?? (chosen(present(), options) && !desk.view.study ? text.run.some(chosen(present(), options).length, present().questions.length) : text.run.tip),
-        disabled: app.running || !check.waiting && missing(present()) !== null, run: visit => run(app, checked, options, visit),
+        disabled: app.running || !check.waiting && missing(present()) !== null, run: visit => start(visit),
       },
       { id: "options", icon: "⋯", label: text.run.options, disabled: missing(present()) !== null, run: () => askOptions(app, present(), options, next => { options = next; app.refresh(); }) },
     ],
