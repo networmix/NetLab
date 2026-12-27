@@ -19,6 +19,8 @@ const classes = (...names) => names.filter(Boolean).join(" ");
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // A level with 5,270 marks took about 200 ms to reach the next two frames on the narrow viewport.
 const recordMarkLimit = 5000;
+// In a map of this height with its legend, the fitted network ends above the buttons that lie over the drawing.
+const lowMap = 480;
 
 /**
  * Makes a map in a host. `layers` is { color, hidden }: the id of the coloring, null for none and undefined for the
@@ -33,7 +35,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
   const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit);
   const viewport = element("div", { class: "viewport" }, root), fallback = element("div", { class: "map-unavailable", hidden: true });
-  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, tools, credit, fallback), node = element("div", { class: "network" }, legend, canvas);
+  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback), foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: "network" }, legend, canvas, foot);
   host.append(node);
 
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
@@ -111,6 +113,14 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     clamp();
     draw();
   }
+  /** Whether the credit and the buttons stand below the drawing, because over it they would cover what fits in it. */
+  const isLow = () => node.classList.contains("low");
+  /** The place that they take over the drawing. */
+  function covered() {
+    if (isLow()) return [];
+    const { left, top } = viewport.getBoundingClientRect();
+    return [credit, tools].map(one => one.getBoundingClientRect()).map(box => [box.left - left, box.top - top, box.right - left, box.bottom - top]);
+  }
   function fit() {
     moved = false;
     const points = placedSpots().map(project).map(([x, y]) => [onMap(x, side), y]);
@@ -119,8 +129,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       const [xs, ys] = [0, 1].map(axis => points.map(point => point[axis])), [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
       const room = size => Math.max(size - 170, 0.7 * size);
       camera = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.min(room(width) / Math.max(x1 - x0, 2), room(height) / Math.max(y1 - y0, 2)) };
-      // The buttons take the bottom, and the marks at the top stay whole.
-      camera.y += Math.min(22, Math.max(0, (height - (y1 - y0) * camera.scale) / 2 - 24)) / camera.scale;
+      // Buttons over the map take its bottom, and the marks at the top stay whole.
+      if (!isLow()) camera.y += Math.min(22, Math.max(0, (height - (y1 - y0) * camera.scale) / 2 - 24)) / camera.scale;
     }
     clamp();
   }
@@ -270,7 +280,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
         svg("circle", { class: "reach", r: item.way ? 6 : 17 }), ...dot(reach, paints), ...count > 1 ? [svg("text", { y: 4 }, String(count))] : []);
     });
     const wires = now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint)), cables = drawnCables(), way = ways(id, wires), counts = countsOf(wires, way.lost), lines = all => all.map(one => one.line);
-    const names = placeLabels(placed.filter(item => !item.way).map(item => ({ ...spots.get(item.key), label: `${shortName(item.name, 22)}    ` })), width, height, counts.taken)
+    const names = placeLabels(placed.filter(item => !item.way).map(item => ({ ...spots.get(item.key), label: `${shortName(item.name, 22)}    ` })), width, height, [...counts.taken, ...covered()])
       .map(({ box: [left, , right], base, label }) => svg("text", { class: "name", x: (left + right) / 2, y: base }, label.trim()));
     const feet = apart ? placed.filter(item => item.nodes.length).map(item => [spots.get(item.key), onPlane(lower, toScreen(item.spot))]) : [];
     marks.replaceChildren(...apart ? [...lines(cables), ...feet.flatMap(([top, [x, y]]) => [svg("line", { class: "upright", x1: top.x, y1: top.y, x2: x, y2: y }), svg("circle", { class: "foot", cx: x, cy: y, r: 3 })]),
@@ -498,6 +508,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   });
 
   const observer = new ResizeObserver(() => {
+    node.classList.toggle("low", node.clientHeight < lowMap);
     const change = viewport.clientWidth - width, beside = width && change && page === innerWidth;
     [width, height, page] = [viewport.clientWidth, viewport.clientHeight, innerWidth];
     if (!network || !width) return;
@@ -510,6 +521,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     seeking = sought;
     draw();
   });
+  observer.observe(node);
   observer.observe(viewport);
   loadLand().then(found => { land = found; draw(); }, () => {});  // Without the outline the network is still there.
 

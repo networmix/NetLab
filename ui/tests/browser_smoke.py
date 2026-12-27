@@ -1921,7 +1921,11 @@ def check_single_results(
         expect(page.get_by_role("group", name="Lost volume")).to_contain_text("2 Gb")
         link(events, re.compile(r"^1 s ·")).click()
         expect(page).to_have_url(re.compile(r"#/case\?.*at=1/1"))
-        expect(page.locator(".map-room .wire").first).to_be_visible()
+        # A level line has a box without a height, which counts as hidden.
+        expect(page.locator(".map-room .many")).to_have_text(
+            re.compile("1 of 2 failed")
+        )
+        expect(page.locator(".map-room .many")).to_be_visible()
         page.go_back()
         expect(events).to_be_visible()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
@@ -2158,6 +2162,19 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
             "map",
             {key: f"attrs: {{lat: {y}, lon: {x}}}" for key, (y, x) in places.items()},
         ),
+        (
+            "corner",
+            {
+                key: f"attrs: {{lat: {y}, lon: {x}}}"
+                for key, (y, x) in {
+                    "a": (28.54, -81.38),
+                    "b": (27.95, -82.46),
+                    "c": (47.61, -122.33),
+                    "d": (25.76, -80.19),
+                    "e": (42.36, -71.06),
+                }.items()
+            },
+        ),
         ("diagram", dict.fromkeys("abcdefgh", "")),
     ):
         lines = ["network:", "  nodes:"]
@@ -2240,6 +2257,32 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 expect(cross).to_be_in_viewport()
                 assert drawing.evaluate(apart), f"{name}: nodes cover each other"
                 fits(page)
+            # The mouse presses what lies on top, and the address tells what was chosen.
+            page.goto(f"{address}#/case?record=corner.run.json&question=placed&case=1")
+            case = page.locator("section.page.case:not([hidden])")
+            # The diagram of the page before has a cross and a chosen link too.
+            expect(case.locator(".canvas.map")).to_have_count(1)
+            expect(case.locator("svg.drawing .chosen")).to_have_count(0)
+            cross = case.locator("svg.drawing .broken")
+            for closer in (False, True):
+                if closer:
+                    case.get_by_role("button", name="Zoom in", exact=True).click()
+                cross.scroll_into_view_if_needed()
+                expect(cross).to_be_in_viewport(ratio=1)
+                box = cross.bounding_box()
+                assert box is not None
+                page.mouse.click(
+                    box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                )
+                expect(case.locator("svg.drawing .wire.chosen.failed")).to_have_count(1)
+                page.wait_for_url(re.compile("[?&]wire="))
+                state = parse_qs(urlsplit(page.url).fragment.partition("?")[2])
+                assert json.loads(state["wire"][0])[1:] == ["a", "b"], state
+                cross.click()
+                expect(case.locator("svg.drawing .chosen")).to_have_count(0)
+            credit = case.get_by_role("link", name="Cities: GeoNames, CC BY 4.0")
+            expect(credit).to_be_visible()
+            fits(page)
             page.goto(
                 f"{address}#/case?record=lost.run.json&question=timed&run=0&at=1.05"
                 "&tab=path&demand=load&demand_part=0"

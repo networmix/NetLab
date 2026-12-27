@@ -84,6 +84,9 @@ edits, each run is saved to a new directory, and time questions with
   where its nodes would cover each other; where that does not part them, they stand
   in rows. What you select beside a drawing is brought into sight: a map moves, and
   comes closer to a link between near nodes.
+- Under a low map its credit and its buttons have a row of their own. Before, on a
+  phone, they covered marks and took their clicks. On a higher map the names of the
+  nodes keep clear of them.
 - A model file over 2 MiB opens at once with its size, is checked as it is and can
   be run. Before, one with an error did not open, and after a visit to another
   page an empty editor stood under its name. When another program changes the
