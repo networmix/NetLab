@@ -5,6 +5,8 @@ import { readWith } from "./inputs.js";
 
 /** How many runs of a study are built after each change. */
 const most = 40;
+/** What tells one question from another. */
+export const keyOf = ({ text, id, revision, row, upto, chosen }) => JSON.stringify([text, id, revision, row, upto, chosen]);
 const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
 
 /**
@@ -17,7 +19,6 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  */
 export function createCheck(request, question, { onAnswer, onWait, onRow }) {
   let round = 0, read = null, wanted = null, answered = null, timer = null, busy = false, settled = [];
-  const key = ({ text, id, revision, row, upto, chosen }) => JSON.stringify([text, id, revision, row, upto, chosen]);
 
   async function ask({ text, id, revision, row, upto, files, chosen }, path = "/preview/drawing") {
     if (blank(text)) return { answer: emptyAnswer() };
@@ -38,7 +39,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
       let said;
       do {
         said = await ask({ ...asked, row, upto: null }, "/preview/row");
-        if (mine !== round || key(asked) !== key(question())) return;
+        if (mine !== round || keyOf(asked) !== keyOf(question())) return;
       } while (said.stopped);
       if (said.lost) return;
       onRow(row, said.issues?.[0] ?? null);
@@ -56,7 +57,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
       if (wanted !== asked) continue;
       wanted = null;
       // The person may have opened another file, and then nobody asks about this one any more.
-      if (asked.key !== key(question())) continue;
+      if (asked.key !== keyOf(question())) continue;
       if (!said.lost) { answered = asked.key; read = said.read ?? null; }
       onAnswer(said);
       last = { question: asked.question, rows: said.answer?.rows?.length ?? 0 };
@@ -73,7 +74,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
     async settled() { while (this.waiting) await new Promise(done => { settled.push(done); }); },
     /** Asks about what the page shows now, after `delay` milliseconds without another change. */
     start(delay = 0) {
-      const now = question(), asked = key(now);
+      const now = question(), asked = keyOf(now);
       if (asked === answered) { wanted = null; for (const done of settled.splice(0)) done(); return; }
       answered = null;
       if (wanted?.key !== asked) wanted = { key: asked, question: now };

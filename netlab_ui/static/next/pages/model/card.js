@@ -1,15 +1,15 @@
 // The panel of what is selected on the drawing: a place, a node, a family, links or cables.
-import { button, choose, element, field, input, select } from "../../frame/controls.js";
+import { button, choose, element, field, input, keepFocus, select } from "../../frame/controls.js";
 import { copyOf, separate } from "../../editing/copies.js";
 import { changes } from "../../editing/changes.js";
 import { opened } from "../../editing/levels.js";
 import { removal } from "../../editing/removal.js";
 import { renameRecord } from "../../editing/rename.js";
-import { cableName, linksOver, parts, routeAround, routes, setRoute } from "../../editing/routes.js";
+import { cableName, linksOver, parts, routeAround, setRoute } from "../../editing/routes.js";
 import { changeLabel, deleteLabel } from "../../editing/text.js";
 import { number } from "../../editing/yaml.js";
 import { described } from "../../editing/copies.js";
-import { routeName } from "./forms.js";
+import { routeOptions } from "./forms.js";
 import { amount, clean, recordsOf } from "./parts.js";
 import { text } from "./text.js";
 
@@ -156,13 +156,17 @@ export function createCard(desk) {
   function route(path, links) {
     const { view } = desk, [from, to] = [links[0].a, links[0].b].map(place), pairs = new Set(links.map(link => [link.a, link.b].map(place).sort().join("|"))), over = links[0].over;
     if (path?.[0] !== "network" || pairs.size > 1 || !from || !to || from === to) return "";
-    const ways = routes(view, from, to);
-    if (!ways.length && !over.length) return "";
     if (over.length > 1) return element("p", { class: "note" }, text.cable.several);
-    const now = over.length ? parts(view, over[0]) : [], known = ways.findIndex(way => [...way.cables].sort().join() === [...now].sort().join());
-    const choice = select([...ways.map((way, i) => [String(i), routeName(way, view.units.length)]), ...now.length && known < 0 ? [["now", over[0]]] : [], ["", text.cable.none]], now.length ? known < 0 ? "now" : String(known) : "");
-    choice.addEventListener("change", () => { if (choice.value !== "now") desk.edit(draft => setRoute(draft, { path, cables: choice.value ? ways[Number(choice.value)].cables : [] })); });
-    return field(text.cable.route, choice);
+    const host = element("div"), now = over.length ? parts(view, over[0]) : [], held = desk.ways.known(from, to);
+    const fill = (ways, said = null) => keepFocus(host, () => {
+      const known = ways.findIndex(way => [...way.cables].sort().join() === [...now].sort().join());
+      const choice = select([...routeOptions(ways), ...now.length && known < 0 ? [["now", over[0]]] : [], ["", text.cable.none]], now.length ? known < 0 ? "now" : String(known) : "");
+      choice.addEventListener("change", () => { if (choice.value !== "now") desk.edit(draft => setRoute(draft, { path, cables: choice.value ? ways[Number(choice.value)].cables : [] })); });
+      host.replaceChildren(ways.length || now.length ? field(text.cable.route, choice, said) : "");
+    });
+    fill(held ?? []);
+    if (!held) desk.ways.find(from, to).then(ways => { if (ways) fill(ways); }, error => fill([], error.message));
+    return host;
   }
 
   function linkCard({ a, b, links }) {
