@@ -35,9 +35,10 @@ function name(app, visit, { title, label, first }) {
 export async function save(app, visit, label = text.actions.save) {
   const { draft } = app;
   if (!draft.id) { await name(app, visit, { title: text.save.title, label, first: text.save.first }); return; }
+  const { file, id, revision } = draft;
   await draft.save(async content => {
-    const inputs = await inputsOf(app, content, draft.id, visit), saved = await visit.request("/save", { id: draft.id, text: content, revision: draft.revision, ...inputs });
-    return { file: draft.file, id: draft.id, revision: saved.revision };
+    const inputs = await inputsOf(app, content, id, visit), saved = await visit.request("/save", { id, text: content, revision, ...inputs });
+    return { file, id, revision: saved.revision };
   });
 }
 
