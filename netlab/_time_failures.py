@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from json import dumps
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._time_work import element_name
+
+if TYPE_CHECKING:
+    from netlab_model import Model
 
 Object = dict[str, Any]
 _Changes = dict[tuple[str, int], Object]
@@ -97,6 +101,61 @@ def failure_spans(row: Object) -> list[FailureSpan]:
             active[key] = len(found)
             found.append(FailureSpan(cause, at, changed))
     return found
+
+
+def unmasked_link_starts(
+    row: Object, model: Model, spans: Sequence[FailureSpan]
+) -> dict[int, Fraction | None]:
+    """Find when a link failure starts acting after its endpoint recovers."""
+    from netlab_model import read_fraction
+
+    if not any(span.cause and "link" in span.cause["element"] for span in spans):
+        return {}
+    down, drop = row["case"]["down"], row["case"]["drop"]
+    states = {Fraction(0): (down, drop)}
+    for event in row["events"]:
+        change = event.get("change", {})
+        if "down" in change or "drop" in change:
+            down, drop = change.get("down", down), change.get("drop", drop)
+            states[read_fraction(event["instant"])] = down, drop
+    instants = sorted(states)
+    nodes = [set(states[at][0]["nodes"]) for at in instants]
+    if not any(nodes):
+        return {}
+
+    starts: dict[int, Fraction | None] = {}
+    links = model.links
+    for index, span in enumerate(spans):
+        if span.cause is None or "link" not in (element := span.cause["element"]):
+            continue
+        after = bisect_left(instants, span.start)
+        if not after or not nodes[after - 1]:
+            continue
+        ends = element.get("ends")
+        if "to" in element:
+            ends = element["from"], element["to"]
+        name = element["link"]
+        link = (
+            links.row(name)
+            if ends is None
+            else int(links.link_rows([(name, *ends)])[0])
+        )
+        endpoints = {links.column(end).value_at(link) for end in ("end_a", "end_b")}
+        if not endpoints & nodes[after - 1] or not links.column("forwards").value_at(
+            link
+        ):
+            continue
+        starts[index] = None
+        targets = "edges" if "from" in element else "links"
+        effect = 0 if span.cause["effect"] == "down" else 1
+        for later in range(after, len(instants)):
+            at = instants[later]
+            if span.stop is not None and at >= span.stop:
+                break
+            if not endpoints & nodes[later] and element in states[at][effect][targets]:
+                starts[index] = at
+                break
+    return starts
 
 
 def time_causes(row: Object) -> tuple[Object, ...]:

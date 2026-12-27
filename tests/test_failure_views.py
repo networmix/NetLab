@@ -2297,6 +2297,57 @@ def test_an_outage_from_the_start_is_no_cause_after_its_end():
 
 
 @pytest.mark.parametrize(
+    ("cut", "repair", "participation"),
+    [(3, None, 710), (30, None, 710), (31, None, 700), (3, 25, 0)],
+)
+def test_link_failure_joins_when_its_failed_endpoint_returns(
+    cut, repair, participation
+):
+    model = yaml.safe_load(_MODEL)
+    model["units"].update(time="ms", resolution=1)
+    model["network"]["links"]["ac"]["capacity"] = 40
+    model["network"]["links"]["cd"]["capacity"] = 40
+    model["rules"][0]["nodes"] = ["B", "C", "D"]
+    model["network"]["nodes"]["A"].update(
+        detection_time=1, fib_update_time=100, local_repair=False
+    )
+    model["domains"]["all"]["spf_delay"] = 0
+    model["demands"]["big"]["rate"] = 10
+    model["failures"].update(router={"nodes": "B"}, link={"links": "bd"})
+    timed = model["questions"]["timed"]
+    del timed["failures"]
+    line = {"failures": "link", "start": cut}
+    if repair is not None:
+        line["end"] = repair
+    timed.update(
+        horizon=200, outages=[{"failures": "router", "start": 0, "end": 30}, line]
+    )
+
+    (study,) = netlab.run(build_model(model), workers=1, **_ALL)["timed"].time_studies
+    run = study.runs[-1]
+    during = netlab.losses(run, by="failure", within=(3, 30))
+    assert {row.key for row in during.rows} == {"router"}
+    accounted = netlab.losses(run, by="failure")
+    by_failure = {
+        row.key: (row.lost.amount, row.alone.amount) for row in accounted.rows
+    }
+    if participation:
+        assert accounted.lost.amount == run.lost.amount == 1010
+        assert by_failure == {
+            "router": (1010, 1010 - participation),
+            "link": (participation, 0),
+        }
+        after = netlab.losses(run, by="failure", within=(30, 101))
+        assert (
+            next(row.lost.amount for row in after.rows if row.key == "link")
+            == participation
+        )
+    else:
+        assert set(by_failure) == {"router"}
+    assert accounted.no_failure.amount == accounted.unknown.amount == 0
+
+
+@pytest.mark.parametrize(
     ("outages", "end"),
     [
         ("{failures: cut, start: 0, end: 5}", 5),

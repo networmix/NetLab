@@ -26,7 +26,7 @@ from ._losses import (
     _Traffic,
 )
 from ._run_course import routing_periods
-from ._time_failures import _changes, batch_change, failure_spans
+from ._time_failures import _changes, batch_change, failure_spans, unmasked_link_starts
 from .results import Quantity, _facts
 
 if TYPE_CHECKING:
@@ -208,29 +208,47 @@ class _Failures(_Participants):
     def __init__(self, run: TimeRun) -> None:
         super().__init__()
         spans = failure_spans(run._row)
+        unmasked = unmasked_link_starts(run._row, run._owner_model, spans)
         self.values: dict[str, Mapping[str, object] | None] = {}
+        self.mask_changes: dict[Fraction, list[tuple[str, int]]] = defaultdict(list)
+        self.masked: Counter[str] = Counter()
         starts_at_zero = {_identity(span.cause) for span in spans if span.start == 0}
         for cause in run._row["case"]["causes"]:
             key = _identity(cause)
             if key not in starts_at_zero:
                 self.values[key] = cause
                 self.active[key] = 1
-        for span in spans:
+        for index, span in enumerate(spans):
             key = _identity(span.cause)
             self.values[key] = span.cause
-            self.changes[span.start].append((key, 1))
-            if span.start_changed:
-                self.entries[span.start].add(key)
+            start = unmasked.get(index, span.start)
+            if start != span.start:
+                self.mask_changes[span.start].append((key, 1))
+                until = start if start is not None else span.stop
+                if until is not None:
+                    self.mask_changes[until].append((key, -1))
+            if start is None:
+                continue
+            self.changes[start].append((key, 1))
+            if index in unmasked or span.start_changed:
+                self.entries[start].add(key)
             if span.stop is not None:
                 self.changes[span.stop].append((key, -1))
                 if span.stop_changed:
                     self.entries[span.stop].add(key)
 
+    def advance(self, instant: Fraction, *, new_period: bool) -> None:
+        super().advance(instant, new_period=new_period)
+        for key, sign in self.mask_changes.get(instant, ()):
+            self.masked[key] += sign
+            if not self.masked[key]:
+                del self.masked[key]
+
     def down_elements(self) -> tuple[object, ...]:
         """Physical outages, even during a period attributed to other events."""
         return tuple(
             cause["element"]
-            for key in self.active
+            for key in dict.fromkeys((*self.active, *self.masked))
             if (cause := self.values[key]) is not None and cause["effect"] == "down"
         )
 
@@ -501,6 +519,7 @@ def time_losses(
         certain_again,
         *delivery,
         *failures.changes,
+        *failures.mask_changes,
         *operations.changes,
         *starts,
         *unknown_bgp,

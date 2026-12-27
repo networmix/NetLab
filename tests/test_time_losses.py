@@ -86,6 +86,11 @@ def _amounts(breakdown):
 
 def test_operation_overlap_counts_full_loss_and_only_one_total(tmp_path):
     doc = _document()
+    # Keep both events effective during the overlap. Rebooting X leaves b up.
+    nodes, links = doc["network"]["nodes"], doc["network"]["links"]
+    nodes["Y"] = dict(nodes["X"])
+    links["middle"] = {**links["b"], "ends": ("X", "Y")}
+    links["b"]["ends"] = ("Y", "T")
     doc["maintenance"] = {
         "reboot": {
             "select": {"nodes": "X"},
