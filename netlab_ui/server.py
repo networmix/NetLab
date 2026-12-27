@@ -55,6 +55,7 @@ _JSON_TYPE = re.compile(
 _POST_ROUTES = {
     "/api/v1/screens/study": "screen_study",
     "/api/v1/screens/case": "screen_case",
+    "/api/v1/screens/run": "screen_run",
     "/api/v1/screens/prepare-case": "prepare_case",
     "/api/v1/screens/table": "screen_table",
     "/api/v1/files": "refresh_files",
@@ -93,6 +94,9 @@ class Workspace(Protocol):
     def screen_study(self, body: object) -> JsonObject: ...
     def screen_table(self, body: object) -> JsonObject: ...
     def screen_case(
+        self, body: object, *, abandoned: Callable[[], bool]
+    ) -> JsonObject: ...
+    def screen_run(
         self, body: object, *, abandoned: Callable[[], bool]
     ) -> JsonObject: ...
     def prepare_case(self, body: object) -> JsonObject: ...
@@ -440,9 +444,9 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, result)
             elif action == "screen_study":
                 self._json(200, workspace.screen_study(body), limit=MAX_STUDY_BYTES)
-            elif action == "screen_case":
-                result = workspace.screen_case(body, abandoned=self._client_left)
-                self._json(200, result)
+            elif action in {"screen_case", "screen_run"}:
+                inspect = getattr(workspace, action)
+                self._json(200, inspect(body, abandoned=self._client_left))
             elif action == "prepare_case":
                 try:
                     workspace.prepare_case(body)

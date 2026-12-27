@@ -290,6 +290,7 @@ class _Row:
     coordinates: dict = field(default_factory=dict)
     source: dict | None = None
     identity: dict | None = None
+    timed: bool = False
 
 
 @dataclass
@@ -554,6 +555,7 @@ class Workspace:
                     "name": self._row_label(row),
                     "status": row.status,
                     "content_sha256": row.content_sha256,
+                    **({"time_record": "/".join(row.path)} if row.timed else {}),
                 }
                 for key in dict.fromkeys([*ordered, *self._rows])
                 if (row := self._rows.get(key)) is not None
@@ -977,6 +979,7 @@ class Workspace:
             summary.get("coordinates", {}),
             summary.get("source"),
             summary.get("identity"),
+            summary.get("timed", False),
         )
         self._screen_plan = None
         self._screen_opened = opened
@@ -1611,6 +1614,55 @@ class Workspace:
 
     def screen_study(self, body: object) -> dict:
         return self._screen_view("study", body)
+
+    def screen_run(
+        self, body: object, *, abandoned: Callable[[], bool] | None = None
+    ) -> dict:
+        request = _body(
+            body,
+            {"id"},
+            {
+                "question",
+                "study",
+                "run",
+                "revision",
+                "start",
+                "end",
+                "at",
+                "limit",
+                "offset",
+                "work_offset",
+                "breakdown_offset",
+                "by",
+                "participant",
+                "network_revision",
+                "pixels",
+            },
+        ).copy()
+        for key in {
+            "question",
+            "revision",
+            "start",
+            "end",
+            "at",
+            "by",
+            "network_revision",
+        } & request.keys():
+            _text(request[key], limit=256)
+        if "participant" in request:
+            _text(request["participant"], limit=2048)
+        with self._changed:
+            project = self._project
+            entry = self._entry(_text(request.pop("id")), "run")
+            parent = self._artifact(project, entry.relative).parent
+        with self._run_reader(
+            project, entry.relative, parent, abandoned=abandoned
+        ) as opened:
+            assert opened is not None
+            session, stop = opened
+            return session.reader.time_run(
+                request, cancel=lambda: stop.is_set() or bool(abandoned and abandoned())
+            )
 
     def screen_table(self, body: object) -> dict:
         if not isinstance(body, dict) or "plan" not in body:

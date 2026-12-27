@@ -1,2 +1,48 @@
-/* The page of a run over time. */
-.run { padding: var(--space-6) var(--space-8); }
+.run { padding: var(--space-6) var(--space-8); min-width: 0; contain: inline-size; }
+.run-layout { display: grid; grid-template-areas: "time map" "details map";
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-4) var(--space-6); }
+.run-time { grid-area: time; min-width: 0; }
+.run-details { grid-area: details; min-width: 0; }
+.run-map { grid-area: map; position: sticky; top: var(--space-4); align-self: start;
+  height: min(60vh, 550px); min-height: 240px; min-width: 0; }
+.run-choices, .run-values, .run-range, .run-pages, .run-legend, .run-chart figcaption, .run-axis {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3) var(--space-6);
+}
+.run-choices:has(label), .run-values, .run-range { margin: var(--space-4) 0; }
+.run-values dt, .run-axis { color: var(--muted); font-size: var(--text-small); }
+.run-values dd { margin: 0; font-size: var(--text-head); font-weight: 600; }
+.run-chart { margin: 0; }
+.run-chart svg { display: block; width: 100%; height: calc(var(--space-12) * 3); background: var(--track);
+  border-block-end: 1px solid var(--edge); margin-block-start: var(--space-2); touch-action: pan-y; cursor: crosshair; }
+.run-chart figcaption, .run-axis { justify-content: space-between; }
+.run-legend, .run-items { list-style: none; padding: 0; margin: 0; }
+.run-legend { margin-block-start: var(--space-2); }
+.run-legend i { display: inline-block; width: var(--space-3); height: var(--space-3); margin-inline-end: var(--space-1);
+  border-radius: var(--round-mark); }
+.run-chart [data-cause] { background: currentColor; fill: currentColor; color: var(--lost); }
+.run-chart :is([data-cause=path], [data-cause=no_route]) { color: var(--lost-path); }
+.run-chart [data-cause=capacity] { color: var(--capacity); }
+.run-chart [data-cause=loop] { color: var(--loop); }
+.run-selection { fill: var(--focus-light); pointer-events: none; }
+.run-cursor { stroke: var(--focus); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+.run-at { color: var(--focus); font-weight: 600; }
+.run-events tr[aria-current=time] td { background: var(--focus-light); }
+.run-range { align-items: end; gap: var(--space-2) var(--space-3); }
+.run-range label { display: grid; gap: var(--space-1); max-inline-size: 12ch; }
+.run-range a { align-self: center; }
+.run-events h2, .run-work h2 { margin-block: var(--space-3); }
+.run-scroll { max-width: 100%; overflow: auto; }
+.run-scroll .rows { width: 100%; }
+.run-scroll td { vertical-align: top; }
+.run-scroll td:first-child, .run-number { white-space: nowrap; }
+.run-scroll .run-number { text-align: right; font-variant-numeric: tabular-nums; }
+.run-pages { margin-block: var(--space-3); }
+.run-items li + li { margin-block-start: var(--space-1); }
+@media (max-width: 1199px) {
+  .run-layout { grid-template-areas: "time" "map" "details"; grid-template-columns: minmax(0, 1fr); }
+  .run-map { position: static; height: clamp(240px, 42vh, 380px); }
+}
+@media (max-width: 839px) {
+  .run { padding: var(--space-4); }
+  .run-chart svg { height: calc(var(--space-12) * 2); }
+}

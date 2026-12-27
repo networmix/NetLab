@@ -1,0 +1,116 @@
+/* The map and the diagram of a network. */
+.network { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-2); min-width: 0; min-height: 0; height: 100%; }
+.network .canvas { position: relative; grid-row: 2; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--surface); }
+.network .canvas.map { overflow: hidden; }
+.network .canvas.pale .drawing { opacity: .4; }
+.drawing { display: block; width: 100%; height: 100%; user-select: none; }
+.map > .drawing { background: var(--track); touch-action: none; }
+.drawing.moving { cursor: grabbing; }
+.drawing text { font-size: var(--text-body); text-anchor: middle; fill: var(--ink); pointer-events: none; }
+.drawing [tabindex] { cursor: pointer; outline: none; }
+.drawing .reach { fill: none; stroke: transparent; stroke-width: 14; }
+.land { fill: var(--surface); stroke: var(--land-line); }
+.states { fill: none; stroke: var(--state-line); }
+
+.wire { color: var(--wire); }
+.wire .line { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.network .measure-wire { fill: none; stroke: var(--lost); stroke-linecap: round; pointer-events: none; }
+.network .measure-node { fill: var(--lost); opacity: .35; pointer-events: none; }
+.wire .many rect { fill: var(--surface); stroke: var(--wire); }
+.wire .many text { font-size: var(--text-small); }
+.wire.between .line { stroke-dasharray: 7 5; }
+.wire.unknown .line { stroke-dasharray: 2 5; }
+.wire.quiet .line { stroke-width: 1.6; opacity: .4; }
+.wire.step-1 .line, .wire.load-1 .line { stroke-width: 1.8; }
+.wire.step-2 .line, .wire.load-2 .line { stroke-width: 2.6; }
+.wire.step-3 .line, .wire.load-3 .line { stroke-width: 3.4; }
+.wire.step-4 .line, .wire.load-4 .line { stroke-width: 4.2; }
+.wire.step-5 .line, .wire.load-5 .line { stroke-width: 5; }
+.wire.pale .line { opacity: .25; }
+.wire.failed { color: var(--danger); }
+.wire.failed .line { stroke-width: 2.5; stroke-dasharray: 6 5; opacity: 1; }
+.wire.used { color: var(--focus); }
+.wire:is(:hover, :focus-visible, .chosen) { color: var(--focus); }
+.wire:is(:hover, :focus-visible, .chosen) .line { stroke-width: 4; opacity: 1; }
+.cross { fill: none; stroke: var(--danger); stroke-width: 3; }
+
+.cable .line { fill: none; stroke: var(--cable-light); stroke-width: 5; stroke-linecap: round; opacity: .55; }
+.cable.thin .line { stroke-width: 2.5; }
+.cable.failed .line { stroke: var(--danger); stroke-dasharray: 6 8; opacity: 1; }
+.cable:is(:hover, :focus-visible, .chosen, .used) .line { stroke: var(--cable); opacity: 1; }
+
+.mark { color: var(--node); }
+.mark .dot { fill: currentColor; stroke: var(--surface); stroke-width: 1.8; }
+.mark .reach { fill: transparent; stroke: none; }
+.mark .slice { fill: currentColor; pointer-events: none; }
+.drawing .mark text { fill: var(--surface); font-weight: 600; font-size: var(--text-small); }
+.mark.empty .dot { fill: var(--surface); stroke: var(--node); }
+.mark.bend { color: var(--cable); }
+.mark .as-none.dot { fill: var(--surface); stroke: var(--muted); stroke-dasharray: 3 2; }
+.mark .as-none.slice { color: var(--surface); }
+.drawing .mark.unnumbered text { fill: var(--ink); }
+.mark .pale { opacity: .3; }
+.mark.partly .dot { stroke: var(--danger); stroke-width: 3.5; stroke-dasharray: 5 3; }
+.mark.failed { color: var(--danger); }
+.mark:is(:focus-visible, .chosen, .target) .dot { stroke: var(--focus); stroke-width: 4; stroke-dasharray: none; }
+.missing { fill: var(--lost); fill-opacity: .24; stroke: var(--lost); stroke-opacity: .6; }
+.drawing .name { font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px; }
+
+.box rect { fill: var(--surface); stroke: var(--wire); stroke-width: 1.4; }
+.box:is(.place, .group) rect { fill: var(--accent-light); }
+.box text { font-weight: 600; }
+.box.painted rect:first-of-type { stroke: currentColor; stroke-width: 3; }
+.box.failed rect:first-of-type { stroke: var(--danger); stroke-width: 2.5; stroke-dasharray: 5 4; }
+.box:is(:focus-visible, .chosen, .target) rect:first-of-type { stroke: var(--focus); stroke-width: 3; }
+.box .missing { fill-opacity: 1; stroke: none; }
+.drawing .some { fill: var(--danger); font-size: var(--text-small); }
+.stub line { stroke: var(--wire); stroke-width: 1.6; }
+.stub text { font-weight: 600; }
+.stub.left text { text-anchor: start; }
+.stub.right text { text-anchor: end; }
+.drawing .far { fill: var(--muted); font-weight: 400; font-size: var(--text-small); }
+.pull { stroke: var(--focus); stroke-width: 3; stroke-dasharray: 6 5; }
+
+.way { pointer-events: none; }
+.way .line { fill: none; stroke: currentColor; stroke-width: 3.6; }
+.way .head { fill: currentColor; }
+.way.way-old .line { stroke-dasharray: 6 5; }
+.way-end { fill: none; stroke: var(--way); stroke-width: 2.5; }
+
+.step-1 { color: var(--step-1); } .step-2 { color: var(--step-2); } .step-3 { color: var(--step-3); } .step-4 { color: var(--step-4); } .step-5 { color: var(--step-5); }
+.load-1 { color: var(--load-1); } .load-2 { color: var(--load-2); } .load-3 { color: var(--load-3); } .load-4 { color: var(--load-4); } .load-5 { color: var(--load-5); }
+.as-1 { color: var(--as-1); } .as-2 { color: var(--as-2); } .as-3 { color: var(--as-3); } .as-4 { color: var(--as-4); } .as-5 { color: var(--as-5); } .as-rest { color: var(--as-rest); }
+.way-now { color: var(--way); } .way-old { color: var(--edge); } .way-blackhole { color: var(--lost); } .way-loop { color: var(--loop); }
+
+.legend { display: flex; flex-wrap: wrap; gap: var(--space-half) var(--space-1); align-items: center; grid-row: 1; max-height: 68px; overflow: auto; }
+.legend > strong { padding: var(--space-1) var(--space-2) var(--space-1) 0; }
+.legend > :is(button, span) { display: flex; gap: var(--space-2); align-items: center; min-height: var(--control-small); padding: var(--space-1) var(--space-2); border: 0; background: none; font-weight: 500; }
+.legend > button:hover, .legend [aria-pressed=true] { background: var(--accent-light); }
+.legend i { flex: none; width: 12px; height: 12px; border-radius: 50%; background: currentColor; }
+.legend i.line { width: 18px; height: 4px; border-radius: var(--round-mark); }
+.legend i.as-none { border: 1px dashed var(--muted); background: none; }
+.legend i:is(.between, .failed, .way-old) { height: 0; border-top: 3px dashed currentColor; border-radius: 0; background: none; }
+.legend i.between { color: var(--wire); }
+.legend i.failed { color: var(--danger); }
+.legend i.ring { border: 1px solid var(--lost); background: var(--lost-light); }
+.legend i + span { color: var(--ink); }
+.legend small { font-variant-numeric: tabular-nums; }
+
+.crumbs { position: absolute; top: 10px; left: 10px; display: flex; gap: var(--space-2); align-items: center; max-width: calc(100% - 20px); padding: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--glass); }
+.tray { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; max-height: 90px; overflow: auto; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--glass); }
+.tray button { min-height: var(--control-small); }
+.tray .chosen { border-color: var(--focus); }
+.crumbs:not([hidden]) ~ .tray { top: 56px; }
+.tools { position: absolute; right: 10px; bottom: 10px; display: flex; gap: var(--space-1); }
+.tools > button { width: var(--control); padding: 0; font-size: var(--text-head); }
+.tools .layers-button { width: auto; padding: 0 var(--space-3); font-size: var(--text-body); }
+.layers-menu { gap: var(--space-1); padding: var(--space-3); }
+.layers-menu label { display: flex; gap: var(--space-2); align-items: center; min-height: var(--control-least); }
+.credit { position: absolute; right: 10px; bottom: 50px; padding: var(--space-half) var(--space-1); border-radius: var(--round); background: var(--glass); color: var(--muted); font-size: var(--text-mark); text-decoration: none; }
+.credit:hover { text-decoration: underline; }
+
+/* A drawing counts with these sizes when it places its names. */
+@media (pointer: coarse) {
+  .drawing { --text-small: 12px; --text-body: 13px; }
+  .credit { bottom: 62px; }
+}

@@ -34,6 +34,7 @@ function workspace(results = "run", readTable = table, source = "model") {
   const project = rows => ({ files: inventory, inventory, examples: [], rows });
   const request = (path, { id, plan }) => new Promise(resolve => waiting.push(() => {
     if (path === "/screens/table") resolve(readTable(names[plan]));
+    else if (path === "/screens/run") resolve({ questions: [] });
     else if (path === "/source") resolve({ text: `text of ${names[id]}`, revision: id });
     else resolve(project([{ name: names[id], status: "completed" }]));
   }));
@@ -66,9 +67,9 @@ for (const { id, section } of pages) {
     await settled();
     assert.deepEqual([JSON.stringify(host), app.draft.file, app.draft.text, files(app), said], [before, null, "", [], []]);
     waiting.shift()();
-    if (id === "tables") {
+    if (id === "run" || id === "tables") {
       await settled();
-      assert.equal(waiting.length, 1, "the page has asked for the table of B");
+      assert.equal(waiting.length, 1, `the ${id} page has asked for the checked reading of B`);
       waiting.shift()();
     }
     await shown;

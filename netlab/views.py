@@ -2303,6 +2303,12 @@ class RunExplorer:
 
         return record_case_view(self._run, self, **prepared)
 
+    def time_screen(self, **selection: Any) -> dict:
+        """Read the loss, events and maintenance of a time run in this record."""
+        from ._screen_run import time_run_view
+
+        return time_run_view(self._run, **selection)
+
     def _outcome(self, question: str) -> Outcome:
         if not isinstance(question, str) or question not in tuple(self._run):
             raise ValueError("Unknown checked question")

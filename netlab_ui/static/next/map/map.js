@@ -1,0 +1,438 @@
+// The map or the diagram of a network, for every page. `view` is the answer of `netlab.views.topology_view`. The
+// network stays while its state changes: `show` neither places nor zooms anything again. What a person selects, opens or
+// colors is told to the page, which keeps it in its address.
+import { button, element, keepFocus, openMenu } from "../frame/controls.js";
+import { svgElement as svg } from "../../dom.js";
+import { placeLabels, shortName } from "../../network-layout.js";
+import { indexModel, level, opened } from "../editing/levels.js";
+import { arcOf, loadLand, onMap, outline, partsOf, project, sideOf, unproject } from "./geo.js";
+import { arrange, edgeStubs } from "./layout.js";
+import { coloring, colorsOf, overlaysOf } from "./layers.js";
+import { aside, length, pathOf, pointAt, trimmed } from "./lines.js";
+import { networkOf } from "./network.js";
+import { drawnOf, objectOf } from "./objects.js";
+import { readState } from "./state.js";
+import { text } from "./text.js";
+
+const classes = (...names) => names.filter(Boolean).join(" ");
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Makes a map in a host. `layers` is { color, hidden }: the id of the coloring, null for none and undefined for the
+ * one that fits, and the ids of the overlays that are off. `edit` makes the drawing one that a person changes:
+ * onLink(from, to) after a line is pulled, onEmpty({ spot, x, y }) after a click beside everything.
+ */
+export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null }) {
+  const landPath = svg("path", { class: "land" }), statePath = svg("path", { class: "states" }), ground = svg("g", {}, landPath, statePath), marks = svg("g");
+  const root = svg("svg", { class: "drawing", role: "group", "aria-label": text.title }, ground, marks);
+  const legend = element("div", { class: "legend", role: "group", "aria-label": text.layers.color });
+  const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
+  const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit);
+  const canvas = element("div", { class: "canvas" }, root, crumbs, tray, tools, credit), node = element("div", { class: "network" }, legend, canvas);
+  host.append(node);
+
+  let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
+  let measurements = null;
+  let color = layers.color, hidden = new Set(layers.hidden);
+  let land = null, width = 0, height = 0, page = 0, frame = 0, drag = null, last = { time: -1e9 };
+  let camera = { x: 500, y: 390, scale: 1.2 }, moved = false;  // The view follows the size of the page until a person moves it.
+  let side = 0;  // Where the map begins, in the units of the camera.
+  let arcs = new Map(), spots = new Map(), plan = null;
+
+  const flat = () => plain || !now.mappable && !(edit && !at.length && !now.items.length);
+
+  // Places on the screen ---------------------------------------------------------------------------------------
+  const pixel = ([x, y]) => [(x - camera.x) * camera.scale + width / 2, (y - camera.y) * camera.scale + height / 2];
+  const toScreen = spot => { const [x, y] = project(spot); return pixel([onMap(x, side), y]); };
+  const toWorld = (x, y) => unproject([(x - width / 2) / camera.scale + camera.x, (y - height / 2) / camera.scale + camera.y]);
+  const placedSpots = () => now.items.map(item => item.spot).filter(Boolean);
+  const lowest = () => Math.max(width / 1000, 0.6);
+
+  /** Prepares a level: its arcs and the side of the map. A place that is added can move the side, and the middle of the window stays. */
+  function enter() {
+    index = indexModel(network);
+    now = level(index, at);
+    const next = sideOf(placedSpots());
+    if (next !== side) { side = next; camera.x = onMap(camera.x, side); }
+    arcs = new Map();
+    plan = null;
+  }
+  /** The line between two marks, in the direction from the first to the second. */
+  function lineOf(a, b) {
+    if (flat()) { const [p, q] = [spots.get(a.key), spots.get(b.key)]; return [[[p.x, p.y], [q.x, q.y]]]; }
+    const turned = a.key > b.key, key = turned ? `${b.key}|${a.key}` : `${a.key}|${b.key}`;
+    if (!arcs.has(key)) arcs.set(key, partsOf(turned ? arcOf(b.spot, a.spot) : arcOf(a.spot, b.spot), side));
+    const parts = arcs.get(key).map(points => points.map(pixel));
+    return turned ? parts.reverse().map(points => points.reverse()) : parts;
+  }
+
+  function clamp() {
+    camera.scale = Math.min(60000, Math.max(lowest(), camera.scale));
+    const across = width / 2 / camera.scale;
+    camera.x = side + (across > 500 ? 500 : Math.min(1000 - across, Math.max(across, camera.x - side)));
+    camera.y = Math.min(900, Math.max(60, camera.y));
+  }
+  function zoomBy(factor, x = width / 2, y = height / 2) {
+    moved = true;
+    const before = [(x - width / 2) / camera.scale + camera.x, (y - height / 2) / camera.scale + camera.y];
+    camera.scale *= factor;
+    clamp();
+    camera.x = before[0] - (x - width / 2) / camera.scale;
+    camera.y = before[1] - (y - height / 2) / camera.scale;
+    clamp();
+    draw();
+  }
+  function fit() {
+    moved = false;
+    const points = placedSpots().map(project).map(([x, y]) => [onMap(x, side), y]);
+    if (!points.length) camera = { x: side + 500, y: 400, scale: lowest() };
+    else {
+      const [xs, ys] = [0, 1].map(axis => points.map(point => point[axis])), [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      const room = size => Math.max(size - 170, 0.7 * size);
+      camera = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.min(room(width) / Math.max(x1 - x0, 2), room(height) / Math.max(y1 - y0, 2)) };
+      camera.y += 22 / camera.scale;  // The buttons take the bottom.
+    }
+    clamp();
+  }
+
+  // Marks and lines --------------------------------------------------------------------------------------------
+  const pickable = (attributes, said, ...children) => svg("g", { tabindex: "0", role: "button", "aria-label": said.replaceAll("\n", ", "), ...attributes }, svg("title", {}, said), ...children);
+  const isChosen = drawn => chosen !== null && drawnOf(now, chosen) === drawn;
+  const cross = ({ x, y }) => svg("path", { class: "cross", d: `M${x - 7} ${y - 7}l14 14m0 -14l-14 14` });
+
+  /** A dot in the colors of its nodes, which share it like a pie. */
+  function dot(reach, paints) {
+    const [first] = paints ?? [], turn = (r, share) => `${r * Math.sin(share * 2 * Math.PI)} ${-r * Math.cos(share * 2 * Math.PI)}`;
+    const base = svg("circle", { class: classes("dot", first?.look, first?.pale && paints.length === 1 && "pale"), r: reach });
+    if (!(paints?.length > 1)) return [base];
+    let from = first.share;
+    return [base, ...paints.slice(1).map(({ look: name, share }) => {
+      const start = from, r = reach - 0.9;
+      from += share;
+      return svg("path", { class: classes("slice", name), d: `M0 0L${turn(r, start)}A${r} ${r} 0 ${share > 0.5 ? 1 : 0} 1 ${turn(r, from)}Z` });
+    })];
+  }
+
+  function wire(bundle, paint) {
+    const said = look.bundle(bundle), parts = lineOf(bundle.a, bundle.b), d = pathOf(parts), middle = pointAt(parts, length(parts) / 2), on = isChosen(bundle);
+    const count = said.some ?? (!state && bundle.links.length > 1 && (now.bundles.length <= 40 || on) ? bundle.links.length.toLocaleString("en-US") : null);
+    const painted = said.failed ? null : paint?.bundle(bundle);
+    const measured = measurements?.bundle(bundle.links);
+    return pickable({ class: classes("wire", painted?.look, painted?.pale && "pale", on && "chosen", said.failed && "failed", bundle.links.some(link => marked.has(link.key)) && "used"), "data-key": bundle.key }, measured ? `${said.said}\n${measured.label}` : said.said,
+      svg("path", { class: "reach", d }), svg("path", { class: "line", d }),
+      ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : [],
+      ...count ? [svg("g", { class: "many", transform: `translate(${middle.x} ${middle.y})` }, svg("rect", { x: -count.length * 4 - 6, y: -9, width: count.length * 8 + 12, height: 18, rx: 4 }), svg("text", { y: 4 }, count))] : [],
+      ...said.failed ? [cross(middle)] : []);
+  }
+
+  /** A cable lies beside the links, so that both can be seen and picked. */
+  function cable(group) {
+    const said = look.cable(group), thin = now.cables.length > 40, parts = aside(lineOf(group.a, group.b), thin ? 3.5 : 7);
+    return pickable({ class: classes("cable", thin && "thin", isChosen(group) && "chosen", said.failed && "failed", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, said.said,
+      svg("path", { class: "line", d: pathOf(parts) }), ...said.failed ? [cross(pointAt(parts, length(parts) / 2))] : []);
+  }
+  const drawnCables = () => overlaysOf(network).length && !hidden.has("cables") ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];
+
+  /** The way of one demand. An arrow stops short of its node, and each direction of a link keeps to its own side. */
+  function ways(id) {
+    if (id !== "path" || !look.path) return [];
+    const home = new Map(now.items.flatMap(item => item.nodes.map(one => [one.id, item]))), seen = item => item && spots.has(item.key);
+    const ends = [...new Set((look.path.ends ?? []).map(name => home.get(name)))].filter(seen).map(item => {
+      const { x, y, width: w, height: h, reach } = spots.get(item.key);
+      return w ? svg("rect", { class: "way-end", x: x - w / 2 - 4, y: y - h / 2 - 4, width: w + 8, height: h + 8, rx: 9 }) : svg("circle", { class: "way-end", cx: x, cy: y, r: reach + 5 });
+    });
+    const room = (item, turn) => {
+      const { width: w, height: h, reach } = spots.get(item.key), [c, s] = [Math.abs(Math.cos(turn)), Math.abs(Math.sin(turn))];
+      return w ? Math.min(c > 1e-6 ? w / 2 / c : Infinity, s > 1e-6 ? h / 2 / s : Infinity) : reach;
+    };
+    return [...ends, ...look.path.steps.flatMap(({ from, to, kind }) => {
+      const [a, b] = [home.get(from), home.get(to)];
+      if (!seen(a) || !seen(b) || a === b) return [];
+      const parts = aside(lineOf(a, b), 3), whole = length(parts), start = room(a, pointAt(parts, 0).turn), end = room(b, pointAt(parts, whole).turn) + 3;
+      const line = trimmed(parts, start, end + 8);
+      if (!line || whole - start - end < 12) return [];
+      const { x, y, turn } = pointAt(parts, whole - end), corner = away => `${x - 11 * Math.cos(turn) - away * Math.sin(turn)} ${y - 11 * Math.sin(turn) + away * Math.cos(turn)}`;
+      return [svg("g", { class: `way way-${kind}` }, svg("path", { class: "line", d: pathOf(line) }), svg("path", { class: "head", d: `M${x} ${y}L${corner(6)}L${corner(-6)}Z` }),
+        ...kind === "blackhole" ? [cross(pointAt(parts, whole / 2))] : [])];
+    })];
+  }
+
+  function drawMap(paint, id) {
+    if (land) {
+      const paths = outline(land, camera, width, height);
+      landPath.setAttribute("d", paths.land);
+      statePath.setAttribute("d", paths.states);
+    }
+    const placed = now.items.filter(item => item.spot);
+    spots = new Map(placed.map(item => {
+      const [x, y] = toScreen(item.spot), count = item.nodes.length;
+      return [item.key, { x, y, reach: item.way ? 2 : count > 1 ? 11 : 6.5 }];
+    }));
+    const drawn = placed.map(item => {
+      const { x, y, reach } = spots.get(item.key), count = item.nodes.length, said = look.item(item), paints = said.failed || !count ? null : paint?.item(item);
+      const measured = measurements?.item(item.nodes);
+      return pickable({ class: classes("mark", isChosen(item) && "chosen", !count && "empty", item.way && "bend", said.failed ? "failed" : said.some && "partly", paints?.[0].look === "as-none" && "unnumbered"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
+        ...measured ? [svg("circle", { class: "measure-node", r: reach + 3 + 15 * Math.sqrt(measured.share) })] : [],
+        ...id !== "path" && said.missing > 0 ? [svg("circle", { class: "missing", r: reach + 4 + 20 * Math.sqrt(said.missing) })] : [],
+        svg("circle", { class: "reach", r: item.way ? 6 : 17 }), ...dot(reach, paints), ...count > 1 ? [svg("text", { y: 4 }, String(count))] : []);
+    });
+    const names = placeLabels(placed.filter(item => !item.way).map(item => ({ ...spots.get(item.key), label: `${shortName(item.name, 22)}    ` })), width, height)
+      .map(({ box: [left, , right], base, label }) => svg("text", { class: "name", x: (left + right) / 2, y: base }, label.trim()));
+    marks.replaceChildren(...now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint)), ...drawnCables(),
+      ...drawn.filter((_, i) => placed[i].way), ...ways(id), ...names, ...drawn.filter((_, i) => !placed[i].way));
+    const off = now.items.filter(item => !item.spot);
+    tray.hidden = !off.length;
+    tray.replaceChildren(element("strong", {}, text.noPlace), ...off.slice(0, 40).map(item => {
+      const mark = button(item.nodes.length > 1 ? `${item.name} (${item.nodes.length})` : item.name, () => pick(item), { "data-key": item.key, class: isChosen(item) ? "chosen" : null });
+      mark.addEventListener("dblclick", () => item.inner && open(item));
+      return mark;
+    }), off.length > 40 ? text.more(off.length - 40) : "");
+  }
+
+  function drawDiagram(paint, id) {
+    tray.hidden = true;
+    const items = now.items.map(item => ({ item, key: item.key, name: item.name, label: `${shortName(item.name, 20)}${item.copies > 1 ? ` ×${item.copies}` : ""}` }));
+    // The place of each mark depends on the network and the size of the page only.
+    if (!plan || plan.for[0] !== width || plan.for[1] !== height) plan = { ...arrange(items, now.bundles, now.out, width, height), for: [width, height] };
+    root.style.height = plan.height > height ? `${plan.height}px` : "";
+    spots = plan.spots;
+    const picked = now.items.find(isChosen)?.key, near = plan.grid ? now.bundles.filter(one => isChosen(one) || [one.a.key, one.b.key].includes(picked)) : now.bundles;
+    const stubs = (plan.grid ? [] : edgeStubs(now.out, spots, width, height)).map(stub => {
+      const beside = ["left", "right"].includes(stub.side), [dx, dy] = { left: [8, 0], right: [-8, 0], top: [0, 12], bottom: [0, -20] }[stub.side];
+      return svg("g", { class: `stub ${stub.side}` }, svg("line", { x1: stub.from.x, y1: stub.from.y, x2: stub.x + dx, y2: stub.y + dy }),
+        svg("text", { x: stub.x, y: stub.y - (beside ? 8 : 6) }, svg("tspan", { class: "far" }, stub.name === stub.far.id ? "" : shortName(stub.name, 18)), svg("tspan", { x: stub.x, dy: beside ? 22 : 14 }, shortName(stub.far.id, 18))));
+    });
+    marks.replaceChildren(...stubs, ...near.map(one => wire(one, paint)), ...plan.grid ? [] : drawnCables(), ...ways(id), ...items.map(({ item, label }) => {
+      const { x, y, width: w, height: h } = spots.get(item.key), said = look.item(item), paints = said.failed ? null : paint?.item(item), [only] = paints?.length === 1 ? paints : [];
+      const measured = measurements?.item(item.nodes);
+      return pickable({ class: classes("box", item.kind, only && only.look !== "as-none" && !only.pale && `painted ${only.look}`, isChosen(item) && "chosen", said.failed && "failed"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
+        svg("rect", { x: -w / 2, y: -h / 2, width: w, height: h, rx: 6 }),
+        ...measured ? [svg("circle", { class: "measure-node", cx: w / 2 - 10, cy: -h / 2 + 7, r: 3 + 7 * Math.sqrt(measured.share) })] : [],
+        ...id !== "path" && said.missing > 0 ? [svg("rect", { class: "missing", x: -w / 2 + 1, y: h / 2 - 5, width: Math.max(3, (w - 2) * said.missing), height: 4 })] : [],
+        svg("text", { y: 4 }, label), ...said.some ? [svg("text", { class: "some", y: h / 2 + 16 }, said.some)] : []);
+    }));
+  }
+
+  // Beside the drawing -------------------------------------------------------------------------------------------
+  function drawLegend(layer) {
+    const parts = layer?.legend(network, state) ?? [];
+    if (!parts.some(one => one.id === part)) part = undefined;
+    const row = ({ id, label, look: name, count, shape }) => {
+      const inside = [element("i", { class: classes(name, shape === "line" && "line") }), element("span", {}, label), count === undefined ? "" : element("small", {}, count.toLocaleString("en-US"))];
+      if (id === undefined) return element("span", {}, ...inside);
+      const node = button("", () => { part = part === id ? undefined : id; draw(); }, { "aria-pressed": String(part === id), "aria-label": label });
+      node.append(...inside);
+      return node;
+    };
+    const key = (name, label) => element("span", {}, element("i", { class: name }), element("span", {}, label));
+    const rows = [...layer ? [element("strong", {}, text.layers[layer.id]), ...parts.map(row)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [],
+      ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note" }, text.omitted(network.omitted))] : []];
+    legend.hidden = !rows.length;
+    keepFocus(legend, () => legend.replaceChildren(...rows));
+  }
+
+  function layersMenu(event) {
+    const now = coloring(network, state, color)?.id ?? null, choice = (type, label, checked, change) => {
+      const box = element("input", { type, name: "coloring", checked: checked ? "" : null });
+      box.addEventListener("change", () => { close(); change(box.checked); });
+      return element("label", {}, box, label);
+    };
+    const colors = colorsOf(network, state), more = overlaysOf(network), anchor = event.currentTarget;
+    const close = openMenu(anchor, text.layers.title, [
+      ...colors.length ? [element("strong", {}, text.layers.color), choice("radio", text.layers.none, now === null, () => layer(null)), ...colors.map(one => choice("radio", text.layers[one.id], one.id === now, () => layer(one.id)))] : [],
+      ...more.length ? [element("strong", {}, text.layers.show), ...more.map(one => choice("checkbox", text.overlays[one.id], !hidden.has(one.id), on => { if (on) hidden.delete(one.id); else hidden.add(one.id); changed(); }))] : [],
+    ]);
+    const menu = document.querySelector(".menu");
+    menu.classList.add("layers-menu");
+    menu.style.top = `${Math.max(8, anchor.getBoundingClientRect().top - menu.offsetHeight - 4)}px`;
+    (menu.querySelector("input:checked") ?? menu.querySelector("input")).focus();
+  }
+  function changed() { draw(); onLayer({ color: color === undefined ? undefined : color, hidden: [...hidden] }); }
+  /** Colors the network by a layer, by none for null, or by the one that fits for undefined. */
+  function layer(id) { color = id; part = undefined; changed(); }
+
+  function drawTools(map) {
+    const sign = (label, mark, run) => button(mark, run, { title: label, "aria-label": label });
+    keepFocus(tools, () => tools.replaceChildren(
+      ...colorsOf(network, state).length || overlaysOf(network).length ? [button(text.layers.title, layersMenu, { class: "layers-button", "aria-haspopup": "menu" })] : [],
+      ...map ? [sign(text.zoomIn, "+", () => zoomBy(1.6)), sign(text.zoomOut, "−", () => zoomBy(1 / 1.6)), sign(text.fit, "⤢", () => { fit(); draw(); })] : []));
+  }
+
+  function drawCrumbs() {
+    crumbs.hidden = !at.length;
+    if (!at.length) { crumbs.replaceChildren(); return; }
+    const steps = at.map((step, i) => [step.replace(/^>/, ""), at.slice(0, i + 1)]).filter(([name], i, all) => all[i + 1]?.[0] !== name);
+    const inside = steps.flatMap(([name, path], i) => [element("span", { "aria-hidden": "true" }, "›"), i === steps.length - 1 ? element("strong", {}, name) : button(name, () => go(path), { class: "quiet" })]);
+    keepFocus(crumbs, () => crumbs.replaceChildren(button(text.all, () => go([]), { class: "quiet" }), ...inside));
+  }
+
+  function draw() {
+    cancelAnimationFrame(frame);
+    if (!width || !network) return;
+    const focused = node.contains(document.activeElement) ? document.activeElement.dataset?.key : null, map = !flat(), layer = coloring(network, state, color), paint = layer?.paint(network, part, look.loads);
+    canvas.classList.toggle("map", map);
+    canvas.classList.toggle("pale", locked);
+    ground.toggleAttribute("hidden", !map);
+    credit.hidden = !map;
+    drawLegend(layer);
+    drawTools(map);
+    drawCrumbs();
+    if (map) { root.style.height = ""; drawMap(paint, layer?.id); } else drawDiagram(paint, layer?.id);
+    if (drag?.item) pull();
+    if (focused) [...node.querySelectorAll("[data-key]")].find(one => one.dataset.key === focused)?.focus({ preventScroll: true });
+  }
+  function redraw() { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); }
+
+  // What a person does -------------------------------------------------------------------------------------------
+  function pick(drawn) {
+    chosen = isChosen(drawn) ? null : objectOf(drawn);
+    draw();
+    onSelect(chosen, chosen ? drawn : null);
+  }
+  function go(path) { chosen = null; show(path); onOpen(at); }
+  const open = item => go(opened(index, item.path));
+  function show(path) {
+    at = path;
+    enter();
+    if (width) fit();
+    draw();
+  }
+
+  const itemOf = target => now.items.find(item => item.key === target.closest?.("[data-key]")?.dataset.key);
+  const lineAt = target => [...now.bundles, ...now.cables].find(one => one.key === target.closest?.("[data-key]")?.dataset.key);
+  const where = event => { const box = root.getBoundingClientRect(); return [event.clientX - box.left, event.clientY - box.top]; };
+  // Marks of close cities overlap: the nearest center wins, not the one drawn last.
+  const nearest = (x, y) => now.items.filter(item => spots.has(item.key)).map(item => [Math.hypot(x - spots.get(item.key).x, y - spots.get(item.key).y), item]).sort((a, b) => a[0] - b[0])[0][1];
+  function under(x, y) {
+    let best = null, near = 24;
+    for (const item of now.items) {
+      const spot = spots.get(item.key);
+      if (!spot || item === drag?.item) continue;
+      const away = Math.hypot(Math.max(0, Math.abs(x - spot.x) - (spot.width ?? 0) / 2), Math.max(0, Math.abs(y - spot.y) - (spot.height ?? 0) / 2));
+      if (away < near) { near = away; best = item; }
+    }
+    return best;
+  }
+  /** Draws the line that a person pulls from one mark to another. */
+  function pull() {
+    const from = spots.get(drag.item.key), over = under(drag.x, drag.y), to = over ? spots.get(over.key) : drag;
+    marks.querySelector(".pull")?.remove();
+    marks.prepend(svg("line", { class: "pull", x1: from.x, y1: from.y, x2: to.x, y2: to.y }));
+    for (const one of marks.querySelectorAll("[data-key]")) one.classList.toggle("target", [over?.key, drag.item.key].includes(one.dataset.key));
+  }
+
+  root.addEventListener("pointerdown", event => {
+    if (event.button || !network) return;
+    // The first click can open a panel beside the drawing, which moves what is under the pointer. The second one still means the same mark.
+    if (event.timeStamp - last.time < 450 && Math.hypot(event.clientX - last.at[0], event.clientY - last.at[1]) < 6) {
+      const item = now.items.find(one => one.key === last.key);
+      last = { time: -1e9 };
+      if (item?.inner) { open(item); return; }
+    }
+    const [x, y] = where(event), item = itemOf(event.target);
+    drag = { x, y, from: [x, y], camera: { ...camera }, item: null, start: item && !flat() ? nearest(x, y) : item, line: lineAt(event.target), moved: false };
+    root.setPointerCapture(event.pointerId);
+  });
+  root.addEventListener("pointermove", event => {
+    if (!drag) return;
+    [drag.x, drag.y] = where(event);
+    if (!drag.moved && Math.hypot(drag.x - drag.from[0], drag.y - drag.from[1]) < 5) return;
+    drag.moved = true;
+    if (drag.start && edit && !locked) { drag.item = drag.start; pull(); return; }
+    if (flat()) return;
+    camera.x = drag.camera.x - (drag.x - drag.from[0]) / camera.scale;
+    camera.y = drag.camera.y - (drag.y - drag.from[1]) / camera.scale;
+    moved = true;
+    root.classList.add("moving");
+    clamp();
+    redraw();
+  });
+  const finish = event => {
+    if (!drag) return;
+    const done = drag, up = event.type === "pointerup", target = done.item && up ? under(done.x, done.y) : null;
+    drag = null;
+    root.classList.remove("moving");
+    if (done.item) { draw(); if (target) edit.onLink(done.item, target); return; }
+    if (done.moved || !up) return;
+    if (done.start) { last = { key: done.start.key, time: event.timeStamp, at: [event.clientX, event.clientY] }; pick(done.start); }
+    else if (done.line) pick(done.line);
+    else {
+      if (chosen) { chosen = null; draw(); onSelect(null, null); return; }
+      edit?.onEmpty({ spot: flat() ? null : toWorld(done.x, done.y), x: done.x, y: done.y });
+    }
+  };
+  root.addEventListener("pointerup", finish);
+  root.addEventListener("pointercancel", finish);
+  root.addEventListener("wheel", event => {
+    if (flat()) return;
+    event.preventDefault();
+    zoomBy(Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0022)), ...where(event));
+  }, { passive: false });
+  root.addEventListener("keydown", event => {
+    const item = itemOf(event.target), drawn = item ?? lineAt(event.target);
+    if (!drawn || event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    if (event.key === "Enter" && item?.inner && isChosen(item)) open(item); else pick(drawn);
+  });
+
+  const observer = new ResizeObserver(() => {
+    const change = canvas.clientWidth - width, beside = width && change && page === innerWidth;
+    [width, height, page] = [canvas.clientWidth, canvas.clientHeight, innerWidth];
+    if (!network || !width) return;
+    // A panel that opens beside the map covers a part of it. What a person moved to stays, unless the chosen mark would be hidden.
+    if (beside && moved && !flat()) {
+      camera.x += change / 2 / camera.scale;
+      const spot = now.items.find(isChosen)?.spot, x = spot ? toScreen(spot)[0] : 0;
+      if (x > width - 40) camera.x += (x - width + 80) / camera.scale;
+    } else if (!moved) fit(); else clamp();
+    draw();
+  });
+  observer.observe(canvas);
+  loadLand().then(found => { land = found; draw(); }, () => {});  // Without the outline the network is still there.
+
+  /** Shows another version of the network, as after an edit. The view stays unless `whole` asks for all of it. */
+  function replace(next, { whole = false } = {}) {
+    network = networkOf(next);
+    look = readState(state, network);
+    enter();
+    while (at.length && !now.items.length) { at = at.slice(0, -1); enter(); }
+    if (whole && width) fit();
+    draw();
+  }
+  replace(view);
+
+  return {
+    node,
+    /** Shows a state on top of the network, or the network alone for null. `state.js` describes it. */
+    show(next) { state = next; look = readState(state, network); draw(); },
+    /** Marks an object, or nothing for null. */
+    select(object) { if (!same(object, chosen)) { chosen = object; draw(); } },
+    /** Marks links and cables that belong to what is selected, by the keys of `network.js`. */
+    mark(keys) { marked = new Set(keys); draw(); },
+    /** Overlays a measured share and its label on a bundle or group of nodes. */
+    measure(next) { measurements = next; draw(); },
+    layer(id) { if (id !== color) { color = id; part = undefined; draw(); } },
+    /** Shows a level: the steps to a place or a family, and none for the whole network. */
+    open(path) { if (!same(path, at)) show(path); },
+    /** Shows the diagram in place of the map. */
+    diagram(on) { if (on !== plain) { plain = on; draw(); } },
+    replace,
+    /** Makes the drawing pale and lets nothing be pulled, as while the text of the model has an error. */
+    lock(on) { if (on !== locked) { locked = on; draw(); } },
+    /** Moves to a point, and closer when cities would lie on each other. */
+    look(spot) {
+      const [x, y] = toScreen(spot), seen = x > 60 && y > 60 && x < width - 60 && y < height - 60;
+      if (seen && camera.scale > 6) return;
+      moved = true;
+      camera = { x: onMap(project(spot)[0], side), y: project(spot)[1], scale: Math.max(camera.scale, 9) };
+      clamp();
+      draw();
+    },
+    point: toScreen,
+    /** What the drawing shows now: { at, items, bundles, cables, out, mappable }. */
+    get level() { return now; },
+    get index() { return index; },
+    get canvas() { return canvas; },
+    destroy() { observer.disconnect(); cancelAnimationFrame(frame); node.remove(); },
+  };
+}

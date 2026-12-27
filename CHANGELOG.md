@@ -11,6 +11,23 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Changed
 
+- **Run**. Read the loss chart and event volumes over whole convergence periods.
+  The breakdown by failed elements, AS, nodes or demands follows the time selection.
+  Select a participant to focus the chart and event volumes on its traffic.
+  The map shows measured lost volume for the same selection.
+  Returning from a case restores the interval and marks its instant on the
+  chart and in the event list. Loss for an interval requires measured traffic.
+- A time selection can keep the changes to forwarding tables and their recovery
+  steps with `TimeSelection(recovery=True)`. The record checks this evidence
+  when read.
+
+- Python can read a node's forwarding table at an instant, the traffic and
+  loss before and after each convergence, and the peak direction in the
+  selected loads. `Run.loads_of(case)` can also recover omitted loads from a
+  checked static case. Maintenance metrics give the peak of simultaneous work.
+- Results opens timed runs on a loss chart with exact lost volumes for each
+  period. The event links open Case at the recorded instant. Maintenance shows
+  simultaneous work, rollout stages and what work waited for.
 - **Tables**. The Results workspace opens paged study tables with sorting,
   grouping and pivots by every study axis. The CSV follows the same selection.
   A grouped value and the total in its source rows use the same runs. Links from

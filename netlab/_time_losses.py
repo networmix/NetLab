@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 _Offset = Quantity | str | int | float | Fraction
 _Window = tuple[Fraction, Fraction]
 _Leaf = tuple[str, int]
+_TimeReading = Callable[[Fraction, Fraction, Fraction, Mapping[str, Fraction]], None]
 
 
 def _bounds(window: object, unit: str, argument: str) -> _Window:
@@ -235,7 +236,11 @@ def time_losses(
     kept: Mapping[str, object],
     threshold: Fraction,
     within: Sequence[_Offset] | None,
+    *,
+    reading: _TimeReading | None = None,
 ) -> LossBreakdown:
+    if reading is not None and by != "reason":
+        raise ValueError("Time readings must be grouped by reason")
     unit = run.time_unit
     first, last = (
         (Fraction(0), run.horizon.amount)
@@ -303,8 +308,8 @@ def time_losses(
             start, settled, end, _ = starts[instant]
             lost_before = prior_loss
         failures.advance(instant, new_period=new_period)
-        for reading, sign in delivery.get(instant, ()):
-            rates.change(reading, sign)
+        for change, sign in delivery.get(instant, ()):
+            rates.change(change, sign)
         observed = rates.covered == leaves
         prior_loss = (
             bool(rates.network_loss) if observed or rates.network_loss else None
@@ -340,6 +345,15 @@ def time_losses(
             no_failure += duration * lost
         if len(found) != len(failed_with):
             continue
+        if reading is not None:
+            reading(
+                instant,
+                next_,
+                rates.offered,
+                {str(rows.keys[key]): rate for key, rate in rates.losses.whole.items()}
+                if losing
+                else {},
+            )
         totals.add(duration, rates.offered, lost)
         case: TimeWindow = (
             Quantity(max(start, first), unit),
@@ -361,7 +375,12 @@ def time_losses(
             )
 
     for name in kept:
-        if name != "reason" and name not in traffic.found and unanswered < last - first:
+        if (
+            reading is None
+            and name != "reason"
+            and name not in traffic.found
+            and unanswered < last - first
+        ):
             raise ValueError(f"where: no interval has the {name} {kept[name]!r}")
     rows.finish_window()
 
