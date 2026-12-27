@@ -966,6 +966,11 @@ class Failures:
             "next": 0 if rank is None else rank + 1,
         }
         row = self._row(listed, one, named)
+        followed = (
+            None
+            if one.case is None or one.timed is not None
+            else self._to_follow(listed, one)
+        )
         view = {
             **self._address(listed, one),
             "list": {"question": listed.question, "study": listed.study},
@@ -974,10 +979,10 @@ class Failures:
             "stretch_share": STRETCH_SHARE,
             "source": self._source(),
             "ask": None
-            if one.case is None
-            or one.timed is not None
-            or not self._follows(listed, one)
-            else {"question": listed.question, "causes": self._one_set(one)},
+            if followed is None
+            else {"question": listed.question, "causes": followed[1]},
+            # Which of the `cause_sets` that is, if the case has several.
+            "asked_set": None if followed is None else followed[0],
             "row": {**row, "fullest": fullest_view(one.case, self.topology)},
             "healthy": None
             if listed.healthy is None
@@ -1041,9 +1046,12 @@ class Failures:
         assert self.run.model is not None
         return self.run.model
 
-    def _follows(self, listed: FailureList, one: Failure) -> bool:
-        """Whether a question over time can follow this failure.
+    def _to_follow(
+        self, listed: FailureList, one: Failure
+    ) -> tuple[list[int] | None, tuple] | None:
+        """What a question over time can follow: the likeliest set of causes that has one.
 
+        The first part is the set by its places, or None if the failure has only one.
         ``failure_over_time`` makes the same check first. What else it refuses, such as
         a missing time, the person can put right, and it says so when it is asked.
         """
@@ -1052,14 +1060,20 @@ class Failures:
         from ._failure_over_time import check_placement, failure_members
 
         if one.healthy or not one.causes:
-            return False
+            return None
         try:
-            causes = self._one_set(one)
-            failure_members(self._model, causes)
-            check_placement(self._model, listed.question, causes)
+            check_placement(self._model, listed.question, ())
         except Refused:
-            return False
-        return True
+            return None
+        for places in self._sets(one) or [None]:
+            causes = one.causes if places is None else [one.causes[i] for i in places]
+            try:
+                failure_members(self._model, causes)
+                check_placement(self._model, listed.question, causes)
+            except Refused:
+                continue
+            return places, tuple(causes)
+        return None
 
     def _scale_of(self, listed: FailureList, one: Failure) -> dict | None:
         """The largest scale that fits, and the links that hold it."""
@@ -1153,13 +1167,6 @@ class Failures:
             "failures": len(same) - 1,
             "next": None if following is one else self._address(listed, following),
         }
-
-    @staticmethod
-    def _one_set(one: Failure) -> tuple:
-        """What failed at once. Several sets can leave the same network, and the likeliest counts."""
-        assert one.case is not None
-        sets = [found for found in one.case.cause_weights if found[0]]
-        return tuple(max(sets, key=lambda found: found[1])[0] if sets else one.causes)
 
     def _source(self) -> dict:
         """The file and the row of a study that the record answers."""

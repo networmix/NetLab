@@ -1269,6 +1269,53 @@ def test_no_simulation_is_offered_where_a_whole_domain_drops_traffic(tmp_path):
         assert [one.rule for one in error.value.refusals] == ["no-time-question"]
 
 
+@pytest.mark.parametrize(
+    ("weights", "effects", "followed"),
+    [
+        # The domain is likelier, and no time question can drop it. Node B can follow.
+        ({"whole": 3, "node": 2}, ("drop", "drop"), ("node", [1])),
+        ({"whole": 1, "node": 2}, ("drop", "drop"), ("node", [0])),
+        ({"whole": 3, "node": 2}, ("down", "down"), ("whole", [0])),
+        ({"whole": 3, "other": 2}, ("drop", "drop"), None),
+    ],
+)
+def test_a_simulation_follows_the_likeliest_failure_that_can_have_one(
+    tmp_path, weights, effects, followed
+):
+    model = yaml.safe_load(_MODEL)
+    whole, node = effects
+    model["domains"] |= {
+        name: {"nodes": ["B"], "failure": {}} for name in ("one", "two")
+    }
+    model["failures"] = {
+        "whole": {"domains": "one", "effect": whole},
+        "other": {"domains": "two", "effect": whole},
+        "node": {"nodes": "B", "effect": node},
+        "cut": {
+            "modes": [
+                {"weight": weight, "failures": [name]}
+                for name, weight in weights.items()
+            ]
+        },
+    }
+    model["questions"] = {
+        "static": {"type": "placement", "demands": "big", "failures": "cut"}
+    }
+    explorer = _publish(tmp_path, model)
+    (case,) = [one for one in explorer._run["static"].cases if one.causes]
+    assert len(case.causes) == 2
+    view = explorer.failure("static", case=case.index)
+    if followed is None:
+        assert (view["ask"], view["asked_set"]) == (None, None)
+        return
+    name, position = followed
+    (cause,) = view["ask"]["causes"]
+    assert cause["failure"] == name
+    assert view["asked_set"] == view["row"]["cause_sets"][position[0]]
+    assert view["asked_set"] == [list(case.causes).index(cause)]
+    failure_over_time(explorer._run.model, "static", view["ask"]["causes"])
+
+
 def test_the_answer_of_a_gate_is_not_that_of_the_question(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["demands"]["big"]["scale"] = _DRAWN

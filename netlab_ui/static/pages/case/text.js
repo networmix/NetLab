@@ -21,7 +21,7 @@ export const text = {
     steps: { changed: () => "", needed: () => "Fill in what the model leaves out", asking: () => "Preparing the question…", checking: n => `The simulator checks the question… ${n} s`, ready: () => "" },
     adds: "Added to the model", exists: name => `The model already asks this in ${name}`, unsaved: "Your other changes to the model are saved too",
     noFile: "The model of this record is not in the project", connect: name => `Connect the recorded model ${name} to this project before continuing.`, other: name => `${name} has unsaved changes`, untitled: "The new model", tooLarge: "The model is too large to change here",
-    model: "Open the model", busy: "Another run is in progress", moved: "The model has changed", elsewhere: name => `Open ${name} to undo the change to it`, saved: name => `${name} is saved with the question`, idle: why => `The run has not started: ${why}`, undo: "Undo", undone: name => `${name} is as it was before`,
+    one: (name, all) => `${name}, one of ${all} failures that leave the same network`, model: "Open the model", busy: "Another run is in progress", moved: "The model has changed", elsewhere: name => `Open ${name} to undo the change to it`, saved: name => `${name} is saved with the question`, idle: why => `The run has not started: ${why}`, undo: "Undo", undone: name => `${name} is as it was before`,
   },
   rank: (at, all) => `${at} of ${all}`, previous: one => `Previous ${one}`, next: one => `Next ${one}`,
   when: { title: "Time", before: "Before failure", mean: "Mean demand", draw: "This draw", during: "During convergence", after: "After convergence" },

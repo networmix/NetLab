@@ -196,7 +196,8 @@ export function mount(host, app) {
   function follow() {
     const { key } = known, still = () => key === failureKey(app.state);
     if (!still()) return null;
-    return simulate(app, { ...known.failure, still }, `${text.simulate.run}: ${failureName(known.failure.row)}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
+    const { row, asked_set: one } = known.failure, title = one ? text.simulate.one(failureName({ ...row, cause_sets: [one] }), row.cause_sets.length) : failureName(row);
+    return simulate(app, { ...known.failure, still }, `${text.simulate.run}: ${title}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
   }
   const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: course ? text.at(text.flow(one.from, one.to), text.when.after.toLowerCase()) : text.flow(one.from, one.to) }) : "";
 
