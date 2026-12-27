@@ -205,8 +205,8 @@ test("the reasons for no difference are those of the metrics on the page", () =>
 test("a named tab stays selected while its records are being read", () => {
   const none = { sources: [], draw_losses: null, bottleneck: null, extra_capacity: null, cost: null, questions: [] };
   assert.deepEqual(parts(none).map(one => one.id), ["overview"]);
-  assert.deepEqual(parts({ ...none, draw_losses: {}, bottleneck: {}, cost: {} }).map(one => one.id), ["overview", "loss", "growth", "equipment"]);
-  for (const tab of ["growth", "loss"]) {
+  assert.deepEqual(parts({ ...none, draw_losses: {}, bottleneck: {}, cost: {} }).map(one => one.id), ["overview", "equipment", "growth", "loss"]);
+  for (const tab of ["growth", "loss", "cases", "demands"]) {
     const loading = parts({ ...none, progress: { running: true } }, tab);
     assert.deepEqual(loading.map(one => one.id), ["overview", tab]);
     assert.equal(chosenTab(loading, { tab }), tab);

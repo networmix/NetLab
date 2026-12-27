@@ -68,7 +68,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     if (extra.bar !== undefined) {
       const bar = element("span", { class: "screen-bar", "aria-hidden": "true" });
       bar.style.inlineSize = `${100 * extra.bar}%`;
-      content.push(bar);
+      content.push(element("span", { class: "screen-bar-scale", "aria-hidden": "true" }, bar));
     }
     const lead = index === 0 && column.kind !== "metric";
     return element(lead ? "th" : "td", {

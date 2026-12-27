@@ -641,6 +641,19 @@ def test_source_and_exact_table_links_survive_summary_transport(checked):
         is None
     )
 
+    result = variants_view(
+        study, question=selection["question"], failures=selection["study"]
+    )
+    (source,) = result["sources"]
+    profile = source["profile"]
+    assert sum(
+        Fraction(bar["width"]["exact"]) * Fraction(bar["height"]["exact"])
+        for bar in profile["bars"]
+    ) == Fraction(profile["total"]["exact"])
+    (bar,) = profile["bars"]
+    assert bar["kinds"] == ("cable",)
+    assert bar["path"]["exact"] == bar["height"]["exact"]
+
 
 def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
     _, _, study, selection = checked
@@ -2071,6 +2084,18 @@ def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
         "Router platforms": "2/1",
         "Optics · metro": "4/1",
     }
+    assert {
+        part["name"]: (part["count"]["exact"], part["value"]["exact"])
+        for part in priced["inventory"]
+    } == {"box": ("2/1", "10/1"), "optic": ("4/1", "12/1")}
+    assert equipment["per_rate"][0]["total"]["exact"] == "11/5"
+    assert equipment["per_rate"][0]["total"]["unit"] == "cost per Gb/s"
+    query = {**priced["table_query"], "table": "equipment_summary"}
+    assert table_view(transported, **query)["rows"][0]["count"]["exact"] == "2/1"
+    exported = list(
+        csv.DictReader(StringIO(table_view(transported, **query, format="csv")))
+    )
+    assert [row["name"] for row in exported] == ["box", "optic"]
 
 
 def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):

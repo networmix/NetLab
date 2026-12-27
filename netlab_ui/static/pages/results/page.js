@@ -5,13 +5,14 @@
 import { button, element, input, keepFocus, segmented, select } from "../../frame/controls.js";
 import { exactText, svgElement as svg } from "../../dom.js";
 import { quantityText, readableQuantities } from "../../quantity.js";
-import { recordNotice } from "../../frame/record.js";
+import { inputsMatch, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { percent, ticks, time } from "../../metrics/values.js";
 import { holds, isStudy } from "../study/running.js";
 import { text as studyText } from "../study/text.js";
 import { simulate } from "../case/simulate.js";
+import { outcome, runLabels, savedAt } from "./labels.js";
 import { text } from "./text.js";
 
 const first = 40, every = 1000, few = 3, pause = 700;
@@ -60,19 +61,6 @@ export function mount(host, app) {
         ...row.time_record ? [" ", element("a", { class: "quiet", href: app.href("run", { record: row.time_record, revision: row.content_sha256 }) }, text.course)] : []), element("td", {}, row.status)))))
       : element("p", { class: "empty" }, text.none);
   }
-
-  /** When each of these results was saved. Those that end up reading the same get the second, and then the name of the file. */
-  function savedAt(files) {
-    const alone = say => {
-      const said = files.map(say), keys = files.map((one, i) => JSON.stringify([one.model, outcome(one), said[i]])), times = new Map();
-      for (const key of keys) times.set(key, (times.get(key) ?? 0) + 1);
-      return said.map((one, i) => times.get(keys[i]) === 1 ? one : null);
-    };
-    const minutes = alone(one => text.time(one.changed)), seconds = alone(one => text.time(one.changed, true));
-    return files.map((one, i) => minutes[i] ?? seconds[i] ?? `${text.time(one.changed, true)} · ${one.name}`);
-  }
-
-  const outcome = one => one.kind === "plan" ? text.study : text.ended[one.status];
 
   /** The saved results of the folder, when neither a record nor a model is open. */
   function saved({ files, truncated }) {
@@ -355,7 +343,9 @@ export function mount(host, app) {
     const { files, truncated } = source.name ? await visit.request("/results", { model: source.name }) : { files: [] };
     if (visit !== shownBy) return;
     if (files.length < 2 || !files.some(one => one.name === record)) { earlier.replaceChildren(); return; }
-    const at = savedAt(files), list = select(files.map((one, i) => [one.name, `${at[i]} · ${outcome(one)}`]), record);
+    const current = await inputsMatch(visit);
+    if (visit !== shownBy) return;
+    const list = select(runLabels(files, current ? record : null), record);
     list.setAttribute("aria-label", text.savedResults);
     list.addEventListener("change", () => app.open("results", { record: list.value }));
     earlier.replaceChildren(element("label", {}, tip(element("span", {}, text.savedResults), text.earlier), list), truncated ? element("small", {}, text.truncated(files.length)) : "");

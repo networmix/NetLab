@@ -7,8 +7,8 @@ from fractions import Fraction
 from hashlib import sha256
 from itertools import groupby
 
+from ._screen_cost import equipment_rows
 from ._screen_data import Object, Reading, Unit, runs_view
-from ._screen_groups import cause_label
 from ._screen_study import ScreenStudy, _key, only_variant, page_start
 from ._screen_table import (
     Column,
@@ -34,6 +34,7 @@ _CASES = (
     Column("total_occurrences", "Total occurrences", "metric"),
     Column("chance", "Chance", "metric", display="percent"),
     Column("path", "No path", "metric"),
+    Column("path_share", "No path", "metric", display="percent"),
     Column("loss_share", "Loss", "metric", display="percent"),
     Column("lost", "Lost traffic", "metric"),
 )
@@ -46,6 +47,13 @@ _DEMANDS = (
     Column("loss_probability", "Loss probability", "metric", display="percent"),
     Column("most", "Most lost", "metric"),
     Column("loss", "Average lost", "metric"),
+)
+_EQUIPMENT = (
+    Column("row", "Run"),
+    Column("variant", "Variant"),
+    Column("name", "Part"),
+    Column("count", "Count", "metric"),
+    Column("value", "Total for this part", "metric"),
 )
 
 
@@ -66,38 +74,61 @@ def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
         variant = _key(row["variant"])
         kind = row["weight_kind"]
         totals[variant, kind] += weight
-        causes = row.get("causes")
-        # A consequence shared by several cause combinations still has one case
-        # reference. Partition its weight by the recorded typed combinations.
         loss = row["loss_share"]
         if loss.value is None:
             loss = row["lost"]
+        path, offered = row["path"], row["offered"]
+        row["path_share"] = (
+            Reading(path.value / offered.value)
+            if path.value is not None and offered.value and path.unit == offered.unit
+            else Reading(None)
+        )
+        failed = row.pop("failed_set", None)
+        timed = "run_index" in row["case_ref"]
         identity = _key(
             [
                 variant,
                 kind,
-                causes,
-                row["failed"],
-                str(loss.value) if loss.value is not None else None,
+                failed,
+                row["id"] if timed or failed is None or loss.value is None else None,
                 loss.unit,
-                loss.reason,
-                row["id"] if causes is None or loss.value is None else None,
             ]
         )
-        if identity in groups:
-            item = groups[identity]
-            item["weight"] = Reading(item["weight"].value + weight)
-            item["case_count"] += 1
-            for name in ("offered", "lost", "path"):
-                if item[name] != row[name]:
-                    item[name] = Reading(None, reason="different-case-readings")
-        else:
+        if identity not in groups:
             groups[identity] = {
                 **row,
                 "id": identity,
                 "case_count": 1,
-                "name": ", ".join(map(cause_label, causes or ())) or row["kind"],
+                "name": row.get("name") or row["kind"],
             }
+            continue
+        item = groups[identity]
+        item["weight"] = Reading(item["weight"].value + weight)
+        item["case_count"] += 1
+        kinds = sorted(set(item["failure_kinds"]) | set(row["failure_kinds"]))
+        item["failure_kinds"], item["kind"] = kinds, ", ".join(kinds) or "No failure"
+        typed = {_key(cause): cause for cause in (*item["causes"], *row["causes"])}
+        item["causes"] = [typed[key] for key in sorted(typed)]
+        current = (
+            item["loss_share"].value
+            if item["loss_share"].value is not None
+            else item["lost"].value
+        )
+        # All draws count, and the loss and linked Case refer to the same worst draw.
+        if loss.value is not None and (current is None or loss.value > current):
+            for field in (
+                "case_ref",
+                "case",
+                "row",
+                "seed",
+                "coordinates",
+                "offered",
+                "lost",
+                "path",
+                "path_share",
+                "loss_share",
+            ):
+                item[field] = row[field]
 
     for item in groups.values():
         weight = item["weight"]
@@ -270,14 +301,28 @@ def study_table(
         raise ValueError("Use JSON or CSV table format")
     selection, _ = study.observation_selection(selection)
     axis = study.axis(selection.get("axis"))
-    cases = table == "case_summary"
+    if table == "case_summary":
+        rows, layout, default_order = (
+            _cases(study, selection),
+            _CASES,
+            ("loss_share", "desc"),
+        )
+    elif table == "demand_summary":
+        rows, layout, default_order = (
+            _demands(study, selection, load),
+            _DEMANDS,
+            ("loss", "desc"),
+        )
+    else:
+        rows, layout, default_order = (
+            equipment_rows(study, selection),
+            _EQUIPMENT,
+            ("name", "asc"),
+        )
     variants = study.variant_names(axis)
     columns = tuple(
-        column
-        for column in (_CASES if cases else _DEMANDS)
-        if column.key != "variant" or len(variants) > 1
+        column for column in layout if column.key != "variant" or len(variants) > 1
     )
-    rows = _cases(study, selection) if cases else _demands(study, selection, load)
     fields = [column.view(rows) for column in columns]
     keys = {column.key for column in columns}
     if any(
@@ -285,7 +330,8 @@ def study_table(
         for item in sort
     ):
         raise ValueError("Choose a column and sort order in this study table")
-    order = list(sort) or [{"key": "loss_share" if cases else "loss", "order": "desc"}]
+    key, direction = default_order
+    order = list(sort) or [{"key": key, "order": direction}]
     asked = _parse_filters(study, filters, fields)
     available = len(rows)
     rows = [row for row in rows if all(_predicate(row, clause) for clause in asked)]
@@ -317,9 +363,11 @@ def study_table(
         cursor or None, tag, "This cursor belongs to another table selection"
     )
     stop = offset + limit
-    if available or cases:
+    if available or table == "case_summary":
         reason = {}
-    elif any(obs.ref.timed for *_, obs in study.select(selection, axis)):
+    elif table == "demand_summary" and any(
+        obs.ref.timed for *_, obs in study.select(selection, axis)
+    ):
         reason = {
             "reason": "placement-required",
             "message": "Demand summaries need static placement results.",

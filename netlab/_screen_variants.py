@@ -10,7 +10,7 @@ from itertools import pairwise
 from json import dumps
 from typing import TYPE_CHECKING, Any
 
-from ._comparison import ScalarReading, compared_metrics
+from ._comparison import ScalarReading, _effect, compared_metrics
 from ._losses import Participation, WeightedLoss
 from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view
 from ._screen_groups import (
@@ -19,6 +19,7 @@ from ._screen_groups import (
     cause_label,
     combinations,
     failed_part,
+    object_key,
 )
 from .metrics.distributions import common_points, middle_value
 from .run_record import STATUSES
@@ -183,6 +184,10 @@ def _sources(
     facts = _group_facts(study, list(rows))
     used = set()
     whole, losing, loss = Participation(), Participation(), WeightedLoss()
+    profile: dict[tuple[tuple[str, ...], Fraction, Fraction | None], Fraction] = (
+        defaultdict(Fraction)
+    )
+    offers = set()
     path = no_failure = unknown = unanswered = Fraction()
     path_known = True
     parts: dict[str, dict[str, Object]] = defaultdict(dict)
@@ -199,6 +204,7 @@ def _sources(
             continue
         unit = reading.unit
         loss.add(row.weight, offered, lost)
+        offers.add(offered)
         used.add(row.ref.record_revision)
         if not lost:
             continue
@@ -209,8 +215,11 @@ def _sources(
             path += row.weight * by_path.value
         if row.cause_weights is None:
             unknown += row.weight * lost
+            profile[(), lost, None if by_path is None else by_path.value] += row.weight
             continue
         for _, _, combination, weight in combinations(row):
+            kinds = tuple(sorted({cause["failure"] for cause in combination.values()}))
+            profile[kinds, lost, None if by_path is None else by_path.value] += weight
             if not combination:
                 no_failure += weight * lost
             failed = set()
@@ -241,6 +250,14 @@ def _sources(
             if group is None or len(group["members"]) == 1
             else None,
             "failed_count": 1 if group is None else len(group["members"]),
+            "map_refs": list(
+                {
+                    object_key(member["ref"]): member["ref"]
+                    for name in groups
+                    for member in facts.get(name, {}).get("members", {}).values()
+                    if member["ref"] is not None
+                }.values()
+            ),
             "share": _share(Fraction(amount), all_lost),
             "alone": _share(Fraction(whole.alone.get(part, 0)), all_lost),
             "cases": _share(Fraction(losing.whole[part]), total),
@@ -254,6 +271,25 @@ def _sources(
         }
 
     ranked = sorted(whole.whole.items(), key=lambda item: (-item[1], item[0]))
+    loss_profile = None
+    if profile and len(profile) <= 512 and all(not row.ref.timed for row in rows):
+        mean = Fraction(loss.offered) / total
+        loss_profile = {
+            "same_offered": len(offers) == 1 and not unanswered,
+            "unanswered": _share(unanswered, total),
+            "total": _share(all_lost, Fraction(loss.offered)),
+            "bars": [
+                {
+                    "kinds": kinds,
+                    "width": _share(weight, total),
+                    "height": Reading(lost / mean).view(),
+                    "path": None if no_path is None else Reading(no_path / mean).view(),
+                }
+                for (kinds, lost, no_path), weight in sorted(
+                    profile.items(), key=lambda pair: (pair[0][0], -pair[0][1])
+                )
+            ],
+        }
     return {
         "runs": runs_view(len(used), planned),
         "offered": Reading(Fraction(loss.offered) / total, unit).view(),
@@ -265,6 +301,7 @@ def _sources(
         "path": _share(path, all_lost) if path_known else None,
         "count": len(ranked),
         "rows": [entry(*item) for item in ranked[:limit]],
+        "profile": loss_profile,
         "table_query": _jump(study.snapshot, selection, list(rows), []),
     }
 
@@ -308,7 +345,7 @@ def _metrics(
     axis: str | None,
     baseline: _Key | None,
 ) -> list[Object]:
-    from ._view_summary import _value_texts, is_share, metric_view
+    from ._view_summary import _paired_amount, _value_texts, is_share, metric_view
     from .study import _levels, _scalar_metrics
     from .views import _horizon_text, _unit_text
 
@@ -354,6 +391,9 @@ def _metrics(
         declared,
         formal=formal,
     )
+    by_variant = defaultdict(list)
+    for before, after in pairs:
+        by_variant[keys[after][0]].append((before, after))
     views = []
     for metric in found:
         view = {
@@ -374,10 +414,30 @@ def _metrics(
         for point in points:
             if not point["included"]:
                 point.setdefault("reason", _NO_PAIR)
-        for item in view["variants"]:
+        by_row = {
+            row.row: readings[row.row][view["metric"]].paired(row) for row in plan
+        }
+        for item, original in zip(view["variants"], metric["variants"], strict=True):
             used = sum(point["included"] for point in item["points"])
             item["runs"] = runs_view(used, item["planned"])
             effect = item.get("effect")
+            if effect is not None and effect["normalization"] == "difference":
+                ratio = _effect(
+                    view["metric"],
+                    by_variant[_typed(original["variant"])],
+                    by_row,
+                    "ratio",
+                    None,
+                    declared=False,
+                )
+                estimate = (
+                    ratio["exact_estimate"]
+                    if ratio["exact_estimate"] is not None
+                    else ratio["estimate"]
+                )
+                item["baseline_ratio"] = (
+                    None if estimate is None else _paired_amount(estimate, None)
+                )
             if effect is not None and effect["estimate"] is not None:
                 interval = effect["interval"]
                 effect.update(
@@ -1342,6 +1402,27 @@ def variants_view(
         )
         for metric in ("capex", "power")
     }
+    if cost_normalization == "total":
+        totals = prices["capex"]["variants"]
+        baseline_total = next(
+            (one["total"] for one in totals if _typed(one["variant"]) == base), None
+        )
+        if baseline_total is not None and (divisor := Fraction(baseline_total["exact"])):
+            for one in totals:
+                amount = one["total"]
+                if _typed(one["variant"]) != base and amount["unit"] == baseline_total["unit"]:
+                    one["baseline_ratio"] = Reading(Fraction(amount["exact"]) / divisor).view()
+        for metric, price in prices.items():
+            price["per_rate"] = cost_view(
+                study,
+                {
+                    **cost_selection,
+                    "cost_metric": metric,
+                    "cost_normalization": "healthy_delivery",
+                },
+                points,
+                totals_only=True,
+            )["variants"]
     metrics = _metrics(study, groups, keys, axis, base)
     overview_questions = question_names(ready)
     declared = bool(report.get("metrics"))

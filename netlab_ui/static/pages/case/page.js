@@ -30,13 +30,14 @@ import { isCable, nodesAt, readNodeGroup, readWireGroup, sharedName, wireAddress
 import { caseName, caseWord, causeName, failureName } from "../results/page.js";
 import { text as resultsText } from "../results/text.js";
 import { simulate } from "./simulate.js";
+import { studyWalk } from "./study-walk.js";
 import { text } from "./text.js";
 import { createTimeline } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
 const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
 const object = ["node", "node_group", "wire", "wire_group", "place", "cable"];
-const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_demand", "failure_group", "layer", "hide", "stacked", "loads", "late", "find", "all", "above", "link_offset"];
+const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_demand", "failure_group", "layer", "hide", "stacked", "loads", "late", "find", "all", "above", "case_walk", "link_offset"];
 
 /** The parts that are about one demand, which the map draws and the time chart marks. */
 const picks = tab => tab === "path" || tab === "demands";
@@ -192,16 +193,18 @@ export function mount(host, app) {
   const toEvent = at => app.href("case", { ...app.state, at: null, event: at });
 
   function head() {
-    const { failure, names = addresses } = known, { row, rank, failures, previous, next, is_healthy: healthy, time: course, units, scale, group, limits } = failure;
-    const to = one => app.href("case", { record: app.state.record, ...place(one), ...Object.fromEntries(kept.map(name => [name, app.state[name]])) });
+    const { failure, names = addresses } = known, { row, is_healthy: healthy, time: course, units, scale, group, limits } = failure;
+    const { rank, failures, previous, next } = app.state.case_walk ? known.walk ?? { rank: null } : failure;
+    const to = one => app.href("case", { record: app.state.record, ...place(one),
+      ...Object.fromEntries(kept.map(name => [name, app.state[name]])), ...one.case_walk ? one : {} });
     const go = (href, sign, label) => href ? element("a", { class: "go", href, "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
     const walk = (label, before, said, after) => element("nav", { class: "walk", "aria-label": label }, go(...before), element("span", {}, said), go(...after));
     const said = names => course?.part ? inDraw(row, eventsOf(course, names)) : several() ? told(course) || text.runName(course.run) : scale ? resultsText.scale(quantityText(scale.factor, "ratio"), scale.fit) : healthy || !row.causes.length ? caseName(withNames(row, names)) : text.title(caseName(withNames(row, names)), row.cause_sets ? 1 : row.causes.length);
     const title = element("h1", { title: tipOf(said(addresses), said(names)) }, said(names));
     const mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
-    const above = back(app.state) ?? results(), one = caseWord(failure.kind), whole = course?.whole_run, part = crowded() ? text.period : text.event;
+    const above = back(app.state) ?? results(), one = app.state.case_walk ? "case" : caseWord(failure.kind), whole = course?.whole_run, part = crowded() ? text.period : text.event;
     const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(part)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, part), [whole.next && toEvent(whole.next), "›", text.next(part)])
-      : rank === null || several() ? "" : walk(text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
+      : rank === null || several() ? "" : walk(app.state.case_walk ? text.studyList : text.back[one], [previous && to(previous), "‹", text.previous(one)], text.rank(rank + 1, failures), [next && to(next), "›", text.next(one)]);
     return [upLink(app, above, scale && above.page === "results" ? text.scale.back : text.from[above.page] ?? text.back[one]), mark,
       element("div", { class: "head" }, title, course?.part ? element("span", { class: "since" }, longTime(event(), units.time)) : "", place_in),
       ...course?.part ? [...course.events.length > 1 ? [eventList(course, units, names)] : [], ...whole ? [strip(whole, course)] : []] : [],
@@ -270,7 +273,7 @@ export function mount(host, app) {
       ...course ? [[text.simulatedTime, time(course.duration, units.time)]] : [],
       ...course?.static?.after ? [[text.when.after, element("a", { href: app.href("case", { record: app.state.record, ...place(course.static) }) }, text.twin(course.static.question, percent(course.static.after.share)))]] : [],
       ...factors?.total === 1 ? [[text.factors.demand, text.factors.of(factors.rows[0].address, quantityText(factors.rows[0].factor, "ratio"))]] : row.draw?.traffic ? [[text.factors.demand, text.factors.traffic(quantityText(row.draw.traffic, "ratio"))]] : [],
-      ...same?.next ? [[text.same, element("a", { href: to(same.next) }, text.sameLoss(same.failures, one))]] : [],
+      ...same?.next && !app.state.case_walk ? [[text.same, element("a", { href: to(same.next) }, text.sameLoss(same.failures, one))]] : [],
     ];
     const parts = [...facts.length ? [element("dl", { class: "object" }, ...facts.flatMap(([name, value]) => [element("dt", {}, name), element("dd", {}, value)]))] : [], ...factors?.total > 1 ? [drawnDemands(factors)] : [], ...course?.history.total ? [history(course, units)] : []];
     if (!parts.length) return "";
@@ -536,7 +539,23 @@ export function mount(host, app) {
     }
     known.inventory = null;
     known.detailError = null;
+    const walkKey = state.case_walk ? JSON.stringify([key, state.above, state.case_walk]) : null;
+    const readWalk = walkKey && known.walkKey !== walkKey;
+    if (known.walkKey !== walkKey) known.walk = null;
     draw(state, now);
+    if (readWalk) {
+      try {
+        known.walk = await visit(studyWalk(state, visit, {
+          href: (page, values) => app.href(page, values),
+          find: name => app.files.find(name, visit),
+        }));
+        known.walkKey = walkKey;
+        if (known.walk) draw(state, now);
+      } catch (error) {
+        if (error.name === "AbortError") throw error;
+        app.say(error.message);
+      }
+    }
     if (!map && !known.mapError) {
       try {
         const network = recordNetworkOf(await visit(ask("record_map")));

@@ -1,0 +1,41 @@
+import { readAddress } from "../../frame/address.js";
+import { rowsQuery } from "../study/rows.js";
+
+/** Read the same checked, sorted list that opened this case. */
+export async function studyWalk(state, visit, { href, find }) {
+  const above = readAddress(state.above);
+  if (above?.page !== "study" || above.state.tab !== "cases" ||
+      !above.state.record || !above.state.revision || !above.state.snapshot) return null;
+  const from = above.state;
+  const [question, study, design, rank] = JSON.parse(state.case_walk);
+  if (typeof question !== "string" || !Number.isSafeInteger(rank) || rank < 0) return null;
+  const file = await find(from.record);
+  if (!file) return null;
+  const target = file.kind === "plan" ? { plan: file.id, plan_revision: from.revision }
+    : { record: file.id, record_revision: from.revision };
+  const query = rowsQuery(from, { question, study }, design && { variant_key: design });
+  const read = cursor => visit.request("/screens/table", { ...target, ...query, cursor });
+  const page = await read(from.cursor);
+  const index = rank - page.offset;
+  const here = page.rows[index]?.case_ref;
+  if (!here || here.question !== state.question || here.record_revision !== state.revision ||
+      here.study_index !== Number(state.study ?? 0) || here.case_index !== Number(state.case)) return null;
+
+  async function beside(step, cursor) {
+    const adjacent = index + step;
+    if ((adjacent < 0 || adjacent >= page.rows.length) && !cursor) return null;
+    const samePage = adjacent >= 0 && adjacent < page.rows.length;
+    const list = samePage ? page : await read(cursor);
+    const nextRank = rank + step;
+    const ref = list.rows[nextRank - list.offset]?.case_ref;
+    const record = ref && list.case_records?.[ref.record_revision];
+    if (!record || ref.run_index !== undefined) return null;
+    return {
+      record, revision: ref.record_revision, question: ref.question, study: ref.study_index || null,
+      case: ref.case_index, case_walk: JSON.stringify([question, study, design, nextRank]),
+      above: href("study", { ...from, cursor: samePage ? from.cursor : cursor }),
+    };
+  }
+  const [previous, next] = await Promise.all([beside(-1, page.previous), beside(1, page.next)]);
+  return { rank, failures: page.total, previous, next };
+}

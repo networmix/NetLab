@@ -609,7 +609,33 @@ def _base_rows(
                 "affected": _affected(causes),
                 "weight": Reading(weight),
                 **(
-                    {"causes": sorted(causes, key=_key)}
+                    {
+                        "causes": sorted(causes, key=_key),
+                        "failed_set": sorted(
+                            {
+                                _key([cause["effect"], kind, member])
+                                for key, cause in combination.items()
+                                for group in (row.failure_groups.get(key, {}),)
+                                for kind, members in (
+                                    ("node", group.get("nodes", ())),
+                                    ("wire", group.get("wires", ())),
+                                    (
+                                        "element",
+                                        ()
+                                        if group.get("nodes") or group.get("wires")
+                                        else (cause,),
+                                    ),
+                                )
+                                for member in members
+                            }
+                        ),
+                        "name": " + ".join(
+                            caption(row.failure_groups[key])
+                            if key in row.failure_groups
+                            else cause_label(cause)
+                            for key, cause in sorted(combination.items())
+                        ),
+                    }
                     if table == "case_summary"
                     else {}
                 ),
@@ -1682,7 +1708,7 @@ def table_view(
     """
     study.verify(snapshot)
     snapshot = study.snapshot
-    if table in {"case_summary", "demand_summary"}:
+    if table in {"case_summary", "demand_summary", "equipment_summary"}:
         from ._screen_study_tables import study_table
 
         if group_by or pivot is not None or value is not None or load_ref is not None:

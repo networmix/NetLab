@@ -125,7 +125,7 @@ test("study names the saved file and revision in its request", async () => {
     visit.record = { kind, id: "saved", revision: "checked" };
     const { show } = mounts.get("study")(new Node("section"), { href: () => "#" });
     await assert.rejects(show({ record: `example.${kind}.json` }, visit), stop);
-    assert.deepEqual(calls, [["/screens/variants", target]]);
+    assert.deepEqual(calls, [["/screens/variants", { ...target, use_study_question: true, cost_normalization: "total" }]]);
   }
 });
 
