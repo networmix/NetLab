@@ -3,6 +3,15 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from ._diff import diff
+from ._recovery import (
+    NextHop,
+    Recovery,
+    RecoveryStep,
+    Route,
+    RouteTunnel,
+    RoutingChange,
+)
+from ._run_course import ConvergencePeriod, DirectionPeak, TrafficPeriod
 from .artifacts import _capture_installation
 from .jobs import JobEvent, ModelJob, run_jobs
 from .metrics.model import StaticStudy
@@ -54,7 +63,9 @@ except PackageNotFoundError:
 __all__ = [
     "Batch",
     "Case",
+    "ConvergencePeriod",
     "Delay",
+    "DirectionPeak",
     "InputError",
     "Issue",
     "JobEvent",
@@ -64,11 +75,17 @@ __all__ = [
     "LoadPeriod",
     "LoadReading",
     "ModelJob",
+    "NextHop",
     "Outcome",
     "Pair",
     "Place",
     "PublicationError",
     "Quantity",
+    "Recovery",
+    "RecoveryStep",
+    "Route",
+    "RouteTunnel",
+    "RoutingChange",
     "Run",
     "StaticSelection",
     "StaticStudy",
@@ -82,6 +99,7 @@ __all__ = [
     "TimeRun",
     "TimeSelection",
     "TimeStudy",
+    "TrafficPeriod",
     "Topology",
     "__version__",
     "builtin_steps",
