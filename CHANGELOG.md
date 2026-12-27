@@ -2,339 +2,201 @@
 
 ## [0.12.0] - YYYY-MM-DD
 
-NetLab now answers three kinds of questions that 0.11.0 could not ask: how often a
-network loses traffic when the demand forecast is wrong, what happens while work,
-automation and staged releases change the network, and what differs between two
-saved runs. Update with `python -m pip install -U 'netlab[sim]'`. Some models need
-edits, each run is saved to a new directory, and time questions with
-`random_failures` can draw other failures for the same `seed`.
+The local workspace is new: you can draw a network or generate it in steps, ask
+questions about it and follow each answer to one link in one failure. NetLab also
+answers three kinds of questions that 0.11.0 could not: how often a network loses
+traffic when the demand forecast is wrong, what happens while work, automation and
+staged releases change the network, and what differs between two saved runs.
+
+Update with `python -m pip install -U 'netlab[sim]'`. Some models need edits, records
+and plans of 0.11.0 do not open, and each run is saved to a new directory. Time
+questions with `random_failures` can draw other failures for the same `seed`.
 
 ### Changed
 
-- **Case and Run maps**. The workspace reads the results before drawing the checked
-  network. It keeps the layer controls and offers **Draw anyway** when a drawing exceeds
-  its limit. Cities have their full names, as on the Model page, and the points on the
-  roads between them are small. The heading and the tables of a case call a node by
-  the city where it stands too, such as `Atlanta, GA: pop[1]`, with its address in the
-  tooltip, and a search finds it by either. A node keeps its address where two cities
-  share a name or the record does not say where it stands. `record_map()` has these
-  names. `RunExplorer.record_map()` gives the compact map,
-  `record_links()` gives pages of links, and `failure_moment(list_nodes=True)` includes
-  the matching leaf names.
-- **Model and Study**. Model previews give the straight length of a new cable,
-  the rated capacity of wires carried in full, and the counts in an imported
-  list. Study responses give cumulative case shares and run counts, with exact
-  values for editable limits.
-- **Study distribution compatibility**. Points in `distribution.series` from
-  `netlab.views` and `netlab screens study` no longer have `at_or_above` and
-  `above`. Use `curve_share` for the cumulative share in the direction named
-  by `distribution.curve` and `weight` for the weight at the point's value.
-- **Recorded run status**. `RunExplorer.record_status()` reads the run status and
-  its diagnostics without loading the network view. `RunExplorer.failures()` and
-  `screen_summary()` include the same `notice`. When the record has a notice and
-  lacks a model or question outcomes, `failures()` returns the notice and an empty
-  list of failures.
-- **Recorded inputs**. Results, Study and Case show which input files have
-  changed since the calculation. A comparison is available when the record
-  preserves the exact source text.
-- `netlab.metrics.model.mean_delivery` returns a `Quantity` with the study's
-  rate unit and its exact weighted mean in `.amount`.
+#### Installation, files and models
 
-- **Run**. Read the loss chart and event volumes over whole convergence periods.
-  The breakdown by failed elements, AS, nodes or demands follows the time selection.
-  Select a participant to focus the chart and event volumes on its traffic.
-  The map shows measured lost volume for the same selection.
-  Returning from a case restores the interval and marks its instant on the
-  chart and in the event list. Loss for an interval requires measured traffic.
-- A time selection can keep the changes to forwarding tables and their recovery
-  steps with `TimeSelection(recovery=True)`. The record checks this evidence
-  when read.
-
-- Python can read a node's forwarding table at an instant, the traffic and
-  loss before and after each convergence, and the peak direction in the
-  selected loads. `Run.loads_of(case)` can also recover omitted loads from a
-  checked static case. Maintenance metrics give the peak of simultaneous work.
-- Results opens timed runs on a loss chart with exact lost volumes for each
-  period. The event links open Case at the recorded instant. Maintenance shows
-  simultaneous work, rollout stages and what work waited for.
-- **Tables**. The Results workspace opens paged study tables with sorting,
-  grouping and pivots by every study axis. The CSV follows the same selection.
-  A grouped value and the total in its source rows use the same runs. Links from
-  Demands preserve the selected demand and failure group in Case.
-  Opening a grouped value keeps a matching filter once.
-  Totals state how their values are combined and which weights they use.
-  Missing results identify the location searched for each record and explain why
-  it could not be opened or is still being read.
-  Link loads compares the recorded traffic and open capacity by case and
-  direction. Group by Link to see the highest recorded load. Missing load
-  readings appear as Not recorded in the table and CSV. Partial aggregates
-  give their count of recorded values. Numeric filters require matching
-  units, and a mixed-unit CSV gives the unit of each value. The maximum
-  utilization names its case and direction.
-- **Model preview** uses checked project paths for drawing sources, regardless
-  of the order in which the user grants access to the libraries.
-- **Maps**. Geographic views and their JSON use spherical Mercator. Routes
-  follow great-circle arcs, split at the map seam, and the scale bar follows
-  the latitude at the center of the visible map. Nearby nodes in a group
-  have a spherical center independent of their names. Model uses the same
-  place points on the map and for straight cable length.
-- The map of a model lists nodes without coordinates beside it and says how many
-  links it cannot draw. It never puts such a node at an estimated point.
-- The cross of a failed link stands above its nodes and can be selected there, and
-  the cross where the path of a demand is lost stands above them too. The count of
-  failed links stands beside such a line. A diagram becomes higher, and scrolls,
-  where its nodes would cover each other; where that does not part them, they stand
-  in rows. What you select beside a drawing is brought into sight: a map moves, and
-  comes closer to a link between near nodes.
-- Under a low map its credit and its buttons have a row of their own. Before, on a
-  phone, they covered marks and took their clicks. On a higher map the names of the
-  nodes keep clear of them.
-- A model file over 2 MiB opens at once with its size, is checked as it is and can
-  be run. Before, one with an error did not open, and after a visit to another
-  page an empty editor stood under its name. When another program changes the
-  file, Model checks it again before it can be run.
-- A change to one value of a comparison keeps the type of the others. Before, `'10'`
-  became a number, `'007'` became 7, and `'a,b'` became two values.
-- **Study workspace**: opening plans and reading study views reuses a bounded
-  pool of local readers. A reader that fails or exceeds a limit is discarded.
-
-- `losses` also accepts a recorded time run and a half-open window. It reports
-  loss volumes and durations by traffic, failure or convergence period.
-
-- A time selection can keep the changes to forwarding tables and their recovery
-  steps with `TimeSelection(recovery=True)`. The record checks this evidence
-  when read.
-
-- Python can read a node's forwarding table at an instant, the traffic and
-  loss before and after each convergence, and the peak direction in the
-  selected loads. `Run.loads_of(case)` can also recover omitted loads from a
-  checked static case. Maintenance metrics give the peak of simultaneous work.
-- `RunExplorer.failures`, `failure` and `failure_moment` list the failures of a run
-  with the loss during and after convergence, and give the loads, the paths and the FIB
-  of a node at any time of one failure. What a run did not record is `None` and is
-  never taken from another answer. See
-  [List failures](docs/python.md#list-failures-and-follow-one-over-time).
-- `RunExplorer.failure` and `failure_moment` also open the network without failures at the
-  largest scale of a `max_scale` question, with its loads and the boundary that holds it.
-  A scale has a `text` with as many digits as tell it from the next step of the search,
-  which does not fit, and Case, Growth, Results and Tables show it.
-  Results, Growth and Tables lead to this network, and its map marks the links of the
-  boundary.
-- Case says why a failure without a simulation over time loses traffic, how much the
-  failure counts among all of its question, and which other failures lose as much.
-- A question with drawn demand lists its draws on Results and Case, and not failures. A
-  draw has its number, its traffic against the mean demand and, if the question also has
-  failures, what failed in it. `RunExplorer.failures` gives them as `draw`, and `failure`
-  as `demand_factors`. A replayed table and maintenance say what is out of service, and
-  Run names each run by its place in the list.
-- A run over time joins the failures of a placement only if both questions offer the same
-  by their definitions, and it joins every placement that does. Equal totals of other
-  demands, seeds or times joined them before, and Case then showed the loss of another
-  question. The placement keeps its own loss, and
-  the loss at the end of the simulation, `simulated`, stands beside it with its `interval`.
-  **Simulate** is offered unless `failure_over_time` refuses the placement with the rule
-  `no-time-question`. If the model lacks a time, it is offered and names the time. A case
-  is also found by its title.
-- Case finds any node, place, link, cable or demand of the network. A place lists its
-  nodes, a link its cables, and a cable the links that it carries.
-  `RunExplorer.failure_demands` finds the demands.
-- A failed link that has others beside it is shown with its own name, on Results and Case
-  and in `RunExplorer.failures`, where `parallel` marks it. A case opened from Study or
-  Tables leads back to the place it was opened from.
-- **Simulate** on the page of a case without a run over time shows the question that
-  it adds to the model. If the model lacks a time of the simulation, the dialog has
-  the form of times from the page of the model. Each value there says whether it is an
-  example, from the model or entered. A value that nobody changes is not written, so an
-  expression such as `$wait` stays. The dialog lists every line that the file on disk
-  will lose or get. When
-  NetLab-Sim has checked the question in the text that will be saved, it saves the
-  model after consent, runs it and opens the failure before, during and after
-  convergence with the forwarding tables. Undo restores the text.
-  Before saving or starting, the dialog compares the recorded model and the whole study
-  with the chosen inputs. The dialog shows the number and a few names of elements
-  that share the same field change and lists distinct changes separately. The run
-  reuses the recorded libraries and external results, and the dialog names any
-  missing inputs.
-- `netlab.study_changes` compares saved row definitions and settings such as
-  `baseline` and `outputs` with a current `StudyFile`. The result names changed
-  axes and default variables. Use `netlab_model.changes` on the effective models
-  to compare the network and demands.
-- **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
-  to `model: random_hose` and rename the optional `hose` settings block to
-  `random_hose`. Each sample draws one symmetric matrix. The same seed and
-  settings give the same matrices as before.
 - **Installation**: **BREAKING** Require `ngraph>=0.30.0,<0.31`,
   `netlab-model>=0.5.0,<0.6` and `netlab-topogen>=0.11.0,<0.12`. The `sim` extra
   requires `netlab-sim[model]>=0.4.0,<0.5`. `pip install -U netlab` without the
   extra keeps an installed NetLab-Sim 0.3.0. Time questions are then refused with
   the command that updates it.
+- **Saved records and plans**: **BREAKING** Records, plans and answers of 0.11.0 do not
+  open. Only the new formats do: `netlab-run/8`, `netlab-plan/4` and
+  `netlab-answers/8`. Run the models and studies again.
+- **Where results go**: **BREAKING** Without `--output-dir`, `netlab run` and
+  `netlab build` save to a new directory such as `results/fabric-1` and print its
+  name. Before, they wrote to the current directory and replaced earlier files. A
+  given `--output-dir` must not hold a record or plan with the same name.
 - **Model files**: **BREAKING** Maintenance plans with `drain`, `limits` or a single
   name in `gate`, `mitigation_time`, and a map in `max_loss` or `max_delay` are
   refused. The [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md)
   give the new form of each.
-- **Saved records and plans**: **BREAKING** Records, plans and answers of 0.11.0 do not
-  open. Only the new formats do: `netlab-run/8`, `netlab-plan/4` and
-  `netlab-answers/8`. Run the models and studies again.
+- **Traffic recipes**: **BREAKING** In the `traffic` step, change `model: hose`
+  to `model: random_hose` and rename the optional `hose` settings block to
+  `random_hose`. Each sample draws one symmetric matrix. The same seed and
+  settings give the same matrices as before.
+
+#### Answers that can differ from 0.11.0
+
+- **`centralized_te` meshes**: **BREAKING** A controller now lays the LSPs of all meshes
+  of a priority one at a time, on what the LSPs before them leave of each link. An LSP
+  whose share fits on no path is planned with less. Before, all LSPs of a demand had one
+  size, and meshes of one priority did not see each other. Loads, losses and verdicts of
+  models with such meshes change. See [how a controller lays
+  LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
+- **Meshes in placements**: what a demand loses after a failure can change by a unit of
+  `resolution` for each LSP, also with `admission: controlled`, and so can a verdict. See
+  [how demands share the LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps).
+- **Meshes over BGP**: a placement or maximum scale whose demands all belong to meshes is
+  refused in a domain with `routing: bgp`. Before, it was answered with LSPs across all AS
+  numbers and could show loss where there is none. Ask a `loss_over_time` question.
 - **Meshes in time questions**: **BREAKING** Before and after a failure, a run now settles
   at the rates that a placement question gives. In 0.11.0 the two could differ, mostly
   by a unit of `resolution` for a demand and by more in two cases: demands of a mesh with
   the same ends all began with its first LSP, and the controller did not see traffic
   beside the meshes and placed LSPs on links that older traffic had filled. Records and
   answers name the LSPs of a tunnel in `lsps`, in place of `weight`.
-- **`centralized_te` meshes**: **BREAKING** a controller now lays the LSPs of all meshes
-  of a priority one at a time, on what the LSPs before them leave of each link. An LSP
-  whose share fits on no path is planned with less. Before, all LSPs of a demand had one
-  size, and meshes of one priority did not see each other. Loads, losses and verdicts of
-  models with such meshes change. See [how a controller lays
-  LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
+- **Tunnels in a temporary loop**: **BREAKING** Loss and downtime of time questions with a
+  mesh could be too low, down to zero, or too high in 0.11.0 if traffic turned back while
+  routers installed new tables. Run such questions again.
 - **Links that lose traffic for each other**: if demands cross full links in opposite
   orders, a time question now settles at the rates of a placement question or is refused
   as well. In 0.11.0 the two could differ. A refusal names the priority, the links and,
   in a time question, the moment. See [sharing within a
   priority](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#sharing-within-a-priority).
-- **Meshes in placements**: what a demand loses after a failure can change by a unit of
-  `resolution` for each LSP, also with `admission: controlled`, and so can a verdict. See
-  [how demands share the LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-demands-share-the-lsps).
-- **Tunnels in a temporary loop**: **BREAKING** Loss and downtime of time questions with a
-  mesh could be too low, down to zero, or too high in 0.11.0 if traffic turned back while
-  routers installed new tables. Run such questions again.
 - **Random failures in time**: **BREAKING** A `loss_over_time` question with
   `random_failures` can give other numbers for the same `seed`. Run both sides of a
   comparison again. If a rule stated random failures and no question stated
   `random_failures` itself, those failures had no effect. They now run. A `gate`
   question with `iterations` has draws of its own.
-- **Where results go**: **BREAKING** Without `--output-dir`, `netlab run` and
-  `netlab build` save to a new directory such as `results/fabric-1` and print its
-  name. Before, they wrote to the current directory and replaced earlier files. A
-  given `--output-dir` must not hold a record or plan with the same name.
-- **Study without metrics**: every file that declares a study leaves a plan, from the
-  command line, Python and the workspace. Before, a study without metrics left only its
-  records. Its folder now opens as a study, `compare` says that it needs a report with
-  metrics, and `netlab diff` says if the plan of such a study is missing.
-- **Interrupted studies**: the plan of a study is saved before its first record and kept up
-  to date, so a cancelled, interrupted or killed study opens with the runs that it has.
-  Before, only the records were left. In Python pass `plan_path` to `run_jobs`. See
-  [finish an interrupted study](docs/study_plan.md#finish-an-interrupted-study).
-- **One seed and one question of a study**: Study can show the runs of one seed on every
-  tab, and Distribution draws the single seeds as thin lines. If a study or a single
-  record answers several questions, Distribution and Loss show the chosen one. Before, a
-  record with two placement questions showed neither. A question over drawn demand can
-  be chosen beside one under failures, and Study of a single record no longer adds the
-  records opened before it. In Python these are `seed_keys`,
-  `question` and `failures` of `variants_view`.
-- **The answer in words**: Results gives the answer of every question as `netlab run`
-  prints it, by failure set and maintenance state, above the links to its cases. The
-  verdict names each limit that some case breaks, also in `netlab run`, and a question
-  with `max_delay` states the traffic in time for a single case too. Case starts with
-  the limits of the question, what the case has beside each, and the demands that arrive
-  too late. A limit is written in full, and a limit of the delay says which share of the
-  traffic has to arrive within it. In Python these are `limits` and `late` of `RunExplorer.failure`,
-  and `text` and `studies` of the questions in `failures`.
-- **Results of a plan**: the page lists the rows of the plan with their states. Before, it
-  listed the runs that were opened in the session, or none.
-- **Limits on the Study screen**: a limit speaks of draws only where failures or demand were
-  drawn, and of cases elsewhere. Before, it said `Draws delivering < 90%` everywhere.
-- **`overwrite` in Python**: **BREAKING** `run_jobs` and `write_plan` no longer
-  replace existing files. Pass `overwrite=True` to replace them.
-- **Settings of a run in Python**: **BREAKING** `run` and `ModelJob` take
-  `StaticSelection` and `TimeSelection`, no longer the `Outputs` of NetGraph and
-  NetLab-Sim.
-- **Removed from Python**: **BREAKING** `StudyPlan.source_paths` is gone. Keep the paths
-  of your inputs and pass them as `inputs` to `preview` or `run_jobs`. In place of
-  `netlab.metrics.paired.normalize_pair`, call `paired_effect` of the same module with
-  the same arguments. It returns the effect and the reasons why there is none, and
-  keeps exact fractions: the ratio of 3 to 2 is `Fraction(3, 2)`, not `1.5`.
 - **Probabilities of failures**: **BREAKING** `build_failure_policies` could write a
   weight that the model reads as a slightly different number. It now keeps the exact
   one. Build such policies again. Their draws can differ for the same `seed`.
-- **Browser**: the workspace needs a browser that can import JSON modules, which
-  Chrome does from version 123, Firefox from 138 and Safari from 17.2.
-- **Workspace editing**: Save keeps a draft with model errors and shows its
-  check.
-- **Workspace calculations**: startup options set solve and build deadlines
-  and how many rows may run at once. Each row has a memory budget of 3 GiB.
-  A calculation can run selected questions of one saved model and publish a
-  record that opens with `netlab inspect`.
-- **Limits by class in Python**: **BREAKING** `Outcome.violations`, `Delay` and
-  `targets` of a case view give the place of a limit in its list as `key`, and what it
-  selects as `demands`. Write `Delay(key=0, demands="gold", limit=limit)` for
-  `Delay("gold", limit)`. Text and screens name the selection as the model writes it,
-  such as `priority <= 1`.
+- **Groups that fail through a member**: answers with `expand_groups: true` can change.
+  See the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **Load of a link after a partial failure**: **BREAKING** If a failure takes some
+  circuits of a link, `utilization` in load rows divides by the capacity left, as
+  `max_utilization` does, and its `basis` is `in_force` instead of `configured`. Before,
+  a link that broke the limit at 100% could read 50%. Rows give both capacities.
 - **Maintenance gates look ahead**: before work starts, a `gate` checks the whole time
   that it will affect the network, with the demand and the outages known by then.
   Before, it checked only the moment of the start. Work that would do harm later now
   waits. A gate no longer holds work that changes nothing because its element is already
   down, or that another start at the same instant makes safe. Other limits can still
   delay it.
-- **Groups that fail through a member**: answers with `expand_groups: true` can change.
-  See the [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
-- **Load of a link after a partial failure**: **BREAKING** if a failure takes some
-  circuits of a link, `utilization` in load rows divides by the capacity left, as
-  `max_utilization` does, and its `basis` is `in_force` instead of `configured`. Before,
-  a link that broke the limit at 100% could read 50%. Rows give both capacities.
-- **Load of several domains and meshes**: the color and share of a link on the Case
-  screen count all traffic on it. Before, only the largest part counted.
-- **Path stretch on the Study screen**: the p99 of a variant is the median over the cases
-  that deliver traffic, by weight, and then over the points, as `latency_stretch` and
-  `netlab compare` have it. Before, the screen showed a mean, which could differ.
+
+#### Studies and text
+
+- **Tests only for declared effects**: **BREAKING** An effect or a claim that no plan
+  declared before the run has its estimate, without an interval or a `p`. A ratio in the
+  table of **Study** has no interval either. The claims below the table keep theirs.
+- **Study without metrics**: every file that declares a study leaves a plan, from the
+  command line, Python and the workspace, and its folder opens as a study. Before, a study
+  without metrics left only its records.
+- **Interrupted studies**: the plan of a study is saved before its first record and kept up
+  to date, so a cancelled or killed study opens with the runs that it has. Before, only the
+  records were left. In Python pass `plan_path` to `run_jobs`. See [finish an interrupted
+  study](docs/study_plan.md#finish-an-interrupted-study).
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
+- **`BW@90` and `BAC`** are described as shares of the failures that a question asks
+  about and not of time, also in a line below the table of `netlab compare`. They also
+  count the traffic of a failed site, which `max_loss` excuses. See [bandwidth at an
+  availability level](metrics.md#bandwidth-at-an-availability-level).
 - **Units and times in text**: a lost volume reads `24 Gb` everywhere, not
   `24 Gb/s·s`, and a time of ten minutes or more reads `3 d 1 h 30 min`. The text also
   says how long traffic was lost. `--json` and Python keep the units of the model.
 - **Rounded numbers**: a value and its limit, or two values that are compared, get as
   many digits as it takes to tell them apart. Before, a confidence level of 99.999% read
-  `100%`. The Case screen now rounds long numbers of a time run, which it used to show
-  in full, as in `about 15.3691223788 Gb`.
+  `100%`.
 - **Name of a time metric**: tables call `time_metrics.largest_convergence`
   `latest start of stable forwarding`. In a run with maintenance it is usually the
   end of the last task and says nothing about how fast routes converge.
 
+#### Workspace
+
+- **New pages**: **Model** takes the place of the text editor with its preview, **Run** in
+  the header that of the batch panel, and **Results** opens a record or a plan. Study, Case
+  and Tables have been rebuilt, and Run is a new page for one run over time. The
+  [guide](ui/README.md) and **Help** in the header explain them. The attributes
+  `data-preview-state`, `data-source-id` and the others that 0.11.0 described for browser
+  automation are gone.
+- **Browser**: the workspace needs a browser that can import JSON modules, which
+  Chrome does from version 123, Firefox from 138 and Safari from 17.2.
+- **Limits of a calculation**: a study can have more than 32 rows, and the deadline of 180
+  seconds for all of them is gone. `--solve-seconds` and `--build-seconds` raise the
+  deadlines of a row, and `--rows-at-once` runs up to six rows together, each with a memory
+  budget of 3 GiB. **Run options** selects the questions to run.
+- **Save** keeps a draft with errors. Before, it refused one.
+- **Models over 2 MiB** are checked and can be run without opening their text.
+- **Maps** use spherical Mercator, also in the JSON of the geographic views, in place of an
+  equal-area projection. Routes follow great-circle arcs, and the scale bar holds for the
+  latitude at the center of the map. The map of a model lists nodes without coordinates
+  beside it and never puts them at an estimated point.
+- **Names of generated links**: a link that a recipe made is shown by its two ends, or by
+  its full address if parallel links would otherwise look the same. Selections and filters
+  keep the full address.
+- **Single records in Study**: Study of a record shows only this record. Before, it added
+  the records opened before it.
+- **Path stretch in Study**: the p99 of a variant is the median over the cases that deliver
+  traffic, by weight, and then over the points, as `latency_stretch` and `netlab compare`
+  have it. Before, the screen showed a mean.
+- **Limits in Study**: a limit speaks of draws only where failures or demand were drawn,
+  and of cases elsewhere.
+- **Load of several domains and meshes**: the color and share of a link in Case count all
+  traffic on it. Before, only the largest part counted.
+
+#### Python
+
+- **`overwrite`**: **BREAKING** `run_jobs` and `write_plan` no longer
+  replace existing files. Pass `overwrite=True` to replace them.
+- **Settings of a run**: **BREAKING** `run` and `ModelJob` take
+  `StaticSelection` and `TimeSelection`, no longer the `Outputs` of NetGraph and
+  NetLab-Sim.
+- **Limits by class**: **BREAKING** `Outcome.violations`, `Delay` and
+  `targets` of a case view give the place of a limit in its list as `key`, and what it
+  selects as `demands`. Write `Delay(key=0, demands="gold", limit=limit)` for
+  `Delay("gold", limit)`. Text and screens name the selection as the model writes it,
+  such as `priority <= 1`.
+- **Points of a distribution**: **BREAKING** Points in `distribution.series` from
+  `netlab.views` and `netlab screens study` no longer have `at_or_above` and `above`. Use
+  `curve_share` for the cumulative share in the direction that `distribution.curve` names,
+  and `weight` for the weight at the value of the point.
+- **Removed**: **BREAKING** `StudyPlan.source_paths` is gone. Keep the paths
+  of your inputs and pass them as `inputs` to `preview` or `run_jobs`. In place of
+  `netlab.metrics.paired.normalize_pair`, call `paired_effect` of the same module with
+  the same arguments. It returns the effect and the reasons why there is none, and
+  keeps exact fractions: the ratio of 3 to 2 is `Fraction(3, 2)`, not `1.5`.
+
 ### Added
 
-- The link-list import API gives the detected format, nearby groups of nodes,
-  their spherical centers and missing measurements. The preview facts API
-  counts and lists wires carried over a cable or route, and
-  `Topology.wires_partly_over` selects those with circuits elsewhere. The recipe catalog
-  gives the top-level option names and file options declared by TopoGen.
+#### Questions, models and recipes
 
-- `failure_over_time` prepares a time question for one static failure at time
-  zero, preserves the placement's written demand selection, and lists the timing
-  facts and any required SPF delay. `check_failure_over_time` checks the
-  proposal, new or existing, in NetLab-Sim before an edited model is saved.
-  See [time runs](docs/time_runs.md#follow-a-static-failure-over-time).
-
-- **Report of a running study**: the `published` event of `run_jobs` has the `report` of
-  the study with the questions that its metrics read.
-- Check offered traffic, maximum component power and platform capacity with
-  `netlab.warnings`. The same warnings appear in the CLI, saved runs and preview.
-- The local UI reads CSV, text or GML link lists into a draft. It identifies
-  missing link capacities and node coordinates and reports invalid rows by line.
-
-- `netlab.cable_routes` suggests ways over laid cables between two places and
-  reports their shared cables and length evidence.
-- **Refused records**: `RecordError.issue` says in a code whether a file is a record of
-  another format, a damaged one or no record. See [saved
-  records](docs/python.md#run-model-jobs-in-python).
-- `Case.removed` has what a case takes from the network, to compare cases without the
-  names of their failures. `Case.fullest` has the fullest direction with its exact load.
-- `read_study` checks saved study publications and keeps missing, foreign and
-  damaged rows with their reasons. `compare` can use the available pairs.
-- **Model page**: draw a network on a map or as a diagram, and edit every part
-  of a model from its outline, the drawing, one page with all settings or the text. Each
-  change keeps the comments and the order of the file. All variants of a study are built
-  after a change, and the ones that NetLab refuses are marked. **Save** writes the text at
-  once, also while the model is being checked or when NetLab refuses it.
-  While a run goes on, **Save** is refused, because the run still reads its files.
-- **Map from Census data** on the Model page: the step `geography_from_census` has all its
-  settings there. **Build the map** starts its build, shows the step it has reached and can
-  be stopped. Later checks use the map until its settings change. In `netlab ui` this build
-  has up to 600 seconds and 12 GiB, also in a run.
-- `netlab.views.short_elements` lists cables that are shorter than the distance between
-  their ends.
-- Draw a model, topology or case through `topology_view`, with domain membership,
-  effective units and source places.
-
+- **Risk of a wrong forecast**: a placement with uncertain demand says in what share
+  of the draws the network loses traffic, how much it loses, for each `priority` too if
+  there are several, and how often each limit is broken. The same numbers are in
+  `--json`, `placement_losses` in Python, the study metric `draw_losses` and on the
+  Study screen. `significance` adds confidence intervals. Such questions have no `BAC` and
+  `BW@`, and `cost_power` prices only the delivery of the healthy network. See
+  [Plan for a forecast that can be wrong](docs/uncertain_demand.md).
+- **Losses of listed failures**: `draw_losses` and `placement_losses` also read a
+  question without `iterations`, such as one that fails each link in turn, and count its
+  cases by their exact chances. In Python such a chance is a `CaseShare`, which has no
+  number of draws. `worst_lost_ratio` is the greatest share of the demand that is lost in
+  one case or draw. See [Verdicts in a model
+  study](metrics.md#verdicts-in-a-model-study).
+- **Plans below the demand**: if a run keeps the plans of meshes with
+  `StaticSelection(plan=True)`, its summary names the case and the demand whose LSPs miss
+  the most bandwidth, and `case.lsp_plans` has all of them. `pair_requested` and
+  `pair_planned` give the totals for all demands on the pair. Without the plans, the
+  summary of a question with meshes says that they were not recorded. See [the summary of a
+  run](docs/python.md#read-the-summary-of-a-run).
+- **Warnings about quantities**: `netlab check`, `run` and the workspace also warn about
+  offered traffic, power of components and capacity of platforms that look like a slip. In
+  Python `netlab.warnings` gives all warnings of a model.
+- **Recipe step `augment`**: raises the capacity of chosen links. The run keeps their
+  capacity before and after.
 - **Assumption of `sizing`**: the run record keeps `assumptions` of the step, which says
   how the traffic of a city was divided over its PoPs. If a later step of the recipe
   adds a controller and the division is not stated, `check`, `preview` and `run` refuse
@@ -343,53 +205,42 @@ edits, each run is saved to a new directory, and time questions with
   leave out names that a row does not have. The run record lists them in `unused_names`
   of the step, and `netlab check` warns about a name that was left out in every row. See
   [Check a source before running](docs/cli.md#check-a-source-before-running).
-- **Recipe preview**: `preview` can build through a selected step, reuse
-  verified completed steps, report progress and cancel a running build.
-  An explicit bounded preview can prepare Census geography for later checks.
-  See [Build a recipe prefix and resume it](docs/python.md#build-a-recipe-prefix-and-resume-it).
-- **Plans below the demand**: if a run keeps the plans of meshes with
-  `StaticSelection(plan=True)`, its summary names the case and the demand whose LSPs miss
-  the most bandwidth, and `case.lsp_plans` has all of them. `pair_requested` and
-  `pair_planned` give the totals for all demands on the pair. Without the plans, the
-  summary of a question with meshes says that they were not recorded. See [the summary of a
-  run](docs/python.md#read-the-summary-of-a-run).
-- `run_jobs(previous=…)` reuses checked answers after component price and
-  power changes when the prepared model and installed producers give the same
-  inputs to the questions. Saved studies open using the records beside their plan.
-- **Risk of a wrong forecast**: a placement with uncertain demand says in what share
-  of the draws the network loses traffic, how much it loses, for each `priority` too if
-  there are several, and how often each limit is broken. The same numbers are in
-  `--json`, `placement_losses` in Python, the study metric `draw_losses` and on the
-  Study screen.
-  `significance` adds confidence intervals. Such questions have no `BAC` and `BW@`, and
-  `cost_power` prices only the delivery of the healthy network. See
-  [Plan for a forecast that can be wrong](docs/uncertain_demand.md).
-- **Losses of listed failures**: `draw_losses` and `placement_losses` also read a
-  question without `iterations`, such as one that fails each link in turn, and count its
-  cases by their exact chances. In Python such a chance is a `CaseShare`, which has no
-  number of draws, and `run` and `inspect` print it. `worst_lost_ratio` is the greatest share of the demand
-  that is lost in one case or draw. See [Verdicts in a model
-  study](metrics.md#verdicts-in-a-model-study).
+- **Modelling patterns**: a [page](docs/patterns.md) with complete models for a service
+  at two sites, a service that needs a data centre, and the operators' access during
+  an outage.
+
+#### Studies and comparisons
+
 - **`netlab diff`**: compares two result directories or two run records after an edit.
   It says which inputs changed, matches the rows and gives the change in each answer,
   or the reason why two answers cannot be subtracted. In Python it is `diff`. See
   [Compare two runs after an edit](docs/cli.md#compare-two-runs-after-an-edit).
-- **Outline of the world**: `netlab.views.world_outline` gives the land and the states
-  that NetLab draws under a network to a program that draws a map of its own. See
-  [The network by site](docs/python.md#the-network-by-site).
-- **Variants side by side**: `netlab.views.variants_view` gives the medians and effects of
-  `compare`, the curve of the available bandwidth and the loss by failed elements for each
-  variant of a study, and can set a second run beside it, also one with other units. See
-  [Read Study, Tables and Case](docs/python.md#read-study-tables-and-case).
 - **What extra capacity buys**: `run`, `compare` and the Study screen give the added
   CAPEX of a variant, the scale and mean delivery that it adds, and the price of each
   unit. A variant without a price says why. See
   [What extra capacity buys](docs/studies.md#what-extra-capacity-buys).
-- **Maintenance, health and automation in time runs**: the answer has a schedule of
+- **Study metrics for work**: `maintenance`, `health`, `campaigns` and `finish_by`
+  compare variants. Name the plan, policy, campaign or field if the question has
+  several.
+- **Reuse of answers**: `run_jobs(previous=…)` takes over checked answers after a change of
+  component prices or power, if the prepared model and the installed packages give the
+  questions the same inputs.
+
+#### Runs over time
+
+- **Failure of a static answer over time**: **Simulate** in Case follows one failure of a
+  placement through detection, new routes and their installation. In Python
+  `failure_over_time` prepares the question and `check_failure_over_time` checks it in
+  NetLab-Sim before the model is saved. See [follow a static failure over
+  time](docs/time_runs.md#follow-a-static-failure-over-time).
+- **Steps of the recovery**: with `TimeSelection(recovery=True)` a record keeps the changes
+  to forwarding tables and the steps that led to them. Python reads from it the table of a
+  node at an instant, and the traffic and loss before and after each convergence.
+- **Maintenance, health and automation**: the answer has a schedule of
   the work, with what each task waited for. It says when groups were unhealthy and
-  what automation drained. The Case screen draws lost traffic, failures, health,
-  drains and work on one time axis. See
-  [Follow work, health and automation](docs/time_runs.md#follow-work-health-and-automation).
+  what automation drained, and the workspace shows this on one time axis with the lost
+  traffic. See [Follow work, health and
+  automation](docs/time_runs.md#follow-work-health-and-automation).
 - **Staged releases**: the answer gives the stages of each campaign, the targets it
   affected, how it ended and how many targets had each value over time. This covers
   software versions, link capacity and any other field that a campaign sets. See
@@ -397,114 +248,140 @@ edits, each run is saved to a new directory, and time questions with
 - **Deadline of the work**: with `finish_by`, the answer says whether all work ended
   in time, how late it was and in what share of the runs. See
   [Ask whether the work ends in time](docs/time_runs.md#ask-whether-the-work-ends-in-time).
-- **Study metrics for work**: `maintenance`, `health`, `campaigns` and `finish_by`
-  compare variants. Name the plan, policy, campaign or field if the question has
-  several.
 - **Demand that changes with time**: time runs follow it, and a `gate` checks each
   moment with its own demand, so work that would lose traffic by day waits for the
   night. `netlab run` leaves out the questions that only a gate can ask, and says so.
-- **Variants side by side in Python**: `compare` returns `metrics` with the median, all
-  points and the paired effect of each variant, and says which points are left out and
-  why. It also compares the rows of a study plan under another report, for example with
-  another baseline, and marks the result `post_hoc`. `netlab.metrics.catalog` lists the
-  readings with their labels and the direction that is better. See [Read the
-  result](docs/studies.md#read-the-result).
-- **Tests only for declared effects**: **BREAKING** an effect or a claim that no plan
-  declared before the run has its estimate, without an interval or a `p`. A ratio in the
-  table of **Study** has no interval either. The claims below the table keep theirs.
-- **Where the traffic is lost**: `losses` in Python divides the loss of a placement
-  study among the failed elements, the failure rules, the demands, the reasons, the ends
-  of the traffic or their AS numbers. Everything that takes part has the whole loss, with
-  the part that it has alone beside it. `Case.cause_weights` gives the exact weight of
-  each combination of causes behind a case. See [Divide the loss among failures and
+
+#### Workspace
+
+- **Model**: draw a network on a map or as a diagram, paste a list of links in CSV, text or
+  GML, or generate one in steps. Every part of a model can be edited from its outline, the
+  drawing, one page with all settings or the text, and each change keeps the comments and
+  the order of the file. All variants of a study are built after a change, and the ones that
+  NetLab refuses are marked. See [Make a model of your
+  own](ui/README.md#make-a-model-of-your-own).
+- **Map from Census data**: the step `geography_from_census` has all its settings on the
+  Model page. **Build the map** shows the step that it has reached and can be stopped, and
+  later checks use the map until its settings change. This build has up to 600 seconds and
+  12 GiB, also in a run.
+- **Results** gives the answer of every question as `netlab run` prints it, with each limit
+  that some case breaks, and lists the failures by the traffic that they lose. A question
+  with drawn demand lists its draws. For a plan, the page lists the rows with their states.
+- **Case** shows a failure before, during and after convergence, with the paths of a
+  demand and the forwarding table of a node at any recorded time. It says why traffic is
+  lost, which limits the case breaks, how much the failure counts and which others lose as
+  much, and finds any object of the network. The network without failures opens at the
+  largest scale of a `max_scale` question, with the links that hold it.
+- **Simulate** asks for the times that the model lacks, says of each value whether it is an
+  example, from the model or entered, and lists the lines of the file that will change
+  before it saves them. Undo restores the text.
+- **Run** has the lost traffic of a run over time and divides it by failed element, node, AS
+  or demand for the chosen interval. Maintenance shows the work, its stages and what it
+  waited for.
+- **Study** can show the runs of one seed on every tab, draw single seeds in Distribution,
+  choose one of several questions, and set a second run beside the first.
+- **Tables** pages through large studies, sets any axis of the study as columns and says
+  how each total was calculated and which readings or records are missing. **Link loads** has
+  the traffic and the open capacity of each direction in each case.
+- **Large networks**: Case and Run show their numbers before the drawing. A network that is
+  too large to draw has a table in its place, and **Draw anyway** draws it.
+- **Changed inputs**: Results, Study and Case show which input files have changed since the
+  calculation, with a comparison if the record has the text of the source.
+
+#### Python
+
+- **Where the traffic is lost**: `losses` divides the loss of a placement among the failed
+  elements, the failure rules, the demands, the reasons, the ends of the traffic or their AS
+  numbers. Everything that takes part has the whole loss, with the part that it has alone
+  beside it. It also reads a run over time, for the whole of it or a window, by traffic,
+  failure or convergence period. `Case.cause_weights` gives the exact weight of each
+  combination of causes behind a case. See [Divide the loss among failures and
   traffic](docs/python.md#divide-the-loss-among-failures-and-traffic).
-- **Capacity left in Python**: `case.open_capacities` gives it for each link direction,
-  under the keys of `case.loads`.
-- **Recipe step `augment`**: raises the capacity of chosen links. The run keeps their
-  capacity before and after.
-- **Modelling patterns**: a [page](docs/patterns.md) with complete models for a service
-  at two sites, a service that needs a data centre, and the operators' access during
-  an outage.
+- **Failures of a run**: `RunExplorer.failures`, `failure` and `failure_moment` list the
+  failures with the loss during and after convergence, and give the loads, the paths and the
+  forwarding table of a node at any time of one failure. What a run did not record is
+  `None`. `failure_demands`, `record_links`, `record_map` and `record_status` read large
+  records in parts. See [List
+  failures](docs/python.md#list-failures-and-follow-one-over-time).
+- **Results of `compare`**: `metrics` has the median, all points and the paired effect of
+  each variant, and says which points are left out and why. `compare` also takes the rows of
+  a study plan under another report, for example with another baseline, and marks the result
+  `post_hoc`. `netlab.metrics.catalog` lists the readings with their labels and the
+  direction that is better. See [Read the result](docs/studies.md#read-the-result).
+- **Variants side by side**: `netlab.views.variants_view` gives the medians and effects of
+  `compare`, the curve of the available bandwidth and the loss by failed elements for each
+  variant of a study, for all seeds or one. It can set a second run beside it, also one with
+  other units. See [Read Study, Tables and
+  Case](docs/python.md#read-study-tables-and-case).
+- **Studies with missing records**: `read_study` checks a saved study and keeps missing,
+  foreign and damaged rows with their reasons, and `compare` uses the pairs that there are.
+  `study_changes` compares the saved rows and settings of a study with its current file.
+- **Refused records**: `RecordError.issue` says in a code whether a file is a record of
+  another format, a damaged one or no record. See [saved
+  records](docs/python.md#run-model-jobs-in-python).
+- **Report of a running study**: the `published` event of `run_jobs` has the `report` of
+  the study with the questions that its metrics read.
+- **Recipe preview**: `preview` can build through a selected step, reuse completed steps,
+  report progress and cancel a running build. See [Build a recipe prefix and resume
+  it](docs/python.md#build-a-recipe-prefix-and-resume-it).
+- **Loads of a case**: `case.open_capacities` has the capacity left in each link direction,
+  under the keys of `case.loads`, and `case.fullest` the fullest direction. `Run.loads_of`
+  solves a static case again if the run did not keep its loads. `case.removed` has what the
+  case takes from the network.
+- **Cables**: `cable_routes` suggests ways over laid cables between two places, with the
+  cables that they share and the evidence for their length. `Topology.wires_partly_over`
+  selects the links with only some circuits over a cable, and
+  `netlab.views.short_elements` the cables that are shorter than the distance between
+  their ends.
+- **Drawings**: `topology_view` also takes a model or a case, and adds domains, units and
+  source places. `netlab.views.world_outline` gives the land and the states that NetLab draws
+  under a network. See [The network by
+  site](docs/python.md#the-network-by-site).
 
 ### Fixed
 
-- Generated links use their resolved endpoints in display names. Links keep
-  their full addresses in selections and filters. Parallel links use full
-  addresses when their shortened names would collide.
-- Results preserves the exact wording and case of answer lines and study headings.
-- The Census build limit follows the parsed recipe. Run uses the measured loss to
-  decide whether to request colors for its map.
-- Running and reading studies with exact averages of thousands of digits works
-  in the CLI and results screens. Exact JSON retains the full fraction.
-
-- Tables preserves why a reading is missing in groups and pivots. Case counts
-  exclude inapplicable readings and explain undefined values, including path
-  stretch when no traffic arrives. CSV includes the same reasons.
-
-- `netlab diff` names the damaged record or plan itself, not a temporary copy of it.
-
-- The new UI opens the file supplied to `netlab ui`. Input lists open for reading.
-
-- Pasting a link list detects CSV, text or GML when the form omits the format.
-
-- **Limits of draws on the Study screen**: if the records of a variant state other
-  limits, or for other demands, each limit now has a column of its own with the draws
-  that it judges. Their breaks were added up under the first limit.
-- **First opening of a large study**: the screens of a study showed no numbers until
-  nearly all records were read. They now show those of the records read so far.
-- **Variants with one label**: the number `20`, `20.0` and the text `"20"` in one axis
-  shared a name, and links from Study to Tables opened the wrong rows or none. The
-  screens now find a variant by its typed value and add the type where names coincide.
-- **`netlab diff` after a smaller grid**: the refusal of old records beside a new plan
-  names their files.
-- **Medians on the Study screen**: if a variant had no reading for a seed or a load,
-  each median used the points of its own variant, so the variants were compared on
-  different points. They now use the points that all variants have, as the text of a
-  study does, and the screen says how many it left out.
-- **Loads of a scale search in Python**: `netlab.run` with `StaticSelection(loads=True)`
-  left out the loads of a `max_scale` question. They are now those at the largest scale
-  found.
-- **LSP meshes over BGP**: a placement or maximum scale whose demands all belong to meshes
-  was answered in a domain with `routing: bgp`, with LSPs across all AS numbers, and
-  could show loss where there is none. It is now refused. Ask a `loss_over_time`
-  question.
+- **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
+  Python and the screens with an error. Text now rounds them, and `--json` has the whole
+  fraction.
 - **Many drawn failures**: 20,000 draws of `steady_state` failures over 4,811 cable
   segments are prepared in 2 s, before 69 s, and stay the same.
-- **`BW@90` and `BAC`** are now described as shares of the failures that a question asks
-  about and not of time, also in a line below the table of `netlab compare`. They also
-  count the traffic of a failed site, which `max_loss` excuses. See [bandwidth at an
-  availability level](metrics.md#bandwidth-at-an-availability-level).
-- **Messages that name the option**: `run --loads` without a time question and `inspect`
-  with `--case` or `--timeline` on a question of the other kind say which option to
-  change. `--max-rows 0` is refused before the run.
 - **Healthy network in a study**: if a failure set could cut something that no link
   uses, such as an empty duct, `alpha_star`, `delivered`, `bac` and `cost_power`
   were `not established`, and a comparison had no healthy load.
 - **Replay of a table recorded under a failure or drain**: such a replay was taken for
   the healthy network and read `healthy 0 of 10 Gb/s`. The summary now reads
   `worst 0 (lost 100%)`, `inspect` names what is out of service, and reports no longer
-  use the replay as the healthy reference. The Case and Tables screens said `No failure`
-  and gave 0 both for the loss without a path and for the loss for lack of capacity,
-  although a table does not tell them apart. They now say `Cause not recorded` and give
-  only the total.
-- **Random failures in the list of runs**: a run whose links failed only after its
-  start was shown as `No failure`.
+  use the replay as the healthy reference. The screens say `Cause not recorded` and give
+  only the total, because a table does not tell the loss without a path from the loss for
+  lack of capacity.
+- **Loads of a scale search in Python**: `netlab.run` with `StaticSelection(loads=True)`
+  left out the loads of a `max_scale` question. They are now those at the largest scale
+  found.
 - **`netlab run --loads`**: the option failed for a study with metrics. For other runs it
   left out the delivery over time, so the Case screen had no loss on its time axis. As
-  before, the option needs a time question.
-- **Case screen**: the screen failed if a failed link is one of several that one entry
-  declares and the record also has a static question. If you followed a link to the case
-  that was already open, it could say that it cannot show the answer. Its link to the
-  table of link loads could open the records from before the last run.
+  before, the option needs a time question, and the refusal now says so.
+- **Messages that name the option**: `inspect` with `--case` or `--timeline` on a question of
+  the other kind says which option to change. `--max-rows 0` is refused before the run.
+- **Medians on the Study screen**: if a variant had no reading for a seed or a load,
+  each median used the points of its own variant, so the variants were compared on
+  different points. They now use the points that all variants have, as the text of a
+  study does, and the screen says how many it left out.
+- **Variants with one label**: the number `20`, `20.0` and the text `"20"` in one axis
+  shared a name, and links from Study to Tables opened the wrong rows or none.
+- **First opening of a large study**: the screens showed no numbers until nearly all
+  records were read. They now show those of the records read so far.
+- **Links with one entry**: the Case screen failed if a failed link is one of several that
+  one entry declares and the record also has a static question.
+- **Random failures in the list of runs**: a run whose links failed only after its
+  start was shown as `No failure`.
 - **Median of a time**: the table of a study dropped the fraction, so 270000.2 s read
   `270000`.
 - **Place of a refusal in a study**: a missing field was reported at `<records#1>` in
-  place of the file, line and column.
+  place of the file, line and column. If several questions match, the refusal names the
+  field that selects one, such as `study: {placement: ...}`.
 - **Unit of site capacities**: the map left it out if the model states no unit of rate.
 - **Warnings in Python**: `Run.warnings` of `netlab.run` was empty for link ends without a
   pair, which a saved run reported.
-- **Several matching questions in a study**: the refusal now names the field that
-  selects one, such as `study: {placement: ...}`.
 
 ## [0.11.0] - 2026-12-24
 
@@ -645,7 +522,7 @@ edits, each run is saved to a new directory, and time questions with
   stops it, and `netlab run` reports the stage in text and JSON.
 - **Load readings**: A `max_scale` question run with `loads` records them at the scale that it found. Before, that question was refused.
 - **Loads without a request**: Records keep the link loads of the healthy case and of the worst cases of a placement or scale search, also without `loads`. Records grow accordingly.
-- **Local workspace**: **BREAKING** The study, its tables and the [case](ui/README.md#inspect-a-saved-run) replace the **Case**, **Results**, **Timeline** and **Compare** views, **Copy focus** and **Restore focus**. The editor draws a draft as the case does, in place of the **Logical**, **Physical**, **Isometric** and **Network by site** drawings, pinned objects and the neighborhood view. A [link](ui/README.md#share-what-you-see) holds what a screen shows. Opening a record shows its study. Check a plan and its original inputs with `netlab compare`.
+- **Local workspace**: **BREAKING** The study, its tables and the [case](https://github.com/networmix/NetLab/blob/v0.10.0/ui/README.md#inspect-a-saved-run) replace the **Case**, **Results**, **Timeline** and **Compare** views, **Copy focus** and **Restore focus**. The editor draws a draft as the case does, in place of the **Logical**, **Physical**, **Isometric** and **Network by site** drawings, pinned objects and the neighborhood view. A [link](https://github.com/networmix/NetLab/blob/v0.10.0/ui/README.md#share-what-you-see) holds what a screen shows. Opening a record shows its study. Check a plan and its original inputs with `netlab compare`.
 
 ### Fixed
 
@@ -688,9 +565,9 @@ edits, each run is saved to a new directory, and time questions with
 - **Run publication**: Workers validate and seal records before atomic publication. Run schemas are now `netlab-run/5` and `netlab-run/6`.
 - **Model documents**: Run records and recipe trace digests use compact JSON.
 - **Local workspace**: When two open runs have the same name, the lists of runs add the file of each.
-- **Local workspace**: [**Results**](ui/README.md#inspect-a-saved-run) shows the summary that `netlab inspect` prints and opens each case or time run it names.
-- **Local workspace**: **Case explorer** lists [every case with its delivery](ui/README.md#inspect-a-saved-run), the greatest loss first, and orders the whole question before it splits the list into pages. A question opens on the first case of the list. **BREAKING** `RunExplorer.case_rows` gives the same pages in Python and replaces `RunExplorer.cases`.
-- **Local workspace**: **Network by site** in **Case explorer** draws the [whole network](ui/README.md#inspect-a-saved-run) with what the case took down, which demands lost traffic and why, and how much was lost on the way to each city. If places have coordinates, the network stands on an outline of the world, links follow their physical routes, and junctions are placed from lengths. **Network** has the same map. `RunExplorer.sites` gives it in Python.
+- **Local workspace**: [**Results**](https://github.com/networmix/NetLab/blob/v0.9.0/ui/README.md#inspect-a-saved-run) shows the summary that `netlab inspect` prints and opens each case or time run it names.
+- **Local workspace**: **Case explorer** lists [every case with its delivery](https://github.com/networmix/NetLab/blob/v0.9.0/ui/README.md#inspect-a-saved-run), the greatest loss first, and orders the whole question before it splits the list into pages. A question opens on the first case of the list. **BREAKING** `RunExplorer.case_rows` gives the same pages in Python and replaces `RunExplorer.cases`.
+- **Local workspace**: **Network by site** in **Case explorer** draws the [whole network](https://github.com/networmix/NetLab/blob/v0.9.0/ui/README.md#inspect-a-saved-run) with what the case took down, which demands lost traffic and why, and how much was lost on the way to each city. If places have coordinates, the network stands on an outline of the world, links follow their physical routes, and junctions are placed from lengths. **Network** has the same map. `RunExplorer.sites` gives it in Python.
 - **Local workspace**: **Refresh files** in **Project files** lists the open folder again, and opening a file shows at once what is being opened and for how long.
 - **Metrics**: `measure` reads a metric from any completed record that holds its data, including records from `netlab run`. Cost and power come from the recorded model. A value whose metric the run did not name has `post_hoc: True`. A refusal names the missing data and how to keep it. `compare` on ordinary rows accepts the same records. Study plans keep their exact checks.
 - **Claims**: **BREAKING** Only a `StudyPlan` declares a claim before the run. `compare(jobs, records, report=...)` still computes its claims, marks each with `post_hoc: True`, and gives a tested claim the conclusion `descriptive`. Use `run_jobs(jobs, report=report)` and `compare(batch.study, batch)` for a conclusion.
@@ -739,7 +616,7 @@ edits, each run is saved to a new directory, and time questions with
 - **Directional loads**: For a computed placement, `Case.loads` gives the loads in each direction and routing scope when the row requests `loads` or `edge_flows`. `Case.has_loads` says whether they are available.
 - **Jobs and topology**: Preview input, observe worker and publication events, cancel a batch, and link effective physical and logical topology to a selected case through the public SDK.
 - **Publication**: Pass `overwrite=False` to `run_jobs` or `write_plan` to require unused output names. Published job events carry the producer's checked run digest.
-- **Local workspace**: [Run `netlab ui`](ui/README.md#install-and-open) after installing NetLab to edit example or project models, see source diagnostics, and preview topology changes before saving and starting a run. Explore linked cases and timelines, control batches, and reopen study comparisons.
+- **Local workspace**: [Run `netlab ui`](https://github.com/networmix/NetLab/blob/v0.8.0/ui/README.md#install-and-open) after installing NetLab to edit example or project models, see source diagnostics, and preview topology changes before saving and starting a run. Explore linked cases and timelines, control batches, and reopen study comparisons.
 - **Saved-run viewer**: Browse long case lists by offset and search large topologies by link, endpoint or other object. The workspace and Python `RunExplorer` page through checked evidence and load focused topology and wire delay on demand. In the workspace, compare a static case with recorded delivery at a selected instant when the conditions match. Copy a checked case and object selection with its view and any selected demand and instant, then restore it in another session with the same run file.
 - **External clients**: Work through the shared-duct example using the versioned [NetLab skill](skills/netlab/SKILL.md) and public CLI and Python APIs.
 - **Metrics**: Read bandwidth availability, scale and priced equipment from records or calculate [metrics](metrics.md) on plain observations. `placement_bandwidth` returns the exact event area. Specify `probabilities` and name the study when several are available.
