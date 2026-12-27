@@ -58,7 +58,10 @@ export async function openFrame(root, { transport, files, pages }) {
      */
     save: (mine, options) => send.save(mine, options), run: (mine, options, then) => send.run(mine, options, then),
     get running() { return jobs.running; },
+    /** Waits for the end of the run that goes on. */
+    ended: () => jobs.running ? new Promise(done => { ends.push(done); }) : Promise.resolve(),
   };
+  const ends = [];
   const send = createSend({ request, draft, files, async start(body, then = null) { here = location.hash; next = then; await jobs.start(body, then?.row); } });
   let next = null;  // What opens instead of the results.
   let here = null;  // Where the person pressed Run. The results open by themselves only when they are still there.
@@ -70,6 +73,7 @@ export async function openFrame(root, { transport, files, pages }) {
     },
     onEnd(job) {
       refresh();
+      for (const done of ends.splice(0)) done();
       const found = outcome(job, next), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
       if (job.status === "cancelled" || job.status === "completed" && opened) return;
       const message = jobMessage(job, found);

@@ -4,7 +4,8 @@ import test from "node:test";
 import { changes } from "../../../netlab_ui/static/editing/changes.js";
 import { Draft } from "../../../netlab_ui/static/editing/draft.js";
 import { modelView } from "../../../netlab_ui/static/editing/view.js";
-import { timesOf } from "../../../netlab_ui/static/pages/model/times.js";
+import "./dialog.mjs";
+import { timesForm, timesOf } from "../../../netlab_ui/static/pages/model/times.js";
 import { drawing } from "./netlab.mjs";
 
 const model = routing => `network: {nodes: {a: {asn: 1}, b: {asn: 1}}, links: {ab: {ends: [a, b], capacity: 10}, ba: {ends: [b, a], capacity: 10, delay: 3}}}
@@ -33,9 +34,78 @@ test("NetLab accepts the model with its times, and the form shows them again", a
   assert.ok(!(await drawing(next.text)).refused);
 });
 
-test("a value says whether the model has it, and questions stay as they are without a simulated time", async () => {
-  const text = model("shortest_paths").replace(", delay: 3", "").replace("nodes: '**', forwarding", "nodes: '**', spf_delay: 7, forwarding"), { start, stated, facts } = await read(text), draft = new Draft(text);
-  assert.deepEqual([start.compute, ["notice", "compute", "install", "follow"].map(stated)], ["7", [false, true, false, false]]);
-  changes.times(draft, { ...facts, notice: 1, compute: 8, install: 1, repair: false });
+const changed = async (text, values) => { const { start, facts, repair, setAdmission } = await read(text), draft = new Draft(text); changes.times(draft, { ...facts, ...Object.fromEntries(Object.entries(start).map(([name, value]) => [name, Number(value)])), repair, setAdmission, ...values }); return draft; };
+const spf = value => model("shortest_paths").replace(", delay: 3", "").replace("nodes: '**', forwarding", `nodes: '**', spf_delay: ${value}, forwarding`);
+const study = `${spf("$wait")}vars: {wait: 3}\n`;
+
+test("a value says where it comes from, and questions stay as they are without a simulated time", async () => {
+  const { start, about } = await read(spf(7)), draft = await changed(spf(7), { compute: 8, follow: undefined });
+  assert.deepEqual([start.compute, ["notice", "compute", "install", "follow"].map(name => about(name).known)], ["7", [false, true, false, false]]);
   assert.deepEqual([draft.value(["domains", "net", "spf_delay"]), Object.keys(draft.section("questions"))], [8, ["lost"]]);
+});
+
+test("a value that nobody changed is not written, and a gap beside it is filled", async () => {
+  const { start, about } = await read(study);
+  assert.deepEqual([start.compute, about("compute").expression], ["3", "$wait"]);
+  const kept = await changed(study);
+  assert.equal(kept.value(["domains", "net", "spf_delay"]), "$wait");
+  assert.equal((await drawing(kept.text)).times.detection_time.stated[0].value, 1);
+  assert.equal((await changed(study, { compute: 8 })).value(["domains", "net", "spf_delay"]), 8);
+  const partly = `${spf(7)}rules: [{nodes: a, set: {detection_time: 4}}]\n`, filled = await changed(partly, { notice: 4 });
+  assert.match(filled.text, /nodes: a, set: \{detection_time: 4\}/);
+  assert.match(filled.text, /nodes: \[b\], set: \{detection_time: 4\}/);
+});
+
+test("the simulated time of the model's questions changes only by the person, and only where it was the same", async () => {
+  const ask = (name, horizon) => `  ${name}: {type: loss_over_time, demands: d, failures: one, horizon: ${horizon}}\n`;
+  const text = spf(7).replace(/questions: .*\n/, `questions:\n${ask("a", 20)}${ask("b", 30)}`), of = draft => ["a", "b"].map(name => draft.value(["questions", name, "horizon"]));
+  assert.deepEqual((await read(text)).about("follow"), { known: true, others: 1, expression: null, file: null, fixed: false });
+  assert.deepEqual([of(await changed(text)), of(await changed(text, { follow: 50 }))], [[20, 30], [50, 30]]);
+});
+
+test("a domain in a group and a domain that the file does not have get their times", async () => {
+  const grouped = await changed(model("shortest_paths").replace(", delay: 3", "").replace(/domains: \{net: (.*)\}\n/, "domains: {eu: {domains: {net: $1}}}\n"));
+  assert.equal(grouped.value(["domains", "eu", "domains", "net", "spf_delay"]), 10);
+  assert.deepEqual((await drawing(grouped.text)).refused, undefined);
+  // As after a step of a recipe that adds a file: the model has the domain, and this text does not.
+  const draft = new Draft("network: {nodes: {a: {}}}\nrecipe:\n  - add: {file: part.yaml}\n"), empty = { stated: [], without: ["all"] };
+  changes.times(draft, { notice: 1, compute: 10, install: 1, repair: false, domains: ["all"], routings: { all: "shortest_paths" }, setAdmission: true, times: { spf_delay: empty } });
+  assert.equal(draft.value(["domains"]), null);
+  assert.deepEqual(draft.value(["recipe"])[1], { add: { rules: [
+    { nodes: "**", set: { detection_time: 1, fib_update_time: 1, local_repair: false } },
+    { domains: "all", set: { spf_delay: 10, forwarding: { routing: "shortest_paths", admission: "none" } } },
+  ] } });
+});
+
+test("the form says what a change means, and names the field that has no time", async () => {
+  const form = async (text, rows = []) => { const draft = new Draft(text); return timesForm(draft, { ...modelView(await drawing(text), draft), rows }); };
+  const enter = (times, name, value) => { const box = times.lines[name].querySelector("input"); box.value = value; box.send("input"); };
+  const note = (times, name) => times.lines[name].querySelector("small").textContent;
+  const known = await form(spf(7)), varied = await form(study, [{}, {}]);
+  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["Example", "From the model", "From the model: $wait"]);
+  for (const one of [known, varied]) { enter(one, "compute", "8"); enter(one, "notice", "2"); }
+  assert.deepEqual([note(known, "notice"), note(known, "compute"), note(varied, "compute")], ["Entered here", "Entered here, 7 in the model", "Entered here in place of $wait for all 2 runs of the study"]);
+  enter(varied, "compute", "3.0");
+  assert.equal(note(varied, "compute"), "From the model: $wait");
+  for (const [name, value, problem] of [["compute", "1e309", "SPF delay: enter a number of zero or more."], ["compute", "-1", "SPF delay: enter a number of zero or more."], ["follow", "0", "Simulated time: enter a number above zero."]]) {
+    const one = await form(spf(7));
+    enter(one, name, value);
+    assert.deepEqual([one.values, one.problem], [null, problem]);
+  }
+});
+
+test("a value from another file cannot be changed here", async () => {
+  const draft = new Draft(spf(7)), view = modelView(await drawing(spf(7)), draft);
+  view.times.spf_delay.stated[0] = { ...view.times.spf_delay.stated[0], paths: [], files: ["part.yaml"] };
+  const { lines } = timesForm(draft, view), box = lines.compute.querySelector("input");
+  assert.deepEqual([box.disabled, lines.compute.querySelector("small").textContent], [true, "From part.yaml, to change there"]);
+  // After a recipe NetLab does not name the file of a value.
+  const text = `${spf(7)}recipe: [{add: {file: part.yaml}}, {geography: {file: metros.yaml}}]\n`.replace(", spf_delay: 7", "");
+  assert.deepEqual(timesOf(new Draft(text), modelView(await drawing(spf(7)), new Draft(text))).about("compute"), { known: true, others: 0, expression: null, file: "the recipe (part.yaml)", fixed: true });
+});
+
+test("the form warns before it turns off the switchover of tunnel heads", async () => {
+  const text = spf(7), draft = new Draft(text.replace("spf_delay: 7", "meshes: {gold: {demands: d}}, spf_delay: 7")), view = modelView(await drawing(text), new Draft(text));
+  const warns = value => { view.times.switchover = { stated: [{ value, count: 2, paths: [], files: [] }], without: [] }; return timesForm(draft, view).nodes.some(node => /^Tunnel heads/.test(node.textContent)); };
+  assert.deepEqual([warns(true), warns(false)], [true, false]);
 });

@@ -134,8 +134,10 @@ edits, each run is saved to a new directory, and time questions with
   Tables leads back to the place it was opened from.
 - **Simulate** on the page of a case without a run over time shows the question that
   it adds to the model. If the model lacks a time of the simulation, the dialog has
-  the form of times from the page of the model. Each value there can be changed and says
-  whether it is an example or from the model. When
+  the form of times from the page of the model. Each value there says whether it is an
+  example, from the model or entered. A value that nobody changes is not written, so an
+  expression such as `$wait` stays. The dialog lists every line that the file on disk
+  will lose or get. When
   NetLab-Sim has checked the question in the text that will be saved, it saves the
   model after consent, runs it and opens the failure before, during and after
   convergence with the forwarding tables. Undo restores the text.

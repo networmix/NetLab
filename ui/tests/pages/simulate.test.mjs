@@ -41,6 +41,7 @@ async function page(text, held) {
   };
   const once = async (path, body, { signal } = {}) => {
     if (path === "/save" || path === "/jobs") tried.push(path);
+    if (held.refuse) throw Object.assign(new Error(held.refuse), { code: held.refuse });
     if (path === held.busy) throw Object.assign(new Error("Busy"), { code: "busy" });
     const captured = body.record ? { ...body, inputs: [version("t")] } : body;
     if (path === held.path) await new Promise((done, stop) => { waiting.push(done); signal?.addEventListener("abort", () => stop(signal.reason)); });
@@ -293,6 +294,7 @@ test("a model without times gets the form of times with its proposed values, and
   pause();
   await turn();
   assert.equal(one.sheet().querySelector("button[type=submit]").disabled, true, "a time is missing");
+  assert.match(one.sheet().textContent, /Failure detection: enter a number of zero or more/);
   one.type("2");
   pause();
   await turn();
@@ -319,6 +321,37 @@ test("a failure that the page does not show any more is not followed", async () 
   one.app.state.case = "2";
   await one.follow();
   assert.deepEqual([one.sent, document.body.children.length], [[], 0]);
+});
+
+test("Undo waits for the end of the run, and stays when the server is still at it", async () => {
+  const one = await page(filled, { path: null });
+  let end = null;
+  Object.assign(one.app, { running: true, ended: () => new Promise(done => { end = done; }) });
+  const work = undo(one.app, back, filled, { disk: plain, draft: plain });
+  await turn();
+  assert.deepEqual([one.tried, one.said.at(-1)], [[], ["a.yaml will be as it was before when the run has ended"]]);
+  one.app.running = false;
+  one.held.refuse = "running";
+  end();
+  await work;
+  assert.equal(one.disk.a.text, filled);
+  const [message, again] = one.said.at(-1);
+  assert.deepEqual([message, again.textContent], ["running", "Undo"]);
+  one.held.refuse = null;
+  again.send("click");
+  await turn();
+  assert.equal(one.disk.a.text, plain);
+});
+
+test("the dialog shows every line that the file gets, also of earlier edits", async () => {
+  const one = await page(filled, { path: null });
+  one.app.draft.edit(filled.replace("horizon: 6", "horizon: 7").replace("failures: {}", "failures: {spare: {links: one}}"));
+  await one.follow();
+  await turn();
+  const lines = one.sheet().querySelector("pre").children.map(line => line.textContent);
+  assert.deepEqual(lines.map(line => line.slice(0, 1)), ["−", "+", "−", "+"]);
+  assert.match(lines[1], /spare/);
+  assert.match(lines[3], /horizon: 7/);
 });
 
 test("Undo gives back the file as it was on disk, and keeps the edits that were not saved", async () => {

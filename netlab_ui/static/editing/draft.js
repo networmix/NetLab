@@ -331,6 +331,14 @@ export class Draft {
 
   addRule(rule) { this.insert(["rules"], this.rules.length, parseDocument(rule).toJS()); }
 
+  /** Adds a rule that sees all parts of the model. In a recipe that is a rule of its last step. */
+  addLastRule(rule) {
+    if (!this.stepped) { this.addRule(rule); return; }
+    const last = this.value(["recipe"]).length - 1, home = this.homes.find(([, step]) => step === last), said = parseDocument(rule).toJS();
+    if (home) this.insert([...home, "rules"], this.value([...home, "rules"])?.length ?? 0, said);
+    else this.insert(["recipe"], last + 1, { add: { rules: [said] } });
+  }
+
   /** Moves an entry of a list. Its text and comments stay as they are. */
   shift(path, from, to) {
     if (from === to) return;
@@ -439,18 +447,36 @@ export function free(name, taken) {
   for (let count = 2; ; count += 1) if (!taken.has(`${name}-${count}`)) return `${name}-${count}`;
 }
 
-/** The lines that a change adds or alters, with the new parts marked. */
-export function addedLines(draft) {
-  if (!draft.changes) return [];
-  const marks = [], lines = [];
-  draft.changes.iterChanges((a, b, from, to) => { if (to > from) marks.push([from, to]); });
-  let start = 0;
-  draft.text.split("\n").forEach((text, index) => {
-    const end = start + text.length;
-    const parts = marks.map(([a, b]) => [Math.max(a, start) - start, Math.min(b, end) - start])
-      .filter(([a, b]) => b > a);
-    if (parts.length) lines.push({ number: index + 1, text, marks: parts });
-    start = end + 1;
-  });
-  return lines;
+/**
+ * The lines that make one text of another, in the order of the new one: { number, text, added }. The number is that of
+ * the line in the text that has it. Texts that differ in more than `most` lines give all lines between the first and
+ * the last difference.
+ */
+export function changedLines(before, after, most = 500) {
+  const old = before.replace(/\r\n?/g, "\n").split("\n"), now = after.replace(/\r\n?/g, "\n").split("\n");
+  let start = 0, end = 0;
+  while (start < Math.min(old.length, now.length) && old[start] === now[start]) start += 1;
+  while (end < Math.min(old.length, now.length) - start && old.at(-1 - end) === now.at(-1 - end)) end += 1;
+  const n = old.length - start - end, m = now.length - start - end;
+  const gone = x => ({ number: start + x + 1, text: old[start + x], added: false }), come = y => ({ number: start + y + 1, text: now[start + y], added: true });
+  // The shortest edit by Myers: `far` has the furthest old line on each diagonal, and `steps` what it was before each edit.
+  const far = new Map([[1, 0]]), steps = [];
+  for (let d = 0; d <= Math.min(n + m, most); d += 1) {
+    steps.push(new Map(far));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || k !== d && far.get(k - 1) < far.get(k + 1) ? far.get(k + 1) : far.get(k - 1) + 1;
+      while (x < n && x - k < m && old[start + x] === now[start + x - k]) x += 1;
+      far.set(k, x);
+      if (x < n || x - k < m) continue;
+      const lines = [];
+      for (let [at, line] = [k, x], edit = d; edit > 0; edit -= 1) {
+        const known = steps[edit], down = at === -edit || at !== edit && known.get(at - 1) < known.get(at + 1);
+        at += down ? 1 : -1;
+        line = known.get(at);
+        lines.push(down ? come(line - at) : gone(line));
+      }
+      return lines.reverse();
+    }
+  }
+  return [...Array.from({ length: n }, (_, x) => gone(x)), ...Array.from({ length: m }, (_, y) => come(y))];
 }

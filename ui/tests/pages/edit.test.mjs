@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { changes } from "../../../netlab_ui/static/editing/changes.js";
-import { Draft, addedLines } from "../../../netlab_ui/static/editing/draft.js";
+import { Draft, changedLines } from "../../../netlab_ui/static/editing/draft.js";
 import { accepted } from "./netlab.mjs";
 
 const kept = (before, after) => { const lines = after.split("\n"); for (const line of before.split("\n")) assert.ok(lines.includes(line), `lost: ${line}\n${after}`); };
@@ -49,7 +49,7 @@ test("comments and layout stay", async () => {
   changes.failures(draft, ["link"]);
   await accepted(draft.text);
   kept(small, draft.text);
-  assert.ok(addedLines(draft).every(line => line.marks.length));
+  assert.ok(changedLines(small, draft.text).length);
 });
 
 test("a capacity in a block, and in braces", async () => {
@@ -115,4 +115,21 @@ test("a very small or large number is written without an exponent", async () => 
   assert.match(draft.text, /capacity: 0\.0000005\}/);
   assert.match(draft.text, /capacity: 1000000000000000000000, delay: 0\}/);
   assert.equal((await accepted(draft.text)).links[0].capacity, 5e-7);
+});
+
+test("the lines that differ between two texts, with the numbers of the text that has them", () => {
+  const said = (before, after, most) => changedLines(before, after, most).map(({ number, text, added }) => `${added ? "+" : "-"}${number} ${text}`);
+  assert.deepEqual(said("a\nb\nc", "a\nb\nc"), []);
+  assert.deepEqual(said("a\nb\nc\nd", "a\nx\nc\nd\ne"), ["-2 b", "+2 x", "+5 e"]);
+  assert.deepEqual(said("a\r\nb\r\n", "a\nb\nc\n"), ["+3 c"]);
+  assert.deepEqual(said("", "a"), ["-1 ", "+1 a"]);
+  // Any two texts: without the lines that go and with those that come, one becomes the other.
+  let seed = 7;
+  const next = n => { seed = seed * 48271 % 2147483647; return seed % n; }, some = () => Array.from({ length: next(12) + 1 }, () => "abc"[next(3)]);
+  for (let round = 0; round < 300; round += 1) for (const most of [500, 2]) {
+    const before = some(), after = some(), lines = changedLines(before.join("\n"), after.join("\n"), most);
+    const gone = new Set(lines.filter(one => !one.added).map(one => one.number)), come = new Set(lines.filter(one => one.added).map(one => one.number));
+    assert.deepEqual(before.filter((_, n) => !gone.has(n + 1)), after.filter((_, n) => !come.has(n + 1)));
+    for (const one of lines) assert.equal(one.text, (one.added ? after : before)[one.number - 1]);
+  }
 });

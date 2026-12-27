@@ -6,7 +6,7 @@ A case is the network with some elements down, or with none.
 - Below the axis, each row is a FIB update that ended a loss, with the steps that led to it. A click shows the path that it repaired.
 - Events lists all events of the run. A click on a time shows the network at it.
 - Not recorded means that the run did not keep this part. Not simulated means that no run over time has this failure.
-- Simulate follows a failure that no run has: it shows what it adds to the model, and has the form of times if the model lacks one of them. Each value there says whether it is an example or from the model. When the simulator has checked the question, you can save the model and run it. Undo writes the old text again.
+- Simulate follows a failure that no run has: it shows what it adds to the model, and has the form of times if the model lacks one of them. Each value there says whether it is an example, from the model or entered. What you do not change is not written. When the simulator has checked the question, you can save the model and run it. Undo writes the old text again, during a run as soon as it has ended.
 - Simulate uses the libraries and other inputs named in the record. Connect any missing files to the project. If an input has changed, the dialog lists its versions before you confirm. Compare versions opens the source diff when the record preserves that text.
 - The arrows beside the title go to the next failure in the order of the list.
 

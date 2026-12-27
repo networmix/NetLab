@@ -25,7 +25,7 @@ export function modelView(answer, draft) {
   };
   const kinds = Object.fromEntries(["places", "cables", "nodes", "holders", "links"].map(kind => [kind, network[kind].map(placed)]));
   const ours = ({ stated, without }) => ({
-    stated: stated.map(({ places, ...one }) => ({ ...one, paths: places.filter(place => place.source === answer.source).map(place => inner(place.key_path.map(step))) })),
+    stated: stated.map(({ places, ...one }) => ({ ...one, paths: places.filter(place => place.source === answer.source).map(place => inner(place.key_path.map(step))), files: places.map(place => place.source).filter(source => source !== answer.source) })),
     without,
   });
   return {

@@ -26,7 +26,7 @@ function state(draft, kind, facts, times = {}) {
     const at = everywhere(draft, kind, field);
     if (at < 0) add("'**'", fact); else draft.set(["rules", at, "set", field], String(value));
   }
-  for (const [who, said] of fresh) draft.addRule(`{${kind}: ${who}, set: {${said.join(", ")}}}`);
+  for (const [who, said] of fresh) draft.addLastRule(`{${kind}: ${who}, set: {${said.join(", ")}}}`);
 }
 
 /**
@@ -45,12 +45,16 @@ export function common({ stated, without }) {
       for (const path of one.paths) paths.set(key(path), path);
     }
   }
-  return { value: stated[0].value, paths: [...paths.values()], others: stated.filter(one => !group.has(one)) };
+  return { value: stated[0].value, paths: [...paths.values()], files: [...new Set([...group].flatMap(one => one.files ?? []))], others: stated.filter(one => !group.has(one)) };
 }
 
-/** Writes a value over the most common one. Objects with another value of their own keep it. */
+/**
+ * Writes a value over the most common one. Objects with another value of their own keep it. The same value is not
+ * written again, because the file may have an expression there.
+ */
 function restate(draft, where, value, all = false) {
-  const paths = all ? where.stated.flatMap(one => one.paths) : common(where).paths;
+  const other = one => String(one.value) !== value && Number(one.value) !== Number(value), most = common(where);
+  const paths = all ? where.stated.filter(other).flatMap(one => one.paths) : other(most) ? most.paths : [];
   for (const path of paths) if (draft.pair(path)) draft.set(path, value);
 }
 
@@ -107,6 +111,9 @@ function unlist(draft, view, ids) {
 export const newDomain = { nodes: "**", forwarding: { routing: "shortest_paths", admission: "none" } };
 
 /** Demands need a domain that carries them. The first one takes all nodes. */
+/** Where the file has a domain. A group of domains has them in a section of its own. */
+export const domainAt = address => address.split("/").flatMap(one => ["domains", one]);
+
 export function needDomain(draft) {
   if (!Object.keys(draft.section("domains")).length) draft.add(["domains"], "net", flow(newDomain));
 }
@@ -229,16 +236,18 @@ export const changes = {
    * The times of a simulation and its questions. A time that the file states gets the new value in its place, and
    * the others are added. `times` tells where the file states each one. Each of `failures` gets a question about it, a
    * model without failures gets one, and without `failures` only the present questions change. Without `follow` the
-   * questions stay as they are.
+   * questions stay as they are, and only those with the simulated time `horizon` or none get a new one. `admitted` are
+   * the domains that take all traffic already. A domain that no line of the file states, as one from another file of a
+   * recipe, gets its times by a rule, with the routing that `routings` has for it.
    */
   times(draft, options) {
     const { unit = "s", notice, compute, decide, period, apply, install, delay, undelayed = [], follow } = options;
-    const { repair, failures, domains, controlled = [], setAdmission, times } = options;
+    const { repair, failures, domains, controlled = [], setAdmission, times, admitted = [], routings = {}, horizon } = options;
     if (!draft.pair(["units", "time"])) changes.measure(draft, "time", unit);
     if (!draft.pair(["units", "resolution"])) draft.set(["units", "resolution"], "0.0009765625");
     // The delay is a property of a link, so each link gets its own.
     if (delay != null) for (const path of undelayed) draft.set([...path, "delay"], number(delay));
-    const tunnels = domains.some(domain => draft.value(["domains", domain, "meshes"]));
+    const tunnels = domains.some(domain => draft.value([...domainAt(domain), "meshes"]));
     const facts = { detection_time: number(notice), fib_update_time: number(install), local_repair: repair };
     // The simulator has no tunnel heads that switch over by themselves.
     state(draft, "nodes", { ...facts, ...tunnels ? { switchover: false } : {} }, times);
@@ -248,9 +257,11 @@ export const changes = {
       if (value != null && times?.[field]?.stated.length) restate(draft, times[field], number(value));
     }
     for (const domain of domains) {
+      const at = domainAt(domain), own = draft.pair(at), rule = [];
       const say = (field, value) => {
         const where = times?.[field], stated = where?.stated.length && !where.without.includes(domain);
-        if (value != null && !stated) draft.set(["domains", domain, field], number(value));
+        if (value == null || stated) return;
+        if (own) draft.set([...at, field], number(value)); else rule.push(`${field}: ${number(value)}`);
       };
       say("spf_delay", compute);
       say("decision_delay", decide);
@@ -258,17 +269,23 @@ export const changes = {
         say("controller_period", period);
         say("controller_delay", apply);
       }
+      if (setAdmission && !admitted.includes(domain)) {
+        if (own) draft.set([...at, "forwarding", "admission"], "none"); else rule.push(`forwarding: {routing: ${routings[domain]}, admission: none}`);
+      }
+      if (rule.length) draft.addLastRule(`{domains: ${written(domain)}, set: {${rule.join(", ")}}}`);
       if (!setAdmission) continue;
-      draft.set(["domains", domain, "forwarding", "admission"], "none");
-      const meshes = Object.keys(draft.value(["domains", domain, "meshes"]) ?? {});
-      for (const mesh of meshes) draft.set(["domains", domain, "meshes", mesh, "admission"], "none");
+      for (const [mesh, { admission }] of Object.entries(draft.value([...at, "meshes"]) ?? {})) {
+        if (admission !== "none") draft.set([...at, "meshes", mesh, "admission"], "none");
+      }
     }
 
     if (follow === undefined) return;
     const questions = Object.entries(draft.section("questions")), taken = new Set(questions.map(([name]) => name));
     const timed = questions.filter(([, one]) => one?.type === "loss_over_time");
     const followed = new Set(timed.map(([, one]) => one.failures ?? null));
-    for (const [name] of timed) draft.set(["questions", name, "horizon"], number(follow));
+    for (const [name, one] of timed) {
+      if (one.horizon == null || horizon !== undefined && Number(one.horizon) === Number(horizon) && Number(follow) !== Number(horizon)) draft.set(["questions", name, "horizon"], number(follow));
+    }
     for (const name of failures?.length === 0 ? [null] : failures ?? []) {
       if (followed.has(name)) continue;
       const question = { type: "loss_over_time", demands: "**" };

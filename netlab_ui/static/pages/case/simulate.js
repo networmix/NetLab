@@ -1,7 +1,7 @@
 // Follows the failure of a case over time: writes the question into the model, saves it and runs it. NetLab says what
 // the question is and what it needs. Nothing is written before the person has seen it.
 import { button, dialog, element, form } from "../../frame/controls.js";
-import { addedLines, Draft } from "../../editing/draft.js";
+import { changedLines, Draft } from "../../editing/draft.js";
 import { modelView } from "../../editing/view.js";
 import { timesForm } from "../model/times.js";
 import { time } from "../../metrics/values.js";
@@ -15,9 +15,9 @@ const settings = { outputs: { loads: true, cost_distribution: true, reference_co
 
 const said = (value, unit) => typeof value === "number" ? time(value, unit) : String(value);
 
-/** What the run will take besides the times of the form, and the lines that it adds to the file. */
-function preview({ answer, next }, needs, unsaved) {
-  const lines = addedLines(next), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
+/** What the run will take besides the times of the form, and the lines that differ from the file on `disk`. */
+function preview({ answer, next }, needs, disk, unsaved) {
+  const lines = changedLines(disk, next.file), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
   const times = (answer.times ?? []).filter(one => !asked.includes(one.field));
   const value = one => one.value === null ? words.missing : said(one.value, one.unit);
   return [
@@ -25,7 +25,7 @@ function preview({ answer, next }, needs, unsaved) {
       element("tbody", {}, ...times.map(one => element("tr", {}, element("td", {}, one.label), element("td", {}, one.count > one.targets.length ? words.many(one.count) : one.targets.join(", ")),
         element("td", { class: "number" }, value(one)), element("td", {}, one.stated ? words.file : words.standard))))),
     lines.length ? element("h3", {}, words.adds) : "",
-    lines.length ? element("pre", { class: "added", tabindex: 0, "aria-label": words.adds }, ...lines.map(one => element("div", {}, element("span", { class: "line" }, String(one.number)), one.text))) : "",
+    lines.length ? element("pre", { class: "added", tabindex: 0, "aria-label": words.adds }, ...lines.map(one => element("div", { class: one.added ? "new" : "old" }, element("span", { class: "line" }, `${one.added ? "+" : "−"} ${one.number}`), one.text))) : "",
     answer.exists ? element("p", {}, words.exists(answer.question)) : "",
     unsaved ? element("p", { class: "note" }, words.unsaved) : "",
   ];
@@ -127,10 +127,10 @@ export async function simulate(app, { ask, source, still }, title, visit, { time
     status.classList.add("problem");
   }
   function onChange(state) {
-    const { step, next } = state, tell = () => { status.textContent = words.steps[step](Math.round((performance.now() - since) / 1000)); };
+    const { step, next } = state, tell = () => { status.textContent = step === "needed" ? needs.problem : words.steps[step](Math.round((performance.now() - since) / 1000)); };
     clearInterval(clock);
     if (state.code === "times" && !needs) { again({ times: true }); return; }
-    shown.replaceChildren(...preview(state, needs, unsaved));
+    shown.replaceChildren(...preview(state, needs, disk, unsaved));
     if (needs) needs.lines.follow.hidden = Boolean(state.answer.exists);
     since = performance.now();
     if (step === "refused") refuse(state); else { tell(); status.classList.remove("problem"); }
@@ -145,13 +145,15 @@ export async function simulate(app, { ask, source, still }, title, visit, { time
  * A copy of the file, and a text that has changed since, stay as they are.
  */
 export async function undo(app, saved, after, old) {
-  const { draft } = app, { id, file, revision } = saved, seen = createSeen({ holds: () => model(draft) }), asked = { id, text: after, revision };
-  if (draft.id !== id) { app.say(words.elsewhere(file), button(words.undo, () => undo(app, saved, after, old))); return; }
+  // A run reads its files up to its end.
+  if (app.running) { app.say(words.undoing(saved.file)); await app.ended(); }
+  const { draft } = app, { id, file, revision } = saved, again = button(words.undo, () => undo(app, saved, after, old)), seen = createSeen({ holds: () => model(draft) }), asked = { id, text: after, revision };
+  if (draft.id !== id) { app.say(words.elsewhere(file), again); return; }
   // The text was the file itself, so it goes back without a check.
   if (!seen.take(asked, { text: old.disk, read: null })) { app.say(words.moved); return; }
   try {
     await seen.act(mine => app.save(mine))();
     if (draft.id === id && draft.text === old.disk) draft.edit(old.draft);
     app.say(words.undone(file));
-  } catch (error) { app.say(error.message); }
+  } catch (error) { app.say(error.message, ...[...passing, "running"].includes(error.code) ? [again] : []); }
 }
