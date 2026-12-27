@@ -35,22 +35,29 @@ mean 4 Mb and 3 ms.
 a `loss_over_time` question from a placement question and one simultaneous
 set of `Case.causes`. If a case represents distinct sets of causes, choose one
 entry of `Case.cause_weights`. The chosen failures start at time zero and
-last through the run. The same demand leaves are offered at constant rates.
+last through the run. The question copies the placement's demand selection,
+including any wildcard. It offers those demands at constant rates.
 
 The proposal names the question and says whether it already exists. For a new
-question, the changes are two additions. Each uses `kind` for the YAML section,
-`address` for the key and `after` for the value. Review the additions and save
-them in the model, then run the named question as usual. The call leaves the
-model and its file unmodified.
+question, it proposes a failure and a question. If a routing domain needs an
+unwritten `spf_delay`, the proposal includes an explicit zero that you can
+edit. Each change uses `kind` for the YAML section, `address` for the element,
+optional `field` for a field, and `after` for the value. In a grouped section,
+each group along the address contains another section of the same kind.
+NetLab-Sim checks the proposed question before the call returns the changes.
+Review them, save them in the model and run the named question as usual.
 
-The proposal also lists the timing facts in the model's time unit. Change the
-timers in the model YAML. The default horizon is twice the sum of the largest
-value of each timer and a propagation allowance of the longest known delay
-times the number of nodes minus one. The horizon is rounded up to a whole unit
-with a one-second minimum. An existing matching question keeps its own
-horizon, unless you request a different one. The actual run tells you when
-forwarding settled. Its status is `deadline_exceeded` if it reaches the horizon
-without finding a stable interval.
+The proposal lists the timing facts in the model's time unit, including
+router defaults and the selected horizon. Change timers in the model YAML.
+For a new question, the default horizon allows twice the estimated routing,
+forwarding, controller and propagation time, plus the time forwarding must
+stay quiet. The BGP allowance includes a decision at each possible AS hop.
+For Open/R it uses the failure's port reporting and route recalculation
+timers, including the route withdrawal delay if the cut splits the network.
+The horizon is rounded up to a whole unit with a one-second minimum.
+An existing matching question keeps its own horizon unless you request a
+different one. A run that reaches the horizon without settling reports
+`deadline_exceeded`.
 
 The placement needs constant, undrawn demand with unit scale. Replayed
 forwarding, maintenance and snapshots taken at a selected time are refused.

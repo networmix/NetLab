@@ -1,5 +1,7 @@
 """One fixed time failure has the same settled delivery as its static case."""
 
+import json
+from dataclasses import asdict
 from fractions import Fraction
 
 import pytest
@@ -60,8 +62,14 @@ def _network(kind):
 def _apply(model, proposed):
     document = model_document(model)
     for edit in proposed.changes:
-        assert edit.status == "added"
-        document.setdefault(edit.kind, {})[edit.address] = edit.after
+        table = document.setdefault(edit.kind, {})
+        *groups, name = edit.address.split("/")
+        for group in groups:
+            table = table[group][edit.kind]
+        if edit.field is None:
+            table[name] = edit.after
+        else:
+            table[name][edit.field] = edit.after
     return build_model(document)
 
 
@@ -136,7 +144,11 @@ def test_short_horizon_reports_unsettled_forwarding():
     causes = ({"effect": "down", "element": {"link": "ab"}},)
     proposal = failure_over_time(model, "fit", causes, horizon=1)
     assert proposal.times[-1].value == 1 and proposal.times[-1].stated
-    result = run(_apply(model, proposal), names=proposal.question)[proposal.question]
+    edited = _apply(model, proposal)
+    repeated = failure_over_time(edited, "fit", causes)
+    assert repeated.exists and repeated.changes == ()
+    assert repeated.times[-1].value == 1
+    result = run(edited, names=proposal.question)[proposal.question]
     (fault,) = [
         row for study in result.time_studies for row in study.runs if not row.control
     ]
@@ -164,12 +176,46 @@ def test_open_r_timers_distinguish_written_values_from_defaults():
     times = {time.field: time for time in proposal.times if time.target == "net"}
     assert times["hold_time"].value == 30_000 and not times["hold_time"].stated
     assert times["hello_time"].value == 25_000 and times["hello_time"].stated
-    assert proposal.times[-1].value > times["hold_time"].value
+    assert proposal.times[-1].value == 1000
     result = run(_apply(model, proposal), names=proposal.question)[proposal.question]
     (fault,) = [
         row for study in result.time_studies for row in study.runs if not row.control
     ]
     assert fault.status == "converged"
+
+
+def test_bgp_horizon_allows_decisions_at_successive_as_hops():
+    routers = [f"R{i}" for i in range(9)]
+    raw = _network("link")
+    raw["units"]["time"] = "s"
+    raw["network"]["nodes"] = {
+        node: {"asn": 65000 + i, "local_repair": False}
+        for i, node in enumerate(routers)
+    }
+    raw["network"]["links"] = {
+        f"l{i}": {"ends": [a, b], "delay": 1, "capacity": 10}
+        for i, (a, b) in enumerate(
+            zip(routers, [*routers[1:], routers[0]], strict=True)
+        )
+    }
+    raw["rules"][0]["set"] = {"detection_time": 1, "fib_update_time": 0}
+    domain = raw["domains"]["net"]
+    domain["spf_delay"] = 0
+    domain["decision_delay"] = 30
+    domain["forwarding"].update(routing="bgp", igp="shortest_paths", multipath=False)
+    raw["demands"] = {"d": {"source": "R1", "destination": "R8", "rate": 6}}
+    raw["failures"]["cut"]["links"] = "l8"
+    raw.pop("physical")
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "l8"}},)
+    proposal = failure_over_time(model, "fit", causes)
+    assert proposal.times[-1].value > 8 * 30
+    result = run(_apply(model, proposal), names=proposal.question)[proposal.question]
+    (fault,) = [
+        row for study in result.time_studies for row in study.runs if not row.control
+    ]
+    assert fault.status == "converged"
+    assert fault.convergence.amount > 78
 
 
 def test_refuses_a_placement_scale_and_unresolved_effects():
@@ -188,4 +234,95 @@ def test_refuses_a_placement_scale_and_unresolved_effects():
     with pytest.raises(Refused, match="directional down"):
         failure_over_time(
             model, "fit", ({"effect": "down", "element": {"link": "ab", "from": "A"}},)
+        )
+
+
+@pytest.mark.parametrize("selector", [["d", "untouched"], "**"])
+def test_grouped_question_preserves_selection_and_deduplicates_simultaneous_causes(
+    selector,
+):
+    raw = _network("link")
+    original = raw["questions"]["fit"]
+    raw["questions"] = {"g": {"questions": {"fit": {**original, "demands": selector}}}}
+    raw["failures"]["cut"] = {
+        "modes": [
+            {
+                "weight": 1,
+                "failures": [{"links": "ab"}, {"links": ["ab", "ax"], "any": "all"}],
+            }
+        ]
+    }
+    model = build_model(raw)
+    case = next(row for row in run(model, names="g/fit")["g/fit"].cases if row.causes)
+    assert len(case.causes) == 3
+    proposal = failure_over_time(model, "g/fit", case.causes)
+    edited = _apply(model, proposal)
+    assert model_document(edited)["questions"][proposal.question]["demands"] == selector
+    request = ask(edited, proposal.question)
+    (fault,) = [
+        one.initial
+        for study in request.studies
+        for one in study.time_runs
+        if not one.control
+    ]
+    assert len(fault.causes) == 2
+    assert failure_over_time(edited, "/g/fit", case.causes).exists
+
+
+def test_proposes_missing_spf_and_uses_plain_document_values():
+    raw = _network("link")
+    del raw["domains"]["net"]["spf_delay"]
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "ab"}},)
+    proposal = failure_over_time(model, "fit", causes, horizon=Fraction(3, 2))
+    (spf,) = [fact for fact in proposal.times if fact.field == "spf_delay"]
+    assert spf.value == 0 and not spf.stated
+    assert proposal.changes[-1].field == "spf_delay"
+    json.dumps(asdict(proposal))
+    edited = _apply(model, proposal)
+    repeated = failure_over_time(edited, "fit", causes)
+    assert repeated.exists and repeated.changes == ()
+    assert repeated.times[-1].value == 1.5
+
+
+def test_copies_the_demand_selection_written_in_a_rule():
+    raw = _network("link")
+    del raw["questions"]["fit"]["demands"]
+    selector = {"match": {"source": "A"}}
+    raw["rules"].append({"questions": "fit", "set": {"demands": selector}})
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "ab"}},)
+    proposal = failure_over_time(model, "fit", causes)
+    assert (
+        model_document(_apply(model, proposal))["questions"][proposal.question][
+            "demands"
+        ]
+        == selector
+    )
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("capacity", "capacity"),
+        ("combine", "mode: pairwise"),
+        ("controlled", "admission: controlled"),
+        ("repair", "local_repair"),
+    ],
+)
+def test_preflight_returns_the_simulators_refusal_before_editing(defect, message):
+    raw = _network("link")
+    if defect == "capacity":
+        raw["network"]["links"]["ax"]["capacity"] = {"A": 8, "X": 4}
+    elif defect == "combine":
+        raw["demands"]["d"].update(source=["A", "X"], mode="combine")
+    elif defect == "controlled":
+        raw["demands"]["d"]["rate"] = 9
+        raw["domains"]["net"]["forwarding"]["admission"] = "controlled"
+    else:
+        raw["network"]["links"]["ab"]["metric"] = 2
+    model = build_model(raw)
+    with pytest.raises(Refused, match=message):
+        failure_over_time(
+            model, "fit", ({"effect": "down", "element": {"link": "ab"}},)
         )

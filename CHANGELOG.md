@@ -132,7 +132,8 @@ edits, each run is saved to a new directory, and time questions with
 ### Added
 
 - `failure_over_time` prepares a time question for one static failure at time
-  zero and reports the model's timing facts and the observation horizon.
+  zero, checks it with NetLab-Sim and reports the model's timing facts and the
+  observation horizon. It preserves the placement's written demand selection.
   See [time runs](docs/time_runs.md#follow-a-static-failure-over-time).
 
 - Check offered traffic, maximum component power and platform capacity with
