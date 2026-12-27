@@ -2563,6 +2563,94 @@ def different_limits_study() -> str:
     )
 
 
+def publish_comparison_studies(entrypoint: Path, root: Path) -> Path:
+    root.mkdir()
+    source = (
+        different_limits_study()
+        .replace("failures: mix,", "failures: [gone, mix],")
+        .replace("  placement: west\n", "  placement: west\n  failure_study: mix\n")
+    )
+    before = publish_study(entrypoint, root / "before", source)
+    publish_study(entrypoint, root / "after", source.replace("price: 30", "price: 40"))
+    return before.relative_to(root)
+
+
+def check_study_comparison_scope(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "comparison-scope"
+    before = publish_comparison_studies(entrypoint, project)
+    for width in WIDTHS:
+        with workspace(browser, entrypoint, root / f"scope-{width}", project) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            screen(page, f"study?record={before}&question=west&failures=gone&seed=12")
+            progress(page, "9 of 9 runs finished")
+            page.get_by_role("combobox", name="Compare with").select_option(
+                value="after/study.plan.json"
+            )
+            other = page.locator(".other-study")
+            choices = other.get_by_role("combobox", name="Its question")
+            headings = page.locator(".overview h2").first
+            expect(headings).to_contain_text("west · gone")
+            expect(other.locator("h2").first).to_contain_text("west · gone")
+            violation = '[data-metric="draw_losses.violation_rate"]'
+            rate = '[data-metric="cost_power.cost_per_healthy_delivery"]'
+            cedar = page.locator('.paired-answers table[aria-label="Cedar"]').filter(
+                has_text="Worst"
+            )
+            expect(cedar).to_contain_text("6 Gb/s")
+            expect(other.locator(violation)).to_have_count(0)
+            expect(other.locator(rate)).to_have_count(0)
+            gone_curve = other.locator(".availability path.curve")
+            choices.select_option(label="west · mix")
+            expect(other.locator("h2").first).to_contain_text("west · mix")
+            expect(
+                other.locator(violation)
+                .filter(has_text=re.compile(r"21\.0[45]|21\.1"))
+                .first
+            ).to_be_visible()
+            expect(other.locator(rate).filter(has_text="39").first).to_be_visible()
+            expect(page.locator(".paired-answers")).to_have_count(0)
+            expect(gone_curve).to_have_count(3)
+            expect(other).to_contain_text("different failure studies")
+            page.go_back()
+            expect(other.locator("h2").first).to_contain_text("west · gone")
+            expect(cedar).to_contain_text("6 Gb/s")
+            expect(other.locator(violation)).to_have_count(0)
+    print(
+        "PASS Compare with keeps both question and failure study through Back",
+        flush=True,
+    )
+
+
+def check_study_comparison_labels(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "comparison-labels"
+    before = publish_comparison_studies(entrypoint, project)
+    with workspace(browser, entrypoint, root / "labels-390", project) as page:
+        page.set_viewport_size({"width": 390, "height": 844})
+        screen(page, f"study?record={before}&question=west&failures=mix&seed=12")
+        progress(page, "9 of 9 runs finished")
+        page.get_by_role("combobox", name="Compare with").select_option(
+            value="after/study.plan.json"
+        )
+        rows = page.locator(".other-study table.stacked > tbody > tr")
+        for design in ("Pine", "Cedar", "Oak"):
+            row = rows.filter(has=page.get_by_role("button", name=design, exact=True))
+            loss = row.locator('[data-metric="draw_losses.lost_volume_ratio"] dt')
+            price = row.locator(
+                '[data-metric="cost_power.cost_per_healthy_delivery"] dt'
+            )
+            expect(loss).to_contain_text("Lost traffic")
+            expect(price).to_contain_text("CAPEX/(Gb/s)")
+            expect(price.locator("[data-tip]")).to_have_count(1)
+    print(
+        "PASS each design in compact Compare with keeps names, units and tooltips",
+        flush=True,
+    )
+
+
 def check_study_metric_limits(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -4546,6 +4634,8 @@ SECTIONS = {
     "study-seed-picker": check_study_seed_picker,
     "study-metric-limits": check_study_metric_limits,
     "study-price-scope": check_study_price_scope,
+    "study-comparison-scope": check_study_comparison_scope,
+    "study-comparison-labels": check_study_comparison_labels,
     "study-equipment-scroll": check_study_equipment_scroll,
     "failure-groups": check_failure_groups,
     "failure-weights": check_failure_weights,

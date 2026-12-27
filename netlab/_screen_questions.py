@@ -3,18 +3,33 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
+from dataclasses import dataclass
+from json import dumps
 from typing import TYPE_CHECKING
 
 from ._failure_laws import _digest
 from ._planned import _UnavailableDemand
 from ._question_definition import definition, demand_facts, same_definition
-from ._view_summary import answer_readings
 
 if TYPE_CHECKING:
     from ._screen_data import Object, ScreenRow
     from ._screen_study import ScreenStudy
-    from .results import Run
+    from .results import Outcome, Run
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionScope:
+    question: str
+    study: str | None
+
+    @classmethod
+    def from_view(cls, view: Mapping) -> QuestionScope | None:
+        name = view.get("question")
+        return None if name is None else cls(name, view.get("study"))
+
+    def view(self) -> Object:
+        return {"question": self.question, "study": self.study}
 
 
 def question_facts(
@@ -24,7 +39,7 @@ def question_facts(
     from netlab_model import question_dependencies
 
     from ._comparison import curve_facts
-    from ._view_summary import limit_text, limit_view
+    from ._view_summary import answer_readings, limit_text, limit_view
     from .metrics.model import (
         _placement_availability,
         _study_index,
@@ -43,24 +58,54 @@ def question_facts(
     link_roster = _digest(
         sorted(model.links.identity(row) for row in range(len(model.links)))
     )
-    for name in run:
-        outcome = run[name]
+
+    def comparison(
+        outcome: Outcome, study_filter: Container[str | None] | None = None
+    ) -> Object:
         effective = (
-            definition(model, outcome, inventories, dependencies=dependencies)
+            definition(
+                model,
+                outcome,
+                inventories,
+                dependencies=dependencies,
+                studies=study_filter,
+            )
             if outcome.status == "answered"
             else None
         )
-        preferred_availability = None
-        by_study: Object = {}
+        facts: Object = {"definition": effective}
+        try:
+            facts["demand"] = demand_facts(model, outcome, report, studies=study_filter)
+        except _UnavailableDemand as error:
+            facts.update(demand=None, demand_reason=str(error))
+        sampled = [
+            study
+            for study in (*outcome.static_studies, *outcome.time_studies)
+            if study.iterations and (study_filter is None or study.name in study_filter)
+        ]
+        return {
+            **facts,
+            "sampled": bool(sampled),
+            "seeds": sorted(
+                {study.seed for study in sampled if study.seed is not None}
+            ),
+        }
+
+    for name in run:
+        outcome = run[name]
+        studies = (*outcome.static_studies, *outcome.time_studies)
+        study_names = list(dict.fromkeys(study.name for study in studies))
+
+        availability_by_study: Object = {}
         subject = limits = None
         kind = outcome.type
         if kind in _STUDY and name == report.get(kind) and outcome.status == "answered":
-            studies = (
+            measured_studies = (
                 outcome.time_studies
                 if kind == "loss_over_time"
                 else outcome.static_studies
             )
-            names = [study.name for study in studies]
+            names = [study.name for study in measured_studies]
             try:
                 index = _study_index(
                     name,
@@ -85,17 +130,11 @@ def question_facts(
                         caption = "limit " + caption.removeprefix("max_loss_ratio ")
                     limits.append({**limit, "text": caption})
         if outcome.type == "placement" and outcome.status == "answered":
-            selected = (
-                report.get("failure_study") if name == report.get("placement") else None
-            )
-            studies = [
+            named = [
                 study for study in outcome.static_studies if study.name is not None
             ]
-            counts = Counter(study.name for study in studies)
-            preferred = [
-                study for study in studies if selected is None or study.name == selected
-            ]
-            for study in studies:
+            counts = Counter(study.name for study in named)
+            for study in named:
                 name_of_study = study.name
                 if (
                     name_of_study is None
@@ -113,36 +152,32 @@ def question_facts(
                     scope = json_value(
                         [study.name, study.state, study.judged_cases[0].weight_kind]
                     )
-                    by_study[name_of_study] = {"curve": facts, "scope": scope}
-                    if len(preferred) == 1 and study is preferred[0]:
-                        preferred_availability = name_of_study
-        demand_reason = None
-        try:
-            demand = demand_facts(model, outcome, report)
-        except _UnavailableDemand as error:
-            demand, demand_reason = None, str(error)
+                    availability_by_study[name_of_study] = {
+                        "curve": facts,
+                        "scope": scope,
+                    }
+        scoped = len(study_names) > 1
         questions[name] = {
-            "definition": effective,
-            "demand": demand,
-            **({"demand_reason": demand_reason} if demand_reason else {}),
+            **comparison(outcome),
+            "studies": study_names,
+            "comparison_by_study": {
+                dumps(study_name): comparison(outcome, {study_name})
+                for study_name in study_names
+            }
+            if scoped
+            else {},
             "link_roster": link_roster,
-            "sampled": any(
-                study.iterations
-                for study in (*outcome.static_studies, *outcome.time_studies)
-            ),
-            "seeds": sorted(
-                {
-                    study.seed
-                    for study in (*outcome.static_studies, *outcome.time_studies)
-                    if study.iterations and study.seed is not None
-                }
-            ),
             "type": outcome.type,
             "status": outcome.status,
             "reason": outcome.reason,
-            "readings": answer_readings(outcome),
-            "preferred_availability": preferred_availability,
-            "availability_by_study": by_study,
+            "readings": [
+                item
+                for study_name in study_names
+                for item in answer_readings(outcome, studies={study_name})
+            ]
+            if scoped and kind == "loss_over_time"
+            else answer_readings(outcome),
+            "availability_by_study": availability_by_study,
             "measured_subject": subject,
             "measured_limits": limits,
         }
@@ -156,26 +191,38 @@ def names(ready: Mapping) -> list[str]:
     )
 
 
+def scope_facts(row: ScreenRow, scope: QuestionScope) -> Object:
+    facts = row.question_facts.get(scope.question, {})
+    if facts.get("studies") and scope.study not in facts["studies"]:
+        return {}
+    if scoped := facts.get("comparison_by_study"):
+        return {**facts, "demand_reason": None, **scoped[dumps(scope.study)]}
+    return facts
+
+
 def matching_question(
-    ready: Mapping, question: str | None, others: Mapping, name: str
+    ready: Mapping, scope: QuestionScope | None, others: Mapping, chosen: QuestionScope
 ) -> bool:
-    if question is None:
+    if scope is None or scope.study != chosen.study:
         return False
 
     return any(
-        same_question(a, question, b, name)
+        same_question(a, scope, b, chosen)
         for a in ready.values()
         for b in others.values()
     )
 
 
 def same_question(
-    own: ScreenRow | None, question: str, other: ScreenRow | None, chosen: str
+    own: ScreenRow | None,
+    scope: QuestionScope,
+    other: ScreenRow | None,
+    chosen: QuestionScope,
 ) -> bool:
-    if own is None or other is None:
+    if own is None or other is None or scope.study != chosen.study:
         return False
-    a = own.question_facts.get(question, {}).get("definition")
-    b = other.question_facts.get(chosen, {}).get("definition")
+    a = scope_facts(own, scope).get("definition")
+    b = scope_facts(other, chosen).get("definition")
     return (
         a is not None
         and b is not None
@@ -184,9 +231,14 @@ def same_question(
 
 
 def same_point(
-    ready: Mapping, question: str, left: str, others: Mapping, chosen: str, right: str
+    ready: Mapping,
+    scope: QuestionScope,
+    left: str,
+    others: Mapping,
+    chosen: QuestionScope,
+    right: str,
 ) -> bool:
-    return same_question(ready.get(left), question, others.get(right), chosen)
+    return same_question(ready.get(left), scope, others.get(right), chosen)
 
 
 def demand_difference(own: Object, other: Object) -> str | None:
@@ -237,25 +289,23 @@ def selections_added(before: Object, after: Object) -> list[Object]:
 def describe(
     study: ScreenStudy,
     ready: Mapping,
-    question: str | None,
+    scope: QuestionScope | None,
     variants: list[Object],
-    *,
-    selection: Mapping | None = None,
 ) -> list[Object]:
     """Retain the actual row and study of every reading, with no cross-run reduction."""
-    if question is None:
+    if scope is None:
         return []
     result = []
     for variant in variants:
         rows = []
         for name in variant["names"]:
             row = ready.get(name)
-            facts = {} if row is None else row.question_facts.get(question, {})
-            readings = facts.get("readings", [])
-            if selection is not None:
-                readings = [
-                    item for item in readings if item["study"] == selection.get("study")
-                ]
+            facts = {} if row is None else scope_facts(row, scope)
+            readings = [
+                item
+                for item in facts.get("readings", [])
+                if item["study"] == scope.study
+            ]
             reason = facts.get("reason") or facts.get("demand_reason")
             if not readings and reason is None:
                 reason = missing_reading(study, name, row, "reading for this question")
@@ -287,9 +337,9 @@ def pair_readings(
     own: list[Object],
     other: list[Object],
     ready: Mapping,
-    question: str,
+    scope: QuestionScope,
     others: Mapping,
-    chosen: str,
+    chosen: QuestionScope,
     keys: Mapping,
     other_keys: Mapping,
 ) -> tuple[list[Object], list[str]]:
@@ -312,16 +362,14 @@ def pair_readings(
                             item["reason"] or "Some points have no matching reading"
                         ] = None
                 continue
-            if not same_point(
-                ready, question, row["row"], others, chosen, match["row"]
-            ):
+            if not same_point(ready, scope, row["row"], others, chosen, match["row"]):
                 reasons["The questions have different definitions at some points"] = (
                     None
                 )
                 continue
             if why := demand_difference(
-                ready[row["row"]].question_facts[question],
-                others[match["row"]].question_facts[chosen],
+                scope_facts(ready[row["row"]], scope),
+                scope_facts(others[match["row"]], chosen),
             ):
                 reasons[why] = None
             identity = ("study", "state", "basis")

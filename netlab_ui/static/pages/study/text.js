@@ -1,4 +1,6 @@
 // The words of the page of a study.
+const questionScope = ({ question, study } = {}) => [question, study].filter(value => value != null).join(" · ");
+
 export const text = {
   badAddress: {
     variant: "A Study address must give the variant type and value together.",
@@ -23,7 +25,7 @@ export const text = {
   itsQuestion: "Its question", itsVariant: "Its variant", chooseQuestion: "Choose a question", allVariants: "All variants",
   noMatchingQuestion: "No question has the same definition in both plans.", differentQuestion: "These questions have different definitions.",
   unmatchedVariants: names => `Variants without a match: ${names}`,
-  studyQuestion: (study, question) => `${study} · ${question}`, questionComparison: "Readings side by side",
+  questionScope, studyQuestion: (record, scope) => `${record} · ${questionScope(scope)}`, questionComparison: "Readings side by side",
   offers: (own, ownValue, other, otherValue) => `Offered traffic in ${own}: ${ownValue} and in ${other}: ${otherValue}`,
   networkDifferences: {
     status: "Network comparison", pending: "Comparing networks…", same: "Networks match",

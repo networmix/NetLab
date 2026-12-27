@@ -90,20 +90,23 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   const metrics = equipmentOnly ? [] : answer.metrics.filter(has);
   const cellsOf = metric => {
     const range = rangeOf(metric);
-    return metric.variants.map(cell => ({ of: variants[at(cell.variant)], i: at(cell.variant), ...cellOf(metric, cell, { baseline, range, overview, other: answer.other ? others.get(metric.metric) ?? {} : null }) }));
+    return metric.variants.map(cell => ({ of: variants[at(cell.variant)], i: at(cell.variant), ...cellOf(metric, cell, { baseline, range, overview, other: others.get(metric.metric) }) }));
   };
   const metricRow = metric => {
-    let name = nameOf(metric, answer);
-    if (metric.metric === "draw_losses.violation_rate") {
-      const limits = limitsText(metric.limits);
-      name = element("span", { class: "metric-label" }, overview ? text.overLimit : name,
-        limits ? element("small", {}, limits) : "");
-    } else if (overview && metric.metric === "cost_power.cost_per_healthy_delivery") name = element("span", {}, text.pricePerRate);
+    const name = () => {
+      let label = nameOf(metric, answer);
+      if (metric.metric === "draw_losses.violation_rate") {
+        const limits = limitsText(metric.limits);
+        label = element("span", { class: "metric-label" }, overview ? text.overLimit : label,
+          limits ? element("small", {}, limits) : "");
+      } else if (overview && metric.metric === "cost_power.cost_per_healthy_delivery") label = element("span", {}, text.pricePerRate);
+      return element("span", {}, label, units(metric));
+    };
     return { key: metric.metric, question: metric.question,
-      name: element("span", {}, name, units(metric)), cells: cellsOf(metric) };
+      name, cells: cellsOf(metric) };
   };
-  const totalRow = (key, name, totals) => ({
-    key, name,
+  const totalRow = (key, label, totals) => ({
+    key, name: () => label,
     cells: variants.map((one, i) => {
       const found = totals.find(each => each.variant_key === one.variant_key);
       return { of: one, i, value: element("strong", { class: "value", title: found?.total?.exact ? exactText(found.total) : null },
@@ -158,7 +161,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
         ...shared ? [element("td", { colspan: variants.length }, offeredOf(sharedLoad))] :
           variants.map(one => element("td", { class: mark(one) }, offeredOf(one.healthy_load)))))] : [],
       ...groups.map(([label, list]) => element("tbody", {}, label ? element("tr", { class: "group" }, element("th", { scope: "rowgroup", colspan: span }, label)) : "",
-        ...list.map(({ key, name, cells }) => element("tr", { "data-metric": key }, element("th", { scope: "row" }, name),
+        ...list.map(({ key, name, cells }) => element("tr", { "data-metric": key }, element("th", { scope: "row" }, name()),
           ...cells.map(one => element("td", { class: mark(one.of) }, element("div", {}, one.value, " ", one.effect), one.limit ?? "", one.beside, one.partial, one.dots)))))));
     return table;
   }
@@ -169,7 +172,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
       const readings = list.flatMap(({ key, name, cells }) => {
         const cell = cells.find(value => value.i === i);
         if (!cell) return [];
-        return [element("div", { "data-metric": key }, element("dt", {}, name),
+        return [element("div", { "data-metric": key }, element("dt", {}, name()),
           element("dd", {}, element("div", {}, cell.value, " ", cell.effect), cell.limit ?? "", cell.beside, cell.partial, cell.dots))];
       });
       return element("div", { class: "compact-group" },

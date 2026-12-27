@@ -214,6 +214,11 @@ _REQUESTS = {
             other=_optional(_TEXT),
             answer_question=_optional(_TEXT),
             other_question=_optional(_TEXT),
+            other_scope=_optional(
+                _object(
+                    dict(question=_TEXT, study=_optional(_TEXT)), {"question", "study"}
+                )
+            ),
             other_variant=_optional(_TEXT),
             steps=_WHOLE,
             sources=_WHOLE,

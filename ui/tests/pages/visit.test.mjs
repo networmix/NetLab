@@ -353,7 +353,7 @@ test("Study polls the network line without replacing its details, numbers or pic
   const reply = (pending, unavailable = 0) => ({
     ...first, other_revision: "other",
     other: {
-      variants: [variant], metrics: [], declared_metrics: [], questions: [], paired: [], matching: [],
+      variants: [variant], metrics: [], declared_metrics: [], scopes: [], paired: [], matching_scopes: [],
       network_comparison: { pairs: 2, pending, unavailable, missing: 0 },
       network_differences: [entry, ...unavailable ? [{
         ...entry, own: ["wide-10"], other: ["wide-10"], network: { unavailable: "Reading stopped" },
