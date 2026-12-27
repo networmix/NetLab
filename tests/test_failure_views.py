@@ -535,3 +535,56 @@ def test_a_run_without_its_case_keeps_a_list_of_its_own(tmp_path):
     assert timed["question"] == "timed"
     rows = explorer.failures(question="timed")["list"]["rows"]
     assert max(len(row["causes"]) for row in rows) == 2
+
+
+def test_loads_that_a_case_did_not_record_are_computed_when_asked(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    del model["questions"]["timed"]
+    explorer = _publish(tmp_path, model)
+    rows = explorer.failures(question="static")["list"]["rows"]
+    left = {
+        row["case"]
+        for row in rows
+        if explorer.failure_moment("static", case=row["case"], at="after")[
+            "can_compute_loads"
+        ]
+    }
+    assert left, "By default a record keeps the loads of the worst case only."
+    (tmp_path / "all").mkdir()
+    kept = _publish(tmp_path / "all", model, outputs=StaticSelection(loads=True))
+    for case in left:
+        ask = {"case": case, "at": "after"}
+        assert explorer.failure_moment("static", **ask)["loads"] is None
+        computed = explorer.failure_moment("static", **ask, loads=True)
+        assert computed["loads_recorded"] is False
+        recorded = kept.failure_moment("static", **ask)
+        assert recorded["loads_recorded"] is True
+        assert computed["loads"] == recorded["loads"]
+
+
+@pytest.mark.parametrize(("start", "found"), [(0, False), (5, True)])
+def test_a_run_that_begins_with_its_event_has_nothing_before_it(tmp_path, start, found):
+    model = yaml.safe_load(_MODEL)
+    model["failures"]["b-fails"] = {"nodes": "B"}
+    outages = [
+        {"failures": "b-fails", "start": start, "end": 10},
+        {"failures": "b-fails", "start": 15},
+    ]
+    model["questions"] = {
+        "timed": {
+            "type": "loss_over_time",
+            "demands": "big",
+            "horizon": 20,
+            "outages": outages,
+        }
+    }
+    explorer = _publish(tmp_path, model, **_ALL)
+    assert explorer.failure("timed", run=0)["has_before"] is found
+    if found:
+        before = explorer.failure_moment("timed", run=0, at="before")
+        assert not any(before["down"].values())
+    else:
+        with pytest.raises(ValueError, match="no answer before this failure"):
+            explorer.failure_moment("timed", run=0, at="before")
+    # The later event of the same run has the time after the first one before it.
+    assert explorer.failure("timed", run=0, at="15")["has_before"]

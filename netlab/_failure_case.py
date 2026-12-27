@@ -791,6 +791,9 @@ class Failures:
             "time": None,
         }
         course = self._course(one, at)
+        view["has_before"] = listed.healthy is not None or (
+            course is not None and course.before is not None
+        )
         if course is not None:
             view["time"] = self._time_view(course) | {
                 "static": self._static_twin(one, course)
@@ -1134,7 +1137,7 @@ class Failures:
         elif course is not None and course.before is not None:
             when = course.before
         elif listed.healthy is None:
-            raise ValueError("The record has no answer without failures")
+            raise ValueError("The record has no answer before this failure")
         else:
             shown, static = calm, listed.healthy.case
             if static is None and calm is not None:

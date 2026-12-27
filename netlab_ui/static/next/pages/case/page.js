@@ -93,10 +93,12 @@ export function mount(host, app) {
   function phases(now) {
     const { time: course, units, is_healthy: healthy } = known.failure;
     if (healthy) return "";
-    const phase = phaseOf(now), choices = [["before", text.when.before], ...course && (course.settled === null || course.settled > course.start) ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
+    // The words mean one event. A run that has not kept its events apart only has its times.
+    const whole = several() && !course.part;
+    const phase = phaseOf(now), choices = whole ? [] : [...known.failure.has_before ? [["before", text.when.before]] : [], ...course && (course.settled === null || course.settled > course.start) ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
     const all = instants(), i = all.findIndex(one => one.exact === (now === "after" ? before(course?.settled ?? 0) : now));
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: all[i + by] ? null : "" });
-    return element("div", { class: "when" }, segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)),
+    return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now), units.time)), walk(1, "›", text.later)) : "");
   }
 
@@ -282,9 +284,13 @@ export function mount(host, app) {
     }
     const now = state.at ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(list, state);
     const leaf = routed ? state.demand ? readLeaf(state.demand, known.failure.time.flows?.rows ?? []) : tab === "path" ? known.failure.time.last_updates[0]?.leaf ?? null : null : null;
-    known.moment = await visit(ask("failure_moment", {
+    try { known.moment = await visit(ask("failure_moment", {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && tab === "nodes" ? { node: state.node } : {},
-    }));
+    })); } catch (error) {
+      // A page that has shown nothing yet leads back instead of standing empty.
+      if (error.name !== "AbortError" && !scene.top.childElementCount) { const above = back(state) ?? results(); clear(); host.replaceChildren(upLink(app, above, text.from[above.page] ?? text.back)); }
+      throw error;
+    }
     draw(state, now);
   }
   return { show, up: state => state.node || state.link || state.above || !known.failure ? up(state) : results() };
