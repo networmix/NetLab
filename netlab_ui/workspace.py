@@ -1951,7 +1951,8 @@ class Workspace:
                 revisions = {
                     ref["record_revision"]
                     for row in reply["rows"]
-                    if (ref := row.get("case_ref")) is not None
+                    for field in ("case_ref", "most_case_ref")
+                    if (ref := row.get(field)) is not None
                 }
                 reply["case_records"] = {
                     key: "/".join(state.artifacts[key][0].relative)
