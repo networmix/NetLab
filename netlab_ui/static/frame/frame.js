@@ -15,6 +15,7 @@ import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
 import { createSend } from "./send.js";
 import { createStage } from "./stage.js";
+import { leaveNumbers, settle } from "./stale.js";
 import { dropDetachedTips, hideTip, tip, watchTips } from "./tips.js";
 import { createVisit, patient } from "./visit.js";
 
@@ -55,6 +56,7 @@ export async function openFrame(root, { transport, files, pages }) {
     draftCheck = new AbortController();
   }
   let followed = null, loading = false;
+  const asked = new Map();  // The state that each page was asked for last.
   const settleFocus = watchFocus(document.body, { shown: () => [...host.children].find(node => !node.hidden) ?? null, whole: () => !loading && !host.inert });
   // The first control of the page, seen only while it has the focus.
   const drawn = () => {
@@ -243,7 +245,9 @@ export async function openFrame(root, { transport, files, pages }) {
     try {
       const done = await stage.show(target, async visit => {
         const made = await visit(open.get(next.id));
-        const { state } = target;
+        const { state } = target, { numbers = [] } = made;
+        const before = asked.get(next.id);
+        asked.set(next.id, state);
         visit.pin = change => {
           visit.signal.throwIfAborted();
           Object.assign(state, change);
@@ -278,9 +282,12 @@ export async function openFrame(root, { transport, files, pages }) {
           }
           showPage();
           const showing = made.show(state, visit, { again });
+          // Also what the page has just drawn, because it has no new answer yet.
+          if (before) leaveNumbers(made.node, numbers, before, state);
           if (visit.record || !state.record && !state.file) visit.opened();
           const refused = await visit(showing);
           if (refused && shown && !back) throw new Error(refused);
+          if (numbers.length) settle(made.node);
           if (showsVersions.has(next.id)) await visit(inputVersions.read(visit));
         } catch (error) {
           if (!isRecordChange(error)) throw error;

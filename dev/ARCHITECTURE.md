@@ -376,7 +376,7 @@ this is for the keyboard only.
 `mount` runs once, when the page is opened for the first time, and the page then stays,
 so that it keeps what a person has not saved. It returns `show(state, visit, { again })`,
 which draws the page for an address, where `again` asks to read the file again, and if needed `actions()` for the header, `status()` for the status
-line, `menu()` for its own entries in the file menu, `drawing()`, the map that it shows, for
+line, `numbers`, which of its numbers depend on which names in the address, `menu()` for its own entries in the file menu, `drawing()`, the map that it shows, for
 the first control of the page, which leads there, and `up(state)`, the address one level
 up for Escape. An action has `id`, `label`
 and `run`, and `icon`, `disabled`, `primary` and `about` if it needs them. The keys for
@@ -388,6 +388,10 @@ through `app.move(change)`, or `app.open(page, state)` for another page, and dra
 `show`. With `{replace: true}` the Back button skips the state before, as for a moment
 that is dragged along an axis. `app.href` writes the address for a link. Files are named
 by their path in the project, because an id of the server lasts for one session.
+
+After a choice, the numbers of the choice before may not stand under it while the server reads. The frame compares the
+new address with the one before and hides what `numbers` names for the changed names, in its place, until the page draws
+the new ones. A page that draws its old numbers again before that must leave them out itself.
 
 One case or one event of a run is `#/case?record=…&question=…&study=0&run=3&at=1/3`: `run` or, for a question without time, `case` is its place in the study, and `at` is an exact time of the run, `before` or `after`. In a run with several events, `event` is the time of the one that `before` and `after` mean. `demand` is a demand by name or `name:number`, and `failure_group` the key of a group of failures.
 
