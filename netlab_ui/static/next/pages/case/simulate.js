@@ -53,12 +53,15 @@ async function agree(app, mine, { row, done }) {
   if (app.running) return { problem: words.busy };
   const { draft } = app, { file } = draft, { text: after, study, question } = mine.answer, old = { disk: draft.saved, draft: draft.text };
   let saved = null, late = null;
-  if (after !== old.disk) try { saved = await app.save(mine); } catch (error) { return { problem: error.message, code: error.code }; }
+  if (after !== old.disk) try { saved = await app.save(mine); } catch (error) {
+    if (mine.left) app.say(error.message);  // The dialog that would tell it is closed.
+    return { problem: error.message, code: error.code };
+  }
   try {
     await app.run(mine, { study, settings: study ? {} : { settings } }, { page: "case", row: study ? row : null, state: { question } });
-  } catch (error) { late = error.message; }
+  } catch (error) { late = ["changed", "left"].includes(error.code) ? error.message : words.idle(error.message); }
   done();
-  const told = [...saved ? [words.saved(file)] : [], ...late ? [words.idle(late)] : []].join(". ");
+  const told = [...saved ? [words.saved(file)] : [], ...late ? [late] : []].join(". ");
   if (told) app.say(told, ...saved ? [button(words.undo, () => undo(app, saved, after, old))] : []);
   return null;
 }
@@ -83,11 +86,11 @@ export async function simulate(app, { ask, source, still }, title, visit) {
   const opened = JSON.stringify(model(draft)), moved = () => !still() || JSON.stringify(model(draft)) !== opened, over = new AbortController();
   if (body.text !== draft.text || !still()) return;
   const shown = element("div", {}), status = element("p", { class: "note check", role: "status" }), boxes = first.required.map(() => input({ inputmode: "decimal" }));
-  const proposal = createProposal({ body, first, disk, request: app.request, holds: () => ({ ...model(draft), still: still(), values: boxes.map(box => box.value) }), onChange, onReady: () => sheet.querySelector("form").update() });
+  const proposal = createProposal({ body, first, disk, request: app.request, place: () => over.signal, holds: () => ({ ...model(draft), still: still(), values: boxes.map(box => box.value) }), onChange, onReady: () => sheet.querySelector("form").update() });
   const fill = () => proposal.fill(boxes.map(box => amount(box.value)));
   const again = () => { sheet.close(); return simulate(app, { ask, source, still }, title, visit).catch(error => { if (error.name !== "AbortError") app.say(error.message); }); };
   const sheet = dialog(title, form("simulate", [...first.required.map((one, i) => field(words.required(one.label, one.target), boxes[i], words.unknown, element("span", {}, one.unit))), shown, status],
-    words.run, [button(words.cancel, () => sheet.close())], async () => {
+    words.run, [button(words.cancel, leave)], async () => {
       sending = true;
       const refused = await proposal.act(mine => agree(app, mine, { row: source.row, done: () => sheet.close() }))();
       sending = false;
@@ -97,10 +100,12 @@ export async function simulate(app, { ask, source, still }, title, visit) {
     }, () => proposal.ready), { onClose: end });
   const send = sheet.querySelector("button[type=submit]");
   for (const box of boxes) box.addEventListener("input", () => { proposal.change(); clearTimeout(typing); typing = setTimeout(fill, 400); });
-  // The dialog is about one failure and one text. Its own save changes the text too.
-  visit.signal.addEventListener("abort", () => sheet.close(), { once: true, signal: over.signal });
-  draft.on(() => { if (!sending && moved()) sheet.close(); }, over.signal);
+  // The dialog is about one failure and one text, and ends for good with them. Its own save changes the text too.
+  visit.signal.addEventListener("abort", leave, { once: true, signal: over.signal });
+  draft.on(() => { if (!sending && moved()) leave(); }, over.signal);
 
+  /** The dialog closes a moment later, so what it may do ends here. */
+  function leave() { over.abort(); sheet.close(); }
   function end() { over.abort(); clearTimeout(typing); clearInterval(clock); proposal.end(); }
   function refuse({ problem, code }) {
     status.replaceChildren(problem, " ", code === "conflict" ? button(words.again, again, { class: "quiet" }) : passing.includes(code) ? button(words.again, fill, { class: "quiet" })

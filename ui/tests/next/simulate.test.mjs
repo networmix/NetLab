@@ -152,6 +152,46 @@ for (const [name, action] of Object.entries(actions)) {
   }
 }
 
+for (const [name, action] of Object.entries(actions)) {
+  const ends = {
+    "the dialog is closed": one => one.sheet().close(),
+    // The address is the same again, and so is every field and text.
+    "the person has left the case and come back": async one => { const { ...state } = one.app.state; await changes.case(one); Object.assign(one.app.state, state); },
+  };
+  for (const [what, end] of Object.entries(ends)) test(`${name}: nothing follows when ${what}`, async () => {
+    // The dialog is there once NetLab has named the question, and then waits for the check or for its own request.
+    for (const held of [action.path, action.requests[0]].filter(path => path !== "/preview/over-time")) {
+      document.body.children.length = 0;
+      const one = await page(action.text, { path: held === action.path ? held : null }), wrote = held === "/save";
+      await action.start(one);
+      if (held !== action.path) { one.held.path = held; one.press(); await turn(); }
+      const old = one.sheet().querySelector("form");
+      await end(one);
+      one.release();
+      await turn();
+      await old.send("submit");
+      await turn();
+      // A write that was sent is finished, and the page says that no run has followed it.
+      assert.deepEqual([one.sent.map(([path]) => path), one.disk.a.text === action.text], [held === action.path ? [] : [held], !wrote]);
+      if (wrote) assert.equal(one.said.at(-1)[0], "a.yaml is saved with the question. The run has not started, because its page or window was closed.");
+      assert.equal(document.body.children.length, 0);
+    }
+  });
+}
+
+test("a save that is refused after the dialog has closed leaves the draft as it was, and is told", async () => {
+  const one = await page(plain, { path: null });
+  await actions["a new question is saved and run"].start(one);
+  one.held.path = "/save";
+  one.press();
+  await turn();
+  one.sheet().close();
+  one.disk.a.turn += 1;
+  one.release();
+  await turn();
+  assert.deepEqual([one.app.draft.text, one.app.draft.changed, one.disk.a.text, one.said.at(-1)[0]], [plain, false, plain, "The source changed"]);
+});
+
 const back = { file: "a.yaml", id: "a", revision: "a1" };
 for (const what of ["text", "other file", "same file again", "file on disk"]) {
   test(`Undo writes nothing after a change of ${what}`, async () => {

@@ -2,6 +2,7 @@
 // changes at once. The simulator checks them in a second request, which ends when a value changes or the person leaves.
 import { Draft } from "../../editing/draft.js";
 import { createSeen } from "../../frame/seen.js";
+import { byCheck, byFile } from "../../frame/send.js";
 
 /** All that the pages of a failure show. A study keeps what its file asks for. */
 export const readings = { delivery: true, loads: true, recovery: true };
@@ -24,7 +25,8 @@ const unsettled = ({ changes }) => changes.map(({ path, value }) => {
 /**
  * `body` is the question to NetLab with the text of the model and the files that it is read with, and `first` its answer.
  * The simulator checks the very text that would be written. Only the text that the file has on disk, `disk`, needs no
- * check, because nothing is written then. `holds()` gives what the answer depends on, as `createSeen` needs it, and
+ * check, because nothing is written then and the run is the check. `holds()` gives what the answer depends on and `place()`
+ * the signal of the dialog, as `createSeen` needs them, and
  * `onReady` is called when `ready` can differ.
  * `onChange` gets { step, answer, next, problem, code }: `next` is the draft that would be saved, and `step` one of
  *   changed   the person changes a value, and nothing that was checked holds;
@@ -34,15 +36,15 @@ const unsettled = ({ changes }) => changes.map(({ path, value }) => {
  *   ready     it can be saved and run;
  *   refused   it cannot, because of `problem`.
  */
-export function createProposal({ body, first, disk, request, holds, onChange, onReady = () => {} }) {
-  const { text, inputs, libraries, results } = body, seen = createSeen({ holds, changed: onReady });
+export function createProposal({ body, first, disk, request, holds, place, onChange, onReady = () => {} }) {
+  const { text, inputs, libraries, results } = body, seen = createSeen({ holds, place, changed: onReady });
   let work = null, state = null;
   const set = next => { state = next; onChange(state); };
   return {
     get state() { return state; },
     /** Whether what the fields hold was checked and is shown. */
     get ready() { return state?.step === "ready" && seen.ready; },
-    /** The button: see `act` of `createSeen`. `answer` has what NetLab said, the `text` that was checked, and `read`. */
+    /** The button: see `act` of `createSeen`. `answer` has what NetLab said, the `text` that was checked, `read`, and the `proof`. */
     act: seen.act,
     /** Ends what goes on, at the moment when a value changes. */
     change() { work?.abort(); set({ ...state, step: "changed" }); },
@@ -69,7 +71,7 @@ export function createProposal({ body, first, disk, request, holds, onChange, on
           signal.throwIfAborted();
         }
         set({ step: "ready", ...now });
-        seen.take(asked, { ...now.answer, text: file, read: { inputs, libraries, results } });
+        seen.take(asked, { ...now.answer, text: file, read: { inputs, libraries, results }, proof: file === disk ? byFile(body) : byCheck(file) });
       } catch (error) {
         // Another value or the end of the dialog has taken its place.
         if (!signal.aborted) set({ step: "refused", ...now, problem: error.message, code: error.code });
