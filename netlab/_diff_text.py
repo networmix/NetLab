@@ -6,6 +6,7 @@ import json
 
 from netlab_model import read_fraction
 
+from ._traffic import quanta_text
 from ._view_summary import _in_order
 from .views import _is_long, _time_text, _unit_text
 
@@ -149,7 +150,9 @@ def _context(answer):
                 if drawn
                 else "demand matrix"
             )
-            if a == b:
+            if field == "demand_matrix" and answer["rounding"]:
+                yield f"{label} rounded by {quanta_text(answer['rounding'])}"
+            elif a == b:
                 total = (
                     f" ({_quantity(a['total'])})" if field == "demand_matrix" else ""
                 )
@@ -293,6 +296,8 @@ def _lines(report):
                 )
                 if answer["reason"]:
                     yield f"    No comparison: {answer['reason']}"
+                if answer["rounding"]:
+                    yield f"    Note: {answer['rounding']['text']}"
                 for warning in answer["warnings"]:
                     yield f"    Warning: {warning}"
                 for line in _readings(

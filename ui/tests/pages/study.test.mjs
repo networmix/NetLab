@@ -266,12 +266,14 @@ test("side-by-side readings keep each number under its own case and plan", () =>
   const result = pairedReadings([{
     variant: "100", row: "thin-100", other_row: "wide-100",
     own: reading(3, 237), other: reading(49, 144), keys: ["delivered"],
+    rounding: { quantum: [{ exact: "1/4", unit: "kb/s" }, { exact: "1/1", unit: "kb/s" }], moved: null },
   }], "First plan", "Second plan");
   const [first, second] = result.find("thead")[0].find("th");
   assert.match(first.textContent, /First plan.*thin-100.*case 3$/);
   assert.match(second.textContent, /Second plan.*wide-100.*case 49$/);
   const values = result.find("tbody")[0].find("td");
   assert.deepEqual(values.map(one => one.textContent), ["237 kb/s", "144 kb/s"]);
+  assert.equal(result.find("caption")[0].textContent, "100Traffic rounded by 1/4 and 1 kb/s");
 });
 
 test("the network comparison names different seeds and joins matching row details", () => {
@@ -304,6 +306,21 @@ test("a missing network is named at its row and is not counted as matching", () 
   assert.match(details.textContent, /Second · Row exceeded its 0.0005 s limit/);
 });
 
+
+test("a comparable median says once how the rows rounded their traffic", () => {
+  const variant = { type: "str", value: "a" }, runs = { used: 2, planned: 2 };
+  const cell = { variant, median: { approx: 1 }, text: "1", points: [point("first", true)], runs };
+  const rounding = row => ({ row, other_row: row, quantum: [{ exact: "1/4", unit: "Gb/s" }, { exact: "1/2", unit: "Gb/s" }], moved: null });
+  const result = comparison({
+    variants: [{ variant, label: "a", baseline: false }],
+    metrics: [{ metric: "delivered", label: "Delivered", units: ["Gb/s"], variants: [cell] }],
+    other: { metrics: [{ metric: "delivered", units: ["Gb/s"], variants: [{
+      variant, median: { approx: 7 }, comparable: true, text: "7", runs, roundings: [rounding("first"), rounding("second")],
+    }] }] },
+  }, { wide: true, every: true, choose() {} });
+  assert.match(result.textContent, /vs 7/);
+  assert.equal(result.textContent.split("Traffic rounded by 1/4 and 1/2 Gb/s").length, 2);
+});
 
 test("an incomparable median stays on its own plan and both offers are visible", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };

@@ -501,9 +501,11 @@ def _beside(
                 "runs": match["runs"],
             }
             reason = _incomparable(metric, cell, other, match)
-            compared, offers = compare(name, cell, match)
+            compared, offers, roundings = compare(name, cell, match)
             if offers:
                 entry["offered"] = offers
+            if roundings:
+                entry["roundings"] = roundings
             reason = compared if reason is None or offers else reason
             entry["comparable"] = reason is None
             if reason is None:
@@ -676,6 +678,7 @@ def _other_run(
     """Read both plans independently and name the points where their answers match."""
     from ._screen_questions import (
         demand_difference,
+        demand_rounding,
         describe,
         different_samples,
         matching_question,
@@ -754,19 +757,19 @@ def _other_run(
 
     def compare(
         metric: str, left: Object, right: Object
-    ) -> tuple[str | None, list[Object]]:
+    ) -> tuple[str | None, list[Object], list[Object]]:
         if _cell_key(left["variant"]) not in pairs:
-            return "The other run has no such variant", []
+            return "The other run has no such variant", [], []
         own_question = _metric_question(study.report, metric)
         their_question = _metric_question(report, metric)
         if own_question is None or their_question is None:
-            return "The recorded question is unavailable", []
+            return "The recorded question is unavailable", [], []
         if (
             own_question == study.report.get("placement")
             and their_question == report.get("placement")
             and study.report.get("failure_study") != report.get("failure_study")
         ):
-            return "The questions measure different failure studies", []
+            return "The questions measure different failure studies", [], []
         own_points = {
             keys[point["row"]][1]: point["row"]
             for point in left["points"]
@@ -777,7 +780,8 @@ def _other_run(
             for point in right["points"]
             if point["included"]
         }
-        offers = []
+        offers: list[Object] = []
+        roundings: list[Object] = []
         demand_reason = None
         changed_samples = False
         for point, name in own_points.items():
@@ -789,6 +793,9 @@ def _other_run(
                 continue
             changed_samples |= different_samples(first, second)
             reason = demand_difference(first, second)
+            if found := demand_rounding(first, second):
+                rows = {"row": name, "other_row": their_points[point]}
+                roundings.append(rows | found)
             if reason:
                 demand_reason = demand_reason or reason
             if reason and first["demand"] is not None and second["demand"] is not None:
@@ -801,17 +808,20 @@ def _other_run(
                     }
                 )
         if own_points.keys() != their_points.keys():
-            return demand_reason, offers
+            return demand_reason, offers, roundings
         if not all(
             same_point(
                 ready, own_question, name, others, their_question, their_points[point]
             )
             for point, name in own_points.items()
         ):
-            return "The questions have different definitions", offers
-        return demand_reason or (
-            "The samples come from different link sets" if changed_samples else None
-        ), offers
+            return "The questions have different definitions", offers, roundings
+        samples = "The samples come from different link sets"
+        return (
+            demand_reason or (samples if changed_samples else None),
+            offers,
+            roundings,
+        )
 
     own = current["descriptions"] or describe(study, ready, question, own_variants)
     own_selected = [item for item in own if _cell_key(item["variant"]) in selected]

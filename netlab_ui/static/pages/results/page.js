@@ -8,6 +8,7 @@ import { quantityText, readableQuantities } from "../../quantity.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
+import { roundingText } from "../../metrics/rounding.js";
 import { percent, ticks, time } from "../../metrics/values.js";
 import { holds, isStudy } from "../study/running.js";
 import { text as studyText } from "../study/text.js";
@@ -270,6 +271,7 @@ export function mount(host, app) {
       const apart = [...Object.values(found.metrics), ...found.rows.flatMap(({ after, fullest }) => [after, fullest])].filter(one => one?.before && one.after && one.reason).map(one => one.reason);
       if (apart.length) said.push(text.noDifference([...new Set(apart)].join(", ")));
     }
+    if (found?.rounding) said.push(roundingText(found.rounding));
     if (found?.added) said.push(text.added(found.added, caseWord(list.kind), other.name));
     const { changes = [] } = other?.reply ?? {}, value = one => one === null ? text.unset : typeof one === "string" ? one : JSON.stringify(one);
     return element("div", { class: "versus" }, versus, said.length ? element("span", { class: "note", role: "status" }, said.join(". ")) : "",

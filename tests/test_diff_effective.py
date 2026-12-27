@@ -674,7 +674,11 @@ def test_draws_without_a_failure_are_compared_as_draws(tmp_path, draws):
         assert None not in (item["before"], item["after"]), name
         assert (item["delta"], item["reason"]) == (None, reason), name
     assert answer["metrics"]["healthy.offered"]["delta"]["exact"] == "0/1"
-    assert "same mean demand matrix (90 Gb/s)" in text
+    # The largest draw sets the quantum of each answer.
+    rounded = answer["before"]["quantum"] != answer["after"]["quantum"]
+    assert ("mean demand matrix rounded by" in text) == rounded
+    assert ("same mean demand matrix (90 Gb/s)" in text) != rounded
+    assert (answer["rounding"] is not None) == rounded
 
 
 def test_a_longer_sample_repeats_the_draws_of_the_shorter(tmp_path):

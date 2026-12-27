@@ -1607,6 +1607,9 @@ both studies must be on the same axis, or both studies have none. There is a dif
 only if the two answers mean the same: their questions have the same definition, whatever
 their names are, and the same points were measured in one unit, with one horizon and with
 the same offered demand. Otherwise `comparable` is false and `reason` says what differs.
+If the demand is the same and only another quantum rounded it, the difference stays and
+`roundings` has, for each pair of rows, both values of `quantum` and the traffic `moved`
+to other pairs, which is null if the amounts change, as in the search of a scale.
 If it is the demand, `offered` has the total of each pair of rows. A second study with
 only one variant, such as a single record, stands beside every variant of the first one,
 also without a match.

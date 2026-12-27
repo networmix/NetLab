@@ -2,6 +2,7 @@
 import { button, element } from "../../frame/controls.js";
 import { recordReason } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
+import { roundingText } from "../../metrics/rounding.js";
 import { quantityText } from "../../quantity.js";
 import { dots, swatch } from "./marks.js";
 import { described, effectText, medianOf, nameOf, over, same, written } from "./names.js";
@@ -36,7 +37,10 @@ function besideOf(metric, other) {
   const value = !other.comparable || !other.median
     ? tip(element("span", { class: "beside" }, text.vs("–")), other.reason)
     : tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
-  return offers.length ? element("div", {}, value, element("div", { class: "note" }, other.reason), ...offers) : value;
+  // Several pairs of rows are often rounded alike.
+  const rounded = [...new Set((other.roundings ?? []).map(roundingText))].map(one => element("div", { class: "note" }, one));
+  if (offers.length) return element("div", {}, value, element("div", { class: "note" }, other.reason), ...offers, ...rounded);
+  return rounded.length ? element("div", {}, value, ...rounded) : value;
 }
 
 /** The parts of one cell: the median, the effect, the other run and the single runs. */
@@ -167,7 +171,7 @@ export function pairedReadings(paired, title, other) {
   return element("section", { class: "paired-answers" },
     element("h2", {}, text.questionComparison),
     ...paired.map(pair => element("table", { "aria-label": pair.variant },
-      element("caption", {}, pair.variant),
+      element("caption", {}, pair.variant, pair.rounding ? element("div", { class: "note" }, roundingText(pair.rounding)) : ""),
       element("thead", {}, element("tr", {}, element("td", {}),
         element("th", { scope: "col" }, title, element("small", {}, pair.row), element("small", {}, subject(pair.own))),
         element("th", { scope: "col" }, other, element("small", {}, pair.other_row), element("small", {}, subject(pair.other))))),

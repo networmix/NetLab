@@ -773,6 +773,10 @@ test("two runs without a difference say why, and keep the readings that they hav
     return [classed(classed(host, "versus")[0], "note").map(one => one.textContent), classed(host, "vs").map(one => one.textContent)];
   };
   assert.deepEqual(await said("b.run.json", { metrics: { after: reading(0.25, 0.1, reason) }, rows: [{ case: 1, after: reading(0.25, 0.1, reason) }] }), [[`No difference is given: ${reason}`], ["other run: up to 10.0%"]]);
+  // A difference that stands beside another rounding of the traffic says so.
+  const quantum = ["1/8192", "1/4096"].map(exact => ({ exact, approx: 0.0002, unit: "Gb/s" })), moved = { exact: "1/8192", approx: 0.0001220703125, unit: "Gb/s" };
+  assert.deepEqual((await said("b.run.json", { rounding: { quantum, moved, text: "unused" }, metrics: { after: reading(0.25, 0.1) }, rows: [] }))[0],
+    ["Traffic rounded by 1/8192 and 1/4096 Gb/s, which moved 0.0001221 Gb/s to other pairs"]);
   // A model of the same name in another folder is called by its path.
   assert.deepEqual(await said("c.run.json", { reason: "missing or unanswered question", metrics: { after: reading(0.25, null, "missing or unanswered question") }, rows: [] }),
     [["No comparison: missing or unanswered question"], ["old/net.yaml: –"]]);

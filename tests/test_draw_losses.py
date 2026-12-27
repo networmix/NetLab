@@ -364,6 +364,7 @@ def test_a_longer_sample_is_no_different_demand(tmp_path):
     assert drawn["pairs"] == {
         "total": 1,
         "different_demand": 0,
+        "rounded_demand": 0,
         "different_failures": 0,
         "unshared_failures": 0,
         "unpaired_draws": 1,
@@ -407,8 +408,9 @@ def test_other_demand_puts_no_number_on_added_capacity(tmp_path):
     assert wilder["reasons"] == ["the rows have different demand in 40 of 40 draws"]
 
 
-def _draws(demand, causes):
-    return Draws(len(causes), demand, tuple(map(tuple, causes)))
+def _draws(demand, causes, quantum="1"):
+    offer = dict(key=demand, split=demand, quantum=quantum, unit="Gb/s", factor=1)
+    return Draws(len(causes), {**offer, "units": None}, tuple(map(tuple, causes)))
 
 
 @pytest.mark.parametrize(

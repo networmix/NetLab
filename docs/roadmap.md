@@ -62,6 +62,14 @@ available until its row says so.
 
 These items are not scheduled. Each entry says what the item is and why it waits, or what would make it worth doing.
 
+- **Give all rows of a study one automatic resolution.** With `resolution: auto` each row
+  derives its own quantum from its capacities, so a wider link alone can round the same
+  traffic in another way. The rows then show their differences with a note and no price
+  of the added capacity. One quantum for the whole study would remove both. It has to be
+  fine enough for every row and known before the first row runs, and a later row or a
+  second study must not change the answers that exist. Until then a stated
+  `units.resolution` does the same.
+
 - **Trace the routes behind earlier participation in time loss.** Determine whether a
   previous failure or operation changed a later-lost demand's path. For example, a drain
   can move traffic to the only remaining path without causing any immediate loss.

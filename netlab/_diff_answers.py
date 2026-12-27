@@ -10,10 +10,12 @@ from hashlib import sha256
 from typing import Any
 
 from ._draws import (
-    Demand,
     demand_difference,
     demand_draws,
+    demand_rounding,
+    draw_offers,
     draws_demand,
+    draws_one_demand,
     run_demand,
 )
 from ._failure_laws import (
@@ -28,7 +30,14 @@ from ._failure_laws import (
 )
 from ._failure_list import Failure, Followed, Loss, _static_lists, _time_lists
 from ._planned import _UnavailableDemand
-from ._traffic import Traffic, static_traffic, time_traffic, traffic_key
+from ._traffic import (
+    Offer,
+    offer,
+    rounding,
+    rounding_view,
+    static_traffic,
+    time_traffic,
+)
 from ._view_summary import _amount, _total, delivery_view, drawn_text, limit_text
 from .jobs import _plain
 from .metrics.campaign import campaign_metrics
@@ -268,7 +277,7 @@ def timed_largest(rows: Iterable[Failure]) -> Object:
 
 
 def _timed_cases(
-    item: Object, rows: list[Failure], study: TimeStudy, demand: Demand
+    item: Object, rows: list[Failure], study: TimeStudy, demand: Offer | None
 ) -> None:
     """Read the loss while routes change and at the end, run by run.
 
@@ -284,7 +293,9 @@ def _timed_cases(
 
     unit = study.runs[0].rate_unit
     weighted = [run.occurrence for run in study.runs if run.weight]
-    offers = {} if isinstance(demand, str) else dict(zip(weighted, demand, strict=True))
+    offers: dict[int | None, Offer] = {}
+    if demand is not None and not draws_one_demand(demand):
+        offers = dict(zip(weighted, draw_offers(demand, len(weighted)), strict=True))
     seen = Counter(timed_key(one.timed) for one in rows if one.timed is not None)
     for one in rows:
         assert one.timed is not None
@@ -371,15 +382,16 @@ def _placement(
         details["uncertain_demand"] = drawn_text(outcome.drawn_scales)
         complete = all(case.failure is None for case in cases if case.weight)
         details["complete"] = complete
-    digests = ()
+    offers: Iterable[Offer] = ()
     if details["draws"]:
         try:
-            digests = demand_draws(outcome, cases)
+            demand = demand_draws(outcome, cases)
         except _UnavailableDemand as error:
             item["demand_reason"] = f"Offered demand is unknown: {error}"
-    if digests:
-        item["demand_draws"] = digests, details["draws"]
-    each = iter(digests)
+        else:
+            item["demand_draws"] = demand, details["draws"]
+            offers = draw_offers(demand, sum(case.weight > 0 for case in cases))
+    each = iter(offers)
     if drawn:
         item["weights"] = _distribution(cases, details["draws"])
     weighted = defaultdict(Fraction)
@@ -436,7 +448,7 @@ def _weight(case, draws) -> Object:
 def _static_matrix(item: Object, outcome, case: Case) -> None:
     """Add what a placement or a scale search offered, or why that is unknown."""
     try:
-        traffic = static_traffic(outcome, case).values()
+        traffic = [*static_traffic(outcome, case).values()]
     except _UnavailableDemand as error:
         item["demand_reason"] = f"Offered demand is unknown: {error}"
         return
@@ -444,13 +456,13 @@ def _static_matrix(item: Object, outcome, case: Case) -> None:
         total = sum((one.rate for one in traffic), Fraction())
     else:
         total = _total(case.offered)
-    item["details"]["demand_matrix"] = _demand_matrix(traffic, total, case.rate_unit)
+    offered = offer(traffic, outcome.q, case.rate_unit, priorities=False)
+    item["offer"] = offered
+    item["details"]["demand_matrix"] = _demand_matrix(offered, total)
 
 
-def _demand_matrix(traffic: Iterable[Traffic], total: Fraction, unit) -> Object:
-    return dict(
-        sha256=traffic_key(traffic, priorities=False), total=_exact(total, unit)
-    )
+def _demand_matrix(offered: Offer, total: Fraction) -> Object:
+    return dict(sha256=offered["key"], total=_exact(total, offered["unit"]))
 
 
 def _settings(table, name, defaults: Object) -> Object:
@@ -617,14 +629,16 @@ def _question(
         # Only a campaign changes a value that a failure can follow.
         campaigns = questions.value("campaigns", questions.row(name))
         time = ask(run.model, name).time if campaigns else None
-        unknown = None
+        unknown, offered = None, None
         try:
-            traffic = time_traffic(run.model, name)
+            assert outcome.q is not None
+            traffic = time_traffic(run.model, name, outcome.q)
         except _UnavailableDemand as error:
             unknown = f"Offered demand is unknown: {error}"
         else:
             total = sum((one.rate for one in traffic), Fraction())
-            base["demand_matrix"] = _demand_matrix(traffic, total, outcome.rate_unit)
+            offered = offer(traffic, outcome.q, outcome.rate_unit, priorities=False)
+            base["demand_matrix"] = _demand_matrix(offered, total)
         lists = {one.study: one for one in _time_lists(name, outcome)}
         for index, timed in enumerate(outcome.time_studies):
             runs = [r for r in timed.runs if r.weight]
@@ -639,11 +653,12 @@ def _question(
                 complete=bool(runs) and all(r.complete for r in runs),
             )
             entry["weights"] = _distribution(runs, timed.iterations)
-            demand: Demand = ""
+            entry["offer"] = offered
+            demand: Offer | None = None
             if unknown is not None:
                 entry["demand_reason"] = unknown
             elif timed.iterations:
-                demand = run_demand(run.model, name, runs, timed.seed)
+                demand = run_demand(outcome, run.model, timed)
                 entry["demand_draws"] = demand, timed.iterations
             entry["metrics"] = {
                 "worst.loss": json_value(timed.worst_loss),
@@ -762,7 +777,9 @@ def _incompatible(a: Object, b: Object) -> str | None:
     if left.get("fit") or right.get("fit"):
         if left.get("fit") != "largest" or right.get("fit") != "largest":
             return "no two finite maximum scales"
-        if left.get("demand_matrix") != right.get("demand_matrix"):
+        if left.get("demand_matrix") != right.get("demand_matrix") and not rounding(
+            a.get("offer"), b.get("offer")
+        ):
             return "different demand matrices"
     if "horizon" in left and not (left["complete"] and right["complete"]):
         return "incomplete time window"
@@ -777,6 +794,7 @@ def _metrics(
     draws: str | None = None,
     *,
     matrix_changed: bool,
+    rounded: bool = False,
 ) -> Object:
     result = {}
     for name in dict.fromkeys((*left, *right)):
@@ -802,7 +820,12 @@ def _metrics(
             )
         else:
             basis, label = None, None
-        if basis and (left.get(basis) is None or left.get(basis) != right.get(basis)):
+        # A demand rounds up, so another quantum can change what all of them offered.
+        if (
+            basis
+            and (left.get(basis) is None or left.get(basis) != right.get(basis))
+            and not (rounded and label == "offered traffic")
+        ):
             why = why or f"different or missing {label}"
         if basis and matrix_changed:
             why = why or "different or missing demand matrices"
@@ -906,9 +929,13 @@ class AnswerPair:
         self.incomplete = first.get("complete") is False or (
             second.get("complete") is False
         )
+        old, new = before.get("offer"), after.get("offer")
+        drawn = before.get("demand_draws"), after.get("demand_draws")
+        self.rounding = rounding(old, new) or demand_rounding(*drawn)
         self.matrix_changed = kind in ("placement", "loss_over_time") and (
-            "demand_matrix" not in first
-            or first["demand_matrix"] != second.get("demand_matrix")
+            old is None
+            or new is None
+            or (old["key"] != new["key"] and not rounding(old, new))
         )
 
     def metrics(self, left: Object, right: Object) -> Object:
@@ -920,6 +947,7 @@ class AnswerPair:
             self.incomplete,
             self.draws,
             matrix_changed=self.matrix_changed,
+            rounded=self.rounding is not None,
         )
 
     @property
@@ -934,16 +962,24 @@ class AnswerPair:
         why = self.reason
         if (x or y)["draw"] is not None:
             why = why or self.unknown
-        for field in ("demand", "causes") if x and y else ():
-            if x.get(field) != y.get(field):
-                what = "failures" if field == "causes" else field
-                why = why or f"different {what} in this draw"
+        if x and y:
+            old, new = x.get("demand"), y.get("demand")
+            if (old and old["key"]) != (new and new["key"]) and not rounding(old, new):
+                why = why or "different demand in this draw"
+            if x["causes"] != y["causes"]:
+                why = why or "different failures in this draw"
         return why
 
     def case(self, x: Object, y: Object, why: str | None = None) -> Object:
         """Pair the readings of one case, or give ``why`` they have no difference."""
         why = why or self.why(x, y)
-        return _metrics(x, y, why, matrix_changed=self.matrix_changed)
+        return _metrics(
+            x,
+            y,
+            why,
+            matrix_changed=self.matrix_changed,
+            rounded=self.rounding is not None,
+        )
 
 
 def answer_pairs(
@@ -1017,6 +1053,7 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                 before=first,
                 after=second,
                 reason=reason,
+                rounding=pair.rounding and rounding_view(pair.rounding),
                 metrics=pair.metrics(a["metrics"], b["metrics"]),
                 cases=cases,
                 lost_by_demand=_losses(a, b, a, b, reason or pair.draws),

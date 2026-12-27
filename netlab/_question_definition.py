@@ -463,9 +463,9 @@ def same_definition(left: Object, right: Object, first: Object, second: Object) 
 
 def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | None:
     """Keep the groups and loads the question actually offers."""
-    from ._draws import demand_draws, run_demand
+    from ._draws import demand_draws, draws_one_demand, run_demand
     from ._screen_data import Reading
-    from ._traffic import static_traffic, time_traffic, traffic_key
+    from ._traffic import offer, static_traffic, time_traffic
 
     if outcome.status != "answered" or outcome.type == "max_flow":
         return None
@@ -473,13 +473,10 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
     scale = {"b/s": 1, "kb/s": 10**3, "Mb/s": 10**6, "Gb/s": 10**9, "Tb/s": 10**12}
     factor = scale.get(unit or "", 1)
     if outcome.type == "loss_over_time":
-        traffic = time_traffic(model, outcome.name, factor)
+        assert outcome.q is not None
+        traffic = time_traffic(model, outcome.name, outcome.q, factor)
         timed = next(iter(outcome.time_studies), None)
-        draws = (
-            None
-            if timed is None
-            else run_demand(model, outcome.name, timed.runs, timed.seed)
-        )
+        draws = None if timed is None else run_demand(outcome, model, timed)
     else:
         study = next(
             (
@@ -503,8 +500,8 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
         )
     return {
         "ends": sorted(one.ends for one in traffic),
-        "traffic": traffic_key(traffic),
-        "draws": draws if isinstance(draws, (list, tuple)) else None,
+        "offer": offer(traffic, outcome.q, unit, factor=factor),
+        "draws": None if draws is None or draws_one_demand(draws) else draws,
         "total": Reading(
             sum((one.rate for one in traffic), Fraction()) / factor, unit
         ).view(),

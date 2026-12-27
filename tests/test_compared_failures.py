@@ -6,9 +6,11 @@ import pytest
 
 import netlab
 from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run_jobs
-from netlab._draws import demand_draws
+from netlab._diff import compare_projected, project
+from netlab._diff_text import _context
+from netlab._draws import compare_draws, demand_draws, read_draws
 from netlab._question_definition import demand_facts
-from netlab._screen_questions import demand_difference
+from netlab._screen_questions import demand_difference, demand_rounding
 from netlab.views import RunExplorer, compared_failures
 from tests.test_failure_views import _MODEL
 
@@ -328,10 +330,8 @@ _ASKED = ("static", "timed", "growth", "scaled")
             _whole(_split(3, 1, 1), 1, 1, "{values: [4, 5], every: 10}"),
             (),
         ),
-        # The first unit of a finer quantum goes elsewhere.
-        (_whole(_split(1, 2, 2), 1, 5), _whole(_split(1, 2, 2), 0.25, 5), ()),
     ],
-    ids=["shares", "names", "order", "rest", "quarters", "later", "quantum"],
+    ids=["shares", "names", "order", "rest", "quarters", "later"],
 )
 def test_two_answers_compare_if_they_offered_the_same(answered, before, after, same):
     first, other = answered(before), answered(after)
@@ -356,26 +356,117 @@ def test_two_answers_compare_if_they_offered_the_same(answered, before, after, s
             assert (item["delta"] is not None) == kept, listed["question"]
 
 
-def test_an_automatic_quantum_that_differs_keeps_the_comparison(answered):
-    def design(capacity, *sites):
-        model = _split(*sites).replace("rate: 8,", "rate: 10,")
-        model = model.replace(", resolution: 0.0009765625", "")
-        model = model.replace(f"  {_TIMED}\n", "")
-        return model.replace("capacity: 6", f"capacity: {capacity}")
+def _thirds(spare, q="auto", wire=6, order=(1, 2, 3), question=_STATIC):
+    """A sends 10 to B, C and D. ``spare`` is a line to E, which gets no traffic."""
+    model = _split(*order).replace("rate: 8,", "rate: 10,")
+    model = model.replace("resolution: 0.0009765625", f"resolution: {q}")
+    model = model.replace(f"  {_TIMED}\n", "").replace(
+        "capacity: 6", f"capacity: {wire}"
+    )
+    model = model.replace(f"  {_STATIC}\n", f"  {question}\n")
+    model = model.replace("{A: {}, B", "{E: {}, A: {}, B")
+    line = f"    ae: {{ends: [A, E], capacity: {spare}, metric: 1, delay: 0}}\n"
+    return model.replace("    cd: {ends", f"{line}    cd: {{ends")
 
-    # A third of 10 has no end in binary, so each quantum rounds it in its own way.
-    first = answered(design(2, 1, 2, 3))
-    wide = answered(design(200, 1, 2, 3))
-    assert first["static"].q != wide["static"].q
-    other = answered(design(200, 3, 2, 1))
+
+def _rounded(first, other, question):
+    """The rounding that Study gives for two answers, and the one of `diff`."""
+    facts = _facts(first, question), _facts(other, question)
+    assert demand_difference(*facts) is None
+    group = compare_projected(project(first), project(other))
+    (answer,) = (
+        one for one in group["pairs"][0]["answers"] if one["question"] == question
+    )
+    found = demand_rounding(*facts)
+    assert found == answer["rounding"]
+    return found, answer, " · ".join(_context(answer))
+
+
+def _quanta(found):
+    return [one["exact"] for one in found["quantum"]]
+
+
+def test_an_automatic_quantum_is_the_same_one_written_out(answered):
+    first = answered(_thirds(1))
+    stated = answered(_thirds(1, float(first["static"].q)))
     for question in ("static", "growth", "scaled"):
-        assert (
-            demand_difference(_facts(first, question), _facts(wide, question)) is None
+        found, answer, text = _rounded(first, stated, question)
+        assert found is None and answer["reason"] is None
+    assert "same demand matrix (" in text
+
+
+def test_another_quantum_keeps_the_difference_and_says_what_it_moved(answered):
+    first, wide = answered(_thirds(1)), answered(_thirds(200))
+    small, large = first["static"].q, wide["static"].q
+    assert small < large
+    found, answer, text = _rounded(first, wide, "static")
+    assert _quanta(found) == [
+        f"{one.numerator}/{one.denominator}" for one in (small, large)
+    ]
+
+    def offered(run):
+        case = run["static"].cases[0]
+        return {tuple(leaf.destinations): leaf.offered.amount for leaf in case.leaves}
+
+    before, after = offered(first), offered(wide)
+    moved = sum(abs(before[end] - after[end]) for end in before) / 2
+    assert moved and found["moved"]["exact"] == f"{moved.numerator}/{moved.denominator}"
+    assert answer["metrics"]["worst.lost_share"]["delta"] is not None
+    assert "same demand matrix" not in text and "demand matrix rounded by" in text
+    (listed,) = (
+        one
+        for one in compared_failures(first, wide)["lists"]
+        if one["question"] == "static"
+    )
+    assert listed["rounding"] == found
+    assert listed["metrics"]["after"]["delta"] is not None
+    # The scale of the search moves, so the amounts have no difference of their own.
+    found, answer, _ = _rounded(first, wide, "growth")
+    assert found["moved"] is None and answer["metrics"]["scale"]["delta"] is not None
+    # Another order of the groups is other traffic, whatever the quantum.
+    other = answered(_thirds(200, order=(3, 2, 1)))
+    for question in ("static", "growth", "scaled"):
+        facts = _facts(first, question), _facts(other, question)
+        assert demand_difference(*facts) == _OTHER
+        assert demand_rounding(*facts) is None
+
+
+def test_a_real_difference_stands_beside_a_moved_unit(answered):
+    first, wider = answered(_thirds(1, 0.25)), answered(_thirds(1, 1, wire=7))
+    found, answer, _ = _rounded(first, wider, "static")
+    assert _quanta(found) == ["1/4", "1/1"]
+    # 3.5, 3.25, 3.25 and 4, 3, 3.
+    assert found["moved"]["exact"] == "1/2"
+    delta = answer["metrics"]["worst.delivered"]["delta"]
+    assert abs(delta["approx"]) > found["moved"]["approx"]
+
+
+def test_equal_offers_need_no_note_whatever_their_quantum(answered):
+    # A demand of one pair takes no part in a split, and 8 is whole in both.
+    first, other = (answered(_edited(("0.0009765625", q))) for q in ("0.5", "0.25"))
+    found, answer, _ = _rounded(first, other, "static")
+    assert found is None and answer["reason"] is None
+
+
+def test_draws_with_another_rounding_keep_their_difference(answered):
+    law = "{mean: 1, distribution: lognormal, sigma: 0.2}"
+    _, question = _drawn(_STATIC, 3)
+    question = question.removeprefix("  ").removesuffix("\n")
+
+    def draws(q):
+        run = answered(
+            _thirds(1, q, question=question).replace("scale: 1", f"scale: {law}")
         )
-        assert (
-            demand_difference(_facts(first, question), _facts(other, question))
-            == _OTHER
-        )
+        outcome = run["static"]
+        return run, read_draws(outcome, outcome.static_studies[0].judged_cases)
+
+    (first, before), (other, after) = draws(0.25), draws(0.5)
+    found = compare_draws(before, after)
+    assert (found.demand, found.rounded) == (0, found.draws)
+    noted, answer, _ = _rounded(first, other, "static")
+    assert _quanta(noted) == ["1/4", "1/2"] and noted["moved"] is None
+    for case in answer["cases"]:
+        assert case["metrics"]["lost"]["delta"] is not None
 
 
 def test_draws_of_equal_pairs_with_another_split_differ(answered):
@@ -389,9 +480,9 @@ def test_draws_of_equal_pairs_with_another_split_differ(answered):
 
     first, other = draws(1, 2, 2), draws(1, 1, 2)
     assert first == draws(2, 3, 3)
-    assert len(first) == 12 and not set(first) & set(other)
+    assert len(first["key"]) == 12 and not {*first["key"]} & {*other["key"]}
     # A drawn rate leaves a rest, and the first group gets it.
-    assert not set(first) & set(draws(3, 1, 1))
+    assert not {*first["key"]} & {*draws(3, 1, 1)["key"]}
 
 
 def _causes(run):

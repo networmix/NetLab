@@ -7,6 +7,7 @@ from itertools import product
 import pytest
 
 from netlab import ModelJob, compare, read_run, readings, run_jobs
+from netlab._added_capacity import summarize_pairs
 from netlab.metrics.model import mean_delivery
 from netlab.results import Quantity
 from netlab.views import (
@@ -260,6 +261,32 @@ def test_another_split_of_one_rate_adds_no_capacity(tmp_path):
         )
     assert _status(quarters, *fields[:2]) == ["not comparable", "established"]
     assert _status(wider, *fields[:2]) == ["established"] * 2
+
+
+def test_a_gain_with_another_rounding_has_no_price(tmp_path):
+    fields = ("added_limit", "added_mean_delivery")
+    prices = ("capex_per_added_limit", "capex_per_added_mean_delivery")
+    sites = (1, 2, 3)
+    rounded, equal = _pairs(
+        tmp_path,
+        [
+            # Quarters and wholes divide 5 in different ways: 1.75, 1.75, 1.5 and 2, 2, 1.
+            (
+                _star(5, sites, resolution=0.25),
+                _star(5, sites, resolution=1, capex=400, capacity=16),
+            ),
+            (_star(5, sites), _star(5, sites, capex=400, capacity=16)),
+        ],
+    )
+    assert _status(rounded, *fields) == ["established"] * 2
+    assert _status(rounded, *prices) == ["not established"] * 2
+    assert "rounded by 1/4 and 1 Gb/s" in rounded[prices[0]]["reason"]
+    assert "units.resolution" in rounded[prices[0]]["reason"]
+    assert rounded["added_mean_delivery"]["rounding"]["moved"].amount == Fraction(1, 2)
+    assert "rounding" not in equal["added_limit"]
+    summary = summarize_pairs([rounded])
+    assert summary["added_limit"]["median"] is not None
+    assert "traffic rounded by 1/4 and 1 Gb/s" in summary["added_limit"]["reasons"]
 
 
 def test_other_grids_laws_and_draws_are_not_comparable(tmp_path):

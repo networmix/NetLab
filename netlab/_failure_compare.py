@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from ._diff import compare_projected, project
 from ._diff_answers import _key, answer_pairs, placed_key, timed_key, timed_largest
 from ._failure_list import Failure, FailureList, _time_lists, gather
+from ._traffic import rounding_view
 
 if TYPE_CHECKING:
     from .results import Run
@@ -149,6 +150,9 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
         others = [] if other is None else list(other.failures)
         if not _sources(others):
             others = compared.same_runs(rows)
+    rounding = pair.rounding
+    for source in _sources(rows):
+        rounding = rounding or compared.pairs[compared.timed(source)][1].rounding
     end = "after" if over_time else "simulated"
     metrics |= compared.largest(rows, others, _TIMED | {end: _END})
     found, known = [], set()
@@ -170,6 +174,7 @@ def _list(listed: FailureList, compared: _Compared) -> Object:
         "study": listed.study,
         "after_study": match[2],
         "reason": pair.reason,
+        "rounding": rounding and rounding_view(rounding),
         "warnings": compared.warnings[key],
         "metrics": metrics,
         "rows": found,
