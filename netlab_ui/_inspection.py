@@ -8,7 +8,8 @@ import os
 import pickle
 import tempfile
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict
 from functools import partial
 from importlib import import_module
@@ -180,8 +181,28 @@ def study_rows(job: Any, inputs: Any, text: bytes | None = None) -> tuple:
     from netlab.views import prepare_study_input
 
     return prepare_study_input(
-        job, inputs=inputs, steps=local_steps(netlab), source=text
+        job, inputs=inputs, steps=netlab.builtin_steps(), source=text
     )
+
+
+def _uses_census(text: bytes) -> bool:
+    return b"geography_from_census" in text
+
+
+@contextmanager
+def _built_steps(job: Any, text: bytes | None, built: str | None) -> Iterator:
+    """Lend a check the steps that a person had built, and keep none of its own.
+
+    Without them NetLab refuses a Census step at once and does not start its build.
+    """
+    data = job.model.read_bytes() if text is None else text
+    if built is None or not _uses_census(data):
+        yield None
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        for path in Path(built).glob("*.zip"):
+            os.link(path, Path(directory, path.name))
+        yield Path(directory)
 
 
 def _draft(
@@ -192,20 +213,23 @@ def _draft(
     *,
     build_timeout: int | None = 10,
     upto: int | None = None,
+    built: str | None = None,
 ) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
     if rows is not None and row >= len(rows):
         raise WorkspaceError("The study has no such row.")
     netlab = import_module("netlab")
-    model = netlab.preview(
-        job if rows is None else rows[row],
-        source=text if rows is None else None,
-        inputs=inputs,
-        steps=local_steps(netlab),
-        build_timeout=build_timeout,
-        upto=upto,
-    )
+    with _built_steps(job, text, built) as reuse:
+        model = netlab.preview(
+            job if rows is None else rows[row],
+            source=text if rows is None else None,
+            inputs=inputs,
+            steps=netlab.builtin_steps(),
+            build_timeout=build_timeout,
+            upto=upto,
+            reuse=reuse,
+        )
     declared = prepared["rows"]
     return model, {
         "rows": [
@@ -215,6 +239,32 @@ def _draft(
         if declared is not None
         else None
     }
+
+
+def _build(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
+    """Build every step of a draft, and keep them for its later checks."""
+    netlab = import_module("netlab")
+    rows, _ = study_rows(job, inputs, text)
+    row = options["row"]
+    if rows is None or row >= len(rows) or not isinstance(rows[row].recipe, tuple):
+        raise WorkspaceError("This model has no steps to build.")
+    total = len(rows[row].recipe)
+
+    def note(step: Any) -> None:
+        with open(options["progress"], "a", encoding="utf-8") as stream:
+            said = {"index": step.index, "name": step.name, "total": total}
+            stream.write(json.dumps(said) + "\n")
+
+    netlab.preview(
+        rows[row],
+        inputs=inputs,
+        steps=netlab.builtin_steps(),
+        upto=total,
+        reuse=Path(options["built"]),
+        on_step=note,
+        build_timeout=options["build_timeout"],
+    )
+    return {}
 
 
 def _declares_study(text: bytes, name: str) -> bool:
@@ -235,8 +285,9 @@ def _changes(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     """Compare one row of a draft with the row of the same coordinates in its file."""
     from ._changes import model_changes
 
-    seconds, row = options["build_timeout"], options.get("row", 0)
-    after, rows = _draft(job, inputs, text, row, build_timeout=seconds)
+    row = options.get("row", 0)
+    limits = {name: options[name] for name in ("build_timeout", "built")}
+    after, rows = _draft(job, inputs, text, row, **limits)
     saved = options["before"].encode()
     _, prepared = study_rows(job, inputs, saved)
     ours, theirs = rows["rows"], prepared["rows"]
@@ -244,7 +295,7 @@ def _changes(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     known = [{}] if theirs is None else [one["coordinates"] for one in theirs]
     if own not in known:
         return {"total": None, "changes": []}
-    before, _ = _draft(job, inputs, saved, known.index(own), build_timeout=seconds)
+    before, _ = _draft(job, inputs, saved, known.index(own), **limits)
     return model_changes(before, after)
 
 
@@ -285,9 +336,12 @@ def _render(operation: str, values: tuple) -> dict:
             if rows is not None
             else None,
             "report": prepared["report"],
+            "census": _uses_census(values[0].model.read_bytes()),
         }
     if operation == "changes":
         return _changes(*values)
+    if operation == "build":
+        return _build(*values)
     if operation in ("validate", "preview", "drawing", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}
@@ -299,6 +353,7 @@ def _render(operation: str, values: tuple) -> dict:
             row,
             build_timeout=options.pop("build_timeout"),
             upto=options.pop("upto", None),
+            built=options.pop("built"),
         )
         if operation == "validate":
             return {"study": _declares_study(text, job.model.name)}
@@ -349,9 +404,11 @@ def _render(operation: str, values: tuple) -> dict:
         target = staging / artifact.path.name
         sha256 = _snapshot(artifact, target)
         classify = operation == "model_source" or artifact.stamp[2] <= MAX_SOURCE
+        text = target.read_bytes() if classify else b""
         return {
             "sha256": sha256,
-            "study": classify and _declares_study(target.read_bytes(), target.name),
+            "study": classify and _declares_study(text, target.name),
+            "census": _uses_census(text),
         }
     if operation == "revisions":
         return {"sha256": [artifact.read() for artifact in values[0]]}
@@ -1155,24 +1212,6 @@ def inspect(
         if updated is error:
             raise
         raise updated from error
-
-
-def local_steps(netlab: Any) -> dict:
-    allowed = {
-        "add",
-        "geography",
-        "sites",
-        "site_links",
-        "traffic",
-        "sizing",
-        "augment",
-        "ports",
-        "wiring",
-        "equipment",
-    }
-    return {
-        name: step for name, step in netlab.builtin_steps().items() if name in allowed
-    }
 
 
 def _issues(issues: Any) -> list:

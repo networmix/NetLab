@@ -1,0 +1,163 @@
+"""The build of a Census step, which only a person starts."""
+
+import json
+from threading import Event
+from time import monotonic, sleep
+from zipfile import ZipFile
+
+import pytest
+
+from netlab_ui import workspace as service
+from netlab_ui._worker_limits import CENSUS_MEMORY
+from netlab_ui.workspace import WorkspaceError, open_workspace
+
+RECIPE = """\
+recipe:
+  - add: {network: {nodes: {anchor: {}}}}
+  - geography_from_census:
+      uac_polygons: areas.zip
+      tiger_roads: roads.zip
+      conus_boundary: states.zip
+      settings: {clustering: {metro_clusters: 2}}
+  - sites: {pops: 1, dc_at: []}
+"""
+
+
+def square(lon, lat, half):
+    ring = [(-half, -half), (half, -half), (half, half), (-half, half), (-half, -half)]
+    return {
+        "type": "Polygon",
+        "coordinates": [[[lon + x, lat + y] for x, y in ring]],
+    }
+
+
+@pytest.fixture
+def folder(tmp_path):
+    """Two cities on one road, in archives with the layers of the Census files."""
+    pytest.importorskip("geopandas")
+    cities = {"Aton": (-97.0, 38.0), "Beton": (-96.0, 38.1)}
+    line = {"type": "LineString", "coordinates": list(cities.values())}
+    layers = {
+        "areas": [
+            ({"UACE20": name, "NAME20": name, "ALAND20": 1000}, square(*at, 0.001))
+            for name, at in cities.items()
+        ],
+        "roads": [({"MTFCC": "S1100"}, line)],
+        "states": [({"STATEFP": "20"}, square(-96.5, 38, 2))],
+    }
+    for name, items in layers.items():
+        features = [
+            {"type": "Feature", "properties": said, "geometry": shape}
+            for said, shape in items
+        ]
+        text = json.dumps({"type": "FeatureCollection", "features": features})
+        with ZipFile(tmp_path / f"{name}.zip", "w") as bundle:
+            bundle.writestr(f"{name}.geojson", text)
+    (tmp_path / "m.yaml").write_text(RECIPE, encoding="utf-8")
+    return tmp_path
+
+
+def revision(workspace, key):
+    return {"revision": workspace.input_revision({"id": key})["revision"]}
+
+
+def draft(workspace):
+    ids = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
+    source = workspace.source({"id": ids["m.yaml"]})
+    inputs = [
+        {"id": ids[name], **revision(workspace, ids[name])}
+        for name in ("areas.zip", "roads.zip", "states.zip")
+    ]
+    return {
+        **{name: source[name] for name in ("id", "revision", "text")},
+        "inputs": inputs,
+    }
+
+
+def ended(workspace):
+    until = monotonic() + 60
+    while (view := workspace.step_build({}))["status"] == "running":
+        assert monotonic() < until
+        sleep(0.05)
+    return view
+
+
+def refusal(workspace, request):
+    with pytest.raises(WorkspaceError) as error:
+        workspace.preview_drawing(request)
+    return [issue["rule"] for issue in error.value.issues]
+
+
+def test_a_check_uses_the_map_that_a_person_had_built(folder):
+    workspace = open_workspace(folder)
+    try:
+        assert workspace.step_build({})["status"] is None
+        model = draft(workspace)
+        assert refusal(workspace, {**model, "row": 0}) == ["explicit-build"]
+        started = workspace.build_steps(model)
+        assert (started["status"], started["model"]) == ("running", model["id"])
+        view = ended(workspace)
+        assert view["status"] == "completed", view
+        assert view["step"] == {"index": 3, "name": "sites", "total": 3}
+        assert workspace.preview_drawing({**model, "row": 0})["physical"]
+        # The steps after the map are made again without another build of it.
+        more = model["text"].replace("pops: 1", "pops: 2")
+        assert workspace.preview_drawing({**model, "text": more, "row": 0})["physical"]
+        # Another map needs a build of its own.
+        other = model["text"].replace(
+            "metro_clusters: 2}", "metro_clusters: 2, coordinate_precision: 3}"
+        )
+        assert refusal(workspace, {**model, "text": other, "row": 0}) == [
+            "explicit-build"
+        ]
+    finally:
+        workspace.close()
+
+
+def test_one_build_at_a_time_that_a_person_can_stop(folder, monkeypatch):
+    workspace = open_workspace(folder)
+    building, limits = Event(), {}
+    inspect = service.inspect
+
+    def held(operation, *values, **options):
+        if operation != "build":
+            return inspect(operation, *values, **options)
+        limits.update(options)
+        building.set()
+        assert options["cancel"].wait(30)
+        raise WorkspaceError("Cancelled.", code="cancelled", status=409)
+
+    monkeypatch.setattr(service, "inspect", held)
+    try:
+        model = draft(workspace)
+        workspace.build_steps(model)
+        assert building.wait(10)
+        assert limits["memory"] == CENSUS_MEMORY
+        with pytest.raises(WorkspaceError) as error:
+            workspace.build_steps(model)
+        assert (error.value.code, error.value.status) == ("busy", 409)
+        workspace.cancel_step_build({})
+        assert ended(workspace)["status"] == "cancelled"
+    finally:
+        workspace.close()
+
+
+def test_a_run_of_a_census_model_has_the_time_and_memory_of_its_map(
+    folder, monkeypatch
+):
+    workspace = open_workspace(folder)
+    launched = []
+
+    def launch(self, jobs, inputs, report, build_timeout, submitted, **options):
+        launched.append((build_timeout, options["census"]))
+        return {}
+
+    monkeypatch.setattr(service.Workspace, "_launch", launch)
+    try:
+        model = draft(workspace)
+        study = {name: model[name] for name in ("id", "revision", "inputs")}
+        workspace.start({"study": study})
+        workspace.start({"study": {**study, "build_timeout": 40}})
+        assert launched == [(service.MAX_BUILD_SECONDS, True), (40, True)]
+    finally:
+        workspace.close()

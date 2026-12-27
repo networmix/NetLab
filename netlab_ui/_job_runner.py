@@ -14,7 +14,7 @@ from threading import Event, Thread
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
-from ._inspection import local_steps, study_rows
+from ._inspection import study_rows
 from ._project_files import ProjectFiles
 from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
@@ -34,11 +34,12 @@ def _execute(
     output_parent: tuple[int, int],
     submitted_settings: dict[str, frozenset[str]] | None,
     study: ModelJob | None,
+    row_memory: int,
     rows_at_once: int,
 ) -> None:
     directory = None
     try:
-        enter_worker()
+        enter_worker(row_memory)
         netlab = import_module("netlab")
         cancel = Event()
 
@@ -103,7 +104,7 @@ def _execute(
             jobs,
             processes=rows_at_once,
             build_timeout=build_timeout,
-            steps=local_steps(netlab),
+            steps=netlab.builtin_steps(),
             inputs=inputs,
             report=report,
             on_event=event,
@@ -144,6 +145,7 @@ def run_batch(
     study: ModelJob | None = None,
     *,
     rows_at_once: int = 1,
+    row_memory: int = PROCESS_MEMORY,
 ) -> Iterator[Iterator[tuple[str, Any]]]:
     context = get_context("spawn")
     receive, send = context.Pipe(duplex=False)
@@ -163,16 +165,17 @@ def run_batch(
             output_parent,
             submitted_settings,
             study,
+            row_memory,
             rows_at_once,
         ),
     )
-    memory = PROCESS_MEMORY * min(rows_at_once, len(jobs))
+    memory = row_memory * min(rows_at_once, len(jobs))
 
     def updates() -> Iterator[tuple[str, Any]]:
         until = None
         while until is None or monotonic() < until:
             try:
-                check_worker(process.pid, memory, process_memory=PROCESS_MEMORY)
+                check_worker(process.pid, memory, process_memory=row_memory)
             except WorkspaceError:
                 stop_worker(process)
                 raise
