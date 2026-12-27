@@ -112,13 +112,18 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
     ]
     assert time["volume"] == 3 * 8 + 17 * 2
     assert time["worst_at"] == "0"
+    assert time["settled_at"] == "3"
     assert [(part["share"], part["loss_shares"]) for part in time["course"]] == [
         (1, {"down": 1}),
         (0.25, {"capacity": 0.25}),
     ]
     (flow,) = time["flows"]["rows"]
     # What a full link drops does not count: the demand has its route again.
-    assert (flow["recovered"], flow["lasting"]) == ("3", False)
+    assert (flow["recovered"], flow["recovery_time"], flow["lasting"]) == (
+        "3",
+        3,
+        False,
+    )
     (update,) = time["last_updates"]
     assert (update["node"], update["at"]) == ("A", "3")
     assert [step["kind"] for step in update["steps"]][-1] == "fib_update"
@@ -145,6 +150,15 @@ def test_the_network_before_during_and_after(small):
     assert during["down"]["wires"] == after["down"]["wires"] == [["bd", "B", "D"]]
     assert _load(before, "ab") == [[8, 10], [0, 10]]
     assert _load(after, "ac") == [[6, 6], [0, 6]]
+    ab = next(one for one in before["loads"] if one["wire"][0] == "ab")
+    assert ab["utilization"][0]["share"] == 0.8
+    (received,) = after["nodes"]
+    assert received["loss_share"] == 0.25
+    assert [before["phase"], during["phase"], after["phase"]] == [
+        "before",
+        "during",
+        "after",
+    ]
     ways = {
         name: {(one["wire"][0], one["kind"]) for one in view["path"]["steps"]}
         for name, view in (("before", before), ("during", during), ("after", after))

@@ -82,14 +82,17 @@ test("a part of a case that the run did not record says so and claims no loss", 
 });
 
 test("a demand that only congestion cuts is not without loss", () => {
-  const flow = (name, more) => ({ leaf: [`x${name}`, 0], from: [name], to: ["Z"], recovered: null, lasting: false, volume: 0, ...more });
-  const rows = [flow("A"), flow("B", { volume: 5 }), flow("C", { recovered: "3", volume: 9 }), flow("D", { lasting: true, volume: 9, to: ["Y"] })];
+  const flow = (name, more) => ({ leaf: [`x${name}`, 0], from: [name], to: ["Z"], recovered: null, recovery_time: null, lasting: false, volume: 0, ...more });
+  const rows = [flow("A"), flow("B", { volume: 5 }), flow("C", { recovered: "3", recovery_time: 3, volume: 9 }), flow("D", { lasting: true, volume: 9, to: ["Y"] })];
   const said = shown(demandsPanel({ ...parts, words: ["x"], course: { start: 0, flows: { rows, total: 4, losing: 3 } } }));
   for (const one of [/AZNo loss/, /BZCongestion only/, /CZ3 s/, /DYNot recovered/]) assert.match(said, one);
 });
 
 test("the links of a case start with all that failed", () => {
-  const moment = { down: { wires: [["bd", "B", "D"], ["uv", "U", "V"]] }, loads: [{ wire: ["ab", "A", "B"], directions: [[5, 10], [0, 10]] }, { wire: ["bd", "B", "D"], directions: [[0, 0], [0, 0]] }] };
+  const moment = { down: { wires: [["bd", "B", "D"], ["uv", "U", "V"]] }, loads: [
+    { wire: ["ab", "A", "B"], directions: [[5, 10], [0, 10]], utilization: [{ share: 0.5, rank: 1 }, { share: 0, rank: 2 }] },
+    { wire: ["bd", "B", "D"], directions: [[0, 0], [0, 0]], utilization: [{ share: null, rank: 0 }, { share: null, rank: 0 }] },
+  ] };
   const said = shown(linksPanel({ ...parts, moment }));
   assert.match(said, /^\|Failed links \(2\)\|B – DbdU – Vuv/);
   assert.match(said, /A → B51050.0%/);

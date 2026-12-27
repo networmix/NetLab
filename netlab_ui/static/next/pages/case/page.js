@@ -85,8 +85,7 @@ export function mount(host, app) {
   }
   const worst = () => known.failure.time.worst_at ?? instants()[0].exact;
   /** The last instant at which something changed, up to a time. The network stays as it was then. */
-  const before = when => (instants().findLast(one => one.at <= when + 1e-9) ?? instants()[0]).exact;
-  const phaseOf = at => isWord(at) ? at : known.failure.time.settled !== null && exactNumber(at) >= known.failure.time.settled ? "after" : "during";
+  const before = when => (instants().findLast(one => one.at <= when) ?? instants()[0]).exact;
   /** A time as a number of the axis, or null before the failure. */
   function onAxis(at) {
     const course = known.failure.time;
@@ -95,7 +94,7 @@ export function mount(host, app) {
   }
   const choose = (at, options) => app.move({ at, event: isWord(at) ? event() : null }, options);
   function step(by, now) {
-    const all = instants(), at = now === "after" ? before(known.failure.time.settled ?? known.failure.time.end) : now, i = all.findIndex(one => one.exact === at);
+    const all = instants(), at = now === "after" ? known.failure.time.settled_at : now, i = all.findIndex(one => one.exact === at);
     const next = all[Math.min(all.length - 1, Math.max(0, i + by))];
     if (next && next.exact !== at) choose(next.exact, { replace: true });
   }
@@ -105,8 +104,8 @@ export function mount(host, app) {
     if (healthy) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = phaseOf(now), choices = whole ? [] : [...known.failure.has_before ? [["before", text.when.before]] : [], ...course && (course.settled === null || course.settled > course.start) ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
-    const all = instants(), i = all.findIndex(one => one.exact === (now === "after" ? before(course?.settled ?? 0) : now));
+    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", text.when.before]] : [], ...course && (course.settled === null || course.settled > course.start) ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
+    const all = instants(), i = all.findIndex(one => one.exact === (now === "after" ? course?.settled_at : now));
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: all[i + by] ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now), units.time)), walk(1, "›", text.later)) : "");
