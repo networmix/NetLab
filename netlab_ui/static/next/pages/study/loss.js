@@ -33,7 +33,7 @@ export function sources(answer, variant, caseLink, all) {
 }
 
 /** How often every variant loses traffic and breaks a limit, by the priority of the traffic. */
-export function often({ draw_losses: found }) {
+export function often({ draw_losses: found, point_count: points, point_label: label }) {
   if (!found) return "";
   // The shares of satisfied demand and the bandwidth of all traffic are in the comparison.
   const columns = [...found.columns.filter(one => found.priorities.length > 1 || ["losing", "volume"].includes(one.key)).map(one => ({ ...one, of: line => line.cells?.[one.key] })), ...found.limits.map(one => ({ key: one.key, label: one.text, note: "", of: (line, row) => line.priority == null ? row.limits?.[one.key] : null }))];
@@ -45,7 +45,7 @@ export function often({ draw_losses: found }) {
   const fewer = (one, row) => one.runs.used < row.runs.used && !(one.value?.draws < row.draws) ? over(one.runs) : "";
   const cell = (one, row) => one ? tip(element("span", {}, one.text, part(one, row), fewer(one, row)), one.note) : "–";
   const level = ({ key }) => key.startsWith("satisfied:") ? ` ${words.level(`${Number((100 * key.slice(10)).toPrecision(6))}%`)}` : "";
-  const head = one => element("th", { scope: "col", class: "number" }, one.note ? tip(element("span", { class: "metric-label" }, one.label, level(one)), one.note) : one.label);
+  const head = one => element("th", { scope: "col", class: "number" }, one.note ? tip(element("span", { class: "metric-label" }, one.label, level(one)), one.note) : one.label, one.over && points > 1 ? element("small", {}, ` ${text.taken[one.over](label)}`) : "");
   return element("section", { class: "often" }, element("h2", {}, words.often), element("p", { class: "note" }, found.notes.join(" · ")), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.often },
     element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.variant), ...used.map(head))),
     element("tbody", {}, ...lines.map(({ row, line }) => element("tr", {}, element("th", { scope: "row" }, row.label, line?.priority == null ? "" : element("small", {}, ` ${words.priority(line.priority)}`), line ? over(row.runs) : ""),

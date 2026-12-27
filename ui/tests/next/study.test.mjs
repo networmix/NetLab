@@ -139,6 +139,14 @@ test("growth names the way of the traffic and the scale that does not fit, and o
   assert.ok(!drawn({ ...row("in"), scale: null }).find("a").length && !drawn(row("in"), () => null).find("a").length);
 });
 
+test("shares of draws say that they take the seeds together, and the other numbers that they are medians", () => {
+  const rows = [{ label: "a", draws: 80, runs: { used: 2, planned: 2 }, limits: {}, classes: [{ priority: null, cells: { losing: { text: "51.0%" }, volume: { text: "21.1%" } } }] }].map(row => ({ ...row, classes: row.classes.map(one => ({ ...one, cells: Object.fromEntries(Object.entries(one.cells).map(([key, cell]) => [key, { ...cell, note: null, runs: { used: 2, planned: 2 } }])) })) }));
+  const columns = [{ key: "losing", label: "Draws losing traffic", over: "together" }, { key: "volume", label: "Volume lost", over: "median" }];
+  const heads = point_count => often({ point_count, point_label: "seeds", draw_losses: { priorities: [null], columns, notes: [], limits: [], rows } }).find("th").slice(1, 3).map(one => one.textContent);
+  assert.deepEqual(heads(2), ["Draws losing traffic seeds together", "Volume lost median of seeds"]);
+  assert.deepEqual(heads(1), ["Draws losing traffic", "Volume lost"]);
+});
+
 test("the name of a saved table says that runs are missing", () => {
   assert.deepEqual([{ used: 6, planned: 6 }, { used: 1, planned: 6 }].map(runs => csvName("cases.csv", runs)), ["cases.csv", "cases-1-of-6-runs.csv"]);
 });
