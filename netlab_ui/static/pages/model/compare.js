@@ -17,6 +17,9 @@ export function createCompare(desk) {
   const read = () => desk.source.draft, axisNamed = name => study.axesOf(read()).find(one => one.name === name);
   const axisFor = value => { const variable = study.variableOf(value); return variable && study.axisOf(read(), variable); };
 
+  /** Whether a value has the variant `option` in the run on the page. */
+  const shows = (value, option) => { const axis = axisFor(value), { rows, row } = desk.view; return !axis || rows[row]?.coordinates[axis.name] === option; };
+
   /** The field for all values of a list. */
   function values(axis) {
     const node = line(axis.list, next => next ? desk.edit(draft => { draft.put(["study", "vars", axis.name], next); study.settle(draft); }) : words.needTwo, { read: said => listed(said) ?? undefined, write: typed, bad: words.needTwo });
@@ -79,7 +82,8 @@ export function createCompare(desk) {
   /** Every field of the file that has one value: [its path, the value, its name for a person]. */
   function open() {
     const found = [], draft = read(), take = (path, value, label) => { if (scalar(value) && value !== undefined && !study.variableOf(value)) found.push([path, value, label]); };
-    const inside = (path, record, label) => { for (const [key, one] of Object.entries(record ?? {})) if (one && typeof one === "object" && !Array.isArray(one)) inside([...path, key], one, `${label}, ${text.words(key)}`); else take([...path, key], one, `${label}: ${text.words(key)}`); };
+    const called = (path, key) => desk.schema?.specOf([...path, key])?.label ?? text.words(key);
+    const inside = (path, record, label) => { for (const [key, one] of Object.entries(record ?? {})) if (one && typeof one === "object" && !Array.isArray(one)) inside([...path, key], one, `${label}, ${called(path, key)}`); else take([...path, key], one, `${label}: ${called(path, key)}`); };
     (draft.value(["recipe"]) ?? []).forEach((one, i) => { for (const [name, facts] of Object.entries(one ?? {})) if (name !== "add" && facts && typeof facts === "object") inside(["recipe", i, name], facts, text.record.step(i + 1)); });
     for (const part of ["links", "nodes"]) for (const [name, one] of Object.entries(draft.value(["network", part]) ?? {})) inside(["network", part, name], one, name);
     for (const part of ["domains", "demands", "questions", "components"]) for (const [name, one] of Object.entries(draft.section(part))) inside([part, name], one, name);
@@ -169,9 +173,9 @@ export function createCompare(desk) {
   }
 
   return {
-    varied, items, panel, metrics,
+    varied, shows, items, panel, metrics,
     add: anchor => choose(anchor, text.outline.compare, [[words.field, askField], [words.seeds, askSeeds]]),
-    axes: () => study.axesOf(read()).map(one => [one.name, one.options ? words.variants(one.options.length) : words.count(one.list.length)]),
+    axes: () => study.axesOf(read()).map(one => [one.name, one.options ? words.variants(one.options.length) : one.list.join(", ")]),
     chosen: () => (read().value(["study", "metrics"]) ?? []).map(one => text.metrics[one]?.[0] ?? one),
   };
 }

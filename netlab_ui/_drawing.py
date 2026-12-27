@@ -109,6 +109,33 @@ def _warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
     return found
 
 
+def _fabric_optics(model: Model, roles: Mapping[str, str | None]) -> dict:
+    """The optics on links inside a site, by the roles at this end and the other."""
+    from netlab_model import ReferenceColumn, installed_equipment
+
+    nodes, links = model.nodes.addresses, model.links
+    ends = [
+        column.targets
+        for side in "ab"
+        if isinstance(column := links.column(f"end_{side}"), ReferenceColumn)
+    ]
+    found: dict[str, set[str]] = {}
+    for part in installed_equipment(model):
+        if part.link is None or part.node is None:
+            continue
+        a, b = (nodes[int(side[part.link])] for side in ends)
+        here = nodes[part.node]
+        there = b if here == a else a
+        if a.rpartition("/")[0] != b.rpartition("/")[0]:
+            continue
+        if roles.get(here) and roles.get(there):
+            pair = f"{roles[here]}->{roles[there]}"
+            found.setdefault(pair, set()).add(
+                model.components.addresses[part.component]
+            )
+    return {pair: sorted(parts) for pair, parts in found.items()}
+
+
 def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     """Describe a model for drawing and for the forms that change it.
 
@@ -117,7 +144,14 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     from netlab_model import failure_policy
 
     from netlab import topology
-    from netlab.views import json_value, questions_view, short_elements, topology_view
+    from netlab.views import (
+        attribute_value_counts,
+        json_value,
+        questions_view,
+        selection_counts,
+        short_elements,
+        topology_view,
+    )
 
     names = names or {}
     network = topology(model)
@@ -176,6 +210,11 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         "source": source and names.get(source, source),
         "failures": list(model.failures.addresses),
         "mode_shares": mode_shares,
+        "selections": selection_counts(model),
+        "attributes": attribute_value_counts(model),
+        "fabric_optics": _fabric_optics(
+            model, {node["address"]: node.get("role") for node in view["nodes"]}
+        ),
         "questions": questions_view(model),
         "warnings": [*_warnings(model, names), *short],
         "times": {
