@@ -1,0 +1,18 @@
+// A study: its variants side by side. Address: record, question, tab, variant, versus (the record beside it).
+import { element } from "../../frame/controls.js";
+import { tabs, upLink, without } from "../../frame/tabs.js";
+import { text } from "./text.js";
+
+const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
+
+/** One level up: from a variant to the study, and from the study to the results. */
+export const up = state => state.variant ? { page: "study", state: without(state, "variant") }
+  : { page: "results", state: without(state, "tab", "versus") };
+
+export function mount(host, app) {
+  function show(state) {
+    host.replaceChildren(upLink(app, up(without(state, "variant")), text.back),
+      element("h1", {}, state.record ?? text.none), tabs(app, "study", list, { label: text.parts }));
+  }
+  return { show, up };
+}

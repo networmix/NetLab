@@ -240,14 +240,31 @@ def test_quantity_module_reads_only_the_shared_display_units(service):
     assert request(service, "GET", "/netlab/views.py")[0] == 404
 
 
-def test_editor_style_nonce_is_unique_and_only_applied_to_the_document(service):
+def test_outline_of_the_world_and_packaged_data_are_json(service):
+    service.assets = server.load_assets()
+    for path in ("/netlab/world.json", "/static/next/map/cities.json"):
+        status, headers, body = request(service, "GET", path)
+        assert (status, headers["Content-Type"]) == (200, "application/json")
+        assert json.loads(body)
+
+
+@pytest.mark.parametrize(
+    "path", ["/next/", "/next/index.html", "/static/next/index.html", "/static/next/"]
+)
+def test_the_new_page_has_one_address(service, path):
+    service.assets = server.load_assets()
+    assert request(service, "GET", path)[0] == 404
+
+
+@pytest.mark.parametrize("path", ["/", "/next"])
+def test_editor_style_nonce_is_unique_and_only_applied_to_the_document(service, path):
     service.assets = server.load_assets()
     nonces = []
     for _ in range(2):
-        status, headers, body = request(service, "GET", "/")
+        status, headers, body = request(service, "GET", path)
         assert status == 200
         assert headers["Content-Length"] == str(len(body))
-        assert b'href="/static/editor.css"' in body
+        assert headers["Content-Type"] == "text/html; charset=utf-8"
         script = re.search(rb'<script id="netlab-entry" nonce="([\w-]{32})"', body)
         assert script
         nonce = script[1].decode("ascii")

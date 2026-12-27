@@ -1,0 +1,216 @@
+// The frame around the pages: the header with the file, the sections and the actions of the page, the notice and the
+// status line. It turns an address into a page and its state. See dev/ARCHITECTURE.md for what a page gives back.
+import { button, dialog, element, keepFocus, openMenu } from "./controls.js";
+import { createDraft } from "./draft.js";
+import { createHelp } from "./help.js";
+import { readAddress, writeAddress } from "./address.js";
+import { text } from "./text.js";
+import { setTheme, theme, themes } from "./theme.js";
+import { tip, watchTips } from "./tips.js";
+
+const folder = new URL("../pages/", import.meta.url);
+
+export async function openFrame(root, { transport, files, pages }) {
+  const draft = createDraft(transport), known = new Map(pages.map(one => [one.id, one])), open = new Map();
+  const header = element("header", { class: "top" }), host = element("main", { class: "pages" });
+  const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
+  const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))]);
+  const last = {};  // The address that a section showed last, so that its tab returns to it.
+  let page = pages[0], state = {}, turn = 0, followed = null, loading = false;
+
+  const app = {
+    request: transport.request, download: transport.download, stream: transport.stream, files, draft,
+    /** The state of the page: texts by name. */
+    get state() { return state; },
+    /** The address of a page in a state, for a link. */
+    href: writeAddress,
+    /** Changes the state of this page. With `replace` the Back button skips the state before, as for a moment that is dragged. */
+    move(change, options) { go(page.id, { ...state, ...change }, options); },
+    /** Opens a page in a state. */
+    open: go,
+    say, refresh, leaving, help: help.open,
+  };
+
+  function go(id, next = {}, { replace = false } = {}) {
+    const address = writeAddress(id, next);
+    if (address === location.hash) return undefined;
+    history[replace ? "replaceState" : "pushState"](null, "", address);
+    return follow();
+  }
+
+  /** Tells something until it is closed or something else is told. Buttons can stand beside it. */
+  function say(message, ...buttons) {
+    const close = button("×", () => { notice.hidden = true; }, { class: "close", "aria-label": text.close });
+    notice.replaceChildren(element("span", {}, message), ...buttons, close);
+    notice.hidden = false;
+  }
+
+  async function load(id) {
+    const { mount } = await import(new URL(`${id}/page.js`, folder).href);
+    const style = element("link", { rel: "stylesheet", href: new URL(`${id}/page.css`, folder).href });
+    // A page measures its room when it draws, so its style comes first.
+    await new Promise(done => { style.onload = style.onerror = done; document.head.append(style); });
+    const node = element("section", { class: `page ${id}`, hidden: "" });
+    host.append(node);
+    return { node, ...mount(node, app) };
+  }
+
+  /** Shows what the address says. */
+  async function follow() {
+    const mine = ++turn, said = readAddress(location.hash);
+    followed = location.hash;
+    if (!said || !known.has(said.page)) {
+      if (said) say(text.missing.page(said.page));
+      history.replaceState(null, "", writeAddress(pages[0].id));
+      follow();
+      return;
+    }
+    const next = known.get(said.page);
+    if (draft.changed && next.section === "model" && (said.state.file ?? null) !== draft.file) {
+      history.replaceState(null, "", last.model);
+      followed = location.hash;
+      leaving(() => go(said.page, said.state));
+      return;
+    }
+    if (!open.has(next.id)) open.set(next.id, load(next.id));
+    try {
+      const made = await open.get(next.id);
+      if (mine !== turn) return;
+      page = next;
+      state = said.state;
+      last[page.section] = location.hash;
+      for (const node of host.children) node.hidden = node !== made.node;
+      loading = true;
+      refresh();
+      await made.show(state);
+    } catch (error) {
+      if (error.name === "AbortError" || mine !== turn) return;
+      say(error.message);
+    }
+    if (mine !== turn) return;
+    loading = false;
+    refresh();
+  }
+
+  const shown = async () => open.get(page.id);
+  let current = null;
+
+  /** Draws the header and the status line again, when an action or the draft has changed. */
+  async function refresh() {
+    current = await shown();
+    if (!current) return;
+    const actions = current.actions?.() ?? [];
+    keepFocus(header, () => header.replaceChildren(logo(), fileButton(), sections(), element("div", { class: "right" },
+      ...actions.map(action), iconButton(text.theme.title, "◐", themeMenu), iconButton(text.help.title, "?", () => help.toggle(page.id)))));
+    const kept = draft.changed ? text.unsaved : draft.file && page.section === "model" ? text.saved : "";
+    footer.replaceChildren(...current.status?.() ?? [], element("span", {}, loading ? text.loading : kept));
+    document.title = [state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
+  }
+
+  const logo = () => element("span", { class: "logo", "aria-hidden": "true" }, "N");
+  const iconButton = (label, sign, run) => button(sign, run, { class: "icon", title: label, "aria-label": label });
+
+  function action({ id, label, icon, run, disabled, primary, about }) {
+    const node = button(icon ?? label, run, {
+      class: primary ? "primary" : icon ? "icon" : null, "data-action": id, disabled: disabled ? "" : null,
+      ...icon ? { "aria-label": label, title: label } : {},
+    });
+    return tip(node, about);
+  }
+
+  function fileButton() {
+    const name = state.record ?? state.file ?? draft.file ?? text.file.none;
+    const node = button(name, () => fileMenu(node), { class: "file", "aria-haspopup": "menu", title: name });
+    node.append(element("span", { class: "caret", "aria-hidden": "true" }, "▾"));
+    return node;
+  }
+
+  function sections() {
+    const names = [...new Set(pages.map(one => one.section))];
+    return element("nav", { class: "tabs" }, ...names.map(name => element("a", {
+      href: last[name] ?? writeAddress(pages.find(one => one.section === name).id, name === "model" || !draft.file ? {} : { file: draft.file }),
+      "aria-current": name === page.section ? "page" : null,
+    }, text.sections[name])));
+  }
+
+  function themeMenu(event) {
+    const close = openMenu(event.currentTarget, text.theme.title, themes.map(name => button(text.theme[name], () => {
+      setTheme(name);
+      close();
+    }, { role: "menuitemradio", "aria-checked": String(name === theme()) })));
+  }
+
+  // Files ----------------------------------------------------------------------------------------------------
+
+  /** Runs a step that asks the server, and tells why it did not go through. */
+  const attempt = async step => { try { await step(); } catch (error) { say(error.message); } };
+
+  function fileMenu(anchor) {
+    const { files: list, examples } = files.project;
+    const item = (label, run) => button(label, run, { role: "menuitem" });
+    const heading = label => element("p", { class: "note" }, label);
+    const close = openMenu(anchor, text.file.menu, [
+      ...list.filter(one => one.kind !== "input").map(one => item(one.kind === "folder" ? `${one.name}/` : one.name, () => {
+        if (one.kind === "folder") attempt(async () => { await files.open(one.id); fileMenu(anchor); });
+        else { close(); openFile(one); }
+      })),
+      ...list.length ? [] : [heading(text.file.empty)],
+      element("hr"),
+      item(text.file.refresh, () => attempt(async () => { await files.refresh(); fileMenu(anchor); })),
+      element("hr"), heading(text.file.examples),
+      ...examples.map(one => item(one.name, () => { close(); leaving(() => attempt(() => openExample(one.id))); })),
+    ]);
+  }
+
+  function openFile(file) {
+    if (files.isResult(file)) go("results", { record: files.pathOf(file) });
+    else go("model", { file: files.pathOf(file) });
+  }
+
+  async function openExample(id) {
+    const project = await files.openExample(id), first = project.files.find(one => one.kind === "model" || one.kind === "recipe");
+    for (const section of Object.keys(last)) delete last[section];
+    if (first) go("model", { file: files.pathOf(first) });
+  }
+
+  /** Goes on at once, or asks first when that would lose changes of the draft. */
+  function leaving(run) {
+    if (!draft.changed) { run(); return; }
+    const sheet = dialog(text.leave.title, element("div", { class: "buttons" },
+      button(text.leave.stay, () => sheet.close(), { class: "primary" }),
+      button(text.leave.go, () => { sheet.close(); draft.start(); run(); })));
+  }
+
+  // Keys -----------------------------------------------------------------------------------------------------
+
+  const press = id => header.querySelector(`[data-action="${id}"]`)?.click();
+  const writes = node => node.closest?.("input:not([type=checkbox]), select, textarea, .cm-editor");
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || document.querySelector("dialog[open], .menu")) return;
+    const command = event.metaKey || event.ctrlKey, key = event.key.toLowerCase();
+    if (command && key === "s") { event.preventDefault(); press("save"); }
+    else if (command && key === "z" && !writes(event.target)) { event.preventDefault(); press(event.shiftKey ? "redo" : "undo"); }
+    else if (key === "escape" && !writes(event.target)) {
+      const up = current?.up?.(state);
+      if (up) { event.preventDefault(); go(up.page ?? page.id, up.state); }
+    }
+  });
+  // A link and the Back button change the address. Anything else there is the key of another session.
+  for (const name of ["popstate", "hashchange"]) {
+    window.addEventListener(name, () => {
+      if (location.hash && !location.hash.startsWith("#/")) location.reload();
+      else if (location.hash !== followed) follow();
+    });
+  }
+  window.addEventListener("beforeunload", event => { if (draft.changed) event.preventDefault(); });
+  let was = "";
+  draft.on(() => {
+    const now = `${draft.file}|${draft.changed}`;
+    if (now !== was) refresh();
+    was = now;
+  });
+
+  watchTips();
+  root.append(header, notice, host, footer);
+  await follow();
+}

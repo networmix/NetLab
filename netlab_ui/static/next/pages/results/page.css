@@ -1,0 +1,4 @@
+/* The page with the results. */
+.results { padding: var(--space-6) var(--space-8); }
+.rows { border-collapse: collapse; } .rows th { color: var(--muted); font-weight: 600; text-align: start; }
+.rows :is(th, td) { padding: var(--space-1) var(--space-6) var(--space-1) 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

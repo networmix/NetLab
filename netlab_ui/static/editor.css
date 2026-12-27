@@ -102,12 +102,12 @@
 
 .model-editor-input .cm-activeLine,
 .model-editor-input .cm-activeLineGutter {
-  background: #eaf3ef;
+  background: var(--editor-line, #eaf3ef);
 }
 
 .model-editor-input .cm-content ::selection {
-  color: #173537;
-  background: #bee1dd;
+  color: var(--editor-chosen-ink, #173537);
+  background: var(--editor-chosen, #bee1dd);
 }
 
 .model-editor-find {

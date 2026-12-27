@@ -1,0 +1,2 @@
+/* The model page. */
+.model .source { height: 100%; margin: 0; overflow: auto; padding: var(--space-4) var(--space-6); background: var(--surface); font: var(--text-small)/20px var(--mono); }

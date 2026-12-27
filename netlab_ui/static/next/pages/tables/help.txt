@@ -1,0 +1,2 @@
+# Tables {tables}
+A table has the exact numbers of a study. Group and filter its rows, and save what is shown as a CSV file.

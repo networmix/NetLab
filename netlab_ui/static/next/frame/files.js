@@ -1,0 +1,35 @@
+// The open project. An address names a file by its path in the project, because an id lasts for one session.
+
+export function createFiles(transport, project) {
+  const known = path => project.inventory.find(one => one.name === path);
+  const open = async body => { project = await transport.request("/open", body); };
+  const named = (name, kind) => project.files.find(one => one.name === name && (one.kind === "folder") === kind);
+
+  return {
+    get project() { return project; },
+    /** Files open in the results or as a model. */
+    isResult: file => file.kind === "run" || file.kind === "plan",
+    /** The path in the project of a file of the shown folder. */
+    pathOf: file => project.inventory.find(one => one.id === file.id)?.name ?? file.name,
+    /** Reads the shown folder again. */
+    async refresh() { project = await transport.request("/files", {}); },
+    /** Shows a folder, or reads a record or a plan. */
+    open: id => open({ id }),
+    async openExample(id) {
+      await open({ example: id });
+      return project;
+    },
+    /** The file at a path, or null. A folder that nobody has opened yet is opened on the way. */
+    async find(path) {
+      if (known(path)) return known(path);
+      const steps = path.split("/"), name = steps.pop();
+      while (named("..", true)) await open({ id: named("..", true).id });
+      for (const step of steps) {
+        const folder = named(step, true);
+        if (!folder || step === "..") return null;
+        await open({ id: folder.id });
+      }
+      return named(name, false) ? known(path) : null;
+    },
+  };
+}
