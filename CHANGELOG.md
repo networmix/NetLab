@@ -16,6 +16,8 @@ edits, each run is saved to a new directory, and time questions with
   A grouped value and the total in its source rows use the same runs. Links from
   Demands preserve the selected demand and failure group in Case.
   Totals state how their values are combined and which weights they use.
+  Missing results identify the location searched for each record and explain why
+  it could not be opened or is still being read.
 - **Model preview** uses checked project paths for drawing sources, regardless
   of the order in which the user grants access to the libraries.
 - **Maps**. Geographic views and their JSON use spherical Mercator. Routes

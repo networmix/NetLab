@@ -47,6 +47,19 @@ class PublicationError(ValueError):
     """A row could not be published."""
 
 
+class RunRecordVersionError(ValueError):
+    """The record was saved with an unsupported run schema."""
+
+    def __init__(self, actual: str, *, location: str = "") -> None:
+        self.actual = actual
+        self.expected = RUN_SCHEMA
+        self.location = location
+        self.detail = (
+            f"expected a {self.expected} record, got {actual!r}. Rerun the job."
+        )
+        super().__init__(f"{location}: {self.detail}" if location else self.detail)
+
+
 def _digest(data: bytes) -> str:
     return "sha256:" + sha256(data).hexdigest()
 
@@ -701,6 +714,9 @@ def _check_elapsed(
 def _located(label: str) -> Iterator[None]:
     try:
         yield
+    except RunRecordVersionError as error:
+        location = f"{label}: {error.location}" if error.location else label
+        raise RunRecordVersionError(error.actual, location=location) from error
     except RecursionError as error:
         raise ValueError(f"{label}: the document is nested too deeply") from error
     except (ValueError, KeyError, TypeError, ArithmeticError) as error:
@@ -1476,6 +1492,8 @@ def _check_record(
 
     schema = record.get("schema") if isinstance(record, dict) else None
     if schema != RUN_SCHEMA:
+        if isinstance(schema, str) and re.fullmatch(r"netlab-run/[0-9]+", schema):
+            raise RunRecordVersionError(schema)
         raise ValueError(
             f"expected a {RUN_SCHEMA} record, got {schema!r}. Rerun the job."
         )

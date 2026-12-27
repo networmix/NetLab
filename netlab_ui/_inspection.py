@@ -321,6 +321,7 @@ def _render(operation: str, values: tuple) -> dict:
 
 
 def _screen(operation: str, values: tuple) -> dict:
+    from netlab.run_record import RunRecordVersionError
     from netlab.views import (
         ScreenConflict,
         ScreenRecordConflict,
@@ -342,8 +343,40 @@ def _screen(operation: str, values: tuple) -> dict:
             file_sha256 = _snapshot(artifact, target)
             if revision is not None and file_sha256 != revision:
                 raise ScreenConflict("Records changed")
-            run = _read_run(target)
+            try:
+                run = _read_run(target)
+            except RunRecordVersionError as error:
+                if operation != "screen_summary":
+                    raise
+                raise WorkspaceError(
+                    error.detail,
+                    code="record-wrong-version",
+                    issues=[
+                        {"args": {"expected": error.expected, "actual": error.actual}}
+                    ],
+                ).for_file(artifact.path) from error
+            except ValueError as error:
+                if operation != "screen_summary":
+                    raise
+                message = str(error).removeprefix(f"{target}: ")
+                raise WorkspaceError(
+                    f"The record is damaged. {message}", code="record-damaged"
+                ).for_file(artifact.path) from error
             if receipt is not None and run.content_sha256 != receipt:
+                if operation == "screen_summary":
+                    raise WorkspaceError(
+                        "The record does not match the plan receipt.",
+                        code="record-receipt-mismatch",
+                        issues=[
+                            {
+                                "args": {
+                                    "expected": receipt,
+                                    "actual": run.content_sha256,
+                                }
+                            }
+                        ],
+                        status=409,
+                    ).for_file(artifact.path)
                 raise ScreenConflict("The record does not match the plan receipt")
             artifact.check()
             return run, file_sha256

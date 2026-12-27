@@ -435,6 +435,105 @@ def test_opening_a_moved_plan_checks_its_own_records(three_records, damaged):
     assert checked == {moved / paths[name].name for name in names}
 
 
+def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkeypatch):
+    source = tmp_path / "model.yaml"
+    source.write_text(STATIC.replace("study: {}\n", ""))
+    outputs = tmp_path / "records" / "batch"
+    outputs.mkdir(parents=True)
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "failure_study": "cable",
+        "axis": "design",
+        "baseline": "design-00",
+    }
+    jobs = [
+        ModelJob(
+            name,
+            source,
+            outputs / f"{name}.run.json",
+            workers=1,
+            coordinates={"design": name},
+            **readings(report),
+        )
+        for name in (f"design-{i:02}" for i in range(20))
+    ]
+    batch = run_jobs(jobs, report=report, processes=2)
+    assert all(batch[job.row].status == "completed" for job in jobs)
+    plan = tmp_path / "batch.plan.json"
+    write_plan(plan, batch.study)
+    local_plan = outputs / plan.name
+    copyfile(plan, local_plan)
+
+    workspace = open_workspace(tmp_path)
+    release = Event()
+    prepare = workspace._prepare_screen_rows
+
+    def held(*args):
+        assert release.wait(30)
+        prepare(*args)
+
+    monkeypatch.setattr(workspace, "_prepare_screen_rows", held)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        request = {
+            "plan": files[plan.name],
+            "table": "runs",
+            "selection": {},
+            "include_axes": True,
+        }
+        workspace.open_file({"id": request["plan"]})
+        misplaced = workspace.screen_table(request)
+        assert misplaced["progress"] == {"ready": 0, "total": 20, "running": False}
+        assert {
+            (item["row"], item["reason"], item["args"]["path"])
+            for item in misplaced["missing"]
+        } == {
+            (job.row, "record-not-found", str(plan.with_name(job.output.name)))
+            for job in jobs
+        }
+
+        folders = workspace.open_file({"id": files["records"]})["files"]
+        batch_folder = next(item["id"] for item in folders if item["name"] == "batch")
+        adjacent = workspace.open_file({"id": batch_folder})["files"]
+        request["plan"] = next(
+            item["id"] for item in adjacent if item["name"] == plan.name
+        )
+        workspace.open_file({"id": request["plan"]})
+        first = workspace.screen_table(request)
+        assert first["progress"] == {"ready": 0, "total": 20, "running": True}
+        assert {item["reason"] for item in first["missing"]} == {"record-reading"}
+        release.set()
+        workspace._screen_reader.join(timeout=30)
+        table = workspace.screen_table(request)
+        assert table["progress"] == {"ready": 20, "total": 20, "running": False}
+        assert not table["missing"]
+        assert {row["row"] for row in table["rows"]} == {job.row for job in jobs}
+
+        missing, version, damaged, another, *unchanged = jobs
+        missing.output.unlink()
+        version.output.write_text(dumps({"schema": "netlab-run/0"}))
+        damaged.output.write_text("{")
+        copyfile(unchanged[0].output, another.output)
+        workspace.screen_table(request)
+        workspace._screen_reader.join(timeout=30)
+        current = workspace.screen_table(request)
+        assert current["progress"]["running"] is False
+        reasons = {item["row"]: item for item in current["missing"]}
+        assert {name: item["reason"] for name, item in reasons.items()} == {
+            missing.row: "record-not-found",
+            version.row: "record-wrong-version",
+            damaged.row: "record-damaged",
+            another.row: "record-receipt-mismatch",
+        }
+        assert reasons[version.row]["args"]["actual"] == "netlab-run/0"
+        assert str(missing.output) in reasons[missing.row]["message"]
+        assert {row["row"] for row in current["rows"]} == {job.row for job in unchanged}
+    finally:
+        release.set()
+        workspace.close()
+
+
 def test_two_tabs_reuse_readers_and_evict_the_least_recent(three_records):
     workspace, paths, requests = three_records
     # Interleave the requests from both Case pages before either gets its map.
