@@ -761,7 +761,8 @@ def _series(
     if len(points) > 1:
         raise ValueError(f"{metric} has more than one unit; select comparable records")
     unit, weights = next(iter(points.items()), (None, {}))
-    measured = sum(weights.values())
+    measured = sum(weights.values(), Fraction())
+    descending = metric in {"delivery", "scale"}
     result = []
     remaining = Fraction(measured)
     for value, weight in sorted(weights.items()):
@@ -771,6 +772,9 @@ def _series(
                 weight=_quantity(weight),
                 at_or_above=_quantity(remaining),
                 above=_quantity(remaining - weight),
+                curve_share=_share(
+                    remaining if descending else measured - remaining + weight, measured
+                ),
             )
         )
         remaining -= weight

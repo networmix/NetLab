@@ -86,12 +86,11 @@ test("a typed limit is exact, and the address keeps it", () => {
 });
 
 test("a distribution becomes steps from the best case to the worst", () => {
-  const at = (value, at_or_above, above) => ({ value: { approx: value }, at_or_above: { approx: at_or_above }, above: { approx: above } });
+  const at = (value, approx) => ({ value: { approx: value }, curve_share: { approx } });
   // Of ten cases one has 2, three have 5 and six have 9.
-  const series = { measured_weight: { approx: 10 }, points: [at(2, 10, 9), at(5, 9, 6), at(9, 6, 0)] };
-  const short = curve => stepsOf(series, curve).map(([cases, low]) => [Number(cases.toFixed(6)), low]);
-  assert.deepEqual(short("at_or_above"), [[0.6, 9], [0.9, 5], [1, 2]]);
-  assert.deepEqual(short("above"), [[0.1, 2], [0.4, 5], [1, 9]]);
+  const short = (curve, points) => stepsOf({ points }, curve).map(([cases, low]) => [cases, low]);
+  assert.deepEqual(short("at_or_above", [at(2, 1), at(5, 0.9), at(9, 0.6)]), [[0.6, 9], [0.9, 5], [1, 2]]);
+  assert.deepEqual(short("above", [at(2, 0.1), at(5, 0.4), at(9, 1)]), [[0.1, 2], [0.4, 5], [1, 9]]);
 });
 
 test("the kinds of failure have rows for the variants where columns do not fit", () => {

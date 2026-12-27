@@ -33,10 +33,9 @@ export const asked = ({ metric, limit, kind }, { question, study }) => ({
 });
 
 /** The points of a series as steps [cases, value, value, value], from the best value to the worst. */
-export function stepsOf({ points, measured_weight: total }, curve) {
-  const share = one => one.approx / total.approx;
-  const list = curve === "above" ? points.map(one => [1 - share(one.above), one.value.approx]) : points.toReversed().map(one => [share(one.at_or_above), one.value.approx]);
-  return list.map(([cases, value]) => [cases, value, value, value]);
+export function stepsOf({ points }, curve) {
+  const list = curve === "above" ? points : points.toReversed();
+  return list.map(({ curve_share, value: { approx } }) => [curve_share.approx, approx, approx, approx]);
 }
 
 export function distribution(found, variants, { width, move, table, every }) {
