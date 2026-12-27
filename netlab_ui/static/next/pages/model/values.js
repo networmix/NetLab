@@ -55,6 +55,48 @@ function pretty(value, depth = 0) {
   return Object.entries(value).map(([key, one]) => `${pad}${flow(key)}:${inner(one)}`).join("\n");
 }
 
+/** Some of the names, each with a box to mark. `names` are [name, label]. */
+function several(value, set, names) {
+  const chosen = new Set(value ?? []), labels = new Map(names), all = [...new Set([...labels.keys(), ...chosen])], label = one => labels.get(one) ?? one;
+  return element("details", { class: "several" }, element("summary", {}, chosen.size ? [...chosen].map(label).join("; ") : words.unset),
+    ...all.map(name => {
+      const box = element("input", { type: "checkbox", checked: chosen.has(name) ? "" : null });
+      box.addEventListener("change", () => { if (box.checked) chosen.add(name); else chosen.delete(name); set(all.filter(one => chosen.has(one))); });
+      return element("label", { class: "mark-one" }, box, label(name));
+    }));
+}
+
+/** A map from names to values, with a line for every name that the network has. */
+function table(value, set, rows, cell) {
+  const all = [...new Set([...rows, ...Object.keys(value ?? {})])];
+  return element("table", { class: "pairs" }, ...all.map(name => {
+    const node = cell(value?.[name], next => {
+      const result = Object.fromEntries(all.map(one => [one, one === name ? next : value?.[one]]).filter(([, one]) => one !== undefined));
+      set(Object.keys(result).length ? result : undefined);
+    });
+    node.setAttribute("aria-label", name.replace("->", " → "));
+    return element("tr", {}, element("th", { scope: "row" }, name.replace("->", " → ")), element("td", {}, node));
+  }));
+}
+
+const scaled = factor => ({ read: said => { const number = amount(said); return Number.isNaN(number) ? undefined : Number((number * factor).toPrecision(12)); }, write: one => String(Number((one / factor).toPrecision(12))), inputmode: "decimal" });
+
+/** One power for all data centres, and below it the power of each. */
+function power(value, set, names) {
+  const now = value ?? {}, all = names.length ? names : Object.keys(now), known = Object.values(now), same = all.every(one => now[one] === known[0]) ? known[0] : undefined;
+  const each = line(same, one => set(Object.fromEntries(all.map(name => [name, one ?? 0]))), { ...scaled(1e6), placeholder: known.length && same === undefined ? words.mixed : null });
+  each.setAttribute("aria-label", words.everyDc);
+  return element("div", { class: "stack" }, element("span", { class: "with-unit" }, each, element("span", {}, "MW")), all.length ? element("details", { class: "several" }, element("summary", {}, words.eachDc), table(value, set, all, (one, change) => line(one, change, scaled(1e6)))) : "");
+}
+
+const special = {
+  metros: (value, set, names) => several(value, set, names), power, per_mega: (value, set) => line(value, set, scaled(1e-6)),
+  file: (value, set, names) => choice(value, set, names.map(one => [one, one]), value === undefined ? words.choose : undefined),
+  matrix: (value, set, names, spec) => choice(value, set, names.map(one => [one, one]), standard(spec)), design: (value, set, names, spec) => choice(value, set, names.map(one => [one, words.choices[one] ?? one]), standard(spec)),
+  cards: (value, set, names) => table(value, set, names, (one, change) => line(one, change, { read: said => Number.isInteger(amount(said)) ? amount(said) : undefined, bad: words.needWhole, inputmode: "numeric" })),
+};
+for (const name of ["roles", "pairs", "inside"]) special[name] = (value, set, { rows, choices }) => table(value, set, rows, (one, change) => choice(one, change, choices.map(each => [each, each]), words.unset));
+
 const readable = one => words.choices[one] ?? String(one)[0].toUpperCase() + String(one).slice(1).replaceAll("_", " ");
 const plain = value => value === undefined || typeof value !== "object" || Array.isArray(value) && value.every(one => typeof one !== "object");
 const standard = spec => spec.standard == null ? words.unset : words.standard(typeof spec.standard === "boolean" ? spec.standard ? words.yes : words.no : readable(spec.standard));
@@ -62,11 +104,13 @@ const standard = spec => spec.standard == null ? words.unset : words.standard(ty
 /** The control for a field of a record. `names` are what the field can name, if it names anything. */
 export function control(spec, value, set, names = []) {
   const has = one => spec.types.includes(one), node = make();
-  const box = node.matches("input, select, textarea") ? node : node.querySelector("input");
-  box.setAttribute("aria-label", spec.label);
+  const box = node.matches("input, select, textarea") ? node : node.matches(".with-list") ? node.querySelector("input") : null;
+  if (box) box.setAttribute("aria-label", spec.label); else node.setAttribute("aria-label", spec.label);
   return node;
 
   function make() {
+    const own = special[spec.types[0]], listed = Array.isArray(value) || value === undefined;
+    if (own && !(typeof value === "string" && value.startsWith("$") && spec.types[0] !== "design") && (spec.types[0] !== "metros" || listed)) return own(value, set, names, spec);
     if (!plain(value)) return raw(value, set);
     const variable = typeof value === "string" && value.startsWith("$");
     if (spec.types.length === 1 && !variable) {
@@ -87,7 +131,7 @@ export function control(spec, value, set, names = []) {
       };
       return line(value, set, { read, bad: has("number") ? words.needNumber : words.needWhole, placeholder: spec.standard ?? null, inputmode: mixed ? null : "decimal", options: [...spec.allowed, ...names], write: one => typeof one === "object" ? flow(one) : String(one) });
     }
-    if (["name", "text", "path", "share", "any", "Free"].some(has)) return line(value, set, { read: loose, options: names, write: one => typeof one === "object" ? flow(one) : String(one) });
+    if (["name", "text", "path", "share", "any", "Free", "file", "matrix", "design", "per_mega"].some(has)) return line(value, set, { read: loose, options: names, write: one => typeof one === "object" ? flow(one) : String(one) });
     return raw(value, set);
   }
 }

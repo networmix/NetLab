@@ -11,7 +11,8 @@ from collections.abc import Mapping
 from dataclasses import asdict, fields
 
 import netlab_model
-from netlab_model import Refused, build_model, changes, read_document
+from netlab_model import build_model, changes, read_document
+from netlab_topogen import builtin_steps, run
 
 from netlab_ui._drawing import drawing
 
@@ -27,11 +28,21 @@ def changed(before, after):
     ]
 
 
+def generated(text):
+    """The network that the steps of a recipe make of the rest of its text."""
+    data = read_document(text, name="model.yaml").data()
+    recipe = data.pop("recipe")
+    model, _ = run(recipe, steps=builtin_steps(), start=build_model(data))
+    return drawing(model)
+
+
 def answer(question):
     if isinstance(question, str):
         return drawing(built(question))
     if question == {"fields": True}:
         return [asdict(one) for one in netlab_model.fields()]
+    if "recipe" in question:
+        return generated(question["recipe"])
     return changed(*question)
 
 
@@ -42,6 +53,7 @@ def plain(value):
 for line in sys.stdin:
     try:
         said = answer(json.loads(line))
-    except Refused as error:
-        said = {"refused": [one.message for one in error.refusals]}
+    except ValueError as error:
+        reasons = getattr(error, "refusals", ())
+        said = {"refused": [one.message for one in reasons] or [str(error)]}
     print(json.dumps(said, default=plain), flush=True)

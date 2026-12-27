@@ -1816,11 +1816,13 @@ class Workspace:
 
         named = isinstance(body, dict) and "id" in body
         request = _body(
-            body, _DRAFT if named else {"text"}, _AUXILIARY | frozenset({"row"})
+            body, _DRAFT if named else {"text"}, _AUXILIARY | {"row", "upto"}
         )
         data = _source_bytes(request["text"])
-        row = request.get("row", 0)
+        row, upto = request.get("row", 0), request.get("upto")
         _index(row)
+        if upto is not None:
+            _index(upto)
         with self._reading(inspection) as stop:
             with self._changed:
                 project, folder = self._project, self._folder
@@ -1852,7 +1854,7 @@ class Workspace:
                 data,
                 job,
                 inputs,
-                {"row": row, "build_timeout": None},
+                {"row": row, "build_timeout": None, "upto": upto},
                 source=job.output,
                 closing=self._closing,
                 cancel=stop,
