@@ -17,7 +17,7 @@ A question about traffic growth has no single failure to show. Growth and Tables
 - Links has the load of each link at this traffic.
 
 # Parts of a case {case_parts}
-- Under the name of a case stands whether it keeps the limits of the question, if there are any. Loss starts with these limits and what the case has instead of a broken one. For a limit of the delay it names the demands that arrive too late. If the record does not tell them, Find late demands solves the case again.
+- Under the name of a case stands whether it keeps the limits of the question, if there are any. Loss starts with these limits and what the case has beside each, with the exact values in the tooltips. A limit of the delay says how much of the traffic has to arrive within it, and the demands that arrive too late are named. If the record does not tell them, Find late demands solves the case again.
 - Loss: the links and nodes at which traffic is lost at this time, the reason, and the demands that lose it beside what they receive without failures.
 - Demands: when each demand had a working route again. What a full link drops does not count and is shown as Congestion only.
 - Path: the way of one demand at this time and each change of it. In a loop each path is split by the same weights as all other traffic.

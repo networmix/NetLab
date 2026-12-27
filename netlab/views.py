@@ -16,7 +16,7 @@ from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from . import _screen_cache
-from ._limits import limit_label, limit_unit
+from ._limits import delay_percentile, limit_label, limit_unit
 from ._screen_data import (
     screen_record_identity as screen_record_identity,
 )
@@ -915,14 +915,6 @@ def _case_view(
     return view
 
 
-def _configured_amount(value: object, unit: str | None = None) -> dict:
-    if not isinstance(value, (int, float, Fraction)) or isinstance(value, bool):
-        raise ValueError(f"Expected a numeric question target, got {value!r}")
-    from netlab_model import model_number
-
-    return _exact(Fraction(model_number(value)), unit)
-
-
 def _targets(case: Case) -> dict:
     """Project the effective question's declared placement and replay targets."""
     from netlab_model import QUESTION_LIMITS, question_limits
@@ -943,9 +935,8 @@ def _targets(case: Case) -> dict:
             targets[limit.bound].append(
                 dict(key=limit.key, demands=limit_label(limit), limit=amount)
             )
-    percentile = table.value("delay_percentile", row) if targets["max_delay"] else None
     targets["delay_percentile"] = (
-        _configured_amount(100 if percentile is None else percentile, "%")
+        _exact(delay_percentile(case.model, case.question), "%")
         if targets["max_delay"]
         else None
     )

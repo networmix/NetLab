@@ -1,5 +1,7 @@
 // The parts beside the map: where traffic is lost, the demands, the path of one, the nodes with their FIBs, the links.
+import { exactText } from "../../dom.js";
 import { button, element } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
 import { quantityText } from "../../quantity.js";
 import { amount, exactNumber, percent, time } from "../../metrics/values.js";
@@ -51,11 +53,14 @@ export const verdictOf = ({ verdict, rows }) => verdict === "violated" ? `${text
 /** What the case has instead of a broken limit, and the demands that are late. */
 export function limitsPanel({ limits, link, chosen, findLate }) {
   if (!limits) return [];
-  const { rows } = limits, words = text.limits, said = one => one.value ? amount(one.value.approx, one.value.unit)
-    : one.offered ? words.within(amount(one.within.approx), amount(one.offered.approx, one.offered.unit)) : one.reason ?? "";
+  const { rows } = limits, words = text.limits, said = one => {
+    if (one.reason) return one.reason;
+    const value = one.value && tip(element("span", { class: "limit-value" }, one.value.text), exactText(one.value));
+    return one.offered ? [words.within(amount(one.within.approx), amount(one.offered.approx, one.offered.unit)), ...value ? [", ", value] : []] : value ?? "";
+  };
   const late = rows.filter(one => one.late?.total), names = flowNames(late.flatMap(one => one.late.rows));
   return [
-    table(words.title, heads(words.limit, words.result, words.value), rows.map(one => element("tr", { class: one.broken ? "broken" : null }, element("td", {}, one.text), element("td", {}, one.broken ? words.broken : words.kept), element("td", {}, said(one))))),
+    table(words.title, heads(words.limit, words.result, words.value), rows.map(one => element("tr", { class: one.broken ? "broken" : null }, element("td", {}, tip(element("span", {}, one.text), exactText(one.limit))), element("td", {}, one.broken ? words.broken : words.kept), element("td", {}, ...[said(one)].flat())))),
     ...late.flatMap(({ text: limit, late: { rows: found, total } }) => [element("h3", {}, words.late(limit)), table(words.late(limit), heads(text.loss.demand, number("th", `${words.offered}, ${found[0].offered.unit ?? ""}`), number("th", words.missing)), found.map(one =>
       opens(chosen === leafKey(one.leaf), element("td", {}, element("a", { href: link({ demand: leafKey(one.leaf) }), title: one.leaf[0] }, ...names(one))), number("td", amount(one.offered.approx)), number("td", amount(one.late.approx))))),
       total > found.length ? note(text.loss.more(total - found.length)) : ""]),

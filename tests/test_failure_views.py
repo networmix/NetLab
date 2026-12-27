@@ -1347,21 +1347,23 @@ def test_the_limits_of_a_case_have_what_breaks_them(tmp_path):
     view = _publish(tmp_path, yaml.safe_load(_DELAYS))
     (question,) = view.failures()["questions"]
     (study,) = question["studies"]
-    broken = "violated: max_delay 2 ms for ** · 14 of 38 Gb/s for ** within 2 ms"
+    broken = (
+        "violated: max_delay 2 ms for 100% of ** · 14 of 38 Gb/s for ** within 2 ms"
+    )
     assert study["text"][0].startswith(broken)
 
     limits = view.failure("near", case=0)["limits"]
     loss, group, slow = limits["rows"]
     assert limits["verdict"] == "violated"
-    assert (loss["text"], loss["broken"], loss["value"]) == (
+    assert (loss["text"], loss["broken"], loss["value"]["text"]) == (
         "max_loss 5 Gb/s",
         False,
-        None,
+        "0 Gb/s",
     )
-    assert (slow["text"], slow["broken"]) == ("max_delay 6 ms for slow", False)
+    assert (slow["text"], slow["broken"]) == ("max_delay 6 ms for 100% of slow", False)
     assert slow["late"] == {"total": 0, "rows": []}
     # The record has the traffic in time of all demands together, not of each one.
-    assert (group["text"], group["broken"]) == ("max_delay 2 ms for **", True)
+    assert (group["text"], group["broken"]) == ("max_delay 2 ms for 100% of **", True)
     assert [group[key]["exact"] for key in ("within", "offered")] == ["14/1", "38/1"]
     assert (group["late"], group["can_find_late"]) == (None, True)
     group = view.failure("near", case=0, late=True)["limits"]["rows"][1]
@@ -1385,6 +1387,87 @@ def test_the_limits_of_a_case_have_what_breaks_them(tmp_path):
             {"exact": "4/1", "approx": 4.0, "unit": "Gb/s"},
         ),
     ]
+
+
+def test_a_limit_of_the_delay_says_how_much_has_to_arrive(tmp_path):
+    source = yaml.safe_load(_DELAYS)
+    source["questions"]["near"]["delay_percentile"] = 30
+    view = _publish(tmp_path, source)
+    (question,) = view.failures()["questions"]
+    said = question["studies"][0]["text"][0]
+    assert said.startswith("held · 14 of 38 Gb/s for ** within 2 ms, at least 30% need")
+    limits = view.failure("near", case=0)["limits"]
+    _, group, _ = limits["rows"]
+    assert limits["verdict"] == "held"
+    assert group["text"] == "max_delay 2 ms for at least 30% of **"
+    assert (group["value"]["text"], group["value"]["exact"]) == ("36.8421%", "7/19")
+
+
+_CLOSE = """
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links:
+    primary: {ends: [A, B], capacity: 100}
+    spare: {ends: [A, B], capacity: 100}
+domains:
+  net: {nodes: "**", forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  users: {source: A, destination: B, rate: 120}
+failures:
+  cut: {links: primary}
+questions:
+  tight: {type: placement, demands: users, failures: cut, max_loss_ratio: 0.16666666}
+  loose: {type: placement, demands: users, failures: cut, max_loss_ratio: 0.16666669}
+"""
+
+
+def test_a_limit_and_the_loss_beside_it_keep_their_order(tmp_path):
+    """The loss is 20 of 120, between two limits that read 16.6667% in six digits."""
+    view = _publish(tmp_path, yaml.safe_load(_CLOSE))
+    read = {}
+    for name in ("tight", "loose"):
+        (row,) = view.failure(name, case=1)["limits"]["rows"]
+        assert (row["value"]["exact"], row["value"]["unit"]) == ("1/6", None)
+        read[name] = row["text"], row["broken"], row["value"]["text"]
+    assert read == {
+        "tight": ("max_loss_ratio 16.666666%", True, "16.666667%"),
+        "loose": ("max_loss_ratio 16.666669%", False, "16.666667%"),
+    }
+    said = {
+        one["name"]: one["studies"][0]["text"] for one in view.failures()["questions"]
+    }
+    assert "max_loss_ratio 16.666666%" in said["tight"][0]
+
+
+def test_a_kept_limit_has_the_loss_that_a_broken_one_has(tmp_path):
+    """The loss is read from the record, and has to be the one that was judged."""
+    source = yaml.safe_load(_CLOSE)
+    limits = {"max_loss": 0, "max_loss_ratio": 0, "max_excused": 0}
+    source["demands"]["gone"] = {"source": "C", "destination": "A", "rate": 7}
+    source["network"]["nodes"]["C"] = {}
+    source["network"]["links"]["ca"] = {"ends": ["C", "A"], "capacity": 100}
+    source["network"]["links"]["primary"]["ends"] = ["C", "B"]
+    source["failures"]["cut"] = {"nodes": "C"}
+    source["questions"] = {
+        name: {"type": "placement", "demands": "**", "failures": "cut"}
+        | {bound: value + kept for bound, value in limits.items()}
+        for name, kept in (("broken", 0), ("kept", 100))
+    }
+    view = _publish(tmp_path, source)
+    broken, kept = (
+        {
+            row["bound"]: (row["broken"], row["value"]["exact"])
+            for row in view.failure(name, case=1)["limits"]["rows"]
+        }
+        for name in ("broken", "kept")
+    )
+    assert broken == {
+        "max_loss": (True, "20/1"),
+        "max_loss_ratio": (True, "1/6"),
+        "max_excused": (True, "7/1"),
+    }
+    assert kept == {name: (False, value) for name, (_, value) in broken.items()}
 
 
 def test_a_case_without_limits_has_no_verdict(small):

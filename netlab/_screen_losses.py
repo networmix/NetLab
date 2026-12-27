@@ -42,10 +42,12 @@ def _count(share: EventShare) -> int:
 
 
 def _limit_key(view: Object) -> str:
-    """A limit by its field, its exact threshold and what it selects."""
+    """A limit by its field, its exact thresholds and what it selects."""
     from ._screen_study import _key
 
-    return _key([view[name] for name in ("bound", "limit", "demands")])
+    return _key(
+        [view[name] for name in ("bound", "limit", "demands", "delay_percentile")]
+    )
 
 
 def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
@@ -105,8 +107,8 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
             facts["limits"] = [
                 {
                     # Records can judge their draws by other limits, or for other demands.
-                    "key": _limit_key(limit_view(item.limit, item.unit)),
-                    "text": limit_text(limit_view(item.limit, item.unit)),
+                    "key": _limit_key(limit),
+                    "text": limit_text(limit),
                     "broken": _count(item.violation_rate),
                     # A limit of the utilization belongs to the links of all traffic.
                     "priorities": [
@@ -117,6 +119,9 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
                     ],
                 }
                 for item in losses.limits
+                for limit in [
+                    limit_view(item.limit, item.unit, losses.delay_percentile)
+                ]
             ]
     return found
 

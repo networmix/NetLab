@@ -179,8 +179,9 @@ edits, each run is saved to a new directory, and time questions with
   prints it, by failure set and maintenance state, above the links to its cases. The
   verdict names each limit that some case breaks, also in `netlab run`, and a question
   with `max_delay` states the traffic in time for a single case too. Case starts with
-  the limits of the question, what the case has instead of a broken one, and the demands
-  that arrive too late. In Python these are `limits` and `late` of `RunExplorer.failure`,
+  the limits of the question, what the case has beside each, and the demands that arrive
+  too late. A limit is written in full, and a limit of the delay says which share of the
+  traffic has to arrive within it. In Python these are `limits` and `late` of `RunExplorer.failure`,
   and `text` and `studies` of the questions in `failures`.
 - **Results of a plan**: the page lists the rows of the plan with their states. Before, it
   listed the runs that were opened in the session, or none.

@@ -391,7 +391,8 @@ def test_a_case_offering_nothing_holds_and_sets_no_worst(small, small_jobs):
     assert record["fast"].verdict == "held"
     assert _worst(record, "fast") == (up, healthy)
     assert answer_text(record, "fast") == [
-        "held in 2 of 2 cases (worst: case 0, no failure; 100 of 100 Gb/s within 6 ms)"
+        "held in 2 of 2 cases (worst: case 0, no failure; 100 of 100 Gb/s within 6 ms, "
+        "at least 95% needed)"
         " · healthy 100 Gb/s"
         " · no case loses traffic (that of failed sites is excused)"
         " · BW@90 0.000 · BAC 0.500"
@@ -589,7 +590,7 @@ def test_the_worst_case_is_the_first_least_share(groups):
     # Each study's line names the same case and group, by the case's position
     # in the whole answer.
     judged = [line for line in verdicts(groups, "groups") if "(worst: " in line]
-    broken = "max_delay 10 ms for gold, max_delay 7 ms for gold/ny-chi"
+    broken = "max_delay 10 ms for at least 95% of gold, max_delay 7 ms for at least 95% of gold/ny-chi"
     assert judged == [
         "under cle-once during upgrade of cle: violated in 2 of 2 cases: "
         f"{broken} "
@@ -601,7 +602,7 @@ def test_the_worst_case_is_the_first_least_share(groups):
         f"{broken} "
         "(worst: case 5, physical NYC-CLE down; 0 of 100 Gb/s for gold within 10 ms)",
         "under pit-once during upgrade of pit: held in 2 of 2 cases "
-        "(worst: case 6, no failure; 100 of 100 Gb/s for gold within 10 ms)",
+        "(worst: case 6, no failure; 100 of 100 Gb/s for gold within 10 ms, at least 95% needed)",
     ]
 
 
@@ -1134,28 +1135,28 @@ def test_a_record_checks_questions_without_a_verdict(kinds, tmp_path):
 
 def test_verdict_line_names_the_worst_delay_case(record):
     assert verdicts(record, "ny-chi-10ms") == [
-        "violated in 3 of 8 cases: max_delay 10 ms for ny-chi "
+        "violated in 3 of 8 cases: max_delay 10 ms for at least 95% of ny-chi "
         "(worst: case 3, physical NYC-ATL down, "
         "physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi "
         "within 10 ms)",
         # Of 125000, all cables are down in 1 case, and the short way in 2451.
         "traffic lost with chance 0.001%, 0.001% of the offered volume",
-        "max_delay 10 ms for ny-chi broken with chance 2.0%",
+        "max_delay 10 ms for at least 95% of ny-chi broken with chance 2.0%",
     ]
     assert verdicts(record, "drawn") == [
-        "violated in 2 of 16 draws: max_delay 10 ms for ny-chi "
+        "violated in 2 of 16 draws: max_delay 10 ms for at least 95% of ny-chi "
         "(worst: case 1, physical NYC-CLE down; "
         "40 of 80 Gb/s for ny-chi within 10 ms)",
         "traffic lost in 0% of draws",
-        "max_delay 10 ms for ny-chi broken in 12.5% of draws",
+        "max_delay 10 ms for at least 95% of ny-chi broken in 12.5% of draws",
     ]
     assert verdicts(record, "two_sets") == [
-        "under cle-once: violated in 1 of 2 cases: max_delay 10 ms (worst: case 1, "
-        "physical NYC-CLE down; 40 of 80 Gb/s within 10 ms)",
+        "under cle-once: violated in 1 of 2 cases: max_delay 10 ms for at least 95% of "
+        "the traffic (worst: case 1, physical NYC-CLE down; 40 of 80 Gb/s within 10 ms)",
         "under cle-once: traffic lost with chance 0%",
-        "under cle-once: max_delay 10 ms broken with chance 100%",
+        "under cle-once: max_delay 10 ms for at least 95% of the traffic broken with chance 100%",
         "under pit-once: held in 2 of 2 cases (worst: case 2, no failure; "
-        "80 of 80 Gb/s within 10 ms)",
+        "80 of 80 Gb/s within 10 ms, at least 95% needed)",
     ]
     # One judged case: the verdict alone, as for a maximum scale.
     assert verdicts(record, "no_draws") == ["held in the healthy reference (0 draws)"]

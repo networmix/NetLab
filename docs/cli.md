@@ -143,7 +143,7 @@ limit, and with several judged cases also the case and the group of demands. The
 `ny-chi-10ms` question of `tests/data/models/delay_bound.yaml` starts with
 
 ```text
-  ny-chi-10ms  violated in 3 of 8 cases: max_delay 10 ms for ny-chi (worst: case 3, physical NYC-ATL down, physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi within 10 ms)
+  ny-chi-10ms  violated in 3 of 8 cases: max_delay 10 ms for at least 95% of ny-chi (worst: case 3, physical NYC-ATL down, physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi within 10 ms)
 ```
 
 A `loss_over_time` question needs [NetLab-Sim](time_runs.md). Its line gives the volume

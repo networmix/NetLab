@@ -374,15 +374,15 @@ test("the end of a proposal stops its check", async () => {
 });
 
 test("a case starts with its limits, and names the demands that are late", () => {
-  const rate = approx => ({ approx, unit: "Gb/s" }), flow = (name, late) => ({ leaf: [name, 0], from: ["A"], to: ["B"], offered: rate(10), late: rate(late) });
+  const exact = (exact, unit = null) => ({ exact, unit }), rate = approx => ({ approx, unit: "Gb/s" }), flow = (name, late) => ({ leaf: [name, 0], from: ["A"], to: ["B"], offered: rate(10), late: rate(late) });
   const rows = [
-    { text: "max_loss 5 Gb/s", broken: true, value: rate(9) }, { text: "max_utilization 80%", broken: false, value: null },
-    { text: "max_delay 2 ms", broken: true, value: null, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
+    { text: "max_loss 5 Gb/s", limit: exact("5/1", "Gb/s"), broken: true, value: { ...exact("9/1", "Gb/s"), text: "9 Gb/s" } }, { text: "max_utilization 80%", limit: exact("4/5"), broken: false, value: null },
+    { text: "max_delay 2 ms", limit: exact("2/1", "ms"), broken: true, value: { ...exact("7/19"), text: "36.8421%" }, within: rate(14), offered: rate(38), late: { total: 2, rows: [flow("first", 10), flow("second", 4)] }, can_find_late: false },
   ];
   const said = shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows } }));
   assert.equal(verdictOf({ verdict: "violated", rows }), "Limits violated: max_loss 5 Gb/s, max_delay 2 ms");
   assert.equal(verdictOf({ verdict: "held", rows: [rows[1]] }), "Limits held");
-  assert.match(said, /max_loss 5 Gb\/sviolated9 Gb\/smax_utilization 80%heldmax_delay 2 msviolated14 of 38 Gb\/s in time/);
+  assert.match(said, /max_loss 5 Gb\/sviolated9 Gb\/smax_utilization 80%heldmax_delay 2 msviolated14 of 38 Gb\/s in time, 36.8421%/);
   // Both demands go from A to B, so their names tell them apart.
   assert.match(said, /Late, max_delay 2 ms.*A → B first1010A → B second104/);
   const unknown = { ...rows[2], late: null, can_find_late: true };
@@ -404,5 +404,7 @@ test("a line of an answer begins as a sentence, and a name of the model stays as
 test("a row of a plan says its state, or why its record cannot be read", () => {
   const row = (more, rule, message = "whole reason") => planned({ row: "a", record: null, revision: null, status: null, issues: rule ? [{ rule, message }] : [], ...more });
   assert.deepEqual(row({ record: "s/a.run.json", revision: "r", status: "completed" }), { name: "a", record: "s/a.run.json", content_sha256: "r", status: "completed" });
+  // The record in the place of the planned one can be of a refused run.
+  assert.deepEqual(["record-foreign", "topology-unknown"].map(rule => row({ status: "refused" }, rule).status), ["The record is not the one that the study saved", "refused"]);
   assert.deepEqual([row({}, "record-reading"), row({}, "record-not-published"), row({}, "other")].map(one => one.status), ["Reading…", "Not finished", "whole reason"]);
 });

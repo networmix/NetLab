@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -52,6 +53,15 @@ def limit_unit(bound: str, rate: str | None, time: str | None) -> str | None:
             raise ValueError("A loss witness requires its rate unit")
         return rate
     return time if bound == "max_delay" else None
+
+
+def delay_percentile(model: Model, question: str) -> Fraction:
+    """The percent of the offered traffic that has to arrive within ``max_delay``."""
+    from netlab_model import model_number
+
+    table = model.questions
+    stated: Any = table.value("delay_percentile", table.row(question))
+    return Fraction(100 if stated is None else model_number(stated))
 
 
 def named_violation(

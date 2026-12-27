@@ -11,9 +11,10 @@ import { text as studyText } from "../study/text.js";
 import { text } from "./text.js";
 
 const first = 30, every = 1000, few = 3, pause = 700;
-/** A row of a plan for the list of runs. A record that cannot be read says why in place of its state. */
+/** A row of a plan for the list of runs. A record that is not the one of the plan says so in place of its state. */
 export function planned({ row, record, revision, status, issues: [issue] }) {
-  return { name: row, record, content_sha256: revision, status: status ?? (issue.rule === "record-reading" ? text.reading : studyText.left.records[issue.rule] ?? issue.message) };
+  const reason = issue?.rule === "record-reading" ? text.reading : studyText.left.records[issue?.rule];
+  return { name: row, record, content_sha256: revision, status: reason ?? status ?? issue.message };
 }
 /** The name of one failed element. The nodes do not name a link that has others beside it. */
 export const causeName = one => !one.ends ? one.address : one.parallel ? `${text.between(...one.ends)} (${one.address})` : text.between(...one.ends);

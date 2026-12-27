@@ -9,7 +9,7 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Literal, cast
 
-from .._limits import limit_unit
+from .._limits import delay_percentile, limit_unit
 from .._losses import WeightedLoss
 from .bandwidth import Availability, _availability
 from .model import (
@@ -132,7 +132,8 @@ class PlacementLosses:
 
     ``classes`` starts with all demands. If they have several priorities, each
     of them follows in order. ``violation_rate`` counts the draws that break any
-    limit, and is None for a question without limits.
+    limit, and is None for a question without limits. ``delay_percentile`` is the
+    percent of the offered traffic that has to arrive within a limit of the delay.
     """
 
     basis: Literal["cases", "draws"]
@@ -141,6 +142,7 @@ class PlacementLosses:
     classes: tuple[ClassLosses, ...]
     limits: tuple[LimitLosses, ...]
     violation_rate: EventShare | None
+    delay_percentile: Fraction
 
 
 def demand_classes(model: Model, names: Sequence[str]) -> dict[int, tuple[str, ...]]:
@@ -262,6 +264,7 @@ def study_losses(
             for limit in limits
         ),
         broke(set().union(*broken.values())) if limits else None,
+        delay_percentile(first.model, outcome.name),
     )
 
 

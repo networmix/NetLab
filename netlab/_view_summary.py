@@ -13,7 +13,7 @@ from math import inf
 from typing import TYPE_CHECKING, Any
 
 from ._comparison import row_reason
-from ._limits import limit_label, limit_unit
+from ._limits import delay_percentile, limit_label, limit_unit
 from ._time_work import element_name
 from ._view_work import (
     campaigns_view,
@@ -286,12 +286,13 @@ def loss_cause(path: Fraction, capacity: Fraction, unit: str) -> str | None:
 def _broken_text(outcome: Outcome, study: StaticStudy) -> str:
     """Name each limit that some case of the study breaks."""
     limits, names = outcome._limits, []
+    percentile = delay_percentile(study.judged_cases[0].model, outcome.name)
     for bound, key in dict.fromkeys(
         (row["bound"], row.get("key")) for row in study._violations
     ):
         time = study.judged_cases[0].time_unit
         unit = limit_unit(bound, outcome.rate_unit, time)
-        names.append(limit_text(limit_view(limits[bound, key], unit)))
+        names.append(limit_text(limit_view(limits[bound, key], unit, percentile)))
     return ", ".join(names)
 
 
@@ -316,13 +317,19 @@ def _verdict_text(study: StaticStudy) -> str:
     return f"{verdict} in {count} of {len(judged)} cases"
 
 
-def _delay_text(case: Case, view: Mapping, delay: Delay, several: bool) -> str:
+def _delay_text(
+    case: Case, view: Mapping, delay: Delay, several: bool, held: bool
+) -> str:
     assert delay.within is not None and delay.offered is not None
     group = "" if delay.demands is None else f" for {delay.demands}"
     said = (
         f"{delay.within.amount} of {delay.offered.amount} {delay.offered.unit}{group} "
         f"within {delay.limit.amount} {delay.limit.unit}"
     )
+    # A broken limit is named with this share already.
+    percent = delay_percentile(case.model, case.question)
+    if held and percent != 100:
+        said += f", at least {_number(percent)}% needed"
     if not several:
         return f" · {said}"
     causes = _case_causes(case, view)
@@ -401,7 +408,7 @@ def _placement_study(
                 "causes_omitted": omitted,
                 **_fields(delay, "key", "demands", "limit", "within", "offered"),
             }
-            text += _delay_text(case, worst_delay, delay, len(judged) > 1)
+            text += _delay_text(case, worst_delay, delay, len(judged) > 1, not broken)
         parts.append(text)
     weighted = [case for case in judged if case.weight > 0]
     answered = [case for case in weighted if case.failure is None]
@@ -523,22 +530,39 @@ def share_view(share: EventShare) -> dict:
     }
 
 
-def limit_view(limit: QuestionLimit, unit: str | None) -> dict:
+def limit_view(limit: QuestionLimit, unit: str | None, percentile: Fraction) -> dict:
+    """``percentile`` is the question's own. It has a meaning for a limit of the delay."""
+    delay = limit.bound == "max_delay"
     return {
         "bound": limit.bound,
         "key": limit.key,
         "demands": limit_label(limit),
         "limit": _exact(Fraction(limit.limit), unit),
+        "delay_percentile": _exact(percentile, "%") if delay else None,
     }
 
 
 def limit_text(view: Mapping) -> str:
-    """Name a limit by its field, its threshold and what it selects."""
-    value, bound = _amount(view["limit"]), view["bound"]
-    unit = view["limit"]["unit"]
-    amount = f"{_number(value)} {unit}" if unit else _part_text(value, 6)
-    chosen = f" for {view['demands']}" if view["demands"] else ""
-    return f"{bound} {amount}{chosen}"
+    """Name a limit by its field, its threshold and what it selects.
+
+    The threshold is written in full, so that close limits read differently. A limit
+    of the delay also says how much of the traffic has to arrive within it.
+    """
+    value, unit = _amount(view["limit"]), view["limit"]["unit"]
+    amount = f"{_number(value)} {unit}" if unit else f"{_number(100 * value)}%"
+    chosen = view["demands"]
+    if view["delay_percentile"] is not None:
+        percent = _amount(view["delay_percentile"])
+        least = "" if percent == 100 else "at least "
+        chosen = f"{least}{_number(percent)}% of {chosen or 'the traffic'}"
+    return f"{view['bound']} {amount}{f' for {chosen}' if chosen else ''}"
+
+
+def beside_limit(value: Fraction, limit: Fraction, unit: str | None) -> str:
+    """Write what a case has, with the digits that tell it from the limit."""
+    if unit:
+        return f"{_in_order([value, limit], 6)[0]} {unit}"
+    return f"{_in_order([100 * value, 100 * limit, 0, 100], 6)[0]}%"
 
 
 def level_text(probability: float) -> str:
@@ -612,7 +636,7 @@ def losses_view(losses: PlacementLosses, levels: Iterable[float]) -> dict:
 
     def limit(row: LimitLosses) -> dict:
         view = {
-            **limit_view(row.limit, row.unit),
+            **limit_view(row.limit, row.unit, losses.delay_percentile),
             "covers": None if row.demands is None else list(row.demands),
             "violation_rate": share_view(row.violation_rate),
         }
