@@ -19,7 +19,7 @@ import { wireKey } from "../../map/network.js";
 import { axesOf, rowLike, runsOf } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
 import { createCard } from "./card.js";
-import { showChanges } from "./changes.js";
+import { showChanges, showWarnings } from "./changes.js";
 import { createCheck } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
@@ -288,6 +288,7 @@ export function createWork(host, app) {
       const said = valid ? [...counts, ...counts.length ? after : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
       return [...[...said, ...check.waiting ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one)),
+        valid && desk.view.warnings.length ? button(text.warnings.count(desk.view.warnings.length), () => showWarnings(desk.view.warnings, desk.view.source, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
         draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : ""];
     },
   };
