@@ -687,6 +687,25 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
         table = workspace.screen_table(table_request)
         assert table["progress"] == partial["progress"]
         assert table["missing_count"] == 1
+        (record,) = [
+            entry
+            for entry in workspace.result_files({})["files"]
+            if entry["kind"] == "run"
+        ]
+        for name in ("case_summary", "demand_summary"):
+            named = {
+                **request,
+                "table": name,
+                "include_axes": True,
+                "record": record["id"],
+            }
+            assert workspace.screen_table(named)["progress"]["total"] == 1
+            cases = workspace.screen_table({**named, "study_rows": True})
+            assert cases["progress"] == partial["progress"]
+            assert cases["runs"]["planned"] == 2
+            with pytest.raises(WorkspaceError) as pending:
+                workspace.screen_table({**named, "study_rows": True, "format": "csv"})
+            assert (pending.value.status, pending.value.code) == (409, "record-reading")
         with pytest.raises(WorkspaceError, match="The open study changed") as stale:
             workspace.screen_table({**table_request, "job": "previous-job"})
         assert (stale.value.status, stale.value.code) == (409, "conflict")

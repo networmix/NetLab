@@ -140,10 +140,11 @@ export function mount(host, app) {
       if (!isRowsTab(state.tab) || !answer?.question || state.unanswered
         || !parts(answer, state.tab).some(one => one.id === state.tab && !one.reading)) return;
       const design = state.variant === "all" ? null : designOf(answer.variants, state.variant, readKey, same);
-      const request = { ...target, ...rowsQuery(state, answer, design) };
+      const request = { ...target, ...rowsQuery(state, answer, design), study_rows: true };
       try {
         const rows = await visit.request(tableEndpoint, request);
-        draw({ ...drawn, rows, rowError: null, saveRows: () => saveCsv({ ...request, snapshot: rows.snapshot }) });
+        const download = rows.progress.running ? null : () => saveCsv({ ...request, snapshot: rows.snapshot });
+        draw({ ...drawn, rows, rowError: null, saveRows: download });
       } catch (error) {
         if (!visit.signal.aborted) draw({ ...drawn, rowError: error.message });
       }
