@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -112,8 +113,10 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
 
     `names` has the file of each source that was read from a copy.
     """
+    from netlab_model import failure_policy
+
     from netlab import topology
-    from netlab.views import questions_view, short_elements, topology_view
+    from netlab.views import json_value, questions_view, short_elements, topology_view
 
     names = names or {}
     network = topology(model)
@@ -134,6 +137,11 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         item["name"] = _value(model.physical, "attrs.name", row)
         partly = network.wires_partly_over(item["address"]) if item["wires"] else ()
         item["partly"] = [list(wire) for wire in partly]
+        item["rated_capacity"] = (
+            json_value(network.carried_capacity(item["address"]))
+            if item["wires"] and (item["ends"] is not None or item["segments"])
+            else None
+        )
     lengths = {
         item["address"]: item["fields"]["length"]["places"] for item in view["physical"]
     }
@@ -151,10 +159,21 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     nodes = {name: row for row, name in enumerate(model.nodes.addresses)}
     leaves = [nodes[node["address"]] for node in view["nodes"] if node["is_leaf"]]
     source = model.sources[0].name if model.sources else None
+    failures = model.failures
+    kinds = failures.column("failure_kind")
+    mode_shares = {}
+    for row, name in enumerate(failures.addresses):
+        if kinds.value_at(row) == "policy":
+            weights = [mode.weight for mode in failure_policy(model, name)]
+            total = sum(weights, Fraction())
+            mode_shares[name] = [
+                json_value(Fraction(weight) / total) for weight in weights
+            ]
     return {
         **view,
         "source": source and names.get(source, source),
         "failures": list(model.failures.addresses),
+        "mode_shares": mode_shares,
         "questions": questions_view(model),
         "warnings": [*_warnings(model, names), *short],
         "times": {

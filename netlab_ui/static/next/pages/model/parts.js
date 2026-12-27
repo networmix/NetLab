@@ -1,19 +1,26 @@
 // What the forms and the cards of the model page have in common.
 import { element, select } from "../../frame/controls.js";
-import { kilometres } from "../../editing/levels.js";
 
 /** A name as a person typed it, without the signs that mean something in an address. */
 export const clean = name => name.trim().replace(/[/.[\]$*~,\s]+/g, "-").replace(/^-+|-+$/g, "");
-/** A number as a person typed it, such as 12800, 12,800 or 1,5. An empty field is no number. */
-export function amount(value) {
+function decimal(value) {
   const said = value.trim();
-  if (!said) return undefined;
-  return Number(/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(said) ? said.replaceAll(",", "") : said.replace(",", "."));
+  return /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(said) ? said.replaceAll(",", "") : said.replace(",", ".");
 }
 
-/** How long one kilometre is in a unit of a model. */
-export const perKilometre = { km: 1, m: 1000 };
-export const span = (a, b) => a.spot && b.spot ? kilometres(a.spot, b.spot) : null;
+/** A number as a person typed it, such as 12800, 12,800 or 1,5. An empty field is no number. */
+export function amount(value) {
+  const said = decimal(value);
+  return said ? Number(said) : undefined;
+}
+
+/** Move the decimal point before parsing the number in the model's unit. */
+export function scaledAmount(value, places) {
+  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:e([+-]?\d+))?$/i.exec(decimal(value));
+  if (!match) return undefined;
+  const scaled = Number(`${match[1]}e${Number(match[2] ?? 0) + places}`);
+  return Number.isFinite(scaled) ? scaled : undefined;
+}
 
 export const unitChoices = { rate: ["Gb/s", "Mb/s", "kb/s", "Tb/s"], time: ["ms", "s"], length: ["km", "m"] };
 /** Tells whether nothing in the model has this unit yet. Later a unit would give the present numbers another meaning. */

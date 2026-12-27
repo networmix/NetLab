@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createCheck } from "../../../netlab_ui/static/next/pages/model/check.js";
 import { chosenFiles, filesNamed, readWith } from "../../../netlab_ui/static/next/pages/model/inputs.js";
-import { amount } from "../../../netlab_ui/static/next/pages/model/parts.js";
+import { amount, scaledAmount } from "../../../netlab_ui/static/next/pages/model/parts.js";
 import { pathOf } from "../../../netlab_ui/static/next/pages/model/record.js";
 import { loose } from "../../../netlab_ui/static/next/pages/model/values.js";
 import { readObject, writeObject } from "../../../netlab_ui/static/next/pages/model/work.js";
@@ -27,6 +27,8 @@ test("a number is read as people write it", () => {
   assert.deepEqual(["12800", "12,800", "1,234,567.5", "1,5", "0,125", " 7 "].map(amount), [12800, 12800, 1234567.5, 1.5, 0.125, 7]);
   assert.equal(amount("  "), undefined);
   assert.ok(Number.isNaN(amount("many")));
+  assert.equal(scaledAmount("0.123456789012345", -2), 0.00123456789012345);
+  assert.equal(scaledAmount("1,234.5", 6), 1234500000);
 });
 
 test("what a person types becomes a number, a list or a name", () => {

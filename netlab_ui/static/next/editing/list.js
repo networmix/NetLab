@@ -19,18 +19,14 @@ function called(spot, first, cities) {
   return best ? best.name.replace(/[^\p{L}\p{N}_]+/gu, "-").replace(/^-+|-+$/g, "") : `${first}-site`;
 }
 
-const rounded = degrees => Number(degrees.toFixed(4));
-
 /** What the answer about a list holds: its places with their names, the numbers of nodes and links, and what the list does not say. */
-export function listed({ document: { network: { nodes, links } }, places: groups }, { cities }) {
+export function listed({ counts, places: groups }, { cities }) {
   const taken = new Set(), places = groups.map(({ nodes, center }) => {
     const name = free(center ? called(center, nodes[0], cities) : `${nodes[0]}-site`, taken);
     taken.add(name);
-    return { name, nodes, ...center ? { lat: rounded(center[0]), lon: rounded(center[1]) } : {} };
+    return { name, nodes, ...center ? { lat: center[0], lon: center[1] } : {} };
   });
-  const all = Object.values(links);
-  return { places, nodes: Object.keys(nodes).length, links: all.length,
-    without: { capacity: all.filter(one => one.capacity === undefined).length, coordinates: Object.values(nodes).filter(one => !one.attrs).length } };
+  return { places, nodes: counts.nodes, links: counts.links, without: counts.missing };
 }
 
 /** The text of the model. `capacity` is for the links without one, in `unit` if the list has no capacity at all. */

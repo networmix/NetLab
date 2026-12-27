@@ -13,8 +13,8 @@ const amount = quantity => quantity === null ? null : quantity.approx;
 
 /** One value for both directions of a link, or a pair when they differ. Null when a direction has none. */
 function both(directions, field) {
-  const [a, b] = directions.map(one => amount(one[field]));
-  return a === null || b === null ? null : a === b ? a : [a, b];
+  const [a, b] = directions.map(one => one[field]);
+  return a === null || b === null ? null : a.exact === b.exact ? a.approx : [a.approx, b.approx];
 }
 
 export const wireKey = identity => identity.join("|");
@@ -25,7 +25,7 @@ export function networkOf(view) {
   const places = view.physical.filter(item => !cable(item)).map(item => ({ id: item.address, ...record(item), ...point(item), label: item.name?.replaceAll("--", "–") ?? null, kind: item.kind ?? null }));
   const cables = view.physical.filter(cable).map(item => ({
     id: item.address, ...record(item), ends: item.ends ?? [], segments: item.segments,
-    length: amount(item.length), kind: item.kind ?? null,
+    length: amount(item.length), kind: item.kind ?? null, ratedCapacity: item.rated_capacity ?? null,
     over: item.wires.map(wireKey), partly: item.partly.map(wireKey),
   }));
   const named = item => ({

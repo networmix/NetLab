@@ -1172,6 +1172,13 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
             {"c": 2, "design": "large"},
         ]
         assert view["row"] == 3
+        edited = workspace.preview_drawing(
+            {"text": text.replace("[1, 2]", "[1]"), "row": 3}
+        )
+        assert edited["row"] == 0
+        assert len(edited["rows"]) == 2
+        with pytest.raises(WorkspaceError, match="no such row"):
+            workspace.preview_row({"text": text, "row": 4})
         assert workspace.preview_row({"text": text, "row": 1}) == {"study": True}
         made = (
             "physical: {A: {attrs.kind: metro}}\n"

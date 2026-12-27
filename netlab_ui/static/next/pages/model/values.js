@@ -3,7 +3,7 @@
 import { parseDocument } from "../../../editor-deps.js";
 import { element, input, select } from "../../frame/controls.js";
 import { flow } from "../../editing/yaml.js";
-import { amount } from "./parts.js";
+import { amount, scaledAmount } from "./parts.js";
 import { text } from "./text.js";
 
 const words = text.record;
@@ -79,21 +79,21 @@ function table(value, set, rows, cell) {
   }));
 }
 
-const scaled = factor => ({ read: said => { const number = amount(said); return Number.isNaN(number) ? undefined : Number((number * factor).toPrecision(12)); }, write: one => String(Number((one / factor).toPrecision(12))), inputmode: "decimal" });
+const scaled = places => ({ read: said => scaledAmount(said, places), write: one => String(scaledAmount(String(one), -places)), inputmode: "decimal" });
 
 /** One power for all data centres, and below it the power of each. */
 function power(value, set, names) {
   const now = value ?? {}, all = names.length ? names : Object.keys(now), known = Object.values(now), same = all.every(one => now[one] === known[0]) ? known[0] : undefined;
-  const each = line(same, one => set(Object.fromEntries(all.map(name => [name, one ?? 0]))), { ...scaled(1e6), placeholder: known.length && same === undefined ? words.mixed : null });
+  const each = line(same, one => set(Object.fromEntries(all.map(name => [name, one ?? 0]))), { ...scaled(6), placeholder: known.length && same === undefined ? words.mixed : null });
   each.setAttribute("aria-label", words.everyDc);
-  return element("div", { class: "stack" }, element("span", { class: "with-unit" }, each, element("span", {}, "MW")), all.length ? element("details", { class: "several" }, element("summary", {}, words.eachDc), table(value, set, all, (one, change) => line(one, change, scaled(1e6)))) : "");
+  return element("div", { class: "stack" }, element("span", { class: "with-unit" }, each, element("span", {}, "MW")), all.length ? element("details", { class: "several" }, element("summary", {}, words.eachDc), table(value, set, all, (one, change) => line(one, change, scaled(6)))) : "");
 }
 
-const percents = { read: said => { const all = said.split(",").map(one => amount(one) / 100); return all.some(Number.isNaN) ? undefined : all.map(one => Number(one.toPrecision(12))); }, write: all => all.map(one => Number((one * 100).toPrecision(12))).join(", ") };
+const percents = { read: said => { const all = said.split(",").map(one => scaledAmount(one, -2)); return all.includes(undefined) ? undefined : all; }, write: all => all.map(one => scaledAmount(String(one), 2)).join(", ") };
 
 const special = {
-  shares: (value, set) => line(value, set, percents), level: (value, set) => line(value, set, { ...scaled(0.01), inputmode: "decimal" }),
-  metros: (value, set, names) => several(value, set, names), power, per_mega: (value, set) => line(value, set, scaled(1e-6)),
+  shares: (value, set) => line(value, set, percents), level: (value, set) => line(value, set, scaled(-2)),
+  metros: (value, set, names) => several(value, set, names), power, per_mega: (value, set) => line(value, set, scaled(-6)),
   file: (value, set, names) => choice(value, set, names.map(one => [one, one]), value === undefined ? words.choose : undefined),
   matrix: (value, set, names, spec) => choice(value, set, names.map(one => [one, one]), standard(spec)), design: (value, set, names, spec) => choice(value, set, names.map(one => [one, words.choices[one] ?? one]), standard(spec)),
   cards: (value, set, names) => table(value, set, names, (one, change) => line(one, change, { read: said => Number.isInteger(amount(said)) ? amount(said) : undefined, bad: words.needWhole, inputmode: "numeric" })),

@@ -50,17 +50,17 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
   }
 
   /** Builds the runs that are not on the screen, until the text changes. */
-  async function others(asked, rows) {
+  async function others(asked, rows, shown) {
     const mine = round += 1;
     // The run on the screen comes first when its network was made only up to a step.
-    const others = Array.from({ length: Math.min(rows, most) }, (_, row) => row).filter(row => row !== asked.row);
-    for (const row of [...asked.upto == null ? [] : [asked.row], ...others]) {
+    const others = Array.from({ length: Math.min(rows, most) }, (_, row) => row).filter(row => row !== shown);
+    for (const row of [...asked.upto == null ? [] : [shown], ...others]) {
       let said;
       do {
         said = await ask({ ...asked, row, upto: null }, "/preview/row");
         if (mine !== round || keyOf(asked) !== keyOf(question())) return;
       } while (said.stopped);
-      if (said.lost && row !== asked.row) return;
+      if (said.lost && row !== shown) return;
       onRow(row, said.issues?.[0] ?? null);
     }
   }
@@ -79,11 +79,11 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       if (asked.key !== keyOf(question())) continue;
       if (!said.lost) { answered = asked.key; read = said.read; }
       onAnswer(said, asked.question);
-      last = { question: asked.question, rows: said.answer?.rows?.length ?? 0, whole: Boolean(said.answer) && asked.question.upto != null };
+      last = { question: asked.question, rows: said.answer?.rows?.length ?? 0, whole: Boolean(said.answer) && asked.question.upto != null, shown: said.answer?.row ?? asked.question.row };
     }
     busy = false;
     onWait();
-    if (last?.rows > 1 || last?.whole) others(last.question, last.rows);
+    if (last?.rows > 1 || last?.whole) others(last.question, last.rows, last.shown);
   }
 
   return {

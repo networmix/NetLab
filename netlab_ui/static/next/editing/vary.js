@@ -14,8 +14,6 @@ export function axesOf(draft) {
     ? { name, options: Object.keys(value), values: value, vars: [...new Set(Object.values(value).flatMap(one => Object.keys(one ?? {})))] }
     : { name, list: [value].flat(), vars: [name] });
 }
-/** How many runs all combinations make. */
-export const runsOf = axes => axes.reduce((n, one) => n * Math.max(1, (one.options ?? one.list).length), 1);
 /** The row that is most like the one with these coordinates, which had the number `at` before the rows changed. */
 export function rowLike(rows, coordinates, at) {
   const same = rows.length ? Object.entries(coordinates).filter(([name]) => name in rows[0].coordinates) : [];
