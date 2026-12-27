@@ -17,8 +17,10 @@ from netlab._screen_case import _cause_statement
 from netlab._screen_claims import _ratio_texts
 from netlab._screen_data import Reading, demand_address, pack_summary, unpack_summary
 from netlab._screen_study import ScreenConflict, ScreenRecordConflict, ScreenStudy
+from netlab._view_topology import record_links
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
+from netlab.topology import topology
 from netlab.views import case_screen_view, screen_summary, study_view, table_view
 
 MODEL = Path(__file__).parent / "data/models/timed_loads.yaml"
@@ -924,6 +926,7 @@ def test_paged_link_loads_match_the_complete_table(tmp_path):
         snapshots[run.content_sha256] = {
             "directions": directions,
             "capacities": capacities,
+            "members": {},
             "cases": {
                 demand_address("placed", 0, index): (units[run.row], index, values)
                 for index, values in enumerate(amounts)
@@ -978,6 +981,49 @@ def test_paged_link_loads_match_the_complete_table(tmp_path):
     assert mixed["summary"]["load"]["reason"] == "mixed-units"
     assert mixed["summary"]["capacity"]["reason"] == "mixed-units"
     assert mixed["summary"]["utilization"]["exact"] == "9/8"
+
+
+def test_parallel_links_keep_distinct_labels_in_link_loads(tmp_path):
+    model = yaml.safe_load(STATIC)
+    model.pop("study")
+    model.pop("failures")
+    model["questions"]["placed"].pop("failures")
+    model["network"]["nodes"].update(C={}, D={})
+    model["network"]["links"] = {
+        name: {"ends": ["A", "B"], "capacity": 10}
+        for name in ("1", "link:A:B:1", "link:A:B:2")
+    }
+    model["network"]["links"].update(
+        {
+            "link:C:D:1": {"ends": ["C", "D"], "capacity": 10},
+            "link:C:D:2": {"ends": ["C", "D"], "capacity": 10},
+        }
+    )
+    job = ModelJob("runs", model, tmp_path / "parallel.run.json", workers=1)
+    run = run_jobs((job,))[job.row]
+    assert run.status == "completed", run.issues
+    view = table_view(
+        ScreenStudy.from_runs([run]),
+        table="link_loads",
+        selection={"question": "placed"},
+        filters=[{"key": "case", "op": "eq", "value": 0}],
+        load=lambda _: run,
+    )
+    labels = {
+        row["link"]: row.get("labels", {}).get("link", row["link"])
+        for row in view["rows"]
+        if row["from"] in {"A", "C"}
+    }
+    assert labels == {
+        "1": "1",
+        "link:A:B:1": "link:A:B:1",
+        "link:A:B:2": "link:A:B:2",
+        "link:C:D:1": "1 · C ↔ D",
+        "link:C:D:2": "2 · C ↔ D",
+    }
+    assert run.model is not None
+    inventory = record_links(topology(run.model), "", 0)
+    assert {row[0]: row[-1] for row in inventory["rows"]} == labels
 
 
 def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from . import _screen_cache
 from ._limits import delay_percentile, limit_label, limit_unit
-from ._link_label import link_label
+from ._link_label import LinkLabels
 from ._screen_data import (
     screen_record_identity as screen_record_identity,
 )
@@ -1663,6 +1663,7 @@ def _wire_view(
     delays: bool | None,
     focused_carrier: str | None = None,
     *,
+    labels: LinkLabels,
     framed: bool = False,
     state: CaseState | None = None,
     quantities: dict | None = None,
@@ -1726,7 +1727,7 @@ def _wire_view(
         "carriers": [_fields(carrier, "address", "circuits") for carrier in carriers],
         "directions": directions,
     }
-    if (label := link_label(key[0], key[1:])) != key[0]:
+    if (label := labels.label(key[0], key[1:])) != key[0]:
         view["label"] = label
     if framed:
         view["state"] = None if state is None else state.state(key)
@@ -1836,6 +1837,7 @@ def _topology_view(
                 wire,
                 delays,
                 focused_carrier,
+                labels=topology._link_labels,
                 framed=frame is not None,
                 state=state,
                 quantities=quantities,
@@ -1907,12 +1909,12 @@ def _object_name(ref: Ref) -> str:
     return ref[1] if isinstance(ref[1], str) else ref[1][0]
 
 
-def _object_label(ref: Ref) -> str:
+def _object_label(ref: Ref, topology: Topology) -> str:
     kind, address = ref
     if isinstance(address, str):
         return f"{kind.title()}: {address}"
     link, left, right = address
-    return link_label(link, (left, right), form="object")
+    return topology._link_labels.label(link, (left, right), form="object")
 
 
 def _case_choice(
@@ -2292,7 +2294,7 @@ def _object_row(graph: Graph, state: CaseState | None, frame: Frame, ref: Ref) -
         ends = None if pair is None else list(pair)
     return {
         "ref": ref_json(ref),
-        "label": _object_label(ref),
+        "label": _object_label(ref, graph.base),
         "ends": ends,
         "state": state.state(cast(WireKey, address))
         if state is not None and kind == "wire"

@@ -8,7 +8,7 @@ import os
 import pickle
 import tempfile
 from collections import Counter, deque
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from functools import partial
@@ -104,7 +104,10 @@ def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
         editable = {
             "sha256": revision,
             "text": contents,
-            "study": not is_input and _declares_study(data, artifact.path.name),
+            "study": not is_input
+            and _declares_study(
+                _model_root(data, artifact.path.name), artifact.path.name
+            ),
         }
         view = {**header, "text": contents, "study": editable["study"]}
         if len(editor_json(view)) <= MAX_VIEW_BYTES:
@@ -125,18 +128,20 @@ def study_rows(job: Any, inputs: Any, text: bytes | None = None) -> tuple:
     )
 
 
-def _uses_census(text: bytes) -> bool:
-    return b"geography_from_census" in text
+def _uses_census(recipe: object) -> bool:
+    return isinstance(recipe, (list, tuple)) and any(
+        isinstance(step, Mapping) and len(step) == 1 and "geography_from_census" in step
+        for step in recipe
+    )
 
 
 @contextmanager
-def _built_steps(job: Any, text: bytes | None, built: str | None) -> Iterator:
+def _built_steps(census: bool, built: str | None) -> Iterator:
     """Lend a check the steps that a person had built, and keep none of its own.
 
     Without them NetLab refuses a Census step at once and does not start its build.
     """
-    data = job.model.read_bytes() if text is None else text
-    if built is None or not _uses_census(data):
+    if built is None or not census:
         yield None
         return
     netlab = import_module("netlab")
@@ -169,9 +174,11 @@ def _draft(
     elif row >= len(rows):
         raise WorkspaceError("The study has no such row.", code="row_not_found")
     netlab = import_module("netlab")
-    with _built_steps(job, text, built) as reuse:
+    selected = job if rows is None else rows[row]
+    census = _uses_census(selected.recipe)
+    with _built_steps(census, built) as reuse:
         model = netlab.preview(
-            job if rows is None else rows[row],
+            selected,
             source=text if rows is None else None,
             inputs=inputs,
             steps=netlab.builtin_steps(),
@@ -181,6 +188,7 @@ def _draft(
         )
     declared = prepared["rows"]
     return model, {
+        "census": census,
         "rows": [
             {key: row[key] for key in ("name", "label", "coordinates")}
             for row in declared
@@ -216,18 +224,20 @@ def _build(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     return {}
 
 
-def _declares_study(text: bytes, name: str) -> bool:
-    """Tell a file that runs as a whole from a model with settings of its own."""
+def _model_root(text: bytes, name: str) -> dict:
     from netlab_model import Refused, read_document
 
     try:
         root = read_document(text, name=name).data()
     except Refused:
         # The file still opens for repair, and its preview reports the refusal.
-        return False
-    return isinstance(root, dict) and (
-        "study" in root or ("recipe" in root and file_kind(name) != "recipe")
-    )
+        return {}
+    return root if isinstance(root, dict) else {}
+
+
+def _declares_study(root: dict, name: str) -> bool:
+    """Tell a file that runs as a whole from a model with settings of its own."""
+    return "study" in root or ("recipe" in root and file_kind(name) != "recipe")
 
 
 def _changes(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
@@ -433,7 +443,7 @@ def _render(operation: str, values: tuple) -> dict:
     if operation == "import_list":
         return _read_topology_list(*values)
     if operation == "study_rows":
-        _, prepared = study_rows(*values)
+        jobs, prepared = study_rows(*values)
         rows = prepared["rows"]
         return {
             "rows": [
@@ -442,7 +452,7 @@ def _render(operation: str, values: tuple) -> dict:
             if rows is not None
             else None,
             "report": prepared["report"],
-            "census": _uses_census(values[0].model.read_bytes()),
+            "census": any(_uses_census(job.recipe) for job in jobs or ()),
         }
     if operation == "changes":
         return _changes(*values)
@@ -458,6 +468,7 @@ def _render(operation: str, values: tuple) -> dict:
         rows = declared["rows"]
         return {
             "study": rows is not None,
+            "census": declared["census"],
             "rows": len(rows or ()),
             "questions": import_module("netlab.views").questions_view(model),
         }
@@ -475,7 +486,11 @@ def _render(operation: str, values: tuple) -> dict:
             built=options.pop("built"),
         )
         if operation == "validate":
-            return {"study": _declares_study(text, job.model.name)}
+            return {
+                "study": _declares_study(
+                    _model_root(text, job.model.name), job.model.name
+                )
+            }
         if operation == "drawing":
             from ._drawing import drawing
 
@@ -522,11 +537,11 @@ def _render(operation: str, values: tuple) -> dict:
         target = staging / artifact.path.name
         sha256 = _snapshot(artifact, target)
         classify = operation == "model_source" or artifact.stamp[2] <= MAX_SOURCE
-        text = target.read_bytes() if classify else b""
+        root = _model_root(target.read_bytes(), target.name) if classify else {}
         return {
             "sha256": sha256,
-            "study": classify and _declares_study(text, target.name),
-            "census": _uses_census(text),
+            "study": _declares_study(root, target.name),
+            "census": _uses_census(root.get("recipe")),
         }
     if operation == "revisions":
         return {"sha256": [artifact.read() for artifact in values[0]]}

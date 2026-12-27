@@ -11,7 +11,6 @@ import numpy as np
 from netlab_model import Index, State
 
 from ._geography import MAP_GROUP_CHORD
-from ._link_label import link_label
 from ._view_attributes import Attributes, geo_location
 from ._view_graph import Frame, Graph
 from .topology import _WireTable
@@ -131,11 +130,12 @@ def record_links(topology: Topology, query: str, offset: int) -> dict:
     wires = cast("_WireTable", topology.wires)
     limit = 100
     words = query.casefold().split()
+    labels = wires.labels
     rows = []
     matched = 0
     for key in wires:
         show = offset <= matched < offset + limit
-        label = link_label(key[0], key[1:]) if words or show else key[0]
+        label = labels.label(key[0], key[1:]) if words or show else key[0]
         if words:
             text = " ".join((*key, label)).casefold()
             if not all(word in text for word in words):

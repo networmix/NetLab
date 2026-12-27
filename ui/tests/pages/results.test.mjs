@@ -14,8 +14,8 @@ import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
 import { cableCard, linkCard, nodesAt, readNodeGroup, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
 import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
-import { caseName, caseWord, failureName, planned, sentence } from "../../../netlab_ui/static/pages/results/page.js";
-import "./document.mjs";
+import { caseName, caseWord, failureName, mount, planned } from "../../../netlab_ui/static/pages/results/page.js";
+import { Node } from "./document.mjs";
 
 test("the time of a mark or of an address need not be one that the part of a run has", () => {
   const instants = ["1", "4/3", "2"].map(exact => ({ exact, at: exactNumber(exact) })), to = (exact, by) => beside(instants, exact, by)?.exact;
@@ -478,8 +478,29 @@ test("lost demands with the same ends have their names", () => {
   assert.match(said, /A → B · first.*A → B · second.*A → C\d/);
 });
 
-test("a line of an answer begins as a sentence, and a name of the model stays as it is", () => {
-  assert.deepEqual(["violated: max_loss 5 Gb/s", "finish_by 1 h: met", "14 of 38 Gb/s"].map(sentence), ["Violated: max_loss 5 Gb/s", "finish_by 1 h: met", "14 of 38 Gb/s"]);
+test("Results preserves the spelling of the API's answer and failure names", async () => {
+  const lines = [
+    "lost 14400 Gb, stable from 1 h (worst: case 1 under dark, node S[3] drop)",
+    "lost for 40 min",
+    "cuts: finish_by 1 d 1 h: met in 25.0% of runs, the work was not over at the end in 3 of 4",
+    "dark: finish_by 1 d 1 h: missed, the work was not over when the run ended",
+  ];
+  const host = new Node("section"), app = { href: () => "#", state: { record: "answer.run.json" } };
+  await mount(host, app).show({ record: "answer.run.json" }, {
+    record: { id: "answer", kind: "run" },
+    request: async () => ({
+      questions: [{
+        status: "answered", name: "nights", text: lines, scales: [],
+        studies: [{ label: "cuts" }],
+      }],
+      lists: [{ question: "nights", study: 0, time_questions: [], summary: {}, failures: 0 }],
+      list: null, warnings: [], issues: [],
+    }),
+  });
+  const body = host.children.find(one => one.tag === "table").children[1];
+  const answer = body.children[0].children[1];
+  assert.deepEqual(answer.children.slice(0, lines.length).map(one => one.textContent), lines);
+  assert.equal(answer.children.find(one => one.tag === "h3").textContent, "cuts");
 });
 
 test("a row of a plan says its state, or why its record cannot be read", () => {

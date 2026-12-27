@@ -40,7 +40,7 @@ export async function run(app, mine, options, visit) {
 }
 
 /** The most seconds that a run may take to build its network. The server gives a map from Census data more. */
-export const mostToBuild = ({ text: said }, limits) => said.includes("geography_from_census") ? limits.longest_build_seconds : limits.build_seconds;
+export const mostToBuild = ({ census }, limits) => census ? limits.longest_build_seconds : limits.build_seconds;
 
 /** Asks what a run computes, how long it may take and what it keeps. `set` gets the options. */
 export function askOptions(app, answer, options, set) {

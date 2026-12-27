@@ -114,6 +114,7 @@ def _chart(
     return {
         "peak": Quantity(max(peaks), run.rate_unit),
         "volume": Quantity(volume, unit),
+        "has_loss": bool(volume),
         "share": volume / offered if offered else None,
         "time_with_loss": Quantity(time_with_loss, run.time_unit),
         "cuts": [

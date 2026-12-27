@@ -420,7 +420,11 @@ edits, each run is saved to a new directory, and time questions with
 ### Fixed
 
 - Generated links use their resolved endpoints in display names. Links keep
-  their full addresses in selections and filters.
+  their full addresses in selections and filters. Parallel links use full
+  addresses when their shortened names would collide.
+- Results preserves the exact wording and case of answer lines and study headings.
+- The Census build limit follows the parsed recipe. Run uses the measured loss to
+  decide whether to request colors for its map.
 - Running and reading studies with exact averages of thousands of digits works
   in the CLI and results screens. Exact JSON retains the full fraction.
 

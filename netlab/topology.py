@@ -11,6 +11,7 @@ from threading import Lock
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
+from ._link_label import LinkLabels
 from .results import Case, Quantity
 
 if TYPE_CHECKING:
@@ -173,6 +174,7 @@ class _WireTable(Mapping[WireID, Wire]):
         }
         self._exact: dict[WireID, Wire] = {}
         self._delay: DirectionalColumns | None = None
+        self._labels: LinkLabels | None = None
         self._lock = Lock()
 
     def __iter__(self) -> Iterator[WireID]:
@@ -210,6 +212,13 @@ class _WireTable(Mapping[WireID, Wire]):
             result = Wire(summary.identity, summary.carriers, (from_a, from_b))
             self._exact[key] = result
             return result
+
+    @property
+    def labels(self) -> LinkLabels:
+        with self._lock:
+            if self._labels is None:
+                self._labels = LinkLabels(self.model)
+            return self._labels
 
     def summary(self, key: WireID) -> WireSummary:
         return self._rows[key][1]
@@ -262,6 +271,10 @@ class Topology:
         _check_case(wires.model, case)
         effects = _case_effects(case, wires) if case is not None else None
         return replace(self, case=case, effects=effects)
+
+    @property
+    def _link_labels(self) -> LinkLabels:
+        return cast("_WireTable", self.wires).labels
 
     def wire_summary(self, wire_id: WireID) -> WireSummary:
         """Read a wire's structural and rated values without resolving delay."""

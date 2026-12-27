@@ -98,6 +98,6 @@ test("a build that the server refuses tells why", async () => {
 
 test("only a model with a map from Census data has the longer time to build", () => {
   const limits = { build_seconds: 30, longest_build_seconds: 600 };
-  assert.equal(mostToBuild({ text: "recipe: [{sites: {pops: 1, dc_at: []}}]" }, limits), 30);
-  assert.equal(mostToBuild({ text: "recipe: [{geography_from_census: {}}]" }, limits), 600);
+  assert.equal(mostToBuild({ text: "# geography_from_census was too coarse", census: false }, limits), 30);
+  assert.equal(mostToBuild({ text: 'recipe: [{"geography\\u005ffrom_census": {}}]', census: true }, limits), 600);
 });

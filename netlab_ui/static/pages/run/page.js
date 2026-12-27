@@ -266,7 +266,7 @@ export function mount(host, app) {
     map.measure(null);
     mapRoom.replaceChildren(map.node);
     let map_losses;
-    if (data.chart.volume.exact !== "0/1") {
+    if (data.chart.has_loss) {
       try {
         ({ map_losses } = await visit.request("/screens/run", { ...request, revision: data.revision, map_losses_only: true }));
       } catch (error) {

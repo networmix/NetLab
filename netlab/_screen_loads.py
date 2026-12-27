@@ -212,6 +212,7 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
     """
     from netlab_model import Refused, resolved_network
 
+    from ._link_label import LinkLabels
     from ._screen_data import demand_address
     from ._screen_study import _key
 
@@ -225,6 +226,12 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
         for (_, first), (_, second) in pairs
         for (link, sender, _), other in ((first, second), (second, first))
     ]
+    labels = LinkLabels(model)
+    members = {
+        str(index): member
+        for index, (link, sender, receiver) in enumerate(directions[::2])
+        if (member := labels.member(link, sender, receiver)) is not None
+    }
     positions = {
         key: str(index)
         for index, key in enumerate(key for pair in pairs for _, key in pair)
@@ -276,7 +283,12 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
                         for position, value in totals.items()
                     },
                 )
-    return {"cases": cases, "directions": directions, "capacities": capacities}
+    return {
+        "cases": cases,
+        "directions": directions,
+        "capacities": capacities,
+        "members": members,
+    }
 
 
 def load_readings(case: Object) -> Iterator[Object]:

@@ -716,6 +716,7 @@ class _LoadCase:
     unit: Unit
     state: int
     amounts: Mapping[str, str]
+    members: Mapping[str, str]
 
     def row(self, position: int) -> Object:
         from netlab_model import read_fraction
@@ -737,6 +738,7 @@ class _LoadCase:
             "link": link,
             "from": sender,
             "to": receiver,
+            "_link_member": self.members.get(str(position // 2)),
             "load": Reading(
                 rate, self.unit, reason="not-recorded" if rate is None else None
             ),
@@ -782,6 +784,7 @@ def _load_cases(
                 unit,
                 state,
                 amounts,
+                record["members"],
             )
 
 
@@ -1094,7 +1097,12 @@ def _utilization_evidence(row: Object, multiple_runs: bool) -> str:
     case = f"Case {row['case']}"
     if multiple_runs:
         case = f"{row['row']} · {case}"
-    direction = link_label(row["link"], (row["from"], row["to"]), form="direction")
+    direction = link_label(
+        row["link"],
+        (row["from"], row["to"]),
+        form="direction",
+        member=row.get("_link_member"),
+    )
     amount = (
         f"{_number(load.value)} of {_number(capacity.value)} {_unit_text(load.unit)}"
     )
@@ -1238,7 +1246,8 @@ def _wire(row: Mapping[str, Any], names: Mapping[str, Mapping[str, str]]) -> Obj
     result = {
         key: value.view() if isinstance(value, Reading) else value
         for key, value in row.items()
-        if key not in {"_failure_groups", "failure_group_alone", "_load_order"}
+        if key
+        not in {"_failure_groups", "failure_group_alone", "_load_order", "_link_member"}
     }
     if "variant" in row:
         result["variant_label"] = names["variant"][_key(row["variant"])]
@@ -1248,7 +1257,9 @@ def _wire(row: Mapping[str, Any], names: Mapping[str, Mapping[str, str]]) -> Obj
         and isinstance(row.get("from"), str)
         and isinstance(row.get("to"), str)
     ):
-        title = link_label(row["link"], (row["from"], row["to"]))
+        title = link_label(
+            row["link"], (row["from"], row["to"]), member=row.get("_link_member")
+        )
         if title != row["link"]:
             labels["link"] = title
     for key, value in row.items():

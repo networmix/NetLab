@@ -1,6 +1,7 @@
 """The build of a Census step, which only a person starts."""
 
 import json
+from contextlib import closing
 from threading import Event
 from time import monotonic, sleep
 from zipfile import ZipFile
@@ -8,6 +9,7 @@ from zipfile import ZipFile
 import pytest
 
 from netlab_ui import workspace as service
+from netlab_ui._inspection import _render
 from netlab_ui._worker_limits import CENSUS_MEMORY
 from netlab_ui.workspace import WorkspaceError, open_workspace
 
@@ -21,6 +23,25 @@ recipe:
       settings: {clustering: {metro_clusters: 2}}
   - sites: {pops: 1, dc_at: []}
 """
+
+
+@pytest.mark.parametrize(
+    ("text", "census"),
+    [
+        ("# geography_from_census was too coarse here\nnetwork: {}\n", False),
+        ("network: {nodes: {geography_from_census: {}}}\n", False),
+        ('recipe: [{"geography\\u005ffrom_census": {}}]\n', True),
+    ],
+)
+def test_build_limit_comes_from_a_parsed_recipe_step(tmp_path, text, census):
+    source = tmp_path / "model.yaml"
+    source.write_text(text)
+    with closing(open_workspace(source)) as workspace:
+        artifact = workspace._project.artifact((source.name,))
+        staging = tmp_path / "staging"
+        staging.mkdir()
+        answer = _render("model_source", (artifact, staging))
+        assert answer["census"] is census
 
 
 def square(lon, lat, half):
@@ -101,7 +122,12 @@ def test_a_check_uses_the_map_that_a_person_had_built(folder):
         view = ended(workspace)
         assert view["status"] == "completed", view
         assert view["step"] == {"index": 3, "name": "sites", "total": 3}
-        assert workspace.preview_drawing({**model, "row": 0})["physical"]
+        escaped = model["text"].replace(
+            "geography_from_census", '"geography\\u005ffrom_census"'
+        )
+        checked = workspace.preview_drawing({**model, "text": escaped, "row": 0})
+        assert checked["physical"]
+        assert checked["census"] is True
         # The steps after the map are made again without another build of it.
         more = model["text"].replace("pops: 1", "pops: 2")
         assert workspace.preview_drawing({**model, "text": more, "row": 0})["physical"]

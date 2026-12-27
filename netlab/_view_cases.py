@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
-from ._link_label import link_label
+from ._link_label import LinkLabels
 from ._time_work import element_name
 from ._view_summary import (
     _delivery,
@@ -40,7 +40,7 @@ def link_ends(model: Model) -> Ends:
     return ends
 
 
-def _cause_name(cause: Mapping, ends: Ends) -> str:
+def _cause_name(cause: Mapping, ends: Ends, labels: LinkLabels) -> str:
     """Name what failed using its recorded address."""
     element = cause["element"]
     name = str(element_name(element)[1])
@@ -54,10 +54,12 @@ def _cause_name(cause: Mapping, ends: Ends) -> str:
             name = (
                 f"{name} · from {sender}"
                 if receiver is None
-                else link_label(name, (sender, receiver), form="direction")
+                else labels.label(name, (sender, receiver), form="direction")
             )
         elif pair is not None:
-            name = link_label(name, pair, form="wire" if "ends" in element else "name")
+            name = labels.label(
+                name, pair, form="wire" if "ends" in element else "name"
+            )
     effect = cause["effect"]
     return name if effect == "down" else f"{name} {effect.replace('_', ' ')}"
 
@@ -80,6 +82,7 @@ class CaseRows:
         self._outcome = outcome
         self._cases = cases = outcome.cases
         self._ends = link_ends(cases[0].model) if cases else {}
+        self._labels = LinkLabels(cases[0].model if cases else None)
         self._several = len(outcome.static_studies) > 1
         self._orders: dict[str, Sequence[int]] = {"case": range(len(cases))}
         if outcome.type == "placement":
@@ -107,7 +110,8 @@ class CaseRows:
             "ref": _case_ref(case, offset),
             "causes": causes,
             "names": [
-                _cause_name(cause, self._ends) for cause in case.causes[: len(causes)]
+                _cause_name(cause, self._ends, self._labels)
+                for cause in case.causes[: len(causes)]
             ],
             "study": (
                 _study_label(case.study, case.state).strip() if self._several else None

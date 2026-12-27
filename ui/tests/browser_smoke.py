@@ -1018,7 +1018,7 @@ def model_actions(page: Page, project: Path) -> None:
 
 def run_map_participant(page: Page, width: int, record: str) -> None:
     page.set_viewport_size({"width": width, "height": 844})
-    page.goto(urljoin(page.url, f"/#/run?record={record}&by=element"))
+    page.goto(urljoin(page.url, f"/#/run?record={record}&question=time&by=element"))
     breakdown = page.get_by_role("table", name="Loss by participant")
     breakdown.get_by_role("link", name="link a", exact=True).click()
     all_traffic = page.get_by_role("link", name="All traffic", exact=True)
@@ -1060,6 +1060,29 @@ def run_map_participant(page: Page, width: int, record: str) -> None:
     expect(loss).to_have_text("32 Gb")
 
 
+def run_map_without_loss(page: Page, record: str) -> None:
+    asked = []
+
+    def alternative_zero(route: Route) -> None:
+        request = route.request.post_data_json
+        map_only = request.get("map_losses_only", False)
+        asked.append(map_only)
+        if map_only:
+            route.continue_()
+        else:
+            reply = route.fetch()
+            data = reply.json()
+            assert data["chart"]["volume"]["approx"] == 0
+            data["chart"]["volume"]["exact"] = "0"
+            route.fulfill(response=reply, json=data)
+
+    page.route("**/api/v1/screens/run", alternative_zero)
+    page.goto(urljoin(page.url, f"/#/run?record={record}&question=quiet&run=0"))
+    expect(page.locator(".run-map .wire").first).to_be_visible()
+    page.wait_for_load_state("networkidle")
+    assert asked and not any(asked), asked
+
+
 def check_run_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     project = root / "run-map"
     project.mkdir()
@@ -1072,6 +1095,7 @@ network:
     A: {detection_time: 0, fib_update_time: 0, local_repair: false}
     X: {detection_time: 0, fib_update_time: 0, local_repair: false}
     T: {detection_time: 0, fib_update_time: 0, local_repair: false}
+    spare: {detection_time: 0, fib_update_time: 0, local_repair: false}
   links:
     a: {ends: [A, X], capacity: 10, delay: 0}
     b: {ends: [X, T], capacity: 10, delay: 0}
@@ -1082,6 +1106,7 @@ demands:
 failures:
   a: {links: a, effect: down}
   b: {links: b, effect: down}
+  idle: {nodes: spare}
 questions:
   time:
     type: loss_over_time
@@ -1090,6 +1115,12 @@ questions:
     outages:
       - {failures: a, start: 1, end: 5}
       - {failures: b, start: 3, end: 7}
+  quiet:
+    type: loss_over_time
+    demands: '**'
+    horizon: 8
+    outages:
+      - {failures: idle, start: 1, end: 5}
 """,
         encoding="utf-8",
     )
@@ -1098,7 +1129,7 @@ questions:
         "timed",
         source,
         record,
-        names=("time",),
+        names=("time", "quiet"),
         workers=1,
         time_outputs=TimeSelection(delivery=True, recovery=True),
     )
@@ -1109,6 +1140,7 @@ questions:
             browser, entrypoint, root / f"run-map-{width}", project, touch=width == 390
         ) as page:
             run_map_participant(page, width, record.name)
+            run_map_without_loss(page, record.name)
     print(
         "PASS Run map keeps its measured labels and selection until All traffic",
         flush=True,
@@ -1947,7 +1979,9 @@ def check_workbench(
     project = root / "workbench"
     project.mkdir()
     source = project / "one.yaml"
-    source.write_text(MODEL, encoding="utf-8")
+    source.write_text(
+        MODEL + "# geography_from_census was too coarse here\n", encoding="utf-8"
+    )
     (project / "large.yaml").write_text(
         MODEL + "#" * (2 * 1024 * 1024 + 1), encoding="utf-8"
     )
@@ -1979,6 +2013,8 @@ def check_workbench(
         model_file(page, source.name)
         button(page, "Run options").click()
         options = page.get_by_role("dialog", name="Run options")
+        build = options.get_by_role("textbox", name="Time limit to build the network")
+        expect(build).to_have_attribute("placeholder", "At most 30")
         timeout = options.get_by_role("textbox", name="Time limit of one run")
         limit = int((timeout.get_attribute("placeholder") or "").split()[-1])
         timeout.fill(str(limit + 1))

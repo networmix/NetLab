@@ -7,7 +7,6 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from ._geography import one_name
-from ._link_label import link_label
 from ._map import labels, vectors
 from ._view_graph import cause_target, ref_json
 from ._view_map import MAX_ROUTES, Geography, NetworkMap, Position
@@ -59,11 +58,6 @@ _STATES = {
 
 def _count(number: int, noun: str) -> str:
     return f"{number} {noun}{'' if number == 1 else 's'}"
-
-
-def _wire_name(key: WireID) -> str:
-    link, *ends = key
-    return link_label(link, ends, form="wire")
 
 
 def _wire_state(state: CaseState | None, key: WireID) -> str:
@@ -200,6 +194,9 @@ class SiteMap:
         self._unit = units.effective_rate
         self._ends: dict[tuple[str, ...], tuple[set[Site], set[int | Site]]] = {}
         self._locate(graph)
+
+    def _wire_name(self, key: WireID) -> str:
+        return self._base._link_labels.label(key[0], key[1:], form="wire")
 
     def _locate(self, graph: Graph) -> None:
         """Put sites on the map; those at one point make up a city."""
@@ -585,7 +582,7 @@ class SiteMap:
         for ref in failed:
             kind, key = ref
             if kind == "wire":
-                name = _wire_name(cast("WireID", key))
+                name = self._wire_name(cast("WireID", key))
                 paths = self._map.wire_paths(cast("WireID", key))
                 sites = [self._site[node] for node in key[1:]]
             elif kind == "node":
@@ -804,7 +801,7 @@ class SiteMap:
             "objects": [
                 {
                     "ref": ref_json(("wire", key)),
-                    "name": _wire_name(key),
+                    "name": self._wire_name(key),
                     "state": states[key],
                     "text": _STATES.get(states[key]),
                 }

@@ -238,7 +238,7 @@ export function createWork(host, app) {
       const questions = desk.partial ? Object.entries(source.draft.section("questions")).map(([name, one]) => ({ name, type: one?.type })) : desk.view.questions;
       const { partial } = desk, accepted = valid, others = built;
       seen.take(subjectOf(asked), {
-        text: asked.text, read, valid, questions, study: desk.view.study,
+        text: asked.text, read, valid, questions, study: desk.view.study, census: answer?.census,
         /** After a chosen step NetLab has accepted the text only up to there, until the whole recipe is checked too. */
         get proof() { return accepted && (!partial || others.get(row) === null) ? byCheck(asked.text) : null; },
       });
