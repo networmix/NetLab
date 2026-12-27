@@ -54,7 +54,7 @@ function besideOf(metric, other) {
 function cellOf(metric, cell, { baseline, other, range, overview }) {
   const lines = cell.median?.exact ? [[text.median, exactText(cell.median)]] : [];
   lines.push(...cell.points.map(point => [placeOf(point), point.included ? point.text : `${point.text ?? "–"} ${point.reason ?? ""}`]));
-  const value = tip(element("strong", { class: "value" }, medianOf(metric, cell)), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
+  const value = tip(element("strong", { class: "value" }, medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
   const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
   return { value, effect: effectOf(cell.effect, metric, baseline, overview ? cell.baseline_ratio : undefined), beside: besideOf(metric, beside), partial: cell.runs.used ? over(cell.runs) : "", dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
@@ -232,7 +232,7 @@ export function pairedReadings(paired, title, other) {
     element("h2", {}, text.questionComparison),
     ...paired.map(pair => element("table", { "aria-label": pair.variant },
       element("caption", {}, pair.variant),
-      element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.studyRows.design),
+      element("thead", {}, element("tr", {}, element("td", {}),
         element("th", { scope: "col" }, title, element("small", {}, pair.row), element("small", {}, subject(pair.own))),
         element("th", { scope: "col" }, other, element("small", {}, pair.other_row), element("small", {}, subject(pair.other))))),
       element("tbody", {}, ...pair.keys.map(key => element("tr", {},

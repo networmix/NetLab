@@ -1,6 +1,6 @@
 // The little of a document that a page draws with.
 export class Node {
-  constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, listeners: {} }); }
+  constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, listeners: {}, style: {} }); }
   get ownerDocument() { return globalThis.document; }
   contains(node) { return this.children.includes(node); }
   setAttribute(name, value) { this.attributes[name] = value; }

@@ -420,8 +420,8 @@ export function mount(host, app) {
       ];
       const plot = curve(answer.availability, variants, answer.bw_levels, split ? room - table - 32 : room,
         { chosen, overlaid: other?.availability, other: state.versus });
-      const parts = element("div", { class: "overview", style: split ? `grid-template-columns: ${table}px minmax(0, 1fr)` : null },
-        element("div", {}, controls, heading, ...body), plot);
+      const parts = element("div", { class: "overview" }, element("div", {}, controls, heading, ...body), plot);
+      if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       const differences = element("div", { class: "study-network-differences" });
       if (other) updateNetworkDifferences(differences, other, state.record, state.versus);
       return [other ? differences : "", parts, profile(answer, chosen, room), mapRoom(false), other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,

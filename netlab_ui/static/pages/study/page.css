@@ -12,7 +12,7 @@
 .study .picker > :first-child { color: var(--muted); white-space: nowrap; }
 .study .warning { padding: var(--space-2) var(--space-3); border: 1px solid var(--warn-line); border-radius: var(--round); background: var(--warn-light); color: var(--warn); }
 .study .parts { margin-bottom: 0; }
-.study-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); margin-bottom: var(--space-4); }
+.study-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); margin-bottom: var(--space-4); }
 .study-navigation > .parts { gap: 0; }
 .study-questions { display: inline-flex; flex-wrap: wrap; }
 .study-questions a { padding: var(--space-1) var(--space-3); color: var(--muted); text-decoration: none; }
@@ -37,13 +37,13 @@
 .study .study-rows [data-numeric] { text-align: end; }
 .study .study-rows thead th { white-space: normal; }
 .study .screen-bar-scale { display: inline-block; inline-size: min(9vw, 7rem); margin-inline-start: var(--space-2); vertical-align: middle; text-align: start; }
-.study .screen-bar { display: inline-block; block-size: 8px; border-radius: 2px; background: var(--lost-line); }
+.study .screen-bar { display: inline-block; block-size: 8px; border-radius: var(--round-mark); background: var(--lost-line); }
 .study .study-rows td:has(.screen-bar-scale) { white-space: nowrap; }
 .study .equipment-totals :is(th, td):not(:first-child) { text-align: end; }
 .study .equipment-totals th { overflow-wrap: anywhere; }
 .study .equipment-reading { display: inline-flex; align-items: center; gap: var(--space-2); justify-content: end; }
 .study .equipment-scale { display: inline-block; inline-size: min(8vw, 6rem); text-align: start; }
-.study .study-equipment-bar { display: inline-block; block-size: 8px; border-radius: 2px; background: var(--accent); }
+.study .study-equipment-bar { display: inline-block; block-size: 8px; border-radius: var(--round-mark); background: var(--accent); }
 .study .bar-line { margin-bottom: var(--space-4); overflow-x: auto; }
 .study .scroll { overflow-x: auto; }
 .swatch { display: inline-block; width: 10px; height: 10px; margin-inline-end: var(--space-2); vertical-align: baseline; flex: none; }
