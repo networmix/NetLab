@@ -55,7 +55,7 @@ function moved() {
 function rest(node) {
   moved();
   resting = node;
-  timer = setTimeout(() => node ? point(node) : leave(), node ? 350 : 200);
+  timer = setTimeout(() => node?.matches(":hover") ? point(node) : leave(), node ? 350 : 200);
 }
 
 export function hideTip() {
@@ -184,9 +184,10 @@ export function watchTips() {
     event.preventDefault();
     event.stopPropagation();
   }, true);
-  // The mouse may rest over a name already when the last event of a scroll comes, and it does not move again.
+  // The mouse may rest over a name already when the last event of a scroll comes, also with its tooltip open, and it does
+  // not move again. A name that the scroll has taken from under it stays closed.
   document.addEventListener("scroll", () => {
-    const node = resting;
+    const node = resting ?? pointed?.node;
     leave();
     if (node) rest(node);
   }, true);

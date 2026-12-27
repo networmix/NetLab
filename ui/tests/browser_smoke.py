@@ -248,13 +248,15 @@ def workspace(
                         try:
                             body = response.text()
                         except Exception as error:
-                            # The browser drops the body with the page that asked,
-                            # when that is loaded again. The new page asks anew.
-                            if (
-                                status == 409
-                                and path not in refusals
-                                and "No resource with given identifier" in str(error)
-                            ):
+                            # The browser drops the body of a request that the page
+                            # has left, or with the page that asked. Whoever still
+                            # needs the answer asks anew.
+                            dropped = re.search(
+                                "No (resource with|data found for resource with) "
+                                "given identifier",
+                                str(error),
+                            )
+                            if status == 409 and path not in refusals and dropped:
                                 return
                             detail = f"\nCould not read the response body: {error}"
                         else:
@@ -5387,14 +5389,15 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     other.hover()
     expect(page.locator("#tip")).to_be_visible()
     expect(page.locator("#tip-focus")).to_be_hidden()
-    scroll(20)
+    scroll(200)
     expect(page.locator("#tip")).to_have_count(0)
     expect(number).to_have_accessible_description(" ".join(words))
-    # The mouse comes to rest over a name before the last event of a scroll.
+    # The last event of a scroll comes when the mouse rests over a name already, before its tooltip opens and after.
     page.mouse.move(1, 1)
     other.hover()
-    page.evaluate("document.dispatchEvent(new Event('scroll'))")
-    expect(page.locator("#tip")).to_be_visible()
+    for _ in range(2):
+        page.evaluate("document.dispatchEvent(new Event('scroll'))")
+        expect(page.locator("#tip")).to_be_visible()
     page.mouse.move(1, 1)
     page.set_viewport_size(window)
 
