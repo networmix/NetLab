@@ -88,10 +88,13 @@ export function fieldsFor(spec, value) {
 
 /** What the network has that a step can name: metros, data centres, roles of routers, and pairs of roles inside and between sites. */
 export function sitesOf(view) {
-  const roles = new Map(view.nodes.map(one => [one.id, one.role])), site = id => id.slice(0, id.lastIndexOf("/")), pairs = new Set(), inside = new Set();
-  for (const { a, b } of view.links) for (const [one, other] of [[a, b], [b, a]]) if (roles.get(one) && roles.get(other)) (site(a) === site(b) ? inside : pairs).add(`${roles.get(one)}->${roles.get(other)}`);
+  const roles = new Map(view.nodes.map(one => [one.id, one.role])), site = id => id.slice(0, id.lastIndexOf("/")), pairs = new Set();
+  for (const { a, b } of view.links) if (site(a) !== site(b) && roles.get(a) && roles.get(b)) {
+    pairs.add(`${roles.get(a)}->${roles.get(b)}`);
+    pairs.add(`${roles.get(b)}->${roles.get(a)}`);
+  }
   return {
     metros: view.places.filter(one => one.kind === "metro").map(one => one.id), dcs: view.nodes.filter(one => one.role === "dc").map(one => one.id),
-    roles: [...new Set(roles.values())].filter(one => one && one !== "dc"), pairs: [...pairs], inside: [...inside],
+    roles: [...new Set(roles.values())].filter(one => one && one !== "dc"), pairs: [...pairs], inside: Object.keys(view.fabric.pairs),
   };
 }

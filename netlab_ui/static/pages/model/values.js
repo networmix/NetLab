@@ -107,19 +107,25 @@ const special = {
   matrix: (value, set, names, spec) => choice(value, set, names.map(one => [one, one]), standard(spec)), design: (value, set, names, spec) => choice(value, set, names.map(one => [one, words.choices[one] ?? one]), standard(spec)),
   cards: (value, set, names) => table(value, set, names, (one, change) => line(one, change, { read: said => Number.isInteger(amount(said)) ? amount(said) : undefined, bad: words.needWhole, inputmode: "numeric" })),
 };
-/** The equipment of every role or pair of roles. With many of them, one line sets all. `brought` has the optics that the design of a PoP has by itself. */
-function equipment(value, set, { rows, choices, brought = {} }, spec) {
-  const options = choices.map(one => [one, one]), unset = name => spec.types[0] === "inside" ? words.designed(brought[name] ?? []) : words.unset;
+/** The equipment of every role or pair of roles, with a choice for all visible rows when there are many. */
+function equipment(value, set, { rows, choices, installed }, spec) {
   if (!rows.length && value === undefined) return element("small", {}, words.noneHere);
-  const all = [...new Set([...rows, ...Object.keys(value ?? {})])], node = table(value, set, rows, (one, change, name) => choice(one, change, options, unset(name)));
-  const line = (kind, label, cell) => element("tr", { class: kind }, element("th", { scope: kind === "head" ? "col" : "row" }, label), cell);
-  if (all.length > 3) {
-    const now = new Set(all.map(one => value?.[one])), same = now.size === 1, each = choice(same ? [...now][0] : undefined, one => set(one === undefined ? undefined : Object.fromEntries(all.map(name => [name, one]))), options, same ? unset(null) : words.mixed);
-    each.setAttribute("aria-label", words.all);
-    node.prepend(line("all", words.all, element("td", {}, each)));
+  const options = choices.map(each => [each, each]);
+  const parts = table(value, set, rows, (one, change, pair) => choice(one, change, options,
+    installed && one === undefined ? words.designed(installed[pair] ?? []) : words.unset));
+  if (rows.length > 3) {
+    const uses = new Set(rows.map(pair => value?.[pair])), same = uses.size === 1;
+    const all = choice(same ? uses.values().next().value : undefined, part => {
+      const next = Object.fromEntries([...new Set([...rows, ...Object.keys(value ?? {})])]
+        .map(row => [row, rows.includes(row) ? part : value[row]]).filter(([, one]) => one !== undefined));
+      return set(Object.keys(next).length ? next : undefined);
+    }, options, same ? installed ? words.designed([]) : words.unset : words.mixed);
+    all.setAttribute("aria-label", words.all);
+    parts.prepend(element("tr", { class: "all" }, element("th", { scope: "row" }, words.all), element("td", {}, all)));
   }
-  node.prepend(line("head", words.role, element("th", { scope: "col" }, spec.types[0] === "roles" ? words.platform : words.optic)));
-  return node;
+  parts.prepend(element("tr", { class: "head" }, element("th", { scope: "col" }, words.role),
+    element("th", { scope: "col" }, spec.types[0] === "roles" ? words.platform : words.optic)));
+  return parts;
 }
 for (const name of ["roles", "pairs", "inside"]) special[name] = equipment;
 

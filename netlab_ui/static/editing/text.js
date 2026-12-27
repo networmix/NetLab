@@ -11,13 +11,18 @@ const words = {
  * The button that deletes the selected things, with everything else that goes: "Delete node, 3 links, 1 demand".
  * `kind` is what is selected, and `count` how many of them.
  */
-export function deleteLabel(kind, found, count = 1) {
+export function deleteLabel(kind, found, count = 1, carried = 0) {
   const parts = Object.entries(words).flatMap(([name, [one, many]]) => {
+    if (kind === "cables" && name === "cables") {
+      const routes = found.cables.length - count;
+      return routes > 0 ? [`${routes.toLocaleString("en-US")} ${routes === 1 ? "route" : "routes"}`] : [];
+    }
     const n = (Array.isArray(found[name]) ? found[name].length : found[name] ?? 0) - (name === kind ? count : 0);
     return n > 0 ? [`${n.toLocaleString("en-US")} ${n === 1 ? one : many}`] : [];
   });
   const own = count === 1 ? words[kind][0] : `${count.toLocaleString("en-US")} ${words[kind][1]}`;
-  return ["Delete", [own, ...parts].join(", ")].join(" ");
+  const kept = carried ? `keep ${carried.toLocaleString("en-US")} ${carried === 1 ? "link" : "links"}` : null;
+  return ["Delete", [own, kept, ...parts].filter(Boolean).join(", ")].join(" ");
 }
 
 /** The button that changes a record, with everything that the record describes: "Change 512 links". */

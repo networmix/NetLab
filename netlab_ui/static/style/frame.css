@@ -102,6 +102,8 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 }
 /* On a phone the name of the file needs the room of the logo, and of the buttons that belong to every page. */
 @media (max-width: 599px) {
+  .model-status-state:has(> button) .model-status-count { display: none; }
+  .model-status-good { order: -1; }
   .top { grid-template-columns: minmax(0, 1fr) auto; }
   .logo { display: none; }
   .file { padding-inline: 0; }

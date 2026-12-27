@@ -25,11 +25,13 @@
 .model .outline .part.bad { color: var(--danger); }
 .model .outline small { text-align: end; }
 .model .text { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; overflow: hidden; border-right: 1px solid var(--line); }
-.model .middle { display: grid; grid-area: 2 / 1 / auto / 3; grid-template-rows: auto minmax(0, 1fr); min-width: 0; padding: 0 var(--space-3) var(--space-3); background: var(--paper); }
+.model .middle { display: grid; grid-area: 2 / 1 / auto / 3; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; padding: 0 var(--space-3) var(--space-3); background: var(--paper); }
 .model :is(.with-text, .with-outline) > .middle { grid-column: 2; }
 .model .bar { grid-area: 1 / 2; padding: var(--space-3); background: var(--paper); }
 .model :is(.bar, .views) { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
 .model .drawing-host { grid-row: 2; min-height: 0; }
+.model .drawing-hint { grid-row: 3; margin: var(--space-2) 0 0; font-size: var(--text-small); }
+.model .work:has(> .side:not([hidden])) .drawing-hint { display: none; }
 .model .map-step { display: flex; align-items: center; gap: var(--space-2); max-width: calc(100% - 2 * var(--space-2)); padding: var(--space-half) var(--space-2); border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--glass); overflow-wrap: anywhere; }
 .model .map-step > button { flex: none; }
 .model .map-step > button:disabled { pointer-events: none; }
@@ -71,6 +73,9 @@
 .model .mark-one { display: flex; gap: var(--space-2); align-items: center; min-height: var(--control-small); overflow-wrap: anywhere; }
 .model .prop :is(.mark-one input) { flex: none; width: auto; }
 .model .prop :is(.several, .pairs, .stack) { flex: 1; min-width: 0; width: 100%; }
+.model .optic-prices { display: grid; gap: var(--space-1); margin-bottom: var(--space-3); }
+.model .optic-prices div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.model .optic-prices span { overflow-wrap: anywhere; }
 .model .pairs tr.head th { color: var(--muted); font-size: var(--text-small); font-weight: 600; }
 .model .pairs tr.all th { font-weight: 600; }
 .model .pairs th { padding-inline-end: var(--space-2); font-weight: 400; text-align: start; overflow-wrap: anywhere; }
@@ -82,7 +87,7 @@
 .model .menu-list { max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--round); }
 .model .menu-list button { width: 100%; border: 0; text-align: start; }
 .model .menu-list button:is(:hover, :focus-visible) { background: var(--accent-light); }
-.model .danger { color: var(--danger); border-color: var(--danger-line); }
+.model .danger, .sheet .danger { color: var(--danger); border-color: var(--danger-line); }
 .model fieldset { min-width: 0; margin: 0 0 var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--round-panel); }
 .model legend { max-width: 100%; padding: 0 var(--space-1); font-weight: 600; }
 .model .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }

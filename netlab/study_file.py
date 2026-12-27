@@ -714,40 +714,52 @@ def _model_report(job: ModelJob, model: Model) -> dict | None:
     return _report_record(report)
 
 
+def _question_candidates(model: Model, kind: str) -> dict[str, list[str]]:
+    questions = model.questions
+    failures = model.question_studies
+    types = questions.column("type")
+    return {
+        name: []
+        if failures is None
+        else [model.failures.addresses[int(j)] for j in failures.targets_at(i)]
+        for i, name in enumerate(questions.addresses)
+        if types.state[i] == State.STATED and types.value_at(i) == kind
+    }
+
+
 def _resolve_report(
-    doc: Document, settings: Mapping, model: Model
+    doc: Document,
+    settings: Mapping,
+    model: Model,
+    *,
+    questions: dict[str, dict[str, list[str]]] | None = None,
 ) -> StudyReport | None:
     if "metrics" not in settings:
         return None
     report = dict(settings)
-    questions = model.questions
-    failures = model.question_studies
     required = {key for m in report.get("metrics", ()) for key in _REQUIRED[m]}
     for kind, field in _STUDY.items():
         if kind not in required and kind not in report and field not in report:
             continue
-        candidates = {}
-        types = questions.column("type")
-        for i, name in enumerate(questions.addresses):
-            if types.state[i] != State.STATED or types.value_at(i) != kind:
-                continue
-            choices = (
-                []
-                if failures is None
-                else [model.failures.addresses[int(j)] for j in failures.targets_at(i)]
-            )
-            if field in required and not choices:
-                continue
-            candidates[name] = choices
+        found = (
+            _question_candidates(model, kind) if questions is None else questions[kind]
+        )
         if kind in report:
             name = report[kind].removeprefix("/")
-            if name not in candidates:
+            choices = found.get(name)
+            if choices is None or field in required and not choices:
                 _fail(
                     doc,
                     f"Unknown {kind} question {name!r} for these metrics",
                     ("study", kind),
                 )
-            candidates = {name: candidates[name]}
+            candidates = {name: choices}
+        else:
+            candidates = {
+                name: choices
+                for name, choices in found.items()
+                if choices or field not in required
+            }
         if field in report:
             candidates = {n: v for n, v in candidates.items() if report[field] in v}
             if not candidates:
@@ -773,6 +785,73 @@ def _resolve_report(
             report[field] = choices[0]
     _check_parts(doc, report, model)
     return cast(StudyReport, report)
+
+
+def _metric_choices(doc: Document, model: Model, report: Mapping) -> dict:
+    """Offer the same question and failure bindings that a study accepts."""
+    from netlab_model import installed_equipment, model_cost
+
+    from .study import _metric_question
+
+    questions = model.questions
+    iterations = questions.get_column("iterations")
+    sampled = {
+        name
+        for i, name in enumerate(questions.addresses)
+        if iterations is not None
+        and iterations.state[i] == State.STATED
+        and cast(int, iterations.value_at(i)) > 0
+    }
+    candidates = {kind: _question_candidates(model, kind) for kind in _STUDY}
+    priced = False
+    if sampled and candidates["placement"] and any(installed_equipment(model)):
+        try:
+            model_cost(model)
+        except (Refused, ValueError):
+            pass
+        else:
+            priced = True
+    result = {}
+    for metric in _REQUIRED:
+        kind = _metric_question(metric)
+        field = _STUDY[kind]
+        choices = []
+        defaults = []
+        for name, failures in candidates[kind].items():
+            # The report can leave the failure unstated when NetLab can resolve it
+            # in each row, even when the inferred names differ between rows.
+            for failure in [*failures, None]:
+                settings = {"metrics": [metric], kind: name}
+                if failure is not None:
+                    settings[field] = failure
+                settings.update(
+                    (key, value)
+                    for key, value in report.items()
+                    if _PART_METRIC.get(key) == metric
+                )
+                try:
+                    _resolve_report(doc, settings, model, questions=candidates)
+                except Refused:
+                    continue
+                choice = (name, failure)
+                choices.append(choice)
+                if metric in {"alpha_star", "time_metrics"} or (
+                    name in sampled
+                    and failures
+                    and (
+                        metric in {"bac", "draw_losses"}
+                        or metric == "cost_power"
+                        and priced
+                    )
+                ):
+                    defaults.append(choice)
+        result[metric] = {
+            "question": kind,
+            "failure": field,
+            "choices": choices,
+            "defaults": defaults,
+        }
+    return result
 
 
 def _check_parts(doc: Document, report: Mapping, model: Model) -> None:
@@ -872,6 +951,7 @@ def read_study_file(
     _binding: _Inputs | None = None,
     _facts: list[_Fact] | None = None,
     _recipe_upto: int | None = None,
+    _without_report: bool = False,
 ) -> StudyFile:
     """Capture a study and prepare its rows. Pass the same grants to the executor."""
     from .pipeline import builtin_steps
@@ -930,7 +1010,9 @@ def read_study_file(
     study = _mapping(doc, ("study",), root.pop("study", {}))
     defaults = _variables(doc, ("vars",), root.pop("vars", {})) if not plain else {}
     axes, owners = _axes(doc, study.pop("vars", {}), defaults)
-    settings, options = _settings(doc, study, axes, full_recipe)
+    settings, options = _settings(
+        doc, {} if _without_report else study, axes, full_recipe
+    )
 
     from .plan import _report_record
 

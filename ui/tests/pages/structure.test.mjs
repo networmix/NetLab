@@ -84,6 +84,29 @@ test("a place becomes a shared description and gets a copy", async () => {
   assert.deepEqual(copyOf(view, draft, "Miami/MIT").all, ["Boston", "Miami"]);
 });
 
+test("copy moves source-ordered entries and leaves all other source bytes in place", async () => {
+  const header = "units: {rate: Gb/s}\r\n" +
+    "physical:\n  Boston: {attrs.lat: 42, attrs.lon: -71}\r\n  Chicago: {attrs.lat: 41, attrs.lon: -87}";
+  const network = "\nnetwork:\r\n  nodes:\n";
+  const edge = "    # edge first\r\n    edge: {attrs.x: 1.0, location: Boston}  # edge trailing\n";
+  const core = "    core: # core trailing\r\n      location: Boston\n";
+  const remote = "\n    # remote stays\r\n    remote: {location: Chicago}\n";
+  const links = "  links:\r\n";
+  const internal = "    # internal\n    inside: {ends: [edge, core], capacity: 100}  # its capacity\r\n";
+  const outside = "    # outside stays\r\n    outside: {ends: [edge, remote], capacity: 100}\n";
+  const tail = "# routing stays\r\ndomains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}";
+  const draft = new Draft(header + network + edge + core + remote + links + internal + outside + tail);
+  const view = await accepted(draft.file);
+  share(draft, view, { place: "Boston", nodes: view.nodes.filter(node => node.place === "Boston"), template: "Site" });
+  const blueprint = [
+    "blueprints:", "  Site:", "    nodes:", "      # edge first", "      edge: {attrs.x: 1.0}  # edge trailing",
+    "      core: {} # core trailing", "    links:", "      # internal", "      inside: {ends: [edge, core], capacity: 100}  # its capacity", "",
+  ].join("\r\n");
+  assert.equal(draft.file, header + "\n" + blueprint + network.slice(1) + remote + "    Boston: {blueprint: Site, location: Boston}\r\n" +
+    links + outside.replace("[edge,", "[Boston/edge,") + tail);
+  await accepted(draft.file);
+});
+
 test("a number changes in one copy, then in all the others", async () => {
   const draft = new Draft(model("sites"));
   let view = await accepted(draft.text);

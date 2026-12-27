@@ -20,7 +20,7 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  * after which it stops, and `opening` tells one opening of a file from the next. `onAnswer` gets { answer, read } for a network, or
  * { issues, read } for a text that NetLab refuses, with the versions of the files that it was read with, and the question. `onWait` is called when a question begins or ends,
  * and `onStale` when one of those files has another version now. The other runs of a study are built one after another, and
- * so is the whole of a recipe that stops after a step. `onRow(row, issue)` tells of each, with null for a good one. The server stops
+ * so is the whole of a recipe that stops after a step. `onRow(row, issue, warnings)` tells of each, with no issue for a good one. The server stops
  * such a build when anything else is asked. It is asked for again while the page is open. `onMissingRow()` selects the first
  * row after a refused drawing address. `saving()` is the save that is under way, or null.
  */
@@ -71,7 +71,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       } while (said.stopped);
       if (said.lost && row !== work.shown) return;
       work.rows.shift();
-      onRow(row, said.issues?.[0] ?? null);
+      onRow(row, said.issues?.[0] ?? null, said.answer?.warnings ?? []);
     }
   }
 
@@ -142,5 +142,9 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     },
     /** Tells why NetLab refuses a text, or null, before it takes the place of the present one. */
     async refusal(text) { return (await ask({ ...question(), text, upto: null }, undefined, at(place))).issues?.[0].message ?? null; },
+    /** The report bindings that fit the whole draft, including variants outside the drawing. */
+    async metrics(text) {
+      return ask({ ...question(), text, row: undefined, upto: null }, "/preview/metrics", at(draft ?? place));
+    },
   };
 }

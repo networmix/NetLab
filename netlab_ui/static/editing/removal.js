@@ -27,7 +27,7 @@ const named = ["domains", "demands", "failures", "questions", "maintenance", "ca
  */
 export function removal(draft, view, paths) {
   const read = readNames(draft), asked = paths.map(read.record).filter(Boolean);
-  const gone = new Set(), out = new Map(), kept = new Map();  // Records, and the places in the file that go or stay.
+  const gone = new Set(), out = new Map(), kept = new Map(), namedLines = new Set();
   const at = path => draft.exact(path)?.value;
   const take = path => out.set(id(path), path);
   const isGone = record => Boolean(record) && (gone.has(record) || isGone(record.holder));
@@ -91,6 +91,10 @@ export function removal(draft, view, paths) {
     for (const { path, owner, chains, all, isKey, sure } of read.names) {
       if (all || !sure || owner.kind === "recipe" || !chains.length || out.has(id(path)) || isGone(owner)) continue;
       if (!chains.every(chain => chain.some(isGone))) continue;
+      if (["demands", "failures"].includes(owner.kind)) {
+        const range = draft.exact(path)?.[isKey ? "key" : "value"]?.range;
+        if (range) namedLines.add(draft.lineOf(range[0]));
+      }
       if (!isKey) { dies(path, owner); continue; }
       take(path);
       for (const home of owner.places) kept.set(id(home), home);
@@ -108,6 +112,7 @@ export function removal(draft, view, paths) {
     places: stones.filter(one => !laid.has(one)), cables: stones.filter(one => laid.has(one)),
     ...Object.fromEntries(named.map(kind => [kind, extra(kind)])),
     meshes: meshes.map(([domain, , mesh]) => `${domain}/${mesh}`), rules: extra("rules").length,
+    namedLines: [...namedLines].sort((a, b) => a - b),
     remove: () => draft.takeOut([...out.values()], [...kept.values()]),
   };
 }

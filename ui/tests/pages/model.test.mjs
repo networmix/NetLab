@@ -1,6 +1,7 @@
 // What the parts of the model page work out without a browser.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { warningLines } from "../../../netlab_ui/static/pages/model/changes.js";
 import { createCheck } from "../../../netlab_ui/static/pages/model/check.js";
 import { chosenFiles, filesNamed, readWith } from "../../../netlab_ui/static/pages/model/inputs.js";
 import { amount, scaledAmount } from "../../../netlab_ui/static/pages/model/parts.js";
@@ -8,6 +9,16 @@ import { pathOf } from "../../../netlab_ui/static/pages/model/record.js";
 import { settings, standard } from "../../../netlab_ui/static/pages/model/run.js";
 import { loose } from "../../../netlab_ui/static/pages/model/values.js";
 import { readObject, writeObject } from "../../../netlab_ui/static/pages/model/work.js";
+
+test("equal warning text at different written lines keeps its own links", () => {
+  const source = "model.yaml";
+  const warning = (variant, line) => ({ message: "Shared message", variant,
+    place: { source, line, column: 8, key_path: ["network", "nodes", "A", "hardware"] } });
+  const lines = warningLines([warning("Alpha", 7), warning("Beta", 9), warning("Gamma", 7)], source);
+  assert.deepEqual(lines.map(({ variants, jump }) => [variants, jump.line, jump.column]),
+    [[["Alpha", "Gamma"], 7, 8], [["Beta"], 9, 8]]);
+  assert.ok(lines.every(one => one.location === "network.nodes.A.hardware"));
+});
 
 test("an ordinary run keeps delivery and recovery for selected time questions", () => {
   const answer = { questions: [{ name: "/time", type: "loss_over_time" }, { name: "/still", type: "placement" }] };

@@ -1132,7 +1132,10 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
         assert len(edited["rows"]) == 2
         with pytest.raises(WorkspaceError, match="no such row"):
             workspace.preview_row({"text": text, "row": 4})
-        assert workspace.preview_row({"text": text, "row": 1}) == {"study": True}
+        assert workspace.preview_row({"text": text, "row": 1}) == {
+            "study": True,
+            "warnings": [],
+        }
         made = (
             "physical: {A: {attrs.kind: metro}}\n"
             "recipe: [{sites: {pops: $pops, dc_at: []}}]\n"

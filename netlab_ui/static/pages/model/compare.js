@@ -2,6 +2,7 @@
 // variants or values, and the metrics that the runs are compared by.
 import { button, choose, dialog, element, field, form, input, select } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
+import { chosenMetrics, studyMetrics } from "../../editing/metrics.js";
 import * as study from "../../editing/vary.js";
 import { line, listed, scalar, typed } from "./values.js";
 import { entry } from "./entry.js";
@@ -164,10 +165,26 @@ export function createCompare(desk) {
 
   /** The metrics that a person can choose, each with a box to mark. */
   function metrics() {
-    const draft = read(), chosen = draft.value(["study", "metrics"]) ?? [];
-    return element("div", { class: "ticks" }, ...study.metricsFor(draft).map(one => {
+    const chosen = chosenMetrics(read());
+    return element("div", { class: "ticks" }, ...studyMetrics.filter(one => desk.view.studyMetrics.includes(one) || chosen.includes(one)).map(one => {
       const box = element("input", { type: "checkbox", checked: chosen.includes(one) ? "" : null }), [label, about] = text.metrics[one] ?? [one];
-      box.addEventListener("change", () => desk.edit(next => study.choose(next, box.checked ? [...chosen, one] : chosen.filter(each => each !== one))));
+      box.addEventListener("change", async () => {
+        const enabled = box.checked;
+        box.checked = chosen.includes(one);
+        box.disabled = true;
+        try {
+          const { problem, alternatives, apply } = await desk.chooseMetric(one, enabled);
+          if (problem) desk.say(problem);
+          if (!alternatives) return;
+          const words = text.metricChoice, options = alternatives.map(([question, part], i) => [String(i), part ? `${question} / ${part}` : question]);
+          const question = select(options, options[0][0]);
+          const sheet = dialog(words.title(label), form("", [field(words.question, question)], words.change, [button(text.cancel, () => sheet.close())], async () => {
+            const problem = await apply(alternatives[Number(question.value)]);
+            if (!problem) sheet.close();
+            return problem;
+          }));
+        } finally { box.disabled = false; }
+      });
       return tip(element("label", { class: "mark-one" }, box, label), about ?? "");
     }));
   }
@@ -176,7 +193,7 @@ export function createCompare(desk) {
     varied, shows, items, panel, metrics,
     add: anchor => choose(anchor, text.outline.compare, [[words.field, askField], [words.seeds, askSeeds]]),
     axes: () => study.axesOf(read()).map(one => [one.name, one.options ? words.variants(one.options.length) : one.list.join(", ")]),
-    chosen: () => (read().value(["study", "metrics"]) ?? []).map(one => text.metrics[one]?.[0] ?? one),
+    chosen: () => chosenMetrics(read()).map(one => text.metrics[one]?.[0] ?? one),
   };
 }
 
