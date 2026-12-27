@@ -362,7 +362,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   function layersMenu(event) {
     const now = coloring(network, state, color)?.id ?? null, choice = (type, label, checked, change) => {
       const box = element("input", { type, name: "coloring", checked: checked ? "" : null });
-      box.addEventListener("change", () => { close(); change(box.checked); });
+      // The arrow keys go on through the choices, so the menu stays for them.
+      box.addEventListener("change", () => { if (!box.matches(":focus-visible")) close(); change(box.checked); });
       return element("label", {}, box, label);
     };
     const colors = colorsOf(network, state), more = overlaysOf(network), anchor = event.currentTarget;
