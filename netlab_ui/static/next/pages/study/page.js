@@ -1,4 +1,4 @@
-// A study: its variants side by side. Address: record, tab, variant (the one that the curve and the losses show),
+// A study: its variants side by side. Address: record (without it, the study that the server computes), tab, variant (the one that the curve and the losses show),
 // baseline (instead of the one of the plan), versus (the record beside it), metrics and failed ("all" of them), shows
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
@@ -15,6 +15,7 @@ import { added, limits } from "./growth.js";
 import { often, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
 import { readKey, same, written } from "./names.js";
+import { fileOf, isStudy, planOf } from "./running.js";
 import { text } from "./text.js";
 
 const most = 1000;  // The failed elements that one answer can name.
@@ -29,29 +30,59 @@ export const parts = answer => Object.entries(text.tabs).map(([id, label]) => ({
   ({ overview: true, distribution: answer.question, loss: answer.sources.length || answer.draw_losses, growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost })[id]);
 
 export function mount(host, app) {
-  let drawn = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
+  let drawn = null, followed = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
   const after = ({ tab, variant }) => tab === "growth" && variant ? variant : null;  // What the growth is compared with.
   const keyOf = state => JSON.stringify([state.record, state.baseline, state.versus, state.failed, after(state)]);
   const asked = state => ({ ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
+
+  const follow = record => { followed = record; app.move({ record }, { replace: true }); };
+
+  /** Opens the study that the server computes, as soon as it has a record. */
+  async function current(title, visit) {
+    while (true) {
+      const { job } = await visit.request("/project");
+      if (!isStudy(job)) return;
+      const file = fileOf(job, (await visit.request("/results", {})).files);
+      if (file) { follow(file.name); return; }
+      const running = job.status === "running" || job.status === "cancelling";
+      host.replaceChildren(title[0], element("h1", {}, text.current), element("p", { role: "status", "aria-label": text.progress }, running ? text.reading(0, job.rows.length) : job.reason ?? text.noRecord));
+      if (!running) return;
+      await visit(new Promise(done => { setTimeout(done, pause[0]); }));
+    }
+  }
+
+  /** Goes on with the plan once it stands for the record. What is shown stays until its answer is there. */
+  function followPlan(state, files) {
+    const plan = planOf(state.record, files);
+    if (plan) follow(plan);
+    return Boolean(plan);
+  }
 
   async function show(state, visit) {
     const title = [upLink(app, up(without(state, "variant")), text.back), element("h1", {}, state.record ?? text.none)];
     const key = keyOf(state), kept = drawn?.key === key;
     if (kept) draw({ ...drawn, state, title });  // Another tab of the same answer is there at once.
-    else if (drawn?.state.record !== state.record) { drawn = null; host.replaceChildren(...title); }
-    if (!await visit(openRecord(app, host, state.record, visit)) || !state.record) return;
-    const { files } = await visit.request("/results", {}), beside = files.find(one => one.name === state.versus);
+    else if (drawn?.state.record !== state.record && state.record !== followed) { drawn = null; host.replaceChildren(...title); }
+    if (!state.record) { await visit(current(title, visit)); return; }
+    if (!await visit(openRecord(app, host, state.record, visit))) return;
+    const { files } = await visit.request("/results", {});
+    if (followPlan(state, files)) return;
+    const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
-    let answer = null, took = 0;
+    let answer = null, took = 0, waited = false;
     // The other run can take long to read, so the page shows this one first.
     while (!(kept && beside) && (!answer || answer.progress.running)) {
       // An answer takes the place of a record that could be read, so a long one is asked for less often.
-      if (answer) await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
+      if (answer) {
+        waited = true;
+        await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
+      }
       const began = performance.now();
       answer = await visit.request("/screens/variants", asked(state));
       took = performance.now() - began;
       draw({ key, state, title, files, answer, waiting: Boolean(beside) });
     }
+    if (waited && followPlan(state, (await visit.request("/results", {})).files)) return;
     if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", askedCases(state, drawn.answer)) });
     if (!beside) return;
     try {
@@ -120,7 +151,7 @@ export function mount(host, app) {
 
     function link(ref) {
       const found = runs.find(row => row.revision === ref.record_revision)?.record;
-      return found ? app.href("case", { record: found, question: ref.question, study: ref.study_index || null, case: ref.case_index }) : null;
+      return found ? app.href("case", { record: found, question: ref.question, study: ref.study_index || null, case: ref.case_index, above: app.href("study", state) }) : null;
     }
 
     function growth() {

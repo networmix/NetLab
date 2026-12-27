@@ -1,6 +1,7 @@
 // The results of the project: its runs.
 import { element } from "../../frame/controls.js";
 import { openRecord } from "../../frame/record.js";
+import { holds, isStudy } from "../study/running.js";
 import { text } from "./text.js";
 
 export function mount(host, app) {
@@ -9,7 +10,7 @@ export function mount(host, app) {
   async function show({ record }, visit) {
     host.replaceChildren();
     if (!await visit(openRecord(app, host, record, visit))) return;
-    const { rows, inventory } = files.project;
+    const { rows, inventory, job } = files.project;
     host.replaceChildren(rows.length ? element("table", { class: "rows" },
       element("thead", {}, element("tr", {}, element("th", {}, text.run), element("th", {}, text.status))),
       element("tbody", {}, ...rows.map(row => element("tr", {},
@@ -20,6 +21,9 @@ export function mount(host, app) {
       host.prepend(element("nav", { class: "parts" },
         element("a", { href: app.href("study", { record }) }, text.study),
         element("a", { href: app.href("tables", { record }) }, text.tables)));
+    } else if (record ? holds(job, record) : isStudy(job)) {
+      // The study is still computed, and has no plan yet.
+      host.prepend(element("nav", { class: "parts" }, element("a", { href: app.href("study", { record }) }, text.study)));
     }
   }
   return { show };

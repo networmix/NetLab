@@ -3,6 +3,7 @@
 - A value is the median of the runs that every variant has. The dots under it are the single runs.
 - The effect against the baseline is taken seed by seed, because one seed gives the same traffic to every variant. It has a color when its interval leaves out no difference, and only an effect that the study declared before the run has an interval.
 - Runs that are left out of the comparison are named with the reason. A number that does not stand on all runs or pairs says on how many it stands.
+- While a study is computed, the page shows the runs that are ready. The others follow by themselves.
 - Available bandwidth shows how much of the healthy delivery is left in at least a given share of the cases. The band is the range over the runs of the variant that you select in the head of the table.
 ## Setting a limit
 - Distribution shows one value of every case: how large it is in each share of the cases, over all runs of a variant. Type a limit to see in which share of the cases it is broken, by the kind of failure.

@@ -1,6 +1,6 @@
 // The words of the page of a study.
 export const text = {
-  back: "Results", none: "No study is open", parts: "Parts of the study",
+  back: "Results", none: "No study is open", current: "Current study", noRecord: "The run ended without a record", parts: "Parts of the study",
   tabs: { overview: "Overview", distribution: "Distribution", loss: "Loss", growth: "Growth", equipment: "Equipment" }, tables: "Tables",
   progress: "Study progress", finished: (ready, total) => `${ready} of ${total} runs finished`, refused: count => `${count} refused`, reading: (ready, total) => `${ready} of ${total} runs ready`,
   baseline: "Baseline", noBaseline: "None", versus: "Compare with", noVersus: "No other run", versusTip: "Shows the numbers of another run under those of this one, matched by the names of the variants.",

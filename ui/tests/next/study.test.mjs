@@ -7,6 +7,7 @@ import { apart, least, leftOut } from "../../../netlab_ui/static/next/pages/stud
 import { described, effectText, medianOf, partOf, readKey, written } from "../../../netlab_ui/static/next/pages/study/names.js";
 import { parts } from "../../../netlab_ui/static/next/pages/study/page.js";
 import { often } from "../../../netlab_ui/static/next/pages/study/loss.js";
+import { fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/next/pages/study/running.js";
 
 class Node {
   constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, style: {} }); }
@@ -128,6 +129,18 @@ test("a tab stands only where the answer has something for it", () => {
   const none = { sources: [], draw_losses: null, bottleneck: null, extra_capacity: null, cost: null };
   assert.deepEqual(parts(none).map(one => one.id), ["overview"]);
   assert.deepEqual(parts({ ...none, draw_losses: {}, bottleneck: {}, cost: {} }).map(one => one.id), ["overview", "loss", "growth", "equipment"]);
+});
+
+test("a study leads to its first record until its plan stands for the records", () => {
+  const job = { location: "/project/results-1", rows: [{ name: "a", coordinates: { design: "a" } }, { name: "b", coordinates: { design: "b" } }] };
+  const run = name => ({ name, kind: "run" }), plan = { name: "results-1/plan.json", kind: "plan" }, other = { name: "results-2/plan.json", kind: "plan" };
+  assert.equal(fileOf(job, [run("a.run.json"), other]), undefined);
+  assert.equal(fileOf(job, [other, run("results-1/a.run.json")]).name, "results-1/a.run.json");
+  assert.deepEqual([holds(job, "results-1/a.run.json"), holds(job, "results-2/a.run.json"), holds(null, "a.run.json")], [true, false, false]);
+  assert.deepEqual([isStudy({ rows: [{ name: "model" }] }), isStudy({ rows: job.rows.slice(1) })], [false, true]);
+  assert.equal(planOf("results-1/a.run.json", [run("results-1/a.run.json"), other]), null);
+  assert.equal(planOf("results-1/a.run.json", [other, plan]), "results-1/plan.json");
+  assert.equal(planOf("results-1/plan.json", [other, plan]), null);
 });
 
 test("a limit that only some draws have says how many", () => {
