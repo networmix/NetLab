@@ -1222,7 +1222,9 @@ if __name__ == "__main__":
 Use `netlab.views.topology_view(model)` with a prepared model, a `Topology` or
 a static `Case`. The view gives resolved objects and relations, the effective
 and stated units, and source places for editable fields. Each field lists how
-many other objects share its source. A wire direction gives its rated capacity
+many other objects share its source. When a value reads `vars`, `values_from`
+gives the definition separately and counts the other visible kinds of objects that
+read the same definition in the model. A wire direction gives its rated capacity
 and propagation delay. The status `stated` identifies a value written on the
 wire, `default` a value obtained through a model rule, and `unknown` a missing
 reading. A node's geographic position gives its origin when known.

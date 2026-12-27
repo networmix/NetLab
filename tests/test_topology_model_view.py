@@ -39,3 +39,45 @@ units:
     assert view["wires"][1]["directions"][0]["delay_status"] == "unknown"
     path = view["wires"][0]["fields"]["delay"]["places"][0]["key_path"]
     assert path == ["network", "links", "link", "delay"]
+
+
+def test_topology_separates_named_values_from_uses_and_tracks_copied_attrs():
+    model = build_model(
+        read_document(
+            """vars:
+  speed: 10
+network:
+  nodes:
+    A: {count: 2, attrs: {lat: 42, lon: 9, role: leaf}}
+    B: {}
+  links:
+    x: {ends: [A, B], capacity: $speed}
+    y: {ends: ['A[1]', B], capacity: $speed}
+""",
+            name="vars.yaml",
+        )
+    )
+    view = topology_view(model)
+    for node in view["nodes"][:2]:
+        for field in ("attrs.lat", "attrs.lon", "attrs.role"):
+            evidence = node["fields"][field]
+            assert evidence["places"][0]["key_path"] == [
+                "network",
+                "nodes",
+                "A",
+                "attrs",
+                field[6:],
+            ]
+            assert evidence["other_objects"] == 1
+    for wire in view["wires"]:
+        evidence = wire["fields"]["capacity"]
+        assert evidence["places"][0]["key_path"] == [
+            "network",
+            "links",
+            wire["identity"][0],
+            "capacity",
+        ]
+        assert evidence["other_objects"] == (1 if wire["identity"][0] == "x" else 0)
+        origin = evidence["values_from"]
+        assert origin["places"][0]["key_path"] == ["vars", "speed"]
+        assert origin["other_objects"] == 2

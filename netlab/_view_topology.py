@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from itertools import islice
 from typing import TYPE_CHECKING, cast
 
+import numpy as np
+from netlab_model import Index
+
 from ._view_attributes import Attributes, geo_location
 from ._view_graph import Frame, Graph
 from .topology import _WireTable
+from .views import _coordinate
 
 if TYPE_CHECKING:
-    from netlab_model import Model, Table
+    from netlab_model import Place, Table
 
     from .topology import Topology
 
@@ -79,39 +84,75 @@ def _scope(
     )
 
 
-def _places(
-    model: Model,
+def _source_place(place: Place) -> dict:
+    path = [
+        key
+        if type(key) is str
+        else {"position": key.position}
+        if isinstance(key, Index)
+        else _coordinate(key)
+        for key in place.key_path
+    ]
+    return {
+        "source": place.source,
+        "line": place.line,
+        "column": place.column,
+        "key_path": path,
+    }
+
+
+def _field_sources(
     sites: dict,
     readings: Mapping[int, tuple[int, ...]],
-    row: int,
-    counts: Mapping[int, set[int]],
+    values: dict,
+    value_users: dict,
 ):
-    from netlab_model import Index
-
-    from .views import _place_view
-
-    marks = readings.get(row, ())
-    for mark in marks:
-        if mark not in sites:
-            place = model.place(mark)
-            sites[mark] = _place_view(
-                {
-                    "source": place.source,
-                    "line": place.line,
-                    "column": place.column,
-                    "key_path": [
-                        {"position": key.position} if isinstance(key, Index) else key
-                        for key in place.key_path
-                    ],
-                }
+    if not readings:
+        return {}
+    counts = Counter(mark for marks in readings.values() for mark in marks)
+    shared = {}
+    if any(len(marks) > 1 for marks in readings.values()):
+        for row, marks in readings.items():
+            for mark in marks:
+                shared.setdefault(mark, set()).add(row)
+    by_marks = {}
+    result = {}
+    for row, marks in readings.items():
+        if marks not in by_marks:
+            others = (
+                counts[marks[0]] - 1
+                if len(marks) == 1
+                else len({user for mark in marks for user in shared[mark]}) - 1
+                if marks
+                else 0
             )
-    if len(marks) == 1:
-        others = len(counts[marks[0]]) - 1
-    else:
-        owners = {owner for mark in marks for owner in counts[mark]}
-        owners.discard(row)
-        others = len(owners)
-    return {"places": [sites[mark] for mark in marks], "other_objects": others}
+            by_marks[marks] = {
+                "places": [sites[mark] for mark in marks],
+                "other_objects": others,
+            }
+        source = by_marks[marks]
+        if values and (
+            definitions := tuple(
+                dict.fromkeys(place for mark in marks for place in values.get(mark, ()))
+            )
+        ):
+            change = set().union(*(value_users[place] for place in definitions))
+            source = {
+                **source,
+                "values_from": {
+                    "places": [_source_place(place) for place in definitions],
+                    "other_objects": len(change) - 1,
+                },
+            }
+        result[row] = source
+    return result
+
+
+def _provenance(fields: dict, row: int) -> dict:
+    return {
+        name: sources[row] if row in sources else {"places": [], "other_objects": 0}
+        for name, sources in fields.items()
+    }
 
 
 def _marks(table: Table, name: str) -> dict[int, tuple[int, ...]]:
@@ -123,7 +164,10 @@ def _marks(table: Table, name: str) -> dict[int, tuple[int, ...]]:
             for row, code in enumerate(places.places.tolist())
             if code >= 0
         }
-    column = table.get_column(name)
+    if name.startswith("attrs.") and table.get_column("attrs") is not None:
+        column = table.column(name)
+    else:
+        column = table.get_column(name)
     if column is None:
         return {}
     return {row: (code,) for row, code in enumerate(column.place.tolist()) if code >= 0}
@@ -203,28 +247,82 @@ def drawing(
         }
     )
 
-    def sources(table: Table, names: tuple[str, ...], extra: dict | None = None):
-        readings = {name: _marks(table, name) for name in names}
-        if extra:
-            readings.update(extra)
-        counts = {}
-        for name, sources in readings.items():
-            users: dict[int, set[int]] = {}
-            for row, marks in sources.items():
-                for mark in marks:
-                    users.setdefault(mark, set()).add(row)
-            counts[name] = users
-        return readings, counts
-
-    node_facts, node_users = sources(
-        nodes, ("address", "location", "asn", "attrs.role", "attrs.lat", "attrs.lon")
+    physical = model.physical
+    readings = {
+        "node": {
+            name: _marks(nodes, name)
+            for name in (
+                "address",
+                "location",
+                "asn",
+                "attrs.role",
+                "attrs.lat",
+                "attrs.lon",
+            )
+        },
+        "wire": {
+            name: _marks(links, name)
+            for name in ("address", "capacity", "via", "metric")
+        },
+        "physical": {
+            name: _marks(physical, name)
+            for name in ("address", "length", "delay", "attrs.lat", "attrs.lon")
+        },
+    }
+    readings["wire"]["delay"] = delay_marks
+    marks = tuple(
+        dict.fromkeys(
+            mark
+            for fields in readings.values()
+            for field in fields.values()
+            for row in field.values()
+            for mark in row
+        )
     )
-    link_facts, link_users = sources(
-        links, ("address", "capacity", "via", "metric"), {"delay": delay_marks}
+    places = dict(
+        zip(marks, model.places_at(np.asarray(marks, dtype=np.int64)), strict=True)
     )
-    sites: dict = {}
+    sites = {mark: _source_place(place) for mark, place in places.items()}
+    uses = defaultdict(set)
+    for use, definition in model.named_value_places():
+        uses[use].add(definition)
+        if use.line:
+            uses[use.source, use.line, use.column].add(definition)
+    values = {}
+    value_users = defaultdict(set)
+    if uses:
+        for mark, place in places.items():
+            definitions = uses.get(place)
+            if definitions is None and place.line:
+                definitions = uses.get((place.source, place.line, place.column))
+            if definitions:
+                values[mark] = sorted(
+                    definitions,
+                    key=lambda p: (p.source, p.line, p.column, repr(p.key_path)),
+                )
+        for kind, fields in readings.items():
+            for field in fields.values():
+                for row, row_marks in field.items():
+                    for mark in row_marks:
+                        for definition in values.get(mark, ()):
+                            value_users[definition].add((kind, row))
+    facts = {
+        kind: {
+            name: _field_sources(sites, rows, values, value_users)
+            for name, rows in fields.items()
+        }
+        for kind, fields in readings.items()
+    }
+    node_families = tuple(family.pattern for family in nodes.families)
+    node_family_ids = nodes.coordinates.family.tolist()
+    link_families = tuple(family.pattern for family in links.families)
+    link_family_ids = links.coordinates.family.tolist()
+    asn = nodes.get_column("asn")
+    physical_rows = {name: row for row, name in enumerate(physical.addresses)}
     for item in view["physical"]:
-        item["geo_location"] = geo_location(attributes.places, item["address"])
+        address = item["address"]
+        item["geo_location"] = geo_location(attributes.places, address)
+        item["fields"] = _provenance(facts["physical"], physical_rows[address])
     for item in view["nodes"]:
         name = item["address"]
         row = node_rows[name]
@@ -235,35 +333,30 @@ def drawing(
             )
         item.update(
             label=name,
-            asn=nodes.value("asn", row),
+            asn=None if asn is None else asn.value_at(row),
             role=attributes.role.get(name),
-            family=nodes.families[int(nodes.coordinates.family[row])].pattern,
+            family=node_families[node_family_ids[row]],
             geo_location=location,
-            fields={
-                field: _places(model, sites, reading, row, node_users[field])
-                for field, reading in node_facts.items()
-            },
+            fields=_provenance(facts["node"], row),
         )
 
-    capacities = links.column("capacity")
+    capacities = links.column("capacity").state.tolist()
+    delay_states = delays.state.tolist()
     for item in view["wires"]:
         key = tuple(item["identity"])
         row = wire_rows[key]
         item.update(
             label=key[0],
-            family=links.families[int(links.coordinates.family[row])].pattern,
-            fields={
-                field: _places(model, sites, reading, row, link_users[field])
-                for field, reading in link_facts.items()
-            },
+            family=link_families[link_family_ids[row]],
+            fields=_provenance(facts["wire"], row),
         )
         for side in item["directions"]:
             side["capacity_status"] = (
-                "stated" if capacities.state[row] == State.STATED else "default"
+                "stated" if capacities[row] == State.STATED else "default"
             )
             side["delay_status"] = (
                 "unknown"
                 if side["delay"] is None
-                else ("stated" if delays.state[row] == State.STATED else "default")
+                else ("stated" if delay_states[row] == State.STATED else "default")
             )
     return view

@@ -1590,11 +1590,18 @@ def _wire_view(
     sides = None if state is None else state.directions.get(key, ((), ()))
 
     def read(value):
-        if quantities is None or value is None:
+        if value is None:
+            return None
+        if quantities is None:
             return json_value(value)
-        if value not in quantities:
-            quantities[value] = json_value(value)
-        return quantities[value].copy()
+        exact = (
+            (value.amount.numerator, value.amount.denominator, value.unit)
+            if isinstance(value, Quantity)
+            else (value.numerator, value.denominator)
+        )
+        if exact not in quantities:
+            quantities[exact] = json_value(value)
+        return quantities[exact].copy()
 
     directions = []
     for position, direction in enumerate(wire.directions):
@@ -1633,7 +1640,7 @@ def _wire_view(
             if selected is not None:
                 carriers = (*carriers[:15], selected)
     view = {
-        "identity": json_value(wire.identity),
+        "identity": list(key),
         "carriers": [_fields(carrier, "address", "circuits") for carrier in carriers],
         "directions": directions,
     }
@@ -1680,11 +1687,12 @@ def _topology_view(
         attributes, groups = cast(Graph, graph).attributes, cast(Graph, graph).groups
 
     def relation(values: Iterable, kind: str) -> list:
-        return [
-            json_value(value)
-            for value in values
-            if visible is None or value in visible[kind]
-        ]
+        shown = (
+            values
+            if visible is None
+            else (value for value in values if value in visible[kind])
+        )
+        return [list(value) for value in shown] if kind == "wire" else list(shown)
 
     physical = []
     for address in keys("physical", topology.physical):
