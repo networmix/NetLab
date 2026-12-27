@@ -11,7 +11,7 @@ export const text = {
   group: { title: "Failure group", clear: "Clear", members: n => many(n, "failure") },
   back: { failure: "All failures", draw: "All draws" }, none: "No case is chosen", healthy: "No failure", parts: "Parts of the case",
   mapTooLarge: "Use the link table for this large network",
-  placeNeedsMap: name => `The place filter for ${name} needs the map. Showing nodes across the network.`,
+  placeNeedsMap: name => `Nodes of the whole network: the filter by ${name} needs the map`,
   linkInventory: "Network links",
   event: time => `Events at ${time}`, changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers", task_start: "starts", task_end: "ends" },
   from: { tables: "Tables", study: "Study", run: "Run" },
