@@ -339,7 +339,7 @@ export function mount(host, app) {
     const { files, truncated } = source.name ? await visit.request("/results", { model: source.name }) : { files: [] };
     if (visit !== shownBy) return;
     if (files.length < 2 || !files.some(one => one.name === record)) { earlier.replaceChildren(); return; }
-    const current = await inputsMatch(visit);
+    const current = await visit(inputsMatch(visit));
     if (visit !== shownBy) return;
     const list = select(runLabels(files, current ? record : null), record);
     list.setAttribute("aria-label", text.savedResults);

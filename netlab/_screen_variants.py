@@ -1407,11 +1407,18 @@ def variants_view(
         baseline_total = next(
             (one["total"] for one in totals if _typed(one["variant"]) == base), None
         )
-        if baseline_total is not None and (divisor := Fraction(baseline_total["exact"])):
+        if baseline_total is not None and (
+            divisor := Fraction(baseline_total["exact"])
+        ):
             for one in totals:
                 amount = one["total"]
-                if _typed(one["variant"]) != base and amount["unit"] == baseline_total["unit"]:
-                    one["baseline_ratio"] = Reading(Fraction(amount["exact"]) / divisor).view()
+                if (
+                    _typed(one["variant"]) != base
+                    and amount["unit"] == baseline_total["unit"]
+                ):
+                    one["baseline_ratio"] = Reading(
+                        Fraction(amount["exact"]) / divisor
+                    ).view()
         for metric, price in prices.items():
             price["per_rate"] = cost_view(
                 study,
