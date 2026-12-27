@@ -16,6 +16,7 @@ def survival_rank(count: int, probability: float | Fraction) -> int:
 
 
 _Point = TypeVar("_Point")
+_Number = TypeVar("_Number", float, Fraction)
 
 
 def common_points(groups: Iterable[Iterable[_Point]]) -> set[_Point]:
@@ -26,6 +27,25 @@ def common_points(groups: Iterable[Iterable[_Point]]) -> set[_Point]:
         if points:
             shared = points if shared is None else shared & points
     return shared or set()
+
+
+def weighted_median(values: Iterable[tuple[_Number, Fraction | int]]) -> _Number:
+    """The median of values that count by their positive weights.
+
+    It is the mean of the two middle values if exactly half the weight lies below.
+    """
+    ordered = sorted(values)
+    half = Fraction(sum(weight for _, weight in ordered)) / 2
+    seen: Fraction | int = 0
+    low = None
+    for value, weight in ordered:
+        seen += weight
+        if low is None and seen >= half:
+            low = value
+        if seen > half:
+            assert low is not None
+            return low if low == value else low / 2 + value / 2  # type: ignore[return-value]
+    raise ValueError("a median needs a value with a positive weight")
 
 
 def middle_value(values: Sequence[Fraction | float]) -> Fraction | float:

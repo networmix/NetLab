@@ -108,6 +108,8 @@ failover
                  traffic lost in 68.8% of draws, 30.0% of the offered volume · 90% of draws with positive demand deliver at least 40.0% of their demand
                  max_loss 0 Gb/s broken in 68.8% of draws
   under_cut      violated in 1 of 2 cases · healthy 100 Gb/s · worst 70 (lost 30%), case 1 · BW@90 0.700 · BAC 0.700
+                 traffic lost with chance 100%, 30.0% of the offered volume · cases with positive demand deliver at least 70.0% of it with chance 90%
+                 max_loss 0 Gb/s broken with chance 100%
   build/cli/records/failover.run.json
 ```
 
@@ -123,6 +125,7 @@ not have is left out or replaced by the reason.
 | `BW@90 0.700` | In 90% of the cases, by weight, at least this share of the healthy delivery arrives. It is 90% of the failures that the question asks about and [not of the time](../metrics.md#shares-of-events-and-shares-of-time). |
 | `BAC 0.700` | The [average share](../metrics.md#bandwidth-at-an-availability-level) over all cases, by weight. |
 | `traffic lost in 68.8% of draws` | For a study with draws, how often and how much they lose. See [what the lines say](uncertain_demand.md#what-the-lines-say). |
+| `traffic lost with chance 100%` | The same for a study that lists its cases, if it has several and traffic is lost or a limit broken with some chance. The chance adds up the weights of those cases, while the verdict counts all cases that were judged, with the healthy network among them. |
 
 A question with several failure sets or maintenance states has a line for each. The
 verdict counts draws if the study is drawn, and otherwise the judged cases if there is

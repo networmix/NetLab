@@ -46,7 +46,7 @@ from .views import (
 
 if TYPE_CHECKING:
     from .jobs import ModelJob
-    from .metrics.losses import ClassLosses, DrawShare, LimitLosses, PlacementLosses
+    from .metrics.losses import ClassLosses, EventShare, LimitLosses, PlacementLosses
     from .metrics.model import StaticStudy
     from .results import Case, Delay, LspPlan, Outcome, Run, TimeRun, _StateTask
     from .study import StudyReport
@@ -55,12 +55,6 @@ _LEVEL = 0.9
 _SEARCH_LIMITS = ("up_to", "offer_range")
 _ROWS = 5
 """The most demands, tunnel events and tunnels of one event in a summary."""
-_LOSS_LABELS = {
-    "loss_probability": "share of draws losing traffic",
-    "lost_volume_ratio": "share of the volume lost",
-    "violation_rate": "share of draws breaking a limit",
-}
-_PHASES = {"healthy": "healthy", "failure": "failures"}
 
 
 # Numbers in text
@@ -302,11 +296,20 @@ def _draw_losses(
     try:
         losses = study_losses(outcome, study, report.get("significance"))
     except ValueError as error:
-        return {"unavailable": str(error)}, [f"no shares of draws: {error}"]
+        # The line of a study with listed cases gives this reason already.
+        text = [f"no shares of draws: {error}"] if study.iterations else []
+        return {"unavailable": str(error)}, text
     if losses is None:
         return None, []
     view = losses_view(losses, report.get("bw_levels") or (_LEVEL,))
-    return view, [row["text"] for name in ("classes", "limits") for row in view[name]]
+    rows = [row for name in ("classes", "limits") for row in view[name]]
+    if losses.basis == "cases":
+        # That line also says it all if there is one case or none loses.
+        several = len(study.judged_cases) > 1
+        rates = [losses.classes[0].loss_probability, losses.violation_rate]
+        if not several or not any(rate is not None and rate.share for rate in rates):
+            return view, []
+    return view, [row["text"] for row in rows]
 
 
 def _placement_study(
@@ -451,14 +454,23 @@ def share_parts(view: Mapping, significance: float | None) -> tuple[str, str | N
 
 def share_text(view: Mapping, significance: float | None) -> str:
     share, interval = share_parts(view, significance)
+    if view["basis"] == "cases":
+        return f"with chance {share}"
     if interval is None or significance is None:
         return f"in {share} of draws"
     return f"in {share} of draws ({confidence_text(significance)} interval {interval})"
 
 
-def share_view(share: DrawShare) -> dict:
+def share_view(share: EventShare) -> dict:
+    """Give a share with its counts, which a share of exact chances does not have."""
+    from .metrics.losses import CaseShare
+
+    if isinstance(share, CaseShare):
+        counts = {"basis": "cases", "count": None, "draws": None}
+        return {**counts, **_exact(share.share), "interval": None}
     interval = share.interval
     return {
+        "basis": "draws",
         "count": share.count,
         "draws": share.draws,
         **_exact(share.share),
@@ -495,7 +507,7 @@ def level_text(probability: float) -> str:
 def _class_text(view: Mapping, significance: float | None) -> str:
     who = "" if view["priority"] is None else f"priority {view['priority']}: "
     text = f"{who}traffic lost {share_text(view['loss_probability'], significance)}"
-    losing = view["loss_probability"]["count"] > 0
+    losing = _amount(view["loss_probability"]) > 0
     if losing and view["lost_volume_ratio"] is not None:
         volume = _percents([_amount(view["lost_volume_ratio"])])[0]
         text += f", {volume} of the offered volume"
@@ -509,6 +521,9 @@ def _class_text(view: Mapping, significance: float | None) -> str:
         text += (
             f" · {first[0]} of draws with positive demand deliver at least "
             f"{first[1]} of their demand"
+            if view["loss_probability"]["basis"] == "draws"
+            else f" · cases with positive demand deliver at least {first[1]} of it with "
+            f"chance {first[0]}"
         )
         text += "".join(f", {level} at least {share}" for level, share in others)
     if view["priority"] is not None and view["area"] is not None:
@@ -565,6 +580,7 @@ def losses_view(losses: PlacementLosses, levels: Iterable[float]) -> dict:
 
     rate = losses.violation_rate
     return {
+        "basis": losses.basis,
         "draws": losses.draws,
         "significance": losses.significance,
         "classes": [group(row) for row in losses.classes],
@@ -1323,68 +1339,14 @@ def load_comparison_text(view: Mapping) -> str:
 # A comparison
 
 
-def _reading_unit(readings: dict, metric: str) -> str | tuple[str, str] | None:
-    """The unit of one row's reading. A model names no currency for its CAPEX."""
-    from .study import _scalar_unit
-
-    kind, _, part = metric.partition(".")
-    if part.startswith("cost_per_") and readings[kind].get("value") is not None:
-        return f"CAPEX/({readings[kind]['value']['rate_unit']})"
-    return _scalar_unit(readings, metric)
-
-
-_LABELS = {
-    "campaigns.finished": "share of runs with the campaign finished",
-    "campaigns.closed": "share of runs with the campaign closed",
-    "campaigns.time_to_finish": "mean time to finish",
-    "campaigns.mean_affected": "mean affected targets",
-    "campaigns.most_affected": "most affected targets",
-    "campaigns.mean_sick": "mean unhealthy time",
-    "campaigns.most_values": "most values at once",
-    "campaigns.mean_mixed": "mean time with several values",
-    "maintenance.mean_done": "mean tasks done",
-    "maintenance.mean_left": "mean tasks left",
-    "maintenance.mean_interrupted": "mean interruptions by failures",
-    "maintenance.mean_end": "mean end of the work",
-    "maintenance.mean_waited": "mean waits of all tasks",
-    "health.mean_broken": "mean unhealthy groups",
-    "health.mean_unhealthy": "mean time with an unhealthy group",
-    "health.mean_drained": "mean time with a group drained by automation",
-    "finish_by.in_time": "share of runs that met finish_by",
-    "finish_by.left": "share of runs that left work or closed a campaign",
-    "finish_by.mean_late": "mean time after finish_by",
-    "finish_by.most_late": "most time after finish_by",
-    "time_metrics.largest_convergence": "latest start of stable forwarding",
-}
-
-
-def _metric_label(metric: str, unit: str | tuple[str, str] | None) -> str:
-    kind, _, part = metric.partition(".")
-    suffix = "" if unit is None else f", {_unit_text(unit)}"
-    if kind == "delivered":
-        return f"healthy delivery{suffix}"
-    if kind == "alpha_star":
-        return "healthy scale"
-    if kind == "bac":
-        level = part.removeprefix("bw_at_").replace("_", ".")
-        return "BAC" if part == "area" else f"BW@{level}"
-    if kind == "draw_losses":
-        if part.startswith("satisfied_at_"):
-            level = part.removeprefix("satisfied_at_").replace("_", ".")
-            return f"demand satisfied in {level}% of draws with positive demand"
-        return _LOSS_LABELS[part]
-    if kind == "cost_power":
+def _metric_label(name: str, label: str, unit: str | tuple[str, str] | None) -> str:
+    if unit is None or name.startswith("latency_stretch."):
+        return label
+    if name.startswith("cost_power."):
         # The unit is an amount over a rate, such as W/(Gb/s).
-        amount, _, basis = part.partition("_per_")
-        name = {"cost": "CAPEX", "power": "W"}[amount]
-        rate = "" if unit is None else _unit_text(unit).partition("/")[2].strip("()")
-        return f"{name} per {rate and f'{rate} of '}{basis.replace('_', ' ')}"
-    if kind == "latency_stretch":
-        phase, _, name = part.partition("_")
-        return f"stretch {name}, {_PHASES[phase]}"
-    if metric in _LABELS:
-        return f"{_LABELS[metric]}{suffix}"
-    return f"{part.replace('_', ' ')}{suffix}"
+        rate = _unit_text(unit).partition("/")[2].strip("()")
+        return label.replace(" per ", f" per {rate} of ")
+    return f"{label}, {_unit_text(unit)}"
 
 
 def _value_texts(metric: str, values: Sequence[Fraction | float]) -> list[str]:
@@ -1418,7 +1380,11 @@ def _pooled_draws(
     if any(len({str(job.coordinates[name]) for job in jobs}) > 1 for name in others):
         return None
     found = [readings[job.row][kind].get("value") for job in jobs]
-    if None in found or len({value["seed"] for value in found}) < len(found):
+    if (
+        None in found
+        or any(value["losses"].draws is None for value in found)
+        or len({value["seed"] for value in found}) < len(found)
+    ):
         return None
     shares = [
         value["losses"].violation_rate
@@ -1438,103 +1404,81 @@ def _pooled_draws(
 
 
 def _medians(
-    metric: str,
+    found: Mapping,
     groups: Mapping[tuple, Sequence[ModelJob]],
-    keys: Mapping[str, tuple],
     pairs: Sequence[tuple[str, str]],
     readings: Mapping[str, dict],
     values: dict,
-    levels: dict[str, float],
     significance: float | None,
 ) -> dict:
-    from .metrics.distributions import common_points, middle_value
-    from .metrics.paired import Unavailable
-    from .study import _scalar_value
-
-    kind = metric.partition(".")[0]
-    rows = {
-        job.row: (job.row, *values[job.row][metric])
-        for jobs in groups.values()
-        for job in jobs
-    }
+    """Write one metric of a comparison, with a cell for each variant."""
+    metric = found["metric"]
     usable = sum(
-        _pair_difference(rows[base], rows[variant])[0] is not None
+        _pair_difference(
+            (base, *values[base][metric]), (variant, *values[variant][metric])
+        )[0]
+        is not None
         for base, variant in pairs
     )
-    units = list(dict.fromkeys(_reading_unit(readings[row], metric) for row in rows))
-    stated = [unit for unit in units if unit is not None]
-    unit = stated[0] if len(stated) == 1 else None
+    units, horizons = found["units"], found["horizons"]
+    unit = units[0] if len(units) == 1 else None
     view: dict = {
         "metric": metric,
         "pairs": {"usable": usable, "planned": len(pairs)},
-        "label": _metric_label(metric, unit),
-        "post_hoc": any(readings[row][kind].get("post_hoc", False) for row in rows),
+        "label": _metric_label(metric, found["label"], unit),
+        "better": found["better"],
+        "post_hoc": found["post_hoc"],
         "variants": [],
     }
-    if len(stated) > 1:
-        names = ", ".join(map(_unit_text, stated))
+    if len(units) > 1:
+        names = ", ".join(map(_unit_text, units))
         view["reason"] = f"rows use different units: {names}"
         return view
-    horizons = dict.fromkeys(h for *_, h in rows.values() if h is not None)
     if len(horizons) > 1:
         names = ", ".join(map(_horizon_text, horizons))
         view["reason"] = f"rows observe different horizons: {names}"
         return view
-    # The second part of a grid key identifies the point off the variant
-    # axis. A variant with no values cannot contribute a median or veto one.
-    amounts = {row: _scalar_value(readings[row], metric, levels) for row in rows}
-    shared = common_points(
-        (keys[j.row][1] for j in jobs if amounts[j.row] is not None)
-        for jobs in groups.values()
-    )
-    view["common_points"] = len(shared)
-    if not shared:
+    view["common_points"] = found["common_points"]
+    if not found["common_points"]:
         view["reason"] = (
             "no point has a value for every variant. See the pairs in --json"
         )
     finite: list[tuple[dict, Fraction | float]] = []
-    for (_, variant), jobs in groups.items():
-        known: list[Fraction | float] = []
-        missing: list[str] = []
-        unbounded: list[str] = []
-        for job in jobs:
-            value = amounts[job.row]
-            if value is not None and keys[job.row][1] in shared:
-                known.append(value)
-            if value is None or value == inf:
-                # The paired reading says why the row has no finite number.
-                gap = rows[job.row][1]
-                assert isinstance(gap, Unavailable)
-                (missing if value is None else unbounded).append(gap.reason)
+    for entry, jobs in zip(found["variants"], groups.values(), strict=True):
+        points = entry["points"]
+        missing = [point["reason"] for point in points if point["value"] is None]
+        unbounded = [point["reason"] for point in points if point["value"] == inf]
         item: dict = {
-            "variant": _coordinate(variant),
+            "variant": _coordinate(entry["variant"]),
             "median": None,
-            "count": len(jobs) - len(missing),
+            "count": len(points) - len(missing),
             "unbounded_count": len(unbounded),
-            "planned": len(jobs),
+            "planned": len(points),
             "text": "none",
             "notes": [],
+            "points": [_point_view(point, unit) for point in points],
         }
+        if "effect" in entry:
+            item["effect"] = _effect_facts(entry["effect"], unit)
         pooled = _pooled_draws(metric, jobs, readings, significance)
         if pooled is not None:
             item["draws"] = pooled
             item["notes"].append(f"{pooled['text']}, {pooled['draws']} draws")
-        if known:
-            middle = middle_value(known)
-            if middle == inf:
-                item["median"] = _reading("unbounded", reason=unbounded[0])
-                item["text"] = "unbounded"
-            else:
-                item["median"] = _paired_amount(middle, unit)
-                finite.append((item, middle))
+        middle = entry["median"]
+        if middle == inf:
+            item["median"] = _reading("unbounded", reason=unbounded[0])
+            item["text"] = "unbounded"
+        elif middle is not None:
+            item["median"] = _paired_amount(middle, unit)
+            finite.append((item, middle))
         if missing:
             item["notes"].append(
-                f"{item['count']} of {len(jobs)} rows have a value. {missing[0]}"
+                f"{item['count']} of {len(points)} rows have a value. {missing[0]}"
             )
         if unbounded:
             count = len(unbounded)
             item["notes"].append(
-                f"{count} of {len(jobs)} rows {'is' if count == 1 else 'are'} "
+                f"{count} of {len(points)} rows {'is' if count == 1 else 'are'} "
                 f"unbounded. {unbounded[0]}"
             )
         view["variants"].append(item)
@@ -1548,7 +1492,36 @@ def _medians(
     return view
 
 
-def _write_times(item: dict) -> None:
+def _point_view(point: Mapping, unit: str | tuple[str, str] | None) -> dict:
+    value = point["value"]
+    return {
+        "row": point["row"],
+        "coordinates": [
+            {"name": name, **_coordinate(coordinate)}
+            for name, coordinate in point["coordinates"].items()
+        ],
+        "value": None if value in (None, inf) else _paired_amount(value, unit),
+        "included": point["included"],
+        **_items(point, "reason"),
+    }
+
+
+def _effect_facts(effect: Mapping, unit: str | tuple[str, str] | None) -> dict:
+    """Give an effect in the unit of the metric if it is a difference."""
+    unit = unit if effect["normalization"] == "difference" else None
+    exact = effect["exact_estimate"]
+    estimate = effect["estimate"] if exact is None else exact
+    return {
+        **_items(effect, "normalization", "pairs", "claim", "post_hoc", "significance"),
+        "unusable": json_value(effect["unusable"]),
+        "estimate": None if estimate is None else _paired_amount(estimate, unit),
+        "interval": None
+        if effect["ci_low"] is None
+        else [_paired_amount(effect[side], unit) for side in ("ci_low", "ci_high")],
+    }
+
+
+def _write_times(item: dict, label: str) -> None:
     """Write the medians of a time as in the answers, if one is long or rounded.
 
     A median next to a deadline must not read as the deadline.
@@ -1564,7 +1537,7 @@ def _write_times(item: dict) -> None:
     texts = [_time_text(Fraction(cell["median"]["exact"]), unit) for cell in cells]
     if all(text == f"{c['text']} {unit}" for text, c in zip(texts, cells, strict=True)):
         return
-    item["label"] = _metric_label(item["metric"], None)
+    item["label"] = label
     for cell, text in zip(cells, texts, strict=True):
         cell["text"] = text
 
@@ -1755,20 +1728,19 @@ def comparison_summary(
     values = _metric_values(plan, result["rows"], scalars, levels)
     metrics = [
         _medians(
-            metric,
+            found,
             groups,
-            keys,
             pairs,
             result["rows"],
             values,
-            levels,
             report.get("significance"),
         )
-        for metric in scalars
+        for found in result["metrics"]
     ]
+    names = {found["metric"]: found["label"] for found in result["metrics"]}
     labels = {item["metric"]: item["label"] for item in metrics}
     for item in metrics:
-        _write_times(item)
+        _write_times(item, names[item["metric"]])
     claims = _claim_views(result, report, claim_pairs, values)
     for name, view in claims.items():
         view["text"] = _claim_text(name, view, labels[view["metric"]])

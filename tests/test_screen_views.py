@@ -134,7 +134,7 @@ def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
         # Their mean, 1.7, is a scale that no row reaches.
         ([15, 16, 20], False, "8/5", "median of seeds"),
         ([16, 18, 24], True, "9/10", "mean, median of seeds"),
-        ([16], True, "4/5", "mean of draws"),
+        ([16], True, "4/5", "mean by probability"),
         ([15], False, "3/2", "Largest feasible demand multiplier"),
     ],
 )
@@ -1250,13 +1250,11 @@ def test_author_claim_intervals_and_selection_use_planned_pairs(tmp_path):
     assert "2 of 2 pairs usable" in claim["text"]
     area = all_pairs["variants"][1]["values"]["area"]
     assert area["pairs"] == claim["pairs"]
-    # The logs of 7/5 and 8/6 have mean 0.312077 and half-range 0.024395. Student's t
-    # for one degree of freedom is 12.7062, so the ends are exp(0.312077 ± 0.309968).
-    assert area["effect"] == "×1.366 [1.002; 1.863]"
+    # Every cell has its ratio, and only the claim has an interval.
+    assert area["effect"] == "×1.366" and "interval" not in area
     assert "comparison" not in area
     assert "comparison" not in all_pairs["variants"][0]["values"]["area"]
     assert area["ratio"]["approx"] == pytest.approx(((7 / 5) * (8 / 6)) ** 0.5)
-    assert "interval" in area
     without_claims = ScreenStudy.from_rows(study.rows, report={**report, "claims": {}})
     assert (
         study_view(without_claims, selection={})["variants"][1]["values"]["area"][

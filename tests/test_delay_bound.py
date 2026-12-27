@@ -409,7 +409,7 @@ def test_delay_view_converts_a_finer_quantum_to_rates(small):
     assert [delay.within.amount for _, delay in cases] == WITHIN
     assert [delay.offered.amount for _, delay in cases] == [80] * 8
     assert cases[5][1].share == Fraction(1, 2)
-    (verdict,) = verdicts(record, "ny-chi-10ms")
+    verdict, *_ = verdicts(record, "ny-chi-10ms")
     assert verdict.endswith("; 0 of 80 Gb/s for ny-chi within 10 ms)")
 
 
@@ -588,7 +588,8 @@ def test_the_worst_case_is_the_first_least_share(groups):
     )
     # Each study's line names the same case and group, by the case's position
     # in the whole answer.
-    assert verdicts(groups, "groups") == [
+    judged = [line for line in verdicts(groups, "groups") if " cases (worst: " in line]
+    assert judged == [
         "under cle-once during upgrade of cle: violated in 2 of 2 cases "
         "(worst: case 0, no failure; 50 of 100 Gb/s for gold within 10 ms)",
         "under pit-once during upgrade of cle: violated in 2 of 2 cases (worst: "
@@ -1131,7 +1132,10 @@ def test_verdict_line_names_the_worst_delay_case(record):
     assert verdicts(record, "ny-chi-10ms") == [
         "violated in 3 of 8 cases (worst: case 3, physical NYC-ATL down, "
         "physical NYC-CLE down, physical NYC-PIT down; 0 of 80 Gb/s for ny-chi "
-        "within 10 ms)"
+        "within 10 ms)",
+        # Of 125000, all cables are down in 1 case, and the short way in 2451.
+        "traffic lost with chance 0.001%, 0.001% of the offered volume",
+        "max_delay 10 ms for ny-chi broken with chance 2.0%",
     ]
     assert verdicts(record, "drawn") == [
         "violated in 2 of 16 draws (worst: case 1, physical NYC-CLE down; "
@@ -1142,12 +1146,14 @@ def test_verdict_line_names_the_worst_delay_case(record):
     assert verdicts(record, "two_sets") == [
         "under cle-once: violated in 1 of 2 cases (worst: case 1, "
         "physical NYC-CLE down; 40 of 80 Gb/s within 10 ms)",
+        "under cle-once: traffic lost with chance 0%",
+        "under cle-once: max_delay 10 ms broken with chance 100%",
         "under pit-once: held in 2 of 2 cases (worst: case 2, no failure; "
         "80 of 80 Gb/s within 10 ms)",
     ]
     # One judged case: the verdict alone, as for a maximum scale.
     assert verdicts(record, "no_draws") == ["held in the healthy reference (0 draws)"]
-    assert verdicts(record, "loss_only") == ["held in 8 of 8 cases"]
+    assert verdicts(record, "loss_only")[0] == "held in 8 of 8 cases"
 
 
 def test_compare_refuses_a_row_the_record_check_refuses(tmp_path):

@@ -110,8 +110,6 @@ _COMPARISON_MESSAGES = {
     "ratio-undefined": "The ratio needs two positive readings.",
     "no-usable-pairs": "No planned pairs have comparable readings.",
     "missing-pairs": "Some planned pairs are unavailable.",
-    "one-pair": "One matched pair cannot give a confidence interval.",
-    "zero-spread": "Matched ratios have no spread for a confidence interval.",
     "comparison-unavailable": "The paired comparison could not be calculated.",
 }
 
@@ -203,45 +201,24 @@ def apply_value_ratios(
                     )
                     _comparison_note(cell, reason)
                 continue
-            alpha = study.report.get("significance", 0.05)
             result = paired_comparison(
-                design,
-                before,
-                normalization="log_ratio",
-                alpha=alpha,
+                design, before, normalization="log_ratio", alpha=0.5
             )
+            # No plan declared this ratio, so it has no interval. A claim has its own.
             estimate = result.get("exact_estimate", result.get("estimate"))
             if estimate is None:
                 if not pending:
                     _comparison_note(cell, "comparison-unavailable")
                 continue
             used, total = len(design), len(planned)
-            ratio, *ends = _ratio_texts(estimate, result, alpha)
+            (ratio,) = _effect_texts([estimate], 1, None)
             cell.update(
                 ratio=_effect_view(estimate),
                 effect=f"×{ratio}",
                 pairs=dict(used=used, total=total, missing=total - used),
             )
-            if (
-                used == total
-                and result["ci_low"] is not None
-                and result["ci_high"] is not None
-            ):
-                cell["interval"] = {
-                    side: _effect_view(result[f"ci_{side}"]) for side in ("low", "high")
-                }
-                cell["effect"] += f" [{'; '.join(ends)}]"
-            elif not pending:
-                reason = (
-                    "missing-pairs"
-                    if used < total
-                    else "one-pair"
-                    if used == 1
-                    else "zero-spread"
-                    if result["status"] == "zero spread"
-                    else "comparison-unavailable"
-                )
-                _comparison_note(cell, reason)
+            if used < total and not pending:
+                _comparison_note(cell, "missing-pairs")
 
 
 def apply_plan_claims(

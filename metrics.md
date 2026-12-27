@@ -175,21 +175,24 @@ default set, and an empty list leaves the shares out. The function also returns 
 if availability has no value, as for a question without failures or with drawn demand.
 
 `placement_losses(record, question, *, study=None,
-significance=None)` in `netlab.metrics.losses` counts the draws of one study. The
-healthy reference is not among them. For all demands together, and for each value of
-`priority` if there are several, it gives
+significance=None)` in `netlab.metrics.losses` counts the draws of one study, or adds
+up the exact chances of its cases if it has no `iterations`; `basis` says which. The
+healthy reference counts only by a weight of its own. For all demands together, and for
+each value of `priority` if there are several, it gives
 
 - `loss_probability`, the share of draws that lose traffic;
 - `lost_volume_ratio`, the volume lost over all draws divided by the volume offered;
 - `satisfied_demand`, the delivered share of each draw's own offer after exclusions,
   or `None` where nothing is offered;
+- `worst_lost_ratio`, the greatest share of its offer that it loses in one draw or case;
 - the area and the curve described above.
 
 For each limit of the question it gives `violation_rate`, the share of draws that
 break it. With a `significance` every share of draws also has the exact binomial
 (Clopper-Pearson) interval at confidence 1 − `significance`, and without one only its
-count. A draw without an answer would make every share wrong, so it raises
-`ValueError`. The study metric `draw_losses` reads the same numbers.
+count. Exact chances have no interval, because nothing was sampled. A draw or case
+without an answer would make every share wrong, so it raises `ValueError`. The study
+metric `draw_losses` reads the same numbers.
 
 `equipment_totals(record)` in `netlab.metrics.model` gives the exact
 CAPEX and power of a completed row. They come from the record if the row was run with

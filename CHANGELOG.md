@@ -106,6 +106,9 @@ edits, each run is saved to a new directory, and time questions with
   a link that broke the limit at 100% could read 50%. Rows give both capacities.
 - **Load of several domains and meshes**: the color and share of a link on the Case
   screen count all traffic on it. Before, only the largest part counted.
+- **Path stretch on the Study screen**: the p99 of a variant is the median over the cases
+  that deliver traffic, by weight, and then over the points, as `latency_stretch` and
+  `netlab compare` have it. Before, the screen showed a mean, which could differ.
 - **Runs with different horizons**: `compare` and the Study screen show both values
   and no difference, ratio or median. Before, they subtracted them.
 - **Units and times in text**: a lost volume reads `24 Gb` everywhere, not
@@ -148,6 +151,12 @@ edits, each run is saved to a new directory, and time questions with
   `significance` adds confidence intervals. Such questions have no `BAC` and `BW@`, and
   `cost_power` prices only the delivery of the healthy network. See
   [Plan for a forecast that can be wrong](docs/uncertain_demand.md).
+- **Losses of listed failures**: `draw_losses` and `placement_losses` also read a
+  question without `iterations`, such as one that fails each link in turn, and count its
+  cases by their exact chances. In Python such a chance is a `CaseShare`, which has no
+  number of draws, and `run` and `inspect` print it. `worst_lost_ratio` is the greatest share of the demand
+  that is lost in one case or draw. See [Verdicts in a model
+  study](metrics.md#verdicts-in-a-model-study).
 - **`netlab diff`**: compares two result directories or two run records after an edit.
   It says which inputs changed, matches the rows and gives the change in each answer,
   or the reason why two answers cannot be subtracted. In Python it is `diff`. See
@@ -174,6 +183,15 @@ edits, each run is saved to a new directory, and time questions with
 - **Demand that changes with time**: time runs follow it, and a `gate` checks each
   moment with its own demand, so work that would lose traffic by day waits for the
   night. `netlab run` leaves out the questions that only a gate can ask, and says so.
+- **Variants side by side in Python**: `compare` returns `metrics` with the median, all
+  points and the paired effect of each variant, and says which points are left out and
+  why. It also compares the rows of a study plan under another report, for example with
+  another baseline, and marks the result `post_hoc`. `netlab.metrics.catalog` lists the
+  readings with their labels and the direction that is better. See [Read the
+  result](docs/studies.md#read-the-result).
+- **Tests only for declared effects**: **BREAKING** an effect or a claim that no plan
+  declared before the run has its estimate, without an interval or a `p`. A ratio in the
+  table of **Study** has no interval either. The claims below the table keep theirs.
 - **Where the traffic is lost**: `losses` in Python divides the loss of a placement
   study among the failed elements, the failure rules, the demands, the reasons, the ends
   of the traffic or their AS numbers. Everything that takes part has the whole loss, with
