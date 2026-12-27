@@ -1250,7 +1250,9 @@ class Failures:
         )
 
     def only_run(self, question: str | None = None, study: int = 0) -> dict | None:
-        """The run that is all of a list, if no question has a problem to tell first."""
+        """The run that is all of a list, if the record has nothing to tell before it."""
+        if self.run.warnings or self.run.issues:
+            return None
         for name in self._written:
             outcome = self.run[name]
             if outcome.status != "answered" or broken_limits(outcome):

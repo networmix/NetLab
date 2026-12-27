@@ -828,7 +828,9 @@ def test_the_only_run_of_a_record_is_named_without_its_list(tmp_path):
     assert explorer.failures(question="nights", open_run=True) == asked
 
 
-@pytest.mark.parametrize("why", ["broken limit", "several runs", "one failure"])
+@pytest.mark.parametrize(
+    "why", ["broken limit", "several runs", "one failure", "a warning"]
+)
 def test_a_list_with_more_to_tell_than_one_run_is_read(tmp_path, small, why):
     if why == "one failure":
         explorer = small
@@ -837,11 +839,19 @@ def test_a_list_with_more_to_tell_than_one_run_is_read(tmp_path, small, why):
         nights = model["questions"]["nights"]
         if why == "broken limit":
             nights["finish_by"] = 87000
+        elif why == "a warning":  # Nothing pairs with x[3].
+            model["network"]["nodes"].update(x={"count": 3}, y={"count": 2})
+            model["network"]["links"]["w"] = {
+                "ends": ["x[$i]", "y[$i]"],
+                "capacity": 10,
+            }
         else:
             model["failures"] = {"any": {"nodes": "**", "any": 1}}
             nights["failures"] = "any"
         explorer = _publish(tmp_path, model)
-    assert explorer.failures(open_run=True) == explorer.failures()
+    listed = explorer.failures()
+    assert bool(listed["warnings"]) == (why == "a warning")
+    assert explorer.failures(open_run=True) == listed
 
 
 def test_an_event_knows_its_place_in_the_whole_run(tmp_path):

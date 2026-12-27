@@ -2438,8 +2438,9 @@ class RunExplorer:
 
         With ``open_run``, a list that is one run over time is not read. The reply has
         the ``question``, ``study`` and ``run`` to open in ``only_run`` and none of the
-        fields below but ``source``. It is the full reply if the record has a notice, an
-        unanswered question or a broken limit, which are to be seen first.
+        fields below but ``source``. It is the full reply if the record has a notice, a
+        warning, an issue, an unanswered question or a broken limit, which are to be
+        seen first.
 
         ``text`` of a question has its answer in the words of `summary_view`. Each
         study of a ``placement`` has its own in ``studies``, with a ``label`` if there
