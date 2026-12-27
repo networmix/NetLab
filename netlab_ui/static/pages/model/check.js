@@ -25,7 +25,9 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  * row after a refused drawing address. `saving()` is the save that is under way, or null.
  */
 export function createCheck(request, question, { onAnswer, onWait, onRow, onStale, onMissingRow, saving = () => null }) {
-  let read = null, wanted = null, answered = null, timer = null, busy = false, place = null, draft = null, pending = null;
+  let read = null, wanted = null, answered = null, timer = null, busy = false, place = null, watching = null, draft = null, pending = null;
+  const where = () => place?.aborted ? watching : place;
+  const used = () => !place?.aborted || Boolean(watching && !watching.aborted);
   const at = (signal, allow) => (path, body) => request(path, body, { signal, allow });
 
   /**
@@ -53,10 +55,10 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
 
   /** Builds the remaining runs while this drawing is on the page. A return to Model can finish them. */
   async function others() {
-    const work = pending, here = place;
+    const work = pending, here = where();
     if (!work?.rows.length || work.place === here || here?.aborted) return;
     work.place = here;
-    const current = () => pending === work && place === here && !here?.aborted && work.asked.key === answered && answered === keyOf(question());
+    const current = () => used() && pending === work && where() === here && !here?.aborted && work.asked.key === answered && answered === keyOf(question());
     // The shared request function waits and sends again on busy. Check the place before every sending.
     const allow = () => { if (!current()) throw new DOMException("The drawing has changed or closed.", "AbortError"); };
     const send = at(here, allow);
@@ -74,17 +76,17 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
   }
 
   async function run() {
-    if (busy || place?.aborted) return;
+    if (busy || !used()) return;
     busy = true;
     pending = null;
     onWait();
     let last = null;
-    while (wanted !== null && !place?.aborted) {
+    while (wanted !== null && used()) {
       const asked = wanted;
       if (asked.draft?.aborted) { wanted = null; continue; }
       const said = asked.said ?? await ask(asked.question, undefined, at(asked.draft));
       if (wanted !== asked) continue;
-      if (place?.aborted && !asked.draft?.aborted) {
+      if (!used() && !asked.draft?.aborted) {
         // Keep the answer for Model, where choosing a row or opening its card can change the address.
         if (!said.lost) asked.said = said;
         break;
@@ -98,7 +100,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       last = { asked, rows: said.answer?.rows?.length ?? 0, whole: Boolean(said.answer) && asked.question.upto != null, shown: said.answer?.row ?? asked.question.row };
     }
     busy = false;
-    if (!place?.aborted) onWait();
+    if (used()) onWait();
     if (last && !last.asked.draft?.aborted && (last.rows > 1 || last.whole)) {
       const { asked, rows, whole, shown } = last;
       // The run on the screen comes first when its network was made only up to a step.
@@ -111,10 +113,12 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
 
   return {
     get waiting() { return busy || wanted !== null; },
-    show(here, checking = null) { place = here; draft = checking; this.start(); },
+    show(here, checking = null) { place = here; watching = null; draft = checking; this.start(); },
+    /** The results of this draft also offer to run it. */
+    watch(here) { watching = here; this.start(); },
     /** Asks about what the page shows now, after `delay` milliseconds without another change. */
     start(delay = 0) {
-      if (place?.aborted || draft?.aborted) return;
+      if (!used() || draft?.aborted) return;
       const now = question(), asked = keyOf(now);
       if (asked === answered) { wanted = null; others(); return; }
       answered = null;
@@ -126,8 +130,8 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     again() { answered = null; this.start(); },
     /** Asks again when files that the answered text was read with have another version now, and gives their names. */
     async look() {
-      const before = answered, now = question(), here = place;
-      if (here?.aborted || before === null || read === null || this.waiting) return [];
+      const before = answered, now = question(), here = where();
+      if (!used() || before === null || read === null || this.waiting) return [];
       const next = await readWith(at(here), now).catch(() => null);
       if (here?.aborted || answered !== before || JSON.stringify(next) === JSON.stringify(read)) return [];
       const old = new Set(Object.values(read).flat().map(one => `${one.id} ${one.revision}`)), changed = new Set(Object.values(next ?? {}).flat().filter(one => !old.has(`${one.id} ${one.revision}`)).map(one => one.id));

@@ -246,7 +246,7 @@ export function mount(host, app) {
     const chosen = identity => key === wireKey(identity);
     const details = known.details, wire = address && details?.wires.find(one => chosen(one.identity));
     const panels = {
-      limit: () => limitPanel({ ...all, scale: failure.scale, chosen }), loss: () => [...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }), ...lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) })], demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel(all),
+      limit: () => limitPanel({ ...all, scale: failure.scale, chosen }), loss: () => [...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }), ...lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) })], demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel({ ...all, update: known.update }),
       nodes: () => [
         ...!state.node && state.place && !collection ? [element("p", { class: "note", role: "status" }, text.placeNeedsMap(state.place))] : [],
         ...nodesPanel({ ...all, collection }),
@@ -283,7 +283,7 @@ export function mount(host, app) {
       onStep: by => step(by, known.now),
       onPick(update) {
         // The network that the update ended. The next event can end a loss of this one, and its time is not in this part.
-        app.move({ ...demandAddress(update.leaf), tab: "path", layer: null, at: (beside(instants(), update.at, -1) ?? instants()[0]).exact, event: null });
+        app.move({ ...demandAddress(update.leaf), node: update.node, tab: "path", layer: null, at: (beside(instants(), update.at, -1) ?? instants()[0]).exact, event: null });
       },
     }) : null;
     scene = { top: element("div", {}), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }), mapRoom: element("div", { class: "map-room" }) };
@@ -295,7 +295,8 @@ export function mount(host, app) {
     waits(false);
     const { failure, moment } = known, list = partsOf(failure);
     known.now = now;
-    known.update = failure.time?.last_updates.find(one => sameDemand(one.leaf, moment.path?.leaf)) ?? null;
+    const updates = failure.time?.last_updates.filter(one => sameDemand(one.leaf, moment.path?.leaf));
+    known.update = updates?.find(one => one.node === state.node) ?? updates?.[0] ?? null;
     keepFocus(host, () => {
       scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures());
       scene.phases.replaceChildren(phases(now));

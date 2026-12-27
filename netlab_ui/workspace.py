@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, contextmanager, nullcontext, suppress
@@ -60,8 +60,8 @@ MAX_OPENED_ROWS = 32
 _CANCELLED_INSPECTIONS = 32
 MAX_INPUTS = 64
 MAX_CAUSES = 256
-_CHECK_SECONDS = 300
-"""The most time for the simulator to check a question. The person can stop it."""
+_CHECK_SECONDS = 24 * 60 * 60
+"""The most time to check a question. A person sees the count and can stop it earlier."""
 BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
 MAX_SOLVE_SECONDS = 3600
@@ -559,6 +559,7 @@ class Workspace:
             MAX_BUILD_SECONDS if build_seconds is None else build_seconds
         )
         self._steps = StepBuild()
+        self._checked: Path | None = None
         self._rows_at_once = rows_at_once
         self._changed = RLock()
         self._progress = Condition()
@@ -3071,6 +3072,7 @@ class Workspace:
         inspection: object = None,
         background: bool = False,
         seconds: int | None = None,
+        counted: bool = False,
     ) -> dict:
         """Read a draft with its selected inputs, for the preview and for its pages."""
         request = _body(body, _DRAFT | required, _AUXILIARY | options)
@@ -3079,7 +3081,10 @@ class Workspace:
         if "row" in choices:
             _index(choices["row"])
         values: tuple = ({**choices, **self._draft_limits()},)
-        with self._reading(inspection, background=background) as stop:
+        with (
+            self._reading(inspection, background=background) as stop,
+            self._counting(values[0]) if counted else nullcontext(),
+        ):
             with self._changed:
                 project = self._project
                 entry = self._entry(request["id"], "model", "recipe")
@@ -3203,8 +3208,11 @@ class Workspace:
 
     def preview_file(self, body: object, *, inspection: object = None) -> dict:
         """Check a saved file as it is, also one that is too large for the editor."""
-        request = _body(body, {"id", "revision"}, _AUXILIARY)
-        with self._reading(inspection) as stop:
+        request = _body(body, {"id", "revision"}, _AUXILIARY | {"background"})
+        background = request.get("background", False)
+        if type(background) is not bool:
+            raise WorkspaceError("The background field must be true or false.")
+        with self._reading(inspection, background=background) as stop:
             with self._changed:
                 project = self._project
                 entry = self._entry(request["id"], "model", "recipe")
@@ -3349,7 +3357,10 @@ class Workspace:
         )
 
     def preview_over_time(self, body: object, *, inspection: object = None) -> dict:
-        """Say what a draft needs to follow one failure of a question over time."""
+        """Say what a draft needs to follow a question over time.
+
+        Without ``causes`` that is every failure of the question.
+        """
         return self._time_question("over_time", body, inspection)
 
     def check_over_time(self, body: object, *, inspection: object = None) -> dict:
@@ -3359,8 +3370,29 @@ class Workspace:
             body,
             inspection,
             background=True,
-            seconds=self._draft_seconds + _CHECK_SECONDS,
+            seconds=_CHECK_SECONDS,
+            counted=True,
         )
+
+    @contextmanager
+    def _counting(self, options: dict) -> Iterator[None]:
+        """Show the count of a check for as long as it holds the reader."""
+        with TemporaryDirectory(prefix="netlab-check-") as folder:
+            self._checked = Path(folder, "checked")
+            options["progress"] = str(self._checked)
+            try:
+                yield
+            finally:
+                self._checked = None
+
+    def checked_over_time(self, body: object) -> dict:
+        """How many failures the check that goes on has passed, and of how many."""
+        _body(body, set())
+        checked = runs = None  # No check goes on, or it has not begun to count.
+        if (counted := self._checked) is not None:
+            with suppress(FileNotFoundError):
+                checked, runs = map(int, counted.read_text("ascii").split())
+        return {"checked": checked, "runs": runs}
 
     def _time_question(
         self, operation: str, body: object, inspection: object, **limits: Any
@@ -3368,15 +3400,16 @@ class Workspace:
         if isinstance(body, dict):
             _text(body.get("question"))
             _text(body.get("name"))
-            _items(body.get("causes"), MAX_CAUSES)
+            if "causes" in body:
+                _items(body["causes"], MAX_CAUSES)
             if "record" in body:
                 reference = _body(body["record"], {"id", "revision"})
                 _text(reference["revision"], limit=128)
         return self._inspect_draft(
             body,
             operation,
-            frozenset({"record"}),
-            frozenset({"question", "causes", "name"}),
+            frozenset({"record", "causes"}),
+            frozenset({"question", "name"}),
             inspection=inspection,
             **limits,
         )

@@ -791,6 +791,7 @@ def _other_run(
             reason = demand_difference(first, second)
             if reason:
                 demand_reason = demand_reason or reason
+            if reason and first["demand"] is not None and second["demand"] is not None:
                 offers.append(
                     {
                         "row": name,

@@ -46,10 +46,12 @@ export function createTimeline({ course, healthy, drawn, unit, onTime, onPick, o
       svg("text", { class: "axis", x: 0, y: floor + 16 }, unit));
     const reach = svg("rect", { class: "reach", x: left, y: 0, width: width - left - right, height: floor + 22, tabindex: "0", role: "slider", "aria-label": text.when.title, "aria-valuemin": start, "aria-valuemax": end });
     root.append(reach);
-    if (shown.length) root.append(svg("text", { class: "axis", x: 0, y: first - 8 }, text.chart.last));
+    const overlap = course.last_updates_overlap ? text.chart.overlap : null;
+    if (shown.length) root.append(svg("text", { class: "axis", x: 0, y: first - 8 }, text.chart.last, ...overlap ? [svg("title", {}, overlap)] : []));
     shown.forEach((update, i) => {
       const from = first + i * row, tail = `${update.node}, ${time(update.when, unit)}, ${text.chart.demands(update.flows)}`;
-      const line = svg("g", { class: update === picked ? "update chosen" : "update", tabindex: "0", role: "button", "aria-label": tail },
+      const line = svg("g", { class: update === picked ? "update chosen" : "update", tabindex: "0", role: "button", "aria-label": tail, "aria-description": overlap },
+        svg("title", {}, overlap ? `${tail}. ${overlap}` : tail),
         svg("rect", { class: "row", x: 0, y: from, width, height: row }),
         ...update.steps.map(step => svg("rect", { class: `step ${lookOf[step.kind]}`, x: x(step.start), y: from + drop, width: Math.max(1.5, x(step.end) - x(step.start) - 1), height: 12 },
           svg("title", {}, `${text.steps[step.kind] ?? step.kind}, ${[step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")}: ${time(step.duration, unit)}`))),

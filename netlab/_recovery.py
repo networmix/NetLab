@@ -154,43 +154,54 @@ class Recovery:
         Shares describe the recorded split. Actual rates can also depend on
         whole traffic units, congestion and other traffic sharing these routes.
         """
+        return _Walks(self, at).walk(leaf)
+
+
+class _Walks:
+    """Walk many leaves at one instant, optionally retaining a router's old table."""
+
+    def __init__(self, recovery: Recovery, at: Quantity) -> None:
         from netlab_model import ask
 
         from ._view_moment import steps
         from .results import _without_capacity
 
-        self._check_instant(at)
-        run = self._run
+        recovery._check_instant(at)
+        run = recovery._run
         if run is None or run._rate_quantum is None:
             raise ValueError("Walking routes needs the recorded run and its quantum")
         model = run._owner_model
         request = ask(model, run._row["context"]["question"])
         nodes, demands = model.nodes.addresses, model.demands.addresses
+        meshes: dict[int, str | None] = {}
+        for index, row in enumerate(request.demands.rows):
+            policy = request.forwarding_models[request.demands.forwarding[index]]
+            mesh = None
+            if policy.mesh is not None:
+                assert request.controller is not None
+                mesh = f"{model.domains.addresses[request.controller.domain]}/{policy.mesh}"
+            meshes[int(row)] = mesh
+
         pairs = request.pairs
+        self._pairs: dict[tuple[str, int], tuple[str, str, str | None]] = {}
         for i in pairs.leaf_order:
             demand = int(pairs.demand[i])
-            if (demands[demand], int(pairs.expansion[i])) == leaf:
-                source, destination = (
+            leaf = demands[demand], int(pairs.expansion[i])
+            self._pairs.setdefault(
+                leaf,
+                (
                     nodes[int(pairs.source[i])],
                     nodes[int(pairs.target[i])],
-                )
-                break
-        else:
-            raise ValueError(f"No forwarding pair for leaf {leaf!r}")
-
-        demand_index = tuple(map(int, request.demands.rows)).index(demand)
-        policy = request.forwarding_models[request.demands.forwarding[demand_index]]
-        mesh = None
-        if policy.mesh is not None:
-            assert request.controller is not None
-            mesh = f"{model.domains.addresses[request.controller.domain]}/{policy.mesh}"
+                    meshes[demand],
+                ),
+            )
 
         state = steps(run)
         held = state[bisect_right(state, at.amount, key=lambda step: step.start) - 1]
-        closed = _without_capacity(
+        self._closed = _without_capacity(
             model, held.consequences, run._rate_quantum, held.capacities
         )
-        down = set(held.consequences["down"]["nodes"]) | set(
+        self._down = set(held.consequences["down"]["nodes"]) | set(
             held.consequences["drop"]["nodes"]
         )
         adjacent: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
@@ -204,47 +215,62 @@ class Recovery:
             adjacent[name, left].append(right)
             adjacent[name, right].append(left)
 
+        self._adjacent = adjacent
+        self._recovery = recovery
+        # Index only the changes. The initial tables are already indexed.
+        self._before: dict[tuple[str, str | None, str], Route] = {}
+        self._now: dict[tuple[str, str | None, str], tuple[Route, RoutingChange]] = {}
+        for change in recovery.changes:
+            if change.instant.amount > at.amount:
+                break
+            now = change.instant.amount == at.amount
+            for target, route in change.routes.items():
+                key = change.node, None, target
+                if now:
+                    self._now[key] = route, change
+                else:
+                    self._before[key] = route
+            for (mesh, target), route in change.mesh_routes.items():
+                key = change.node, mesh, target
+                if now:
+                    self._now[key] = route, change
+                else:
+                    self._before[key] = route
+
+        self.nodes = frozenset(node for node, _, _ in self._now)
+
+    def walk(
+        self,
+        leaf: tuple[str, int],
+        *,
+        without: frozenset[str] = frozenset(),
+        used: dict[str, RoutingChange] | None = None,
+    ) -> tuple[RecoveryPath, ...]:
+        if leaf not in self._pairs:
+            raise ValueError(f"No forwarding pair for leaf {leaf!r}")
+        source, destination, mesh = self._pairs[leaf]
+
+        def installed(node: str, domain: str | None, target: str) -> Route | None:
+            key = node, domain, target
+            if key in self._now:
+                route, change = self._now[key]
+                if used is not None:
+                    used[node] = change
+                if node not in without:
+                    return route
+            if key in self._before:
+                return self._before[key]
+            if domain is None:
+                return self._recovery.initial.get(node, {}).get(target)
+            return self._recovery.initial_mesh.get(node, {}).get((domain, target))
+
         def cross(node: str, link: str, receiver: str | None) -> str:
-            neighbors = adjacent.get((link, node), ())
+            neighbors = self._adjacent.get((link, node), ())
             if receiver is None and len(neighbors) == 1:
                 return neighbors[0]
             if receiver is None or receiver not in neighbors:
                 raise ValueError(f"Recovery route cannot cross {link!r} from {node!r}")
             return receiver
-
-        routes = (
-            {node: table.get(destination) for node, table in self.initial.items()}
-            if mesh is None
-            else {
-                node: table.get((mesh, destination))
-                for node, table in self.initial_mesh.items()
-            }
-        )
-        terminals = (
-            {node: table.get((mesh, node)) for node, table in self.initial_mesh.items()}
-            if mesh is not None
-            else {}
-        )
-        egress = (
-            {
-                node: set(route.tunnel_egress)
-                for node, table in self.initial.items()
-                if (route := table.get(node)) is not None
-            }
-            if mesh is not None
-            else {}
-        )
-        for change in self.changes:
-            if change.instant.amount > at.amount:
-                break
-            if mesh is None and destination in change.routes:
-                routes[change.node] = change.routes[destination]
-            if mesh is not None and (mesh, destination) in change.mesh_routes:
-                routes[change.node] = change.mesh_routes[mesh, destination]
-            if mesh is not None and (mesh, change.node) in change.mesh_routes:
-                terminals[change.node] = change.mesh_routes[mesh, change.node]
-            if mesh is not None and change.node in change.routes:
-                egress[change.node] = set(change.routes[change.node].tunnel_egress)
 
         found: list[RecoveryPath] = []
         pending: list[
@@ -253,8 +279,8 @@ class Recovery:
         while pending:
             path, links, visited, share = pending.pop()
             node = path[-1]
-            route = routes.get(node)
-            if node in down:
+            route = installed(node, mesh, destination)
+            if node in self._down:
                 found.append(RecoveryPath(path, links, share, "blackhole"))
             elif route is not None and route.protocol == "local":
                 found.append(RecoveryPath(path, links, share, "delivered"))
@@ -311,15 +337,16 @@ class Recovery:
                             link,
                             next((end for end in target if end != sender), None),
                         )
-                        if (link, sender, receiver) in closed:
+                        if (link, sender, receiver) in self._closed:
                             found.append(
                                 RecoveryPath(
                                     branch, wires + (link,), portion, "blackhole"
                                 )
                             )
                             break
-                        if tail is not None and (link, target) not in egress.get(
-                            sender, ()
+                        if tail is not None and (
+                            (egress := installed(sender, None, sender)) is None
+                            or (link, target) not in egress.tunnel_egress
                         ):
                             found.append(
                                 RecoveryPath(branch, wires, portion, "no_route")
@@ -331,7 +358,7 @@ class Recovery:
                         if tail is not None and branch[-1] != tail:
                             raise ValueError(f"Recovery tunnel did not reach {tail!r}")
                         if tail is not None:
-                            terminal = terminals.get(tail)
+                            terminal = installed(tail, mesh, tail)
                             if terminal is None or not terminal.decapsulates:
                                 found.append(
                                     RecoveryPath(branch, wires, portion, "no_route")

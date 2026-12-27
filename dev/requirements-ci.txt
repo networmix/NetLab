@@ -1,6 +1,6 @@
 # Source revisions for CI and local checks.
 netgraph-core @ git+https://github.com/networmix/NetGraph-Core.git@b7a388d611a71f987c8fb7413f98a674396c82bc
 netlab-model @ git+https://github.com/networmix/NetLab-Model.git@0ce106b8874cb4b02ef2757ef310cd9c94ff5bf9
-netlab-sim @ git+https://github.com/networmix/NetLab-Sim.git@0097cb83c54ad87f54e5822d3d01b5bb8b5c2825
+netlab-sim @ git+https://github.com/networmix/NetLab-Sim.git@13c150c85b407b7662c3fecaeb28db64621fc60d
 netlab-topogen @ git+https://github.com/networmix/NetLab-TopoGen.git@1d4ea7aa4c278647c98c65aed6f781d4462497ed
 ngraph @ git+https://github.com/networmix/NetGraph.git@e6727ccf6b2df3796abbec5a4b1f99089d32bbb9

@@ -29,6 +29,7 @@ from .jobs import (
     _plain,
     _prepare_model,
     _table_inputs,
+    _time_defaults,
 )
 from .metrics.campaign import (
     CAMPAIGN_FIELDS,
@@ -1200,7 +1201,9 @@ def _check_row(
         raise ValueError(
             f"{label} was run for another question selection than its planned row"
         )
-    time_outputs = _time_settings(_normalize_time_outputs(plan.time_outputs))
+    time_outputs = _time_settings(
+        _normalize_time_outputs(_time_defaults(plan, model).time_outputs)
+    )
     if (
         (row.workers is not None and settings.get("workers") != plan.workers)
         or settings.get("timeout") != plan.timeout

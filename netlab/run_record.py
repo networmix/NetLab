@@ -266,6 +266,16 @@ def _readable_issue(issue: object) -> bool:
             or (field == "names" and (not issue[field] or not all(issue[field])))
         ):
             return False
+    causes = issue.get("causes", [])
+    if not isinstance(causes, list) or not all(
+        isinstance(cause, dict)
+        and cause.keys() == {"failure", "effect", "element"}
+        and _input_name(cause["failure"])
+        and _input_name(cause["effect"])
+        and isinstance(cause["element"], dict)
+        for cause in causes
+    ):
+        return False
     if issue.get("missing_rule") is not None and not _input_name(issue["missing_rule"]):
         return False
     if ("applied" in issue) != ("requested" in issue) or issue.get(

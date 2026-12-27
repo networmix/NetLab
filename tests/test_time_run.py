@@ -23,6 +23,7 @@ from netlab import ModelJob, PublicationError, TimeSelection, read_run, run, run
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
 from netlab.results import Quantity, _read_time_settings, _time_settings, _time_study
+from netlab.views import screen_summary
 from tests.record_samples import answer_text, reusable, with_wheel_identities
 
 
@@ -430,29 +431,35 @@ def test_static_only_record_cannot_claim_time_outputs(two_nodes, tmp_path, setti
 
 
 @pytest.mark.parametrize(
-    ("choices", "timed_status"),
+    ("choices", "recorded", "timed_status"),
     [
-        (None, "answered"),
-        (TimeSelection(), "answered"),
-        (TimeSelection(delivery=True, tables_at=(4,)), "refused"),
+        (None, TimeSelection(delivery=True, recovery=True), "answered"),
+        (TimeSelection(), TimeSelection(), "answered"),
+        (
+            TimeSelection(delivery=True, tables_at=(4,)),
+            TimeSelection(delivery=True, tables_at=(4,)),
+            "refused",
+        ),
     ],
 )
 def test_completed_record_preserves_selected_time_choices(
-    two_nodes, sim, tmp_path, choices, timed_status
+    two_nodes, sim, tmp_path, choices, recorded, timed_status
 ):
     job = ModelJob(
         "mixed", two_nodes, tmp_path / "mixed.json", workers=1, time_outputs=choices
     )
     assert _publish(job, _run_job(job)).status == "completed"
     result = read_run(job.output)
-    assert result.time_outputs == choices
+    assert result.time_outputs == recorded
     assert result["static"].cases[0].delivered["gold"].amount == 2
     timed = result["timed"]
     assert timed.status == timed_status
     if timed_status == "answered":
         (study,) = timed.time_studies
         (observed,) = study.runs
-        assert observed.delivery is observed.tables_at is None
+        assert (observed.delivery is not None) == recorded.delivery
+        assert (observed.recovery is not None) == recorded.recovery
+        assert observed.tables_at is None
         assert result.provenance["time_captures"] == ()
     else:
         assert timed.issues[0]["rule"] == "invalid-time-run"
@@ -1097,6 +1104,12 @@ def test_stopped_time_answer_is_published_but_not_reusable(
         else Quantity(Fraction(loss), (reopened["timed"].rate_unit, "s"))
     )
     assert reopened["static"].cases[0].delivered["gold"].amount == 2
+    facts = screen_summary(reopened)["question_facts"]["timed"]
+    (shown,) = facts["readings"]
+    assert shown["basis"] == "first_incomplete" and not shown["complete"]
+    assert Fraction(shown["covered"][1]["exact"]) == covered_end
+    measured = shown["values"]["lost_volume"]
+    assert (None if measured is None else Fraction(measured["exact"])) == loss
     assert (
         reading.worst_loss
         is reading.weighted_loss
@@ -1140,7 +1153,7 @@ def test_sim_hint_runs_the_same_ungated_python_job(two_nodes, sim, tmp_path):
         "one_link",
         "  static  healthy 2 Gb/s",
         "  timed   lost 4 Gb, stable from 3 s",
-        "          lost for 2 s",
+        "          lost for 2 s, at most 2 Gb/s",
         f"  {path}",
     ]
     cli = json.loads(path.read_text())

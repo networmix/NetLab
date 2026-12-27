@@ -81,7 +81,11 @@ Coordinate = str | int | float | bool | None
 
 @dataclass(frozen=True)
 class ModelJob:
-    """One row to run: its name, its model or recipe, its settings and its record path."""
+    """One row to run: its name, model or recipe, settings and record path.
+
+    An ordinary model job keeps delivery and recovery for time questions by
+    default. Pass an empty TimeSelection to save only the loss readings.
+    """
 
     row: str
     model: ModelInput
@@ -102,7 +106,6 @@ class ModelJob:
     build_input_files: tuple[Mapping[str, object], ...] = ()
     time_seed: int | None = None
     max_rows: int | None = None
-    _default_time_outputs: bool = field(default=False, kw_only=True, repr=False)
     _read_refusal: tuple = field(default=(), kw_only=True, repr=False)
     _study: dict | None = field(default=None, kw_only=True, repr=False)
     _written_step_paths: Mapping[tuple[int, str], str] = field(
@@ -472,11 +475,20 @@ def _table_inputs(
 
 
 def _time_defaults(job: ModelJob, model: Model) -> ModelJob:
-    """Keep the ordinary command's time readings when it selects a time question."""
+    """Set the time readings of an ordinary job when it selects a time question."""
     from netlab_model import Refused
 
     from ._planned import run_order
     from .results import TimeSelection
+    from .study_file import declares_study
+
+    if (
+        job.time_outputs is not None
+        or job.build_steps
+        or declares_study(job)
+        or (job._inputs is not None and job._inputs.declared_study)
+    ):
+        return job
 
     names = (job.names,) if isinstance(job.names, str) else job.names
     try:
@@ -488,16 +500,7 @@ def _time_defaults(job: ModelJob, model: Model) -> ModelJob:
         kinds.value_at(int(row)) == "loss_over_time"
         for row in model.questions.rows(selected)
     ):
-        outputs = job.time_outputs or TimeSelection()
-        return replace(
-            job,
-            time_outputs=TimeSelection(
-                delivery=True,
-                recovery=True,
-                tables_at=outputs.tables_at,
-                loads=outputs.loads,
-            ),
-        )
+        return replace(job, time_outputs=TimeSelection(delivery=True, recovery=True))
     return job
 
 
@@ -599,8 +602,7 @@ def _run_job(
         provenance["tables"] = snapshots
         provenance["results_count"] = len(job.results)
         provenance["input_files"].extend(files)
-        if job._default_time_outputs:
-            job = _time_defaults(job, model)
+        job = _time_defaults(job, model)
         if previous is not None and (
             not job.build_steps or previous.build_packages is not None
         ):
@@ -1145,7 +1147,6 @@ def _normalize_job(
         start,
         job.output,
         recipe=job.recipe,
-        _default_time_outputs=job._default_time_outputs,
         _inputs=job._inputs,
         _study=deepcopy(job._study),
         _document=job._document,
