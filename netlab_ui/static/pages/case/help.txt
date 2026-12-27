@@ -20,6 +20,7 @@ Simulate adds a question over time about this failure to the model and runs it.
 1. If the model lacks a time of the simulation, enter it. A value without a note is an example. A note says that the value is from the model or that you have entered it. A value that you leave as it is stays as it is written in the model.
 2. Look at the changes to the model. The dialog lists every line that the file will lose or get.
 3. Choose Save and simulate. It is possible as soon as the simulator has accepted the question.
+- Convergence time in the dialog is an upper bound: the longest Failure detection, SPF delay and FIB update of the routers, added together. It is shown only if all of these times are known and nothing else delays the routes.
 - Undo restores the file. During a run it waits for the end of the run.
 - The question takes the libraries and results of that run. If one of them is not in the project, the dialog names it.
 - If an input has changed since the run, the dialog lists the differences before you start. Compare versions shows the text of both if the run kept it.

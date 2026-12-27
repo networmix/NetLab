@@ -18,7 +18,8 @@ A model describes a network and the questions about it. It is one YAML file, and
 - `Cmd+Z` or `Ctrl+Z`: undo. With Shift: redo.
 - `Cmd+S` or `Ctrl+S`: save.
 - `Enter`: accept the value of a field.
-- `Esc`: close a menu, a tooltip or a panel, or go one level up in the results.
+- `Tab`: go to the next control. On a page with a map the first one is Skip to the map. There `Tab` goes from element to element, and `Enter` opens the panel of one.
+- `Esc`: close a menu, a tooltip or a panel, or go one level up in the results. The focus returns to where you came from.
 - `←` and `→`: open the failure or the event before or after the one on the page, unless the focus is on a control.
 
 # Data on the map {data}
