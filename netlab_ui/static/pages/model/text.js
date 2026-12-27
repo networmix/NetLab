@@ -93,7 +93,7 @@ export const text = {
     follow: "Simulated time", repair: "Local repair", missing: n => `Link delay, ${count(n, "link")} without it`, own: (n, one) => `${count(n, one)} with another value`, go: "Use",
     admission: "Traffic that does not fit is dropped at the full link, so answers without time can change.", need: (label, above) => `${label}: enter a number${above ? " above zero" : " of zero or more"}.`,
   },
-  warnings: { title: "To check", count: n => `To check: ${n}`, tip: "Settings that NetLab takes but that look like a slip." },
+  warnings: { title: "To check", count: n => `To check: ${n}`, tip: "Settings that NetLab takes but that look like a slip.", position: (line, column) => `Line ${line}, column ${column}` },
   changes: {
     title: "Changes", tip: "What differs from the saved file.", none: "The model is the same.", fresh: "The saved file does not have this variant.", more: n => `and ${n.toLocaleString("en-US")} more`, unset: "not set",
     said: { added: "added", removed: "deleted" }, from: (before, after) => `${before} → ${after}`,

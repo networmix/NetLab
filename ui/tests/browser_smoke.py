@@ -735,6 +735,74 @@ def check_model_words(
     print("PASS words of the model page at 1280 and 390 px", flush=True)
 
 
+def check_model_warning_places(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "model-warning-places"
+    project.mkdir()
+    (project / "variant-places.yaml").write_text(
+        """\
+units: {rate: Gb/s}
+components:
+  Core: {capex: 10, attrs: {capacity: 200, ports: 2}}
+  SpineRouter: {capex: 10, attrs: {capacity: 200, ports: 2}}
+  Common: {power: 7, power_max: 6}
+network:
+  nodes:
+    A:
+      hardware: {component: Core}
+      attrs.role: $role_a
+    B:
+      hardware: {component: Core}
+      attrs.role: $role_b
+  links:
+    ab: {ends: [A, B], capacity: 100}
+domains: {transport: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
+demands: {flow: {source: A, destination: B, rate: $rate}}
+questions: {busy: {type: placement, demands: flow}}
+study:
+  vars:
+    design:
+      Alpha: {role_a: spine, role_b: leaf, rate: 110}
+      Beta: {role_a: leaf, role_b: spine, rate: 120}
+""",
+        encoding="utf-8",
+    )
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-warning-places-{width}",
+            project,
+            touch=width == 390,
+            address="/#/model?file=variant-places.yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            badge = button(page, re.compile(r"^To check: [45]$"))
+            expect(badge).to_have_text("To check: 5")
+            badge.click()
+            dialog = page.get_by_role("dialog", name="To check")
+            lines = dialog.get_by_role("listitem")
+            expect(lines).to_have_count(5)
+            expect(lines.filter(has_text="Component 'Common'")).to_contain_text(
+                "Alpha, Beta"
+            )
+            expect(lines.filter(has_text="110 Gb/s")).to_contain_text("Alpha")
+            expect(lines.filter(has_text="120 Gb/s")).to_contain_text("Beta")
+            names = lines.filter(has_text="Role spine uses Core")
+            expect(names).to_have_count(2)
+            expect(names.filter(has_text="Alpha")).to_contain_text(
+                "network.nodes.A.hardware"
+            )
+            expect(names.filter(has_text="Beta")).to_contain_text(
+                "network.nodes.B.hardware"
+            )
+            print(
+                f"PASS warning locations distinguish Alpha and Beta at {width} px",
+                flush=True,
+            )
+
+
 def check_model_frame(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -4152,6 +4220,7 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 SECTIONS = {
     "model-actions": check_model_actions,
     "model-words": check_model_words,
+    "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
     "model-frame": check_model_frame,
     "census-choice": check_census_choice,
