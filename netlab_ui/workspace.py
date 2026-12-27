@@ -50,8 +50,7 @@ from ._worker_limits import CENSUS_MEMORY, PROCESS_MEMORY
 from .errors import LINK_LOADS_SIZE_HINT, WorkspaceError
 
 if TYPE_CHECKING:
-    from netlab import ModelJob
-    from netlab.run_record import RunHeader
+    from netlab import ModelJob, RunHeader
 
     from ._inspection import RunReader
 
