@@ -121,8 +121,8 @@ def clean_error(error: Exception, token: str = "") -> str:
     return re.sub(r"https?://[^\s]+", "[URL]", message)[:3500]
 
 
-def cancelled_preview(response: Response) -> bool:
-    """The editor gave up this preview, or foreground work stopped a background row."""
+def cancelled_reading(response: Response) -> bool:
+    """The page left what it was reading, or foreground work stopped a background row."""
     return (
         urlsplit(response.url).path
         in {
@@ -131,6 +131,7 @@ def cancelled_preview(response: Response) -> bool:
             "/api/v1/preview/row",
             "/api/v1/preview/routes",
             "/api/v1/preview/over-time/check",
+            "/api/v1/source",
         }
         and response.status == 409
         and response.json()["error"]["code"] == "cancelled"
@@ -244,7 +245,7 @@ def workspace(
                     if (
                         status < 400
                         or (path, status) == ("/favicon.ico", 404)
-                        or cancelled_preview(response)
+                        or cancelled_reading(response)
                     ):
                         return
                     detail = ""
