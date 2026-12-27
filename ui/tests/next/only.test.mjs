@@ -9,8 +9,8 @@ import { Draft } from "../../../netlab_ui/static/next/editing/draft.js";
 import { readNames } from "../../../netlab_ui/static/next/editing/names.js";
 import { removal } from "../../../netlab_ui/static/next/editing/removal.js";
 import { renameRecord } from "../../../netlab_ui/static/next/editing/rename.js";
-import { addCable, routes, setRoute } from "../../../netlab_ui/static/next/editing/routes.js";
-import { accepted, compare } from "./netlab.mjs";
+import { addCable, setRoute } from "../../../netlab_ui/static/next/editing/routes.js";
+import { accepted, cableRoutes, compare } from "./netlab.mjs";
 import { only } from "./only.mjs";
 
 const folders = ["../../../netlab_ui/examples/", "models/"].map(one => new URL(one, import.meta.url));
@@ -99,11 +99,13 @@ for (const file of files) {
         await only(text, draft => { changes.capacity(draft, { path, capacity: 1.5 }); return (kind, address) => kind === "links" && own(kind, address); }, `capacity ${path.join("/")}`);
       }
       const link = view.links.find(one => one.path?.join("|") === path.join("|")), site = end => view.nodes.find(node => node.id === end)?.place;
-      const [first] = routes(view, site(link.a), site(link.b));
-      if (!first || path[0] !== "network") continue;
+      const source = site(link.a), destination = site(link.b);
+      if (path[0] !== "network" || !source || !destination || !view.cables.length) continue;
+      const [cables] = await cableRoutes(text, source, destination);
+      if (!cables) continue;
       await only(text, draft => {
         const before = new Set(Object.keys(draft.section("physical")));
-        setRoute(draft, { path, cables: first.cables });
+        setRoute(draft, { path, cables });
         const made = Object.keys(draft.section("physical")).filter(one => !before.has(one));
         return { refused: /delay|length/, meant: (kind, address) => kind === "links" ? own(kind, address) : made.includes(address) };
       }, `route ${path.join("/")}`);

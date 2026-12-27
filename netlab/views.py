@@ -259,7 +259,7 @@ def decode_settings(settings: object) -> dict:
         time = settings["time_outputs"]
         if time is not None and (
             not isinstance(time, Mapping)
-            or set(time) - {"loads"} != {"delivery", "tables_at"}
+            or set(time) - {"loads", "recovery"} != {"delivery", "tables_at"}
             or not isinstance(time["tables_at"], (list, tuple))
         ):
             raise ValueError(
@@ -271,6 +271,7 @@ def decode_settings(settings: object) -> dict:
             if time is None
             else TimeSelection(
                 delivery=time["delivery"],
+                recovery=time.get("recovery", False),
                 tables_at=[_decode_offset(value) for value in time["tables_at"]],
                 loads=tuple(loads) if isinstance(loads, list) else loads,
             )
@@ -326,6 +327,7 @@ def issues_view(issues: Iterable[Mapping]) -> list[dict]:
             issue,
             "rule",
             "message",
+            "args",
             "elements",
             "missing_rule",
             "names",
@@ -1463,6 +1465,25 @@ def preview_sites(
 
     sites = Graph(topology(model)).sites
     return _bounded({**sites.plain_view(demand, opened), "map": sites.map_view()})
+
+
+def cable_routes_view(model: Model, *, source: str, destination: str) -> dict:
+    """Show the cable alternatives as JSON, with a reading for each known length."""
+    from ._cable_routes import cable_routes
+
+    return {
+        "routes": [
+            {
+                "cables": route.cables,
+                "through": route.through,
+                "length": json_value(route.length),
+                "estimated": route.estimated,
+                "unknown": route.unknown,
+                "shared": route.shared,
+            }
+            for route in cable_routes(model, source, destination)
+        ]
+    }
 
 
 def questions_view(model: Model) -> list[dict]:

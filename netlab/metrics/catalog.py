@@ -109,6 +109,7 @@ _FACTS: dict[str, _Facts] = {
     ),
     "maintenance.mean_end": ("mean end of the work", "time", "lower"),
     "maintenance.mean_waited": ("mean waits of all tasks", "time", "lower"),
+    "maintenance.max_concurrent": ("maximum simultaneous tasks", "count", None),
     "health.mean_broken": ("mean unhealthy groups", "count", "lower"),
     "health.mean_unhealthy": ("mean time with an unhealthy group", "time", "lower"),
     "health.mean_drained": (

@@ -2,6 +2,7 @@
 // status line. It turns an address into a page and its state. See dev/ARCHITECTURE.md for what a page gives back.
 import { button, dialog, element, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
+import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
 import { readAddress, writeAddress } from "./address.js";
 import { text } from "./text.js";
@@ -166,8 +167,8 @@ export async function openFrame(root, { transport, files, pages }) {
   }
 
   function openFile(file) {
-    if (files.isResult(file)) go("results", { record: files.pathOf(file) });
-    else go("model", { file: files.pathOf(file) });
+    const target = fileAddress(file.kind, files.pathOf(file));
+    go(target.page, target.state);
   }
 
   async function openExample(id) {
@@ -216,5 +217,10 @@ export async function openFrame(root, { transport, files, pages }) {
   watchTips();
   root.append(header, notice, host, footer);
   if (files.project.startup_notice) say(files.project.startup_notice);
+  const launch = files.project.launch_file;
+  if (!location.hash && launch) {
+    const target = fileAddress(launch.kind, launch.name);
+    history.replaceState(null, "", writeAddress(target.page, target.state));
+  }
   await follow();
 }

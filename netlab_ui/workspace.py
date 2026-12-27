@@ -62,6 +62,7 @@ _PAGE = frozenset({"offset", "limit"})
 _OBJECT_OPTIONS = _PAGE | {"query", "sites", "route", "through"}
 _FACT_OPTIONS = _PAGE | {"focus"}
 _SECTION = frozenset({"section"})
+_ROUTE_ENDS = frozenset({"source", "destination"})
 
 
 def _unknown(what: str) -> WorkspaceError:
@@ -74,6 +75,20 @@ def _changed_run() -> WorkspaceError:
         code="conflict",
         status=409,
     )
+
+
+def _record_lookup_problem(
+    project: ProjectFiles, relative: Relative, error: WorkspaceError | OSError
+) -> dict:
+    path = str(project.path.joinpath(*relative))
+    code = getattr(error, "code", "record-read-failed")
+    if code == "not_found":
+        return dict(
+            reason="record-missing",
+            message=f"Record not found at {path}.",
+            args={"path": path},
+        )
+    return dict(reason=code, message=str(error), args={"path": path})
 
 
 class _ScreenSelectionChanged(WorkspaceError):
@@ -310,6 +325,7 @@ class _ScreenState:
     running: bool
     plan: str | None
     plan_receipts: dict[str, str | None] = field(default_factory=dict)
+    unavailable: dict[str, dict] = field(default_factory=dict)
 
     @property
     def identity(self) -> tuple[str, str | None, bool]:
@@ -559,6 +575,16 @@ class Workspace:
                     self._project.path
                     if self._single is None
                     else self._project.path.joinpath(*self._single.relative)
+                ),
+                **(
+                    {
+                        "launch_file": {
+                            "name": "/".join(self._single.relative),
+                            "kind": self._single.kind,
+                        }
+                    }
+                    if self._single is not None
+                    else {}
                 ),
                 "can_create_model": new_model_prefix is not None,
                 "new_model_prefix": new_model_prefix,
@@ -1000,12 +1026,20 @@ class Workspace:
                 readers=self._screen_readers,
             )
             if row["revision"] != entry.receipt:
-                raise WorkspaceError("The record does not match the plan receipt.")
+                raise WorkspaceError(
+                    "The record does not match the plan receipt.",
+                    code="record-foreign",
+                )
             if row["row"] != entry.name:
                 raise WorkspaceError(
-                    "Published row does not match the selected plan row."
+                    "Published row does not match the selected plan row.",
+                    code="record-foreign",
                 )
         except (WorkspaceError, OSError) as error:
+            args = {"path": str(entry.artifact.path)}
+            for issue in getattr(error, "issues", ()):
+                if isinstance(issue, dict):
+                    args.update(issue.get("args", {}))
             row = dict(
                 row=entry.name,
                 revision=None,
@@ -1016,6 +1050,7 @@ class Workspace:
                         rule=getattr(error, "code", "record"),
                         message=str(error),
                         places=[],
+                        args=args,
                     )
                 ],
                 warnings=[],
@@ -1126,7 +1161,10 @@ class Workspace:
                     current = self._collect_screen(
                         project, self._job, self._screen_plan
                     )
-                    if state.identity != current.identity:
+                    if (
+                        state.identity != current.identity
+                        or state.unavailable != current.unavailable
+                    ):
                         raise _ScreenSelectionChanged()
 
         with self._changed:
@@ -1171,6 +1209,10 @@ class Workspace:
                 self._screen_current = state
             if action == "study":
                 reply["plan"] = state.plan and {"sha256": state.plan}
+            if action == "table" and "missing" in reply:
+                for item in reply["missing"]:
+                    if item["reason"] != "solver-refused":
+                        item.update(state.unavailable.get(item["row"], {}))
             if action == "table" and request.get("include_axes") and "rows" in reply:
                 revisions = {
                     ref["record_revision"]
@@ -1307,6 +1349,7 @@ class Workspace:
         records = []
         plan = None
         plan_receipts = {}
+        unavailable = {}
         if screen_plan is not None:
             plan = screen_plan["sha256"]
             self._check_artifact(project, screen_plan["artifact"])
@@ -1315,11 +1358,18 @@ class Workspace:
             folder = screen_plan["artifact"].relative[:-1]
             for name, location, receipt, coordinates in screen_plan["records"]:
                 plan_receipts[name] = receipt
+                relative = (*folder, Path(location).name)
                 if receipt is None:
+                    unavailable[name] = dict(
+                        reason="record-not-published",
+                        message="The plan has no publication receipt for this record.",
+                        args={"path": str(project.path.joinpath(*relative))},
+                    )
                     continue
                 try:
-                    artifact = self._artifact(project, (*folder, Path(location).name))
-                except (WorkspaceError, OSError):
+                    artifact = self._artifact(project, relative)
+                except (WorkspaceError, OSError) as error:
+                    unavailable[name] = _record_lookup_problem(project, relative, error)
                     continue
                 entry = _ScreenRecord(name, artifact, receipt)
                 entries[entry] = coordinates
@@ -1354,7 +1404,10 @@ class Workspace:
             for row in opened:
                 try:
                     artifact = self._artifact(project, row.path)
-                except (WorkspaceError, OSError):
+                except (WorkspaceError, OSError) as error:
+                    unavailable[row.name] = _record_lookup_problem(
+                        project, row.path, error
+                    )
                     continue
                 if artifact.parent == row.parent:
                     entry = _ScreenRecord(
@@ -1406,10 +1459,21 @@ class Workspace:
         artifacts = {}
         for entry, coordinates in entries.items():
             row = self._screen_rows.get(entry)
-            if row is None:
-                continue
             artifact = entry.artifact
+            if row is None:
+                unavailable[entry.name] = dict(
+                    reason="record-reading",
+                    message="The published record is still being read.",
+                    args={"path": str(artifact.path)},
+                )
+                continue
             if row["revision"] is None:
+                issue = row["issues"][0]
+                unavailable[entry.name] = dict(
+                    reason=issue["rule"],
+                    message=issue["message"],
+                    args=issue["args"],
+                )
                 summaries[entry.name] = {
                     **row,
                     "coordinates": coordinates,
@@ -1444,6 +1508,7 @@ class Workspace:
             running,
             plan,
             plan_receipts,
+            unavailable,
         )
 
     def _check_screen_artifacts(
@@ -1578,7 +1643,7 @@ class Workspace:
         with self._reading(request.get("operation")) as stop:
             self._close_run_reader()
             with self._changed:
-                entry = self._entry(request["id"], "model", "recipe")
+                entry = self._entry(request["id"], "model", "recipe", "input")
                 project = self._project
                 artifact = self._artifact(project, entry.relative)
                 # The worker needs the HTTP envelope size. Both digests have fixed widths.
@@ -1738,6 +1803,9 @@ class Workspace:
         choices = _options(request, required | options)
         if "row" in choices:
             _index(choices["row"])
+        if operation == "preview_cable_routes":
+            for name in _ROUTE_ENDS:
+                _text(choices[name])
         values: tuple = ({**choices, "build_timeout": self._draft_seconds},)
         with self._reading(inspection) as stop:
             with self._changed:
@@ -1817,6 +1885,15 @@ class Workspace:
     def preview_facts(self, body: object) -> dict:
         return self._inspect_draft(
             body, "preview_facts", _FACT_OPTIONS | {"row"}, _SECTION
+        )
+
+    def preview_cable_routes(self, body: object, *, inspection: object = None) -> dict:
+        return self._inspect_draft(
+            body,
+            "preview_cable_routes",
+            frozenset({"row"}),
+            _ROUTE_ENDS,
+            inspection=inspection,
         )
 
     def _creation_entry(self, request: dict, kind: str) -> _Entry:
@@ -1902,7 +1979,7 @@ class Workspace:
             return inspect(
                 "import_list",
                 _source_bytes(request["text"]),
-                _text(request.get("format", "text")),
+                _text(request["format"]) if "format" in request else None,
                 closing=self._closing,
             )
         except WorkspaceError as error:

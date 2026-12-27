@@ -1338,7 +1338,11 @@ def test_deadline_is_per_task_and_other_row_publishes(
     late = _read(out / "a-late.run.json")
     stage = "Build" if command == "build" else "Row"
     assert late["issues"] == [
-        {"rule": "timeout", "message": f"{stage} exceeded its 10 s limit"}
+        {
+            "rule": "timeout",
+            "message": f"{stage} exceeded its 10 s limit",
+            "args": {"step": stage, "seconds": 10},
+        }
     ]
     assert late["status"] == "timeout"
     assert late["settings"]["timeout"] == 10

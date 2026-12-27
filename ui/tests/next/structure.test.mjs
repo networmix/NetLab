@@ -8,8 +8,8 @@ import {
 import { Draft } from "../../../netlab_ui/static/next/editing/draft.js";
 import { removal } from "../../../netlab_ui/static/next/editing/removal.js";
 import { changeLabel } from "../../../netlab_ui/static/next/editing/text.js";
-import { addCable, parts, routes, setRoute } from "../../../netlab_ui/static/next/editing/routes.js";
-import { accepted, model } from "./netlab.mjs";
+import { addCable, parts, setRoute } from "../../../netlab_ui/static/next/editing/routes.js";
+import { accepted, cableRoutes, model } from "./netlab.mjs";
 
 async function three() {
   const draft = new Draft("");
@@ -27,7 +27,8 @@ test("cables, a route over two of them, and back", async () => {
   addCable(draft, { a: "Boston", b: "New-York", length: 306 });
   addCable(draft, { a: "New-York", b: "Chicago", length: 1145, unit: "km" });
   let view = await accepted(draft.text);
-  const route = ["boston-new-york", "new-york-chicago"];
+  const [route] = await cableRoutes(draft.text, "Boston", "Chicago");
+  assert.deepEqual(route, ["boston-new-york", "new-york-chicago"]);
   const link = view.links.find(one => one.id === "mit-uic");
   setRoute(draft, { path: link.path, cables: route });
   view = await accepted(draft.text);
@@ -128,13 +129,4 @@ test("removing a part of a copy takes the numbers stated for it", async () => {
   removal(draft, view, [["blueprints", "Site", "links", "out"]]).remove();
   assert.ok(!draft.text.includes("out.capacity"), draft.text);
   await accepted(draft.text);
-});
-
-test("routes over cables: known lengths first, and an unknown one is not a short one", () => {
-  const cable = (id, a, b, length = null) => ({ id, ends: [a, b], segments: [], length });
-  const view = { cables: [cable("ab", "A", "B", 100), cable("bc", "B", "C", 200), cable("ac", "A", "C"), cable("ad", "A", "D", 50)] };
-  assert.deepEqual(routes(view, "A", "C"), [
-    { cables: ["ab", "bc"], through: ["B"], length: 300 }, { cables: ["ac"], through: [], length: null }]);
-  assert.deepEqual(routes(view, "D", "E"), []);
-  assert.deepEqual(routes(view, "D", "C")[0], { cables: ["ad", "ab", "bc"], through: ["A", "B"], length: 350 });
 });

@@ -66,6 +66,7 @@ _POST_ROUTES = {
     "/api/v1/preview/objects": "preview_objects",
     "/api/v1/preview/facts": "preview_facts",
     "/api/v1/preview/sites": "preview_sites",
+    "/api/v1/preview/routes": "preview_cable_routes",
     "/api/v1/save": "save",
     "/api/v1/upload": "upload",
     "/api/v1/import-list": "import_list",
@@ -76,6 +77,7 @@ _EDITOR_ROUTES = {
     "/api/v1/preview/objects",
     "/api/v1/preview/facts",
     "/api/v1/preview/sites",
+    "/api/v1/preview/routes",
     "/api/v1/save",
     "/api/v1/import-list",
 }
@@ -415,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
                 else _BODY_LIMIT
             )
             body = self._body(limit, editor=editor)
-            if action == "preview":
+            if action in {"preview", "preview_cable_routes"}:
                 inspections = self.headers.get_all("X-NetLab-Inspection", [])
                 if len(inspections) > 1:
                     raise WorkspaceError("Expected a single inspection ID")

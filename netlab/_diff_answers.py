@@ -420,6 +420,8 @@ def _work_readings(study: TimeStudy) -> Object:
     return {
         f"{name}.{part}": _exact(value, "times" if part == "mean_interrupted" else unit)
         if isinstance(value := getattr(readings, part), Fraction)
+        else _exact(Fraction(value))
+        if type(value) is int
         else json_value(value)
         for name, unit, readings in found
         for part in type(readings).__annotations__

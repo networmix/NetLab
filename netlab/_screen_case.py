@@ -15,7 +15,6 @@ from ._screen_data import (
     Reading,
     screen_source_fact,
     source_view,
-    time_causes,
 )
 from ._screen_groups import (
     FailureGroups,
@@ -34,6 +33,7 @@ from ._screen_time import (
     time_tracks,
     timeline_facts,
 )
+from ._time_failures import time_causes
 from ._view_moment import steps
 from ._view_summary import _part_text
 from .results import (
