@@ -1526,11 +1526,16 @@ class Workspace:
                 "limit",
                 "offset",
                 "work_offset",
+                "breakdown_offset",
+                "by",
+                "participant",
                 "pixels",
             },
         ).copy()
-        for key in {"question", "revision", "start", "end"} & request.keys():
+        for key in {"question", "revision", "start", "end", "by"} & request.keys():
             _text(request[key], limit=256)
+        if "participant" in request:
+            _text(request["participant"], limit=2048)
         with self._changed:
             project = self._project
             entry = self._entry(_text(request.pop("id")), "run")

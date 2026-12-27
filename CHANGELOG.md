@@ -11,6 +11,9 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Changed
 
+- **Run**. Read the loss chart and event volumes over whole convergence periods.
+  The breakdown by failed elements, AS, nodes or demands follows the time selection.
+  Select a participant to focus the chart and event volumes on its traffic.
 - A time selection can keep the changes to forwarding tables and their recovery
   steps with `TimeSelection(recovery=True)`. The record checks this evidence
   when read.

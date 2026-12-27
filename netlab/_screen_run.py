@@ -2,20 +2,25 @@
 
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from itertools import pairwise
+from json import JSONDecodeError, loads
 from math import ceil, floor
 
 from netlab_model import Model
 
+from ._losses import LossKey, losses
 from ._run_course import TrafficPeriod, _loss_integral
 from ._screen_data import Object
 from ._screen_study import ScreenConflict
 from ._screen_time import _event_text, _Phase, _reason_text, phase_reader
+from ._time_losses import time_losses
 from ._time_work import work_concurrency
 from .results import Quantity, Run, TimeRun
 from .views import json_value
+
+_BREAKDOWNS: tuple[LossKey, ...] = ("element", "as", "node", "demand")
 
 
 def _index(value: int | None, size: int, name: str) -> int:
@@ -149,6 +154,89 @@ def _periods(
     ]
 
 
+def _selected_traffic(
+    run: TimeRun, by: LossKey, participant: object, start: Fraction, end: Fraction
+) -> tuple[TrafficPeriod, ...]:
+    traffic: list[TrafficPeriod] = []
+
+    def collect(
+        left: Fraction,
+        right: Fraction,
+        offered: Fraction,
+        reasons: Mapping[str, Fraction],
+    ) -> None:
+        unit = run.rate_unit
+        traffic.append(
+            TrafficPeriod(
+                Quantity(left, run.time_unit),
+                Quantity(right, run.time_unit),
+                Quantity(offered, unit),
+                Quantity(offered - sum(reasons.values(), Fraction()), unit),
+                Quantity(Fraction(0), unit),
+                {name: Quantity(value, unit) for name, value in reasons.items()},
+            )
+        )
+
+    time_losses(
+        run, "reason", {by: participant}, Fraction(0), (start, end), reading=collect
+    )
+    return tuple(traffic)
+
+
+def _scoped_periods(
+    periods: list[Object], traffic: tuple[TrafficPeriod, ...], run: TimeRun
+) -> None:
+    total = _loss_integral(traffic)
+    unit = run.rate_unit, run.time_unit
+    for row in periods:
+        before, after = total(row["start"].amount)[0], total(row["end"].amount)[0]
+        row["lost"] = Quantity(after - before, unit)
+        if row.get("settled") is not None:
+            settled = total(row["settled"].amount)[0]
+            row["during"] = Quantity(settled - before, unit)
+            row["after"] = Quantity(after - settled, unit)
+
+
+def _breakdown(
+    run: TimeRun,
+    model: Model,
+    by: LossKey,
+    participant: object,
+    enabled: bool,
+    start: Fraction,
+    end: Fraction,
+    offset: int,
+    limit: int,
+) -> Object:
+    table = model.tables()["nodes"]
+    asns = {table.value("asn", index) for index in range(len(table))} - {None}
+    options = [key for key in _BREAKDOWNS if key != "as" or len(asns) > 1]
+    if by not in options:
+        raise ValueError("Choose a loss breakdown available in this run")
+    result = losses(run, by=by, within=(start, end))
+    rows = result.rows
+    return {
+        "options": options,
+        "by": by,
+        **({"participant": participant} if enabled else {}),
+        "unknown": result.unknown if by == "element" else None,
+        "no_failure": result.no_failure if by == "element" else None,
+        "total": len(rows),
+        "previous": max(0, offset - limit) if offset else None,
+        "next": offset + limit if offset + limit < len(rows) else None,
+        "rows": [
+            {
+                "key": row.key,
+                "lost": row.lost,
+                "alone": row.alone,
+                "worst": row.worst,
+                "worst_lost": row.worst_lost,
+            }
+            for row in rows[offset : offset + limit]
+        ],
+    }
+
+
 def _work(
     run: TimeRun, offset: int, limit: int, model: Model, action: _Phase
 ) -> Object:
@@ -250,6 +338,9 @@ def time_run_view(
     end: str | None = None,
     offset: int = 0,
     work_offset: int = 0,
+    breakdown_offset: int = 0,
+    by: LossKey = "element",
+    participant: str | None = None,
     limit: int = 50,
     pixels: int = 360,
 ) -> Object:
@@ -265,7 +356,17 @@ def time_run_view(
         or not 1 <= pixels <= 1200
     ):
         raise ValueError("Choose a bounded page and a bounded chart width")
-    offset, work_offset = _offset(offset), _offset(work_offset)
+    offset, work_offset, breakdown_offset = map(
+        _offset, (offset, work_offset, breakdown_offset)
+    )
+    if by not in _BREAKDOWNS:
+        raise ValueError("Choose a loss breakdown available in this run")
+    try:
+        selected = loads(participant) if participant is not None else None
+    except JSONDecodeError as error:
+        raise ValueError(
+            "Choose an exact participant from the loss breakdown"
+        ) from error
     questions = [
         key
         for key, answer in record.items()
@@ -304,6 +405,22 @@ def time_run_view(
     ]
     if window:
         left, right = window[0]["start"].amount, window[-1]["end"].amount
+    breakdown = None
+    if measurement is not None and left < right:
+        breakdown = _breakdown(
+            chosen,
+            record.model,
+            by,
+            selected,
+            participant is not None,
+            left,
+            right,
+            breakdown_offset,
+            limit,
+        )
+        if participant is not None:
+            traffic = _selected_traffic(chosen, by, selected, left, right)
+            _scoped_periods(window, traffic, chosen)
     page = window[offset : offset + limit]
     for period in page:
         events = []
@@ -339,6 +456,7 @@ def time_run_view(
             "end": Quantity(right, chosen.time_unit),
             "traffic_saved": measurement is not None,
             "chart": _chart(traffic, left, right, pixels, chosen),
+            "breakdown": breakdown,
             "events": {
                 "count": sum(len(item["events"]) for item in window),
                 "convergence": converged,

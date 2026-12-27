@@ -8,6 +8,11 @@ export const text = {
   range: "Time range", from: "From", to: "To", zoom: "Show interval", reset: "Show whole run",
   drag: "Drag over the graph or enter a time range.", causes: "Loss by cause",
   cause: { capacity: "Congestion", no_route: "No route", path: "No route", loop: "Micro-loop", down: "Blackhole", drop: "Drop" },
+  participantLoss: "Loss by participant", groupLoss: "Break down by",
+  breakdown: { element: "Failures", as: "AS", node: "Nodes", demand: "Demands" },
+  alone: "Sole cause", worst: "Period with greatest loss", wholeSelection: "All traffic",
+  unknown: "Loss with unknown participants", noFailure: "Loss without a failed element",
+  noParticipantLoss: "No loss attributed in this interval.",
   time: "Time", events: "Events", eventTable: "Events over time",
   during: "During convergence", after: "After convergence", lost: "Lost volume",
   periods: (events, periods, convergence) =>

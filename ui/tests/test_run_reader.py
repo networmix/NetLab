@@ -175,6 +175,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
         content_sha256="ab",
         coordinates={"cap": 8},
         input_files=(source,),
+        values=lambda: (),
     )
     identity = {
         "kind": "study",
@@ -185,6 +186,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     extract_identity = Mock(return_value=identity)
     explorer = Mock()
     explorer.case_screen.return_value = {"label": "a"}
+    explorer.time_screen.return_value = {"label": "run"}
     opened = Mock(return_value=run)
     constructor = Mock(return_value=explorer)
     steps.attach_mock(opened, "read_run")
@@ -196,6 +198,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     receive, send = MagicMock(), MagicMock()
     receive.recv_bytes.side_effect = [
         b'{"ref":{"case_index":19900}}',
+        b'{"time_run":{"question":"timed"}}',
         b'{"ref":{"case_index":0}}',
         EOFError(),
     ]
@@ -214,6 +217,7 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
     assert explorer.case_screen.call_args_list == [
         call({"ref": {"case_index": index}}) for index in (19900, 0)
     ]
+    explorer.time_screen.assert_called_once_with(question="timed")
     summary = {
         "row": "checked",
         "status": "completed",
@@ -221,10 +225,12 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
         "coordinates": {"cap": 8},
         "source": source,
         "identity": identity,
+        "timed": False,
     }
     assert [json.loads(call.args[0]) for call in send.send_bytes.call_args_list] == [
         {"value": summary},
         {"value": {"label": "a"}},
+        {"value": {"label": "run"}},
         {"value": {"label": "a"}},
     ]
 

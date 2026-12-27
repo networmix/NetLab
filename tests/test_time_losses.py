@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 from fractions import Fraction
+from json import dumps
 
 import pytest
 
 import netlab
+from netlab.views import RunExplorer
 
 
 def _document(*, independent=False, left_rate=8):
@@ -116,6 +118,41 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
         1,
         2,
     )
+
+
+def test_time_screen_uses_attributed_traffic_for_chart_and_event_totals(tmp_path):
+    run = _run(tmp_path, _document())
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    whole = explorer.time_screen()
+    assert whole["chart"]["volume"]["exact"] == "48/1"
+    assert {
+        (row["lost"]["exact"], row["alone"]["exact"])
+        for row in whole["breakdown"]["rows"]
+    } == {("32/1", "16/1")}
+    assert len(whole["breakdown"]["rows"]) == 2
+    key = next(
+        row.key
+        for row in netlab.losses(run, by="element").rows
+        if row.key["link"] == "a"
+    )
+    participant = dumps(dict(key))
+    selected = explorer.time_screen(participant=participant)
+    assert selected["breakdown"]["participant"] == dict(key)
+    assert selected["chart"]["volume"]["exact"] == "32/1"
+    assert (
+        sum(Fraction(row["lost"]["exact"]) for row in selected["events"]["rows"]) == 32
+    )
+    for row in selected["events"]["rows"]:
+        assert Fraction(row["during"]["exact"]) + Fraction(
+            row["after"]["exact"]
+        ) == Fraction(row["lost"]["exact"])
+    later = explorer.time_screen(participant=participant, start="5", end="7")
+    assert (
+        later["chart"]["volume"]["exact"]
+        == later["events"]["rows"][0]["lost"]["exact"]
+        == "0/1"
+    )
+    assert explorer.time_screen(by="demand")["breakdown"]["rows"][0]["key"] == "new"
 
 
 @pytest.mark.parametrize(

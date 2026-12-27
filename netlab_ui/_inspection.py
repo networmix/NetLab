@@ -526,7 +526,7 @@ def _warm_inspect(pipe: Connection, memory: int) -> None:
             gc.collect()
 
 
-def _record_view(explorer: Any, options: dict) -> dict:
+def _case_view(explorer: Any, options: dict) -> dict:
     from netlab.views import ScreenConflict
 
     try:
@@ -548,7 +548,9 @@ def _record_header(run: Any) -> dict:
         "coordinates": run.coordinates,
         "source": screen_source_fact(run),
         "identity": screen_record_identity(run),
-        "timed": any(study.runs for answer in run.values() for study in answer.time_studies),
+        "timed": any(
+            study.runs for answer in run.values() for study in answer.time_studies
+        ),
     }
 
 
@@ -585,3 +587,445 @@ def _read_record(
             gc.freeze()
             explorer = views.RunExplorer(run)
             row = _record_header(run)
+            return row if revision is None else {**row, "_file_sha256": revision}
+
+        if not _send_result(send, open_record, memory=memory):
+            return
+        while True:
+            try:
+                options = json.loads(receive.recv_bytes(_MAX_COMMAND_BYTES))
+            except EOFError:
+                return
+            _send_result(
+                send,
+                partial(_case_view, explorer, options),
+                memory=memory,
+            )
+
+
+def _check_closing(closing: Callable[[], bool]) -> None:
+    if closing():
+        raise WorkspaceError("The workspace is closing.", code="closed", status=503)
+
+
+def _view_timeout(seconds: float) -> WorkspaceError:
+    return WorkspaceError(
+        f"The checked view exceeded its {seconds:g} s deadline.",
+        code="timeout",
+        status=503,
+    )
+
+
+def _receive_reply(
+    receive: Connection,
+    process: BaseProcess,
+    *,
+    closing: Callable[[], bool],
+    memory: int,
+    deadline: float,
+    seconds: float,
+    command: tuple[Connection, bytes] | None = None,
+    limit: int | None = MAX_VIEW_BYTES,
+) -> dict:
+    frame: bytes | None = None
+    finished = Event()
+
+    def exchange() -> None:
+        nonlocal frame
+        try:
+            if command is not None:
+                send, payload = command
+                send.send_bytes(payload)
+            frame = receive.recv_bytes(limit)
+        except (EOFError, OSError):
+            pass
+        finally:
+            finished.set()
+
+    # Readiness can signal a partial frame. Supervise the complete transfer.
+    transfer = Thread(target=exchange)
+    transfer.start()
+    try:
+        while True:
+            _check_closing(closing)
+            check_worker(process.pid, memory)
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise _view_timeout(seconds)
+            if finished.is_set():
+                break
+            finished.wait(min(remaining, 0.1))
+        if frame is None:
+            raise WorkspaceError(
+                "Reading the file stopped unexpectedly. Try again.",
+                code="failed",
+                status=500,
+            )
+        return json.loads(frame)
+    except BaseException:
+        # Closing the child's end also unblocks a partial-frame read or write.
+        stop_worker(process)
+        raise
+    finally:
+        transfer.join()
+
+
+def _result(reply: dict, sources: dict[Path, Path] | None) -> dict:
+    if "error" in reply:
+        message, code, issues, status = reply["error"]
+        for staged, original in (sources or {}).items():
+            message = message.replace(str(staged), str(original))
+        raise WorkspaceError(message, code=code, issues=issues, status=status)
+    return reply["value"]
+
+
+class RunReader:
+    """Keep one checked run open in a child process that answers requests about it."""
+
+    def __init__(self, *, closing: Event, memory: int = PROCESS_MEMORY) -> None:
+        self._closing = closing
+        self._memory = memory
+        self._closed = Event()
+        self._lock = Lock()
+        self._session: tuple[BaseProcess, Connection, Connection] | None = None
+        self._sources: dict[Path, Path] | None = None
+        self._subject: Artifact | Path | None = None
+
+    def _stopping(self) -> bool:
+        return self._closing.is_set() or self._closed.is_set()
+
+    def alive(self) -> bool:
+        with self._lock:
+            return self._session is not None and self._session[0].is_alive()
+
+    def open(
+        self,
+        staged_path: Path | Artifact,
+        *,
+        source: Path,
+        cancel: Callable[[], bool] | None = None,
+        expected: str | None = None,
+    ) -> dict:
+        if isinstance(staged_path, Artifact):
+            with TemporaryDirectory(prefix="netlab-view-") as staging:
+                target = Path(staging) / staged_path.path.name
+                return self._open(
+                    (staged_path, target, expected), target, source, cancel
+                )
+        return self._open(staged_path, staged_path, source, cancel)
+
+    def _open(
+        self,
+        argument: Path | tuple[Artifact, Path, str | None],
+        path: Path,
+        source: Path,
+        cancel: Callable[[], bool] | None,
+    ) -> dict:
+        with self._lock:
+            _check_closing(self._stopping)
+            if self._session is not None:
+                raise WorkspaceError("A run is already open.")
+            context = get_context("spawn")
+            commands, send = context.Pipe(duplex=False)
+            receive, replies = context.Pipe(duplex=False)
+            process = context.Process(
+                target=_read_record, args=(commands, replies, argument, self._memory)
+            )
+            deadline = monotonic() + _RUN_OPEN_SECONDS
+            with commands, replies:
+                try:
+                    process.start()
+                except BaseException:
+                    send.close()
+                    receive.close()
+                    raise
+            self._session = process, send, receive
+            self._sources = {path: source}
+            self._subject = argument[0] if isinstance(argument, tuple) else source
+            try:
+                return self._request(deadline, _RUN_OPEN_SECONDS, cancel=cancel)
+            except BaseException:
+                self._dispose()
+                raise
+
+    def case(self, options: dict, *, cancel: Callable[[], bool] | None = None) -> dict:
+        payload = _encode(options)
+        seconds = (
+            _RUN_DELAY_SECONDS if options.get("loads") is True else INSPECTION_SECONDS
+        )
+        with self._lock:
+            if len(payload) > _MAX_COMMAND_BYTES:
+                error = WorkspaceError(
+                    f"The view request exceeds its {_MAX_COMMAND_BYTES}-byte limit.",
+                    code="too_large",
+                    status=413,
+                )
+                raise _artifact_error(error, self._subject)
+            return self._request(monotonic() + seconds, seconds, payload, cancel=cancel)
+
+    def time_run(
+        self, options: dict, *, cancel: Callable[[], bool] | None = None
+    ) -> dict:
+        return self.case({"time_run": options}, cancel=cancel)
+
+    def _request(
+        self,
+        deadline: float,
+        seconds: float,
+        payload: bytes | None = None,
+        *,
+        cancel: Callable[[], bool] | None = None,
+    ) -> dict:
+        def stopping() -> bool:
+            if cancel is not None and cancel():
+                raise WorkspaceError(
+                    "The operation was cancelled.", code="cancelled", status=409
+                )
+            return self._stopping()
+
+        _check_closing(self._stopping)
+        if self._session is None:
+            raise WorkspaceError(
+                "The run reader has closed.", code="closed", status=503
+            )
+        process, send, receive = self._session
+        try:
+            reply = _receive_reply(
+                receive,
+                process,
+                closing=stopping,
+                memory=self._memory,
+                deadline=deadline,
+                seconds=seconds,
+                command=None if payload is None else (send, payload),
+            )
+        except BaseException as error:
+            self._dispose()
+            if isinstance(error, WorkspaceError):
+                updated = _artifact_error(error, self._subject)
+                if updated is not error:
+                    raise updated from error
+            raise
+        try:
+            return _result(reply, self._sources)
+        except WorkspaceError as error:
+            if error.status >= 500:
+                self._dispose()
+            updated = _artifact_error(error, self._subject)
+            if updated is error:
+                raise
+            raise updated from error
+
+    def _dispose(self) -> None:
+        if self._session is not None:
+            process, send, receive = self._session
+            self._session = None
+            send.close()
+            receive.close()
+            stop_worker(process)
+            process.join()
+            process.close()
+
+    def close(self) -> None:
+        self._closed.set()
+        with self._lock:
+            self._dispose()
+
+
+class _WarmReader:
+    def __init__(self, memory: int) -> None:
+        self.memory = memory
+        context = get_context("spawn")
+        self.pipe, child = context.Pipe()
+        self.process = context.Process(target=_warm_inspect, args=(child, memory))
+        with child:
+            try:
+                self.process.start()
+            except BaseException:
+                self.pipe.close()
+                self.process.close()
+                raise
+
+    def close(self) -> None:
+        self.pipe.close()
+        stop_worker(self.process)
+        self.process.close()
+
+
+class ScreenReaders:
+    """Bounded, workspace-owned workers for independent study requests."""
+
+    def __init__(self, workers: int) -> None:
+        self._workers = workers
+        self._changed = Condition()
+        self._idle: list[_WarmReader] = []
+        self._active = 0
+        self._closed = False
+
+    def exchange(
+        self,
+        operation: str,
+        values: tuple,
+        staging: str,
+        *,
+        closing: Callable[[], bool],
+        memory: int,
+        seconds: float,
+    ) -> dict:
+        deadline = monotonic() + seconds
+
+        def stopping() -> bool:
+            return self._closed or closing()
+
+        with self._changed:
+            while True:
+                _check_closing(stopping)
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise _view_timeout(seconds)
+                if self._active < self._workers:
+                    break
+                self._changed.wait(min(remaining, 0.1))
+            self._active += 1
+            index = next(
+                (i for i, reader in enumerate(self._idle) if reader.memory == memory),
+                None,
+            )
+            if index is None and self._active + len(self._idle) > self._workers:
+                index = 0
+            reader = self._idle.pop(index) if index is not None else None
+
+        keep = False
+        try:
+            if reader is not None and (
+                reader.memory != memory or not reader.process.is_alive()
+            ):
+                reader.close()
+                reader = None
+            if reader is None:
+                reader = _WarmReader(memory)
+            reply = _receive_reply(
+                reader.pipe,
+                reader.process,
+                closing=stopping,
+                memory=memory,
+                deadline=deadline,
+                seconds=seconds,
+                command=(reader.pipe, pickle.dumps((operation, values, staging))),
+                limit=_inspection_limit(operation, values),
+            )
+            error = reply.get("error")
+            # Refused inputs leave the process usable. Memory and internal
+            # errors can leave both native and Python state behind.
+            keep = error is None or error[-1] in (400, 409)
+            if keep:
+                try:
+                    check_worker(reader.process.pid, min(memory, _IDLE_READER_MEMORY))
+                except WorkspaceError:
+                    keep = False
+            return reply
+        finally:
+            with self._changed:
+                if reader is not None:
+                    if keep and not self._closed:
+                        self._idle.append(reader)
+                    else:
+                        reader.close()
+                self._active -= 1
+                self._changed.notify_all()
+
+    def close(self) -> None:
+        with self._changed:
+            self._closed = True
+            for reader in self._idle:
+                reader.close()
+            self._idle.clear()
+            self._changed.notify_all()
+            self._changed.wait_for(lambda: self._active == 0)
+
+
+def inspect(
+    operation: str,
+    *values: Any,
+    sources: dict[Path, Path] | None = None,
+    source: Path | None = None,
+    closing: Event | None = None,
+    cancel: Event | None = None,
+    memory: int = PROCESS_MEMORY,
+    seconds: int = INSPECTION_SECONDS,
+    readers: ScreenReaders | None = None,
+) -> dict:
+    def stopping() -> bool:
+        if cancel is not None and cancel.is_set():
+            raise WorkspaceError(
+                "The operation was cancelled.", code="cancelled", status=409
+            )
+        return closing is not None and closing.is_set()
+
+    artifact = values[0] if values and isinstance(values[0], Artifact) else None
+    try:
+        _check_closing(stopping)
+        with TemporaryDirectory(prefix="netlab-inspect-") as staging:
+            if readers is not None:
+                reply = readers.exchange(
+                    operation,
+                    values,
+                    staging,
+                    closing=stopping,
+                    memory=memory,
+                    seconds=seconds,
+                )
+            else:
+                context = get_context("spawn")
+                receive, send = context.Pipe(duplex=False)
+                with receive, send:
+                    process = context.Process(
+                        target=_inspect, args=(send, operation, values, memory, staging)
+                    )
+                    process.start()
+                    send.close()
+                    try:
+                        reply = _receive_reply(
+                            receive,
+                            process,
+                            closing=stopping,
+                            memory=memory,
+                            deadline=monotonic() + seconds,
+                            seconds=seconds,
+                            limit=_inspection_limit(operation, values),
+                        )
+                    finally:
+                        process.join(0.1)
+                        stop_worker(process)
+                        process.close()
+            if operation == "plan":
+                assert artifact is not None
+                sources = {Path(staging) / "plan.json": artifact.path}
+            return _result(reply, sources)
+    except WorkspaceError as error:
+        updated = _artifact_error(error, artifact if artifact is not None else source)
+        if updated is error:
+            raise
+        raise updated from error
+
+
+def local_steps(netlab: Any) -> dict:
+    allowed = {
+        "add",
+        "geography",
+        "sites",
+        "site_links",
+        "traffic",
+        "sizing",
+        "augment",
+        "ports",
+        "wiring",
+        "equipment",
+    }
+    return {
+        name: step for name, step in netlab.builtin_steps().items() if name in allowed
+    }
+
+
+def _issues(issues: Any) -> list:
+    return import_module("netlab.views").issues_view(issues) if issues else []

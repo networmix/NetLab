@@ -125,7 +125,7 @@ def _loss_integral(
         index = bisect_right(starts, at) - 1
         if index < 0:
             return Fraction(0), Fraction(0)
-        duration = at - starts[index]
+        duration = min(at, rows[index].end.amount) - starts[index]
         return lost[index] + duration * rates[index], excused[index] + duration * rows[
             index
         ].excused.amount

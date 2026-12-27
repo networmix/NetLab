@@ -13,9 +13,10 @@ const value = (label, amount) => element("div", { role: "group", "aria-label": l
   element("dt", {}, label), element("dd", { role: "status" }, amount));
 const span = bounds => timeTexts(bounds).join(" – ");
 const query = value => value == null || !/^\d+$/.test(value) ? value : Number(value);
+const serial = value => JSON.stringify(value);
 
 export const up = state => state.from || state.to
-  ? { page: "run", state: without(state, "from", "to", "offset") }
+  ? { page: "run", state: without(state, "from", "to", "offset", "breakdown_offset") }
   : { page: "results", state: { record: state.record } };
 
 function grid(label, headers, rows) {
@@ -37,7 +38,7 @@ function eventTable(app, address, state, events) {
   const cell = item => element("td", { class: "run-number", title: item && exactText(item) }, volume(item));
   const rows = events.rows.map(row => [
     element("td", {},
-      element("a", { href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null }) },
+      element("a", { href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) },
         span([row.start, row.end]))),
     element("td", {}, ...row.events.map(event =>
       element("div", {}, element("a", { href: app.href("case", { ...address, at: event.at.exact }) },
@@ -48,6 +49,31 @@ function eventTable(app, address, state, events) {
     element("h2", {}, text.periods(events.count, events.total, events.convergence)),
     grid(text.eventTable, [text.time, text.events, ...(events.convergence ? [text.during, text.after] : []), text.lost], rows),
     pages(app, state, events, "offset"));
+}
+
+function lossBreakdown(app, state, data) {
+  const { by, options, rows, unknown, no_failure: noFailure, participant } = data;
+  const select = chooser(text.groupLoss, "loss-by", options.map(key => [key, text.breakdown[key]]), by,
+    by => app.move({ by, participant: null, breakdown_offset: null, offset: null }));
+  const cell = item => element("td", { class: "run-number", title: item && exactText(item) }, volume(item));
+  const groupName = text.breakdown[by];
+  const failures = by === "element";
+  return element("section", { class: "run-breakdown" },
+    element("h2", {}, text.participantLoss), select,
+    state.participant === undefined ? "" : element("p", {}, `${groupName} · ${nameText(participant)}`, " ",
+      element("a", { href: app.href("run", without(state, "participant", "offset")) }, text.wholeSelection)),
+    unknown?.approx > 0 ? element("p", { class: "note" }, `${text.unknown} ${volume(unknown)}`) : "",
+    noFailure?.approx > 0 ? element("p", { class: "note" }, `${text.noFailure} ${volume(noFailure)}`) : "",
+    rows.length ? grid(text.participantLoss, [groupName, text.lost, ...failures ? [text.alone] : [], text.worst], rows.map(row => {
+      const key = serial(row.key), selected = key === state.participant;
+      const [from, to] = row.worst;
+      const chose = { ...state, by, participant: key, offset: null };
+      return [element("td", {}, element("a", { href: app.href("run", chose), "aria-current": selected ? "true" : null }, nameText(row.key))),
+        cell(row.lost), ...failures ? [cell(row.alone)] : [], element("td", {}, element("a", { href: app.href("run", {
+          ...chose, from: from.exact, to: to.exact, breakdown_offset: null,
+        }), title: volume(row.worst_lost) }, span(row.worst)))];
+    })) : element("p", { class: "note" }, text.noParticipantLoss),
+    pages(app, state, data, "breakdown_offset"));
 }
 
 function maintenance(app, state, work) {
@@ -77,7 +103,7 @@ function range(app, state, data, zoom) {
   const form = element("form", { class: "run-range", "aria-label": text.range },
     element("label", {}, text.from, from), element("label", {}, text.to, to),
     element("button", { type: "submit" }, text.zoom),
-    state.from || state.to ? element("a", { href: app.href("run", without(state, "from", "to", "offset")) }, text.reset) : "");
+    state.from || state.to ? element("a", { href: app.href("run", without(state, "from", "to", "offset", "breakdown_offset")) }, text.reset) : "");
   form.addEventListener("submit", event => {
     event.preventDefault();
     zoom(from.value.trim(), to.value.trim());
@@ -99,6 +125,7 @@ export function mount(host, app) {
     const data = await visit.request("/screens/run", {
       id: file.id, question: state.question, study: query(state.study), run: query(state.run),
       start: state.from, end: state.to, revision: state.revision, offset: query(state.offset), work_offset: query(state.work_offset),
+      by: state.by, participant: state.participant, breakdown_offset: query(state.breakdown_offset),
     });
     if (!data.questions.length) {
       host.replaceChildren(back, element("p", { class: "empty" }, text.none));
@@ -106,8 +133,10 @@ export function mount(host, app) {
     }
     const address = { record: state.record, question: data.question, study: data.study, run: data.run };
     const pinned = { ...state, ...address, revision: data.revision };
-    const change = changes => app.move({ ...address, from: null, to: null, offset: null, work_offset: null, revision: null, ...changes });
-    const zoom = (from, to) => app.move({ ...address, from: from || null, to: to || null, offset: null, revision: data.revision });
+    const change = changes => app.move({ ...address, from: null, to: null, offset: null, work_offset: null,
+      participant: null, by: null, breakdown_offset: null, revision: null, ...changes });
+    const zoom = (from, to) => app.move({ ...address, from: from || null, to: to || null, offset: null,
+      breakdown_offset: null, revision: data.revision });
     const work = data.work.total || data.work.campaigns.length || data.work.finish;
     const shown = work && state.tab === "work";
     const choices = [
@@ -130,6 +159,7 @@ export function mount(host, app) {
         data.stable ? value(text.stable, timeText(data.stable)) : ""),
       data.traffic_saved ? lossChart(data, zoom) : element("p", { class: "note" }, text.noTraffic),
       range(app, pinned, data, zoom),
+      data.breakdown ? lossBreakdown(app, pinned, data.breakdown) : "",
       work ? tabs(app, "run", sections, { label: text.parts }) : "",
       shown ? maintenance(app, pinned, data.work) : eventTable(app, address, pinned, data.events));
   }
