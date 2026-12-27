@@ -123,7 +123,9 @@ def test_warning_from_build_survives_publication(tmp_path: Path, recipe: bool):
 def _replace_warning(model):
     (warning,) = model.warnings
     result = copy(model)
-    object.__setattr__(result, "_unpaired_warnings", (replace(warning, record="forged"),))
+    object.__setattr__(
+        result, "_unpaired_warnings", (replace(warning, record="forged"),)
+    )
     return result
 
 
@@ -203,7 +205,9 @@ questions: {q: {type: placement, demands: d}}
         expected = ["unpaired-link-ends"]
         if delivered[job.row] == 10:
             expected.append("traffic-exceeds-links")
-        assert [warning["code"] for warning in read_run(job.output).warnings] == expected
+        assert [
+            warning["code"] for warning in read_run(job.output).warnings
+        ] == expected
 
 
 @pytest.mark.parametrize("directory", [False, True])
