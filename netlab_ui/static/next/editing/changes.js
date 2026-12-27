@@ -110,6 +110,11 @@ export function needDomain(draft) {
   if (!Object.keys(draft.section("domains")).length) draft.add(["domains"], "net", flow(newDomain));
 }
 
+/** The name of a new link between two nodes. */
+export function linkName(a, b, taken) {
+  return free(`${a}-${b}`.toLowerCase().replace(/[^\w.]+/g, "-").replace(/-+$/, ""), taken);
+}
+
 /**
  * A failure of any one link, node, place or cable. Places are those with coordinates, and cables those of one kind,
  * or both are listed by their names.
@@ -182,8 +187,7 @@ export const changes = {
 
   link(draft, { a, b, capacity, delay = null, unit, same = false, inside = ["network"] }) {
     if (unit) changes.measure(draft, "rate", unit);
-    const clean = `${a}-${b}`.toLowerCase().replace(/[^\w.]+/g, "-").replace(/-+$/, "");
-    const name = free(clean, new Set(Object.keys(draft.value([...inside, "links"]) ?? {})));
+    const name = linkName(a, b, new Set(Object.keys(draft.value([...inside, "links"]) ?? {})));
     const end = one => same ? `${one}[$i]` : one;
     const facts = { ends: [end(a), end(b)], capacity: Number(capacity) };
     if (delay != null) facts.delay = Number(delay);

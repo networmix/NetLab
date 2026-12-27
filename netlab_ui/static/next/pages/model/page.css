@@ -34,6 +34,8 @@
 .popup.wide { width: min(380px, 100% - 16px); }
 .popup .segmented { margin-bottom: var(--space-3); }
 
+.paste > button { margin-bottom: var(--space-3); }
+
 /* The editor takes the height of the page. */
 .model .model-editor { grid-template-rows: auto auto auto minmax(0, 1fr); height: 100%; padding: var(--space-2) var(--space-3); }
 .model .model-editor-input { grid-row: 4; min-height: 0; }
