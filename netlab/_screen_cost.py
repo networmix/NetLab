@@ -43,6 +43,20 @@ def summarize_cost(run: Run) -> Object | None:
         for address, values in kinds.items()
         if len(values) == 1
     }
+    inventory: dict[tuple[str, str | None], dict[str, Fraction]] = defaultdict(
+        lambda: defaultdict(Fraction)
+    )
+    components = run.model.components.addresses
+    for use in priced.installed:
+        key = (
+            ("platforms", None)
+            if use.link is None
+            else ("optics", links.addresses[use.link])
+        )
+        inventory[key][components[use.component]] += Fraction(use.count)
+    for use in priced.physical:
+        key = "physical", run.model.physical.addresses[use.element]
+        inventory[key][components[use.component]] += 1
     return {
         "totals": {"capex": Fraction(priced.capex), "power": Fraction(priced.power)},
         "parts": [
@@ -56,29 +70,52 @@ def summarize_cost(run: Run) -> Object | None:
                 else None,
                 "capex": Fraction(part.capex),
                 "power": Fraction(part.power),
+                "components": dict(inventory[part.kind, part.address]),
             }
             for part in priced.parts
         ],
     }
 
 
-def _coalesce_optics(parts: list[Object]) -> list[Object]:
+def _coalesce_optics(parts: list[Object], *, inventory: bool) -> list[Object]:
     grouped = {}
     for part in parts:
         kind = part.get("link_kind")
-        key = ("optics", "kind", kind) if kind is not None else tuple(part["item"])
+        item = part["item"]
+        roster = tuple(sorted(part.get("components", {}))) if inventory else ()
+        if kind is not None:
+            key = (
+                ("optics", "kind", kind, roster) if roster else ("optics", "kind", kind)
+            )
+            label = f"Optics · {kind}"
+            if len(roster) > 1:
+                label += f" · {', '.join(roster)}"
+        elif roster and item[0] in {"optics", "physical"}:
+            key = item[0], "components", roster
+            label = f"{item[0].capitalize()} · {', '.join(roster)}"
+        else:
+            key, label = tuple(item), part["label"]
         if key in grouped:
             for metric in ("capex", "power"):
                 grouped[key][metric] += part[metric]
-        elif kind is not None:
-            grouped[key] = {**part, "item": list(key), "label": f"Optics · {kind}"}
+            for name, count in part.get("components", {}).items():
+                grouped[key]["components"][name] += count
         else:
-            grouped[key] = part
+            grouped[key] = {
+                **part,
+                "item": list(key),
+                "label": label,
+                "components": dict(part.get("components", {})),
+            }
     return list(grouped.values())
 
 
 def _cost_runs(
-    study: ScreenStudy, selection: Object, *, group_optics: bool = False
+    study: ScreenStudy,
+    selection: Object,
+    *,
+    group_optics: bool = False,
+    inventory: bool = False,
 ) -> Iterator[Object]:
     from ._screen_study import only_variant
 
@@ -133,7 +170,7 @@ def _cost_runs(
 
         parts = row.cost["parts"]
         if group_optics:
-            parts = _coalesce_optics(parts)
+            parts = _coalesce_optics(parts, inventory=inventory)
         yield dict(
             id=row.row,
             row=row.row,
@@ -168,17 +205,34 @@ def cost_rows(study: ScreenStudy, selection: Object) -> Iterator[Object]:
             yield {
                 "id": _key([run["id"], part["item"]]),
                 **{key: run[key] for key in ("row", "variant", "seed")},
-                **part,
+                **{key: value for key, value in part.items() if key != "components"},
             }
 
 
-def cost_view(study: ScreenStudy, selection: Object, points: StudyPoints) -> Object:
+def _inventory(part: Object) -> Object:
+    counts = part["components"]
+    return {
+        "count": Reading(sum(counts.values(), Fraction()) if counts else None).view(),
+        "components": [
+            {"name": name, "count": Reading(count).view()}
+            for name, count in sorted(counts.items())
+        ],
+    }
+
+
+def cost_view(
+    study: ScreenStudy,
+    selection: Object,
+    points: StudyPoints,
+    *,
+    inventory: bool = False,
+) -> Object:
     from ._screen_study import _key
 
     metric = selection.get("cost_metric", "capex")
     if metric not in {"capex", "power"}:
         raise ValueError("Choose cost or power")
-    runs = list(_cost_runs(study, selection, group_optics=True))
+    runs = list(_cost_runs(study, selection, group_optics=True, inventory=inventory))
     planned = study.planned_runs(selection, study.axis(selection.get("axis")))
     variants: dict[str, list[Object]] = defaultdict(list)
     for run in runs:
@@ -217,6 +271,18 @@ def cost_view(study: ScreenStudy, selection: Object, points: StudyPoints) -> Obj
         status="ready" if variants else "unavailable",
         **({} if variants else {"reason": "equipment-prices-unavailable"}),
         metric=metric,
+        **(
+            {
+                "normalization": selection.get(
+                    "cost_normalization",
+                    "healthy_delivery"
+                    if "cost_power" in study.report.get("metrics", ())
+                    else "total",
+                )
+            }
+            if inventory
+            else {}
+        ),
         runs=[
             dict(
                 row=run["row"],
@@ -225,7 +291,10 @@ def cost_view(study: ScreenStudy, selection: Object, points: StudyPoints) -> Obj
                 total=run["totals"][metric].view(),
                 parts=[
                     dict(
-                        key=part["item"], label=part["label"], value=part[metric].view()
+                        key=part["item"],
+                        label=part["label"],
+                        value=part[metric].view(),
+                        **(_inventory(part) if inventory else {}),
                     )
                     for part in run["parts"]
                 ],

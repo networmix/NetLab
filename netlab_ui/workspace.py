@@ -1878,7 +1878,7 @@ class Workspace:
             summaries = state.summaries.values()
             if record is not None and action == "table":
                 request = {"include_axes": True, **request}
-            if request.get("table") != "demands":
+            if request.get("table") not in {"demands", "demand_summary"}:
                 summaries = ({**row, "demand_readings": None} for row in summaries)
             if (other := request.get("other")) is not None:
                 comparison = self._beside_screen(

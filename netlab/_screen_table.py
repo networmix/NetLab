@@ -556,6 +556,15 @@ def _base_rows(
         )
         for key in METRICS:
             base[key] = observation.readings.get(key, unavailable_metric)
+        if table == "case_summary":
+            delivery = base["delivery"]
+            base["loss_share"] = (
+                observation.readings.get("loss_share", Reading(None))
+                if ref.timed
+                else Reading(1 - delivery.value)
+                if delivery.value is not None
+                else delivery
+            )
         if table == "demands" and not grouped_failures:
             groups = combination_groups(
                 observation, tuple(range(len(observation.causes)))
@@ -599,6 +608,11 @@ def _base_rows(
                 "kind": " + ".join(kinds) or "No failure",
                 "affected": _affected(causes),
                 "weight": Reading(weight),
+                **(
+                    {"causes": sorted(causes, key=_key)}
+                    if table == "case_summary"
+                    else {}
+                ),
             }
 
 
@@ -1659,12 +1673,34 @@ def table_view(
 
     With ``include_axes``, give each study coordinate its own column and include
     the report's question choices and the total count of missing readings.
+    ``case_summary`` groups typed cause sets with identical loss readings.
+    ``demand_summary`` reports a demand's weighted readings and its worst case.
+    Both summaries filter, sort and export the same rows they paginate.
     ``csv_missing`` receives missing readings without adding them to the CSV.
     ``csv_metadata`` receives the name of the table used for the export.
     ``loads`` gives cached link load snapshots by record revision.
     """
     study.verify(snapshot)
     snapshot = study.snapshot
+    if table in {"case_summary", "demand_summary"}:
+        from ._screen_study_tables import study_table
+
+        if group_by or pivot is not None or value is not None or load_ref is not None:
+            raise ValueError("Study summaries have fixed columns and groups")
+        if format == "csv" and csv_metadata is not None:
+            csv_metadata["table"] = table
+        return study_table(
+            study,
+            selection,
+            table,
+            filters,
+            sort,
+            cursor,
+            limit,
+            format,
+            load,
+            csv_missing,
+        )
     selection, choices = (
         study.observation_selection(selection) if include_axes else (selection, [])
     )
