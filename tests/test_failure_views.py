@@ -1678,6 +1678,19 @@ def test_a_record_opens_with_what_loses_the_most(tmp_path):
     assert view["list"]["question"] == "by-node"
 
 
+def test_a_record_opens_with_a_run_that_kept_only_its_lost_volume(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    timed = model["questions"]["timed"]
+    model["questions"] = {
+        "idle": model["questions"]["static"] | {"scale": 0.001},
+        "timed": timed,
+    }
+    view = _publish(tmp_path, model).failures()
+    peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
+    assert peaks == {"idle": 0, "timed": None}
+    assert view["list"]["question"] == "timed"
+
+
 def test_an_answer_names_the_limits_that_it_breaks(tmp_path):
     model = yaml.safe_load(_MODEL)
     static = model["questions"]["static"]

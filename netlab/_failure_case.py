@@ -984,17 +984,22 @@ class Failures:
             (one.question, one.study): self._summary(one, self._named(one))
             for one in lists
         }
+
+        def loses(one: FailureList) -> tuple:
+            peak = summaries[one.question, one.study]["peak_share"] or 0
+            # A run without its loss over time still says how much it lost.
+            volume = any(
+                row.timed is not None
+                and row.timed.run.lost is not None
+                and row.timed.run.lost.amount > 0
+                for row in one.rows
+            )
+            return bool(one.rows), peak > 0 or volume, peak
+
         # A record opens with what loses the most, and not with a question that lost
         # nothing. The first list wins a tie.
         listed = (
-            max(
-                lists,
-                key=lambda one: (
-                    bool(one.rows),
-                    summaries[one.question, one.study]["peak_share"] or 0,
-                ),
-                default=None,
-            )
+            max(lists, key=loses, default=None)
             if question is None
             else self._list(question, study)
         )

@@ -25,6 +25,8 @@
 .results .head .segmented { max-width: 100%; overflow-x: auto; }
 .results .head .segmented button { flex: none; white-space: nowrap; }
 .beside { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; margin-left: auto; }
+.asked { color: var(--muted); font-size: var(--text-small); overflow-wrap: anywhere; }
+.asked strong { color: var(--ink); font-weight: 500; }
 .earlier:empty { display: none; }
 .earlier label { display: flex; gap: var(--space-2); align-items: center; color: var(--muted); }
 :is(.results, .case) .figures { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-12); margin: var(--space-3) 0 var(--space-4); }

@@ -145,7 +145,9 @@ export function mount(host, app) {
   function head(tabs, shown, tables) {
     const kinds = tabs.length > 1 ? segmented(text.failures, tabs, shown.id, id => app.move({ question: null, study: null, answer: null, find: null, all: null, list: null, ...tabs.find(one => one.id === id).state })) : "";
     if (kinds) [...kinds.children].forEach((node, i) => tip(node, "", { lines: [[text.question, tabs[i].name]] }));
-    return element("div", { class: "head" }, kinds, element("div", { class: "beside" }, earlier, tables));
+    // Which of the questions the numbers below answer.
+    const asked = kinds ? element("span", { class: "asked" }, element("span", {}, text.question), " ", element("strong", {}, shown.name)) : "";
+    return element("div", { class: "head" }, kinds, asked, element("div", { class: "beside" }, earlier, tables));
   }
 
   /** A largest scale leads to the network without failures at it. */
