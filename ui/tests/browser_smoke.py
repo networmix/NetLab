@@ -3029,10 +3029,15 @@ questions:
             expect(case.get_by_role("heading", name="a → d")).to_be_visible()
             button(case, "After convergence").click()
             for kind in ("now", "old"):
-                expect(case.locator(f".map-room .way-{kind} .head").first).to_be_visible()
+                expect(
+                    case.locator(f".map-room .way-{kind} .head").first
+                ).to_be_visible()
             # The event counts from its own start.
             expect(case.locator(".when output")).to_have_text("4 s")
-            chart, picture = case.locator(".timeline"), case.locator(".map-room .canvas")
+            chart, picture = (
+                case.locator(".timeline"),
+                case.locator(".map-room .canvas"),
+            )
             left, upper, right, lower = box(chart)
             x, y, _, bottom = box(picture)
             if width > 1050:
