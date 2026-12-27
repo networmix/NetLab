@@ -5054,7 +5054,10 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     frames = """() => new Promise(done => {
       const real = window.requestAnimationFrame;
       let asked = 0;
-      window.requestAnimationFrame = call => { asked += 1; return real.call(window, call); };
+      window.requestAnimationFrame = call => {
+        if (new Error().stack.includes("/frame/tips.js")) asked += 1;
+        return real.call(window, call);
+      };
       setTimeout(() => { window.requestAnimationFrame = real; done(asked); }, 200);
     })"""
     assert page.evaluate(frames) > 0
@@ -5074,6 +5077,11 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     scroll(20)
     expect(page.locator("#tip")).to_have_count(0)
     expect(number).to_have_accessible_description(" ".join(words))
+    # The mouse comes to rest over a name before the last event of a scroll.
+    page.mouse.move(1, 1)
+    other.hover()
+    page.evaluate("document.dispatchEvent(new Event('scroll'))")
+    expect(page.locator("#tip")).to_be_visible()
     page.mouse.move(1, 1)
     page.set_viewport_size(window)
 
