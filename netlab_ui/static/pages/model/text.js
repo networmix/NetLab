@@ -122,7 +122,7 @@ export const text = {
     unavailable: "No study question fits this metric and the selected metrics in every variant.",
   },
   metrics: {
-    bac: ["Availability of bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],
+    bac: ["Available bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],
     cost_power: ["Cost and power", "Price and power of the equipment for each unit of delivered traffic."], latency_stretch: ["Path stretch", "Length of the paths compared with the shortest ones."], delivered: ["Delivered traffic", "Traffic that is delivered without failures."], time_metrics: ["Loss over time", "Largest and average loss during recovery."],
     campaigns: ["Software campaigns", "How the campaigns end."], maintenance: ["Planned work", "How long planned work takes and waits."], health: ["Health of groups", "How often groups break their policy."], finish_by: ["Work done in time", "The part of the runs in which the work ends before the deadline."],
   },

@@ -1,8 +1,8 @@
 # A run over time {run}
 A run follows failures, repairs and planned work as they come one after another.
-- The graph shows the lost traffic, with a color for each reason. Drag over it, or open Time range and enter one, to limit the page to an interval. Show whole run goes back.
+- The graph shows the lost traffic, with a color for each cause. Drag over it, or open Time range and enter one, to limit the page to an interval. Show whole run goes back.
 - Each line below the graph is an element that failed. Its bars show on the same time axis when it was down.
-- The table of events has the loss during and after convergence, the convergence time and the lost volume of each event. Events that come before the routes are at rest again share one line if the run recorded the recovery. Click the head of a column to sort by it.
+- The table of events has the loss during and after convergence, the convergence time and the lost volume of each event. An event that comes before the routes have stopped changing belongs to the convergence period of the event before it, and both share one line if the run recorded the recovery. Click the head of a column to sort by it.
 - An event opens the network at that moment. Its time limits the page to the interval that begins with it. When you come back from an event, the interval is still selected and the moment is marked.
 - The graph has one value for each column of the screen, the highest loss within it. The volumes include every change of the loss. Point at one for its exact value.
 ## Lost volume by
