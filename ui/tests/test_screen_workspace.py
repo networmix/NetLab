@@ -228,13 +228,25 @@ def test_timed_record_csv_uses_the_answered_table_name(tmp_path, monkeypatch):
 
         monkeypatch.setattr(workspace, "_read_screen_row", held)
         body = dumps({**options, "format": "csv"}).encode()
+        stale = dumps(
+            {
+                "selection": options["selection"],
+                "include_axes": True,
+                "format": "csv",
+                "snapshot": "old-snapshot",
+            }
+        ).encode()
         try:
             status, _, reading = post(service, "/api/v1/screens/table", body)
             assert status == 409
             assert loads(reading)["error"]["code"] == "record-reading"
+            status, _, reading = post(service, "/api/v1/screens/table", stale)
+            assert (status, loads(reading)["error"]["code"]) == (409, "record-reading")
         finally:
             release.set()
         wait_for_screen_rows(workspace, timeout=15)
+        status, _, error = post(service, "/api/v1/screens/table", stale)
+        assert (status, loads(error)["error"]["code"]) == (409, "conflict")
         status, headers, exported = post(service, "/api/v1/screens/table", body)
         assert status == 200
         table = workspace.screen_table(options)

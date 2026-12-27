@@ -1801,6 +1801,12 @@ class Workspace:
                 state = previous
             else:
                 state = collect()
+            if action == "table" and request.get("format") == "csv" and state.running:
+                raise WorkspaceError(
+                    "The published records are still being read.",
+                    code="record-reading",
+                    status=409,
+                )
             if request.get("snapshot") not in (None, state.snapshot):
                 if target is not None and state.running:
                     raise WorkspaceError(
@@ -1809,12 +1815,6 @@ class Workspace:
                         status=409,
                     )
                 raise WorkspaceError("Records changed", code="conflict", status=409)
-            if action == "table" and request.get("format") == "csv" and state.running:
-                raise WorkspaceError(
-                    "The published records are still being read.",
-                    code="record-reading",
-                    status=409,
-                )
         archived = state is previous
 
         def check_current() -> bool:
