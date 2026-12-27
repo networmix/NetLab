@@ -216,6 +216,8 @@ def _draft(
     build_timeout: int | None,
     upto: int | None = None,
     built: str | None = None,
+    check_report: bool = False,
+    metric_choices: bool = False,
 ) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
@@ -228,8 +230,14 @@ def _draft(
     model = _draft_model(
         selected, inputs, text if rows is None else None, build_timeout, upto, built
     )
+    report = {}
+    if check_report and upto is None:
+        from netlab.views import study_row_report_view
+
+        report = study_row_report_view(selected, model, include_choices=metric_choices)
     declared = prepared["rows"]
     return model, {
+        **report,
         "census": census,
         "rows": [
             {key: row[key] for key in ("name", "label", "coordinates")}
@@ -259,23 +267,6 @@ def _draft_model(
             upto=upto,
             reuse=reuse,
         )
-
-
-def _study_metrics(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
-    """Keep only report bindings that NetLab accepts in every expanded variant."""
-    from netlab.views import study_metric_choices_view
-
-    def prepare(selected: Any, source: bytes | None) -> Any:
-        return _draft_model(
-            selected,
-            inputs,
-            source,
-            options["build_timeout"],
-            None,
-            options["built"],
-        )
-
-    return study_metric_choices_view(job, inputs=inputs, source=text, prepare=prepare)
 
 
 def _build(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
@@ -556,8 +547,6 @@ def _render(operation: str, values: tuple) -> dict:
 
         text, job, _, _ = values
         return study_variant_rows_view(text, name=str(job.model))
-    if operation == "study_metrics":
-        return _study_metrics(*values)
     if operation == "check_file":
         job, inputs, options = values
         model, declared = _draft(job, inputs, None, 0, **options)
@@ -573,6 +562,7 @@ def _render(operation: str, values: tuple) -> dict:
         options = dict(extra[-1]) if extra else {}
         row = options.pop("row", 0)
         upto = options.pop("upto", None)
+        metric_choices = options.pop("metric_choices", False)
         model, rows = _draft(
             job,
             inputs,
@@ -581,6 +571,8 @@ def _render(operation: str, values: tuple) -> dict:
             build_timeout=options.pop("build_timeout"),
             upto=upto,
             built=options.pop("built"),
+            check_report=operation in {"drawing", "validate_row"},
+            metric_choices=operation == "drawing" or metric_choices,
         )
         if operation == "validate":
             return {
@@ -600,6 +592,11 @@ def _render(operation: str, values: tuple) -> dict:
                     "study": rows["rows"] is not None,
                     "warnings": editor_warnings(model, names),
                     "fabric_optics": fabric_optics_view(model),
+                    **{
+                        name: rows[name]
+                        for name in ("metric_choices", "report_issues")
+                        if name in rows
+                    },
                 }
             return {
                 **drawing(model, names),

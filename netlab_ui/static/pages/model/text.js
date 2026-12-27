@@ -125,8 +125,10 @@ export const text = {
     baseline: "Baseline", baselineTip: "The other variants are compared with this one.", none: "None", show: "Show this variant", variants: n => count(n, "variant"),
   },
   metricChoice: {
-    title: metric => `Choose a question for ${metric}`, question: "Study question", change: "Change question and add metric",
-    unavailable: "No study question fits this metric and the selected metrics in every variant.",
+    title: metric => `Choose a question for ${metric}`, question: "Study question", add: "Apply question and add metric", apply: "Apply binding",
+    all: "Use suggested metrics", repair: metric => `Repair binding for ${metric}`,
+    defaults: "Study compares its default readings until you choose metrics.", visible: "Metrics and bindings available in the displayed variant.",
+    unavailable: "No study question fits this metric and the selected metrics in the displayed variant.",
   },
   metrics: {
     bac: ["Available bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],

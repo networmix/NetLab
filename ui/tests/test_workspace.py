@@ -1157,6 +1157,55 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
         workspace.close()
 
 
+ROW_REPORT = """\
+network: {nodes: {A: {}, B: {}}, links: {ab: {ends: [A, B], capacity: 100}}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands: {flow: {source: A, destination: B, rate: 10}}
+failures:
+  near: {modes: [{weight: 1, failures: [{links: ab}]}]}
+  far: {modes: [{weight: 1, failures: [{nodes: B}]}]}
+questions:
+  delivery: {type: placement, demands: flow, failures: $events, iterations: 3, seed: 1}
+study:
+  vars: {design: {Near: {events: near}, Far: {events: far}}}
+"""
+ROW_BINDING = """\
+  metrics: [bac]
+  bw_levels: [0.95]
+  placement: delivery
+  failure_study: near
+"""
+
+
+def test_a_full_drawing_offers_its_own_metric_bindings_and_checks_other_rows(tmp_path):
+    workspace = open_workspace(tmp_path)
+    try:
+        defaults = workspace.preview_drawing({"text": ROW_REPORT})
+        assert defaults["report_issues"] == []
+        assert ["delivery", "near"] in defaults["metric_choices"]["bac"]["defaults"]
+        assert ["delivery", "far"] not in defaults["metric_choices"]["bac"]["choices"]
+        with pytest.raises(WorkspaceError, match="true or false"):
+            workspace.preview_row({"text": ROW_REPORT, "row": 0, "metric_choices": 1})
+        draft = {"text": ROW_REPORT + ROW_BINDING, "row": 1}
+        partial = workspace.preview_drawing({**draft, "upto": 0})
+        assert "metric_choices" not in partial and "report_issues" not in partial
+        drawing = workspace.preview_drawing(draft)
+        assert drawing["nodes"]
+        (issue,) = drawing["report_issues"]
+        assert "near" in issue["message"]
+        assert issue["places"][0]["key_path"] == ["study", "failure_study"]
+        assert issue["places"][0]["line"] > 0
+        assert ["delivery", "far"] in drawing["metric_choices"]["bac"]["choices"]
+        full = workspace.preview_row({**draft, "metric_choices": True})
+        assert full["report_issues"] == drawing["report_issues"]
+        assert full["metric_choices"] == drawing["metric_choices"]
+        with pytest.raises(WorkspaceError, match="near") as rejected:
+            workspace.preview_row(draft)
+        assert rejected.value.issues[0]["places"] == issue["places"]
+    finally:
+        workspace.close()
+
+
 def test_a_save_waits_for_the_run_that_still_reads_its_files(tmp_path):
     rows = ", ".join(str(10 + one) for one in range(12))
     text = (

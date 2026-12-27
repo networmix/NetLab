@@ -3462,6 +3462,38 @@ def prepare_study_input(
     )
 
 
+def study_row_report_view(
+    job: ModelJob, model: Model, *, include_choices: bool = False
+) -> dict:
+    """Check a study's report against one already built row.
+
+    An editor that requests choices gets report issues alongside them, so a report
+    binding can be repaired even when the network itself was accepted.
+    """
+    from netlab_model import Refused
+
+    from .results import _issue
+    from .study_file import _metric_choices, _model_report, _study_document
+
+    if job._study is None:
+        return {}
+    issues = []
+    try:
+        _model_report(job, model)
+    except Refused as error:
+        if not include_choices:
+            raise
+        issues = [_issue(refusal) for refusal in error.refusals]
+    if not include_choices:
+        return {}
+    return {
+        "metric_choices": _metric_choices(
+            _study_document(job), model, job._study["settings"]
+        ),
+        "report_issues": issues,
+    }
+
+
 def study_metric_choices_view(
     job: ModelJob,
     *,

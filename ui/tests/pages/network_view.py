@@ -20,8 +20,9 @@ from netlab_topogen import builtin_steps, run
 
 from netlab import ModelJob, cable_routes
 from netlab.study_file import read_study_file
+from netlab.views import study_metric_choices_view
 from netlab_ui._drawing import drawing
-from netlab_ui._inspection import _study_metrics
+from netlab_ui._inspection import _draft_model
 
 
 @lru_cache(maxsize=64)
@@ -61,11 +62,11 @@ def report_choices(text):
     with TemporaryDirectory() as folder:
         path = Path(folder, "study.yaml")
         path.touch()
-        return _study_metrics(
-            text.encode(),
+        return study_metric_choices_view(
             ModelJob("study", path, Path(folder, "study.run.json")),
-            None,
-            {"build_timeout": None, "built": None},
+            inputs=None,
+            source=text.encode(),
+            prepare=lambda job, source: _draft_model(job, None, source, None, None, None),
         )
 
 

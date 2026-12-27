@@ -69,7 +69,7 @@ A comparison runs the same file with different values.
 - The star marks the baseline. Study shows the difference from it.
 - The variant list and the run count are available from the study axes while the network is built. NetLab runs every combination: 4 variants with 5 seeds are 20 runs.
 - After a change NetLab builds the first 40 runs, and the one that you look at if it comes later, and marks the ones with errors. All runs are built when you press Run.
-Before you run, choose what to measure under Metrics. Without a metric, Study has nothing to compare. Each metric needs its question: Traffic growth limit needs the question of that name, and Cost and power needs equipment with prices.
+Study compares its default readings when you leave Metrics empty. The Metrics panel shows choices and bindings from the displayed variant after its full check. Choose readings one at a time or use Use suggested metrics to apply the compatible suggestions together. Undo takes back the edit. If another variant cannot use a binding, Model names the variant and gives the reason. Open that variant to see its repair choices.
 - Available bandwidth, Loss probability and lost traffic, Cost and power, Path stretch and Delivered traffic all use one question. Question with failures under the metrics names it, and Failures names what fails in it. If you choose another question, Failures changes with it.
 - If this question cannot give a metric that you tick, NetLab offers the questions that can. Change question and add metric takes the new question for all of these metrics.
 

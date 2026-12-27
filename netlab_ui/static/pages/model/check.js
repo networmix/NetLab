@@ -45,12 +45,12 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     return question().revision !== revision && keyOf(asked) === keyOf({ ...question(), row: asked.row, upto: asked.upto }) ? ask(asked, path, send) : said;
   }
 
-  async function answerTo({ text, id, revision, row, upto, files, chosen }, path = "/preview/drawing", send) {
+  async function answerTo({ text, id, revision, row, upto, files, chosen, metricChoices }, path = "/preview/drawing", send) {
     if (blank(text)) return { answer: emptyAnswer(), read: null };
     let read = null;
     try {
       read = await readWith(send, { text, files, id, chosen });
-      return { read, answer: await send(path, { text, ...id ? { id, revision } : {}, row, ...upto == null ? {} : { upto }, ...read }) };
+      return { read, answer: await send(path, { text, ...id ? { id, revision } : {}, row, ...upto == null ? {} : { upto }, ...metricChoices ? { metric_choices: true } : {}, ...read }) };
     } catch (error) {
       // Without an answer about the text itself, the next look at the page asks again.
       return error.issues?.length ? { read, issues: error.issues } : { read, issues: [{ message: error.message, places: [] }], lost: true, stopped: error.code === "cancelled", missingRow: error.code === "row_not_found" };
@@ -70,12 +70,14 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       const [row] = work.rows;
       let said;
       do {
-        said = await ask({ ...work.asked.question, row, upto: null }, "/preview/row", send);
+        const metricChoices = work.whole && row === work.shown;
+        said = await ask({ ...work.asked.question, row, upto: null, metricChoices }, "/preview/row", send);
         if (!current()) return;
       } while (said.stopped);
       if (said.lost && row !== work.shown) return;
       work.rows.shift();
-      onRow(row, said.issues?.[0] ?? null, JSON.stringify(said.read) === work.inputs ? said.answer : null);
+      const answer = JSON.stringify(said.read) === work.inputs ? said.answer : null;
+      onRow(row, said.issues?.[0] ?? answer?.report_issues?.[0] ?? null, answer);
     }
   }
 
@@ -125,7 +127,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       const count = allRows(asked.question) ? rows : Math.min(rows, most);
       const remaining = Array.from({ length: count }, (_, row) => row).filter(row => row !== shown);
       if (whole) remaining.unshift(shown);
-      pending = { asked, inputs, shown, rows: remaining };
+      pending = { asked, inputs, shown, whole, rows: remaining };
       others();
     }
   }
@@ -167,9 +169,5 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
     },
     /** Tells why NetLab refuses a text, or null, before it takes the place of the present one. */
     async refusal(text) { return (await ask({ ...question(), text, upto: null }, undefined, at(place))).issues?.[0].message ?? null; },
-    /** The report bindings that fit the whole draft, including variants outside the drawing. */
-    async metrics(text) {
-      return ask({ ...question(), text, row: undefined, upto: null }, "/preview/metrics", at(draft ?? place));
-    },
   };
 }
