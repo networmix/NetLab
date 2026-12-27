@@ -33,8 +33,8 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
   host.append(node);
 
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
-  let color = layers.color, hidden = new Set(layers.hidden), stacked = Boolean(layers.stacked);
   let measurements = null;
+  let color = layers.color, hidden = new Set(layers.hidden), stacked = Boolean(layers.stacked);
   let land = null, width = 0, height = 0, page = 0, frame = 0, drag = null, last = { time: -1e9 };
   let camera = { x: 500, y: 390, scale: 1.2 }, moved = false;  // The view follows the size of the page until a person moves it.
   let side = 0;  // Where the map begins, in the units of the camera.

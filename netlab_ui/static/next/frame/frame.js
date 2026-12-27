@@ -128,6 +128,8 @@ export async function openFrame(root, { transport, files, pages }) {
       const done = await stage.show(target, async visit => {
         const made = await visit(open.get(next.id));
         for (const node of host.children) node.hidden = node !== made.node;
+        // Without a file in the address there is nothing to read first, and the page may wait for a run.
+        if (!said.state.record && !said.state.file) visit.opened();
         const refused = await visit(made.show(said.state, visit, { again }));
         if (refused && shown && !back) throw new Error(refused);
       });

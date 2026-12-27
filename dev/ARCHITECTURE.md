@@ -423,9 +423,8 @@ to the action. They send the text of the shown answer and the versions of the fi
 when the page holds something else by then. The server compares the versions once more before it writes.
 
 `app.draft` is the open model with its text, for every page. Only the model page changes
-it, and `Simulate` of a case after it has shown the lines that it adds. Both save it with
-`draft.save`, which keeps what was written or opened in the meantime and gives the file, id
-and revision that it wrote. The frame asks before another file takes the place of changes
+it, and `Simulate` of a case after it has shown the lines that it adds. `app.save` keeps
+what was written or opened in the meantime and gives the file, id and revision that it wrote. The frame asks before another file takes the place of changes
 that are not saved.
 `draft.opening` changes with every opening of a file. What waits for an answer compares it
 and stops when another file is open, because two files can have the same text. An answer
@@ -436,11 +435,13 @@ refuses it when one of the files has changed since the check.
 `Simulate` asks NetLab twice. `/preview/over-time` names the lines at once and the values that
 only a person knows, and `/preview/over-time/check` lets NetLab-Sim refuse the question. The
 check gives way to other reading, and the page ends it when a value changes or the dialog
-closes. `pages/case/proposal.js` keeps the order of both.
+closes. `pages/case/proposal.js` keeps the order of both, and the text of the check is the
+very text that is written. Only a text that the file has already goes without a check. The
+address of the failure belongs to what the answer depends on, so another case closes the dialog.
 
-`app.run(body, then)` starts a run of a saved file. The frame then follows it on every page,
-and opens the record when it is ready if the person is still where they pressed Run. `then`
-names a page to open in place of the results.
+The frame follows a run on every page, and opens the record when it is ready if the person
+is still where they pressed Run. The last argument of `app.run` names a page to open in place
+of the results.
 `app.choose()` opens the file menu.
 
 ### Words

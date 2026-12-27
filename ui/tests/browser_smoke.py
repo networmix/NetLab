@@ -2491,6 +2491,175 @@ def check_tables_address(
     )
 
 
+ACTIONS_MODEL = """\
+network: {nodes: {pod: {blueprint: Pod}}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
+demands: {d: {source: pod/leaf, destination: pod/spine, rate: 3, mode: combine}}
+questions: {q: {type: placement, demands: d}}
+"""
+ACTIONS_LIBRARY = """\
+blueprints:
+  Pod:
+    nodes: {leaf: {count: 2}, spine: {}}
+    links: {up: {ends: [leaf, spine], capacity: 10}}
+"""
+
+
+def check_model_actions(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """No action of the model page starts from what the page does not show yet."""
+    for width in (1280, 390):
+        project = root / f"model-actions-{width}"
+        project.mkdir()
+        (project / "m.yaml").write_text(ACTIONS_MODEL, encoding="utf-8")
+        (project / "lib.yaml").write_text(ACTIONS_LIBRARY, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-actions-{width}-home",
+            project,
+            refusals=("/api/v1/save", "/api/v1/preview/drawing"),
+            address="/next#/model?file=m.yaml&libraries=lib.yaml&left=yaml",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_actions(page, project)
+    print("PASS actions of the model page at 1280 and 390 px", flush=True)
+
+
+def model_actions(page: Page, project: Path) -> None:
+    held: list[Route] = []
+    holding: set[str] = set()
+    sent: list[str] = []
+
+    def keep(route: Route) -> None:
+        if urlsplit(route.request.url).path in holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    def note(request: Request) -> None:
+        if urlsplit(request.url).path in {"/api/v1/save", "/api/v1/jobs"}:
+            sent.append(request.url.rsplit("/", 1)[-1])
+
+    page.route("**/api/v1/**", keep)
+    page.on("request", note)
+    drawing = "/api/v1/preview/drawing"
+    actions = {name: page.locator(f"[data-action={name}]") for name in ("run", "save")}
+    status = page.locator("footer.status")
+
+    def hold(path: str) -> None:
+        holding.add(path)
+
+    def wait_held() -> None:
+        for _ in range(WAIT // 50):
+            if held:
+                return
+            page.wait_for_timeout(50)
+        raise AssertionError("The page did not ask for a check")
+
+    def release() -> None:
+        holding.clear()
+        while held:
+            held.pop(0).continue_()
+
+    def press_nothing() -> None:
+        """Press every action while the check is held, and release its answer."""
+        wait_held()
+        before = len(sent)
+        for action in actions.values():
+            expect(action).to_be_disabled()
+            action.evaluate("node => node.click()")
+        page.keyboard.press("ControlOrMeta+s")
+        page.locator("[data-action=file]").click()
+        expect(
+            page.get_by_role("menuitem", name="Save a copy", exact=True)
+        ).to_be_disabled()
+        page.keyboard.press("Escape")
+        release()
+        expect(status).not_to_contain_text("Checking")
+        for action in actions.values():
+            expect(action).to_be_enabled()
+        page.wait_for_timeout(300)
+        assert len(sent) == before, sent[before:]
+
+    expect(actions["run"]).to_be_enabled(timeout=JOB_WAIT)
+    hold(drawing)
+    editor = page.locator(".cm-content")
+    editor.click()
+    page.keyboard.press("ControlOrMeta+Home")
+    page.keyboard.insert_text("# one\n")
+    press_nothing()
+
+    base = page.url.split("#", 1)[0]
+    page.evaluate(
+        "address => { location.hash = address; }",
+        "#/model?file=m.yaml&libraries=lib.yaml&left=none&select=record:demands/d",
+    )
+    rate = page.locator('.side [data-field$="/rate"] input').first
+    expect(rate).to_have_value("3")
+    expect(actions["run"]).to_be_enabled()
+    rate.fill("4")
+    for action in actions.values():
+        expect(action).to_be_disabled()
+    hold(drawing)
+    rate.press("Tab")
+    press_nothing()
+
+    hold(drawing)
+    changed = ACTIONS_LIBRARY.replace("count: 2", "count: 1")
+    (project / "lib.yaml").write_text(changed, encoding="utf-8")
+    page.evaluate("() => window.dispatchEvent(new Event('focus'))")
+    wait_held()
+    expect(status).to_contain_text("3 nodes")
+    press_nothing()
+    expect(status).to_contain_text("2 nodes")
+
+    # The library changes and the page has not noticed: the server refuses the save.
+    (project / "lib.yaml").write_text(ACTIONS_LIBRARY, encoding="utf-8")
+    hold(drawing)
+    actions["save"].click()
+    expect(page.locator(".notice")).to_contain_text("lib.yaml changed")
+    assert (project / "m.yaml").read_text(encoding="utf-8") == ACTIONS_MODEL
+    press_nothing()
+
+    # The text changes while Run saves it.
+    before = len(sent)
+    hold("/api/v1/save")
+    actions["run"].click()
+    wait_held()
+    rate = page.locator('.side [data-field$="/rate"] input').first
+    with page.expect_response("**/api/v1/input"):
+        rate.fill("5")
+        rate.press("Tab")
+    page.wait_for_timeout(200)  # The page asks for its check, which waits for the save.
+    page.evaluate(
+        """() => {
+          window.errorsShown = [];
+          new MutationObserver(() => {
+            const said = document.querySelector(".issues").textContent;
+            if (said) window.errorsShown.push(said);
+          }).observe(document.querySelector(".issues"), { childList: true });
+        }"""
+    )
+    release()
+    expect(page.locator(".notice")).to_contain_text("has changed")
+    expect(actions["run"]).to_be_enabled()
+    expect(actions["save"]).to_be_enabled()
+    page.wait_for_timeout(300)
+    assert sent[before:] == ["save"], sent[before:]
+    # The check of the new text named the version of the file before the save, and
+    # the page asks again without showing that refusal.
+    assert page.evaluate("() => window.errorsShown") == []
+
+    before = len(sent)
+    actions["run"].evaluate("node => { node.click(); node.click(); }")
+    expect(page).to_have_url(
+        re.compile(re.escape(base) + "#/results"), timeout=JOB_WAIT
+    )
+    assert sent[before:] == ["save", "jobs"], sent[before:]
+
+
 def check_later_runs(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -2746,6 +2915,7 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 SECTIONS = {
     "studies": check_studies,
     "tables-address": check_tables_address,
+    "model-actions": check_model_actions,
     "later-runs": check_later_runs,
     "outages": check_outages,
     "run-map": check_run_map,
