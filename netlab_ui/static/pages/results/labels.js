@@ -23,9 +23,12 @@ export function runLabels(files, current = null) {
 }
 
 /** The model and local time shown for a dated record or its output folder. */
-export function savedFileLabels(files) {
+export function savedFileLabels(files, { stem = false } = {}) {
   const named = files.filter(one => one.model && Number.isFinite(one.changed));
-  const model = one => one.model.split("/").at(-1);
+  const model = one => {
+    const name = one.model.split("/").at(-1);
+    return stem ? name.replace(/\.(?:yaml|yml|json)$/i, "") : name;
+  };
   const at = savedAt(named, { year: false, group: one => [model(one)] });
   return new Map(named.map((one, i) => [one.name, `${model(one)}, ${at[i]}`]));
 }

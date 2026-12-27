@@ -38,7 +38,7 @@ export const text = {
   variant: "Variant", isBaseline: "baseline", comparison: "Comparison", offered: "Offered traffic", more: "More metrics", fewer: "Fewer metrics",
   totalCost: "Total cost", totalPower: "Total power", pricePerRate: "Price per Gb/s", overLimit: "Cases over the limit",
   itsQuestion: "Its question", itsVariant: "Its variant", chooseQuestion: "Choose a question", allVariants: "All variants",
-  noMatchingQuestion: "No question has the same definition in both plans.", differentQuestion: "These questions have different definitions.",
+  otherNoAnswers: "The other run has no answers.", noMatchingQuestion: "No question has the same definition in both plans.", differentQuestion: "These questions have different definitions.",
   unmatchedVariants: names => `Variants without a match: ${names}`,
   questionScope, studyQuestion: (record, scope) => `${record} · ${questionScope(scope)}`, questionComparison: "Readings side by side",
   offers: (own, ownValue, other, otherValue) => `Offered traffic in ${own}: ${ownValue} and in ${other}: ${otherValue}`,

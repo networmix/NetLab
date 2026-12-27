@@ -20,7 +20,9 @@
 .study-questions a[aria-current] { color: var(--accent); background: var(--accent-light); }
 .study-navigation > .study-design { margin-inline-start: auto; }
 .study-runs { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); min-width: 0; }
-.study .study-runs select { inline-size: min(20vw, 19rem); }
+.study .study-runs select { inline-size: min(23vw, 19rem); }
+.study-versus { align-items: baseline; margin-inline-start: auto; }
+.study-versus .note { margin-block: 0; }
 .study .study-list, .study .study-equipment { margin-top: 0; }
 .study .study-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-block: var(--space-3); }
 .study .study-toolbar input[type=search] { width: min(18rem, 72%); min-width: 0; }
