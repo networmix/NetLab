@@ -43,17 +43,20 @@ export function createFiles(transport, project) {
       record = null;
       return project;
     },
+    /** Shows the folder of a file, where a copy of it belongs. Gives false when there is none. */
+    async openFolder(path, visit) {
+      while (named("..", true)) await open({ id: named("..", true).id }, visit);
+      for (const step of path.split("/").slice(0, -1)) {
+        const folder = named(step, true);
+        if (!folder || step === "..") return false;
+        await open({ id: folder.id }, visit);
+      }
+      return true;
+    },
     /** The file at a path, or null. A folder that nobody has opened yet is opened on the way. */
     async find(path, visit) {
       if (known(path)) return known(path);
-      const steps = path.split("/"), name = steps.pop();
-      while (named("..", true)) await open({ id: named("..", true).id }, visit);
-      for (const step of steps) {
-        const folder = named(step, true);
-        if (!folder || step === "..") return null;
-        await open({ id: folder.id }, visit);
-      }
-      return named(name, false) ? known(path) : null;
+      return await this.openFolder(path, visit) && named(path.split("/").at(-1), false) ? known(path) : null;
     },
   };
 }

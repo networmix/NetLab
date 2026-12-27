@@ -25,7 +25,7 @@ import { pasteList } from "./list.js";
 import { createOutline } from "./outline.js";
 import { createRecord } from "./record.js";
 import { missing, run } from "./run.js";
-import { save } from "./save.js";
+import { save, saveCopy } from "./save.js";
 import { createSource } from "./source.js";
 import { text } from "./text.js";
 
@@ -226,6 +226,7 @@ export function createWork(host, app) {
 
   return {
     show,
+    menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: visit => saveCopy(app, visit) }] : [],
     actions: () => [
       { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo"), run: source.undo },
       { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },

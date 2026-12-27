@@ -1,7 +1,7 @@
 // The words of the frame. A text is a name, a value or a question. Explanations are in tooltips and in Help.
 export const text = {
   sections: { model: "Model", results: "Results" },
-  file: { none: "No file", menu: "Files", empty: "No files", examples: "Examples", refresh: "Read the folder again" },
+  file: { none: "No file", menu: "Files", fresh: "New model", empty: "No files", examples: "Examples", refresh: "Read the folder again" },
   missing: { page: page => `There is no page “${page}”.`, file: path => `There is no file ${path} in this project.` },
   theme: { title: "Theme", system: "System", light: "Light", dark: "Dark" },
   leave: { title: "Your last changes are not saved.", stay: "Keep editing", go: "Discard them" },
