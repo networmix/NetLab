@@ -11,9 +11,10 @@ import { readObject, writeObject } from "../../../netlab_ui/static/pages/model/w
 
 test("an ordinary run keeps delivery and recovery for selected time questions", () => {
   const answer = { questions: [{ name: "/time", type: "loss_over_time" }, { name: "/still", type: "placement" }] };
-  assert.deepEqual(settings(answer, standard).settings.time_outputs, { delivery: true, recovery: true, tables_at: [] });
+  assert.deepEqual(settings(answer, standard).settings, {});
   assert.deepEqual(settings(answer, { ...standard, questions: ["/still"] }).settings, {});
-  assert.deepEqual(settings(answer, { ...standard, delivery: false, recovery: false }).settings, {});
+  assert.deepEqual(settings(answer, { ...standard, delivery: false, recovery: false }).settings,
+    { time_outputs: { delivery: false, tables_at: [] } });
   assert.deepEqual(settings({ ...answer, study: true }, standard), {});
 });
 

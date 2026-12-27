@@ -103,6 +103,11 @@ and with `random_failures` over time.
 
 #### Studies and text
 
+- **Time runs**: **Run** in the workspace, `netlab run` and Python's `ModelJob` keep
+  delivered traffic over time and recovery steps for ordinary models. For smaller
+  records use **Run options** in the workspace, `--no-delivery` and `--no-recovery` on
+  the command line, or `TimeSelection()` in Python. Declared studies and recipe builds
+  keep the readings they select.
 - **Tests only for declared effects**: **BREAKING** An effect or a claim that no plan
   declared before the run has its estimate, without an interval or a `p`. A ratio in the
   table of **Study** has no interval either. The claims below the table keep theirs.

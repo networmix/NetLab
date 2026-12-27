@@ -6,10 +6,8 @@ import { chosen, missing, settings, standard } from "../../../netlab_ui/static/p
 
 const questions = [{ name: "lost", type: "placement" }, { name: "time", type: "loss_over_time" }], plain = { valid: true, questions, study: false };
 
-test("a run without options asks all questions and keeps delivery and recovery for time questions", () => {
-  assert.deepEqual(settings(plain, standard), {
-    questions: [], settings: { time_outputs: { delivery: true, tables_at: [], recovery: true } },
-  });
+test("a run without options leaves the choice of readings to the job", () => {
+  assert.deepEqual(settings(plain, standard), { questions: [], settings: {} });
   assert.deepEqual(settings({ ...plain, study: true }, standard), {});
 });
 
