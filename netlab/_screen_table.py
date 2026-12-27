@@ -464,6 +464,7 @@ def _base_rows(
     *,
     split: bool,
     grouped_failures: bool,
+    case_readings: set[str] | None,
 ) -> Iterable[Object]:
     for row, variant, seed, observation in study.select(
         selection, study.axis(selection.get("axis"))
@@ -473,6 +474,8 @@ def _base_rows(
             ref.timed and table in {"cases", "demands", "link_loads"}
         ) or observation.basis == "control":
             continue
+        if case_readings is not None:
+            case_readings.update(observation.readings)
         address = [row.row, ref.question, ref.study_index, ref.index]
         row_id = _key(address)
         base: Object = dict(
@@ -1279,9 +1282,17 @@ def table_view(
         or pivot == "kind"
         or _special_filters(filters)
     )
+    case_readings: set[str] | None = (
+        set() if table == "cases" and (group_by or pivot is not None) else None
+    )
     bases = list(
         _base_rows(
-            study, selection, table, split=split, grouped_failures=grouped_failures
+            study,
+            selection,
+            table,
+            split=split,
+            grouped_failures=grouped_failures,
+            case_readings=case_readings,
         )
     )
     if table == "runs" and any("max_concurrent" in row for row in bases):
@@ -1426,6 +1437,13 @@ def table_view(
         if demand_cases is None
         else sum(len(demands) for _, _, _, demands in demand_cases)
     )
+    if case_readings is not None and raw_rows:
+        # A question can give an unavailable reading. A missing key comes from a
+        # question that does not publish this metric in any of the selected cases.
+        unsupported = (METRICS.keys() | {"path"}) - case_readings
+        if "loss" in unsupported:
+            unsupported.add("lost")
+        columns = tuple(column for column in columns if column.key not in unsupported)
     source_columns = columns
     matched = rows
     chosen = [

@@ -87,6 +87,18 @@ def test_case_explains_why_a_scale_search_has_no_loads(tmp_path):
             screen["loads"]["message"]
             == "The search found no feasible scale for this case"
         )
+    cases = table_view(
+        study,
+        selection={"question": "most"},
+        table="cases",
+        include_axes=True,
+        group_by=["kind"],
+        filters=[{"key": "case", "op": "eq", "value": 1}],
+    )
+    (failed,) = cases["rows"]
+    assert "scale" in {column["key"] for column in cases["columns"]}
+    assert failed["scale"]["reason"] == "not-recorded"
+    assert failed["scale"]["recording"] == {"recorded": 0, "total": 1}
 
 
 def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
@@ -422,6 +434,7 @@ def test_table_aggregates_report_incomplete_readings(checked):
 
     grouping = {"group_by": ["coordinate:design"]}
     grouped = table_view(study, **request, **grouping)
+    assert "scale" not in {column["key"] for column in grouped["columns"]}
     values = {row["coordinate:design"]: row["p99"] for row in grouped["rows"]}
     assert values["Partial"]["recording"] == {"recorded": 1, "total": 2}
     assert values["Empty"]["recording"] == {"recorded": 0, "total": 2}
@@ -432,6 +445,10 @@ def test_table_aggregates_report_incomplete_readings(checked):
         exported = table_view(study, **request, **dimensions, format="csv")
         assert "1 of 2 recorded" in exported and "0 of 2 recorded" in exported
         assert "Not recorded" in exported
+        assert all(
+            not name.startswith("scale")
+            for name in next(csv.reader(StringIO(exported)))
+        )
 
 
 def test_table_refuses_a_mixed_unit_filter_and_exports_row_units(checked):
