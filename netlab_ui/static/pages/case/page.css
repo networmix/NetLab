@@ -26,10 +26,11 @@ span.go { opacity: .45; }
 
 /* The time stands on the left with the lists below it. The map beside them stays in sight while the page moves. */
 .scene { display: grid; grid-template: "course map" auto "side map" 1fr / minmax(0, 1.1fr) minmax(0, 1fr); gap: var(--space-3) var(--space-6); align-items: start; margin-top: var(--space-4); }
-.scene.static { grid-template: "map side" auto / minmax(0, 1fr) minmax(320px, 30%); }
-.scene.static .course { display: none; }
+.scene.static { grid-template: "course side" auto "map side" 1fr / minmax(0, 1fr) minmax(320px, 30%); }
+.scene.static .when { margin: 0; }
 .course { grid-area: course; min-width: 0; }
 .map-room { grid-area: map; position: sticky; top: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--space-2); min-width: 0; height: clamp(380px, calc(100vh - 290px), 640px); }
+.scene.static .map-room { height: clamp(380px, calc(100vh - 350px), 640px); }
 .side { grid-area: side; min-width: 0; }
 .side-body { overflow-x: auto; padding-top: var(--space-3); }
 .parts { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
@@ -90,7 +91,8 @@ span.go { opacity: .45; }
 .matrix-room { --columns: 20; overflow: auto; container-type: inline-size; }
 .matrix { --cell: clamp(12px, calc((100cqw - 62px) / var(--columns) - 1px), 34px); border-spacing: 1px; font-size: var(--text-mark); }
 .matrix th { color: var(--muted); font-weight: 400; text-align: end; white-space: nowrap; padding-right: var(--space-1); }
-.matrix thead span { writing-mode: vertical-rl; transform: rotate(180deg); }
+.matrix thead th { padding: 0; }
+.matrix thead span { width: var(--cell); line-height: var(--cell); writing-mode: vertical-rl; transform: rotate(180deg); }
 .matrix td { padding: 0; }
 .cell { display: grid; place-items: center; width: var(--cell); height: var(--cell); overflow: hidden; container-type: inline-size; color: var(--ink); text-decoration: none; font-variant-numeric: tabular-nums; border-radius: var(--round-mark); background: var(--track); }
 .cell span { display: none; }
@@ -121,12 +123,13 @@ span.go { opacity: .45; }
 
 @media (max-width: 839px) {
   .scene, .scene.static { grid-template: "course" auto "map" auto "side" auto / minmax(0, 1fr); }
-  .map-room { position: static; height: 440px; }
+  .map-room, .scene.static .map-room { position: static; height: 440px; }
 }
 @media (max-width: 599px) {
   .case { padding: var(--space-3) var(--space-4); }
   .case .figures { gap: var(--space-2) var(--space-6); }
-  .map-room { height: 420px; }
+  .map-room, .scene.static .map-room { height: 420px; }
+  .parts a { padding: 0 var(--space-2); }
 }
 /* The buttons stay in sight, whatever the length of the changes. */
 .sheet:has(.simulate) { max-height: calc(100dvh - 32px); padding-bottom: 0; }

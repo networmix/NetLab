@@ -213,6 +213,19 @@ def test_the_network_before_during_and_after(small):
     (row,) = [one for one in after["fib"]["rows"] if one["to"] == "D"]
     assert row["hops"] == [{"to": "C", "link": "ac"}]
     assert row["was"]["hops"] == [{"to": "B", "link": "ab"}]
+    # An update tells the next hops that it took away and those that it wrote.
+    updates = [one for one in after["updates"]["rows"] if one["node"] == "A"]
+    moved = [
+        (
+            one["at"],
+            [hop["to"] for hop in change["was"]["hops"]],
+            [hop["to"] for hop in change["now"]["hops"]],
+        )
+        for one in updates
+        for change in one["changes"]
+        if "D" in change["to"]
+    ]
+    assert moved == [("3", ["B"], ["C"])]
     # A time between two changes is that of the last change.
     assert at("5/2")["path"] == during["path"]
     with pytest.raises(ValueError, match="Choose a time from 0 to 20 s"):

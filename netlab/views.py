@@ -2531,7 +2531,9 @@ class RunExplorer:
         ``leaf`` adds the path of a demand with its changes, and its row as ``chosen``
         of ``demands``, also when it loses nothing. ``demand`` reads a whole demand
         by name and returns the totals of its expansions in ``demands.whole``.
-        ``node`` adds its FIB. ``list_nodes`` adds the leaf node names matching
+        ``node`` adds its FIB. ``updates`` has the FIB updates of that node, or of
+        all, and what each changed: the next hops it ``was``, those of ``now`` and
+        the destinations. ``list_nodes`` adds the leaf node names matching
         ``query`` and their total before filtering.
         ``demands`` has at most ``limit`` rows, those with all the words of
         ``query`` in the name or the ends of the demand. ``healthy`` of a row is

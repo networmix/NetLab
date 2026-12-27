@@ -494,20 +494,56 @@ class Course:
         }
 
     def updates(self, node: str | None = None) -> dict:
-        """The FIB updates of one node, or of all, in the order of time."""
+        """The FIB updates of one node, or of all, in the order of time.
+
+        The destinations of an update that change from the same next hops to the same
+        next hops stand together.
+        """
         assert self.recovery is not None
-        rows = [
-            {
-                "at": instant(change.instant.amount),
-                "node": change.node,
-                "to": [*change.routes, *(to for _, to in change.mesh_routes)][:8],
-                "routes": len(change.routes) + len(change.mesh_routes),
-            }
-            for change in self.changes
-            if node in (None, change.node)
+        known = self.recovery
+        total = sum(
+            node in (None, change.node)
             and self.start <= change.instant.amount < self.end
-        ]
-        return {"rows": rows[:_UPDATES], "total": len(rows)}
+            for change in known.changes
+        )
+        rows: list[dict] = []
+        held: dict[str, dict[tuple[str | None, str], Route]] = {}
+        for change in known.changes:
+            if len(rows) == min(total, _UPDATES):
+                break
+            here = change.node
+            if node not in (None, here):
+                continue
+            if here not in held:
+                first = known.initial.get(here, {})
+                held[here] = {(None, to): route for to, route in first.items()}
+                held[here] |= dict(known.initial_mesh.get(here, {}))
+            routes = {(None, to): route for to, route in change.routes.items()}
+            routes |= dict(change.mesh_routes)
+            if change.instant.amount >= self.start:
+                hops: dict[str, dict] = {}
+                for key, route in routes.items():
+                    was, now = (
+                        self._hops(here, held[here].get(key)),
+                        self._hops(here, route),
+                    )
+                    row = hops.setdefault(
+                        repr((was, now)),
+                        {"was": was, "now": now, "to": [], "routes": 0},
+                    )
+                    row["routes"] += 1
+                    if len(row["to"]) < 8:
+                        row["to"].append(key[1])
+                rows.append(
+                    {
+                        "at": instant(change.instant.amount),
+                        "node": here,
+                        "routes": len(routes),
+                        "changes": list(hops.values()),
+                    }
+                )
+            held[here] |= routes
+        return {"rows": rows, "total": total}
 
     # Loads ------------------------------------------------------------------------
 

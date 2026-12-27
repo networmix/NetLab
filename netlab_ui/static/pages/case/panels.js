@@ -192,7 +192,7 @@ export function nodesPanel({ clock, fib: tables = false, moment, units, link, no
   const own = loadsOf(moment).filter(one => one.from === node || one.to === node), links = own.length ? [element("h3", {}, text.nodes.of(called.node(node))), loadsTable(text.nodes.of(called.node(node)), own, units, link, called)] : [];
   if (!fib) return [back, element("h3", {}, called.show(node)), note(text.nodes.unknown), ...links];
   const hop = one => element("a", { href: link({ node: one.to }) }, called.show(one.to));
-  const plain = ({ hops, tunnels }) => list([...hops.map(one => called.node(one.to)), ...tunnels.map(one => `${text.fib.tunnel} ${list(one.links)}`)]) || text.fib.noRoute;
+  const plain = hops => hopsOf(hops, called);
   const ways = row => row.tunnels.length ? row.tunnels.map(one => element("div", {}, `${text.fib.tunnel} `, element("small", {}, list(one.links)))) : row.hops.length ? join(row.hops.map(hop)) : [element("strong", {}, text.fib.noRoute)];
   const path = moment.path;
   const toDemand = (leaf, label) => element("a", { href: link({ ...demandAddress(leaf), tab: "path" }), title: leaf[0] }, label);
@@ -216,11 +216,15 @@ export function nodesPanel({ clock, fib: tables = false, moment, units, link, no
     fib.total > fib.rows.length ? note(text.fib.first(fib.rows.length)) : "", ...updated(updates, link, clock, false, called), ...links];
 }
 
+/** The next hops of a route in one line. */
+const hopsOf = ({ hops, tunnels }, names) => list([...hops.map(one => names.node(one.to)), ...tunnels.map(one => `${text.fib.tunnel} ${list(one.links)}`)]) || text.fib.noRoute;
+
 function updated(updates, link, clock, all, names) {
   if (!updates?.total) return [note(text.nodes.none)];
-  return [element("h3", {}, text.nodes.updates), table(text.nodes.updates, heads(text.when.title, ...all ? [text.nodes.node] : [], text.fib.destination), updates.rows.map(one => opens(false,
+  return [element("h3", {}, text.nodes.updates), table(text.nodes.updates, heads(text.when.title, ...all ? [text.nodes.node] : [], text.fib.next, text.fib.destination), updates.rows.flatMap(one => one.changes.map(({ was, now, to, routes }) => opens(false,
     element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, clock(one.at))), ...all ? [element("td", {}, element("a", { href: link({ node: one.node, at: one.at }) }, names.show(one.node)))] : [],
-    element("td", {}, ...one.routes > one.to.length ? [text.nodes.routes(one.routes)] : join(one.to.map(names.show)))))), updates.total > updates.rows.length ? note(text.fib.first(updates.rows.length)) : ""];
+    element("td", {}, [...new Set([hopsOf(was, names), hopsOf(now, names)])].join(" → ")),
+    element("td", {}, ...routes > to.length ? [text.nodes.routes(routes)] : join(to.map(names.show))))))), updates.total > updates.rows.length ? note(text.fib.first(updates.rows.length)) : ""];
 }
 
 /** The directions of the links that carry traffic or could, the fullest first. */
