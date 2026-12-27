@@ -148,6 +148,15 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     names = names or {}
     network = topology(model)
     view = topology_view(network)
+    if view["omitted"]["nodes"]:
+        # A link in the editor needs both ends, even when the topology view is capped.
+        visible = {node["address"] for node in view["nodes"]}
+        wires = [
+            wire for wire in view["wires"]
+            if wire["identity"][1] in visible and wire["identity"][2] in visible
+        ]
+        view["omitted"]["wires"] += len(view["wires"]) - len(wires)
+        view["wires"] = wires
     if names:
         name_sources(view, names)
     domains = model.domains
