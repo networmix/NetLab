@@ -11,20 +11,28 @@ const settled = () => new Promise(done => { setTimeout(done, 5); });
 
 /** The model page of a project with a large and a small model. `check` answers the check of the large one. */
 async function opened(check) {
-  const inventory = ["big.yaml", "small.yaml"].map((name, i) => ({ id: String(i), name, kind: "model" })), sent = [], shown = [];
+  const inventory = ["big.yaml", "small.yaml"].map((name, i) => ({ id: String(i), name, kind: "model" })), sent = [], shown = [], disk = { revision: "r" };
   const project = { files: inventory, inventory, examples: [], rows: [], limits: { editor_bytes: 2097152 } };
   const request = async (path, body) => {
     sent.push([path, body]);
-    if (path === "/source") return body.id === "0" ? { text: null, size: 3e6, revision: "r" } : { text: "a: 1", revision: "s" };
+    if (path === "/source") return body.id === "0" ? { text: null, size: 3e6, revision: disk.revision } : { text: "a: 1", revision: "s" };
+    if (path === "/input") return { revision: disk.revision };
     return path === "/preview/file" ? check() : project;
   };
-  const draft = createDraft(), files = createFiles({ request }, project), runs = [], leave = new AbortController();
-  const app = { request, files, draft, place: leave.signal, state: {}, say: one => shown.push(one), refresh() {}, move() {}, open() {}, run: async (mine, options) => { runs.push([mine.answer.proof, options]); } };
+  const draft = createDraft(), files = createFiles({ request }, project), runs = [];
+  const app = { request, files, draft, place: null, state: {}, say: one => shown.push(one), refresh() {}, move() {}, open: (page, state, options) => show(state.file, options), run: async (mine, options) => { runs.push([mine.answer.proof, options]); } };
   const work = (host, { draft }) => ({ show() { host.replaceChildren(draft.text); }, menu: () => [], actions: () => [], status: () => [] });
   const host = new Node("section"), page = mount(host, app, { work });
-  const show = async file => { await page.show({ file }, createVisit(request)); await settled(); };
+  let leave = new AbortController();
+  const show = async (file, options) => {
+    leave.abort();
+    leave = new AbortController();
+    app.place = leave.signal;
+    await page.show({ file }, createVisit(request), options);
+    await settled();
+  };
   await show("big.yaml");
-  return { page, host, draft, sent, runs, show, shown };
+  return { page, host, draft, sent, runs, show, shown, disk };
 }
 const good = () => ({ study: false, rows: 0, questions: [{ name: "q", type: "placement" }] });
 const checks = sent => sent.filter(([path]) => path === "/preview/file").length;
@@ -58,3 +66,17 @@ test("a person who comes back to a large model finds no empty editor", async () 
   draft.edit("a: 2");
   assert.equal(draft.changed, true);
 });
+
+for (const [way, back] of [["to the page", one => one.show("big.yaml")], ["to the window", async () => { window.dispatchEvent(new Event("focus")); await settled(); }]]) {
+  test(`a large model that another program has replaced is checked again when a person comes back ${way}`, async () => {
+    const answers = [good, () => { throw new Error("No such node."); }], one = await opened(() => answers.shift()()), { page, host, sent, disk } = one;
+    disk.revision = "later";
+    const waits = back(one);
+    assert.equal(page.actions()[0].disabled, true, "what was said before allows no run while the file is looked at");
+    await waits;
+    await settled();
+    assert.match(host.textContent, /No such node/);
+    assert.equal(page.actions()[0].disabled, true);
+    assert.equal(sent.filter(([path]) => path === "/preview/file").at(-1)[1].revision, "later");
+  });
+}

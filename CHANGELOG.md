@@ -65,7 +65,8 @@ edits, each run is saved to a new directory, and time questions with
   links it cannot draw. It never puts such a node at an estimated point.
 - A model file over 2 MiB opens at once with its size, is checked as it is and can
   be run. Before, one with an error did not open, and after a visit to another
-  page an empty editor stood under its name.
+  page an empty editor stood under its name. When another program changes the
+  file, Model checks it again before it can be run.
 - **Study workspace**: opening plans and reading study views reuses a bounded
   pool of local readers. A reader that fails or exceeds a limit is discarded.
 

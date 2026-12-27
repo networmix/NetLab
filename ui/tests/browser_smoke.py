@@ -1820,14 +1820,30 @@ def check_workbench(
         MODEL + "#" * (2 * 1024 * 1024 + 1), encoding="utf-8"
     )
     with workspace(
-        browser, entrypoint, root / "workbench-ui", project, refusals=("/api/v1/save",)
+        browser,
+        entrypoint,
+        root / "workbench-ui",
+        project,
+        refusals=("/api/v1/preview/file", "/api/v1/save"),
     ) as page:
         page.locator("button[data-action=file]").click()
         page.get_by_role("menuitem", name="large.yaml", exact=True).click()
-        expect(
-            page.get_by_text("This file is too large for the editor.")
-        ).to_be_visible()
+        size = "This file has 2.1 MB, and the editor takes at most 2.1 MB."
+        expect(page.get_by_text(size)).to_be_visible()
+        expect(page.get_by_text("NetLab accepts this model.")).to_be_visible()
         expect(button(page, "Save")).to_be_hidden()
+        # Another program breaks the file while the person looks at the results.
+        page.get_by_role("link", name="Results", exact=True).click()
+        large = project / "large.yaml"
+        large.write_text(
+            large.read_text(encoding="utf-8").replace("capacity: ", "capacity: -", 1),
+            encoding="utf-8",
+        )
+        page.go_back()
+        expect(
+            page.get_by_text("capacity must be a nonnegative number")
+        ).to_be_visible()
+        expect(button(page, "Run")).to_be_disabled()
         model_file(page, source.name)
         button(page, "Run options").click()
         options = page.get_by_role("dialog", name="Run options")
