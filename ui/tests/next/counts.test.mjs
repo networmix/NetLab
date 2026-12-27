@@ -71,7 +71,7 @@ for (const tab of tabs) for (const width of [1280, 390]) {
     // The other run is ready in part too, and has its own count. So has each curve.
     for (const one of host.find(each => each.list.includes("beside"))) if (/\d/.test(one.textContent)) assert.match(one.textContent, count);
     for (const chart of host.find(tag("svg")).filter(one => one.list.includes("curves"))) {
-      const names = chart.up(tag("section")).find(one => one.list.includes("legend")).flatMap(one => one.children);
+      const names = chart.up(tag("section")).find(one => one.list.includes("keys")).flatMap(one => one.children);
       assert.ok(names.length);
       for (const name of names) assert.match(name.textContent, count);
     }

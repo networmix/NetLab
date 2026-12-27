@@ -5,8 +5,8 @@
 .study h2 { margin-bottom: var(--space-2); }
 .study :is(h2 + .few, tbody th > .few) { display: block; }
 .study h2 + .few { margin-bottom: var(--space-3); }
-.study .tools { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); align-items: center; margin-bottom: var(--space-3); }
-.study .tools p { margin: 0; color: var(--muted); }
+.study .choices { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); align-items: center; margin-bottom: var(--space-3); }
+.study .choices p { margin: 0; color: var(--muted); }
 .study .picker { display: flex; gap: var(--space-2); align-items: center; min-width: 0; }
 .study .picker select { max-width: 320px; }
 .study .picker > :first-child { color: var(--muted); white-space: nowrap; }
@@ -53,7 +53,7 @@
 .dots circle { fill: var(--dot); stroke: var(--surface); }
 .dots .out { fill: none; stroke: var(--muted); }
 
-.legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+.keys { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .chart { position: relative; }
 .curves { display: block; max-width: 100%; touch-action: pan-y; }
 .curves .grid { stroke: var(--line); }
@@ -65,7 +65,7 @@
 .curves .band { opacity: .16; }
 .curves .limit { stroke: var(--danger); stroke-dasharray: 2 3; }
 .study caption { padding: var(--space-4) var(--space-3) var(--space-1); font-weight: 600; text-align: start; }
-.curves .cross { stroke: var(--muted); }
+.curves .ruler { stroke: var(--muted); }
 .reading { position: absolute; top: 12px; display: grid; gap: var(--space-half); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round); background: var(--glass); font-size: var(--text-small); pointer-events: none; white-space: nowrap; }
 
 .figures { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-8); margin-bottom: var(--space-4); }

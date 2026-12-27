@@ -63,7 +63,7 @@ export function distribution(found, variants, { width, move, table, every }) {
   const part = kind => {
     const series = pooled.filter(one => one.weight_kind === kind), lines = series.map(one => ({ at: at(one), name: variants[at(one)].label, steps: stepsOf(one, shown.curve) }));
     const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, words.missing(variants[at(one)].label, quantityText(one.unmeasured_share, "percent"))));
-    return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "legend" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs)))),
+    return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "keys" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs)))),
       lines.some(one => one.steps.length) ? curves(lines, [], width, { title: shown.label, number, tick, limit: limit?.approx }) : "", ...missing, shown.past.label ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
   };
 
@@ -102,5 +102,5 @@ export function distribution(found, variants, { width, move, table, every }) {
     return element("div", { class: "scroll" }, table);
   }
 
-  return element("div", {}, element("div", { class: "tools" }, picker(words.metric, metric), picker(words.limit, box, element("span", {}, name)), problem), ...weights.map(part));
+  return element("div", {}, element("div", { class: "choices" }, picker(words.metric, metric), picker(words.limit, box, element("span", {}, name)), problem), ...weights.map(part));
 }

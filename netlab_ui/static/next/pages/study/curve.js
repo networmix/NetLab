@@ -54,7 +54,7 @@ export function curves(lines, levels, width, { title = text.curve.title, number 
   for (const [i, line] of order.entries()) root.append(svg("path", { class: "curve", stroke: hue(line.at), "stroke-width": 2 + 3 * order.slice(i + 1).filter(one => alike(line, one)).length, d: `M${path(line.steps, 2).join("L")}` }));
   if (limit !== null) root.append(svg("line", { class: "limit", x1: left, x2: width - right, y1: y(limit), y2: y(limit) }));
 
-  const cross = svg("line", { class: "cross", y1: top, y2: base, visibility: "hidden" }), box = element("div", { class: "reading", hidden: "" }), host = element("div", { class: "chart" }, root, box);
+  const cross = svg("line", { class: "ruler", y1: top, y2: base, visibility: "hidden" }), box = element("div", { class: "reading", hidden: "" }), host = element("div", { class: "chart" }, root, box);
   root.append(cross);
   const show = event => {
     const at = Math.max(left, Math.min(width - right, event.clientX - root.getBoundingClientRect().left)), share = 1 - 10 ** -(nines(start) + (at - left) / inner * (nines(end) - nines(start)));

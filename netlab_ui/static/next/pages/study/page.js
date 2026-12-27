@@ -106,7 +106,7 @@ export function mount(host, app) {
     const said = progress.running ? text.reading(progress.ready, progress.total) : [text.finished(runs.filter(row => row.status === "completed").length, progress.total), ...refused ? [text.refused(refused)] : []].join(" · ");
     const view = { overview, loss, growth, distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }) })] }[tab];
-    return [...title, element("div", { class: "tools" }, element("p", { role: "status", "aria-label": text.progress }, said, waiting && tab === "overview" ? ` · ${text.readingOther}` : ""), ...pickers()),
+    return [...title, element("div", { class: "choices" }, element("p", { role: "status", "aria-label": text.progress }, said, waiting && tab === "overview" ? ` · ${text.readingOther}` : ""), ...pickers()),
       answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "", nav, ...variants.length ? view() : []];
 
     function pickers() {
@@ -140,7 +140,7 @@ export function mount(host, app) {
       const all = [...lines(answer.availability, false), ...lines(answer.other?.availability, true)];
       if (!all.some(one => one.steps.length)) return "";
       const off = Math.max(...all.map(one => one.error));
-      return element("section", { class: "availability" }, element("h2", {}, text.curve.title), element("p", { class: "legend" }, ...lines(answer.availability, false).map(one => element("span", {}, swatch(one.at), one.name, over(one.runs))),
+      return element("section", { class: "availability" }, element("h2", {}, text.curve.title), element("p", { class: "keys" }, ...lines(answer.availability, false).map(one => element("span", {}, swatch(one.at), one.name, over(one.runs))),
           ...[...new Map((answer.other?.availability ?? []).map(one => [JSON.stringify(one.runs), one.runs])).values()].map(runs => element("span", {}, dashed(), text.otherRun, over(runs)))),
         curves(all, answer.bw_levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(`${Number((100 * off).toPrecision(2))}%`)) : "");
     }
