@@ -10,6 +10,7 @@ from json import dumps, loads
 from pathlib import Path
 from shutil import copyfile
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -31,6 +32,7 @@ from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_request import WRONG
 from tests.test_screen_views import STATIC, publish_study
+from ui.tests.test_server import HOST, ORIGIN, TOKEN, post
 from ui.tests.test_workspace import _finished
 
 
