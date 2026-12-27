@@ -22,6 +22,7 @@ function header(answers, started = []) {
 
 test("a check that gave way to another reading is asked again, and then the model can run", async () => {
   const started = [], one = header([refused("cancelled"), refused("cancelled"), { study: false, questions: ["q"] }], started);
+  assert.deepEqual(one.action().status, ["Checking the model"], "nothing has failed before the check");
   const checking = one.check();
   assert.deepEqual([one.action().disabled, one.action().about], [true, "Checking the model"]);
   await checking;

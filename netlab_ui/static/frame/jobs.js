@@ -95,6 +95,7 @@ export function createJobs({ request, stream }, job, { onChange, onRecord, onEnd
 
   return {
     get id() { return job?.id; },
+    get model() { return job?.model; },
     get running() { return active(job); },
     get preparing() { return submitting !== null; },
     get stopping() { return submitting?.stop || stopping !== null || job?.status === "cancelling"; },

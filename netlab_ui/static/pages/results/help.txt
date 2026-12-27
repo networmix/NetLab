@@ -1,5 +1,11 @@
 # Results {results}
 Results opens with the newest results of the open model. The list Saved results beside the tabs has the earlier ones, with the time when they were saved and how they ended. The file menu opens a saved run or the plan of a study. A plan lists its runs with their states. Study compares them, and Tables has their rows.
+## Compare with
+- Compare with sets another run beside this one: an earlier or later run of the same model, or a run of another model of the folder. Each figure gets the figure of the other run below it, and the list gets a column with its loss after convergence, or with its fullest link.
+- A row of the list has a number of the other run only if the same elements failed there for the same causes. A dash means that the other run has no such failure or no such reading.
+- Two readings have no difference if they do not answer the same question about the same traffic. The line beside the list then says why. The readings still stand, each for its own run.
+- The changes in the model are those between the two runs, from this one to the other.
+- The address keeps the versions of both runs. If one of the files is replaced, the page says so and offers the current version.
 ## Questions
 - Each tab is a set of failures that a question asks about, or an answer without failures. The tooltip of a tab names the question. If two tabs have the same kind of failure, they say what the questions ask differently.
 - The tabs keep the order of the model file. A question about loss over time shares the tab of the same failures without time, which stands where the first of the two is written. The page opens with the first tab that lost traffic. A question with one run over time opens that run.
@@ -12,7 +18,7 @@ Results opens with the newest results of the open model. The list Saved results 
 - The bar is the loss after convergence, and the dot the greatest loss during convergence.
 - Loss without failures is a part of every loss in the list. A failure can also lower it.
 - The loss during convergence comes from a question about loss over time with the same failures and the same traffic.
-- Not simulated means that no such question was asked. Simulate adds it for all failures of the question at once and shows first what it writes into the model. A failure opened from the list can be simulated alone. If only some of the failures were simulated, a line below the numbers from those runs says how many.
+- Not simulated means that no such question was asked. Simulate adds it for all failures of the question at once and shows first what it writes into the model. While they are computed, the tab of the question says simulating. A failure opened from the list can be simulated alone. If only some of the failures were simulated, a line below the numbers from those runs says how many.
 - A row also has the loss at the end of its run if that is not the loss after convergence.
 - Not recorded means that the run did not keep the loss, which can be more than zero.
 - `Esc` goes one level up.

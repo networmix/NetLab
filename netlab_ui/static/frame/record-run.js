@@ -51,7 +51,7 @@ export function createRecordRun(request, start, changed, { pause = 400 } = {}) {
         id: "run", label: text.run.start, primary: true, disabled: running || !checked?.body || dirty || checked.starting,
         about: problem,
         status: dirty ? [text.unsaved] : checked?.body ? [text.run.good, text.saved]
-          : checked?.checking ? [text.run.checking] : !record.source?.read ? [text.run.sourceUnavailable]
+          : !record.source?.read ? [text.run.sourceUnavailable] : !checked || checked.checking ? [text.run.checking]
           : problem === text.record.noQuestions ? [problem] : [text.run.checkFailed],
         async run() {
           if (!checked?.body || checked.starting || current !== checked || signal.aborted) return;

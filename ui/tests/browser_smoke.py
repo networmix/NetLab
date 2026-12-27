@@ -2115,6 +2115,70 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             expect(runs).to_have_value("a/older.run.json")
     print("PASS Results belong to the model that is open", flush=True)
 
+    # Another run stands beside the shown one, and the address keeps both versions.
+    beside = root / "results-beside"
+    beside.mkdir()
+    for name in ("net", "more"):
+        (beside / f"{name}.yaml").write_text(RESULTS_MODEL)
+
+    def publish(name: str, record: str, rate: int, at: int) -> None:
+        source = beside / f"{name}.yaml"
+        source.write_text(RESULTS_MODEL.replace("rate: 8", f"rate: {rate}"))
+        path = beside / record
+        run_jobs([ModelJob(name, source, path, workers=1)], overwrite=True)
+        os.utime(path, (at, at))
+
+    publish("net", "old.run.json", 8, 1000)
+    publish("net", "new.run.json", 8, 2000)
+    for width in WIDTHS:
+        publish("more", "more.run.json", 7, 1500)
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"results-beside-{width}",
+            beside,
+            allow_refusal=lambda path, status, body: '"comparison_changed"' in body,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            page.evaluate("location.hash = '#/results?record=new.run.json'")
+            chooser = page.get_by_label("Compare with", exact=True)
+            lost = page.get_by_role(
+                "group", name="Lost traffic after convergence", exact=True
+            )
+            column = page.locator(".losses td.other")
+            chooser.select_option("old.run.json")
+            expect(lost.get_by_text(re.compile("^other run: "))).to_be_visible()
+            expect(column).to_have_count(3)
+            chooser.select_option("more.run.json")
+            expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
+            expect(
+                page.get_by_text(re.compile("^No difference is given"))
+            ).to_be_visible()
+            page.get_by_text("1 change in the model", exact=True).click()
+            expect(page.get_by_text("demands.wide.rate: 8 → 7")).to_be_visible()
+            fits(page)
+            wide = "one => [one.clientWidth, one.scrollWidth]"
+            room, taken = page.locator(".results .scroll").evaluate(wide)
+            assert taken <= room, (taken, room)
+            expect(page).to_have_url(re.compile("versus_revision=[0-9a-f]{64}"))
+            shown = column.all_inner_texts()
+            page.reload()
+            expect(chooser).to_have_value("more.run.json")
+            expect(column).to_have_text(shown)
+            # A tab of other failures keeps the second run.
+            button(tabs(page), re.compile("^One node")).click()
+            expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
+            page.go_back()
+            expect(column).to_have_text(shown)
+            publish("more", "more.run.json", 5, 1600)
+            page.reload()
+            button(page, "Show current records").click()
+            expect(lost.get_by_text(re.compile("^more: "))).to_be_visible()
+            expect(column).not_to_have_text(shown)
+            chooser.select_option("")
+            expect(column).to_have_count(0)
+    print("PASS Results stand beside those of another run", flush=True)
+
     timed = root / "results-timed"
     timed.mkdir()
     (timed / "arpanet.yaml").write_text(RESULTS_MODEL, encoding="utf-8")
@@ -2132,13 +2196,26 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         expect(dialog.get_by_text("Simulate 3 failures", exact=True)).to_be_visible()
         save = button(dialog, "Save and simulate")
         expect(save).to_be_enabled(timeout=JOB_WAIT)
+        # The page hears of the end of the run only when these go on.
+        held: list[Route] | None = []
+        page.route(
+            "**/api/v1/jobs/*/events",
+            lambda route: route.continue_() if held is None else held.append(route),
+        )
         save.click()
+        busy = tabs(page).get_by_role("button", name=re.compile("· simulating$"))
+        expect(busy).to_have_text("One link fails (3) · simulating")
+        expect(button(during, "Simulate")).to_be_disabled()
+        stopped, held = held, None
+        for route in stopped:
+            route.continue_()
         # The results of the whole question open again, now with both losses.
         expect(page).to_have_url(
             re.compile(r"#/results\?.*question=by-link"), timeout=JOB_WAIT
         )
         expect(during.get_by_text(re.compile("^up to "))).to_be_visible()
         expect(button(during, "Simulate")).to_have_count(0)
+        expect(busy).to_have_count(0)
         rows = table(page, "Any one link (3)").locator("tbody tr")
         expect(rows.first.locator("td.number")).to_have_text(
             [re.compile(r"^[\d.]+%$")] * 2

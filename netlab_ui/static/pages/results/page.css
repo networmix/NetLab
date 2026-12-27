@@ -18,6 +18,12 @@
 .earlier:empty { display: none; }
 .earlier label { display: flex; gap: var(--space-2); align-items: center; color: var(--muted); }
 .results .part .figures { margin: 0; }
+.results .metric .vs { display: block; color: var(--muted); }
+.versus { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); align-items: baseline; }
+.versus select { max-width: min(320px, 60vw); }
+.versus details { overflow-wrap: anywhere; }
+.versus summary { color: var(--muted); cursor: pointer; }
+.losses th.other span { display: inline-block; min-width: 56px; max-width: 96px; overflow-wrap: anywhere; }
 .results .part > small { display: block; margin-top: var(--space-1); padding-top: var(--space-1); border-top: 1px solid var(--line); }
 .results .metric-value button { font-size: var(--text-body); font-weight: 500; }
 .find { display: flex; gap: var(--space-3); align-items: center; margin-bottom: var(--space-3); }
@@ -26,6 +32,7 @@
 .losses .number { overflow-wrap: normal; }
 .losses td small { display: block; }
 .losses tr > :first-child { min-width: 88px; }
+.losses.two tr > :first-child { min-width: 128px; }
 .losses .bars { width: 58%; padding-right: 0; }
 .losses tbody tr { height: 33px; }
 .losses tbody :is(th, td) { vertical-align: middle; }
@@ -50,10 +57,12 @@
 @media (max-width: 599px) {
   .results { padding: var(--space-4); }
   .results :is(th, td) { padding-right: var(--space-3); }
-  .losses tr > :first-child { min-width: 56px; }
+  .losses tr > :first-child, .losses.two tr > :first-child { min-width: 56px; }
   .results .losses :is(th, td) { padding-right: var(--space-2); }
   .results .losses .bars { min-width: 72px; width: 22%; padding-right: var(--space-1); }
   /* The name of what failed has the room that the numbers leave. */
   .losses .number { width: 1px; }
+  /* The second record takes the room of the bars. */
+  .results .losses.two .bars, .results :has(> .losses.two) ~ .key { display: none; }
   .losses .scale text:not(:first-child, :last-child) { display: none; }
 }

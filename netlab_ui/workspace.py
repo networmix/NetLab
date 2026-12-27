@@ -609,6 +609,8 @@ class Workspace:
             lambda left, right, stop: self._screen_network(left, right, stop)
         )
         self._screen_population_lock = Lock()
+        self._comparing = Lock()
+        self._compared: tuple[tuple[Artifact, ...], dict] | None = None
         self._screen_population_workers = ThreadPoolExecutor(
             max_workers=_SCREEN_READERS
         )
@@ -2545,6 +2547,49 @@ class Workspace:
             with self._changed:
                 check_current()
                 reply["notice"] = self._record_notice_view(project, reply["notice"])
+        return reply
+
+    def screen_compare(
+        self, body: object, *, abandoned: Callable[[], bool] | None = None
+    ) -> dict:
+        """Set the failures of one record beside the same failures of another."""
+        request = _body(body, {"id", "other"}, {"revision", "other_revision"})
+        expected, other = (
+            _text(request[name], limit=128) if name in request else None
+            for name in ("revision", "other_revision")
+        )
+        with self._changed:
+            project = self._project
+            entries = [self._entry(request[name], "run") for name in ("id", "other")]
+            artifacts = tuple(
+                self._artifact(project, entry.relative, parent=entry.parent)
+                for entry in entries
+            )
+        # Each comparison reads two records in a process of its own, so one at a time.
+        while not self._comparing.acquire(timeout=_CASE_WAIT_POLL):
+            _check_cancelled(self._closing, abandoned=abandoned)
+        try:
+            if self._compared is None or self._compared[0] != artifacts:
+                self._compared = (
+                    artifacts,
+                    inspect(
+                        "compare_failures",
+                        *artifacts,
+                        closing=self._closing,
+                        seconds=SCREEN_SECONDS,
+                    ),
+                )
+            reply = dict(self._compared[1])
+        finally:
+            self._comparing.release()
+        revision, reply["other_revision"] = reply.pop("revisions")
+        _check_record_revision(expected, revision)
+        _check_record_revision(
+            other, reply["other_revision"], code="comparison_changed"
+        )
+        with self._changed:
+            for artifact in artifacts:
+                self._check_artifact(project, artifact, run=True)
         return reply
 
     def screen_inputs(self, body: object) -> dict:
