@@ -49,7 +49,9 @@ class Answered:
     def __init__(self, document: Object) -> None:
         self.document, self.network = document, read(Network, document)
         self.model = netlab_model.build_model(document)
-        self.run = netlab.run(self.model, workers=1)
+        # A saved run keeps the same of its runs over time.
+        kept = netlab.TimeSelection(delivery=True, recovery=True)
+        self.run = netlab.run(self.model, workers=1, time_outputs=kept)
         # Both questions have to be valid before either answer says anything.
         for name in ("placed", "timed"):
             if (outcome := self.run[name]).status != "answered":
