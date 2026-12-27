@@ -158,9 +158,9 @@ class Recovery:
 
         self._check_instant(at)
         run = self._run
-        if run is None or run._q is None:
+        if run is None or run._rate_quantum is None:
             raise ValueError("Walking routes needs the recorded run and its quantum")
-        model = run._model
+        model = run._owner_model
         request = ask(model, run._row["context"]["question"])
         nodes, demands = model.nodes.addresses, model.demands.addresses
         pairs = request.pairs
@@ -184,7 +184,9 @@ class Recovery:
 
         state = steps(run)
         held = state[bisect_right(state, at.amount, key=lambda step: step.start) - 1]
-        closed = _without_capacity(model, held.consequences, run._q, held.capacities)
+        closed = _without_capacity(
+            model, held.consequences, run._rate_quantum, held.capacities
+        )
         down = set(held.consequences["down"]["nodes"]) | set(
             held.consequences["drop"]["nodes"]
         )

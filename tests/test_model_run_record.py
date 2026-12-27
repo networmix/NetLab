@@ -968,6 +968,7 @@ def test_resealed_partial_record_checks_places_and_provenance(tmp_path):
         read_run(candidate)
     reduced = deepcopy(saved)
     del reduced["provenance"]
+    del reduced["source"]
     _write_resealed(candidate, reduced)
     assert read_run(candidate).input_files == ()
 

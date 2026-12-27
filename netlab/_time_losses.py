@@ -69,7 +69,7 @@ def _window_key(start: Fraction, end: Fraction) -> tuple[str, str]:
 def _leaf_ends(run: TimeRun) -> dict[_Leaf, tuple[tuple[str, ...], tuple[str, ...]]]:
     from netlab_model import ask
 
-    model = run._model
+    model = run._owner_model
     pairs = ask(model, run._row["context"]["question"]).pairs
     demands, nodes = model.demands.addresses, model.nodes.addresses
     return {
@@ -259,7 +259,7 @@ def time_losses(
     if periods is None and (by == "period" or period_filter is not None):
         raise ValueError("Losses by period need a run recorded with recovery=True")
 
-    traffic = _Traffic(run._model, "time", by, kept)
+    traffic = _Traffic(run._owner_model, "time", by, kept)
     rows, totals = _Rows(), WeightedLoss()
     delivery = _delivery_changes(run, traffic, rows, by) if stop > first else {}
     leaves = len(run.leaves)

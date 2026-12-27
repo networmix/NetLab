@@ -351,7 +351,9 @@ def _with_run(outcome, change):
     change(row)
     return SimpleNamespace(
         name=outcome.name,
-        time_studies=(replace(study, runs=(TimeRun(row, study.runs[0]._model),)),),
+        time_studies=(
+            replace(study, runs=(TimeRun(row, study.runs[0]._owner_model),)),
+        ),
     )
 
 
