@@ -104,15 +104,7 @@ export function mount(host, app) {
 
   async function read(scope) {
     const { visit } = scope;
-    let answer;
-    try {
-      answer = await visit.request(endpoint, scope.body);
-    } catch (error) {
-      if (error.code !== "record-reading") throw error;
-      readingNotice(scope);
-      poll(scope);
-      return;
-    }
+    const answer = await visit.request(endpoint, scope.body);
     if (scope.body.job && !answer.progress.running && await visit(followPlan(scope.state, visit))) return;
     const reading = answer.progress.running && !scope.state.snapshot;
     if (!scope.linkLoads || !reading || (answer.progress.ready > 0 && answer.available > 0)) {
@@ -126,15 +118,6 @@ export function mount(host, app) {
     if (reading) poll(scope);
   }
 
-  function readingNotice(scope) {
-    if (!active(scope) || host.querySelector(".tables-reading")) return;
-    host.querySelector(".tables-problem")?.remove();
-    const status = element("p", { class: "note tables-reading", role: "status" }, text.loading);
-    const previous = host.querySelector(".tables-content");
-    if (previous) previous.prepend(status);
-    else redraw(host, header(scope.state), status);
-  }
-
   function poll(scope) {
     const { visit } = scope;
     timer = setTimeout(async () => {
@@ -146,7 +129,6 @@ export function mount(host, app) {
   }
 
   function problem(scope, error, exporting = false) {
-    host.querySelector(".tables-reading")?.remove();
     const brokenFilter = !exporting && scope.state.filters && (error.code === "invalid" || !scope.body && error instanceof SyntaxError);
     const recover = () => {
       if (brokenFilter) change({ filters: null, ...scope.state.pivot ? { sort: null } : {} });
@@ -176,25 +158,15 @@ export function mount(host, app) {
     scope.busy = true;
     app.refresh();
     try {
-      while (active(scope)) {
-        try {
-          const { name, content } = await visit(app.download(endpoint, query, { signal }));
-          const file = element("a", { href: URL.createObjectURL(content), download: csvName(name ?? "", answer.runs) });
-          file.click();
-          setTimeout(() => URL.revokeObjectURL(file.href), 60_000);
-          return;
-        } catch (error) {
-          if (error.code !== "record-reading") throw error;
-          readingNotice(scope);
-          await visit(new Promise(done => { setTimeout(done, pollDelay); }));
-        }
-      }
+      const { name, content } = await visit(app.download(endpoint, query, { signal }));
+      const file = element("a", { href: URL.createObjectURL(content), download: csvName(name ?? "", answer.runs) });
+      file.click();
+      setTimeout(() => URL.revokeObjectURL(file.href), 60_000);
     } catch (error) {
       if (active(scope)) problem(scope, error, true);
     } finally {
       if (active(scope)) {
         scope.busy = false;
-        host.querySelector(".tables-reading")?.remove();
         app.refresh();
       }
     }

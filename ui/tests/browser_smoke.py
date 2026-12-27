@@ -4171,7 +4171,7 @@ test.complete = id => {
   project.inventory.push({ id: `${id}-record`, name: `${id}.run.json`, kind: 'run' });
   waiting.get(id)(project.job);
 };
-const files = createFiles(transport, project);
+const files = createFiles(project);
 await openFrame(document.body, { transport, files, pages: [
   { id: 'model', section: 'model' }, { id: 'results', section: 'results' },
 ] });
@@ -4217,6 +4217,134 @@ export function mount(host) {
         route.fulfill(content_type="text/javascript", body=scripts[name])
 
     page.route(re.compile(r"/static/(main|pages/(model|results)/page)\.js$"), script)
+
+
+def check_busy_server(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Every page waits for as long as the server reads something else, and goes on by itself."""
+    project = root / "busy"
+    project.mkdir()
+    # A folder with a plan is a study, so the runs of the model stand outside it.
+    publish_study(entrypoint, project / "study", GROUPED_STUDY)
+    model = project / "net.yaml"
+    model.write_text(RESULTS_MODEL, encoding="utf-8")
+    for at, name in enumerate(("old", "new"), 1):
+        path = project / f"{name}.run.json"
+        run_jobs([ModelJob("net", model, path, workers=1)])
+        os.utime(path, (at * 1000, at * 1000))
+    waiting = "Waiting for NetLab to finish an earlier reading"
+    readers = re.compile(
+        r"/api/v1/(open|related|source|screens/(inputs|run|record)|preview/)"
+    )
+    studies = re.compile(r"/api/v1/screens/(variants|table)")
+    last = re.compile(f"{studies.pattern}|/api/v1/screens/inputs")
+    refused = re.compile("in progress|unavailable|could not|failed", re.IGNORECASE)
+
+    def at_width(width: int) -> None:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"busy-{width}",
+            project,
+            # The drawing that waits names the version before the save. The page asks for the new one.
+            allow_refusal=lambda path, status, body: (
+                path == "/api/v1/preview/drawing" and error_code(body) == "conflict"
+            ),
+        ) as first:
+            held: re.Pattern[str] | None = None
+
+            def answer(route: Route) -> None:
+                if held is None or not held.search(route.request.url):
+                    route.fallback()
+                    return
+                reason = (
+                    "record-reading" if studies.search(route.request.url) else "busy"
+                )
+                refusal = {"code": reason, "message": "Later", "issues": []}
+                route.fulfill(status=409, json={"error": refusal})
+
+            first.set_viewport_size({"width": width, "height": 844})
+            first.evaluate("location.hash = '#/results?record=new.run.json'")
+            origin = first.url.partition("#")[0]
+            case = first.locator(".losses tbody a").first.get_attribute("href")
+            assert case and case.startswith("#/case?")
+            first.context.route("**/*", answer)
+            first.goto("about:blank")
+            held = readers
+            # Each page is opened cold, as after a reload during a long reading.
+            addresses = {
+                "results": "#/results?record=new.run.json&versus=old.run.json",
+                "study": "#/study?record=study/study.plan.json",
+                "case": case,
+                "tables": "#/tables?record=study/study.plan.json",
+                "model": "#/model?file=net.yaml",
+            }
+            pages = {}
+            for name, address in addresses.items():
+                page = pages[name] = first.context.new_page()
+                page.set_viewport_size({"width": width, "height": 844})
+                page.goto(origin + address, wait_until="domcontentloaded")
+            for page in pages.values():
+                expect(page.locator("footer.status")).to_contain_text(waiting)
+            page.wait_for_timeout(9000)
+            for name, page in pages.items():
+                expect(page.locator("footer.status")).to_contain_text(waiting)
+                expect(page.locator("div.notice")).to_be_hidden()
+                assert not refused.search(page.locator("body").inner_text()), name
+                fits(page)
+
+            # The label of a run is asked for last, so the comparison does not wait for it.
+            held = last
+            results = pages["results"]
+            expect(results.locator(".losses td.other")).to_have_count(3)
+            label = results.get_by_label("Saved results", exact=True).locator(
+                "option:checked"
+            )
+            expect(label).to_have_text(re.compile("· completed$"))
+            expect(results.locator("footer.status")).to_contain_text(waiting)
+            expect(
+                pages["case"].locator(".map-room .wire.failed").first
+            ).to_be_visible()
+            for name in ("study", "tables"):
+                expect(pages[name].locator("footer.status")).to_contain_text(
+                    "Reading the saved results"
+                )
+            held = None
+            expect(pages["study"].locator("table.compare")).to_be_visible()
+            expect(pages["tables"].locator("tbody tr").first).to_be_visible()
+            expect(label).to_have_text(re.compile(": as the model is now$"))
+
+            # A person goes on writing and saves while the check of the text waits.
+            edited = pages.pop("model")
+            for page in pages.values():
+                expect(page.locator("footer.status")).not_to_contain_text(waiting)
+                page.close()
+            edited.bring_to_front()
+            status = edited.locator("footer.status")
+            expect(status).to_contain_text("No errors")
+            held = readers
+            if width == 390:
+                link(edited, "Outline").click()
+            button(edited, "YAML").click()
+            edited.locator(".cm-content").click()
+            edited.keyboard.press("ControlOrMeta+Home")
+            edited.keyboard.insert_text(f"# {width}\n")
+            expect(status).to_contain_text(waiting)
+            expect(status).to_contain_text("Not saved")
+            with edited.expect_response("**/api/v1/save"):
+                edited.keyboard.press("ControlOrMeta+s")
+            assert model.read_text(encoding="utf-8").startswith(f"# {width}\n")
+            expect(status).to_contain_text("Saved")
+            expect(status).to_contain_text(waiting)
+            held = None
+            expect(status).to_contain_text("No errors")
+            expect(status).not_to_contain_text(waiting)
+
+    for width in WIDTHS:
+        model.write_text(RESULTS_MODEL, encoding="utf-8")
+        at_width(width)
+    print("PASS every page waits for a busy server and goes on by itself", flush=True)
 
 
 def check_frame_switch(
@@ -4628,7 +4756,7 @@ def check_workbench(
         button(page, "Run options").click()
         options = page.get_by_role("dialog", name="Run options")
         build = options.get_by_role("textbox", name="Time limit to build the network")
-        expect(build).to_have_attribute("placeholder", "At most 30")
+        expect(build).to_have_attribute("placeholder", "At most 60")
         timeout = options.get_by_role("textbox", name="Time limit of one run")
         limit = int((timeout.get_attribute("placeholder") or "").split()[-1])
         timeout.fill(str(limit + 1))
@@ -6022,6 +6150,7 @@ SECTIONS = {
     "project-notices": check_project_notices,
     "record-header": check_record_header,
     "frame-switch": check_frame_switch,
+    "busy-server": check_busy_server,
     "stopped-run": check_stopped_run,
     "run-leads": check_run_leads_to_results,
     "single-results": check_single_results,

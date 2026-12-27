@@ -61,7 +61,7 @@ test("an opening reports the checked revision and can read the same path again",
     if (!version) throw Object.assign(new Error("The selected file is unavailable"), { code: "not_found" });
     return { ...project, record_revision: version };
   };
-  const files = createFiles({ request }, project), visit = createVisit(request);
+  const files = createFiles(project), visit = createVisit(request);
   assert.equal((await files.openRecord(entry.name, visit)).revision, "first");
   assert.equal((await files.openRecord(entry.name, visit, { expected: "first" })).revision, "first");
   assert.equal(reads, 1);
@@ -87,10 +87,10 @@ test("a new project drops the previous checked record and late file lists", asyn
     reads++;
     return reads === 1 ? first : next;
   };
-  const files = createFiles({ request }, first), visit = createVisit(request);
+  const files = createFiles(first), visit = createVisit(request);
   assert.equal((await files.openRecord(path, visit)).revision, "before");
   const refreshing = files.refresh(visit), previous = files.signal;
-  files.replace(await files.openExample("timed"));
+  files.replace(await files.openExample("timed", { request }));
   assert.equal(previous.aborted, true);
   release();
   await assert.rejects(refreshing, { name: "AbortError" });
@@ -129,7 +129,7 @@ function project(tree) {
   };
   id("");
   const request = async (_, body) => { asked.push(body.id); return list([...ids].find(([, one]) => one === body.id)[0]); };
-  return { asked, files: createFiles({ request }, list("")), visit: createVisit(request) };
+  return { asked, files: createFiles(list("")), visit: createVisit(request) };
 }
 
 test("a path finds its file in a folder that nobody has opened yet", async () => {

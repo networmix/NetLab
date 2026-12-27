@@ -96,13 +96,6 @@ async function askInputs(visit, file, more) {
   }
 }
 
-/** Waits for as long as the server reads something else. */
-async function whenFree(ask) {
-  while (true) {
-    try { return await ask(); } catch (error) { if (error.code !== "busy") throw error; }
-  }
-}
-
 /** Whether the saved run used the versions that are on disk now. */
 export async function inputsMatch(visit) {
   const file = visit.record;
@@ -168,7 +161,7 @@ export function createInputVersions(replaced) {
     reading = mine;
     const paired = files.length > 1;
     try {
-      const replies = await Promise.all(files.map(file => whenFree(() => askInputs(visit, file))));
+      const replies = await Promise.all(files.map(file => askInputs(visit, file)));
       if (reading !== mine) return;
       const changes = replies.flatMap(({ changes }, at) => changes.map(change => ({ file: files[at], change, paired })));
       const key = JSON.stringify(changes);
