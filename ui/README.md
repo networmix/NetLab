@@ -69,7 +69,7 @@ the file menu offers three ways to begin:
   States. A map from Census data and a traffic matrix by gravity or random hose need the
   packages of `'netlab[geography]'`. Install them before you start the workspace.
 
-If you prefer to write the model as text, choose **YAML** above the drawing.
+If you prefer to write the model as text, choose **YAML** above the outline.
 
 The outline on the left has all parts of the model and a `+` to add one. The drawing, the
 panel of the selected object, the page **Settings** and the text show the same file. A
