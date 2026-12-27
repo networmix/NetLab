@@ -1,25 +1,33 @@
-// The model page: the open file.
+// The model page: opens the file of the address, and gives it to `work.js` to draw and to change.
 import { element } from "../../frame/controls.js";
-import { text } from "./text.js";
 import { text as shared } from "../../frame/text.js";
+import { text } from "./text.js";
+import { createWork } from "./work.js";
 
-export function mount(host, app) {
-  const { draft, files } = app;
-  const empty = said => host.replaceChildren(element("p", { class: "empty" }, said));
+/** Escape closes what is selected, and then goes one level up. */
+export function up(state) {
+  if (state.select) return { state: { ...state, select: null } };
+  if (state.at) return { state: { ...state, at: state.at.split("/").slice(0, -1).join("/") } };
+  return null;
+}
 
-  async function show({ file }, visit) {
-    if (!file) {
-      if (draft.file) app.move({ file: draft.file }, { replace: true }); else empty(text.none);
-      return;
+export function mount(host, app, { work: make = createWork } = {}) {
+  const { draft, files } = app, room = element("div", { class: "room" }), empty = element("p", { class: "empty" });
+  const work = make(room, app);
+  let problem = null;
+
+  function display(said) { problem = said; empty.replaceChildren(said ?? ""); host.replaceChildren(said ? empty : room); }
+
+  async function show(state, visit) {
+    if (!state.file && draft.file) { app.move({ file: draft.file }, { replace: true }); return; }
+    if (state.file && state.file !== draft.file) {
+      const found = await visit(files.find(state.file, visit));
+      if (!found) { display(shared.missing.file(state.file)); return; }
+      const answer = await visit(draft.open(found, state.file, visit));
+      if (answer.text === null) { display(text.tooLarge); return; }
     }
-    if (file !== draft.file) {
-      host.replaceChildren();
-      const found = await visit(files.find(file, visit));
-      if (!found) { empty(shared.missing.file(file)); return; }
-      const answer = await visit(draft.open(found, file, visit));
-      if (answer.text === null) { empty(text.tooLarge); return; }
-    }
-    host.replaceChildren(element("pre", { class: "source", tabindex: "0" }, draft.text));
+    display(null);
+    work.show(state);
   }
-  return { show };
+  return { show, up, actions: () => problem ? [] : work.actions(), status: () => problem ? [] : work.status() };
 }
