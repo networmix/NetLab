@@ -700,6 +700,7 @@ class Workspace:
                     "rows_at_once": self._rows_at_once,
                     "row_memory_bytes": PROCESS_MEMORY,
                     "folder_depth": MAX_DEPTH,
+                    "editor_bytes": MAX_SOURCE,
                 },
                 "files": deepcopy(self._visible),
                 "folder_depth_limited": self._folder_depth_limited,
@@ -2258,6 +2259,26 @@ class Workspace:
         A row that cannot be built refuses the draft.
         """
         return self._read_draft(body, "validate", {"row"}, inspection, background=True)
+
+    def preview_file(self, body: object, *, inspection: object = None) -> dict:
+        """Check a saved file as it is, also one that is too large for the editor."""
+        request = _body(body, {"id", "revision"}, _AUXILIARY)
+        with self._reading(inspection) as stop:
+            with self._changed:
+                project = self._project
+                entry = self._entry(request["id"], "model", "recipe")
+            job, inputs, _ = self._editor_job(request, entry, project, cancel=stop)
+            limit = self._build_seconds
+            return inspect(
+                "check_file",
+                job,
+                inputs,
+                {"build_timeout": limit, "built": str(self._steps.built)},
+                source=job.output,
+                closing=self._closing,
+                cancel=stop,
+                seconds=int(limit) + 15,
+            )
 
     def _draft_limits(self) -> dict:
         """How long a check may build a network, and the steps that it need not build."""

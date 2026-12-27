@@ -1,9 +1,14 @@
 // The words of the model page.
 const count = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
+const bytes = n => `${(n / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })} MB`;
 const list = names => new Intl.ListFormat("en").format(names);
 
 export const text = {
-  tooLarge: "This file is too large for the editor.", list, more: n => `and ${n} more`, notListed: n => `${count(n, "object")} of a large model not listed.`,
+  large: {
+    size: (size, most) => `This file has ${bytes(size)}, and the editor takes at most ${bytes(most)}.`, change: "Change it in another program.",
+    good: "NetLab accepts this model.", again: "Check again",
+  },
+  list, more: n => `and ${n} more`, notListed: n => `${count(n, "object")} of a large model not listed.`,
   use: "Use", cancel: "Cancel", restore: "Restore", lost: names => `What you typed in ${names} was not taken.`, close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needName: "Enter a name.",
   taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", needZero: "Enter zero or a larger number.", needCount: "Enter a whole number above zero.", wait: "Wait until the network is checked.",
   held: { check: "Possible when the network on the page is checked.", field: "Possible when the open field is finished." }, copies: "Copies",

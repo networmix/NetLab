@@ -1,7 +1,7 @@
 // Requests to the workspace server, and the key of the session that they carry.
 
 export function createTransport(token) {
-  const inspections = new Set(["/preview", "/preview/drawing", "/preview/over-time", "/preview/over-time/check"]);
+  const inspections = new Set(["/preview", "/preview/drawing", "/preview/over-time", "/preview/over-time/check", "/preview/file"]);
   const readerSlotPaths = new Set([...inspections, "/preview/objects", "/preview/facts", "/preview/sites", "/open", "/source", "/save"]);
   const cancellablePaths = new Set(["/open", "/source"]);
   const pendingOperations = [];

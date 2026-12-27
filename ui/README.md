@@ -393,7 +393,7 @@ cannot take over the machine. Use the command line for work that needs more.
 | Solve | 60 seconds for each row, on one thread |
 | Recipe build | 30 seconds for each build; 600 seconds with a map from Census data |
 | Checking a draft, also before **Save** | 15 seconds by default, of which 10 for building its recipe |
-| Source in the text editor | 2 MiB; a larger file opens as a read-only overview |
+| Source in the text editor | 2 MiB; a larger file is checked and run as it is |
 | Opening a record | 60 seconds and 3 GiB of memory |
 | Showing a case | 15 seconds, or 90 seconds to recompute link loads |
 

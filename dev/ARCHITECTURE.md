@@ -491,6 +491,10 @@ come from `/netlab/fields.json`, the catalog of `netlab_model.fields`, so a new 
 language appears without a change of the page. `editing/steps.js` has the fields of the
 recipe steps, and a test compares them with the parameters of NetLab-TopoGen.
 
+A file over 2 MiB comes from `/api/v1/source` with its size and without its text. The page
+then shows `large.js` in place of the editor. It checks the saved file through
+`/api/v1/preview/file` and runs it at that revision, and the draft refuses an edit.
+
 After each change `check.js` sends the text to `/api/v1/preview/drawing`, which builds one
 row, up to the step `upto` if it is given. The answer has the drawing, the rows of the study
 and the `warnings`, each with its place in the text. The last accepted drawing stays while a

@@ -158,22 +158,7 @@ def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
 
     if revision is None:
         revision = artifact.read()
-    if is_input:
-        return {"sha256": revision, "size": size, "text": None, "study": False}
-
-    from netlab import ModelJob
-
-    views = import_module("netlab.views")
-    job = ModelJob("preview", artifact.path, artifact.path)
-    model, rows = _draft(job, {artifact.path: revision}, None, 0)
-    artifact.check()
-    return {
-        "sha256": revision,
-        "size": size,
-        "text": None,
-        "study": rows["rows"] is not None,
-        "questions": views.questions_view(model),
-    }
+    return {"sha256": revision, "size": size, "text": None, "study": False}
 
 
 def study_rows(job: Any, inputs: Any, text: bytes | None = None) -> tuple:
@@ -454,6 +439,15 @@ def _render(operation: str, values: tuple) -> dict:
         return _check_over_time(*values)
     if operation == "build":
         return _build(*values)
+    if operation == "check_file":
+        job, inputs, options = values
+        model, declared = _draft(job, inputs, None, 0, **options)
+        rows = declared["rows"]
+        return {
+            "study": rows is not None,
+            "rows": len(rows or ()),
+            "questions": import_module("netlab.views").questions_view(model),
+        }
     if operation in ("validate", "preview", "drawing", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}

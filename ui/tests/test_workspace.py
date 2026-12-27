@@ -336,23 +336,37 @@ def test_file_revision_detects_external_edit(tmp_path):
         workspace.close()
 
 
-def test_large_source_opens_read_only(tmp_path):
+def test_a_file_over_the_limit_of_the_editor_opens_before_its_check(tmp_path):
     make_example("shared", tmp_path)
     path = tmp_path / "shared.yaml"
-    with path.open("ab") as file:
-        file.write(("# " + "x" * 100 + "\n").encode() * 21_000)
-    assert path.stat().st_size > 2 * 1024 * 1024
-    workspace = open_workspace(path)
-    try:
-        (entry,) = workspace.project_view()["files"]
-        opened = workspace.source({"id": entry["id"]})
-        assert opened["text"] is None
-        assert opened["size"] == path.stat().st_size
-        assert opened["questions"]
-        assert (
-            workspace.input_revision({"id": entry["id"]})["revision"]
-            == opened["revision"]
+    good, more = path.read_bytes(), ("# " + "x" * 100 + "\n").encode() * 21_000
+    workspace = open_workspace(tmp_path)
+
+    def opened(text):
+        path.write_bytes(text + more)
+        assert path.stat().st_size > 2 * 1024 * 1024
+        (entry,) = (
+            one
+            for one in workspace.project_view()["inventory"]
+            if one["name"] == "shared.yaml"
         )
+        source = workspace.source({"id": entry["id"]})
+        assert (source["text"], source["size"]) == (None, path.stat().st_size)
+        named = {"id": entry["id"]}
+        assert workspace.input_revision(named)["revision"] == source["revision"]
+        return {**named, "revision": source["revision"]}
+
+    try:
+        old = opened(good)
+        checked = workspace.preview_file(old)
+        assert checked["questions"]
+        assert (checked["study"], checked["rows"]) == (False, 0)
+        broken = opened(good + b"demands: []\n")
+        with pytest.raises(WorkspaceError, match="demands"):
+            workspace.preview_file(broken)
+        with pytest.raises(WorkspaceError) as changed:
+            workspace.preview_file(old)
+        assert changed.value.code == "conflict"
     finally:
         workspace.close()
 
