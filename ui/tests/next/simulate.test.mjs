@@ -1,6 +1,6 @@
 // Simulate and Undo act only on what was checked and is shown: every action, and every change that can come before it.
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, mock, test } from "node:test";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createSend } from "../../../netlab_ui/static/next/frame/send.js";
 import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
@@ -13,7 +13,8 @@ const plain = `demands: {all: {file: table.csv}}\ndomains:\n  net: {nodes: "**"}
 const filled = plain.replace('"**"', '"**", spf_delay: 1') + question, study = `${filled}study:\n  vars: {load: [1, 2]}\n`;
 const spf = { path: ["domains", "net", "spf_delay"], label: "SPF delay", unit: "s", target: "net" };
 const added = [{ path: ["failures", "cut"], value: { modes: [] } }, { path: ["questions", "timed"], value: { type: "loss_over_time", demands: "all", failures: "cut", horizon: 6 } }];
-const turn = async () => { for (let i = 0; i < 12; i += 1) await new Promise(done => { setTimeout(done); }); };
+const turn = async () => { for (let i = 0; i < 12; i += 1) await new Promise(done => { setImmediate(done); }); };
+mock.timers.enable({ apis: ["setTimeout"] });
 
 /** A project on disk, the server that compares versions as the workspace does, and the page of a case. `held` is the path whose reply waits. */
 async function page(text, held) {
@@ -26,7 +27,7 @@ async function page(text, held) {
     if (path === "/save" || path === "/jobs") sent.push([path, body]);
     const file = path === "/jobs" ? body.model ?? body.study : body;
     known(file.id, file.revision);
-    for (const one of file.inputs) known(one.id, one.revision);
+    for (const one of file.inputs ?? []) known(one.id, one.revision);
     if (path === "/save") { Object.assign(disk[body.id], { text: body.text, turn: disk[body.id].turn + 1 }); return version(body.id); }
     if (path === "/jobs") return {};
     if (path === "/preview/over-time/check") { checked.push(body.text); return {}; }
@@ -54,7 +55,7 @@ async function page(text, held) {
     async press() { await sheet()?.querySelector("form").send("submit"); await turn(); },
   };
 }
-const pause = () => new Promise(done => { setTimeout(done, 450); });  // The field waits for the end of the typing.
+const pause = () => mock.timers.tick(400);  // The field waits for the end of the typing.
 
 // A dialog that a failed test leaves open would go on counting the seconds of its check.
 afterEach(() => { for (const sheet of [...document.body.children]) sheet.close(); });
@@ -62,7 +63,7 @@ afterEach(() => { for (const sheet of [...document.body.children]) sheet.close()
 const actions = {
   "a new question is saved and run": {
     text: plain, path: "/preview/over-time/check", field: true, requests: ["/save", "/jobs"],
-    async start(one) { await one.follow(); one.type("1"); await pause(); await turn(); },
+    async start(one) { await one.follow(); one.type("1"); pause(); await turn(); },
   },
   "a question that the file has is saved with other edits and run": {
     text: filled, path: "/preview/over-time/check", requests: ["/save", "/jobs"],
@@ -76,10 +77,6 @@ const actions = {
     text: filled, path: "/preview/over-time", requests: ["/jobs"],
     async start(one) { one.follow(); await turn(); },
   },
-  "Undo writes the old text": {
-    text: filled, path: "/input", requests: ["/save"], own: true,
-    async start(one) { undo(one.app, { file: "a.yaml", id: "a", revision: "a1" }, filled, { disk: plain, draft: plain }); await turn(); },
-  },
 };
 const moved = change => async one => { one.visit.end(); Object.assign(one.app.state, change); };
 const changes = {
@@ -89,7 +86,7 @@ const changes = {
   "same file again": one => one.app.draft.open({ id: "a" }, "a.yaml", { opened() {}, request: async () => ({ text: "c: 1\n", revision: "a9" }) }),
   case: moved({ case: "2" }), question: moved({ question: "other" }), study: moved({ study: "1" }), record: moved({ record: "s.run.json" }), "failure group": moved({ failure_group: "g" }),
 };
-/** What only the disk knows. The server compares the versions of the check before it writes, so one write is refused. */
+/** What only the disk knows. The server compares the versions of the check before it writes or runs, and refuses. */
 const outside = { "file on disk": one => { one.disk.a.turn += 1; }, "library on disk": one => { one.disk.t.turn += 1; } };
 
 for (const [name, action] of Object.entries(actions)) {
@@ -102,17 +99,18 @@ for (const [name, action] of Object.entries(actions)) {
     assert.deepEqual(one.sent, [], "a press during the check is not kept");
     one.release();
     await turn();
-    if (!action.own) { await one.press(); await one.press(); }
+    await one.press();
+    await one.press();
     assert.deepEqual(one.sent.map(([path]) => path), action.requests);
     const [[path, body]] = one.sent;
-    if (path === "/save" && !action.own) assert.equal(body.text, one.checked.at(-1));
+    if (path === "/save") assert.equal(body.text, one.checked.at(-1));
     assert.equal(document.body.children.length, 0);
   });
 
   for (const [what, change] of Object.entries(changes)) {
-    if (what === "field" ? !action.field : action.own && ["case", "question", "study", "record", "failure group"].includes(what)) continue;
+    if (what === "field" && !action.field) continue;
     test(`${name}: not after a change of ${what}, before the reply or after it`, async () => {
-      for (const late of action.own ? [false] : [false, true]) {
+      for (const late of [false, true]) {
         const one = await open(!late), kept = one.disk.a.text;
         if (late) assert.equal(one.sheet().querySelector("button[type=submit]").disabled, false);
         await change(one);
@@ -128,17 +126,55 @@ for (const [name, action] of Object.entries(actions)) {
   }
 
   for (const [what, change] of Object.entries(outside)) {
-    test(`${name}: refused after a change of the ${what}`, async () => {
-      const one = await open(true), kept = one.disk.a.text;
-      await change(one);
+    test(`${name}: not after a change of the ${what}, before the reply or after it`, async () => {
+      for (const late of [false, true]) {
+        const one = await open(!late), kept = one.disk.a.text;
+        change(one);
+        one.release();
+        await turn();
+        await one.press();
+        assert.deepEqual([one.sent.map(([path]) => path), one.disk.a.text], [late ? action.requests.slice(0, 1) : [], kept]);
+      }
+    });
+  }
+
+  if (action.requests[0] === "/save") for (const what of Object.keys(changes).filter(one => one !== "field")) {
+    test(`${name}: no run after a change of ${what} during the save`, async () => {
+      const one = await open(false);
+      one.held.path = "/save";
+      one.press();
+      await turn();
+      await changes[what](one);
       one.release();
       await turn();
-      await one.press();
-      assert.equal(one.disk.a.text, action.own && what === "library on disk" ? plain : kept);
-      assert.ok(one.sent.length <= 1);
+      assert.deepEqual([one.sent.map(([path]) => path), one.disk.a.text, one.disk.b.text], [["/save"], one.checked.at(-1), "b: 1\n"]);
     });
   }
 }
+
+const back = { file: "a.yaml", id: "a", revision: "a1" };
+for (const what of ["text", "other file", "same file again", "file on disk"]) {
+  test(`Undo writes nothing after a change of ${what}`, async () => {
+    const one = await page(filled, { path: null });
+    await { ...changes, ...outside }[what](one);
+    await undo(one.app, back, filled, { disk: plain, draft: plain });
+    assert.deepEqual([one.disk.a.text, one.disk.b.text], [filled, "b: 1\n"]);
+    assert.equal(one.sent.length, what === "file on disk" ? 1 : 0);
+  });
+}
+
+test("a changed value is saved after its own check", async () => {
+  const one = await page(plain, { path: null });
+  await actions["a new question is saved and run"].start(one);
+  one.type("4");
+  await one.press();
+  assert.deepEqual(one.sent, []);
+  pause();
+  await turn();
+  await one.press();
+  assert.deepEqual(one.sent.map(([path]) => path), ["/save", "/jobs"]);
+  assert.match(one.disk.a.text, /spf_delay: 4/);
+});
 
 test("a failure that the page does not show any more is not followed", async () => {
   const one = await page(filled, { path: null });
@@ -149,6 +185,6 @@ test("a failure that the page does not show any more is not followed", async () 
 
 test("Undo gives back the file as it was on disk, and keeps the edits that were not saved", async () => {
   const one = await page(filled, { path: null });
-  await undo(one.app, { file: "a.yaml", id: "a", revision: "a1" }, filled, { disk: plain, draft: `${plain}# mine\n` });
+  await undo(one.app, back, filled, { disk: plain, draft: `${plain}# mine\n` });
   assert.deepEqual([one.disk.a.text, one.app.draft.saved, one.app.draft.text], [plain, plain, `${plain}# mine\n`]);
 });

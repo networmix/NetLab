@@ -126,10 +126,9 @@ export async function simulate(app, { ask, source, still }, title, visit) {
 export async function undo(app, saved, after, old) {
   const { draft } = app, { id, file, revision } = saved, seen = createSeen({ holds: () => model(draft) }), asked = { id, text: after, revision };
   if (draft.id !== id) { app.say(words.elsewhere(file), button(words.undo, () => undo(app, saved, after, old))); return; }
+  // The text was the file itself, so it goes back without a check.
+  if (!seen.take(asked, { text: old.disk, read: null })) { app.say(words.moved); return; }
   try {
-    // The text was the file itself. The other files are read as they are now, because it does not depend on them.
-    const read = await inputsOf(app, old.disk, id, app);
-    if (!seen.take(asked, { text: old.disk, read })) { app.say(words.moved); return; }
     await seen.act(mine => app.save(mine))();
     if (draft.id === id && draft.text === old.disk) draft.edit(old.draft);
     app.say(words.undone(file));
