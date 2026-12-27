@@ -136,6 +136,7 @@ def test_upload_rejects_bad_names_links_and_archive_sizes(
         workspace.close()
 
 
+@pytest.mark.parametrize("send_format", [False, True])
 @pytest.mark.parametrize(
     ("format", "literal", "capacity", "line"),
     [
@@ -153,11 +154,14 @@ def test_upload_rejects_bad_names_links_and_archive_sizes(
     ],
 )
 def test_import_list_returns_draft_and_missing_measurements(
-    service, tmp_path, format, literal, capacity, line
+    service, tmp_path, format, literal, capacity, line, send_format
 ):
     workspace = service.workspace = open_workspace(tmp_path)
     try:
-        body = json.dumps({"text": literal, "format": format}).encode()
+        request = {"text": literal}
+        if send_format:
+            request["format"] = format
+        body = json.dumps(request).encode()
         status, _, response = post(service, "/api/v1/import-list", body)
         assert status == 200
         answer = json.loads(response)
