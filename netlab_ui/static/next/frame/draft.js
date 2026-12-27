@@ -2,7 +2,7 @@
 
 export function createDraft() {
   const change = new EventTarget();
-  let turn = 0;  // Which text is open. An answer about another one changes nothing.
+  let turn = 0;  // Which opening this is. An answer about another one changes nothing.
   let state = { file: null, id: null, text: "", saved: "", revision: null };
   const set = next => { state = { ...state, ...next }; change.dispatchEvent(new Event("change")); };
 
@@ -14,6 +14,11 @@ export function createDraft() {
     /** The text of the file, as it was read or saved last. */
     get saved() { return state.saved; },
     get changed() { return state.text !== state.saved; },
+    /**
+     * A number for each opening of a file or a new model, also of the same file again or of one with the same text.
+     * What waits for an answer compares it, so that it never goes on with another file.
+     */
+    get opening() { return turn; },
     /** Calls back after every change. */
     on(listener, signal) { change.addEventListener("change", listener, { signal }); },
     /** Reads a file of the project. A file too large for an editor has no text, and its answer says so. */
