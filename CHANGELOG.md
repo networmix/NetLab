@@ -14,6 +14,8 @@ edits, each run is saved to a new directory, and time questions with
 - **Maps**. Geographic views and their JSON use spherical Mercator. Routes
   follow great-circle arcs, split at the map seam, and the scale bar follows
   the latitude at the center of the visible map.
+- **Study workspace**: opening plans and reading study views reuses a bounded
+  pool of local readers. A reader that fails or exceeds a limit is discarded.
 
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
@@ -78,6 +80,13 @@ edits, each run is saved to a new directory, and time questions with
   one. Build such policies again. Their draws can differ for the same `seed`.
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
+- **Workspace editing**: Save keeps a draft with model errors and shows its
+  check. The local API accepts bounded CSV, JSON, ZIP and GML uploads into the
+  open project folder.
+- **Workspace calculations**: startup options set solve and build deadlines
+  and how many rows may run at once. Each row has a memory budget of 3 GiB.
+  A calculation can run selected questions of one saved model and publish a
+  record that opens with `netlab inspect`.
 - **Limits by class in Python**: **BREAKING** `Outcome.violations`, `Delay` and
   `targets` of a case view give the place of a limit in its list as `key`, and what it
   selects as `demands`. Write `Delay(key=0, demands="gold", limit=limit)` for

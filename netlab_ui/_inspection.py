@@ -4,31 +4,34 @@ from __future__ import annotations
 
 import gc
 import json
+import os
+import pickle
 import tempfile
 from collections.abc import Callable
 from dataclasses import asdict
 from functools import partial
 from importlib import import_module
-from multiprocessing import get_context
+from multiprocessing import get_context, parent_process
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Lock, Thread
+from threading import Condition, Event, Lock, Thread
 from time import monotonic
 from typing import Any
 
+from ._editor_reply import MAX_VIEW_BYTES, editor_json
 from ._project_files import MAX_SOURCE, Artifact, digest, file_kind
 from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
 
-MAX_VIEW_BYTES = 4 * 1024 * 1024
 MAX_STUDY_BYTES = 32 * 1024 * 1024
 INSPECTION_SECONDS = 15
 _RUN_OPEN_SECONDS = 60
 _RUN_DELAY_SECONDS = 90
 SCREEN_MEMORY = 12 * 1024**3
 SCREEN_SECONDS = 300
+_IDLE_READER_MEMORY = 1024**3
 _MAX_COMMAND_BYTES = 64 * 1024
 _PREVIEW_PAGES = {
     "preview_objects": "objects",
@@ -113,14 +116,15 @@ def _snapshot(artifact: Artifact, target: Path) -> str:
         ) from error
 
 
-def _source(artifact: Artifact, staging: Path) -> dict:
+def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
     size = artifact.stamp[2]
     revision = None
     if size <= MAX_SOURCE:
         target = staging / artifact.path.name
         revision = _snapshot(artifact, target)
         try:
-            contents = target.read_bytes().decode("utf-8")
+            data = target.read_bytes()
+            contents = data.decode("utf-8")
         except UnicodeDecodeError as error:
             raise WorkspaceError(
                 f"{artifact.path}: the source is not valid UTF-8."
@@ -128,9 +132,10 @@ def _source(artifact: Artifact, staging: Path) -> dict:
         editable = {
             "sha256": revision,
             "text": contents,
-            "study": _declares_study(contents.encode(), artifact.path.name),
+            "study": _declares_study(data, artifact.path.name),
         }
-        if len(_encode({"value": editable})) <= MAX_VIEW_BYTES:
+        view = {**header, "text": contents, "study": editable["study"]}
+        if len(editor_json(view)) <= MAX_VIEW_BYTES:
             return editable
 
     from netlab import ModelJob
@@ -160,7 +165,9 @@ def study_rows(job: Any, inputs: dict, text: bytes | None = None) -> tuple:
     )
 
 
-def _draft(job: Any, inputs: dict, text: bytes | None, row: int) -> tuple[Any, dict]:
+def _draft(
+    job: Any, inputs: dict, text: bytes | None, row: int, *, build_timeout: int = 10
+) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
     if rows is not None and row >= len(rows):
@@ -171,7 +178,7 @@ def _draft(job: Any, inputs: dict, text: bytes | None, row: int) -> tuple[Any, d
         source=text if rows is None else None,
         inputs=inputs,
         steps=local_steps(netlab),
-        build_timeout=10,
+        build_timeout=build_timeout,
     )
     declared = prepared["rows"]
     return model, {
@@ -195,7 +202,18 @@ def _declares_study(text: bytes, name: str) -> bool:
     )
 
 
+def _read_topology_list(text: bytes) -> dict:
+    """Call the NetLab topology-list reader when it becomes public."""
+    raise WorkspaceError(
+        "Topology list parsing is unavailable.",
+        code="unavailable",
+        status=501,
+    )
+
+
 def _render(operation: str, values: tuple) -> dict:
+    if operation == "import_list":
+        return _read_topology_list(*values)
     if operation == "study_rows":
         _, prepared = study_rows(*values)
         rows = prepared["rows"]
@@ -211,7 +229,9 @@ def _render(operation: str, values: tuple) -> dict:
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}
         row = options.pop("row", 0)
-        model, rows = _draft(job, inputs, text, row)
+        model, rows = _draft(
+            job, inputs, text, row, build_timeout=options.pop("build_timeout")
+        )
         if operation == "validate":
             return {"study": _declares_study(text, job.model.name)}
         if operation == "preview":
@@ -251,14 +271,14 @@ def _render(operation: str, values: tuple) -> dict:
         return _source(*values)
     if operation == "revision":
         return {"sha256": values[0].read()}
-    if operation == "input":
+    if operation in {"input", "model_source"}:
         artifact, staging = values
         target = staging / artifact.path.name
         sha256 = _snapshot(artifact, target)
-        small = artifact.stamp[2] <= MAX_SOURCE
+        classify = operation == "model_source" or artifact.stamp[2] <= MAX_SOURCE
         return {
             "sha256": sha256,
-            "study": small and _declares_study(target.read_bytes(), target.name),
+            "study": classify and _declares_study(target.read_bytes(), target.name),
         }
     if operation == "revisions":
         return {"sha256": [artifact.read() for artifact in values[0]]}
@@ -361,11 +381,12 @@ def _send_result(
     limit: int | None = MAX_VIEW_BYTES,
     *,
     memory: int = PROCESS_MEMORY,
+    encode: Callable[[dict], bytes] = _encode,
 ) -> bool:
     from netlab_model import Refused
 
     try:
-        encoded = _encode({"value": render()})
+        encoded = encode({"value": render()})
     except WorkspaceError as error:
         failure = [error.message, error.code, error.issues, error.status]
     except Refused as error:
@@ -404,9 +425,9 @@ def _send_result(
             413,
         ]
 
-    encoded = _encode({"error": failure})
+    encoded = encode({"error": failure})
     if limit is not None and len(encoded) > limit:
-        encoded = _encode(
+        encoded = encode(
             {
                 "error": [
                     f"The reply exceeds its {limit}-byte size limit.",
@@ -440,15 +461,15 @@ def _inspection_limit(operation: str, values: tuple) -> int | None:
     return MAX_VIEW_BYTES
 
 
-def _inspect(
+def _answer(
     send: Connection, operation: str, values: tuple, memory: int, staging: str
 ) -> None:
-    with send:
-        enter_worker(memory)
-        limit = _inspection_limit(operation, values)
-        # All scratch created by the SDK is under the directory owned by the UI.
-        tempfile.tempdir = staging
-        if operation in {"source", "input", "plan"}:
+    limit = _inspection_limit(operation, values)
+    # All scratch created by the SDK is under the directory owned by the UI.
+    previous = tempfile.tempdir
+    tempfile.tempdir = staging
+    try:
+        if operation in {"source", "input", "model_source", "plan"}:
             values = (values[0], Path(staging), *values[1:])
         if operation in {"screen_summary", "screen_view", "screen_composition"}:
             values = (Path(staging), *values)
@@ -457,7 +478,41 @@ def _inspect(
             lambda: _render(operation, values),
             limit=limit,
             memory=memory,
+            encode=editor_json if operation in {"source", "validate"} else _encode,
         )
+    finally:
+        tempfile.tempdir = previous
+
+
+def _inspect(
+    send: Connection, operation: str, values: tuple, memory: int, staging: str
+) -> None:
+    with send:
+        enter_worker(memory)
+        _answer(send, operation, values, memory, staging)
+
+
+def _warm_inspect(pipe: Connection, memory: int) -> None:
+    # The worker has its own process group. Exit even if the host is killed.
+    def follow_host() -> None:
+        host = parent_process()
+        assert host is not None
+        host.join()
+        os._exit(0)
+
+    with pipe:
+        enter_worker(memory)
+        Thread(target=follow_host, daemon=True).start()
+        import_module("netlab.views")
+        while True:
+            try:
+                operation, values, staging = pickle.loads(pipe.recv_bytes())
+            except EOFError:
+                return
+            _answer(pipe, operation, values, memory, staging)
+            # Drop the command and collect model cycles before waiting for another project.
+            del operation, values, staging
+            gc.collect()
 
 
 def _case_view(explorer: Any, options: dict) -> dict:
@@ -467,6 +522,20 @@ def _case_view(explorer: Any, options: dict) -> dict:
         return explorer.case_screen(options)
     except ScreenConflict as error:
         raise WorkspaceError(str(error), code="conflict", status=409) from error
+
+
+def _record_header(run: Any) -> dict:
+    """Project the checked header for reopened records."""
+    from netlab.views import screen_record_identity, screen_source_fact
+
+    return {
+        "row": run.row,
+        "status": run.status,
+        "content_sha256": run.content_sha256,
+        "coordinates": run.coordinates,
+        "source": screen_source_fact(run),
+        "identity": screen_record_identity(run),
+    }
 
 
 def _read_record(
@@ -501,14 +570,7 @@ def _read_record(
             # The record stays until the worker ends: collections leave it out.
             gc.freeze()
             explorer = views.RunExplorer(run)
-            row = {
-                "row": run.row,
-                "status": run.status,
-                "content_sha256": run.content_sha256,
-                "coordinates": run.coordinates,
-                "source": views.screen_source_fact(run),
-                "identity": views.screen_record_identity(run),
-            }
+            row = _record_header(run)
             return row if revision is None else {**row, "_file_sha256": revision}
 
         if not _send_result(send, open_record, memory=memory):
@@ -528,6 +590,14 @@ def _read_record(
 def _check_closing(closing: Callable[[], bool]) -> None:
     if closing():
         raise WorkspaceError("The workspace is closing.", code="closed", status=503)
+
+
+def _view_timeout(seconds: float) -> WorkspaceError:
+    return WorkspaceError(
+        f"The checked view exceeded its {seconds:g} s deadline.",
+        code="timeout",
+        status=503,
+    )
 
 
 def _receive_reply(
@@ -565,11 +635,7 @@ def _receive_reply(
             check_worker(process.pid, memory)
             remaining = deadline - monotonic()
             if remaining <= 0:
-                raise WorkspaceError(
-                    f"The checked view exceeded its {seconds:g} s deadline.",
-                    code="timeout",
-                    status=503,
-                )
+                raise _view_timeout(seconds)
             if finished.is_set():
                 break
             finished.wait(min(remaining, 0.1))
@@ -745,6 +811,118 @@ class RunReader:
             self._dispose()
 
 
+class _WarmReader:
+    def __init__(self, memory: int) -> None:
+        self.memory = memory
+        context = get_context("spawn")
+        self.pipe, child = context.Pipe()
+        self.process = context.Process(target=_warm_inspect, args=(child, memory))
+        with child:
+            try:
+                self.process.start()
+            except BaseException:
+                self.pipe.close()
+                self.process.close()
+                raise
+
+    def close(self) -> None:
+        self.pipe.close()
+        stop_worker(self.process)
+        self.process.close()
+
+
+class ScreenReaders:
+    """Bounded, workspace-owned workers for independent study requests."""
+
+    def __init__(self, workers: int) -> None:
+        self._workers = workers
+        self._changed = Condition()
+        self._idle: list[_WarmReader] = []
+        self._active = 0
+        self._closed = False
+
+    def exchange(
+        self,
+        operation: str,
+        values: tuple,
+        staging: str,
+        *,
+        closing: Callable[[], bool],
+        memory: int,
+        seconds: float,
+    ) -> dict:
+        deadline = monotonic() + seconds
+
+        def stopping() -> bool:
+            return self._closed or closing()
+
+        with self._changed:
+            while True:
+                _check_closing(stopping)
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise _view_timeout(seconds)
+                if self._active < self._workers:
+                    break
+                self._changed.wait(min(remaining, 0.1))
+            self._active += 1
+            index = next(
+                (i for i, reader in enumerate(self._idle) if reader.memory == memory),
+                None,
+            )
+            if index is None and self._active + len(self._idle) > self._workers:
+                index = 0
+            reader = self._idle.pop(index) if index is not None else None
+
+        keep = False
+        try:
+            if reader is not None and (
+                reader.memory != memory or not reader.process.is_alive()
+            ):
+                reader.close()
+                reader = None
+            if reader is None:
+                reader = _WarmReader(memory)
+            reply = _receive_reply(
+                reader.pipe,
+                reader.process,
+                closing=stopping,
+                memory=memory,
+                deadline=deadline,
+                seconds=seconds,
+                command=(reader.pipe, pickle.dumps((operation, values, staging))),
+                limit=_inspection_limit(operation, values),
+            )
+            error = reply.get("error")
+            # Refused inputs leave the process usable. Memory and internal
+            # errors can leave both native and Python state behind.
+            keep = error is None or error[-1] in (400, 409)
+            if keep:
+                try:
+                    check_worker(reader.process.pid, min(memory, _IDLE_READER_MEMORY))
+                except WorkspaceError:
+                    keep = False
+            return reply
+        finally:
+            with self._changed:
+                if reader is not None:
+                    if keep and not self._closed:
+                        self._idle.append(reader)
+                    else:
+                        reader.close()
+                self._active -= 1
+                self._changed.notify_all()
+
+    def close(self) -> None:
+        with self._changed:
+            self._closed = True
+            for reader in self._idle:
+                reader.close()
+            self._idle.clear()
+            self._changed.notify_all()
+            self._changed.wait_for(lambda: self._active == 0)
+
+
 def inspect(
     operation: str,
     *values: Any,
@@ -754,6 +932,7 @@ def inspect(
     cancel: Event | None = None,
     memory: int = PROCESS_MEMORY,
     seconds: int = INSPECTION_SECONDS,
+    readers: ScreenReaders | None = None,
 ) -> dict:
     def stopping() -> bool:
         if cancel is not None and cancel.is_set():
@@ -765,28 +944,39 @@ def inspect(
     artifact = values[0] if values and isinstance(values[0], Artifact) else None
     try:
         _check_closing(stopping)
-        context = get_context("spawn")
-        receive, send = context.Pipe(duplex=False)
-        with TemporaryDirectory(prefix="netlab-inspect-") as staging, receive, send:
-            process = context.Process(
-                target=_inspect, args=(send, operation, values, memory, staging)
-            )
-            process.start()
-            send.close()
-            try:
-                reply = _receive_reply(
-                    receive,
-                    process,
+        with TemporaryDirectory(prefix="netlab-inspect-") as staging:
+            if readers is not None:
+                reply = readers.exchange(
+                    operation,
+                    values,
+                    staging,
                     closing=stopping,
                     memory=memory,
-                    deadline=monotonic() + seconds,
                     seconds=seconds,
-                    limit=_inspection_limit(operation, values),
                 )
-            finally:
-                process.join(0.1)
-                stop_worker(process)
-                process.close()
+            else:
+                context = get_context("spawn")
+                receive, send = context.Pipe(duplex=False)
+                with receive, send:
+                    process = context.Process(
+                        target=_inspect, args=(send, operation, values, memory, staging)
+                    )
+                    process.start()
+                    send.close()
+                    try:
+                        reply = _receive_reply(
+                            receive,
+                            process,
+                            closing=stopping,
+                            memory=memory,
+                            deadline=monotonic() + seconds,
+                            seconds=seconds,
+                            limit=_inspection_limit(operation, values),
+                        )
+                    finally:
+                        process.join(0.1)
+                        stop_worker(process)
+                        process.close()
             if operation == "plan":
                 assert artifact is not None
                 sources = {Path(staging) / "plan.json": artifact.path}

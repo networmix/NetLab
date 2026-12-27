@@ -17,10 +17,10 @@ from os import fsencode
 from os.path import join, normpath
 from pathlib import Path
 from secrets import token_bytes, token_urlsafe
-from threading import BoundedSemaphore, Condition, Event, Lock, RLock, Thread
+from threading import Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
-from ._inspection import SCREEN_MEMORY, SCREEN_SECONDS, inspect
+from ._inspection import SCREEN_MEMORY, SCREEN_SECONDS, ScreenReaders, inspect
 from ._job_runner import run_batch
 from ._project_files import (
     MAX_DEPTH,
@@ -32,6 +32,7 @@ from ._project_files import (
     file_kind,
     simple_name,
 )
+from ._worker_limits import PROCESS_MEMORY
 from .errors import WorkspaceError
 
 if TYPE_CHECKING:
@@ -45,6 +46,9 @@ MAX_ROWS = 32
 MAX_INPUTS = 64
 BUILD_SECONDS = 30
 SOLVE_SECONDS = 60
+MAX_SOLVE_SECONDS = 3600
+MAX_BUILD_SECONDS = 600
+MAX_CONCURRENT_ROWS = 6
 _SCREEN_READERS = 3
 # Keep a second tab's record without retaining a model for every visited row.
 _OPEN_RUNS = 2
@@ -177,16 +181,16 @@ def _deadline(value: object, maximum: int) -> float:
     return float(value)
 
 
-def _solve_deadline(value: object) -> int | float:
+def _solve_deadline(value: object, maximum: int) -> int | float:
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
         or (isinstance(value, float) and not isfinite(value))
     ):
         raise WorkspaceError("Choose a finite numeric row deadline.")
-    if value > SOLVE_SECONDS:
+    if value > maximum:
         raise WorkspaceError(
-            f"The workspace allows at most {SOLVE_SECONDS} seconds per solve."
+            f"The workspace allows at most {maximum} seconds per solve."
         )
     return value
 
@@ -377,7 +381,27 @@ def _project_selection(path: Path):
 
 
 class Workspace:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        solve_seconds: int = SOLVE_SECONDS,
+        build_seconds: int | None = None,
+        rows_at_once: int = 1,
+    ) -> None:
+        _deadline(solve_seconds, MAX_SOLVE_SECONDS)
+        if build_seconds is not None:
+            _deadline(build_seconds, MAX_BUILD_SECONDS)
+        if (
+            type(rows_at_once) is not int
+            or not 1 <= rows_at_once <= MAX_CONCURRENT_ROWS
+        ):
+            raise WorkspaceError(
+                f"Choose between 1 and {MAX_CONCURRENT_ROWS} rows at once."
+            )
+        self._solve_seconds = solve_seconds
+        self._build_seconds = BUILD_SECONDS if build_seconds is None else build_seconds
+        self._draft_seconds = 10 if build_seconds is None else build_seconds
+        self._rows_at_once = rows_at_once
         self._changed = RLock()
         self._progress = Condition()
         self._reader = Lock()
@@ -405,7 +429,7 @@ class Workspace:
         self._screen_rows: dict[_ScreenRecord, dict] = {}
         self._screen_reading_report: dict = {}
         self._screen_reader: Thread | None = None
-        self._screen_slots = BoundedSemaphore(_SCREEN_READERS)
+        self._screen_readers = ScreenReaders(_SCREEN_READERS)
         self._screen_population_lock = Lock()
         self._screen_population_workers = ThreadPoolExecutor(
             max_workers=_SCREEN_READERS
@@ -448,14 +472,15 @@ class Workspace:
             if previous is not None:
                 previous.close()
 
-    def _entry_view(self, entry: _Entry, label: str | None = None) -> dict:
+    def _entry_view(
+        self, entry: _Entry, label: str | None = None, *, key: str | None = None
+    ) -> dict:
         if entry not in self._entry_ids:
             if len(self._entries) >= MAX_FILES:
                 raise WorkspaceError(
                     "Too many files have been opened in this workspace."
                 )
-            key = token_urlsafe()
-            self._entry_ids[entry] = key
+            self._entry_ids[entry] = token_urlsafe() if key is None else key
         key = self._entry_ids[entry]
         self._entries.pop(key, None)
         self._entries[key] = entry
@@ -527,8 +552,10 @@ class Workspace:
                 "can_create_model": new_model_prefix is not None,
                 "new_model_prefix": new_model_prefix,
                 "limits": {
-                    "solve_seconds": SOLVE_SECONDS,
-                    "build_seconds": BUILD_SECONDS,
+                    "solve_seconds": self._solve_seconds,
+                    "build_seconds": self._build_seconds,
+                    "rows_at_once": self._rows_at_once,
+                    "row_memory_bytes": PROCESS_MEMORY,
                     "folder_depth": MAX_DEPTH,
                 },
                 "files": deepcopy(self._visible),
@@ -705,7 +732,13 @@ class Workspace:
                 self._screen_plan = None
                 self._screen_opened = False
                 artifact = self._artifact(project, path)
-            result = inspect("plan", artifact, closing=self._closing, cancel=stop)
+            result = inspect(
+                "plan",
+                artifact,
+                closing=self._closing,
+                cancel=stop,
+                readers=self._screen_readers,
+            )
             with self._changed:
                 self._check_artifact(project, artifact)
                 self._screen_plan = {
@@ -935,8 +968,6 @@ class Workspace:
         entry: _ScreenRecord,
         report: dict,
     ) -> None:
-        from ._inspection import PROCESS_MEMORY
-
         with self._changed:
             if (
                 self._closing.is_set()
@@ -946,17 +977,17 @@ class Workspace:
             ):
                 return
         try:
-            with self._screen_slots:
-                row = inspect(
-                    "screen_summary",
-                    entry.artifact,
-                    entry.file_sha256,
-                    entry.receipt,
-                    report,
-                    closing=self._closing,
-                    seconds=60,
-                    memory=PROCESS_MEMORY,
-                )
+            row = inspect(
+                "screen_summary",
+                entry.artifact,
+                entry.file_sha256,
+                entry.receipt,
+                report,
+                closing=self._closing,
+                seconds=60,
+                memory=PROCESS_MEMORY,
+                readers=self._screen_readers,
+            )
             if row["revision"] != entry.receipt:
                 raise WorkspaceError("The record does not match the plan receipt.")
             if row["row"] != entry.name:
@@ -1096,6 +1127,7 @@ class Workspace:
                 closing=self._closing,
                 seconds=SCREEN_SECONDS,
                 memory=SCREEN_MEMORY,
+                readers=self._screen_readers,
             )
         with self._changed:
             check_current()
@@ -1177,16 +1209,16 @@ class Workspace:
                     for entry in row["observations"]
                 ],
             }
-            with self._screen_slots:
-                return inspect(
-                    "screen_composition",
-                    artifact,
-                    file_sha256,
-                    revision,
-                    summary,
-                    closing=self._closing,
-                    seconds=SCREEN_SECONDS,
-                )
+            return inspect(
+                "screen_composition",
+                artifact,
+                file_sha256,
+                revision,
+                summary,
+                closing=self._closing,
+                seconds=SCREEN_SECONDS,
+                readers=self._screen_readers,
+            )
 
         result = {}
         pending = {}
@@ -1484,19 +1516,12 @@ class Workspace:
             return row.name
         return f"{row.name} · {'/'.join(row.path)}"
 
-    def _source_view(
-        self, key: str, entry: _Entry, content: bytes, sha256: str
-    ) -> dict:
-        try:
-            text = content.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise WorkspaceError("The source is not valid UTF-8.") from error
+    def _source_header(self, key: str, entry: _Entry, sha256: str) -> dict:
         return {
             "id": key,
             "name": entry.relative[-1],
             "source": str(self._project.path.joinpath(*entry.relative)),
             "kind": entry.kind,
-            "text": text,
             "revision": self._revision(entry.relative, sha256),
             "sha256": f"sha256:{sha256}",
         }
@@ -1509,18 +1534,16 @@ class Workspace:
                 entry = self._entry(request["id"], "model", "recipe")
                 project = self._project
                 artifact = self._artifact(project, entry.relative)
-            result = inspect("source", artifact, closing=self._closing, cancel=stop)
+                # The worker needs the HTTP envelope size. Both digests have fixed widths.
+                header = self._source_header(request["id"], entry, "0" * 64)
+            result = inspect(
+                "source", artifact, header, closing=self._closing, cancel=stop
+            )
             with self._changed:
                 self._check_artifact(project, artifact)
-                sha256 = result["sha256"]
                 return {
                     **result,
-                    "id": request["id"],
-                    "name": entry.relative[-1],
-                    "source": str(artifact.path),
-                    "kind": entry.kind,
-                    "revision": self._revision(entry.relative, sha256),
-                    "sha256": f"sha256:{sha256}",
+                    **self._source_header(request["id"], entry, result["sha256"]),
                 }
 
     def _revision(self, path: Relative, sha256: str) -> str:
@@ -1668,7 +1691,7 @@ class Workspace:
         choices = _options(request, required | options)
         if "row" in choices:
             _index(choices["row"])
-        values: tuple = (choices,)
+        values: tuple = ({**choices, "build_timeout": self._draft_seconds},)
         with self._reading(inspection) as stop:
             with self._changed:
                 project = self._project
@@ -1719,6 +1742,7 @@ class Workspace:
                 source=project.path.joinpath(*entry.relative),
                 closing=self._closing,
                 cancel=stop,
+                seconds=self._draft_seconds + 5,
             )
             with self._changed:
                 _check_cancelled(stop)
@@ -1748,8 +1772,93 @@ class Workspace:
             body, "preview_facts", _FACT_OPTIONS | {"row"}, _SECTION
         )
 
+    def _creation_entry(self, request: dict, kind: str) -> _Entry:
+        name = _text(request["name"], limit=255)
+        if self._single is not None or not simple_name(name):
+            raise WorkspaceError("Choose a file name in an open project folder.")
+        expected = request["new_model_prefix"]
+        if not isinstance(expected, str):
+            raise WorkspaceError("Expected a destination folder prefix.")
+        if expected != self._new_model_prefix():
+            raise WorkspaceError(
+                "The destination folder changed. Return to the intended folder and try again.",
+                code="conflict",
+                status=409,
+            )
+        return _Entry((*self._folder, name), kind)
+
+    def _write_project_file(
+        self,
+        project: ProjectFiles,
+        entry: _Entry,
+        data: bytes,
+        revision: str | None,
+        parent: tuple[int, int],
+        *,
+        key: str | None = None,
+    ) -> dict:
+        self._require_idle()
+        if self._project is not project:
+            raise _unknown("file")
+        if entry not in self._entry_ids and len(self._entries) >= MAX_FILES:
+            raise WorkspaceError("Too many files have been opened in this workspace.")
+        try:
+            current = ProjectFiles(project.path)
+        except WorkspaceError as error:
+            raise WorkspaceError(
+                f"The project folder {project.path} is unavailable.",
+                code="conflict",
+                status=409,
+            ) from error
+        try:
+            if current.identity != project.identity:
+                raise WorkspaceError(
+                    f"The project folder {project.path} changed.",
+                    code="conflict",
+                    status=409,
+                )
+        finally:
+            current.close()
+        project.save(entry.relative, data, revision, parent=parent)
+        item = self._entry_view(entry, key=key)
+        if revision is None and self._folder == entry.relative[:-1]:
+            self._visible.append(item)
+            self._visible.sort(
+                key=lambda file: (file["kind"] != "folder", file["name"])
+            )
+        return item
+
+    def upload(self, body: object) -> dict:
+        from ._imports import upload_bytes
+
+        request = _body(body, {"name", "data", "new_model_prefix"})
+        with self._changed:
+            self._require_idle()
+            project = self._project
+            name = _text(request["name"], limit=255)
+            kind = file_kind(name)
+            if kind not in {"input", "model"}:
+                raise WorkspaceError(
+                    "Choose a CSV, JSON, ZIP or GML file.",
+                    code="media_type",
+                    status=415,
+                )
+            entry = self._creation_entry(request, kind)
+            parent = project.parent_identity(entry.relative)
+        data = upload_bytes(Path(name).suffix, request["data"])
+        with self._changed:
+            return self._write_project_file(project, entry, data, None, parent)
+
+    def import_list(self, body: object) -> dict:
+        request = _body(body, {"text"})
+        return inspect(
+            "import_list", _source_bytes(request["text"]), closing=self._closing
+        )
+
     def save(self, body: object) -> dict:
         from netlab import ModelJob
+
+        from ._editor_reply import require_editor_reply
 
         creating = isinstance(body, dict) and "name" in body
         request = _body(
@@ -1759,30 +1868,17 @@ class Workspace:
             else {"id", "text", "revision"},
             _AUXILIARY if not creating else frozenset(),
         )
-        data = _source_bytes(request["text"])
+        text = request["text"]
+        data = _source_bytes(text)
         with self._changed:
             self._require_idle()
             project = self._project
             if creating:
-                name = _text(request["name"], limit=255)
-                if (
-                    self._single is not None
-                    or not simple_name(name)
-                    or file_kind(name) != "model"
-                ):
+                entry = self._creation_entry(request, "model")
+                if file_kind(entry.relative[-1]) != "model":
                     raise WorkspaceError(
                         "Choose a new model name in an open project folder."
                     )
-                expected_prefix = request["new_model_prefix"]
-                if not isinstance(expected_prefix, str):
-                    raise WorkspaceError("Expected a new model destination prefix.")
-                if expected_prefix != self._new_model_prefix():
-                    raise WorkspaceError(
-                        "The destination folder changed. Return to the intended folder and try again.",
-                        code="conflict",
-                        status=409,
-                    )
-                entry = _Entry((*self._folder, name), "model")
                 primary = project.path.joinpath(*entry.relative)
                 job = ModelJob("preview", primary, primary)
                 inputs = (primary,)
@@ -1797,48 +1893,42 @@ class Workspace:
             raise _busy()
         try:
             self._close_run_reader()
-            study = inspect(
-                "validate",
-                data,
-                job,
-                inputs,
-                source=Path(name),
-                closing=self._closing,
-            )["study"]
+            validation = None
+            try:
+                study = inspect(
+                    "validate",
+                    data,
+                    job,
+                    inputs,
+                    {"build_timeout": self._draft_seconds},
+                    source=Path(name),
+                    closing=self._closing,
+                    seconds=self._draft_seconds + 5,
+                )["study"]
+            except WorkspaceError as error:
+                if error.code != "invalid" or error.status != 400:
+                    raise
+                validation = dict(
+                    message=error.message, code=error.code, issues=error.issues
+                )
+                study = False
             with self._changed:
-                self._require_idle()
-                if self._project is not project:
-                    raise _unknown("file")
-                if entry not in self._entry_ids and len(self._entries) >= MAX_FILES:
-                    raise WorkspaceError(
-                        "Too many files have been opened in this workspace."
-                    )
-                try:
-                    current_project = ProjectFiles(project.path)
-                except WorkspaceError as error:
-                    raise WorkspaceError(
-                        f"The project folder {project.path} is unavailable.",
-                        code="conflict",
-                        status=409,
-                    ) from error
-                try:
-                    if current_project.identity != project.identity:
-                        raise WorkspaceError(
-                            f"The project folder {project.path} changed.",
-                            code="conflict",
-                            status=409,
-                        )
-                finally:
-                    current_project.close()
-                project.save(entry.relative, data, revision, parent=parent)
-                item = self._entry_view(entry)
-                if creating and self._folder == entry.relative[:-1]:
-                    self._visible.append(item)
-                    self._visible.sort(
-                        key=lambda file: (file["kind"] != "folder", file["name"])
-                    )
-                view = self._source_view(item["id"], entry, data, digest(data))
-                return {**view, "study": study}
+                key = self._entry_ids.get(entry) or token_urlsafe()
+                # A reopened file can classify a broken study differently. Allow
+                # space for either boolean encoding in the source reply.
+                view = {
+                    **self._source_header(key, entry, digest(data)),
+                    "text": text,
+                    "study": False,
+                }
+                if validation is not None:
+                    view["validation"] = validation
+                require_editor_reply(view)
+                view["study"] = study
+                self._write_project_file(
+                    project, entry, data, revision, parent, key=key
+                )
+                return view
         finally:
             self._release_reader()
 
@@ -1884,9 +1974,10 @@ class Workspace:
                     ]
                 )
                 jobs = tuple(
-                    replace(job, workers=1, timeout=SOLVE_SECONDS) for job in demo.jobs
+                    replace(job, workers=1, timeout=self._solve_seconds)
+                    for job in demo.jobs
                 )
-                self._launch(jobs, authorized, demo.report, BUILD_SECONDS, None)
+                self._launch(jobs, authorized, demo.report, self._build_seconds, None)
         finally:
             self._release_reader()
 
@@ -1899,9 +1990,11 @@ class Workspace:
             {"id", "revision"},
             _AUXILIARY | frozenset({"timeout", "build_timeout"}),
         )
-        timeout = _solve_deadline(request.get("timeout", SOLVE_SECONDS))
+        timeout = _solve_deadline(
+            request.get("timeout", self._solve_seconds), self._solve_seconds
+        )
         build_timeout = _deadline(
-            request.get("build_timeout", BUILD_SECONDS), BUILD_SECONDS
+            request.get("build_timeout", self._build_seconds), self._build_seconds
         )
         with self._changed:
             self._require_idle()
@@ -1943,9 +2036,61 @@ class Workspace:
             self._close_run_reader()
         return result
 
+    def _start_model(self, body: object) -> dict:
+        """Publish one run from the authorized revision of an ordinary model."""
+        request = _body(
+            body,
+            {"id", "revision"},
+            _AUXILIARY | {"questions", "settings", "timeout", "build_timeout"},
+        )
+        timeout = _deadline(
+            request.get("timeout", self._solve_seconds), self._solve_seconds
+        )
+        build_timeout = _deadline(
+            request.get("build_timeout", self._build_seconds), self._build_seconds
+        )
+        names = tuple(
+            _text(question) for question in _items(request.get("questions", []), 128)
+        )
+        views = import_module("netlab.views")
+        settings = _row_settings(request.get("settings", {}), views)
+        with self._changed:
+            self._require_idle()
+            project = self._project
+            entry = self._entry(request["id"], "model", "recipe")
+            source, inputs, _ = self._editor_job(request, entry, project)
+            primary = source.output
+            artifact = self._artifact(project, entry.relative)
+            checked = inspect("model_source", artifact, closing=self._closing)
+            self._check_artifact(project, artifact)
+            if checked["sha256"] != inputs[primary]:
+                raise WorkspaceError(
+                    "The source changed. Reopen it before continuing.",
+                    code="conflict",
+                    status=409,
+                )
+            if checked["study"]:
+                raise WorkspaceError("Use the study run for this file.")
+            recipe = entry.kind == "recipe"
+            job = replace(
+                source,
+                row=primary.stem,
+                model={} if recipe else primary,
+                names=names,
+                workers=1,
+                timeout=timeout,
+                recipe=primary if recipe else (),
+                **settings,
+            )
+            result = self._launch((job,), inputs, None, build_timeout, None)
+            self._close_run_reader()
+        return result
+
     def start(self, body: object) -> dict:
         from netlab import ModelJob
 
+        if isinstance(body, dict) and "model" in body:
+            return self._start_model(_body(body, {"model"})["model"])
         if isinstance(body, dict) and "study" in body:
             return self._start_study(_body(body, {"study"})["study"])
         request = _body(body, {"rows"}, frozenset({"report"}))
@@ -2010,13 +2155,18 @@ class Workspace:
                             views.decode_coordinates, row.get("coordinates", {})
                         ),
                         workers=1,
-                        timeout=_solve_deadline(row.get("timeout", SOLVE_SECONDS)),
+                        timeout=_solve_deadline(
+                            row.get("timeout", self._solve_seconds), self._solve_seconds
+                        ),
                         recipe=primary if recipe else (),
                         **settings,
                     )
                 )
                 build_limits.add(
-                    _deadline(row.get("build_timeout", BUILD_SECONDS), BUILD_SECONDS)
+                    _deadline(
+                        row.get("build_timeout", self._build_seconds),
+                        self._build_seconds,
+                    )
                 )
             if len(build_limits) != 1:
                 raise WorkspaceError("Use the same build deadline for all rows.")
@@ -2119,7 +2269,6 @@ class Workspace:
         study: ModelJob | None,
     ) -> None:
         status, reason = "failed", "The local batch stopped before completion."
-        timed_out = False
         try:
             output_parent = folder.identity
             pending = tuple(
@@ -2137,6 +2286,7 @@ class Workspace:
                 submitted_settings=submitted_settings,
                 study=study,
                 cancel=job.stop,
+                rows_at_once=self._rows_at_once,
             ) as updates:
                 for kind, data in updates:
                     if kind == "event":
@@ -2151,16 +2301,11 @@ class Workspace:
                         status, reason = kind, data
         except (ValueError, OSError) as error:
             status, reason = "failed", str(error)
-            timed_out = isinstance(error, WorkspaceError) and error.code == "timeout"
         except Exception:
             status, reason = "failed", "The local batch could not be completed."
         finally:
             folder.close()
             with self._changed, self._progress:
-                if timed_out:
-                    for row in job.rows.values():
-                        if row["state"] not in {"published", "cancelled"}:
-                            row.update(stage=None, state="unfinished", status="timeout")
                 job.status, job.reason = status, reason
                 job.revision += 1
                 self._progress.notify_all()
@@ -2197,6 +2342,10 @@ class Workspace:
             row.update(stage=stage, state=state, status=status)
             if published is not None:
                 self._rows[row["id"]] = published
+                row["record"] = {
+                    "name": published.path[-1],
+                    "content_sha256": published.content_sha256,
+                }
             job.revision += 1
             self._progress.notify_all()
 
@@ -2212,7 +2361,9 @@ class Workspace:
         )
         if artifact.parent != parent:
             raise changed
-        result = inspect("plan", artifact, closing=self._closing)
+        result = inspect(
+            "plan", artifact, closing=self._closing, readers=self._screen_readers
+        )
         if result["revision"] != sha256:
             raise changed
         with self._changed:
@@ -2297,6 +2448,7 @@ class Workspace:
             if self._job is not None:
                 self._job.stop.set()
             self._progress.notify_all()
+        self._screen_readers.close()
         if self._thread is not None:
             self._thread.join()
         if self._screen_reader is not None:
@@ -2308,8 +2460,18 @@ class Workspace:
                 project.close()
 
 
-def open_workspace(project: Path | None) -> Workspace:
-    workspace = Workspace()
+def open_workspace(
+    project: Path | None,
+    *,
+    solve_seconds: int = SOLVE_SECONDS,
+    build_seconds: int | None = None,
+    rows_at_once: int = 1,
+) -> Workspace:
+    workspace = Workspace(
+        solve_seconds=solve_seconds,
+        build_seconds=build_seconds,
+        rows_at_once=rows_at_once,
+    )
     try:
         if project is None:
             workspace._open_example("shared")

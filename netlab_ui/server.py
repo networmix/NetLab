@@ -17,7 +17,9 @@ from pathlib import PurePosixPath
 from select import select
 from typing import Any, Protocol, cast
 
-from ._inspection import MAX_STUDY_BYTES, MAX_VIEW_BYTES
+from ._editor_reply import MAX_VIEW_BYTES, editor_json
+from ._imports import MAX_UPLOAD_BODY
+from ._inspection import MAX_STUDY_BYTES
 from .errors import WorkspaceError
 
 _HEAD_LIMIT = 64 * 1024
@@ -60,6 +62,8 @@ _POST_ROUTES = {
     "/api/v1/preview/facts": "preview_facts",
     "/api/v1/preview/sites": "preview_sites",
     "/api/v1/save": "save",
+    "/api/v1/upload": "upload",
+    "/api/v1/import-list": "import_list",
     "/api/v1/jobs": "start",
 }
 _EDITOR_ROUTES = {
@@ -68,6 +72,7 @@ _EDITOR_ROUTES = {
     "/api/v1/preview/facts",
     "/api/v1/preview/sites",
     "/api/v1/save",
+    "/api/v1/import-list",
 }
 _TERMINAL = {"cancelled", "completed", "failed"}
 
@@ -268,8 +273,9 @@ class Handler(BaseHTTPRequestHandler):
         *,
         allow: str | None = None,
         limit: int | None = None,
+        editor: bool = False,
     ) -> None:
-        payload = _json_bytes(obj)
+        payload = editor_json(obj) if editor else _json_bytes(obj)
         limit = MAX_VIEW_BYTES if limit is None else limit
         if len(payload) > limit:
             self._error(
@@ -386,7 +392,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.command != "POST":
                 self._method("POST")
                 return
-            body = self._body(self.path in _EDITOR_ROUTES)
+            editor = self.path in _EDITOR_ROUTES
+            limit = (
+                MAX_UPLOAD_BODY
+                if action == "upload"
+                else _EDITOR_LIMIT
+                if editor
+                else _BODY_LIMIT
+            )
+            body = self._body(limit, editor=editor)
             if action == "preview":
                 inspections = self.headers.get_all("X-NetLab-Inspection", [])
                 if len(inspections) > 1:
@@ -423,7 +437,11 @@ class Handler(BaseHTTPRequestHandler):
                     pass
                 self._json(200, {})
             elif action is not None:
-                self._json(200, getattr(workspace, action)(body))
+                self._json(
+                    200,
+                    getattr(workspace, action)(body),
+                    editor=action in {"save", "source"},
+                )
             elif job is not None:
                 if body:
                     raise WorkspaceError("Cancellation requires an empty JSON object")
@@ -442,13 +460,13 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return True
 
-    def _body(self, editor: bool) -> JsonObject:
+    def _body(self, limit: int, *, editor: bool) -> JsonObject:
         lengths = self.headers.get_all("Content-Length", [])
         if len(lengths) != 1 or re.fullmatch(r"[0-9]+", lengths[0]) is None:
             raise WorkspaceError("A single decimal Content-Length is required")
         length = lengths[0].lstrip("0") or "0"
-        limit = str(_EDITOR_LIMIT if editor else _BODY_LIMIT)
-        if (len(length), length) > (len(limit), limit):
+        maximum = str(limit)
+        if (len(length), length) > (len(maximum), maximum):
             raise WorkspaceError(
                 "Request body is too large", code="too_large", status=413
             )
