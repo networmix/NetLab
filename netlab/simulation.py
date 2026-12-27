@@ -308,6 +308,7 @@ def _run_questions(
                     delivery=time_selection.delivery,
                     tables_at=time_selection.tables_at,
                     loads=time_selection.loads,
+                    recovery=time_selection.recovery,
                 )
         elif time_selection is not None:
             raise Refused(
