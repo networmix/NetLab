@@ -10,8 +10,13 @@ from json import dumps
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from netlab_model import Model
+
     from .metrics.model import StaticStudy
-    from .results import Case, Quantity
+    from .results import Case, Quantity, TimeRun
+
+TimeWindow = tuple["Quantity", "Quantity"]
+_Amount = Fraction | int
 
 LossKey = Literal[
     "element",
@@ -23,10 +28,12 @@ LossKey = Literal[
     "destination",
     "node",
     "as",
+    "period",
 ]
 _CAUSES = ("element", "failure")
 _ENDS = ("source", "destination", "node", "as")
 _REASONS = ("capacity", "path")
+_TIME_REASONS = ("capacity", "down", "drop", "hard_drain", "loop", "no_route")
 _KEYS = (*_CAUSES, "demand", "priority", "reason", *_ENDS)
 
 
@@ -57,11 +64,17 @@ class Participation:
     whole: dict[Any, Fraction] = field(default_factory=lambda: defaultdict(Fraction))
     alone: dict[Any, Fraction] = field(default_factory=lambda: defaultdict(Fraction))
 
-    def add(self, participants: Collection[Hashable], amount: Fraction | int) -> None:
+    def add(
+        self,
+        participants: Collection[Hashable],
+        amount: _Amount,
+        *,
+        alone_known: bool = True,
+    ) -> None:
         distinct = set(participants)
         for key in distinct:
             self.whole[key] += amount
-            if len(distinct) == 1:
+            if alone_known and len(distinct) == 1:
                 self.alone[key] += amount
 
 
@@ -72,7 +85,8 @@ class LossRow:
     ``lost`` is all the loss in which it takes part, and ``alone`` the part in
     which no other takes part. ``offered`` is the traffic of which ``lost`` is a
     share: what a demand or a node offers, or what the network is offered while an
-    element is down. All three are mean rates over the study.
+    element is involved. These are mean rates over a static study and volumes
+    over a time run.
 
     ``weight`` counts the cases in which it takes part in a loss, ``alone_weight``
     those in which it is alone in some loss, and ``present`` all cases in which it
@@ -80,7 +94,9 @@ class LossRow:
     if the cause of some case is not recorded, and ``offered`` and ``present`` are
     None for a reason, which exists only with a loss.
 
-    ``worst`` is the first case with the greatest loss of the row, ``worst_lost``.
+    For a time run the weights are durations in its time unit. ``worst`` is the
+    first case or convergence period with the greatest loss of the row,
+    ``worst_lost``. The period is clipped to the requested window.
     """
 
     key: Any
@@ -90,7 +106,7 @@ class LossRow:
     weight: Fraction | int
     alone_weight: Fraction | int
     present: Fraction | int | None
-    worst: Case
+    worst: Case | TimeWindow
     worst_lost: Quantity
 
 
@@ -103,13 +119,15 @@ class LossBreakdown:
     ``unknown`` that of cases whose cause is not recorded. Neither has a row by
     element or failure, and a filter by one of these leaves both out of ``lost``.
 
-    ``basis`` says whether the weights are chances of ``cases`` or counts of
-    ``draws``, which add up to ``total_weight``. ``unanswered`` is the weight of the
-    cases without an answer. If it is not zero, every loss here is a lower bound.
+    ``basis`` says whether weights are chances of ``cases``, counts of ``draws``
+    or durations in the run's unit of ``time``. ``unanswered`` covers cases
+    without an answer or intervals without delivery evidence. The time
+    attribution named by ``attribution`` reads the whole network before applying
+    traffic filters.
     """
 
     by: LossKey
-    basis: Literal["cases", "draws"]
+    basis: Literal["cases", "draws", "time"]
     total_weight: Fraction | int
     unanswered: Fraction | int
     offered: Quantity
@@ -118,6 +136,7 @@ class LossBreakdown:
     no_failure: Quantity
     unknown: Quantity
     rows: tuple[LossRow, ...]
+    attribution: Literal["whole_network"] | None = None
 
 
 def _identity(value: object) -> str:
@@ -134,34 +153,37 @@ class _Part:
     demand: str
     sources: tuple[str, ...]
     destinations: tuple[str, ...]
-    offered: int
-    lost: int
-    by_reason: Mapping[str, int]
+    offered: _Amount
+    lost: _Amount
+    by_reason: Mapping[str, _Amount]
 
 
 class _Traffic:
     """Read the parts of the traffic of a case that a filter keeps."""
 
-    def __init__(self, case: Case, by: str, where: Mapping[str, object]) -> None:
+    def __init__(
+        self, model: Model, kind: str, by: str, where: Mapping[str, object]
+    ) -> None:
         axes = {by, *where}
-        self.model = case.model
+        self.model = model
         self.by_leaf = not axes.isdisjoint(_ENDS)
         self.by_reason = "reason" in axes
         self.where = {
             axis: _identity(value)
             for axis, value in where.items()
-            if axis not in (*_CAUSES, "reason")
+            if axis not in (*_CAUSES, "reason", "period")
         }
         self.reason = None
         if "reason" in where:
-            if where["reason"] not in _REASONS:
-                raise ValueError(f"where: reason must be one of {', '.join(_REASONS)}")
+            reasons = _TIME_REASONS if kind == "time" else _REASONS
+            if where["reason"] not in reasons:
+                raise ValueError(f"where: reason must be one of {', '.join(reasons)}")
             self.reason = str(where["reason"])
         self.found: set[str] = set()
         self._facts: dict[tuple[str, str], object] = {}
-        if self.by_reason and case.kind != "placement":
+        if self.by_reason and kind not in {"placement", "time"}:
             raise ValueError("reason: a replay does not say why traffic is lost")
-        if self.by_reason and self.by_leaf:
+        if self.by_reason and self.by_leaf and kind != "time":
             raise ValueError("reason: it is known by demand, not by the ends")
 
     def _fact(self, section: str, address: str, name: str) -> object:
@@ -186,7 +208,7 @@ class _Traffic:
             return tuple(self._fact("nodes", end, "asn") for end in ends)
         return ends
 
-    def _keeps(self, part: _Part) -> bool:
+    def keeps(self, part: _Part) -> bool:
         having = {
             axis
             for axis, value in self.where.items()
@@ -208,7 +230,7 @@ class _Traffic:
                 lost = by_reason[self.reason]
                 by_reason = {self.reason: lost}
             part = _Part(demand, sources, targets, units["offered"], lost, by_reason)
-            if self._keeps(part):
+            if self.keeps(part):
                 kept.append(part)
         return kept
 
@@ -220,68 +242,103 @@ class _Rows:
         self.keys: dict[str, object] = {}
         self.offered, self.lost = Participation(), Participation()
         self.present, self.weight = Participation(), Participation()
-        self.worst: dict[str, tuple[int, Case]] = {}
+        self.worst: dict[str, tuple[_Amount, Case | TimeWindow]] = {}
+        self._window: TimeWindow | None = None
+        self._window_loss: dict[str, Fraction] = defaultdict(Fraction)
 
-    def _name(self, values: Sequence[object]) -> tuple[str, ...]:
+    def names(self, values: Sequence[object]) -> tuple[str, ...]:
         names = tuple(map(_identity, values))
         self.keys.update(zip(names, values, strict=True))
         return names
 
-    def _compare(self, name: str, lost: int, case: Case) -> None:
+    def _compare(self, name: str, lost: _Amount, case: Case | TimeWindow) -> None:
         if name not in self.worst or lost > self.worst[name][0]:
             self.worst[name] = lost, case
 
+    def _record(
+        self, name: str, lost: _Amount, case: Case | TimeWindow, weight: Fraction
+    ) -> None:
+        if isinstance(case, tuple):
+            if case != self._window:
+                self.finish_window()
+                self._window = case
+            self._window_loss[name] += weight * lost
+        else:
+            self._compare(name, lost, case)
+
+    def finish_window(self) -> None:
+        if self._window is not None:
+            for name, lost in self._window_loss.items():
+                self._compare(name, lost, self._window)
+            self._window_loss.clear()
+
     def add_causes(
         self,
-        case: Case,
+        case: Case | TimeWindow,
         combinations: Sequence[tuple[Sequence[object], Fraction]],
-        offered: int,
-        lost: int,
+        offered: _Amount,
+        lost: _Amount,
+        *,
+        alone_known: bool = True,
     ) -> None:
         for values, weight in combinations:
-            names = self._name(values)
+            names = self.names(values)
             self.present.add(names, weight)
             self.offered.add(names, weight * offered)
             if lost:
-                self.weight.add(names, weight)
-                self.lost.add(names, weight * lost)
-                for name in names:
-                    self._compare(name, lost, case)
+                self.weight.add(names, weight, alone_known=alone_known)
+                self.lost.add(names, weight * lost, alone_known=alone_known)
+                for name in set(names):
+                    self._record(name, lost, case, weight)
 
     def add_traffic(
         self,
         case: Case,
         weight: Fraction,
-        parts: Sequence[tuple[Sequence[object], int, int]],
+        parts: Sequence[tuple[Sequence[object], _Amount, _Amount]],
     ) -> None:
         own, offers = Participation(), Participation()
         for values, offered, lost in parts:
-            names = self._name(values)
+            names = self.names(values)
             offers.add(names, offered)
             own.add(names, lost)
-        for name, offered in offers.whole.items():
+        self.add_traffic_totals(case, weight, offers.whole, own, include_loss=True)
+
+    def add_traffic_totals(
+        self,
+        case: Case | TimeWindow,
+        weight: Fraction,
+        offers: Mapping[str, Fraction],
+        own: Participation,
+        *,
+        include_loss: bool,
+    ) -> None:
+        for name, offered in offers.items():
             self.offered.whole[name] += weight * offered
             if offered:
                 self.present.whole[name] += weight
+        if not include_loss:
+            return
         for name, lost in own.whole.items():
             if not lost:
                 continue
             self.lost.whole[name] += weight * lost
             self.weight.whole[name] += weight
-            self._compare(name, int(lost), case)
+            self._record(name, lost, case, weight)
             if alone := own.alone.get(name):
                 self.lost.alone[name] += weight * alone
                 self.weight.alone[name] += weight
 
 
 def losses(
-    study: StaticStudy,
+    source: StaticStudy | TimeRun,
     *,
     by: LossKey,
     where: Mapping[str, object] | None = None,
     beyond: float | Fraction = 0,
+    within: Sequence[Quantity | str | int | float | Fraction] | None = None,
 ) -> LossBreakdown:
-    """Divide the loss of a placement or replay study among those that take part.
+    """Divide the loss of a static study or time run among those that take part.
 
     ``by`` names the participants: the failed ``element`` or the ``failure`` rule
     that took it down; the ``demand``, its ``priority``, or the ``reason`` of the
@@ -292,21 +349,44 @@ def losses(
     these names. ``beyond`` keeps the losses of cases that lose more than this
     share of the traffic kept. Each participant has the whole loss, so the rows
     overlap. To take part in a loss is not to have caused it.
-    """
-    from .results import Quantity, _cause_weights, _facts
 
+    A time run also accepts ``by="period"`` and a half-open ``within`` window
+    in its time unit. Time loss reasons are ``capacity``, ``down``, ``drop``,
+    ``hard_drain``, ``loop`` and ``no_route``. Grouping by failure uses the
+    measured loss to the left of each convergence period before applying
+    ``where``. If the run lacks recovery, it cannot group by period and may
+    report unknown participation during physical changes.
+    """
+    from .results import TimeRun
+
+    timed = isinstance(source, TimeRun)
+    keys = (*_KEYS, "period") if timed else _KEYS
     kept = dict(where or {})
     for name in (by, *kept):
-        if name not in _KEYS:
-            raise ValueError(f"{name!r} is not one of {', '.join(_KEYS)}")
+        if name not in keys:
+            raise ValueError(f"{name!r} is not one of {', '.join(keys)}")
     if type(beyond) not in (int, float, Fraction) or not 0 <= beyond < 1:
         raise ValueError("beyond: expected a share of at least 0 and below 1")
     threshold = Fraction(str(beyond))
+    if timed:
+        from ._time_losses import time_losses
+
+        return time_losses(source, by, kept, threshold, within)
+    if within is not None:
+        raise ValueError("within is only available for time runs")
+    return _static_losses(source, by, kept, threshold)
+
+
+def _static_losses(
+    study: StaticStudy, by: LossKey, kept: Mapping[str, object], threshold: Fraction
+) -> LossBreakdown:
+    from .results import Quantity, _cause_weights, _facts
+
     first = study.judged_cases[0]
     if first.kind not in ("placement", "replay"):
         raise ValueError(f"A {first.kind} question has no loss")
 
-    traffic = _Traffic(first, by, kept)
+    traffic = _Traffic(first.model, first.kind, by, kept)
     failed_with = {axis: _identity(kept[axis]) for axis in _CAUSES if axis in kept}
     found = traffic.found
     rows, total = _Rows(), WeightedLoss()
