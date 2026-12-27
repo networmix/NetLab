@@ -277,6 +277,9 @@ edits, each run is saved to a new directory, and time questions with
 
 - Pasting a link list detects CSV, text or GML when the form omits the format.
 
+- **Limits of draws on the Study screen**: if the records of a variant state other
+  limits, or for other demands, each limit now has a column of its own with the draws
+  that it judges. Their breaks were added up under the first limit.
 - **First opening of a large study**: the screens of a study showed no numbers until
   nearly all records were read. They now show those of the records read so far.
 - **Medians on the Study screen**: if a variant had no reading for a seed or a load,

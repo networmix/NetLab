@@ -40,6 +40,13 @@ def _count(share: EventShare) -> int:
     return share.count
 
 
+def _limit_key(view: Object) -> str:
+    """A limit by its field, its exact threshold and what it selects."""
+    from ._screen_study import _key
+
+    return _key([view[name] for name in ("bound", "limit", "demands")])
+
+
 def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
     """What the draws of each placement study lose, and a digest of their demand."""
     from ._view_summary import _LEVEL, limit_text, limit_view
@@ -96,6 +103,8 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
             ]
             facts["limits"] = [
                 {
+                    # Records can judge their draws by other limits, or for other demands.
+                    "key": _limit_key(limit_view(item)),
                     "text": limit_text(limit_view(item)),
                     "broken": _count(item.violation_rate),
                     # A limit of the utilization belongs to the links of all traffic.
@@ -219,7 +228,7 @@ def losses_block(
         return None
 
     lines, priorities = [], {}
-    limits: dict[str, list[int | None]] = {}
+    limits: dict[str, Object] = {}
     levels: dict[str, None] = {}
     columns_by_priority: dict[
         tuple[int | None, str], list[tuple[Object, dict[str, Fraction]]]
@@ -264,17 +273,23 @@ def losses_block(
                         readings[point] = Fraction(value)
                 columns_by_priority[priority, name].append((cells, readings))
         line["limits"] = {}
-        for at, item in enumerate(found[0]["limits"]):
-            touched = limits.setdefault(item["text"], [])
-            touched.extend(p for p in item["priorities"] if p not in touched)
-            line["limits"][item["text"]] = _share_cell(
-                draw_share(
-                    sum(facts["limits"][at]["broken"] for facts in found),
-                    line["draws"],
-                    significance,
-                ),
-                significance,
-            )
+        judged: dict[str, tuple[int, int]] = {}
+        for facts in found:
+            for item in facts["limits"]:
+                name = item["key"]
+                column = limits.setdefault(
+                    name, {"key": name, "text": item["text"], "priorities": []}
+                )
+                touched = column["priorities"]
+                touched.extend(p for p in item["priorities"] if p not in touched)
+                broken, draws = judged.get(name, (0, 0))
+                judged[name] = broken + item["broken"], draws + facts["draws"]
+        for name, (broken, draws) in judged.items():
+            cell = _share_cell(draw_share(broken, draws, significance), significance)
+            if draws < line["draws"]:
+                few = f"{draws} of {line['draws']} draws have this limit"
+                cell["note"] = " · ".join(filter(None, (cell["note"], few)))
+            line["limits"][name] = cell
     for (_, column), groups in columns_by_priority.items():
         _median_cells(groups, column, points)
     columns = {
@@ -296,9 +311,7 @@ def losses_block(
             {"key": key, "label": label, "note": note}
             for key, (label, note) in columns.items()
         ],
-        "limits": [
-            {"text": text, "priorities": touched} for text, touched in limits.items()
-        ],
+        "limits": list(limits.values()),
         "rows": lines,
     }
 

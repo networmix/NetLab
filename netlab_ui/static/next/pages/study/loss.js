@@ -36,14 +36,16 @@ export function sources(answer, variant, caseLink, all) {
 export function often({ draw_losses: found }) {
   if (!found) return "";
   // The shares of satisfied demand and the bandwidth of all traffic are in the comparison.
-  const columns = [...found.columns.filter(one => found.priorities.length > 1 || ["losing", "volume"].includes(one.key)).map(one => ({ ...one, of: line => line.cells?.[one.key] })), ...found.limits.map(one => ({ key: one.text, label: one.text, note: "", of: (line, row) => line.priority == null ? row.limits?.[one.text] : null }))];
+  const columns = [...found.columns.filter(one => found.priorities.length > 1 || ["losing", "volume"].includes(one.key)).map(one => ({ ...one, of: line => line.cells?.[one.key] })), ...found.limits.map(one => ({ key: one.key, label: one.text, note: "", of: (line, row) => line.priority == null ? row.limits?.[one.key] : null }))];
   const lines = found.rows.flatMap(row => row.reason ? [{ row, line: null }] : row.classes.map(line => ({ row, line })));
   const used = columns.filter(one => lines.some(({ row, line }) => line && one.of(line, row)));
-  const cell = one => one ? tip(element("span", {}, one.text), one.note) : "–";
+  // Some records of a variant can lack a limit, and their draws are not in its share.
+  const part = (one, row) => one.value?.draws < row.draws ? element("small", {}, ` ${words.draws(one.value.draws, row.draws)}`) : "";
+  const cell = (one, row) => one ? tip(element("span", {}, one.text, part(one, row)), one.note) : "–";
   const level = ({ key }) => key.startsWith("satisfied:") ? ` ${words.level(`${Number((100 * key.slice(10)).toPrecision(6))}%`)}` : "";
   const head = one => element("th", { scope: "col", class: "number" }, one.note ? tip(element("span", { class: "metric-label" }, one.label, level(one)), one.note) : one.label);
   return element("section", { class: "often" }, element("h2", {}, words.often), element("p", { class: "note" }, found.notes.join(" · ")), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.often },
     element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.variant), ...used.map(head))),
     element("tbody", {}, ...lines.map(({ row, line }) => element("tr", {}, element("th", { scope: "row" }, row.label, line?.priority == null ? "" : element("small", {}, ` ${words.priority(line.priority)}`)),
-      ...line ? used.map(one => element("td", { class: "number" }, cell(one.of(line, row)))) : [element("td", { colspan: used.length }, row.reason)]))))));
+      ...line ? used.map(one => element("td", { class: "number" }, cell(one.of(line, row), row))) : [element("td", { colspan: used.length }, row.reason)]))))));
 }

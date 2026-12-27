@@ -6,6 +6,7 @@ import { stepAt } from "../../../netlab_ui/static/next/pages/study/curve.js";
 import { apart, least, leftOut } from "../../../netlab_ui/static/next/pages/study/compare.js";
 import { described, effectText, medianOf, partOf, readKey, written } from "../../../netlab_ui/static/next/pages/study/names.js";
 import { parts } from "../../../netlab_ui/static/next/pages/study/page.js";
+import { often } from "../../../netlab_ui/static/next/pages/study/loss.js";
 
 class Node {
   constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, style: {} }); }
@@ -127,4 +128,11 @@ test("a tab stands only where the answer has something for it", () => {
   const none = { sources: [], draw_losses: null, bottleneck: null, extra_capacity: null, cost: null };
   assert.deepEqual(parts(none).map(one => one.id), ["overview"]);
   assert.deepEqual(parts({ ...none, draw_losses: {}, bottleneck: {}, cost: {} }).map(one => one.id), ["overview", "loss", "growth", "equipment"]);
+});
+
+test("a limit that only some draws have says how many", () => {
+  const cell = (text, draws) => ({ text, note: null, value: { draws } }), rows = [{ label: "a", draws: 80, limits: { one: cell("55%", 40), two: cell("10%", 80) }, classes: [{ priority: null, cells: { losing: cell("71%", 80) } }] }];
+  const limits = [{ key: "one", text: "max_loss_ratio 10%" }, { key: "two", text: "max_loss_ratio 90%" }];
+  const shown = often({ draw_losses: { priorities: [null], columns: [{ key: "losing", label: "Draws losing traffic" }], notes: [], limits, rows } });
+  assert.deepEqual(shown.find("tbody")[0].find("td").map(one => one.textContent), ["71%", "55% 40 of 80 draws", "10%"]);
 });
