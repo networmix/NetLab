@@ -1,17 +1,27 @@
 // The words of the model page.
 const count = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
+const bytes = n => `${(n / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })} MB`;
 const list = names => new Intl.ListFormat("en").format(names);
 
 export const text = {
   badSelectionAddress: "The selection in this Model address has an invalid format.",
   badLevelAddress: "A Model address must give the kind and name of each level of the drawing.",
-  tooLarge: "This file is too large for the editor.", list, more: n => `and ${n} more`, notListed: n => `${count(n, "object")} of a large model not listed.`,
+  large: {
+    size: (size, most) => `This file has ${bytes(size)}, and the editor takes at most ${bytes(most)}.`, change: "Change it in another program.",
+    good: "NetLab accepts this model.", again: "Check again",
+  },
+  list, more: n => `and ${n} more`, notListed: n => `${count(n, "object")} of a large model not listed.`,
   use: "Use", cancel: "Cancel", restore: "Restore", lost: names => `What you typed in ${names} was not taken.`, close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needName: "Enter a name.",
   taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", needZero: "Enter zero or a larger number.", needCount: "Enter a whole number above zero.", wait: "Wait until the network is checked.",
   held: { check: "Possible when the network on the page is checked.", field: "Possible when the open field is finished." }, copies: "Copies",
   actions: { undo: "Undo", redo: "Redo", save: "Save" },
   save: { title: "Save the model", copy: "Save a copy", name: "File name", first: "model.yaml", form: "End the name with .yaml.", folder: "Open a project folder to save the model." },
   bar: { source: "YAML", map: "Map", diagram: "Diagram", settings: "Settings", variant: "Variant" },
+  census: {
+    build: "Build the map", stop: "Stop", unbuilt: "Map not built", before: "Drawing from before the change", variant: name => `Map of ${name} not built`,
+    running: ({ step, seconds }) => ["Building the map from Census data", ...step ? [`step ${step.index} of ${step.total}`] : [], `${Math.floor(seconds)} s`].join(", "),
+    other: "NetLab is building the map of another model.", first: "Build the map first.",
+  },
   status: { nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: n => `After step ${n}`, before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}` },
   find: { any: "Find by name", place: "Find a city, airport or node", node: "Name of a node", show: "Show", nothing: "Nothing found", airport: (code, city, area) => `${code}: ${city}, ${area}`, city: (name, area) => `${name}, ${area}` },
   paste: {

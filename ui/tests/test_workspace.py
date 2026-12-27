@@ -12,6 +12,7 @@ from signal import SIGSTOP
 from subprocess import PIPE, Popen, TimeoutExpired
 from sys import executable, platform
 from threading import Event, Thread
+from time import sleep
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -335,23 +336,37 @@ def test_file_revision_detects_external_edit(tmp_path):
         workspace.close()
 
 
-def test_large_source_opens_read_only(tmp_path):
+def test_a_file_over_the_limit_of_the_editor_opens_before_its_check(tmp_path):
     make_example("shared", tmp_path)
     path = tmp_path / "shared.yaml"
-    with path.open("ab") as file:
-        file.write(("# " + "x" * 100 + "\n").encode() * 21_000)
-    assert path.stat().st_size > 2 * 1024 * 1024
-    workspace = open_workspace(path)
-    try:
-        (entry,) = workspace.project_view()["files"]
-        opened = workspace.source({"id": entry["id"]})
-        assert opened["text"] is None
-        assert opened["size"] == path.stat().st_size
-        assert opened["questions"]
-        assert (
-            workspace.input_revision({"id": entry["id"]})["revision"]
-            == opened["revision"]
+    good, more = path.read_bytes(), ("# " + "x" * 100 + "\n").encode() * 21_000
+    workspace = open_workspace(tmp_path)
+
+    def opened(text):
+        path.write_bytes(text + more)
+        assert path.stat().st_size > 2 * 1024 * 1024
+        (entry,) = (
+            one
+            for one in workspace.project_view()["inventory"]
+            if one["name"] == "shared.yaml"
         )
+        source = workspace.source({"id": entry["id"]})
+        assert (source["text"], source["size"]) == (None, path.stat().st_size)
+        named = {"id": entry["id"]}
+        assert workspace.input_revision(named)["revision"] == source["revision"]
+        return {**named, "revision": source["revision"]}
+
+    try:
+        old = opened(good)
+        checked = workspace.preview_file(old)
+        assert checked["questions"]
+        assert (checked["study"], checked["rows"]) == (False, 0)
+        broken = opened(good + b"demands: []\n")
+        with pytest.raises(WorkspaceError, match="demands"):
+            workspace.preview_file(broken)
+        with pytest.raises(WorkspaceError) as changed:
+            workspace.preview_file(old)
+        assert changed.value.code == "conflict"
     finally:
         workspace.close()
 
@@ -1120,6 +1135,42 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
         workspace.close()
 
 
+def test_a_save_waits_for_the_run_that_still_reads_its_files(tmp_path):
+    rows = ", ".join(str(10 + one) for one in range(12))
+    text = (
+        "network: {nodes: {A: {}, B: {}}, "
+        "links: {ab: {ends: [A, B], capacity: $cap}}}\n"
+        "domains: {net: {nodes: '**', "
+        "forwarding: {routing: shortest_paths, admission: none}}}\n"
+        "demands: {d: {source: A, destination: B, rate: 5}}\n"
+        "questions: {q: {type: placement, demands: d}}\n"
+        f"study: {{vars: {{cap: [{rows}]}}}}\n"
+    )
+    path = tmp_path / "m.yaml"
+    path.write_text(text)
+    workspace = open_workspace(tmp_path)
+    try:
+        (file,) = workspace.project_view()["files"]
+        source = workspace.source({"id": file["id"]})
+        named = {"id": file["id"], "revision": source["revision"]}
+        job = workspace.start({"study": named})
+        with pytest.raises(WorkspaceError, match="still reads its files") as refused:
+            workspace.save({**named, "text": text + "# later\n", "check": False})
+        assert (refused.value.code, refused.value.status) == ("running", 409)
+        assert path.read_text() == text
+        workspace.cancel(job["id"])
+        while workspace.job_snapshot(job["id"])["status"] not in (
+            "cancelled",
+            "completed",
+            "failed",
+        ):
+            sleep(0.05)
+        workspace.save({**named, "text": text + "# later\n", "check": False})
+        assert path.read_text().endswith("# later\n")
+    finally:
+        workspace.close()
+
+
 @pytest.mark.parametrize("ask", ["draw", "save"])
 def test_a_row_in_the_background_gives_way_to_a_question(tmp_path, ask):
     workspace = open_workspace(tmp_path)
@@ -1675,9 +1726,11 @@ def test_invalid_request_does_not_dispatch_a_model(tmp_path, invalid):
         assert view["limits"] == {
             "solve_seconds": 60,
             "build_seconds": 30,
+            "longest_build_seconds": 600,
             "rows_at_once": 1,
             "row_memory_bytes": 3 * 1024**3,
             "folder_depth": _project_files.MAX_DEPTH,
+            "editor_bytes": _project_files.MAX_SOURCE,
         }
         (entry,) = view["files"]
         source = workspace.source({"id": entry["id"]})
@@ -1733,7 +1786,7 @@ def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypa
         yield iter(messages)
 
     monkeypatch.setattr(netlab, "run_jobs", replace_before_display)
-    monkeypatch.setattr(controller, "enter_worker", lambda: None)
+    monkeypatch.setattr(controller, "enter_worker", lambda memory: None)
     monkeypatch.setattr(service, "run_batch", execute_on_test_thread)
     workspace = open_workspace(tmp_path)
     try:

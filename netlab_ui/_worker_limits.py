@@ -18,6 +18,8 @@ from typing import Any
 from .errors import WorkspaceError
 
 PROCESS_MEMORY = 3 * 1024**3
+# Generating a map from the Census archives holds the roads of the whole country.
+CENSUS_MEMORY = 12 * 1024**3
 _MAX_GROUP_PROCESSES = 16
 
 
