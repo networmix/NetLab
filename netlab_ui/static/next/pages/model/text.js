@@ -7,7 +7,7 @@ export const text = {
   cancel: "Cancel", close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needName: "Enter a name.",
   taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", copies: "Copies",
   actions: { undo: "Undo", redo: "Redo", save: "Save" },
-  save: { title: "Save the model", name: "File name", first: "model.yaml", form: "End the name with .yaml.", folder: "Open a project folder to save the model." },
+  save: { title: "Save the model", copy: "Save a copy", name: "File name", first: "model.yaml", form: "End the name with .yaml.", folder: "Open a project folder to save the model." },
   bar: { source: "YAML", map: "Map", diagram: "Diagram", variant: "Variant" },
   status: { nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", errors: n => count(n, "error"), line: n => `Line ${n}` },
   find: { place: "Find a city, airport or node", node: "Name of a node", show: "Show", nothing: "Nothing found", airport: (code, city, area) => `${code}: ${city}, ${area}`, city: (name, area) => `${name}, ${area}` },
