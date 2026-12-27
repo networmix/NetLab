@@ -344,6 +344,21 @@ def study_table(
     if table == "case_summary":
         rows, case_runs = _cases(study, selection)
         layout, default_order = _CASES, ("loss_share", "desc")
+        if any("run_index" in row["case_ref"] for row in rows):
+            layout += (
+                Column(
+                    "loss_during",
+                    "Lost during convergence",
+                    "metric",
+                    display="percent",
+                ),
+                Column(
+                    "loss_after", "Lost after convergence", "metric", display="percent"
+                ),
+                Column("loss_at_end", "Lost at the end", "metric", display="percent"),
+                Column("time_status", "Stop reason"),
+                Column("time_coverage", "Covered start / end / horizon"),
+            )
     elif table == "demand_summary":
         rows, layout, default_order = (
             _demands(study, selection, load),

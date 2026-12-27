@@ -2,6 +2,21 @@
 const questionScope = ({ question, study } = {}) => [question, study].filter(value => value != null).join(" · ");
 
 export const text = {
+  timed: {
+    title: "Comparison over time", loss_after: "Lost traffic after convergence", loss_during: "Lost traffic during convergence",
+    convergence: "Convergence time", loss: "Lost volume", loss_at_end: "Lost traffic at the end",
+    peak_loss: "Peak loss rate", time_with_loss: "Time with loss", worst: "Worst case by lost volume",
+    reasons: { "not-recorded": "Not recorded", "did-not-converge": "Did not converge", "no-time-after-convergence": "No interval after convergence", "mixed-units": "Mixed units" },
+    stoppedReading: "Stopped",
+    stopped: (variant, count) => `${variant} · ${count} ${count === 1 ? "case" : "cases"} stopped`,
+    stopReason: (count, reason) => `${count} · ${reason}`,
+    covered: (from, to, end) => `Covered ${from} to ${to} of ${end}`,
+    case: index => `case ${index}`, maximum: label => `Maximum · ${label}`, upTo: value => `up to ${value}`,
+    failures: (losing, total) => `${losing} of ${total} ${total === 1 ? "failure" : "failures"}`,
+    recorded: (recorded, total) => `${recorded} of ${total} recorded`,
+    chart: "Lost traffic in every case, from the largest", allCases: "all cases",
+    phase: { loss_after: "after convergence", loss_during: "during convergence" },
+  },
   badAddress: {
     variant: "A Study address must give the variant type and value together.",
     baseline: "A Study address must give the baseline type and value together.",

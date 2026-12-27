@@ -123,6 +123,11 @@
 .curves .thin { opacity: .4; }
 .curves .other { stroke-width: 2; stroke-dasharray: 5 4; }
 .curves .band { opacity: .16; }
+.timed-loss .after { fill: var(--lost-line); background: var(--lost-line); }
+.timed-loss svg .after { opacity: .8; }
+.timed-loss .during { fill: none; stroke: var(--lost); stroke-width: 2; }
+.timed-loss .keys i { display: inline-block; width: 12px; height: 8px; margin-inline-end: var(--space-1); }
+.timed-loss .keys .during { border-bottom: 2px solid var(--lost); }
 .curves .limit { stroke: var(--danger); stroke-dasharray: 2 3; }
 .study caption { padding: var(--space-4) var(--space-3) var(--space-1); font-weight: 600; text-align: start; }
 .study caption.note { padding-top: 0; font-weight: 400; }

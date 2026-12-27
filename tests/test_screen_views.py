@@ -1497,9 +1497,67 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
         "name": MODEL.name,
         "sha256": f"sha256:{sha256(MODEL.read_bytes()).hexdigest()}",
     }
+    overview = variants_view(
+        study, question="timed", failures=failed.study, use_study_question=True
+    )
+    (variant,) = overview["timed_overview"]
+    assert variant["failures"] == 1
+    assert variant["metrics"]["loss"]["maximum"]["exact"] == "250/1"
+    assert variant["metrics"]["loss_during"]["positive"] == 1
+    assert variant["metrics"]["loss_after"]["positive"] == 0
+    assert variant["series"]["loss_after"] == [[1, 0]]
+    assert variant["metrics"]["loss"]["case_ref"] == failed.ref.view()
+    assert variant["worst"]["case_ref"] == failed.ref.view()
+    assert variant["worst"]["readings"]["time_with_loss"]["exact"] == "50/1"
     table = table_view(study, selection={"question": "timed"}, table="runs")
     tabs = {item["key"]: item for item in table["tables"]}
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
+
+
+def test_incomplete_timed_case_is_excluded_from_comparison_and_csv(
+    tmp_path, monkeypatch
+):
+    from netlab_sim import frontend
+
+    solve = frontend.run
+    monkeypatch.setattr(
+        frontend, "run", lambda *args, **kwargs: solve(*args, event_budget=6, **kwargs)
+    )
+    job = ModelJob(
+        "stopped",
+        MODEL,
+        tmp_path / "time.run.json",
+        workers=1,
+        time_outputs=TimeSelection(delivery=True, loads=True),
+    )
+    run = _publish(job, _run_job(job))
+    study = ScreenStudy.from_summaries([json.loads(json.dumps(screen_summary(run)))])
+    (failed,) = [
+        row for row in study.rows[0].observations if row.ref.timed and not row.healthy
+    ]
+    assert failed.time_stop is not None
+    overview = variants_view(
+        study, question="timed", failures=failed.study, use_study_question=True
+    )
+    (variant,) = overview["timed_overview"]
+    assert variant["failures"] == 0 and not any(variant["series"].values())
+    assert all("maximum" not in metric for metric in variant["metrics"].values())
+    (stopped,) = variant["stopped"]
+    assert stopped["reason"] == "budget_exceeded"
+    assert (
+        stopped["start"]["approx"],
+        stopped["end"]["approx"],
+        stopped["horizon"]["approx"],
+    ) == (0, 50, 100)
+    assert stopped["case_ref"] == failed.ref.view()
+    export = table_view(
+        study, selection={"question": "timed"}, table="case_summary", format="csv"
+    )
+    (case,) = [row for row in csv.DictReader(StringIO(export)) if row["time_status"]]
+    assert case["time_status"] == "budget_exceeded"
+    assert (
+        not case["loss_during"] and not case["loss_after"] and not case["loss_at_end"]
+    )
 
 
 def test_timed_runs_start_with_the_greatest_loss(tmp_path):
