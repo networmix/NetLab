@@ -26,7 +26,7 @@ function request(state, plan) {
   };
 }
 
-/** Whether a row has a case to open. A search for the largest scale records no loss of its cases. */
+/** Whether the page of a case shows this row. It does not show a search for the largest scale. */
 export const opens = row => Boolean(row.case_ref) && row.lost?.reason !== "placement-unavailable";
 
 /** The address of a table request that an answer of a study has ready. */

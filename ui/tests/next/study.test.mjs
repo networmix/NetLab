@@ -128,7 +128,7 @@ test("two variants with one label keep their own shares and links", () => {
   assert.deepEqual(links.map(one => [one.textContent, one.attributes.href]), [["25.00%", "rows of 20"], ["75.00%", 'rows of "20"']]);
 });
 
-test("a limit of growth and a case of its question lead to no Case, because the record has no loss there", () => {
+test("a limit of growth and a case of its question have no link, because Case does not show them", () => {
   const ratio = approx => ({ exact: String(approx), approx, unit: null }), rate = { ...ratio(4), unit: "Gb/s" }, ref = { record_revision: "r", question: "growth", study_index: 0, case_index: 0 };
   const row = { variant_key: "a", coordinates: {}, status: "established", text: [""], scale: ratio(2), ref, boundary: { limit: ratio(2), capacity: rate, needed_next: rate, corridors: [{ ends: ["A", "B"], load: rate, capacity: rate }] } };
   const drawn = limits({ axis: "design", variants: [{ label: "a", variant_key: "a" }], bottleneck: { boundaries: [{ name: "A, out", rows: [row] }], unnamed: [] } });
