@@ -1,0 +1,312 @@
+"""Checked, fixed summaries for the Cases and Demands tabs of Study."""
+
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from fractions import Fraction
+from hashlib import sha256
+from itertools import groupby
+
+from ._screen_data import Object, Reading, Unit, runs_view
+from ._screen_groups import cause_label
+from ._screen_study import ScreenStudy, _key, page_start
+from ._screen_table import (
+    Column,
+    LoadRun,
+    _base_rows,
+    _csv,
+    _demand_cases,
+    _demand_rows,
+    _equal_to,
+    _parse_filters,
+    _predicate,
+    _sort_value,
+    _wire,
+    table_runs,
+)
+
+_CASES = (
+    Column("name", "Failed elements"),
+    Column("kind", "Failure"),
+    Column("weight_kind", "Probability or count"),
+    Column("occurrences", "Occurrences", "metric"),
+    Column("total_occurrences", "Total occurrences", "metric"),
+    Column("chance", "Chance", "metric", display="percent"),
+    Column("path", "No path", "metric"),
+    Column("loss_share", "Loss", "metric", display="percent"),
+    Column("lost", "Lost traffic", "metric"),
+)
+_DEMANDS = (
+    Column("demand", "Demand"),
+    Column("from", "From"),
+    Column("to", "To"),
+    Column("offered", "Offered", "metric"),
+    Column("loss_probability", "Loss probability", "metric", display="percent"),
+    Column("most", "Most lost", "metric"),
+    Column("loss", "Average lost", "metric"),
+)
+
+
+def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
+    groups: dict[str, Object] = {}
+    totals: dict[tuple[str, str], Fraction] = defaultdict(Fraction)
+    for row in _base_rows(
+        study,
+        selection,
+        "case_summary",
+        split=True,
+        grouped_failures=False,
+        case_readings=None,
+    ):
+        weight = row["weight"].value
+        if not weight:
+            continue
+        variant = _key(row["variant"])
+        kind = row["weight_kind"]
+        totals[variant, kind] += weight
+        causes = row.get("causes")
+        # A consequence shared by several cause combinations still has one case
+        # reference. Partition its weight by the recorded typed combinations.
+        loss = row["loss_share"]
+        if loss.value is None:
+            loss = row["lost"]
+        identity = _key(
+            [
+                variant,
+                kind,
+                causes,
+                row["failed"],
+                str(loss.value) if loss.value is not None else None,
+                loss.unit,
+                loss.reason,
+                row["id"] if causes is None or loss.value is None else None,
+            ]
+        )
+        if identity in groups:
+            item = groups[identity]
+            item["weight"] = Reading(item["weight"].value + weight)
+            item["case_count"] += 1
+            for name in ("offered", "lost", "path"):
+                if item[name] != row[name]:
+                    item[name] = Reading(None, reason="different-case-readings")
+        else:
+            groups[identity] = {
+                **row,
+                "id": identity,
+                "case_count": 1,
+                "name": ", ".join(map(cause_label, causes or ())) or row["kind"],
+            }
+
+    for item in groups.values():
+        weight = item["weight"]
+        total = Reading(totals[_key(item["variant"]), item["weight_kind"]])
+        if item["weight_kind"] == "occurrences":
+            item.update(
+                occurrences=weight, total_occurrences=total, chance=Reading(None)
+            )
+        else:
+            item.update(
+                occurrences=Reading(None),
+                total_occurrences=Reading(None),
+                chance=Reading(weight.value / total.value),
+            )
+    return list(groups.values())
+
+
+@dataclass
+class _Demand:
+    offered: Fraction = Fraction()
+    loss: Fraction = Fraction()
+    hits: Fraction = Fraction()
+    weight: Fraction = Fraction()
+    most: Reading = field(default_factory=lambda: Reading(None))
+    ref: Object | None = None
+    references: set[tuple[str, str]] = field(default_factory=set)
+    units: set[Unit] = field(default_factory=set)
+    kinds: set[str] = field(default_factory=set)
+
+    def peak(self, reading: Reading, ref: Object | None) -> None:
+        if reading.value is not None and (
+            self.most.value is None or reading.value > self.most.value
+        ):
+            self.most, self.ref = reading, ref
+
+    def add(self, row: Object) -> None:
+        weight = row["weight"].value
+        self.weight += weight
+        self.hits += row["hit"].value
+        self.offered += row["offered"].value * weight
+        self.loss += row["loss"].value * weight
+        self.peak(row["most"], row["case_ref"])
+        self.units.add(row["loss"].unit)
+        self.kinds.add(row["weight_kind"])
+        self.references.add((row["from"], row["to"]))
+
+
+def _demands(
+    study: ScreenStudy, selection: Object, load: LoadRun | None
+) -> list[Object]:
+    totals: dict[str, Fraction] = defaultdict(Fraction)
+
+    def weighted_cases() -> Iterator[Object]:
+        for case in _base_rows(
+            study,
+            selection,
+            "demands",
+            split=False,
+            grouped_failures=False,
+            case_readings=None,
+        ):
+            if weight := case["weight"].value:
+                totals[case["row"]] += weight
+                yield case
+
+    grouped: dict[str, _Demand] = defaultdict(_Demand)
+    rows = _demand_rows(_demand_cases(weighted_cases(), study, load))
+    for row_name, run_rows in groupby(rows, key=lambda row: row["row"]):
+        demands: dict[str, _Demand] = defaultdict(_Demand)
+        for row in run_rows:
+            demands[row["demand"]].add(row)
+        total = totals[row_name]
+        for name, run in demands.items():
+            group = grouped[name]
+            group.units.update(run.units)
+            group.kinds.update(run.kinds)
+            group.references.update(run.references)
+            group.peak(run.most, run.ref)
+            # A missing leaf can mean a missing measurement. Count a run only
+            # when all its positive-weight cases measured this demand.
+            if run.weight != total:
+                continue
+            group.offered += run.offered / total
+            group.loss += run.loss / total
+            group.hits += run.hits / total
+            group.weight += 1
+
+    return [
+        _demand_view(name, group, len(totals), study.snapshot, selection)
+        for name, group in grouped.items()
+    ]
+
+
+def _demand_view(
+    name: str, group: _Demand, runs: int, snapshot: str, selection: Object
+) -> Object:
+    unit = next(iter(group.units)) if len(group.units) == 1 else None
+    mixed_units = len(group.units) > 1
+    mixed_kinds = len(group.kinds) > 1
+    used = int(group.weight)
+    count = (used, runs) if used != runs else None
+
+    def mean(amount: Fraction, unit: Unit, reason: str | None = None) -> Reading:
+        return Reading(
+            amount / used if used and reason is None else None,
+            unit,
+            reason or (None if used else "no-measured-draws"),
+            recording=count,
+        )
+
+    sender, receiver = (
+        next(iter(group.references)) if len(group.references) == 1 else (None, None)
+    )
+    reason = (
+        "mixed-units" if mixed_units else "mixed-weight-kinds" if mixed_kinds else None
+    )
+    return {
+        "id": _key(name),
+        "demand": name,
+        "from": sender,
+        "to": receiver,
+        "offered": mean(group.offered, unit, reason),
+        "loss_probability": mean(
+            group.hits, None, "mixed-weight-kinds" if mixed_kinds else None
+        ),
+        "most": Reading(None, reason="mixed-units") if mixed_units else group.most,
+        "most_case_ref": None if mixed_units else group.ref,
+        "loss": mean(group.loss, unit, reason),
+        "runs": runs_view(used, runs),
+        "table_query": {
+            "table": "demands",
+            "snapshot": snapshot,
+            "selection": selection,
+            "filters": [_equal_to("demand", name)],
+        },
+    }
+
+
+def study_table(
+    study: ScreenStudy,
+    selection: Object,
+    table: str,
+    filters: Sequence[Object],
+    sort: Sequence[Object],
+    cursor: str | None,
+    limit: int,
+    format: str,
+    load: LoadRun | None,
+    csv_missing: list[Object] | None,
+) -> str | Object:
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("Choose a page size from 1 to 500")
+    if format not in {"json", "csv"}:
+        raise ValueError("Use JSON or CSV table format")
+    selection, _ = study.observation_selection(selection)
+    cases = table == "case_summary"
+    columns = _CASES if cases else _DEMANDS
+    rows = _cases(study, selection) if cases else _demands(study, selection, load)
+    fields = [column.view(rows) for column in columns]
+    keys = {column.key for column in columns}
+    if any(
+        item.get("key") not in keys or item.get("order", "asc") not in {"asc", "desc"}
+        for item in sort
+    ):
+        raise ValueError("Choose a column and sort order in this study table")
+    order = list(sort) or [{"key": "loss_share" if cases else "loss", "order": "desc"}]
+    asked = _parse_filters(study, filters, fields)
+    available = len(rows)
+    rows = [row for row in rows if all(_predicate(row, clause) for clause in asked)]
+    for item in reversed(order):
+        key = item["key"]
+        rows.sort(
+            key=lambda row: _sort_value(row.get(key)),
+            reverse=item.get("order") == "desc",
+        )
+        rows.sort(key=lambda row: _sort_value(row.get(key))[0])
+
+    runs = table_runs(study, selection)
+    partial = runs["used"] < runs["planned"]
+    if format == "csv":
+        if partial and csv_missing is not None:
+            csv_missing.append(
+                {
+                    "row": "Study",
+                    "reason": "records-incomplete",
+                    "message": f"The table has {runs['used']} of {runs['planned']} runs.",
+                }
+            )
+        return _csv(rows, columns, rows, None)
+    tag = sha256(
+        _key([study.snapshot, selection, table, filters, order]).encode()
+    ).hexdigest()
+    offset = page_start(
+        cursor or None, tag, "This cursor belongs to another table selection"
+    )
+    stop = offset + limit
+    names = {"variant": study.variant_names(study.axis(selection.get("axis")))}
+    return dict(
+        table=table,
+        snapshot=study.snapshot,
+        selection=selection,
+        progress=study.progress,
+        status="partial" if partial else "ready" if available else "unavailable",
+        runs=runs,
+        columns=fields,
+        sort=order,
+        filters=asked,
+        available=available,
+        rows=[_wire(row, names) for row in rows[offset:stop]],
+        total=len(rows),
+        offset=offset,
+        previous=f"{tag}:{max(0, offset - limit)}" if offset else None,
+        next=f"{tag}:{stop}" if stop < len(rows) else None,
+    )
