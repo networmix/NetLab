@@ -10,6 +10,7 @@ from concurrent.futures import CancelledError
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from functools import wraps
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -690,6 +691,22 @@ def builtin_steps() -> dict[str, Step]:
     from netlab_topogen import builtin_steps as definitions
 
     return definitions()
+
+
+def census_available() -> bool:
+    """Whether this environment has the modules required by the Census recipe step."""
+    return all(
+        find_spec(module) is not None
+        for module in (
+            "geopandas",
+            "jsonschema",
+            "networkx",
+            "pandas",
+            "pyproj",
+            "scipy",
+            "shapely",
+        )
+    )
 
 
 def _validate_steps(steps: Mapping[str, Step] | None) -> None:

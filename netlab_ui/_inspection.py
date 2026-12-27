@@ -800,9 +800,18 @@ def _screen(operation: str, values: tuple) -> dict:
                 reply["_network_pending"] = sorted(pending)
             return reply
         missing: list[dict] = []
-        view = table_view(study, load=load, loads=loads, csv_missing=missing, **request)
+        csv_metadata: dict = {}
+        view = table_view(
+            study,
+            load=load,
+            loads=loads,
+            csv_missing=missing,
+            csv_metadata=csv_metadata,
+            **request,
+        )
         if isinstance(view, str):
             return {
+                "table": csv_metadata["table"],
                 "csv": view,
                 "csv_reasons": sorted({item["reason"] for item in missing}),
             }

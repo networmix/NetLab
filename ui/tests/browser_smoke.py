@@ -44,6 +44,7 @@ from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
 from netlab import (
     ModelJob,
     TimeSelection,
+    census_available,
     readings,
     run_jobs,
     write_plan,
@@ -186,6 +187,7 @@ def workspace(
     touch: bool = False,
     address: str | None = None,
     allow_refusal: Callable[[str, int, str], bool] | None = None,
+    prepare: Callable[[Page], None] | None = None,
 ) -> Iterator[Page]:
     home = directory / "home"
     home.mkdir(parents=True, mode=0o700)
@@ -261,6 +263,8 @@ def workspace(
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.on("websocket", lambda _: errors.append("Unexpected WebSocket"))
                 page.on("console", console_seen)
+                if prepare:
+                    prepare(page)
                 if address is None:
                     page.goto(url, wait_until="domcontentloaded")
                     # The address keeps no key: a copied link opens in this session only.
@@ -1274,6 +1278,157 @@ def fits(page: Page) -> None:
     assert content <= width, f"Document is {content}px wide at {width}px"
 
 
+def check_census_choice(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "census-choice"
+    project.mkdir()
+
+    def without_geography(route: Route) -> None:
+        reply = route.fetch()
+        route.fulfill(response=reply, json={**reply.json(), "census_available": False})
+
+    available = census_available()
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"census-choice-{width}",
+            project,
+            address="/#/model",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            if available:
+                page.route("**/api/v1/project", without_geography)
+            button(page, "Generate in steps").click()
+            page.get_by_role("menuitem", name="Map from Census data").click()
+            notice = page.locator(".notice")
+            expect(notice).to_contain_text("pip install 'netlab[geography]'")
+            expect(button(page, "Build the map")).to_be_hidden()
+            expect(page.get_by_text("Urban areas", exact=True)).to_be_hidden()
+            expect(button(page, "Generate in steps")).to_be_visible()
+            if available:
+                page.unroute("**/api/v1/project", without_geography)
+                notice.get_by_role("button", name="Close", exact=True).click()
+                button(page, "Generate in steps").click()
+                page.get_by_role("menuitem", name="Map from Census data").click()
+                expect(page.get_by_text("Urban areas", exact=True)).to_be_visible()
+    print(
+        f"PASS Census menu at both widths (installed geography: {available})",
+        flush=True,
+    )
+
+
+def check_study_growth(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    from netlab_ui.examples import make_example
+
+    project = root / "growth"
+    project.mkdir()
+    example = make_example("shared", project)
+    batch = run_jobs(example.jobs, inputs=example.inputs, report=example.report)
+    assert batch.study and all(
+        batch[job.row].status == "completed" for job in example.jobs
+    )
+    plan = project / "shared.plan.json"
+    write_plan(plan, batch.study)
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"growth-{width}",
+            project,
+            address=f"/#/study?record={plan.name}",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            progress(page, "3 of 3 runs finished")
+            link(page, "Distribution").click()
+            expect(
+                page.get_by_role("textbox", name="Limit", exact=True)
+            ).to_be_visible()
+            link(page, "Loss").click()
+            expect(
+                page.get_by_role("heading", name="What loses the traffic")
+            ).to_be_visible()
+            expect(link(page, "Equipment")).to_be_hidden()
+            link(page, "Growth").click()
+            expect(page.get_by_text("Added mean delivery", exact=True)).to_be_visible()
+            expect(page.get_by_text("Added limit", exact=True)).to_be_hidden()
+            expect(
+                page.get_by_text(re.compile("CAPEX per .* of added limit"))
+            ).to_be_hidden()
+            fits(page)
+    print(
+        "PASS Shared duct Growth shows its measured delivery at both widths", flush=True
+    )
+
+
+def check_results_words(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    import yaml
+
+    from netlab.views import RunExplorer, summary_view
+
+    project = root / "results-words"
+    project.mkdir()
+    fixture = Path(__file__).resolve().parents[2] / "tests/data/models/rollout.yaml"
+    model = yaml.safe_load(fixture.read_text())
+    model["units"]["rate"] = "Gb/s"
+    model["failures"]["cuts"] = model["failures"].pop("one-more")
+    del model["maintenance"]["os"]["gate"]
+    nights = model["questions"]["nights"]
+    nights.update(finish_by=90000, failures=["cuts", "dark"])
+    del nights["outages"]
+    model["questions"]["operating"] = {
+        "type": "placement",
+        "demands": "gold",
+        "failures": ["cuts", "dark"],
+    }
+    job = ModelJob("nights", model, project / "nights.run.json", workers=1)
+    run = run_jobs([job])[job.row]
+    assert run.status == "completed", run.issues
+    cli = {item["name"]: item["text"] for item in summary_view(run)["questions"]}
+    assert cli["nights"][0].startswith("lost 14400 Gb"), cli["nights"]
+    assert any(
+        line.startswith("under cuts: healthy 18 Gb/s") for line in cli["operating"]
+    )
+
+    questions = {
+        item["name"]: item for item in RunExplorer(run).failures()["questions"]
+    }
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"results-words-{width}",
+            project,
+            address=f"/#/results?record={job.output.name}",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            timed = page.locator("table.questions tr").filter(has_text="nights")
+            expect(timed.get_by_text(re.compile("^Lost 14400 Gb"))).to_be_visible()
+            for name in ("cuts", "dark"):
+                (line,) = [
+                    item for item in questions["nights"]["text"] if item["name"] == name
+                ]
+                assert line["text"].startswith("finish_by ")
+                deadline = f"{name}: {line['text']}"
+                assert deadline in cli["nights"]
+                expect(timed.get_by_text(deadline, exact=True)).to_be_visible()
+            expect(
+                page.get_by_role("heading", name="Under cuts", exact=True)
+            ).to_be_visible()
+            expect(page.get_by_text(re.compile("^Healthy 18 Gb/s"))).to_have_count(2)
+            fits(page)
+    print("PASS Results capitals and exact deadline names at both widths", flush=True)
+
+
 def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     plan = publish_study(entrypoint, root / "study", GROUPED_STUDY)
     for width in WIDTHS:
@@ -1906,6 +2061,310 @@ def check_launch(browser: Browser | BrowserType, entrypoint: Path, root: Path) -
     print("PASS netlab ui opens a folder, model, record and plan at /", flush=True)
 
 
+def check_project_notices(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    held: list[Route] = []
+    holding = False
+
+    def hold_events(route: Route) -> None:
+        if holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    for width in WIDTHS:
+        with workspace(browser, entrypoint, root / f"project-notices-{width}") as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            banner = page.locator("div.notice")
+            results = banner.get_by_role("button", name="Open the results")
+            expect(banner).to_contain_text("The run has finished.", timeout=JOB_WAIT)
+            expect(results).to_be_visible()
+
+            events = "**/api/v1/jobs/*/events"
+            holding = True
+            page.route(events, hold_events)
+            page.locator("button[data-action=file]").click()
+            with page.expect_response(
+                lambda reply: reply.url.endswith("/api/v1/open")
+            ) as opened:
+                page.get_by_role("menuitem", name="Timed outage", exact=True).click()
+            job = opened.value.json()["job"]
+            record = job["rows"][0]["id"]
+            expect(page.locator("button[data-action=file]")).to_have_attribute(
+                "title", "timed_outage.yaml", timeout=JOB_WAIT
+            )
+            if job["status"] == "running":
+                expect(banner).to_be_hidden()
+            holding = False
+            while held:
+                held.pop(0).continue_()
+            expect(banner).to_contain_text("The run has finished.", timeout=JOB_WAIT)
+            results.click()
+            expect(page).to_have_url(re.compile(rf"record={re.escape(record)}(?:&|$)"))
+            expect(table(page, "Questions")).to_be_visible(timeout=JOB_WAIT)
+            expect(table(page, "Questions")).to_contain_text("timed")
+            fits(page)
+        print(f"PASS example run notices and results at {width} px", flush=True)
+
+
+def project_frame(page: Page) -> None:
+    """Use the real frame with a deterministic server and a small editable page."""
+    scripts = {
+        "main.js": """
+import { createFiles } from './frame/files.js';
+import { openFrame } from './frame/frame.js';
+
+const job = (name, status, revision = 0) => ({ id: name, status, revision, rows: [{
+  name: 'one', state: status === 'completed' ? 'published' : 'running',
+  ...status === 'completed' ? { record: { path: `${name}.run.json`, content_sha256: name } } : {},
+}] });
+const examples = [{ id: 'first', name: 'First example' }, { id: 'second', name: 'Second example' }];
+function make(name, run = null) {
+  const file = { id: name, name: `${name}.yaml`, kind: 'model' };
+  const record = { id: `${name}-record`, name: `${name}.run.json`, kind: 'run' };
+  return { name, location: name, files: [file], inventory: [file, record], examples, job: run,
+    can_create_model: true, new_model_prefix: name };
+}
+const waiting = new Map(), test = window.frameTest = { opened: [] };
+let project = make('old');
+const transport = {
+  async request(path, body, { signal } = {}) {
+    if (path === '/screens/inputs') return { changes: [] };
+    if (path === '/preview/drawing') {
+      if (test.blockCheck) {
+        test.blockCheck = false;
+        test.checkSignal = signal;
+        await new Promise((done, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      }
+      return {};
+    }
+    if (path === '/source') {
+      if (body.id === 'first') await new Promise(done => { test.releaseSource = done; });
+      return { text: `${body.id}: one`, revision: body.id };
+    }
+    if (path === '/open' && body.example) {
+      if (test.refuse) throw Object.assign(new Error('The run is still going in this project.'), { code: 'running' });
+      const { example } = body;
+      if (example === 'first') {
+        test.checkWasAborted = test.checkSignal?.aborted;
+        await new Promise(done => { test.releaseOpen = done; });
+      }
+      test.opened.push(example);
+      project = make(example, job(example, example === 'first' ? 'running' : 'completed'));
+    }
+    if (path === '/jobs') project = { ...project, job: job('mine', 'running') };
+    if (path === '/save') {
+      test.saved = body;
+      const file = { id: body.name, name: body.name, kind: 'model', revision: 'saved' };
+      project.files.push(file);
+      project.inventory.push(file);
+      return file;
+    }
+    if (path.endsWith('/cancel')) {
+      const { id } = project.job;
+      project = { ...project, job: job(id, 'cancelled', 1) };
+      waiting.get(id)(project.job);
+    }
+    if (path === '/jobs' || path.endsWith('/cancel')) return project.job;
+    return structuredClone({ ...project, record_revision: project.name });
+  },
+  async *stream(path, { signal }) {
+    const id = path.split('/')[2];
+    const next = await new Promise(done => {
+      signal.addEventListener('abort', () => done(null), { once: true });
+      waiting.set(id, done);
+    });
+    if (next) yield next;
+  },
+};
+test.external = name => { project = make(name, job(name, 'running')); };
+test.foreignRun = () => { project.job = job('foreign', 'running'); };
+test.following = id => waiting.has(id);
+test.complete = id => {
+  project.job = job(id, 'completed', 1);
+  project.inventory.push({ id: `${id}-record`, name: `${id}.run.json`, kind: 'run' });
+  waiting.get(id)(project.job);
+};
+const files = createFiles(transport, project);
+await openFrame(document.body, { transport, files, pages: [
+  { id: 'model', section: 'model' }, { id: 'results', section: 'results' },
+] });
+""",
+        "pages/model/page.js": """
+import { element } from '../../dom.js';
+import { createCheck } from './check.js';
+import { save } from './save.js';
+export function mount(host, app) {
+  const test = window.frameTest;
+  test.app = app;
+  const editor = element('textarea', { 'aria-label': 'Source' });
+  editor.addEventListener('input', () => app.draft.edit(editor.value));
+  host.replaceChildren(editor);
+  const check = createCheck(app.request, () => {
+    const { text, id, revision, opening } = app.draft;
+    return { text, id, revision, opening, row: 0, files: [], chosen: { libraries: [], results: [] } };
+  }, { onAnswer() {}, onWait() {} });
+  test.checkAgain = () => check.again();
+  return {
+    async show(state, visit) {
+      if (state.file && state.file !== app.draft.file) {
+        const file = await app.files.find(state.file, visit);
+        await app.draft.open(file, state.file, visit);
+      }
+      editor.value = app.draft.text;
+      check.show(app.place, app.draftCheck);
+    },
+    actions: () => [{ id: 'save', label: 'Save', disabled: !app.draft.changed,
+      run: visit => save(app, { answer: { text: app.draft.text }, still: () => true, keep() {} }, visit) }],
+  };
+}
+""",
+        "pages/results/page.js": """
+export function mount(host) {
+  return { show(state) { host.textContent = state.record; } };
+}
+""",
+    }
+
+    def script(route: Route) -> None:
+        name = urlsplit(route.request.url).path.removeprefix("/static/")
+        route.fulfill(content_type="text/javascript", body=scripts[name])
+
+    page.route(re.compile(r"/static/(main|pages/(model|results)/page)\.js$"), script)
+
+
+def check_frame_switch(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    with workspace(
+        browser,
+        entrypoint,
+        root / "frame-switch",
+        address="/#/model?file=old.yaml",
+        prepare=project_frame,
+    ) as page:
+        file = page.locator("[data-action=file]")
+        notice = page.locator("div.notice")
+        editor = page.get_by_role("textbox", name="Source")
+        stop = page.get_by_role("button", name="Stop", exact=True)
+
+        def choose(name: str) -> None:
+            file.click()
+            page.get_by_role("menuitem", name=name, exact=True).click()
+
+        def run() -> None:
+            page.evaluate("""async () => {
+              const { app } = window.frameTest, { id, revision, text } = app.draft;
+              await app.run({ answer: { text, proof: { kind: 'file', id, revision } },
+                still: () => true }, {}, { page: 'results', row: 'one', state: { former: 'yes' } });
+            }""")
+
+        expect(editor).to_have_value("old: one")
+        run()
+        page.evaluate("frameTest.refuse = true")
+        choose("First example")
+        expect(notice).to_contain_text("The run is still going in this project.")
+        stop.click()
+        expect(stop).to_have_count(0)
+        expect(notice).to_be_hidden()
+
+        page.evaluate("frameTest.foreignRun()")
+        choose("First example")
+        expect(notice).to_contain_text("The run is still going in this project.")
+        page.wait_for_function("() => frameTest.following('foreign')")
+        page.evaluate("frameTest.complete('foreign')")
+        expect(notice).to_contain_text("The run has finished.")
+        expect(editor).to_be_visible()
+        notice.get_by_role("button", name="Open the results").click()
+        expect(page).to_have_url(re.compile(r"record=foreign\.run\.json"))
+        assert "former" not in page.url, "The adopted run inherited the old destination"
+        page.get_by_role("link", name="Model", exact=True).click()
+        expect(editor).to_have_value("old: one")
+
+        run()
+        page.evaluate("""() => {
+          const test = window.frameTest, { app } = test, oldPlace = app.place;
+          test.refuse = false;
+          test.blockCheck = true;
+          test.checkAgain();
+          app.say('Previous project notice');
+          app.ended().then(() => { document.body.dataset.oldRunEnded = 'yes'; });
+          app.draft.on(() => { if (!app.draft.id) test.placeEndedAtReset = oldPlace.aborted; });
+        }""")
+        page.wait_for_function("() => Boolean(frameTest.checkSignal)")
+        choose("First example")
+        page.wait_for_function("() => Boolean(frameTest.releaseOpen)")
+        expect(page.locator("footer.status")).to_contain_text("Loading")
+        assert page.evaluate("frameTest.checkWasAborted === true")
+        assert page.locator("main.pages").evaluate("node => node.inert")
+        editor.evaluate("node => node.focus()")
+        page.keyboard.insert_text("keystroke")
+        expect(editor).to_have_value("old: one")
+        page.evaluate("frameTest.releaseOpen()")
+        page.wait_for_function("() => Boolean(frameTest.releaseSource)")
+        expect(notice).to_be_hidden()
+        expect(page.locator("body")).to_have_attribute("data-old-run-ended", "yes")
+        assert page.evaluate("frameTest.placeEndedAtReset === true"), (
+            "The old page must end before the draft is reset"
+        )
+
+        choose("Second example")
+        page.wait_for_function("() => frameTest.opened.includes('second')")
+        expect(editor).to_have_value("second: one")
+        page.evaluate("frameTest.releaseSource()")
+        expect(notice).to_contain_text("The run has finished.")
+        notice.get_by_role("button", name="Open the results").click()
+        expect(page).to_have_url(re.compile(r"record=second\.run\.json"))
+        assert "former" not in page.url, "The old run's destination changed the URL"
+
+        page.get_by_role("link", name="Model", exact=True).click()
+        editor.fill("unsaved text")
+        page.evaluate("frameTest.external('external')")
+        choose("Read the folder again")
+        prompt = page.get_by_role("dialog", name="Your last changes are not saved.")
+        expect(prompt).to_contain_text("Another tab opened a different project")
+        prompt.get_by_role("button", name="Keep editing").click()
+        expect(file).to_have_attribute("title", "No file")
+        expect(editor).to_have_value("unsaved text")
+        expect(page.locator("footer.status")).to_contain_text("Not saved")
+        expect(stop).to_be_visible()
+        page.wait_for_function("() => frameTest.following('external')")
+        page.evaluate("frameTest.complete('external')")
+        expect(notice).to_contain_text("The run has finished.")
+        page.get_by_role("button", name="Save", exact=True).click()
+        save = page.get_by_role("dialog", name="Save the model")
+        save.get_by_role("textbox", name="File name").fill("retained.yaml")
+        save.get_by_role("button", name="Save", exact=True).click()
+        expect(file).to_have_attribute("title", "retained.yaml")
+        expect(page.locator("footer.status")).to_contain_text("Saved")
+        assert page.evaluate("frameTest.saved") == {
+            "name": "retained.yaml",
+            "text": "unsaved text",
+            "new_model_prefix": "external",
+            "check": False,
+        }
+
+        editor.fill("")
+        page.evaluate("frameTest.external('empty')")
+        choose("Read the folder again")
+        prompt.press("Escape")
+        expect(file).to_have_attribute("title", "No file")
+        expect(editor).to_have_value("")
+        expect(page.get_by_role("button", name="Save", exact=True)).to_be_enabled()
+        expect(page.locator("footer.status")).to_contain_text("Not saved")
+
+        page.evaluate("frameTest.external('discard')")
+        choose("Read the folder again")
+        prompt.get_by_role("button", name="Discard them").click()
+        expect(editor).to_have_value("discard: one")
+        expect(file).to_have_attribute("title", "discard.yaml")
+        expect(stop).to_be_visible()
+    print("PASS project frame races, run refusal and unsaved draft", flush=True)
+
+
 def check_single_results(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -2446,6 +2905,9 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 
 SECTIONS = {
     "model-actions": check_model_actions,
+    "census-choice": check_census_choice,
+    "study-growth": check_study_growth,
+    "results-words": check_results_words,
     "tables": check_tables_address,
     "run-map": check_run_map,
     "record-status": check_record_status,
@@ -2459,6 +2921,8 @@ SECTIONS = {
     "failure-weights": check_failure_weights,
     "outages": check_outages,
     "launch": check_launch,
+    "project-notices": check_project_notices,
+    "frame-switch": check_frame_switch,
     "single-results": check_single_results,
     "workbench": check_workbench,
     "keyboard": check_keyboard,

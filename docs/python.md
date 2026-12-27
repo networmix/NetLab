@@ -805,12 +805,16 @@ both of its ends.
 ### List failures and follow one over time
 
 `failures()` lists the failures of a `placement` or `loss_over_time` question with the
-greatest loss first, and says what the other questions answered. `failure()` opens one
-of them and `failure_moment()` shows the network at one time. A run over time joins the
-case of a placement if both questions offer the same by their definitions and the same
-elements fail. The demands, the seed of the draws and the time of the failure must be
-the same, and equal totals are not enough. Every placement that asks the same has the
-run. One row then has the loss `during` and `after` convergence:
+greatest loss first, and says what the other questions answered. Each line in a
+question or placement study's `text` array has the words in `text`, a leading user
+name in `name` when present, and a `capitalize` flag for the screen. A placement
+study's `label` has the same fields when the study has a heading.
+`failure()` opens one of the failures and `failure_moment()` shows the network at
+one time. A run over time joins the case of a placement if both questions offer the
+same by their definitions and the same elements fail. The demands, the seed of the
+draws and the time of the failure must be the same, and equal totals are not enough.
+Every placement that asks the same has the run. One row then has the loss `during`
+and `after` convergence:
 
 ```python
 from pathlib import Path
@@ -1516,7 +1520,9 @@ the file one of its jobs, and `None` for a side that declares no study.
 A recipe can use steps of your own beside those of NetLab. A step is a TopoGen `Step`
 around a function that workers can import, so use only code that you trust. If you pass
 `steps` to `run_jobs`, the mapping is the complete set of steps, so start from
-`builtin_steps()` to keep the built-in ones.
+`builtin_steps()` to keep the built-in ones. `netlab.census_available()` checks
+whether the running Python can find the modules for `geography_from_census`.
+Install them with `pip install 'netlab[geography]'` in that environment.
 
 This example first adds the geography of a metro and then raises the capacity of link
 `ab` from 11 to 20 Gb/s. Create `build/cli/recipes/metro.yaml` as in the [recipe example

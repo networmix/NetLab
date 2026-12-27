@@ -579,7 +579,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         failure_kind_facts(run.model),
         screen_record_identity(run),
         bottlenecks,
-        capacity_facts(run, report or {}),
+        capacity_facts(run, report or {}, classify_unasked=True),
         loss_facts(run, report or {}),
         {} if measured is None else scalar_facts(measured, report or {}),
         None if measured is None else curve_facts(measured),

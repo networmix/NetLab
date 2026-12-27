@@ -32,7 +32,7 @@ from netlab_ui import _inspection, server
 from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_request import WRONG
-from tests.test_screen_views import STATIC, publish_study
+from tests.test_screen_views import MODEL, STATIC, publish_study
 from ui.tests.test_server import HOST, ORIGIN, TOKEN, post
 from ui.tests.test_workspace import _finished
 
@@ -171,6 +171,33 @@ def test_tables_for_one_record_use_only_that_record_and_match_cli_csv(
             assert not captured.err
     finally:
         workspace.close()
+
+
+def test_timed_record_csv_uses_the_answered_table_name(tmp_path):
+    job = ModelJob("timed", MODEL, tmp_path / "timed.run.json", workers=1)
+    assert _publish(job, _run_job(job)).status == "completed"
+    with closing(open_workspace(tmp_path)) as workspace:
+        (entry,) = workspace.project_view()["files"]
+        workspace.open_file({"id": entry["id"]})
+        service = SimpleNamespace(
+            workspace=workspace, assets={}, authority=HOST, origin=ORIGIN, token=TOKEN
+        )
+        options = {
+            "record": entry["id"],
+            "selection": {"question": "timed"},
+            "include_axes": True,
+        }
+        status, headers, exported = post(
+            service,
+            "/api/v1/screens/table",
+            dumps({**options, "format": "csv"}).encode(),
+        )
+        assert status == 200
+        table = workspace.screen_table(options)
+        assert table["table"] == "runs"
+        rows = list(DictReader(exported.decode().splitlines()))
+        assert len(rows) == len(table["rows"]) > 0
+        assert headers["Content-Disposition"] == 'attachment; filename="runs.csv"'
 
 
 def test_refused_record_csv_explains_the_missing_result_in_http_and_cli(

@@ -60,6 +60,10 @@ _SETTINGS = (
 """The settings of a question, other than its demands and grid, that change its answer."""
 
 
+class _NotAsked(ValueError):
+    """The record has no question of the kind this reading uses."""
+
+
 class _NoPrices(ValueError):
     """The model prices none of its equipment, so a gain has no price."""
 
@@ -99,10 +103,13 @@ def _demands(model: Model, case: Case) -> dict[str, list[str]]:
 def _question(run: Run, name: str | None, kind: str) -> Outcome:
     """The named question, or the only one of its kind."""
     if name is not None:
-        return run[name]
+        outcome = run.get(name)
+        if outcome is not None and outcome.type == kind:
+            return outcome
+        raise _NotAsked(f"the run did not ask {name!r} as a {kind} question")
     found = [outcome for outcome in run.values() if outcome.type == kind]
     if not found:
-        raise _UnavailableReading(f"the study has no {kind} question")
+        raise _NotAsked(f"the study has no {kind} question")
     if len(found) > 1:
         names = ", ".join(outcome.name for outcome in found)
         raise _UnavailableReading(f"name one {kind} question in the report: {names}")
@@ -161,11 +168,11 @@ def _planned_placement(
         written = cast(Any, table.value("failures", table.row(name))) or ()
         return (written,) if isinstance(written, str) else tuple(written)
 
+    placements = [outcome for outcome in run.values() if outcome.type == "placement"]
     planned = {
         outcome.name: laws(outcome.name)
-        for outcome in run.values()
-        if outcome.type == "placement"
-        and table.value("scale", table.row(outcome.name)) in (None, 1)
+        for outcome in placements
+        if table.value("scale", table.row(outcome.name)) in (None, 1)
     }
     if study is not None:
         planned = {name: found for name, found in planned.items() if study in found}
@@ -174,7 +181,8 @@ def _planned_placement(
     if (name := report.get("placement")) in planned:
         return run[name], study
     if not planned:
-        raise _UnavailableReading(
+        missing = _UnavailableReading if placements else _NotAsked
+        raise missing(
             "no placement at the planned demand (scale: 1)"
             + ("" if study is None else f" under failure study {study!r}")
         )
@@ -246,7 +254,9 @@ def _lines(model: Model) -> Object:
     }
 
 
-def capacity_facts(run: Run, report: Mapping[str, Any]) -> Object | None:
+def capacity_facts(
+    run: Run, report: Mapping[str, Any], *, classify_unasked: bool = False
+) -> Object | None:
     """Read what a comparison of two designs needs from one published record."""
     model = run.model
     if run.status != "completed" or model is None:
@@ -259,6 +269,8 @@ def capacity_facts(run: Run, report: Mapping[str, Any]) -> Object | None:
             view: Object = {"reason": f"row {run.row!r}: {error}"}
             if isinstance(error, _NoPrices):
                 view["status"] = "no prices"
+            elif classify_unasked and isinstance(error, _NotAsked):
+                view["status"] = "not asked"
             return view
 
     return {
@@ -281,6 +293,11 @@ def _missing(*facts: Mapping[str, Any]) -> Object | None:
     found = [fact for fact in facts if "reason" in fact]
     if not found:
         return None
+    if all(fact.get("status") == "not asked" for fact in facts):
+        return {
+            "status": "not asked",
+            "reason": ". ".join(fact["reason"] for fact in found),
+        }
     if all(fact.get("status") == "no prices" for fact in facts):
         return {"status": "no prices", "reason": "neither row prices its equipment"}
     return {
@@ -380,6 +397,8 @@ def _offered(facts: Object) -> Fraction:
 
 def _price(capex: Object, gain: Object, within_step: bool) -> Object:
     """The added CAPEX for each added unit of rate, or why there is no such number."""
+    if gain["status"] == "not asked":
+        return gain
     if gain["status"] == "not comparable" or (
         gain["status"] == "established" and "reason" in gain
     ):

@@ -7,6 +7,7 @@ either one shows the same answer.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Context, Decimal
 from fractions import Fraction
 from math import inf
@@ -349,28 +350,44 @@ def _delay_text(
     return f" (worst: case {view['ref']['offset']}, {causes}; {said})"
 
 
+@dataclass(frozen=True)
+class _AnswerLine:
+    text: str
+    name: str | None = None
+    capitalize: bool = True
+
+    def plain(self) -> str:
+        return f"{self.name}: {self.text}" if self.name is not None else self.text
+
+    def screen(self) -> dict:
+        return {"text": self.text, "name": self.name, "capitalize": self.capitalize}
+
+
 def _draw_losses(
     outcome: Outcome, study: StaticStudy, report: Mapping
-) -> tuple[dict | None, list[str]]:
+) -> tuple[dict | None, list[_AnswerLine]]:
     from .metrics.losses import study_losses
 
     try:
         losses = study_losses(outcome, study, report.get("significance"))
     except ValueError as error:
         # The line of a study with listed cases gives this reason already.
-        text = [f"no shares of draws: {error}"] if study.iterations else []
+        text = [_AnswerLine(f"no shares of draws: {error}")] if study.iterations else []
         return {"unavailable": str(error)}, text
     if losses is None:
         return None, []
     view = losses_view(losses, report.get("bw_levels") or (_LEVEL,))
-    rows = [row for name in ("classes", "limits") for row in view[name]]
     if losses.basis == "cases":
         # That line also says it all if there is one case or none loses.
         several = len(study.judged_cases) > 1
         rates = [losses.classes[0].loss_probability, losses.violation_rate]
         if not several or not any(rate is not None and rate.share for rate in rates):
             return view, []
-    return view, [row["text"] for row in rows]
+    return view, [
+        _AnswerLine(row["text"], capitalize=kind == "classes")
+        for kind in ("classes", "limits")
+        for row in view[kind]
+    ]
 
 
 def _placement_cases(
@@ -782,7 +799,7 @@ def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
 
 def _placement_studies(
     outcome: Outcome, report: Mapping
-) -> Iterator[tuple[dict, str | None, list[str]]]:
+) -> Iterator[tuple[dict, str | None, list[_AnswerLine]]]:
     """Each study with its label, if the question has several, and its answer."""
     offsets = {id(case): offset for offset, case in enumerate(outcome.cases)}
     several = len(outcome.static_studies) > 1
@@ -791,14 +808,19 @@ def _placement_studies(
         label = _study_label(study.name, study.state).strip() if several else None
         view["draw_losses"], lines = _draw_losses(outcome, study, report)
         view["short_plans"] = short = _short_plans(study, offsets)
-        yield view, label, [line, *([short["text"]] if short["text"] else []), *lines]
+        answer = [_AnswerLine(line)]
+        if short["text"]:
+            answer.append(_AnswerLine(short["text"]))
+        yield view, label, [*answer, *lines]
 
 
 def _placement(outcome: Outcome, report: Mapping) -> dict:
     studies, text = [], []
     for view, label, lines in _placement_studies(outcome, report):
         studies.append(view)
-        text.extend(f"{label}: {item}" if label else item for item in lines)
+        text.extend(
+            f"{label}: {line.plain()}" if label else line.plain() for line in lines
+        )
     drawn = drawn_text(outcome.drawn_scales)
     if drawn is not None:
         text.append(f"uncertain demand: {drawn}")
@@ -1389,10 +1411,10 @@ def answer_readings(outcome: Outcome) -> list[dict]:
 
 def _time(outcome: Outcome) -> dict:
     view, answer, details = _time_parts(outcome)
-    return {**view, "text": [*answer, *details]}
+    return {**view, "text": [*(line.plain() for line in answer), *details]}
 
 
-def _time_parts(outcome: Outcome) -> tuple[dict, list[str], list[str]]:
+def _time_parts(outcome: Outcome) -> tuple[dict, list[_AnswerLine], list[str]]:
     """Describe the run that tells the answer, and name it among several.
 
     The lines of the answer say what is lost and when the work ends. The details follow.
@@ -1405,7 +1427,7 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[str], list[str]]:
     }
     run, stopped, count = _reported_time(outcome)
     if run is None:
-        return {"shown": None, "run_count": 0}, ["no answer: 0 draws"], []
+        return {"shown": None, "run_count": 0}, [_AnswerLine("no answer: 0 draws")], []
     line, state, names = loss_text(run), _loss_state(run), _time_causes(run)
     causes, omitted = names[:3], len(names[3:])
     role = "first_incomplete" if stopped else "worst"
@@ -1463,11 +1485,14 @@ def _time_parts(outcome: Outcome) -> tuple[dict, list[str], list[str]]:
         "incomplete_run_count": stopped,
     }
     answer = [
-        line,
-        *([lost_for["text"]] if lost_for else []),
+        _AnswerLine(line),
+        *([_AnswerLine(lost_for["text"])] if lost_for else []),
         *(
-            (f"{item['study']}: " if len(finishes) > 1 and item["study"] else "")
-            + item["text"]
+            _AnswerLine(
+                item["text"],
+                name=(item["study"] or None) if len(finishes) > 1 else None,
+                capitalize=False,
+            )
             for item in finishes
         ),
     ]
@@ -1509,17 +1534,23 @@ def answer_text(outcome: Outcome, report: Mapping) -> dict:
     if outcome.type == "placement":
         drawn = drawn_text(outcome.drawn_scales)
         return {
-            "text": [f"uncertain demand: {drawn}"] if drawn else [],
+            "text": [_AnswerLine(f"uncertain demand: {drawn}").screen()]
+            if drawn
+            else [],
             "studies": [
-                {"label": label, "text": lines}
+                {
+                    "label": _AnswerLine(label).screen() if label else None,
+                    "text": [line.screen() for line in lines],
+                }
                 for _, label, lines in _placement_studies(outcome, report)
             ],
         }
     if outcome.type == "loss_over_time":
         _, text, _ = _time_parts(outcome)
     else:
-        text = (_scale if outcome.type == "max_scale" else _flow)(outcome)["text"]
-    return {"text": text, "studies": []}
+        view = (_scale if outcome.type == "max_scale" else _flow)(outcome)
+        text = [_AnswerLine(line) for line in view["text"]]
+    return {"text": [line.screen() for line in text], "studies": []}
 
 
 def _gate_only(run: Run) -> list[str]:

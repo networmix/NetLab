@@ -2,12 +2,15 @@
 
 import json
 from contextlib import closing
+from importlib.metadata import requires
 from threading import Event
 from time import monotonic, sleep
 from zipfile import ZipFile
 
 import pytest
+from packaging.requirements import Requirement
 
+from netlab import census_available, pipeline
 from netlab_ui import workspace as service
 from netlab_ui._inspection import _render
 from netlab_ui._worker_limits import CENSUS_MEMORY
@@ -23,6 +26,31 @@ recipe:
       settings: {clustering: {metro_clusters: 2}}
   - sites: {pops: 1, dc_at: []}
 """
+
+
+def test_census_checks_the_modules_in_topogens_geography_extra(monkeypatch):
+    metadata = requires("netlab-topogen")
+    assert metadata is not None
+    modules = {
+        requirement.name
+        for line in metadata
+        if (requirement := Requirement(line)).marker
+        and requirement.marker.evaluate({"extra": "geography"})
+        and not requirement.marker.evaluate({"extra": ""})
+    }
+    checked = set()
+    missing = modules.copy()
+
+    def find_spec(name):
+        checked.add(name)
+        return None if name in missing else object()
+
+    monkeypatch.setattr(pipeline, "find_spec", find_spec)
+    assert modules
+    assert not census_available()
+    missing.clear()
+    assert census_available()
+    assert checked == modules
 
 
 @pytest.mark.parametrize(

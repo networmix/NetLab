@@ -48,6 +48,12 @@ def _fields(summary: Mapping[str, Any], planned: int) -> list[Object]:
     for key, label in ADDED_LABELS.items():
         entry = summary[key]
         median, excluded = entry["median"], entry["excluded"]
+        if (
+            not entry["count"]
+            and "not asked" in excluded
+            and excluded.keys() <= {"not asked", "no answer"}
+        ):
+            continue
         text, notes = None, []
         if key == "added_capex":
             notes.append(NO_PRICES if unpriced(entry) else PRICED_ONLY)
