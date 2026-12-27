@@ -32,11 +32,15 @@ const count = / 1 of 2 (runs|pairs)/;
 async function drawn(answer, tab, clientWidth) {
   const host = Object.assign(new Node("section"), { clientWidth }), state = { record: "study.plan.json", versus: "other.plan.json", tab, metrics: "all" };
   const files = ["study.plan.json", "other.plan.json"].map((name, id) => ({ name, id: String(id), kind: "plan" }));
-  const app = { state, href: page => `#/${page}`, move() {}, say(said) { assert.fail(said); } };
   // The page would ask again until the study is ready.
   const variants = { ...answer.variants, progress: { ...answer.variants.progress, running: false } };
   const replies = { "/results": { files }, "/screens/variants": variants, "/screens/study": answer.cases };
-  const visit = createVisit(async path => replies[path] ?? assert.fail(path));
+  const request = async (path, body) => {
+    if (path === "/screens/network-interest") return body.leave ? {} : { visit: "compare" };
+    return replies[path] ?? assert.fail(path);
+  };
+  const app = { state, request, href: page => `#/${page}`, move() {}, say(said) { assert.fail(said); } };
+  const visit = createVisit(request);
   visit.record = { ...files[0], revision: "checked" };
   await mount(host, app).show(state, visit);
   return host;
