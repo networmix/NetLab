@@ -4,7 +4,7 @@
 //
 // A path leads to a value: ["network", "nodes", "A", "asn"], with a number for an entry of a list. A section
 // that a step of the recipe adds has the same path as one at the start of the file.
-import { ChangeSet, isMap, isSeq, parseDocument } from "../editor-deps.js";
+import { ChangeSet, EditorState, isMap, isSeq, parseDocument } from "../editor-deps.js";
 import { block, equal, flow, item, written } from "./yaml.js";
 
 const order = [
@@ -507,4 +507,27 @@ export function changedLines(before, after, most = 500) {
     }
   }
   return [...Array.from({ length: n }, (_, x) => gone(x)), ...Array.from({ length: m }, (_, y) => come(y))];
+}
+
+/** The new text on each line that the draft writes, with the columns it adds or replaces. */
+export function addedLines(draft) {
+  if (!draft.changes) return [];
+  const before = draft.origin.replace(/\r\n?/g, "\n"), after = EditorState.create({ doc: draft.text }).doc;
+  const lines = new Map();
+  draft.changes.iterChanges((from, to, start, end) => {
+    const writtenFrom = start, writtenTo = end;
+    while (from < to && start < end && before[from] === draft.text[start]) { from += 1; start += 1; }
+    while (from < to && start < end && before[to - 1] === draft.text[end - 1]) { to -= 1; end -= 1; }
+    // A replacement may only shorten the old text. In that case mark the whole new value.
+    if (start === end && from < to) { start = writtenFrom; end = writtenTo; }
+    while (start < end) {
+      const line = after.lineAt(start), stop = Math.min(end, line.to);
+      if (stop > start) {
+        if (!lines.has(line.number)) lines.set(line.number, { number: line.number, text: line.text, added: true, ranges: [] });
+        lines.get(line.number).ranges.push([start - line.from, stop - line.from]);
+      }
+      start = stop + 1;
+    }
+  }, true);
+  return [...lines.values()];
 }

@@ -150,7 +150,8 @@ export function createWork(host, app) {
   const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side", hidden: "" });
   const hint = element("p", { class: "drawing-hint" }, text.start.drawTip);
   const middle = element("section", { class: "middle" }, issues, drawing, sheet, hint);
-  const page = element("div", { class: "work" }, tools, listHost, textHost, bar, middle, side);
+  const leftColumn = element("div", { class: "left-column" }, tools, listHost, textHost);
+  const page = element("div", { class: "work" }, leftColumn, bar, middle, side);
   host.append(page);
 
   let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, moved = null, outdated = null, saving = null, given = 0, options = standard;  // `wanted` is the object of the card under its new name, once it is drawn.

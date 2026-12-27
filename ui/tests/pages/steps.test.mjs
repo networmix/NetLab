@@ -6,6 +6,25 @@ import { Draft } from "../../../netlab_ui/static/editing/draft.js";
 import { designs, fieldsFor, sitesOf, stepOf, steps, stepsOf } from "../../../netlab_ui/static/editing/steps.js";
 import { emptyAnswer, modelView } from "../../../netlab_ui/static/editing/view.js";
 import { censusStep, generated } from "./netlab.mjs";
+import "./document.mjs";
+const { control } = await import("../../../netlab_ui/static/pages/model/values.js");
+
+test("All changes every authored and detected pair between sites", () => {
+  const optic = { types: ["pairs"], label: "Optics between sites" };
+  const names = { rows: ["core->core", "dc->core"], choices: ["A", "B"] };
+  let saved;
+  const pick = (table, option) => {
+    assert.equal(table.children[1].attributes.class, "all");
+    const box = table.children[1].children[1].children[0];
+    box.value = option;
+    box.listeners.change();
+  };
+  const set = next => { saved = next; };
+  pick(control(optic, { "core->core": "A", "core->leaf": "A" }, set, names), "1");
+  assert.deepEqual(saved, { "core->core": "B", "dc->core": "B", "core->leaf": "B" });
+  pick(control(optic, saved, set, names), "");
+  assert.equal(saved, undefined);
+});
 
 const map = `units: {rate: Gb/s, length: km}
 components: {Router: {capex: 1, power: 1, attrs: {capacity: 102400, ports: 128}}, Optic: {capex: 1, power: 1, attrs: {capacity: 800, ports: 1}}}

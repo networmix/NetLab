@@ -105,6 +105,8 @@ test("the times dialog previews the exact edits and keeps the model until Use", 
   } }, ["one"]);
   const sheet = document.body.querySelector("dialog"), form = sheet.querySelector("form");
   assert.match(sheet.querySelector("pre").textContent, /decision_delay: 0\.1/);
+  const link = sheet.querySelector("pre").children.find(one => one.textContent.includes("ab: {ends:"));
+  assert.deepEqual(link.querySelectorAll("mark").map(one => one.textContent), [", delay: 0.01"]);
   const horizon = form.querySelectorAll("input").find(node => node.value === "5");
   horizon.value = "0";
   await horizon.send("input");
@@ -116,6 +118,20 @@ test("the times dialog previews the exact edits and keeps the model until Use", 
   assert.equal(written, null);
   await form.send("submit");
   assert.deepEqual(lines, changedLines(text, written).filter(one => one.added).map(one => `+ ${one.number}${one.text}`));
+});
+
+test("Times marks the new value when it is a prefix of the old one", async () => {
+  const text = spf(10), draft = new Draft(text), view = modelView(await drawing(text), draft);
+  askTimes({ source: { text, draft }, view }, ["one"]);
+  const sheet = document.body.querySelector("dialog");
+  const compute = sheet.querySelector("form").querySelectorAll("input").find(node => node.value === "10");
+  for (const [value, marked] of [["12", "2"], ["1", "1"]]) {
+    compute.value = value;
+    await compute.send("input");
+    const line = sheet.querySelector("pre").children.find(one => one.textContent.includes(`spf_delay: ${value},`));
+    assert.ok(line, "the preview shows the replaced SPF delay");
+    assert.deepEqual(line.querySelectorAll("mark").map(one => one.textContent), [marked]);
+  }
 });
 
 test("a value from another file cannot be changed here", async () => {

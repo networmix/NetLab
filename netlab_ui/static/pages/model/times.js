@@ -2,7 +2,7 @@
 import { tupleKey } from "../../identity.js";
 import { button, changePreview, dialog, element, form, input } from "../../frame/controls.js";
 import { changes, common, domainAt, needDomain } from "../../editing/changes.js";
-import { changedLines, Draft } from "../../editing/draft.js";
+import { addedLines, Draft } from "../../editing/draft.js";
 import { amount, unused } from "./parts.js";
 import { text } from "./text.js";
 
@@ -108,7 +108,7 @@ export function askTimes(desk, failures) {
     if (!values) { preview.replaceChildren(); return; }
     const next = new Draft(asked);
     write(next, values);
-    preview.replaceChildren(...changePreview(words.preview, changedLines(asked, next.file).filter(line => line.added)));
+    preview.replaceChildren(...changePreview(words.preview, addedLines(next)));
   }
   showChanges();
   for (const control of times.controls) control.addEventListener("input", showChanges);

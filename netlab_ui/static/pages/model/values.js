@@ -117,11 +117,13 @@ function equipment(value, set, { rows, choices, installed, current, incomplete }
     const names = Object.hasOwn(current, pair) ? current[pair] : [];
     return element("small", { class: "variant-optic" }, names.length ? text.optics.inVariant(names.join(", ")) : text.optics.otherVariants);
   });
-  if (rows.length > 3) {
-    const uses = new Set(rows.map(pair => value?.[pair])), same = uses.size === 1;
+  const between = spec.types[0] === "pairs";
+  const every = between ? [...new Set([...rows, ...Object.keys(value ?? {})])] : rows;
+  if (between ? every.length > 0 : every.length > 3) {
+    const uses = new Set(every.map(pair => value?.[pair])), same = uses.size === 1;
     const all = choice(same ? uses.values().next().value : undefined, part => {
-      const next = Object.fromEntries([...new Set([...rows, ...Object.keys(value ?? {})])]
-        .map(row => [row, rows.includes(row) ? part : value[row]]).filter(([, one]) => one !== undefined));
+      const next = Object.fromEntries([...new Set([...every, ...Object.keys(value ?? {})])]
+        .map(row => [row, every.includes(row) ? part : value[row]]).filter(([, one]) => one !== undefined));
       return set(Object.keys(next).length ? next : undefined);
     }, options, same ? installed ? words.designed([]) : words.unset : words.mixed);
     all.setAttribute("aria-label", words.all);

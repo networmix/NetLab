@@ -6,6 +6,7 @@ export class Node {
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }
   append(...nodes) { this.children.push(...nodes); }
+  prepend(...nodes) { this.children.unshift(...nodes); }
   querySelector() { return null; }
   querySelectorAll() { return []; }
   replaceChildren(...nodes) { this.children = nodes; }
