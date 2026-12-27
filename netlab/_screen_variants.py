@@ -1831,7 +1831,9 @@ def variants_view(
         "bottleneck": bottleneck_view(
             study, rows_asked, axis, question=growth_question
         ),
-        "extra_capacity": capacity_view(study, planned, axis, pair)
+        "extra_capacity": capacity_view(
+            study, planned, axis, pair, all_variants=growth_question is not None
+        )
         if growth_question is None
         or report.get("max_scale", growth_question) == growth_question
         else None,

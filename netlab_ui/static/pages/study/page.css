@@ -58,6 +58,10 @@
 .study .overview > section { margin-top: 0; }
 .study .study-map-room .viewport { height: min(390px, 60vh); }
 .study-growth-detail { display: grid; gap: var(--space-6); }
+.study-growth-detail > section { min-width: 0; }
+.study .tightest table { width: 100%; }
+.study .tightest th small { display: block; color: var(--muted); }
+.study .tightest-scales { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .loss-profile svg { max-width: 100%; }
 .loss-profile svg text { fill: var(--muted); font-size: var(--text-small); }
 .loss-profile svg line { stroke: var(--line); }

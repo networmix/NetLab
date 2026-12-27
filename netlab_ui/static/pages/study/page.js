@@ -14,10 +14,10 @@ import { apart, comparison, least, leftOut, pairedReadings, readingTable, update
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
 import { equipment } from "./equipment.js";
-import { added, limits } from "./growth.js";
+import { added, limits, tightest } from "./growth.js";
 import { often, profile, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
-import { drawing, mapTarget, readMap } from "./maps.js";
+import { drawing, growthRow, growthRows, mapTarget, readMap } from "./maps.js";
 import { over, readKey, same, written } from "./names.js";
 import { behind, fileOf, holds, isStudy, planOf } from "./running.js";
 import { designOf, isRowsTab, listOf, rowsPanel, rowsQuery } from "./rows.js";
@@ -106,7 +106,7 @@ export function mount(host, app) {
     }
     const key = keyOf(state), kept = drawn?.key === key && !drawn.answer.other_revision;
     if (kept) draw({ ...drawn, state, title, saveCsv: null, saveRows: null,
-      map: state.variant === drawn.state.variant && state.tab === drawn.state.tab ? drawn.map : null });
+      map: state.variant === drawn.state.variant && state.tab === drawn.state.tab && state.growth_run === drawn.state.growth_run ? drawn.map : null });
     else if (drawn?.answer.other_revision || (drawn?.state.record === state.record ? drawn?.state.revision !== state.revision : state.record !== followed)) {
       drawn = null;
       host.replaceChildren(...title);
@@ -199,7 +199,7 @@ export function mount(host, app) {
     const tab = chosenTab(parts(shown, state.tab), state);
     const map = ["overview", "growth", "loss"].includes(tab) && mapTarget(shown,
       designOf(shown.variants, state.variant, readKey, same),
-      tab === "growth" || question?.panel === "growth", question?.panel === "growth" ? shown.question : null);
+      tab === "growth" || question?.panel === "growth", question?.panel === "growth" ? shown.question : null, state.growth_run);
     if (map) {
       try {
         const file = files.find(one => one.name === map.record) ?? await visit(app.files.find(map.record, visit));
@@ -277,9 +277,23 @@ export function mount(host, app) {
   function draw(next) {
     const search = 'input[data-action="study-find"]';
     const typed = drawn?.key === next.key ? host.querySelector?.(search)?.value : undefined;
+    const growthTable = "[data-growth-overview]";
+    const previous = host.querySelector?.(growthTable);
+    const scrollLeft = previous?.scrollLeft ?? 0;
+    const growthChanged = next.state.variant !== drawn?.state.variant || !previous;
     drawn = next;
     width = host.clientWidth;
     keepFocus(host, () => host.replaceChildren(...drawnPage(next)));
+    const growth = host.querySelector?.(growthTable);
+    if (growth) {
+      growth.scrollLeft = scrollLeft;
+      const column = growthChanged && next.state.variant && growth.querySelector("thead .chosen");
+      if (column) {
+        const { left, right } = growth.getBoundingClientRect();
+        const header = column.getBoundingClientRect();
+        growth.scrollLeft += header.right > right ? header.right - right : Math.min(0, header.left - left);
+      }
+    }
     if (typed !== undefined) {
       const field = host.querySelector?.(search);
       if (field) field.value = typed;
@@ -322,6 +336,7 @@ export function mount(host, app) {
     const questions = answer.study_questions ?? [];
     const currentQuestion = questions.find(one => state.unanswered ? one.question === state.unanswered : questionKey(one) === questionKey(answer));
     const unanswered = currentQuestion?.status === "unanswered";
+    const growthOverviewOpen = currentQuestion?.panel === "growth" && tab === "overview";
     const view = { overview, loss, growth, cases: readingRows, demands: readingRows,
       distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), every: state.objects === "all", points: answer.point_count > 1 ? answer.point_label : null, move: change => app.move(change), table: query => app.href("tables", tableAddress(state.record, query)) }) : element("p", {}, text.wait)],
       equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }),
@@ -332,14 +347,15 @@ export function mount(host, app) {
         ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
       : variants.length ? view() : [];
     return [element("div", { class: "study-navigation" }, questionTabs(), nav,
-        isRowsTab(tab) ? designPicker() : tab === "overview" ? overviewPickers() : "", seedPicker()),
+        isRowsTab(tab) ? designPicker() : tab === "overview" ? overviewPickers() : "", growthOverviewOpen ? "" : seedPicker()),
       progress.running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" ? ` · ${text.readingOther}` : "") : "",
       !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
       recordNotices(app, answer.record_notices), ...content,
       tab === "overview" && !unanswered && (currentQuestion?.panel === "growth" || !hasMetrics(answer) && !answer.timed_overview?.length) ? metricsButton() : "",
       !primary.has(tab) || state.metrics === "all" ? moreTabs() : "",
-      element("div", { class: "choices" }, ...pickers())];
+      element("div", { class: "choices" }, ...pickers(),
+        growthOverviewOpen && (state.metrics === "all" || state.seed) ? seedPicker() : "")];
 
     function questionTitle(one) {
       return one.panel === "placement" && !one.has_failures_or_works
@@ -444,7 +460,7 @@ export function mount(host, app) {
         { class: "quiet", "data-action": "metrics", "aria-expanded": String(expanded) });
     }
 
-    function selectDesign(one) { app.move({ variant: written(one.variant) }); }
+    function selectDesign(one) { app.move({ variant: written(one.variant), growth_run: null }); }
 
     function overview() {
       const growing = currentQuestion?.panel === "growth";
@@ -455,7 +471,8 @@ export function mount(host, app) {
       const minimum = 118 + 112 * variants.length;
       if (compared) compared.style.minInlineSize = `${minimum}px`;
       const comparisonRoom = compared ? element("div", { class: "scroll study-overview-table",
-        tabindex: minimum > table ? 0 : null, role: "region", "aria-label": text.comparison }, compared) : "";
+        tabindex: minimum > table ? 0 : null, role: "region", "aria-label": text.comparison,
+        "data-growth-overview": growing ? "" : null }, compared) : "";
       if (unanswered) return [element("p", { class: "note", role: "status" }, currentQuestion.reason), comparisonRoom];
       const own = hasMetrics(answer);
       const heading = current?.question && other ? element("h2", {}, text.studyQuestion(state.record, current)) : "";
@@ -470,7 +487,7 @@ export function mount(host, app) {
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       const differences = element("div", { class: "study-network-differences" });
       if (other) updateNetworkDifferences(differences, other, state.record, state.versus);
-      return [other ? differences : "", parts, ...growing ? growth() : timed ? [] : [profile(answer, chosen, room), mapRoom(false)], other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
+      return [other ? differences : "", parts, ...growing ? growthOverview() : timed ? [] : [profile(answer, chosen, room), mapRoom(false)], other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
         text.studyQuestion(state.record, current), text.studyQuestion(state.versus, other))] : [],
         ...answer.progress.running ? [] : [leftOut(answer)]];
     }
@@ -547,6 +564,14 @@ export function mount(host, app) {
         : app.href("run", { ...place, run: ref.run_index });
     }
 
+    function growthOverview() {
+      const rows = growthRows(answer, chosen, answer.question);
+      const run = growthRow(rows, state.growth_run);
+      const boundary = map?.target?.row?.row === run?.row ? map?.view?.boundary : null;
+      return [element("div", { class: "study-growth-detail" }, mapRoom(true),
+        tightest(rows, run, boundary, growth_run => app.move({ growth_run }), ref => link({ ...ref, case_index: null })))];
+    }
+
     function growth() {
       const rest = variants.filter(one => !one.baseline), after = rest.find(one => one.variant_key === answer.extra_capacity?.after_key) ?? rest[0];
       return [added(answer, choiceOf(rest, after, text.variant, variant => app.move({ tab: "growth", variant }))),
@@ -561,7 +586,7 @@ export function mount(host, app) {
     function mapRoom(growth) {
       if (!map) return "";
       return element("section", { class: "study-map-room" },
-        element("h2", {}, growth ? text.maps.growth : text.maps.loss(chosen.label)),
+        element("h2", {}, growth ? tab === "overview" ? chosen.label : text.maps.growth : text.maps.loss(chosen.label)),
         map.error ? element("p", { class: "note" }, map.error) : "");
     }
   }

@@ -8,12 +8,20 @@ import { text } from "./text.js";
 const words = text.maps;
 const share = number => quantityText(number, "percent");
 
-export function mapTarget(answer, chosen, growth, question) {
+export function growthRows(answer, chosen, question) {
+  const limits = answer.bottleneck;
+  const rows = [...limits?.boundaries.flatMap(one => one.rows) ?? [], ...limits?.unnamed ?? []];
+  const lookup = new Map(rows.filter(row => row.variant_key === chosen?.variant_key && (!question || row.question === question))
+    .map(row => [row.row, row]));
+  return (chosen?.rows ?? []).flatMap(one => lookup.has(one.row) ? [{ ...lookup.get(one.row), axis: answer.axis }] : []);
+}
+
+export const growthRow = (rows, key) => rows.find(one => one.row === key)
+  ?? rows.find(one => one.status === "established") ?? rows[0];
+
+export function mapTarget(answer, chosen, growth, question, key) {
   if (growth) {
-    const design = answer.extra_capacity?.after_key ?? chosen?.variant_key;
-    const limits = answer.bottleneck?.boundaries.flatMap(one => one.rows) ?? [];
-    const rows = limits.filter(row => row.variant_key === design && (!question || row.question === question));
-    const row = rows.find(one => one.status === "established") ?? rows[0];
+    const row = growthRow(growthRows(answer, chosen, question), key);
     const ref = row?.ref;
     const record = chosenRecord(answer, ref);
     return record && { record, ref, row };
@@ -34,7 +42,8 @@ export async function readMap(target, id, read) {
   const network = recordNetworkOf(prepared);
   if (!row) return { network };
   const { scale } = await read("/screens/record", { id, revision, view: "failure", question: ref.question });
-  return { network, wires: (scale?.bottleneck?.boundary?.corridors ?? []).flatMap(one => one.wires).map(wireKey) };
+  const boundary = scale?.bottleneck?.boundary;
+  return { network, boundary, wires: (boundary?.corridors ?? []).flatMap(one => one.wires).map(wireKey) };
 }
 
 export function drawing(room, { network, wires }, target) {

@@ -29,6 +29,7 @@ from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
 from netlab.topology import topology
 from netlab.views import (
+    RunExplorer,
     case_screen_view,
     screen_summary,
     study_view,
@@ -488,6 +489,21 @@ def test_only_the_healthy_case_of_a_scale_names_its_bottleneck(tmp_path):
     ]
     (corridor,) = held["boundary"]["corridors"]
     assert (corridor["ends"], corridor["load"]["exact"]) == (["A", "B"], "15/1")
+    directions = RunExplorer(run).failure("most")["scale"]["bottleneck"]["boundary"][
+        "corridors"
+    ][0]["links"]
+    assert {
+        row["wire"]: (
+            row["from"],
+            row["to"],
+            row["capacity"]["exact"],
+            row["load"]["exact"],
+        )
+        for row in directions
+    } == {
+        "ab": ("A", "B", "10/1", "10/1"),
+        "ab2": ("A", "B", "5/1", "5/1"),
+    }
     assert case("most", 0, map=False)["bottleneck"] == held
     for other in (("most", 1), ("placed", 0)):
         assert "bottleneck" not in case(*other, map=False)
