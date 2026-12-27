@@ -182,6 +182,20 @@ def _deadline(value: object, maximum: int) -> float:
     return float(value)
 
 
+def _solve_deadline(value: object, maximum: int) -> int | float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or (isinstance(value, float) and not isfinite(value))
+    ):
+        raise WorkspaceError("Choose a finite numeric row deadline.")
+    if value > maximum:
+        raise WorkspaceError(
+            f"The workspace allows at most {maximum} seconds per solve."
+        )
+    return value
+
+
 def _row_settings(value: object, views: Any) -> dict:
     if not isinstance(value, dict):
         return _decode(views.decode_settings, value)
@@ -1962,7 +1976,7 @@ class Workspace:
             {"id", "revision"},
             _AUXILIARY | frozenset({"timeout", "build_timeout"}),
         )
-        timeout = _deadline(
+        timeout = _solve_deadline(
             request.get("timeout", self._solve_seconds), self._solve_seconds
         )
         build_timeout = _deadline(
@@ -2075,7 +2089,7 @@ class Workspace:
                             views.decode_coordinates, row.get("coordinates", {})
                         ),
                         workers=1,
-                        timeout=_deadline(
+                        timeout=_solve_deadline(
                             row.get("timeout", self._solve_seconds), self._solve_seconds
                         ),
                         recipe=primary if recipe else (),
