@@ -32,6 +32,7 @@ edits, each run is saved to a new directory, and time questions with
   grouping and pivots by every study axis. The CSV follows the same selection.
   A grouped value and the total in its source rows use the same runs. Links from
   Demands preserve the selected demand and failure group in Case.
+  Opening a grouped value keeps a matching filter once.
   Totals state how their values are combined and which weights they use.
   Missing results identify the location searched for each record and explain why
   it could not be opened or is still being read.

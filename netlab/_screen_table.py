@@ -982,6 +982,11 @@ def _aggregate(
         groups_of_runs[key].add(row["row"])
         if pivot in run_dimensions:
             runs_by_pivot[(*key, _key(row.get(pivot)))].add(row["row"])
+    existing_equalities = {
+        (item["key"], _key(item["value"]))
+        for item in query["filters"]
+        if item.get("op") == "eq"
+    }
 
     def prefix(key: str, group: list[Object]) -> Object:
         values = {field: group[0].get(field) for field in group_by}
@@ -999,7 +1004,11 @@ def _aggregate(
                 **query,
                 "filters": [
                     *query["filters"],
-                    *[_equal_to(field, value) for field, value in values.items()],
+                    *[
+                        _equal_to(field, value)
+                        for field, value in values.items()
+                        if (field, _key(value)) not in existing_equalities
+                    ],
                 ],
             },
         }
