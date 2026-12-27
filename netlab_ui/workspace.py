@@ -1778,6 +1778,7 @@ class Workspace:
 
         choice = None
         plan_revision = other_revision = record_revision = job_id = None
+        study_rows = False
         if isinstance(body, dict):
             body = body.copy()
             targets = {"job", "plan", "record"} & body.keys()
@@ -1795,8 +1796,12 @@ class Workspace:
                 choice = _text(body.pop("record")), "run"
                 if (revision := body.pop("record_revision", None)) is not None:
                     record_revision = _text(revision, limit=128)
-            if action == "table" and "job" in targets:
-                job_id = _text(body.pop("job"))
+            if action == "table":
+                study_rows = body.pop("study_rows", False)
+                if not isinstance(study_rows, bool):
+                    raise WorkspaceError("study_rows must be true or false.")
+                if "job" in targets:
+                    job_id = _text(body.pop("job"))
             if "plan_revision" in body:
                 plan_revision = _text(body.pop("plan_revision"), limit=128)
             if action == "variants" and "other_revision" in body:
@@ -1826,6 +1831,7 @@ class Workspace:
                         job_id,
                         abandoned,
                         serving,
+                        study_rows=study_rows,
                     )
             except _ScreenSelectionChanged:
                 if request.get("snapshot") is not None:
@@ -1877,6 +1883,8 @@ class Workspace:
         job_id: str | None,
         abandoned: Callable[[], bool] | None,
         serving: ExitStack,
+        *,
+        study_rows: bool,
     ) -> dict:
         record = None if target is None else target.row
         selected: tuple[_ScreenReadKey, _ScreenRead] | None = None
@@ -1890,7 +1898,7 @@ class Workspace:
 
         def batch_for_record() -> _Job | None:
             if (
-                action != "table"
+                (action != "table" or study_rows)
                 and record is not None
                 and "/".join(record.path) in self._rows
             ):

@@ -3590,7 +3590,8 @@ def check_study_comparison_scope(
             expect(other.locator(rate).filter(has_text="39").first).to_be_visible()
             expect(page.locator(".paired-answers")).to_have_count(0)
             expect(gone_curve).to_have_count(3)
-            expect(other).to_contain_text("different failure studies")
+            comparison_status = page.locator(".study-versus").get_by_role("status")
+            expect(comparison_status).to_contain_text("different failure studies")
             page.go_back()
             expect(other.locator("h2").first).to_contain_text("west · gone")
             expect(cedar).to_contain_text("6 Gb/s")
@@ -3676,8 +3677,10 @@ def check_study_metric_limits(
             effect = oak.locator(".effect")
             if width == 390:
                 scroller = page.locator(".study-overview-table")
+                limit = oak.get_by_text("limit 15%", exact=True)
+                limit.scroll_into_view_if_needed()
                 scroller.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
-                expect(oak.get_by_text("limit 15%", exact=True)).to_be_in_viewport()
+                expect(limit).to_be_in_viewport()
                 effect.tap()
             else:
                 effect.hover()

@@ -1518,7 +1518,8 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
     )
     (variant,) = overview["timed_overview"]
     assert variant["failures"] == 1
-    assert variant["metrics"]["loss"]["maximum"]["exact"] == "250/1"
+    assert variant["metrics"]["loss"]["value"]["exact"] == "250/1"
+    assert variant["metrics"]["loss"]["bound"] == "exact"
     assert variant["metrics"]["loss_during"]["positive"] == 1
     assert variant["metrics"]["loss_after"]["positive"] == 0
     assert variant["series"]["loss_after"] == [[1, 0]]
@@ -1530,7 +1531,7 @@ def test_timed_case_integrates_the_displayed_loss(tmp_path):
     assert not tabs["demands"]["available"] and not tabs["link_loads"]["available"]
 
 
-def test_incomplete_timed_case_is_excluded_from_comparison_and_csv(
+def test_incomplete_timed_case_bounds_the_volume_but_does_not_rank(
     tmp_path, monkeypatch
 ):
     from netlab_sim import frontend
@@ -1557,7 +1558,11 @@ def test_incomplete_timed_case_is_excluded_from_comparison_and_csv(
     )
     (variant,) = overview["timed_overview"]
     assert variant["failures"] == 0 and not any(variant["series"].values())
-    assert all("maximum" not in metric for metric in variant["metrics"].values())
+    assert variant["metrics"]["loss"]["bound"] == "at_least"
+    assert variant["metrics"]["loss"]["value"]["exact"] == "250/1"
+    assert variant["metrics"]["loss"]["known"] == 0
+    assert variant["metrics"]["loss"]["total"] == 1
+    assert variant["metrics"]["peak_loss"]["value"] is None
     (stopped,) = variant["stopped"]
     assert stopped["reason"] == "budget_exceeded"
     assert (
@@ -1571,6 +1576,7 @@ def test_incomplete_timed_case_is_excluded_from_comparison_and_csv(
     )
     (case,) = [row for row in csv.DictReader(StringIO(export)) if row["time_status"]]
     assert case["time_status"] == "budget_exceeded"
+    assert case["complete"] == "False" and case["loss_bound"] == "at_least"
     assert (
         not case["loss_during"] and not case["loss_after"] and not case["loss_at_end"]
     )
@@ -2308,6 +2314,12 @@ def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
         csv.DictReader(StringIO(table_view(transported, **query, format="csv")))
     )
     assert [row["name"] for row in exported] == ["box", "optic"]
+    assert [row["cost"] for row in exported] == ["10", "12"]
+    power = {**query, "selection": {**query["selection"], "cost_metric": "power"}}
+    exported = list(
+        csv.DictReader(StringIO(table_view(transported, **power, format="csv")))
+    )
+    assert exported and "power (W)" in exported[0]
 
 
 def test_equipment_prices_each_component_and_the_rows_are_the_total(tmp_path):
