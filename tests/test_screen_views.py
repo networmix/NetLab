@@ -1659,6 +1659,8 @@ def test_incomplete_timed_case_bounds_the_volume_but_does_not_rank(
                 == "threshold-undecided"
             )
         matches = table_view(study, **group["table_query"])["rows"]
+        if proven:
+            assert matches[0]["recorded_loss"]["exact"] == "250/1"
         assert [row["case_ref"] for row in matches] == (
             [failed.ref.view()] if proven else []
         )

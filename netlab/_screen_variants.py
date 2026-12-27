@@ -1647,9 +1647,10 @@ def variants_view(
     study_questions, default_study_question = _study_questions(study, rows_asked, axis)
     choices = _answered_scopes(study_questions)
     selected_rows = [row for rows in groups.values() for row in rows]
-    recorded = {row.row for row in study.rows if row.identity is not None}
+    ready = {row.row: row for row in study.rows}
     missing_selection = bool(selected_rows) and not any(
-        row.row in recorded for row in selected_rows
+        (record := ready.get(row.row)) is not None and record.identity is not None
+        for row in selected_rows
     )
     if missing_selection:
         known, default_study_question = _study_questions(study, {}, axis)
@@ -1703,7 +1704,6 @@ def variants_view(
             raise ValueError("The study has no such question under these failures")
     if chosen is not None:
         selection.update(chosen.view())
-    ready = {row.row: row for row in study.rows}
     points = StudyPoints(
         {
             row.row: study.shared(row.coordinates, axis)

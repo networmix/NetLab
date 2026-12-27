@@ -119,12 +119,12 @@ test("a distribution becomes steps from the best case to the worst", () => {
 
 test("the kinds of failure have rows for the variants where columns do not fit", () => {
   const share = approx => ({ exact: String(approx), approx, unit: null }), variant = ["a", "b", "c", "d"], variants = variant.map(label => ({ label, variant_key: label, rows: [] }));
-  const series = variant.map(one => ({ variant: one, variant_key: one, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.25), unmeasured_weight: share(one === "d" ? 0.5 : 0), table_query: one } }));
+  const series = variant.map(one => ({ variant: one, variant_key: one, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: { ...share(0.25), ...one === "d" ? { bound: "at_least" } : {} }, unmeasured_weight: share(one === "d" ? 0.5 : 0), unmeasured_share: share(one === "d" ? 0.5 : 0), table_query: one } }));
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
-    failure_kinds: [{ variant: "a", variant_key: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }] };
+    failure_kinds: [{ variant: "a", variant_key: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }, { variant: "d", variant_key: "d", kinds: ["cut"], label: "cut", weight_kind: "chance", share: { reason: "threshold-undecided" } }] };
   const drawn = width => distribution(found, variants, { width, move() {}, table: query => `#${query}` });
-  assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.00%0%0%Not recorded", "All25.00%25.00%25.00%≥ 25.00%"]);
-  assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.00%", "b0%", "c0%", "dNot recorded", "All", "a25.00%", "b25.00%", "c25.00%", "d≥ 25.00%"]);
+  assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.00%0%0%Threshold undecided", "All25.00%25.00%25.00%≥ 25.00%"]);
+  assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.00%", "b0%", "c0%", "dThreshold undecided", "All", "a25.00%", "b25.00%", "c25.00%", "d≥ 25.00%"]);
   assert.equal(drawn(800).find("a")[0].attributes.href, "#cut a");
 });
 

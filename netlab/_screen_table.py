@@ -579,7 +579,10 @@ def _base_rows(
         for key in METRICS:
             base[key] = observation.readings.get(key, unavailable_metric)
         if ref.timed and table in {"runs", "case_summary"}:
-            base["_loss_reading"] = _loss_reading(observation)
+            loss, lower_bound = _loss_reading(observation)
+            base["_loss_reading"] = loss, lower_bound
+            if table == "runs" and lower_bound:
+                base["recorded_loss"] = loss
         if table == "case_summary":
             delivery = base["delivery"]
             base["loss_share"] = (
@@ -1909,6 +1912,11 @@ def table_view(
             case_readings=case_readings,
         )
     )
+    if table == "runs" and any("recorded_loss" in row for row in bases):
+        columns = (
+            *columns,
+            Column("recorded_loss", "Recorded loss (minimum)", "metric", "max"),
+        )
     if table == "runs" and any("max_concurrent" in row for row in bases):
         columns = (
             *columns,
