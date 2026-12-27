@@ -23,7 +23,7 @@ function effectOf(effect, { better, share }, baseline) {
     ...good != null ? [[words.result, good ? words.better : words.worse]] : direction === 0 ? [[words.result, words.unclear]] : [],
     [words.pairs, words.of(pairs.usable, pairs.planned)], ...effect.unusable.map(one => ["", one]),
   ].filter(([name]) => effect.interval_text || effect.post_hoc || !name.endsWith("interval"));
-  return tip(element("span", { class: `effect ${good == null ? "unclear" : good ? "better" : "worse"}` }, effectText(effect, share)), null, { lines });
+  return tip(element("span", { class: `effect ${good == null ? "unclear" : good ? "better" : "worse"}` }, effectText(effect, share), pairs.usable < pairs.planned ? element("small", {}, words.few(pairs.usable, pairs.planned)) : ""), null, { lines });
 }
 
 function besideOf(metric, other) {
@@ -110,6 +110,9 @@ export function leftOut(answer) {
   for (const metric of answer.metrics) for (const cell of metric.variants) for (const point of cell.points) if (!point.included) add(point.row, point.reason ?? "–", metric);
   for (const one of answer.variants) for (const row of one.rows) for (const issue of row.issues) if (![...found.values()].some(each => each.run === row.row && each.reason === issue.message)) add(row.row, issue.message, null);
   if (!found.size) return "";
+  // A record that cannot be used has a short reason, and the whole one is its explanation.
+  const short = new Map(answer.variants.flatMap(one => one.rows).filter(row => row.status === "refused" && !row.revision).flatMap(row => row.issues).map(one => [one.message, one.rule === "conflict" ? words.foreign : words.damaged]));
+  const reasonOf = said => short.has(said) ? tip(element("span", {}, short.get(said)), said) : said;
   const lines = new Map(), total = answer.variants.flatMap(one => one.rows).length;
   for (const one of found.values()) {
     const key = JSON.stringify([one.reason, one.metrics.map(each => each?.metric)]);
@@ -119,5 +122,5 @@ export function leftOut(answer) {
   const names = list => list.includes(null) || list.length === answer.metrics.length ? words.all : element("ul", {}, ...list.map(one => element("li", {}, nameOf(one, answer))));
   return element("section", { class: "left" }, element("h2", {}, words.title), element("div", { class: "scroll" }, element("table", { class: "rows" },
     element("thead", {}, element("tr", {}, ...[words.run, words.reason, words.metrics].map(one => element("th", { scope: "col" }, one)))),
-    element("tbody", {}, ...[...lines.values()].map(one => element("tr", {}, element("th", { scope: "row" }, one.runs.length === total ? words.all : one.runs.join(", ")), element("td", {}, one.reason), element("td", {}, names(one.metrics))))))));
+    element("tbody", {}, ...[...lines.values()].map(one => element("tr", {}, element("th", { scope: "row" }, one.runs.length === total ? words.all : one.runs.join(", ")), element("td", {}, reasonOf(one.reason)), element("td", {}, names(one.metrics))))))));
 }

@@ -13,7 +13,7 @@ export function limits({ bottleneck, axis, variants }) {
   const named = bottleneck.boundaries.flatMap(group => group.rows.map(row => ({ ...row, name: group.name }))), rows = [...named, ...bottleneck.unnamed];
   const place = row => Object.entries(row.coordinates).filter(([name]) => name !== axis).map(([name, value]) => `${name} ${value}`).join(", ");
   const order = new Map(variants.map((one, i) => [one.label, i])), rank = row => order.get(String(row.variant)) ?? order.size;
-  const unknown = row => row.status === "established" ? "" : element("p", { class: "unknown" }, `${words.unknown}: ${row.reason ?? words.notFound}`);
+  const unknown = row => row.status === "established" ? "" : element("p", { class: "unknown" }, row.text[0][0].toUpperCase() + row.text[0].slice(1));
   const corridor = one => element("li", {}, `${one.ends.join(" – ")}: ${quantityText(one.load)} / ${amount(one.capacity)}`);
   const tight = ({ boundary, name }) => boundary ? element("details", {}, element("summary", {}, name), element("ul", { "aria-label": words.corridors }, ...boundary.corridors.map(corridor))) : "";
   const names = [text.variant, "", metricName("alpha_star"), metricName("boundary"), tip(element("span", { class: "metric-label" }, words.allow), words.allowTip), words.capacity, words.needed];
@@ -23,9 +23,9 @@ export function limits({ bottleneck, axis, variants }) {
       element("td", {}, unknown(row), tight(row)), element("td", { class: "number" }, times(row.boundary?.limit)), element("td", { class: "number" }, amount(row.boundary?.capacity)), element("td", { class: "number" }, amount(row.boundary?.needed_next))))))));
 }
 
-/** What the capacity of the later variant adds to the earlier one, and at what cost. */
-export function added({ extra_capacity: found }) {
+/** What the capacity of one variant adds to the baseline, and at what cost. `choice` has the other variants. */
+export function added({ extra_capacity: found }, choice) {
   if (!found) return "";
-  return element("section", {}, element("h2", {}, words.added(found.after, found.before)), element("dl", { class: "facts" }, ...found.fields.flatMap(one =>
+  return element("section", {}, element("h2", {}, words.added(found.after, found.before)), choice, element("dl", { class: "facts" }, ...found.fields.flatMap(one =>
     [element("dt", {}, one.label), element("dd", {}, tip(element("span", {}, one.text ?? amount(one.value)), one.notes.join(" · ")))])));
 }

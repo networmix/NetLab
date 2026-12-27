@@ -1,9 +1,10 @@
 // What the page of a study makes of the answer: rounded numbers, and one line for all runs that are left out alike.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { asked, readLimit, stepsOf } from "../../../netlab_ui/static/next/pages/study/cases.js";
 import { stepAt } from "../../../netlab_ui/static/next/pages/study/curve.js";
 import { apart, least, leftOut } from "../../../netlab_ui/static/next/pages/study/compare.js";
-import { described, effectText, medianOf, readKey, written } from "../../../netlab_ui/static/next/pages/study/names.js";
+import { described, effectText, medianOf, partOf, readKey, written } from "../../../netlab_ui/static/next/pages/study/names.js";
 import { parts } from "../../../netlab_ui/static/next/pages/study/page.js";
 
 class Node {
@@ -11,6 +12,7 @@ class Node {
   setAttribute(name, value) { this.attributes[name] = value; }
   append(...nodes) { this.children.push(...nodes); }
   addEventListener() {}
+  matches() { return false; }
   find(tag) { return this.children.flatMap(one => one instanceof Node ? [...one.tag === tag ? [one] : [], ...one.find(tag)] : []); }
   get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
 }
@@ -58,6 +60,37 @@ test("runs that are left out for one reason take one line", () => {
   assert.deepEqual(lines([metric("one", ["r1", "r2", "r3"].map(row => point(row, false, why))), metric("two", [point("r1", true), point("r2", true), point("r3", false, "No answer")])]),
     [["All", why, "One"], ["r3", "No answer", "Two"]]);
   assert.equal(leftOut(answer([metric("one", [point("r1", true)])])), "");
+});
+
+test("a record that cannot be used has a short reason", () => {
+  const row = (name, rule, revision = null) => ({ row: name, status: "refused", revision, issues: [{ rule, message: `${name} at length` }] });
+  const rows = [row("r1", "conflict"), row("r2", "json"), row("r3", "question", "abc"), { row: "r4", status: "completed", issues: [] }];
+  assert.deepEqual(leftOut({ variants: [{ rows }], metrics: [] }).find("tr").slice(1).map(one => one.children[1].textContent),
+    ["The record is not the one that the study saved", "The record cannot be read", "r3 at length"]);
+});
+
+test("a variant says how many of its runs could be read", () => {
+  const rows = [{ revision: "a", status: "completed" }, { revision: null, status: "refused" }, { revision: null, status: null }];
+  assert.equal(partOf({ rows }), "1 of 3 runs");
+  assert.equal(partOf({ rows: rows.slice(0, 1) }), null);
+});
+
+test("a typed limit is exact, and the address keeps it", () => {
+  assert.deepEqual(["90", "99,9 %", "0.5"].map(one => readLimit(one, "percent")), ["90/100", "999/1000", "5/1000"]);
+  assert.deepEqual(["5", "1.25", "", "-1", "x"].map(one => readLimit(one, "number")), ["5/1", "125/100", null, null, null]);
+  const answer = { question: "q", study: null }, limit = JSON.stringify(["le", "5/1", "Gb/s"]);
+  assert.deepEqual(asked({}, answer), { selection: { question: "q" } });
+  assert.deepEqual(asked({ metric: "loss", limit }, answer).limits, [{ metric: "loss", op: "le", exact: "5/1", unit: "Gb/s" }]);
+  assert.deepEqual(asked({ metric: "loss", limit: "none" }, answer).limits, []);
+});
+
+test("a distribution becomes steps from the best case to the worst", () => {
+  const at = (value, at_or_above, above) => ({ value: { approx: value }, at_or_above: { approx: at_or_above }, above: { approx: above } });
+  // Of ten cases one has 2, three have 5 and six have 9.
+  const series = { measured_weight: { approx: 10 }, points: [at(2, 10, 9), at(5, 9, 6), at(9, 6, 0)] };
+  const short = curve => stepsOf(series, curve).map(([cases, low]) => [Number(cases.toFixed(6)), low]);
+  assert.deepEqual(short("at_or_above"), [[0.6, 9], [0.9, 5], [1, 2]]);
+  assert.deepEqual(short("above"), [[0.1, 2], [0.4, 5], [1, 9]]);
 });
 
 test("the reasons for no difference are those of the metrics on the page", () => {

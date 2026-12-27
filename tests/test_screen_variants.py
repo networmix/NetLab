@@ -267,6 +267,40 @@ def test_a_run_that_is_missing_is_named_with_its_reason(solved):
     ] == [["thin-10"], ["wide-10"]]
 
 
+def test_runs_without_a_common_point_say_what_is_missing(solved):
+    jobs, batch, _ = solved
+    # thin-10 and wide-8 stay, so no point has a value for both.
+    view = variants_view(_screen(batch.study, [jobs[0], jobs[3]]))
+    reasons = {
+        point["row"]: point["reason"]
+        for one in _metric(view, "bac.area")["variants"]
+        for point in one["points"]
+    }
+    assert reasons == {
+        "thin-10": "Another variant has no value at this point",
+        "wide-8": "Another variant has no value at this point",
+        "wide-10": "This run has no record yet",
+        "thin-8": "This run has no record yet",
+    }
+
+
+def test_the_added_capacity_is_of_the_asked_variants(tmp_path):
+    variants = {"thin": (6, 4), "wide": (10, 10), "ring": (8, 8)}
+    jobs, batch = linked_study(tmp_path / "three", rates=(10,), variants=variants)
+    study = _screen(batch.study, jobs)
+
+    def sides(**options):
+        found = variants_view(study, **options)["extra_capacity"]
+        return found["before"], found["after"]
+
+    assert sides() == ("thin", "wide")
+    assert sides(pair={"after": _coordinate("ring")}) == ("thin", "ring")
+    chosen = {"before": _coordinate("ring"), "after": _coordinate("wide")}
+    assert sides(pair=chosen) == ("ring", "wide")
+    with pytest.raises(ValueError, match="no such variants"):
+        sides(pair={"after": _coordinate("star")})
+
+
 def test_another_run_differs_only_where_its_numbers_compare(solved, tmp_path):
     *_, study = solved
 

@@ -1221,6 +1221,8 @@ the rows of a variant. A long curve is thinned to about `steps` steps. Its value
 then within `error` of the exact ones, a greater jump keeps its place, and the values at
 the levels of the report are exact. `sources` divides the lost traffic among the failed
 elements as [`losses`](#divide-the-loss-among-failures-and-traffic) does, over all rows of a variant.
+`extra_capacity` says what the capacity of one variant adds to another and at what cost.
+`pair` names the two as `before` and `after`. Without `before` it is the baseline.
 `other` takes a second study: its medians stand beside those of the variants with the
 same name, with a difference where unit, horizon and points are the same and the reason
 where they are not.

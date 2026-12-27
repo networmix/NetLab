@@ -186,7 +186,9 @@ _REQUESTS = {
             axis=_optional(_TEXT),
             baseline=_optional(_COORDINATE),
             coordinates=_optional(_map_of(_list())),
-            pair=_optional(_PAIR),
+            pair=_optional(
+                _object(dict(before=_COORDINATE, after=_COORDINATE), {"after"})
+            ),
             other=_optional(_TEXT),
             steps=_WHOLE,
             sources=_WHOLE,

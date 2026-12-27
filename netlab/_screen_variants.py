@@ -341,7 +341,7 @@ def _metrics(
             point["text"] = text
         for point in points:
             if not point["included"]:
-                point.setdefault("reason", view.get("reason", _NO_PAIR))
+                point.setdefault("reason", _NO_PAIR)
         for item in view["variants"]:
             effect = item.get("effect")
             if effect is not None and effect["estimate"] is not None:
@@ -571,6 +571,9 @@ def variants_view(
     lost traffic of each variant among the failed elements, and names the ``sources``
     elements with the largest shares.
 
+    ``pair`` names the variants ``before`` and ``after`` that ``extra_capacity``
+    compares, in the same form as ``baseline``, which is ``before`` if that is left out.
+
     ``other`` is another run. Its medians stand beside those of the variants with the
     same name, with a difference where unit, horizon and points are the same.
     """
@@ -605,6 +608,13 @@ def variants_view(
         base = planned if planned in groups else None
     if base is not None:
         groups = {base: groups[base], **groups}
+    if pair is not None:
+        sides = {side: _typed(decode_coordinate(value)) for side, value in pair.items()}
+        first = base or next((key for key in groups if key != sides["after"]), None)
+        sides = {"before": first, **sides}
+        if any(side not in groups for side in sides.values()):
+            raise ValueError("The study has no such variants to compare")
+        pair = {side: key[1] for side, key in sides.items()}
     if "placement" in report:
         selection["question"] = report["placement"]
         if "failure_study" in report:
@@ -649,11 +659,14 @@ def variants_view(
                 "variant": _coordinate(value),
                 "label": variant_label(value),
                 "baseline": key == base,
+                # A record that could not be read has no identity, and no revision here.
                 "rows": [
                     {
                         "row": row.row,
                         "status": None if record is None else record.status,
-                        "revision": None if record is None else record.revision,
+                        "revision": record.revision
+                        if record is not None and record.identity is not None
+                        else None,
                         "issues": [] if record is None else record.issues,
                         "warnings": [] if record is None else list(record.warnings),
                     }
@@ -689,6 +702,7 @@ def variants_view(
         "point_label": points.label,
         "point_count": points.total,
         "question": selection.get("question"),
+        "study": selection.get("study"),
         "variants": variants,
         "metrics": metrics,
         "bw_levels": list(report.get("bw_levels", ())),

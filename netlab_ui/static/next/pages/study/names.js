@@ -2,6 +2,7 @@
 import { element } from "../../frame/controls.js";
 import { metricName } from "../../metrics/metric.js";
 import { quantityText } from "../../../quantity.js";
+import { text } from "./text.js";
 
 // [pattern of the reading in a report, group, id of its text, shown at first]
 const known = [
@@ -55,3 +56,9 @@ export function readKey(said) {
 const hues = 8;
 /** The color of a variant follows its place in the study. After the last color all are gray. */
 export const hue = at => `var(--variant-${at < hues ? at + 1 : "more"})`;
+
+/** How many runs of a variant could be read, where that is not all of them. */
+export function partOf({ rows }) {
+  const read = rows.filter(row => row.revision && row.status !== "refused").length;
+  return read < rows.length ? text.few(read, rows.length) : null;
+}

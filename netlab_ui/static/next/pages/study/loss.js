@@ -5,7 +5,7 @@ import { tip } from "../../frame/tips.js";
 import { metric, metricName } from "../../metrics/metric.js";
 import { quantityText } from "../../../quantity.js";
 import { bar } from "./marks.js";
-import { same } from "./names.js";
+import { partOf, same } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.loss;
@@ -15,8 +15,9 @@ const share = value => quantityText(value, "percent"), some = value => value?.ap
 export function sources(answer, variant, caseLink, all) {
   const found = answer.sources.find(one => same(one.variant, variant.variant));
   if (!found) return "";
+  const over = partOf(variant) ?? (variant.rows.length > 1 ? words.together(answer.point_label) : null);
   const figure = (name, value) => element("div", { class: "metric" }, element("div", { class: "metric-name" }, name), element("div", { class: "metric-value" }, value));
-  const head = element("div", { class: "figures" }, metric("lost_volume_ratio", share(found.lost_share), { below: words.whole(quantityText(found.lost), quantityText(found.offered, "number", true), answer.point_count > 1 ? answer.point_label : null) }),
+  const head = element("div", { class: "figures" }, metric("lost_volume_ratio", share(found.lost_share), { below: words.whole(quantityText(found.lost), quantityText(found.offered, "number", true), over) }),
     found.path && some(found.lost_share) ? metric("lost_path", share(found.path)) : "", some(found.no_failure) ? figure(words.noFailure, share(found.no_failure)) : "",
     some(found.unknown) ? figure(words.unknown, share(found.unknown)) : "", some(found.unanswered) ? figure(words.unanswered, share(found.unanswered)) : "");
   const worst = row => {
@@ -30,7 +31,7 @@ export function sources(answer, variant, caseLink, all) {
     element("thead", {}, element("tr", {}, ...names.map((one, i) => element("th", { scope: "col", class: i ? "number" : null }, one)))),
     element("tbody", {}, ...found.rows.map(row => element("tr", {}, element("th", { scope: "row" }, row.label, name(row), row.failed_count > 1 ? element("small", {}, ` ×${row.failed_count}`) : ""),
       element("td", { class: "number" }, share(row.share), bar(row.share.approx, row.alone.approx)), element("td", { class: "number" }, share(row.alone)), element("td", { class: "number" }, share(row.cases)), element("td", { class: "number" }, worst(row)))))))
-    : element("p", {}, words.none), found.count > found.rows.length ? element("p", { class: "note" }, `${words.first(found.rows.length, found.count)} `, button(words.every, all, { class: "quiet", "data-action": "sources" })) : "");
+    : element("p", {}, some(found.lost) ? words.noCause : some(found.unanswered) ? words.answered : words.none), found.count > found.rows.length ? element("p", { class: "note" }, `${words.first(found.rows.length, found.count)} `, button(words.every, all, { class: "quiet", "data-action": "sources" })) : "");
 }
 
 /** How often every variant loses traffic and breaks a limit, by the priority of the traffic. */
@@ -41,7 +42,7 @@ export function often({ draw_losses: found }) {
   const lines = found.rows.flatMap(row => row.reason ? [{ row, line: null }] : row.classes.map(line => ({ row, line })));
   const used = columns.filter(one => lines.some(({ row, line }) => line && one.of(line, row)));
   const cell = one => one ? tip(element("span", {}, one.text), one.note) : "–";
-  const level = ({ key }) => key.startsWith("satisfied:") ? ` ${words.level(quantityText({ approx: Number(key.slice(10)) }, "percent"))}` : "";
+  const level = ({ key }) => key.startsWith("satisfied:") ? ` ${words.level(`${Number((100 * key.slice(10)).toPrecision(6))}%`)}` : "";
   const head = one => element("th", { scope: "col", class: "number" }, one.note ? tip(element("span", { class: "metric-label" }, one.label, level(one)), one.note) : one.label);
   return element("section", { class: "often" }, element("h2", {}, words.often), element("p", { class: "note" }, found.notes.join(" · ")), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.often },
     element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.variant), ...used.map(head))),

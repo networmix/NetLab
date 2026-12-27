@@ -95,6 +95,32 @@ def test_a_changed_record_of_the_other_run_is_read_again(project):
     assert wide["other"] == {"type": "str", "value": "wide"} and wide["reason"]
 
 
+def test_missing_foreign_and_damaged_records_say_so(project):
+    root, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    thin, wide = (root / "first" / f"{name}-10.run.json" for name in ("thin", "wide"))
+    whole = wide.read_bytes()
+
+    def rows():
+        workspace.open_file({"id": files["first/study.plan.json"]})
+        reply = ready(workspace, {})
+        return {row["row"]: row for one in reply["variants"] for row in one["rows"]}
+
+    wide.write_bytes(thin.read_bytes())
+    foreign = rows()["wide-10"]
+    wide.write_bytes(whole[:3000])
+    damaged = rows()["wide-10"]
+    for row in (foreign, damaged):
+        assert row["status"] == "refused" and row["revision"] is None
+    assert foreign["issues"][0]["rule"] == "conflict"
+    assert damaged["issues"][0]["rule"] != "conflict"
+
+    wide.unlink()
+    found = rows()
+    assert found["wide-10"]["status"] is None
+    assert found["thin-10"]["status"] == "completed"
+
+
 def test_a_run_of_no_project_file_is_refused(project):
     _, workspace = project
     files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}

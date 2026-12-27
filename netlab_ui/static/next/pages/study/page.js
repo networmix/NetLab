@@ -1,11 +1,12 @@
 // A study: its variants side by side. Address: record, tab, variant (the one that the curve and the losses show),
 // baseline (instead of the one of the plan), versus (the record beside it), metrics and failed ("all" of them), shows
-// (cost or power).
+// (cost or power), metric and limit (of the distribution).
 import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
 import { openRecord } from "../../frame/record.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { apart, comparison, least, leftOut } from "./compare.js";
+import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
 import { equipment } from "./equipment.js";
 import { added, limits } from "./growth.js";
@@ -23,12 +24,13 @@ export const up = state => state.variant ? { page: "study", state: without(state
 
 /** A tab stands only where the answer has something for it. */
 export const parts = answer => Object.entries(text.tabs).map(([id, label]) => ({ id, label })).filter(({ id }) =>
-  ({ overview: true, loss: answer.sources.length || answer.draw_losses, growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost })[id]);
+  ({ overview: true, distribution: answer.question, loss: answer.sources.length || answer.draw_losses, growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost })[id]);
 
 export function mount(host, app) {
   let drawn = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
-  const keyOf = ({ record, baseline, versus, failed }) => JSON.stringify([record, baseline, versus, failed]);
-  const asked = ({ baseline, failed }) => ({ ...baseline ? { baseline: readKey(baseline) } : {}, ...failed === "all" ? { sources: most } : {} });
+  const after = ({ tab, variant }) => tab === "growth" && variant ? variant : null;  // What the growth is compared with.
+  const keyOf = state => JSON.stringify([state.record, state.baseline, state.versus, state.failed, after(state)]);
+  const asked = state => ({ ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
 
   async function show(state, visit) {
     const title = [upLink(app, up(without(state, "variant")), text.back), element("h1", {}, state.record ?? text.none)];
@@ -45,6 +47,7 @@ export function mount(host, app) {
       answer = await visit.request("/screens/variants", asked(state));
       draw({ key, state, title, files, answer, waiting: Boolean(beside) });
     }
+    if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", askedCases(state, drawn.answer)) });
     if (!beside) return;
     try {
       answer = await visit.request("/screens/variants", { ...asked(state), other: beside.id });
@@ -59,13 +62,15 @@ export function mount(host, app) {
     keepFocus(host, () => host.replaceChildren(...drawnPage(next)));
   }
 
-  function drawnPage({ state, title, files, answer, waiting }) {
+  function drawnPage({ state, title, files, answer, waiting, cases }) {
     const { variants, progress } = answer, chosen = variants.find(one => written(one.variant) === state.variant) ?? variants.find(one => one.baseline) ?? variants[0];
     const list = parts(answer), tab = chosenTab(list, state), nav = tabs(app, "study", list, { label: text.parts });
     nav.append(element("a", { href: app.href("tables", { record: state.record }) }, text.tables));
-    const said = progress.running ? text.reading : text.finished;
-    const view = { overview, loss, growth: () => [limits(answer), added(answer)], equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }) })] }[tab];
-    return [...title, element("div", { class: "tools" }, element("p", { role: "status", "aria-label": text.progress }, said(progress.ready, progress.total), waiting ? ` · ${text.readingOther}` : ""), ...pickers()),
+    const runs = variants.flatMap(one => one.rows), refused = runs.filter(row => row.status === "refused").length;
+    const said = progress.running ? text.reading(progress.ready, progress.total) : [text.finished(runs.filter(row => row.status === "completed").length, progress.total), ...refused ? [text.refused(refused)] : []].join(" · ");
+    const view = { overview, loss, growth, distribution: () => [cases ? distribution(cases, variants, { width: roomOf(), move: change => app.move(change) }) : element("p", {}, text.wait)],
+      equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }) })] }[tab];
+    return [...title, element("div", { class: "tools" }, element("p", { role: "status", "aria-label": text.progress }, said, waiting && tab === "overview" ? ` · ${text.readingOther}` : ""), ...pickers()),
       answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "", nav, ...variants.length ? view() : []];
 
     function pickers() {
@@ -74,11 +79,17 @@ export function mount(host, app) {
       const others = files.filter(one => one.name !== state.record), versus = select([["", text.noVersus], ...others.map(one => [one.name, one.name])], state.versus ?? "");
       versus.addEventListener("change", () => app.move({ versus: versus.value || null }));
       const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
-      return [answer.axis == null || variants.length < 2 ? "" : picker(text.baseline, baseline), others.length ? picker(text.versus, versus, text.versusTip) : ""];
+      // A choice stands only on the tabs whose numbers it changes.
+      return [variants.length > 1 && ["overview", "growth"].includes(tab) ? picker(text.baseline, baseline) : "", others.length && tab === "overview" ? picker(text.versus, versus, text.versusTip) : ""];
+    }
+
+    function roomOf() {
+      const box = getComputedStyle(host);
+      return width - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight);
     }
 
     function overview() {
-      const box = getComputedStyle(host), room = width - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight);
+      const room = roomOf();
       const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.6)), beside = room - needed >= 360, table = beside ? needed : room;
       const all = button(every ? text.fewer : text.more, () => app.move({ metrics: every ? null : "all" }), { class: "quiet", "data-action": "metrics" });
       const compared = comparison(answer, { wide: least(variants) <= room, chosen, every, choose: one => app.move({ variant: written(one.variant) }) });
@@ -97,11 +108,20 @@ export function mount(host, app) {
         curves(all, answer.bw_levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(`${Number((100 * off).toPrecision(2))}%`)) : "");
     }
 
+    function choiceOf(list, one) {
+      if (list.length < 2) return "";
+      return element("div", { class: "bar-line" }, segmented(text.variant, list.map(each => ({ id: written(each.variant), label: each.label })), written(one.variant), variant => app.move({ variant })));
+    }
+
+    function growth() {
+      const rest = variants.filter(one => !one.baseline), after = rest.find(one => one.label === String(answer.extra_capacity?.after)) ?? rest[0];
+      return [limits(answer), added(answer, choiceOf(rest, after))];
+    }
+
     function loss() {
       const records = new Map(variants.flatMap(one => one.rows).map(row => [row.revision, row.record]));
       const link = ref => records.get(ref.record_revision) ? app.href("case", { record: records.get(ref.record_revision), question: ref.question, study: ref.study_index || null, case: ref.case_index }) : null;
-      const choice = segmented(text.variant, variants.map(one => ({ id: written(one.variant), label: one.label })), written(chosen.variant), variant => app.move({ variant }));
-      return [variants.length > 1 ? element("div", { class: "bar-line" }, choice) : "", sources(answer, chosen, link, () => app.move({ failed: "all" })), often(answer)];
+      return [choiceOf(variants, chosen), sources(answer, chosen, link, () => app.move({ failed: "all" })), often(answer)];
     }
   }
 

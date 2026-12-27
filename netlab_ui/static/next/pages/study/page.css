@@ -41,7 +41,7 @@
 .compare .unclear, .compare .beside, .compare .few { color: var(--muted); }
 .compare .better { color: var(--accent); font-weight: 600; }
 .compare .worse { color: var(--danger); font-weight: 600; }
-.compare .beside, .compare .few { display: block; }
+.compare .beside, .compare .few, .compare .effect small { display: block; font-weight: 400; }
 .compare.columns thead td, .compare.columns tbody th { width: 30%; }
 .compare.stacked .group th { font-weight: 600; color: var(--ink); }
 .compare.stacked tr:not(.group) :is(th, td) { padding-block: var(--space-1); }
@@ -60,6 +60,8 @@
 .curves .curve { fill: none; stroke-linejoin: round; }
 .curves .other { stroke-width: 2; stroke-dasharray: 5 4; }
 .curves .band { opacity: .16; }
+.curves .limit { stroke: var(--danger); stroke-dasharray: 2 3; }
+.study caption { padding: var(--space-4) var(--space-3) var(--space-1); font-weight: 600; text-align: start; }
 .curves .cross { stroke: var(--muted); }
 .reading { position: absolute; top: 12px; display: grid; gap: var(--space-half); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--round); background: var(--glass); font-size: var(--text-small); pointer-events: none; white-space: nowrap; }
 
