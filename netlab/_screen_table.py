@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -50,6 +51,7 @@ _SUMMARY_LABELS = {
     "mean_per_run": "mean per run",
     "median": "median",
 }
+_COORDINATE = "coordinate:"
 
 
 def _units_in(rows: Sequence[Object], key: str) -> set[Unit]:
@@ -79,8 +81,8 @@ class Column:
             kind=self.kind,
             unit=next(iter(units)) if len(units) == 1 else None,
             aggregate=self.aggregate,
-            summary_label=None
-            if self.aggregate is None
+            summary_label="max across cases"
+            if self.key == "p99" or (self.pivot and self.key.startswith("p99:"))
             else _SUMMARY_LABELS.get(self.aggregate),
             **(
                 {"groupable": False}
@@ -252,7 +254,14 @@ def _parse_filters(
             )
         else:
             operator, text = op or ("contains", text)
-            if key in {"seed", "case"} and (operator != "contains"):
+            if key.startswith(_COORDINATE):
+                try:
+                    text = json.loads(text)
+                except ValueError:
+                    pass
+                else:
+                    operator = op[0] if op else "eq"
+            elif key in {"seed", "case"} and (operator != "contains"):
                 try:
                     text = int(text)
                 except ValueError as error:
@@ -1058,16 +1067,22 @@ def table_view(
     limit: int = 50,
     format: str = "json",
     load_ref: Object | None = None,
+    include_axes: bool = False,
     load: LoadRun | None = None,
     loads: Loads | None = None,
 ) -> Object | str:
     """Filter, reduce and then page a table of observations in one snapshot.
 
+    With ``include_axes``, give each study coordinate its own column and include
+    the report's question choices and the total count of missing readings.
     ``loads`` gives ``recorded_loads`` by record revision, so that a table of
     recorded link loads needs no record.
     """
     study.verify(snapshot)
     snapshot = study.snapshot
+    selection, choices = (
+        study.observation_selection(selection) if include_axes else (selection, [])
+    )
     axis = study.axis(selection.get("axis"))
     timed = any(
         observation.ref.timed for _, _, _, observation in study.select(selection, axis)
@@ -1117,6 +1132,23 @@ def table_view(
             study, selection, table, split=split, grouped_failures=grouped_failures
         )
     )
+    coordinate_values: dict[str, Object] = {}
+    if include_axes:
+        names = dict.fromkeys(
+            name
+            for coordinates in study.report.get("coordinates", {}).values()
+            for name in coordinates
+        )
+        for row in study.rows:
+            names.update(dict.fromkeys(row.coordinates))
+            coordinate_values[row.row] = {
+                _COORDINATE + name: value for name, value in row.coordinates.items()
+            }
+        # Keep a separate key even when an axis is named like a metric or a row field.
+        coordinates = tuple(Column(_COORDINATE + name, name) for name in names)
+        columns = (*coordinates, *columns)
+        for entry in bases:
+            entry.update(coordinate_values[entry["row"]])
     published_loads = any(row["_has_loads"] for row in bases)
     if load_ref is not None:
         if table != "link_loads" or not isinstance(load_ref, dict):
@@ -1154,7 +1186,10 @@ def table_view(
     elif table == "cost":
         from ._screen_cost import cost_rows
 
-        sources = cost_rows(study, selection)
+        sources = (
+            {**entry, **coordinate_values.get(entry["row"], {})}
+            for entry in cost_rows(study, selection)
+        )
     elif table == "runs" and not grouped_failures:
         sources = _run_rows(bases, study, selection)
     else:
@@ -1241,6 +1276,8 @@ def table_view(
             for entry in rows
         ]
     query = dict(snapshot=snapshot, selection=selection, table=table, filters=pre)
+    if include_axes:
+        query["include_axes"] = True
     if load_ref is not None:
         query["load_ref"] = load_ref
     value = value or next(
@@ -1285,6 +1322,7 @@ def table_view(
                 pivot,
                 value,
                 load_ref,
+                include_axes,
             ]
         ).encode()
     ).hexdigest()
@@ -1348,7 +1386,17 @@ def table_view(
         available_columns=available_columns,
         filters=filters,
         matched=matched_count,
-        missing=missing,
+        missing=missing[:25] if include_axes else missing,
+        **(
+            dict(
+                choices=choices,
+                missing_count=sum(entry.get("cases", 1) for entry in missing),
+                offset=offset,
+                previous=f"{tag}:{max(0, offset - limit)}" if offset else None,
+            )
+            if include_axes
+            else {}
+        ),
         **(
             {"message": "No link loads were recorded for the selected cases."}
             if table == "link_loads" and not available

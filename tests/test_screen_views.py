@@ -402,6 +402,34 @@ def test_csv_exports_decimal_half_with_units_and_json_preserves_the_fraction(tmp
     assert healthy_csv["lost (Gb/s)"] == "5"
 
 
+def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+    point = {"loss": "east", "seed": 11}
+    other = {"loss": "west", "seed": "11"}
+    study = ScreenStudy.from_rows(
+        [replace(row, coordinates=point), replace(row, row="other", coordinates=other)],
+        expected=[row.row, "other", "missing"],
+        report={"coordinates": {row.row: point, "other": other, "missing": point}},
+    )
+    options = dict(include_axes=True, selection=selection, table="cases")
+    filters = [{"key": "coordinate:seed", "text": "=11"}]
+    sort = [{"key": "loss", "order": "desc"}]
+    page = table_view(study, **options, filters=filters, sort=sort, limit=1)
+    assert (page["matched"], page["available"], page["missing_count"]) == (2, 4, 1)
+    second = table_view(study, **options, filters=filters, sort=sort, limit=1, cursor=page["next"])
+    assert page["offset"] == 0 and second["offset"] == 1 and second["previous"]
+    exported = list(csv.DictReader(StringIO(table_view(study, **options, filters=filters, sort=sort, format="csv"))))
+    for data, exported_row in zip([*page["rows"], *second["rows"]], exported, strict=True):
+        assert data["coordinate:loss"] == exported_row["coordinate:loss"] == "east"
+        assert data["coordinate:seed"] == 11
+        assert data["loss"]["approx"] == float(exported_row["loss (Gb/s)"])
+    grouped = table_view(study, **options, group_by=["coordinate:loss"], pivot="coordinate:seed", value="p99")
+    measures = [column for column in grouped["columns"] if column["kind"] == "metric"]
+    assert {column["summary_label"] for column in measures} == {"max across cases"}
+    assert {type(column["pivot"]["value"]) for column in measures} == {int, str}
+
+
 def test_case_sentence_rounds_without_changing_loss_amounts():
     from netlab._screen_case import _static_losses
 
