@@ -68,14 +68,15 @@ export function mount(host, app) {
   }
 
   async function read(scope) {
-    const answer = await scope.visit.request(endpoint, scope.body);
+    const { visit } = scope;
+    const answer = await visit.request(endpoint, scope.body);
     scope.answer = answer;
     host.dataset.record = scope.state.record;
     draw(scope, answer);
     if (answer.progress.running && !scope.state.snapshot) {
       timer = setTimeout(async () => {
         if (!active(scope)) return;
-        try { await scope.visit(read(scope)); }
+        try { await visit(read(scope)); }
         catch (error) { if (active(scope)) problem(scope, error); }
         finally { if (active(scope)) app.refresh(); }
       }, 650);

@@ -1,5 +1,5 @@
 .tables { padding: var(--space-4) var(--space-8) var(--space-6); }
-.tables-content { min-inline-size: 0; }
+.tables-content { contain: inline-size; }
 .tables-heading { display: grid; justify-items: start; }
 .tables-tabs { margin-block-end: var(--space-3); }
 .tables-controls, .tables-filter, .tables-paging, .tables-count {

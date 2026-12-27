@@ -12,8 +12,13 @@ const page = id => new URL(`../../../netlab_ui/static/next/pages/${id}/page.js`,
 // The little of a document that a page draws with.
 class Node {
   constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, listeners: {} }); }
+  get ownerDocument() { return globalThis.document; }
+  contains(node) { return this.children.includes(node); }
   setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
   append(...nodes) { this.children.push(...nodes); }
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
   replaceChildren(...nodes) { this.children = nodes; }
   addEventListener(name, run) { this.listeners[name] = run; }
   matches() { return true; }
@@ -22,22 +27,31 @@ class Node {
 globalThis.document = { createElement: tag => new Node(tag) };
 
 /** A project of two models and two records whose answers come when the test lets them. */
-function workspace() {
-  const names = ["A.yaml", "B.yaml", "A.run.json", "B.run.json"], waiting = [], said = [];
-  const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? "run" : "model" }));
+function workspace(results = "run") {
+  const names = ["A.yaml", "B.yaml", `A.${results}.json`, `B.${results}.json`], waiting = [], said = [];
+  const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? results : "model" }));
   const project = rows => ({ files: inventory, inventory, examples: [], rows });
-  const request = (path, { id }) => new Promise(resolve => waiting.push(() =>
-    resolve(path === "/source" ? { text: `text of ${names[id]}`, revision: id } : project([{ name: names[id], status: "completed" }]))));
+  const request = (path, { id, plan }) => new Promise(resolve => waiting.push(() => {
+    if (path === "/screens/table") resolve(table(names[plan]));
+    else if (path === "/source") resolve({ text: `text of ${names[id]}`, revision: id });
+    else resolve(project([{ name: names[id], status: "completed" }]));
+  }));
   const draft = createDraft(), files = createFiles({ request }, project([]));
   const app = { request, files, draft, state: {}, href: () => "#", move: (...all) => said.push(all), open: (...all) => said.push(all), say: one => said.push(one), refresh() {}, leaving: run => run(), help() {} };
   return { app, waiting, said, visit: () => createVisit(request) };
 }
+const table = label => ({
+  table: "cases", tables: [{ key: "cases", label, available: true }],
+  columns: [], available_columns: [], rows: [], group_by: [], sort: [], filters: [],
+  selection: {}, choices: [], available: 0, matched: 0, progress: { running: false },
+});
 const settled = () => new Promise(done => setTimeout(done, 5));
 
 for (const { id, section } of pages) {
   test(`${id}: the answer about A comes after the person has asked for B`, async () => {
-    const { app, waiting, said, visit } = workspace(), { mount } = await import(page(id)), host = new Node("section");
-    const { show } = mount(host, app), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : "run.json";
+    const results = id === "tables" ? "plan" : "run";
+    const { app, waiting, said, visit } = workspace(results), { mount } = await import(page(id)), host = new Node("section");
+    const { show } = mount(host, app), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : `${results}.json`;
     const first = visit(), second = visit();
     const gone = assert.rejects(first(show({ [key]: `A.${end}` }, first)), { name: "AbortError" });
     await settled();
@@ -51,12 +65,41 @@ for (const { id, section } of pages) {
     await settled();
     assert.deepEqual([JSON.stringify(host), app.draft.file, app.draft.text, files(app), said], [before, null, "", [], []]);
     waiting.shift()();
+    if (id === "tables") {
+      await settled();
+      assert.equal(waiting.length, 1, "the page has asked for the table of B");
+      waiting.shift()();
+    }
     await shown;
-    assert.equal(section === "model" ? app.draft.text : files(app)[0], section === "model" ? "text of B.yaml" : "B.run.json");
+    assert.equal(section === "model" ? app.draft.text : files(app)[0], section === "model" ? "text of B.yaml" : `B.${end}`);
     assert.ok(!JSON.stringify(host).includes(`A.${end}`));
   });
 }
 const files = app => app.files.project.rows.map(row => row.name);
+
+test("tables: an old query cannot replace the table of the current plan", async () => {
+  const { app, waiting, said, visit } = workspace("plan"), { mount } = await import(page("tables")), host = new Node("section");
+  const { show, actions } = mount(host, app), first = visit(), second = visit();
+  const gone = assert.rejects(first(show({ record: "A.plan.json" }, first)), { name: "AbortError" });
+  await settled();
+  waiting.shift()();
+  await settled();
+  assert.equal(waiting.length, 1, "A is waiting for its table");
+  const answerA = waiting.shift();
+  first.end();
+  const shown = second(show({ record: "B.plan.json" }, second));
+  await settled();
+  waiting.shift()();
+  await settled();
+  waiting.shift()();
+  await shown;
+  assert.match(host.textContent, /B\.plan\.json/);
+  assert.equal(actions()[0].disabled, false);
+  const before = JSON.stringify(host);
+  answerA();
+  await gone;
+  assert.deepEqual([JSON.stringify(host), files(app), said], [before, ["B.plan.json"], []]);
+});
 
 test("whatever a page waits for goes through its visit", () => {
   for (const { id } of pages) {
