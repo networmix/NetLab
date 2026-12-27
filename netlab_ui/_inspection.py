@@ -283,7 +283,7 @@ def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
     model, _ = _draft(job, inputs, text, row, **limits)
     own = None if jobs is None else jobs[row]
     about = {
-        "study": own is not None and own._study is not None,
+        "study": own is not None,
         "row": row,
         "missing": None,
     }
