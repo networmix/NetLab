@@ -418,7 +418,8 @@ def test_one_record_offers_its_questions(tmp_path):
     jobs, _ = linked_study(tmp_path / "study", rates=(10,))
     model = json.loads(json.dumps(jobs[0].model))
     model["failures"]["none"] = {"links": "x", "any": 1}
-    model["questions"]["other"] = {**model["questions"]["placed"], "failures": "none"}
+    placed = model["questions"]["placed"]
+    model["questions"] = {"placed": placed, "other": {**placed, "failures": "none"}}
     job = ModelJob("row", model, tmp_path / "row.run.json", workers=1)
     run_jobs([job])
     study = ScreenStudy.from_summaries([screen_summary(read_run(job.output))])
@@ -435,6 +436,34 @@ def test_one_record_offers_its_questions(tmp_path):
         assert {key: query[key] for key in asked} == asked
     with pytest.raises(ValueError, match="no such question"):
         variants_view(study, question="placed", failures="none")
+
+
+def test_a_question_over_drawn_demand_stands_beside_one_under_failures(tmp_path):
+    jobs, _ = linked_study(tmp_path / "study", rates=(10,))
+    model = json.loads(json.dumps(jobs[0].model))
+    scale = {"mean": 1, "distribution": "lognormal", "sigma": 0.25}
+    model["rules"] = [{"demands": "**", "set": {"scale": scale}}]
+    model["domains"]["wan"]["forwarding"]["traffic_matrix"] = "measured"
+    drawn = {"type": "placement", "demands": "**", "iterations": 19, "seed": 2}
+    model["questions"] = {"plain": drawn, "both": {**drawn, "failures": "f"}}
+    job = ModelJob("row", model, tmp_path / "row.run.json", workers=1)
+    record = run_jobs([job])["row"]
+    study = ScreenStudy.from_summaries([screen_summary(read_run(job.output))])
+    view = variants_view(study)
+    assert view["question"] == "both"
+    assert view["questions"] == [
+        {"question": "both", "study": "f"},
+        {"question": "plain", "study": None},
+    ]
+    plain = variants_view(study, question="plain")
+    assert (plain["question"], plain["study"]) == ("plain", None)
+    # A link can ask before the record is read.
+    unread = ScreenStudy.from_summaries([], expected=("row",), running=True)
+    assert variants_view(unread, question="plain")["question"] == "plain"
+    (row,) = plain["draw_losses"]["rows"]
+    cases = record["plain"].static_studies[0].judged_cases
+    lost = sum(case.delivered["d"] != case.offered["d"] for case in cases)
+    assert _exact(row["classes"][0]["cells"]["losing"]["value"]) == F(lost, 19)
 
 
 def _recalled(solved, variants, axis=None):

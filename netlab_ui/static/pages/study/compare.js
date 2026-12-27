@@ -93,7 +93,8 @@ export function comparison(answer, { wide, chosen, every, choose }) {
 }
 
 /** Why the numbers of the other run stand beside these without a difference. */
-export function apart({ metrics, other }) {
+export function apart({ metrics, seeds, other }, { seed, versus }) {
+  if (other && seed && !other.seeds.some(one => one.key === seed)) return element("p", { class: "note" }, text.noSeed(seeds.find(one => one.key === seed).value, versus));
   const shown = new Set(metrics.filter(has).map(one => one.metric));
   const reasons = new Set((other?.metrics ?? []).filter(one => shown.has(one.metric)).flatMap(one => one.reason ? [one.reason] : one.variants.map(each => each.reason)).filter(Boolean));
   return reasons.size ? element("p", { class: "note" }, `${text.apart}: ${[...reasons].join("; ")}`) : "";

@@ -188,12 +188,16 @@ test("cases without a failure say that nothing failed, not that they keep the li
 test("the reasons for no difference are those of the metrics on the page", () => {
   const metrics = [metric("shown", [point("r1", true)]), metric("hidden", [point("r1", false, "x")])];
   const other = { metrics: [metric("shown", []), metric("hidden", [])].map((one, i) => ({ ...one, variants: [{ reason: `reason ${i}` }, { reason: `reason ${i}` }] })) };
-  assert.equal(apart({ metrics, other }).textContent, "No difference from the other run: reason 0");
-  assert.equal(apart({ metrics, other: null }), "");
+  assert.equal(apart({ metrics, other }, {}).textContent, "No difference from the other run: reason 0");
+  assert.equal(apart({ metrics, other: null }, {}), "");
+  // A seed that the other run lacks is the reason for all of them.
+  const seeds = [{ key: "7", value: 7 }], chosen = { seed: "7", versus: "other/plan.json" };
+  assert.equal(apart({ metrics, seeds, other: { ...other, seeds: [] } }, chosen).textContent, "No seed 7 in other/plan.json");
+  assert.equal(apart({ metrics, seeds, other: { ...other, seeds } }, chosen).textContent, "No difference from the other run: reason 0");
 });
 
 test("a tab stands only where the answer has something for it", () => {
-  const none = { sources: [], draw_losses: null, bottleneck: null, extra_capacity: null, cost: null };
+  const none = { sources: [], draw_losses: null, bottleneck: null, extra_capacity: null, cost: null, questions: [] };
   assert.deepEqual(parts(none).map(one => one.id), ["overview"]);
   assert.deepEqual(parts({ ...none, draw_losses: {}, bottleneck: {}, cost: {} }).map(one => one.id), ["overview", "loss", "growth", "equipment"]);
 });

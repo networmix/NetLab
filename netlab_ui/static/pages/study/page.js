@@ -32,7 +32,7 @@ export const tableOf = ({ question, failures, seed }) => question || seed
 
 /** A tab stands only where the answer has something for it. */
 export const parts = answer => Object.entries(text.tabs).map(([id, label]) => ({ id, label })).filter(({ id }) =>
-  ({ overview: true, distribution: answer.question, loss: answer.sources.length || answer.draw_losses, growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost })[id]);
+  ({ overview: true, distribution: answer.question, loss: answer.sources.length || answer.draw_losses || answer.questions.length > 1, growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost })[id]);
 
 export function mount(host, app) {
   let drawn = null, followed = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
@@ -80,8 +80,9 @@ export function mount(host, app) {
       host.replaceChildren(...title, recordNotice(app, notice));
       return;
     }
-    const plan_revision = visit.record.kind === "plan" ? visit.record.revision : undefined;
-    const query = { ...asked(state), plan_revision };
+    // A record without a plan is a study of its own, whatever else was opened before.
+    const { id, kind, revision } = visit.record, target = kind === "plan" ? { plan_revision: revision } : { record: id };
+    const query = { ...asked(state), ...target };
     const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
     const before = drawn?.state.record === state.record ? null : drawn?.answer;  // The same study, before its plan stood.
@@ -99,7 +100,7 @@ export function mount(host, app) {
       if (!behind(before, answer)) draw({ key, state, title, files, answer, waiting: Boolean(beside) });
     }
     if (waited && followPlan(state, (await visit.request("/results", {})).files)) return;
-    if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), plan_revision }) });
+    if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), ...target }) });
     if (!beside) return;
     try {
       answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: state.versus_revision });
@@ -154,7 +155,7 @@ export function mount(host, app) {
       const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.6)), beside = room - needed >= 360, table = beside ? needed : room;
       const all = button(every ? text.fewer : text.more, () => app.move({ metrics: every ? null : "all" }), { class: "quiet", "data-action": "metrics" });
       const compared = comparison(answer, { wide: least(variants) <= room, chosen, every, choose: one => app.move({ variant: written(one.variant) }) });
-      const parts = element("div", { class: "overview" }, element("div", {}, answer.metrics.length ? "" : element("p", { class: "note" }, text.noMetrics), apart(answer), compared, answer.metrics.length ? all : ""), curve(beside ? room - table - 32 : room));
+      const parts = element("div", { class: "overview" }, element("div", {}, answer.metrics.length ? "" : element("p", { class: "note" }, text.noMetrics), apart(answer, state), compared, answer.metrics.length ? all : ""), curve(beside ? room - table - 32 : room));
       if (beside) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       return [parts, leftOut(answer)];
     }
@@ -186,6 +187,7 @@ export function mount(host, app) {
     }
 
     function loss() {
+      if (!answer.sources.length && !answer.draw_losses) return [element("p", { class: "note" }, text.loss.noAnswer(answer.question))];
       return [choiceOf(variants, chosen), sources(answer, chosen, link, () => app.move({ failed: "all" })), often(answer)];
     }
   }

@@ -1341,7 +1341,8 @@ that the study can show, and `question` with its `failures` chooses one of them.
 them it is the placement of the plan, or the first of the list if the study names no
 metrics. The metrics, the offered loads and the added capacity stay those of the plan.
 `seeds` lists the seeds of the plan, each with a `key`, and `seed_keys` keeps the rows
-with these seeds in every part of the answer, also in `other`.
+with these seeds in every part of the answer, also in `other`, which has `seeds` of its
+own.
 
 `table_view` answers a table request and `case_screen_view` a case request, and an
 answer of Study has ready requests for both. The two functions take a `load` function

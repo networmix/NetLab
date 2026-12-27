@@ -5,11 +5,14 @@ from threading import Event
 from time import sleep
 
 import pytest
+import yaml
 
-from netlab import _screen_cache, write_plan
+from netlab import ModelJob, _screen_cache, write_plan
+from netlab.jobs import _publish, _run_job
 from netlab_ui import workspace as workspace_module
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_variants import linked_study
+from tests.test_screen_views import STATIC
 
 
 @pytest.fixture(autouse=True)
@@ -381,3 +384,29 @@ def test_a_run_of_no_project_file_is_refused(project):
     workspace.open_file({"id": files["first/study.plan.json"]})
     with pytest.raises(WorkspaceError):
         ready(workspace, {"other": "nothing"})
+
+
+def test_a_record_of_its_own_stays_a_study_of_one(project):
+    root, workspace = project
+    other = root / "alone" / "other.run.json"
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    job = ModelJob("other", doc, other, workers=1)
+    _publish(job, _run_job(job))
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    names = {"alone/copy.run.json": None, "alone/other.run.json": None}
+    # There and back, without another start of the server.
+    for name in (*names, *names):
+        workspace.open_file({"id": files[name]})
+        request = {"record": files[name]}
+        answer = ready(workspace, request)
+        assert answer["progress"]["total"] == 1
+        (variant,) = answer["variants"]
+        assert [row["record"] for row in variant["rows"]] == [name]
+        names[name] = names[name] or answer["snapshot"]
+        assert answer["snapshot"] == names[name]
+        cases = workspace.screen_study(
+            {**request, "selection": {"question": answer["question"]}}
+        )
+        assert cases["snapshot"] == answer["snapshot"]
+    assert len(set(names.values())) == 2

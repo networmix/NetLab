@@ -1408,7 +1408,7 @@ class Workspace:
             reply = self._screen_failure_page(request, state)
         else:
             summaries = state.summaries.values()
-            if record is not None:
+            if record is not None and action == "table":
                 request = {"include_axes": True, **request}
             if request.get("table") != "demands":
                 summaries = ({**row, "demand_readings": None} for row in summaries)
@@ -2065,7 +2065,25 @@ class Workspace:
         return changes
 
     def screen_study(self, body: object) -> dict:
-        return self._screen_view("study", body)
+        return self._study_screen("study", body)
+
+    def _study_screen(self, action: str, body: object) -> dict:
+        """Answer about the open study, or about the one ``record`` that is named.
+
+        A record of the current run stands for the whole run until its plan does.
+        """
+        if not isinstance(body, dict) or "record" not in body:
+            return self._screen_view(action, body)
+        request = body.copy()
+        key = _text(request.pop("record"))
+        with self._changed, self._progress:
+            path = self._entry(key, "run").relative
+            whole = not self._screen_opened and any(
+                row in self._rows and self._rows[row].path == path
+                for row in self._job_rows()
+            )
+        record = None if whole else (path, None)
+        return self._screen_view(action, request, record=record)
 
     def screen_run(
         self, body: object, *, abandoned: Callable[[], bool] | None = None
@@ -2118,7 +2136,7 @@ class Workspace:
             )
 
     def screen_variants(self, body: object) -> dict:
-        return self._screen_view("variants", body)
+        return self._study_screen("variants", body)
 
     def screen_table(
         self, body: object, *, abandoned: Callable[[], bool] | None = None

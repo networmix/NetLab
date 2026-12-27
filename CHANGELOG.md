@@ -171,7 +171,9 @@ edits, each run is saved to a new directory, and time questions with
 - **One seed and one question of a study**: Study can show the runs of one seed on every
   tab, and Distribution draws the single seeds as thin lines. If a study or a single
   record answers several questions, Distribution and Loss show the chosen one. Before, a
-  record with two placement questions showed neither. In Python these are `seed_keys`,
+  record with two placement questions showed neither. A question over drawn demand can
+  be chosen beside one under failures, and Study of a single record no longer adds the
+  records opened before it. In Python these are `seed_keys`,
   `question` and `failures` of `variants_view`.
 - **Limits on the Study screen**: a limit speaks of draws only where failures or demand were
   drawn, and of cases elsewhere. Before, it said `Draws delivering < 90%` everywhere.

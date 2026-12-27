@@ -606,6 +606,7 @@ def _other_run(
         "snapshot": other.snapshot,
         "title": screen_title(report, report.get("placement"), other.expected),
         "progress": other.progress,
+        "seeds": _seeds(other, axis),
         "metrics": _beside(metrics, _metrics(other, groups, keys, axis, None), pairs),
         "availability": [
             {"variant": variant, **beside[found]}
@@ -618,7 +619,7 @@ def _other_run(
 def _questions(study: ScreenStudy) -> list[Object]:
     """The questions whose cases can be read together, with the failures they are asked under.
 
-    Questions without failures count only if no other has any.
+    Those under failures come first, as the first stands where no other is chosen.
     """
     asked = dict.fromkeys(
         (entry.ref.question, entry.study)
@@ -626,11 +627,23 @@ def _questions(study: ScreenStudy) -> list[Object]:
         for entry in row.observations
         if not entry.ref.timed
     )
-    under_failures = [pair for pair in asked if pair[1] is not None]
     return [
         {"question": question, "study": failures}
-        for question, failures in under_failures or asked
+        for question, failures in sorted(asked, key=lambda pair: pair[1] is None)
     ]
+
+
+def _seeds(study: ScreenStudy, axis: str | None) -> list[Object]:
+    """The seeds of the plan, also of the rows that have no record yet."""
+    from ._screen_study import _key
+    from .views import _coordinate
+
+    seeds = {
+        _key(coordinates["seed"]): coordinates["seed"]
+        for _, _, coordinates, _, _ in study.selected_rows({}, axis)
+        if "seed" in coordinates
+    }
+    return [{**_coordinate(seed), "key": key} for key, seed in seeds.items()]
 
 
 def variants_view(
@@ -700,12 +713,6 @@ def variants_view(
     }
     selection = dict(rows_asked)
     groups, keys, addresses = _planned(study, selection, axis)
-    # The seeds of the plan, also of the rows that have no record yet.
-    planned_seeds = {
-        _key(coordinates["seed"]): coordinates["seed"]
-        for _, _, coordinates, _, _ in study.selected_rows({}, axis)
-        if "seed" in coordinates
-    }
     if seed_keys and not groups:
         raise ValueError("The study has no row with these seeds")
     base: _Key | None = None
@@ -745,7 +752,8 @@ def variants_view(
     planned = {**selection, **{k: v for k, v in chosen.items() if v is not None}}
     if question is not None:
         chosen = {"question": question, "study": failures}
-        if chosen not in questions:
+        # A record that is still to be read can have it.
+        if chosen not in questions and not study.running:
             raise ValueError("The study has no such question under these failures")
     selection.update({k: v for k, v in chosen.items() if v is not None})
     ready = {row.row: row for row in study.rows}
@@ -833,9 +841,7 @@ def variants_view(
             {**item, "values": [_coordinate(value) for value in item["values"]]}
             for item in study.axes
         ],
-        "seeds": [
-            {**_coordinate(seed), "key": key} for key, seed in planned_seeds.items()
-        ],
+        "seeds": _seeds(study, axis),
         "axis": axis,
         "point_label": points.label,
         "point_count": points.total,
