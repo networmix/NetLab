@@ -18,7 +18,7 @@ A case is the network with some elements down, or with none.
 
 # Simulating a failure {case_simulate}
 Simulate adds a question over time about this failure to the model and runs it.
-1. If the model lacks a time of the simulation, enter it. The note at each value says whether it is an example, from the model or entered by you. A value that you leave as it is stays as it is written in the model.
+1. If the model lacks a time of the simulation, enter it. A value without a note is an example. A note says that the value is from the model or that you have entered it. A value that you leave as it is stays as it is written in the model.
 2. Look at the changes to the model. The dialog lists every line that the file will lose or get.
 3. Choose Save and simulate. It is possible as soon as the simulator has accepted the question.
 - Undo restores the file. During a run it waits for the end of the run.
