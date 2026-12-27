@@ -165,7 +165,7 @@ recipe:
   - wiring: {pop: $pop}
   - equipment:
       platforms: {cor: Router, core: Router, leaf: Router, spine: Router}
-      unused: allow
+      unused_names: allow
 study: {vars: {pop: [single_router, clos_l16_s4]}}
 """,
         encoding="utf-8",
@@ -225,14 +225,14 @@ recipe:
 
     source.write_text(
         source.read_text().replace("sizing: {}", "sizing: {split_over_pops: $split}")
-        + "study: {vars: {split: [even, by_metric]}}\n"
+        + "study: {vars: {split: [even, ecmp]}}\n"
     )
     main(["run", str(source), "--output-dir", str(tmp_path / "out")])
     found = {}
     for run in map(read_run, (tmp_path / "out").rglob("*.run.json")):
         steps = run_view(run, detail=True)["provenance"]["build"]["steps"]
         found[run.coordinates["split"]] = steps[0]["assumptions"]
-    assert found == {s: {"split_over_pops": s} for s in ("even", "by_metric")}
+    assert found == {s: {"split_over_pops": s} for s in ("even", "ecmp")}
 
 
 def test_preview_build_and_case_inspection_share_checked_values(tmp_path):
