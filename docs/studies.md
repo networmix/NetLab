@@ -257,11 +257,12 @@ plan declares, and the result can draw a conclusion.
 
 If the jobs ran without a report, use `compare(batch.plan, batch, report=report)` with
 all rows of the plan, including refused ones. This comparison is descriptive. It
-computes the claims, but nothing shows that they were chosen before the run, so each has
-`post_hoc: True` and a tested claim has the conclusion `descriptive`. The records are
-checked against the jobs, but not against a receipt of their publication, so use this
-form only for records whose origin you trust. For records from someone else use a [study
-plan](study_plan.md) and a digest of it that you kept separately.
+computes the claims, but nothing shows that they were chosen before the run. Each has
+`post_hoc: True`, the conclusion `descriptive` and an estimate without an interval or a
+`p`. The records are checked against the jobs, but not against a receipt of their
+publication, so use this form only for records whose origin you trust. For records from
+someone else use a [study plan](study_plan.md) and a digest of it that you kept
+separately.
 
 The rows of a study plan can also be compared in a way that it did not declare, for
 example with another baseline:
@@ -345,10 +346,10 @@ as `delivered` or `bac.bw_at_90`, with a list of `variants`, the baseline first:
   `log_ratio` the geometric mean of the ratios. This is not the difference of the
   medians. If one variant gives 1, 1 and 7 and the baseline 2, 2 and 2, the medians
   differ by -1 and the pairs by +1 on average.
-- An effect has the limits `ci_low` and `ci_high` only if the report states a
-  `significance` and every planned pair is usable. Otherwise `pairs` counts the usable
-  ones and `unusable` says why the others are not. An effect without a claim of the plan
-  is `post_hoc`, and its interval is not adjusted for the number of comparisons.
+- An effect has the limits `ci_low` and `ci_high` and a `p` only if a claim of the plan
+  names it and every planned pair is usable. `pairs` counts the usable ones, and
+  `unusable` says why the others are not. An effect without a claim is `post_hoc`: it was
+  chosen among many after the run, and a test of it would not hold.
 
 `catalog(metrics, bw_levels=...)` in `netlab.metrics.catalog` lists the scalar readings
 with their labels, which direction is `better`, the `normalization` of an effect without

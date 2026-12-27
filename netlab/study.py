@@ -1584,7 +1584,8 @@ def compare(
     records that were run for exactly its readings and metric versions. Another
     ``report`` for its rows, such as one with another baseline, and ordinary rows
     give a descriptive comparison: ``report`` can name any metric that the records
-    have, and each claim is marked ``post_hoc`` instead of concluded.
+    have, and each claim is marked ``post_hoc``. It has its estimate, without an
+    interval, a p-value or a conclusion.
 
     ``metrics`` of the result sets the variants side by side. For each scalar reading
     it has the median of each variant over the points that every variant measured,
@@ -1771,7 +1772,12 @@ def _compare(
             if not formal:
                 result["post_hoc"] = True
                 if result["status"] == "tested":
-                    result["conclusion"] = "descriptive"
+                    # A test holds for a claim that was chosen before the results.
+                    result.update(
+                        status="not tested",
+                        conclusion="descriptive",
+                        **dict.fromkeys(("ci_low", "ci_high", "t_stat", "p", "p_adj")),
+                    )
     _check_comparison_cancelled(cancel)
     declared = {}
     for name, claim in report.get("claims", {}).items():

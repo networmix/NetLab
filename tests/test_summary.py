@@ -508,11 +508,15 @@ def test_a_claim_without_a_saved_plan_is_descriptive(tmp_path):
     }
     result = netlab.compare(jobs, batch, report=after)
     claim = result["claims"]["gain"]
-    assert claim["estimate"] == pytest.approx(0.3) and claim["p"] < 0.001
+    assert claim["estimate"] == pytest.approx(0.3)
+    # The spread would pass a test, but a test of a chosen effect does not hold.
+    tested = ("ci_low", "ci_high", "t_stat", "p", "p_adj")
+    assert [claim[name] for name in tested] == [None] * 5
     assert (claim["post_hoc"], claim["conclusion"]) == (True, "descriptive")
     view = summary_view(result, rows=jobs, report=after)["claims"]["gain"]
     assert (view["post_hoc"], view["conclusion"]) == (True, "descriptive")
     assert "+0.3" in view["text"] and "difference shown" not in view["text"]
+    assert "interval" not in view["text"] and "adjusted p" not in view["text"]
     assert "post hoc: no study plan declared it before the run" in view["text"]
 
 

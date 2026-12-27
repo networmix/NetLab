@@ -1811,8 +1811,12 @@ def test_claims_use_full_pair_grid_and_named_holm_family(tmp_path):
     by_metric = netlab.compare(
         rows, records, report={**report, "family": "per_metric"}
     )["claims"]
-    assert by_metric["difference"]["p_adj"] == pytest.approx(3 * diff["p"])
-    # Another family than the declared one gives numbers, not a conclusion.
+    # Another family than the declared one gives estimates, not a test.
+    assert by_metric["difference"]["estimate"] == diff["estimate"]
+    assert (by_metric["difference"]["p"], by_metric["difference"]["p_adj"]) == (
+        None,
+        None,
+    )
     assert by_metric["difference"]["conclusion"] == "descriptive"
     assert by_metric["difference"]["post_hoc"] and "post_hoc" not in diff
     assert comparison["par"]["p"] < 0.05 < comparison["narrow"]["p"]

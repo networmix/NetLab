@@ -182,6 +182,41 @@ def test_another_baseline_after_the_run_is_descriptive(tmp_path):
     assert late["claims"]["more"]["post_hoc"] is True
 
 
+def test_only_an_effect_declared_before_the_run_is_tested():
+    # A plan declares b against a. The pairs of c vary as little, so it would pass too.
+    rows = [
+        ({"design": name, "seed": seed}, amount)
+        for name, amounts in (("a", (10, 20)), ("b", (12, 25)), ("c", (13, 27)))
+        for seed, amount in enumerate(amounts)
+    ]
+    metric = _compared(rows, "a", 0.05, [("b", "log_ratio")])
+    _, declared, chosen = (item.get("effect") for item in metric["variants"])
+    assert (declared["post_hoc"], chosen["post_hoc"]) == (False, True)
+    assert None not in (declared["ci_low"], declared["ci_high"], declared["p"])
+    assert (chosen["ci_low"], chosen["ci_high"], chosen["p"]) == (None, None, None)
+    assert chosen["estimate"] == pytest.approx((1.3 * 1.35) ** 0.5)
+
+
+@pytest.mark.parametrize(
+    ("drawn", "note"), [(False, "median by probability"), (True, "median by draws")]
+)
+def test_the_p99_of_study_says_how_the_cases_count(tmp_path, drawn, note):
+    modes = [{"weight": 1, "failures": [{"links": link}]} for link in ("bd", "ac")]
+    question = {"type": "placement", "demands": "**", "failures": ["trial"]}
+    if drawn:
+        question |= {"iterations": 8, "seed": 1}
+    document = _stretch_diamond(
+        failures={"trial": {"modes": modes}}, questions={"placed": question}
+    )
+    job = _stretch_row(tmp_path, _stretch_report(failure_study="trial"), document)
+    run_jobs([job])
+    view = study_view(ScreenStudy.from_runs([read_run(job.output)]), selection={})
+    (metric,) = [item for item in view["metrics"] if item["key"] == "p99"]
+    assert metric["note"] == note
+    # Beside another kind of weight a column has the same words.
+    assert list(metric["notes_by_weight_kind"].values()) == [note]
+
+
 def test_study_and_compare_have_one_p99(tmp_path):
     # Chances 1/4 healthy with a p99 of 3/2, 1/2 with 3/2 and 1/4 with 1. The median
     # is 3/2, and the mean would be 11/8.

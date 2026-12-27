@@ -156,6 +156,9 @@ edits, each run is saved to a new directory, and time questions with
   another baseline, and marks the result `post_hoc`. `netlab.metrics.catalog` lists the
   readings with their labels and the direction that is better. See [Read the
   result](docs/studies.md#read-the-result).
+- **Tests only for declared effects**: **BREAKING** an effect or a claim that no plan
+  declared before the run has its estimate, without an interval or a `p`. A ratio in the
+  table of **Study** has no interval either. The claims below the table keep theirs.
 - **Where the traffic is lost**: `losses` in Python divides the loss of a placement
   study among the failed elements, the failure rules, the demands, the reasons, the ends
   of the traffic or their AS numbers. Everything that takes part has the whole loss, with

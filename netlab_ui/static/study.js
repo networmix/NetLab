@@ -11,8 +11,8 @@ import { absent, distinctTexts, nameText, quantityText, unitText } from "./quant
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const weights = {
-  occurrences: { share: "Share of draws", many: "draws", mean: "by draws", display: "number" },
-  chance: { share: "Probability", many: "of the probability", mean: "by probability", display: "percent" },
+  occurrences: { share: "Share of draws", many: "draws", display: "number" },
+  chance: { share: "Probability", many: "of the probability", display: "percent" },
 };
 // Beyond this many variants the breakdown keeps the baseline and the selected one.
 const sideBySide = 5;
@@ -176,7 +176,7 @@ export function mount(outlet, context) {
       const apart = metric.distribution && kinds.length > 1 ? kinds : [undefined];
       for (const kind of apart) {
         add({ key: kind ? `${metric.key}:${kind}` : metric.key, label: metric.label,
-          note: [metric.note, kind && (weights[kind]?.mean ?? kind), unitText(metric.unit)].filter(Boolean).join(", "),
+          note: [kind ? metric.notes_by_weight_kind[kind] : metric.note, unitText(metric.unit)].filter(Boolean).join(", "),
           display: metric.display }, { metric: metric.distribution ?? metric.key }, shown === (metric.distribution ?? metric.key),
         item => (kind ? item.values_by_weight_kind[kind] : item.values)?.[metric.key] ?? {});
       }

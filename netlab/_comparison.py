@@ -25,10 +25,13 @@ def _effect(
     values: Mapping[str, SeedValue],
     normalization: Normalization,
     significance: float | None,
+    *,
+    declared: bool,
 ) -> dict[str, Any]:
     """Estimate the effect of one variant on the baseline over its usable pairs.
 
-    Without every planned pair there is an estimate and no interval.
+    Only an effect ``declared`` before the run, with every planned pair, has an
+    interval and a p-value.
     """
     from .metrics.paired import paired_comparison, paired_effect
 
@@ -67,7 +70,7 @@ def _effect(
             normalization=normalization,
             alpha=0.5 if significance is None else significance,
         )
-        tested = significance is not None and not reasons
+        tested = declared and significance is not None and not reasons
         result.update(
             {
                 field: found[field]
@@ -168,12 +171,18 @@ def compared_metrics(
                 claim, normalization = declared.get(
                     (name, variant), (None, facts.normalization)
                 )
+                post_hoc = claim is None or late or not formal
                 entry["effect"] = {
                     **_effect(
-                        name, paired[variant], values, normalization, significance
+                        name,
+                        paired[variant],
+                        values,
+                        normalization,
+                        significance,
+                        declared=not post_hoc,
                     ),
                     "claim": claim,
-                    "post_hoc": claim is None or late or not formal,
+                    "post_hoc": post_hoc,
                 }
             variants.append(entry)
         result.append(
