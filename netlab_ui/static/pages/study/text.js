@@ -92,7 +92,7 @@ export const text = {
       capex_per_added_limit: unit => unit ? `Added cost per added ${unit}` : "Added cost per added unit of rate" }, },
   equipment: { cost: "Cost", power: "Power", part: "Part", quantity: "Count", shown: "What to show",
     totalPower: "Total power", pricePerDelivery: "Price per delivered unit", powerPerDelivery: "Power per delivered unit",
-    parts: design => `Parts · ${design}`, at: point => `Parts at ${point}`, details: "Grouped costs", optics: (name, kind) => kind ? `Optics, ${kind} links: ${name}` : `Optics, ${name}`,
+    run: name => `Run ${name}`, parts: design => `Parts · ${design}`, at: point => `Parts at ${point}`, details: "Grouped costs", optics: (name, kind) => kind ? `Optics, ${kind} links: ${name}` : `Optics, ${name}`,
     unavailable: "This variant has no recorded equipment prices.",
     partsTip: "The total of the run whose parts are shown, which can differ from the median of an even number of runs." },
 };

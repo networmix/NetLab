@@ -59,12 +59,15 @@ _EQUIPMENT = (
 )
 
 
-def _cases(
-    study: ScreenStudy, selection: Object
-) -> tuple[list[Object], dict[tuple[str, str], set[str]]]:
+def _cases(study: ScreenStudy, selection: Object) -> list[Object]:
     groups: dict[str, Object] = {}
-    totals: dict[tuple[str, str], Fraction] = defaultdict(Fraction)
-    runs: dict[tuple[str, str], set[str]] = defaultdict(set)
+    totals: dict[tuple[str, str, str | None], Fraction] = defaultdict(Fraction)
+    runs: dict[tuple[str, str, str | None], set[str]] = defaultdict(set)
+
+    def population(row: Object) -> tuple[str, str, str | None]:
+        timed = "run_index" in row["case_ref"]
+        return _key(row["variant"]), row["weight_kind"], row["row"] if timed else None
+
     for row in _base_rows(
         study,
         selection,
@@ -78,8 +81,9 @@ def _cases(
             continue
         variant = _key(row["variant"])
         kind = row["weight_kind"]
-        totals[variant, kind] += weight
-        runs[variant, kind].add(row["row"])
+        key = population(row)
+        totals[key] += weight
+        runs[key].add(row["row"])
         loss = row["loss_share"]
         if loss.value is None:
             loss = row["lost"]
@@ -138,7 +142,9 @@ def _cases(
 
     for item in groups.values():
         weight = item["weight"]
-        total = Reading(totals[_key(item["variant"]), item["weight_kind"]])
+        key = population(item)
+        total = Reading(totals[key])
+        item["runs"] = len(runs[key])
         if item["weight_kind"] == "occurrences":
             item.update(
                 occurrences=weight, total_occurrences=total, chance=Reading(None)
@@ -149,7 +155,7 @@ def _cases(
                 total_occurrences=Reading(None),
                 chance=Reading(weight.value / total.value),
             )
-    return list(groups.values()), runs
+    return list(groups.values())
 
 
 @dataclass
@@ -341,12 +347,15 @@ def study_table(
         raise ValueError("Use JSON or CSV table format")
     selection, options = study.observation_selection(selection)
     axis = study.axis(selection.get("axis"))
-    case_runs: dict[tuple[str, str], set[str]] = {}
+    timed = False
     if table == "case_summary":
-        rows, case_runs = _cases(study, selection)
+        rows = _cases(study, selection)
         layout, default_order = _CASES, ("loss_share", "desc")
-        if any("run_index" in row["case_ref"] for row in rows):
+        timed = any("run_index" in row["case_ref"] for row in rows)
+        if timed:
             layout += (
+                Column("row", "Run"),
+                Column("seed", "Seed"),
                 Column(
                     "loss_during",
                     "Lost during convergence",
@@ -414,6 +423,10 @@ def study_table(
         fixed_header = table != "equipment_summary"
         if fixed_header:
             axes, coordinates = _csv_coordinates(study, selection, axis)
+            if timed:
+                axes = tuple(
+                    column for column in axes if column.key != _COORDINATE + "seed"
+                )
             identifiers = (
                 (Column("failed_elements", "Exact failed elements"),)
                 if table == "case_summary"
@@ -442,10 +455,19 @@ def study_table(
                     coordinates.get(variant, {}),
                     question=question,
                     study=failure_study,
-                    runs=len(case_runs[variant, row["weight_kind"]])
+                    runs=row["runs"]
                     if table == "case_summary"
                     else row["runs"]["used"],
                 )
+                if timed and "run_index" in row["case_ref"]:
+                    item.update(
+                        {
+                            column.key: row["coordinates"].get(
+                                column.key.removeprefix(_COORDINATE)
+                            )
+                            for column in axes
+                        }
+                    )
                 if (
                     table == "case_summary"
                     and (causes := row.get("causes")) is not None

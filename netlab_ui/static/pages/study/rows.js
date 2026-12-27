@@ -51,7 +51,7 @@ function shownColumns(found, { timed, narrow, allVariants, sort }) {
   const has = key => found.rows.some(row => !absent(row[key]));
   const variant = allVariants ? ["variant"] : [];
   const keys = found.table === names.cases
-    ? ["name", ...narrow ? [] : ["kind"], ...variant, ...has("occurrences") ? ["occurrences"] : [],
+    ? ["name", ...narrow ? [] : ["kind"], ...variant, ...timed ? ["row", ...has("seed") ? ["seed"] : []] : [], ...has("occurrences") ? ["occurrences"] : [],
       ...has("chance") ? ["chance"] : [], ...timed ? ["lost", ...has("time_status") ? ["time_status", "time_coverage"] : []] : has("path_share") ? ["path_share"] : [], "loss_share"]
     : found.table === names.demands ? ["demand", ...variant, "offered", "loss_probability", "most", "loss"]
       : ["case", "offered", "delivered", "loss"];
