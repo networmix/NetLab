@@ -150,7 +150,7 @@ def test_a_run_of_a_census_model_has_the_time_and_memory_of_its_map(
     workspace = open_workspace(folder)
     launched = []
 
-    def launch(self, jobs, inputs, report, build_timeout, submitted, **options):
+    def launch(self, jobs, inputs, report, build_timeout, **options):
         launched.append((build_timeout, options["census"]))
         return {}
 

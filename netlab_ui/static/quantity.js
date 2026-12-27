@@ -80,7 +80,6 @@ function distinct(quantities, write) {
   }
   return texts;
 }
-export const distinctTexts = (...quantities) => distinct(quantities, (quantity, digits) => digits ? rounded(fraction(quantity), digits) : quantityText(quantity));
 export const timeTexts = times => distinct(times, timeText);
 
 // Whether a time is written in days, hours, minutes and seconds.
@@ -107,12 +106,4 @@ export function nameText(value) {
   if (Array.isArray(value)) return value.map(nameText).join(", ");
   if (typeof value === "object") return Object.entries(value).map(([key, item]) => `${key} ${nameText(item)}`).join(" · ");
   return String(value);
-}
-
-// The exact fraction of a decimal the person set.
-export function exactDecimal(text) {
-  const match = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(text.trim());
-  if (!match || !(match[2] || match[3])) return null;
-  const digits = (match[2] + (match[3] ?? "")).replace(/^0+(?=\d)/, "");
-  return `${match[1] === "-" ? "-" : ""}${digits}/1${"0".repeat((match[3] ?? "").length)}`;
 }

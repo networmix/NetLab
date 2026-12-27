@@ -1,0 +1,24 @@
+// The words of the frame. A text is a name, a value or a question. Explanations are in tooltips and in Help.
+export const text = {
+  sections: { model: "Model", results: "Results" },
+  file: { none: "No file", menu: "Files", fresh: "New model", empty: "No files", examples: "Examples", refresh: "Read the folder again" },
+  missing: { page: page => `There is no page “${page}”.`, file: path => `There is no file ${path} in this project.` },
+  record: { changed: "Records changed after this link was made", current: "Show current records" },
+  theme: { title: "Theme", system: "System", light: "Light", dark: "Dark" },
+  leave: { title: "Your last changes are not saved.", stay: "Keep editing", go: "Discard them", meanwhile: "The open model changed while the other file was read." },
+  changed: "Not done, because the model has changed since it was checked.",
+  leftUnsaved: "Nothing was saved, because the page or window was closed.",
+  left: "The run has not started, because its page or window was closed.",
+  close: "Close", saved: "Saved", unsaved: "Not saved", loading: "Loading",
+  start: {
+    noKey: "Open the address that netlab ui printed.", ended: "This session has ended. Run netlab ui again.",
+    storage: "Allow this page to store data, and open the address again.", failed: "The project did not open.", again: "Try again",
+  },
+  run: {
+    progress: "Progress", running: "Running", ready: (done, total) => `${done} of ${total} runs finished`, stop: "Stop", stopping: "Stopping",
+    done: "The run has finished.", open: "Open the results", none: "The run gave no results.", without: name => `The run gave no result for ${name}.`, lost: "NetLab does not answer.",
+  },
+  help: {
+    title: "Help", more: "More", find: "Search Help", nothing: "Nothing found", back: "All topics", guides: "Guides", metrics: "Metrics",
+  },
+};

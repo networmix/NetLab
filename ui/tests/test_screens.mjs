@@ -1,24 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readLink, writeLink } from "../../netlab_ui/static/link.js";
-import { curveDomain, limitText, niceStep, shareAt, typedLimit } from "../../netlab_ui/static/distribution.js";
-import { exactDecimal, isLong, nameText, quantityText } from "../../netlab_ui/static/quantity.js";
+import { isLong, nameText, quantityText, timeText, timeTexts } from "../../netlab_ui/static/quantity.js";
 
 const quantity = (exact, approx, unit = null) => ({ exact, approx, unit });
-
-test("a link gives back the state it was made from", () => {
-  const state = { filters: { "p99": "> 5", "Город": "a/b?c#d%" }, group: ["from", "to"], seed: 11 };
-  assert.deepEqual(readLink(writeLink("tables", state)), { screen: "tables", state });
-  assert.equal(writeLink("study"), "#/study");
-  assert.equal(writeLink("study", { snapshot: undefined }), "#/study");
-  assert.deepEqual(readLink("#/study"), { screen: "study", state: {} });
-});
-
-test("a session key, a broken link and a state that is not an object are not links", () => {
-  for (const text of ["", `#${"k".repeat(43)}`, "#/study?%7B", "#/study?%zz", "#/study?%5B1%5D", "#/study?null", "#/Study/x"]) {
-    assert.equal(readLink(text), null, text);
-  }
-});
 
 test("units of volume and long times agree with the text of an answer", () => {
   assert.equal(quantityText(quantity("12/1", 12, ["Gb/s", "ms"]), "number", true), "12 Mb");
@@ -48,44 +32,22 @@ test("numbers keep their unit, their absence and their exact form", () => {
   assert.equal(nameText(0), "0");
 });
 
-test("a typed decimal becomes the exact fraction it says", () => {
-  assert.equal(exactDecimal("0.955"), "955/1000");
-  assert.equal(exactDecimal("5"), "5/1");
-  assert.equal(exactDecimal(".5"), "5/10");
-  assert.equal(exactDecimal("-1.50"), "-150/100");
-  for (const text of ["", ".", "1e3", "5x", "1 000"]) assert.equal(exactDecimal(text), null, text);
+test("a time of ten minutes or more is in days, hours, minutes and seconds", () => {
+  const at = (above, below = 1, unit = "s") => timeText(quantity(`${above}/${below}`, above / below, unit));
+  assert.equal(at(599), "599 s");
+  assert.equal(at(600), "10 min");
+  assert.equal(at(59999999, 100000), "10 min");
+  assert.equal(at(86399), "23 h 59 min 59 s");
+  assert.equal(at(86400), "1 d");
+  assert.equal(at(8639999999, 100000), "1 d");
+  assert.equal(at(2700003, 10), "3 d 3 h 0.3 s");
+  assert.equal(at(5400250, 1, "ms"), "1 h 30 min 0.25 s");
+  assert.equal(at(10801, 3), "1 h 0.3333 s");
+  assert.equal(at(365999999, 100000), "1 h 1 min");
 });
 
-// Ten draws: two at 0.8, three at 0.95, four at 1, and one without a reading.
-const curve = {
-  total_weight: quantity("10/1", 10),
-  measured_weight: quantity("9/1", 9),
-  points: [[0.8, 9, 7], [0.95, 7, 4], [1, 4, 0]].map(([value, from, above]) => ({
-    value: quantity("", value), at_or_above: quantity("", from), above: quantity("", above),
-  })),
-};
-
-test("a draw equal to the limit is at or above it and not above it", () => {
-  const heights = (kind, values) => values.map(value => shareAt(curve, kind, value));
-  assert.deepEqual(heights("at_or_above", [0.5, 0.8, 0.81, 0.95, 0.96, 1, 1.1]), [0.9, 0.9, 0.7, 0.7, 0.4, 0.4, 0]);
-  assert.deepEqual(heights("above", [0.5, 0.8, 0.81, 0.95, 0.96, 1, 1.1]), [0.9, 0.7, 0.7, 0.4, 0.4, 0, 0]);
-  assert.equal(shareAt({ ...curve, total_weight: quantity("0/1", 0) }, "above", 1), 0);
-});
-
-test("the plot holds every value and the limit", () => {
-  const { low, high, step } = curveDomain([curve], "percent", 0.55);
-  assert.ok(low <= 0.55 && high === 1 && step > 0);
-  assert.deepEqual([0.3, 0.05, 7, 10].map(value => Number(niceStep(value).toPrecision(6))), [0.2, 0.05, 5, 10]);
-  const single = { ...curve, points: [curve.points[2]] };
-  assert.equal(curveDomain([single], "percent").high, 1);
-  assert.equal(curveDomain([{ ...curve, points: [] }], "ratio"), null);
-});
-
-test("a limit is typed in the form it is shown", () => {
-  assert.equal(typedLimit("95", "percent"), "95/100");
-  assert.equal(typedLimit("99.5%", "percent"), "995/1000");
-  assert.equal(typedLimit("5×", "ratio"), "5/1");
-  assert.equal(typedLimit("most", "percent"), null);
-  assert.equal(limitText(0.955, "percent"), "95.5");
-  assert.equal(limitText(5.4, "ratio"), "5.4");
+test("different moments have distinct times in their original order", () => {
+  const at = ms => quantity(`${ms}/1000`, ms / 1000, "s");
+  assert.deepEqual(timeTexts([3612342, 3612341, 3612342, 4000000].map(at)),
+    ["1 h 12.342 s", "1 h 12.341 s", "1 h 12.342 s", "1 h 6 min 40 s"]);
 });

@@ -2,19 +2,25 @@
 
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from hashlib import sha256
 from json import dumps, loads
 from pathlib import Path
 from shutil import copyfile
 from threading import Event
-from types import SimpleNamespace
 
 import pytest
 import yaml
 
-from netlab import ModelJob, _screen_cache, read_plan, readings, run_jobs, write_plan
+from netlab import (
+    ModelJob,
+    _screen_cache,
+    read_plan,
+    read_run,
+    readings,
+    run_jobs,
+    write_plan,
+)
 from netlab.cli import main
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
@@ -23,7 +29,6 @@ from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_request import WRONG
 from tests.test_screen_views import STATIC, publish_study
-from ui.tests.test_server import HOST, ORIGIN, TOKEN, post
 from ui.tests.test_workspace import _finished
 
 
@@ -60,7 +65,7 @@ def test_mixed_opened_records_refuse_all_screens_before_loading_summaries(tmp_pa
             coordinates={"capacity": 10},
         )
         jobs.append((job, _publish(job, _run_job(job))))
-    (before, run), (after, _) = jobs
+    (before, _), (after, _) = jobs
     duplicate = tmp_path / "copy.run.json"
     copyfile(before.output, duplicate)
     workspace = open_workspace(tmp_path)
@@ -71,19 +76,9 @@ def test_mixed_opened_records_refuse_all_screens_before_loading_summaries(tmp_pa
         assert ready(workspace)["progress"]["ready"] == 1
         workspace.open_file({"id": files[after.output.name]})
         selection = {"selection": {"question": "placed"}}
-        case = {
-            "ref": {
-                "record_revision": run.content_sha256,
-                "question": "placed",
-                "study_index": 0,
-                "case_index": 0,
-            },
-            "map": False,
-        }
         for screen, body in (
             (workspace.screen_study, selection),
             (workspace.screen_table, selection),
-            (workspace.screen_case, case),
         ):
             with pytest.raises(
                 WorkspaceError, match=r"before.run.json.*after.run.json"
@@ -103,14 +98,27 @@ def test_opening_a_new_revision_replaces_the_same_path_only(tmp_path):
     workspace = open_workspace(tmp_path)
     try:
         files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        workspace.open_file({"id": files[job.output.name]})
+        key = files[job.output.name]
+        assert (
+            workspace.open_file({"id": key})["record_revision"]
+            == original.content_sha256
+        )
         assert ready(workspace)["progress"]["ready"] == 1
         updated_model = yaml.safe_load(STATIC.replace("rate: 10", "rate: 12"))
         updated_model.pop("study")
         revised = replace(job, model=updated_model)
         changed = _publish(revised, _run_job(revised))
         assert changed.content_sha256 != original.content_sha256
-        reply = workspace.open_file({"id": files[job.output.name]})
+        reply = workspace.open_file({"id": key})
+        assert reply["record_revision"] == changed.content_sha256
+        stale = {"id": key, "revision": original.content_sha256}
+        for read, options in (
+            (workspace.screen_record, {"view": "network"}),
+            (workspace.screen_run, {}),
+        ):
+            with pytest.raises(WorkspaceError, match="records changed") as error:
+                read({**stale, **options})
+            assert (error.value.status, error.value.code) == (409, "record_changed")
         assert [row["content_sha256"] for row in reply["rows"]] == [
             changed.content_sha256
         ]
@@ -123,6 +131,89 @@ def test_opening_a_new_revision_replaces_the_same_path_only(tmp_path):
         assert (error.value.status, error.value.code) == (409, "mixed_records")
     finally:
         workspace.close()
+
+
+@pytest.fixture
+def open_record(tmp_path):
+    source, record, original = publish_study(tmp_path)
+    workspace = open_workspace(tmp_path)
+    try:
+        key = next(
+            item["id"]
+            for item in workspace.project_view()["files"]
+            if item["name"] == record.name
+        )
+        workspace.open_file({"id": key})
+        yield workspace, source, record, original, key
+    finally:
+        workspace.close()
+
+
+@pytest.mark.parametrize("screen", ["study", "table"])
+@pytest.mark.parametrize("pinned", [False, True])
+def test_screen_rechecks_the_open_record_after_reading(
+    open_record, monkeypatch, screen, pinned
+):
+    import netlab_ui.workspace as workspace_module
+
+    workspace, source, record, original, key = open_record
+    before = ready(workspace)
+    document = yaml.safe_load(source.read_text())
+    document.pop("study")
+    document["demands"]["d"]["rate"] = 12
+    job = ModelJob(original.row, document, record, workers=1)
+    replacement = _run_job(job)
+    inspect = workspace_module.inspect
+    snapshots = []
+
+    def replacing_after_read(operation, *values, **options):
+        reply = inspect(operation, *values, **options)
+        if operation == "screen_view":
+            snapshots.append(reply["snapshot"])
+            if len(snapshots) == 1:
+                changed = _publish(job, replacement)
+                assert changed.content_sha256 != original.content_sha256
+                assert (
+                    workspace.open_file({"id": key})["record_revision"]
+                    == changed.content_sha256
+                )
+                with workspace._changed, workspace._progress:
+                    workspace._collect_screen(workspace._project, None, None)
+                workspace._screen_reader.join(timeout=30)
+        return reply
+
+    monkeypatch.setattr(workspace_module, "inspect", replacing_after_read)
+    request = {"selection": {"question": "placed", "study": "cable"}}
+    read = getattr(workspace, f"screen_{screen}")
+    if screen == "table":
+        request["table"] = "cases"
+    if pinned:
+        with pytest.raises(WorkspaceError, match="^Records changed$") as error:
+            read({**request, "snapshot": before["snapshot"]})
+        assert (error.value.status, error.value.code) == (409, "conflict")
+        assert snapshots == [before["snapshot"]]
+    else:
+        latest = read(request)
+        assert latest["snapshot"] != before["snapshot"]
+        assert latest["progress"] == {"ready": 1, "total": 1, "running": False}
+        assert snapshots == [before["snapshot"], latest["snapshot"]]
+
+
+def test_tables_explain_the_loss_of_an_open_record(open_record):
+    workspace, _, record, original, _ = open_record
+    assert ready(workspace)["progress"]["ready"] == 1
+    record.unlink()
+    reply = workspace.screen_table(
+        {
+            "selection": {"question": "placed", "study": "cable"},
+            "table": "cases",
+        }
+    )
+    assert reply["progress"] == {"ready": 0, "total": 1, "running": False}
+    (missing,) = reply["missing"]
+    assert missing["row"] == original.row
+    assert missing["reason"] == "record-missing"
+    assert missing["args"]["path"] == str(record)
 
 
 @pytest.mark.timeout(240)
@@ -145,14 +236,29 @@ def test_previous_answer_survives_launch_for_one_generation(tmp_path):
         draft = workspace.source({"id": files[editable.name]})
         row = {key: draft[key] for key in ("id", "revision")}
 
-        def start(name):
-            job = _finished(
-                workspace, workspace.start({"rows": [{**row, "name": name}]})
-            )
+        def start():
+            job = _finished(workspace, workspace.start({"model": row}))
             assert job["status"] == "completed", job
-            return Path(job["location"]) / "1.run.json"
+            path = Path(job["location"]) / "1.run.json"
+            return next(
+                item["id"]
+                for item in workspace.project_view()["inventory"]
+                if item["name"] == str(path.relative_to(tmp_path))
+            )
 
-        start("next")
+        def ask(key, table):
+            ref = table["rows"][0]["case_ref"]
+            return workspace.screen_record(
+                {
+                    "id": key,
+                    "view": "failure",
+                    "question": ref["question"],
+                    "study": ref["study_index"],
+                    "case": ref["case_index"],
+                }
+            )
+
+        new_record = start()
         new = ready(workspace)
         assert original["snapshot"] != new["snapshot"]
         new_source = {
@@ -163,16 +269,7 @@ def test_previous_answer_survives_launch_for_one_generation(tmp_path):
         assert new["source"] == new_source
         new_rows = workspace.screen_table(drilldown(new))
         assert new_rows["source"] == new_source
-        assert (
-            workspace.screen_case(
-                {
-                    "snapshot": new["snapshot"],
-                    "ref": new_rows["rows"][0]["case_ref"],
-                    "map": False,
-                }
-            )["source"]
-            == new_source
-        )
+        assert ask(new_record, new_rows)["source"]["id"] == new_source["id"]
         assert (
             workspace.screen_study(
                 {"selection": original["selection"], "snapshot": original["snapshot"]}
@@ -181,34 +278,28 @@ def test_previous_answer_survives_launch_for_one_generation(tmp_path):
         )
         old_rows = workspace.screen_table(old_query)
         assert old_rows["source"] == original_source
-        case_request = {
-            "snapshot": original["snapshot"],
-            "ref": old_rows["rows"][0]["case_ref"],
-            "map": False,
-        }
-        assert workspace.screen_case(case_request)["source"] == original_source
+        assert (
+            ask(files[record.name], old_rows)["source"]["id"] == original_source["id"]
+        )
         session = next(
             value
             for (_, artifact), value in workspace._run_sessions.items()
             if artifact.path == record
         )
-        assert (
-            workspace.screen_case({**case_request, "map": True})["source"]
-            == original_source
-        )
+        ask(files[record.name], old_rows)
         assert next(reversed(workspace._run_sessions.values())) is session
         source.write_text(source.read_text() + "# new draft\n")
         assert workspace.screen_table(old_query)["source"] == original_source
         record.write_bytes(record.read_bytes() + b"\n")
         with pytest.raises(WorkspaceError) as changed:
-            workspace.screen_case(case_request)
+            workspace.screen_table(old_query)
         assert (changed.value.code, changed.value.status) == ("conflict", 409)
         assert (
             workspace.screen_study({"selection": new["selection"]})["snapshot"]
             == new["snapshot"]
         )
 
-        start("third")
+        start()
         assert ready(workspace)["snapshot"] != new["snapshot"]
         assert workspace.screen_table(drilldown(new))["snapshot"] == new["snapshot"]
         with pytest.raises(WorkspaceError) as superseded:
@@ -301,22 +392,18 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
             {"ready": 0, "total": 1},
             {},
         )
-        (row,) = workspace._screen_current.summaries.values()
-        assert (
-            workspace.prepare_case(
-                {
-                    "snapshot": partial["snapshot"],
-                    "ref": dict(
-                        record_revision=row["revision"],
-                        question="placed",
-                        study_index=0,
-                        case_index=0,
-                    ),
-                }
-            )
-            == {}
-        )
-        assert not workspace._run_sessions
+        table_request = {
+            **request,
+            "table": "cases",
+            "include_axes": True,
+            "job": job["id"],
+        }
+        table = workspace.screen_table(table_request)
+        assert table["progress"] == partial["progress"]
+        assert table["missing_count"] == 1
+        with pytest.raises(WorkspaceError, match="The open study changed") as stale:
+            workspace.screen_table({**table_request, "job": "previous-job"})
+        assert (stale.value.status, stale.value.code) == (409, "conflict")
         finish.set()
         assert _finished(workspace, job)["status"] == "completed"
     finally:
@@ -325,22 +412,19 @@ def test_running_study_keeps_planned_variants_before_and_after_first_publication
         workspace.close()
 
 
-def test_a_case_waits_while_its_record_is_read_again(tmp_path):
+def test_a_case_reads_its_record_without_study_summaries(tmp_path):
     _, record, _ = publish_study(tmp_path)
     workspace = open_workspace(record)
     try:
+        (file,) = workspace.project_view()["files"]
+        request = {"id": file["id"], "view": "failure", "question": "placed", "case": 0}
+        original = workspace.screen_record(request)
         ready(workspace)
-        table = workspace.screen_table({"selection": {}})
-        request = {"ref": table["rows"][0]["case_ref"]}
-        original = workspace.screen_case(request)
-        # The plan of a finished run has the same effect.
         workspace._screen_rows.clear()
-        assert workspace.screen_case(request) == original
-        gone = {"ref": {**request["ref"], "record_revision": "gone"}}
-        workspace._screen_rows.clear()
-        with pytest.raises(WorkspaceError, match="Records changed") as refused:
-            workspace.screen_case(gone)
-        assert refused.value.code == "conflict"
+        assert workspace.screen_record(request) == original
+        with pytest.raises(WorkspaceError, match="file") as refused:
+            workspace.screen_record({**request, "id": "gone"})
+        assert refused.value.code == "not_found"
     finally:
         workspace.close()
 
@@ -384,17 +468,19 @@ def three_records(tmp_path):
             study = workspace.screen_study(selection)
         assert study["progress"] == {"total": 3, "ready": 3, "running": False}
         paths = {job.row: job.output for job in jobs}
+        files = {
+            item["name"]: item["id"] for item in workspace.project_view()["inventory"]
+        }
         requests = {
             name: dict(
-                snapshot=study["snapshot"],
-                ref=dict(
-                    record_revision=row["revision"],
-                    question="placed",
-                    study_index=0,
-                    case_index=1,
-                ),
+                id=files[path.name],
+                view="failure_moment",
+                question="placed",
+                study=0,
+                case=1,
+                at="after",
             )
-            for name, row in workspace._screen_current.summaries.items()
+            for name, path in paths.items()
         }
         yield workspace, paths, requests
     finally:
@@ -421,8 +507,21 @@ def test_opening_a_moved_plan_checks_its_own_records(three_records, damaged):
     folder = next(item for item in files if item["name"] == moved.name)
     files = workspace.open_file({"id": folder["id"]})["files"]
     selected = next(item for item in files if item["name"] == plan)
-    workspace.open_file({"id": selected["id"]})
-    request = {"selection": {"question": "placed", "study": "cable"}}
+    opened = workspace.open_file({"id": selected["id"]})
+    revision = sha256((moved / plan).read_bytes()).hexdigest()
+    assert opened["record_revision"] == revision
+    for read, options in (
+        (workspace.screen_study, {"selection": {}}),
+        (workspace.screen_variants, {}),
+        (workspace.screen_table, {"plan": selected["id"], "selection": {}}),
+    ):
+        with pytest.raises(WorkspaceError, match="records changed") as error:
+            read({**options, "plan_revision": "a different plan"})
+        assert (error.value.status, error.value.code) == (409, "record_changed")
+    request = {
+        "selection": {"question": "placed", "study": "cable"},
+        "plan_revision": revision,
+    }
     study = workspace.screen_study(request)
     if study["progress"]["running"]:
         workspace._screen_reader.join(timeout=30)
@@ -433,6 +532,35 @@ def test_opening_a_moved_plan_checks_its_own_records(three_records, damaged):
     }
     names = ("b",) if damaged else ("a", "b", "c")
     assert checked == {moved / paths[name].name for name in names}
+
+
+def test_comparison_rejects_a_replaced_plan_at_the_same_path(three_records):
+    workspace, paths, _ = three_records
+    folder = paths["a"].parent
+    primary = folder / "study.plan.json"
+    other = folder / "other.plan.json"
+    copyfile(primary, other)
+    selected = next(
+        row["id"]
+        for row in workspace.refresh_files({})["files"]
+        if row["name"] == other.name
+    )
+    old = sha256(other.read_bytes()).hexdigest()
+    request = {"plan_revision": old, "other": selected}
+    assert workspace.screen_variants(request)["other_revision"] == old
+    assert (
+        workspace.screen_variants({**request, "other_revision": old})["other_revision"]
+        == old
+    )
+
+    other.write_bytes(primary.read_bytes() + b"\n")
+    with pytest.raises(WorkspaceError) as changed:
+        workspace.screen_variants({**request, "other_revision": old})
+    assert (changed.value.status, changed.value.code) == (409, "comparison_changed")
+    assert (
+        workspace.screen_variants(request)["other_revision"]
+        == sha256(other.read_bytes()).hexdigest()
+    )
 
 
 def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkeypatch):
@@ -538,472 +666,36 @@ def test_two_tabs_reuse_readers_and_evict_the_least_recent(three_records):
     workspace, paths, requests = three_records
     # Interleave the requests from both Case pages before either gets its map.
     for name in ("a", "b"):
-        workspace.screen_case({**requests[name], "map": False})
+        request = {key: value for key, value in requests[name].items() if key != "at"}
+        workspace.screen_record({**request, "view": "failure"})
     first, second = [session.reader for session in workspace._run_sessions.values()]
     for name in ("a", "b", "a"):
-        assert "map" in workspace.screen_case(requests[name])
+        assert "down" in workspace.screen_record(requests[name])
     assert [session.reader for session in workspace._run_sessions.values()] == [
         second,
         first,
     ]
-    workspace.screen_case(requests["c"])
+    workspace.screen_record(requests["c"])
     assert len(workspace._run_sessions) == 2
     assert first.alive() and not second.alive()
 
+    request = {key: value for key, value in requests["a"].items() if key != "at"}
+    key = request["id"]
+    revision = read_run(paths["a"]).content_sha256
     substitute = paths["a"].with_suffix(".substitute")
     copyfile(paths["b"], substitute)
     substitute.replace(paths["a"])
-    with pytest.raises(WorkspaceError) as changed:
-        workspace.screen_case(requests["a"])
-    assert changed.value.code == "conflict"
+    with pytest.raises(WorkspaceError, match="records changed") as error:
+        workspace.screen_record({**request, "view": "failure", "revision": revision})
+    assert (error.value.status, error.value.code) == (409, "record_changed")
+    reopened = workspace.open_file({"id": key})["record_revision"]
+    assert reopened == read_run(paths["b"]).content_sha256
+    failure = workspace.screen_record(
+        {**request, "view": "failure", "revision": reopened}
+    )
+    assert failure["source"]["row"] == "b"
     assert not first.alive()
-    assert len(workspace._run_sessions) == 1
-
-
-def _reader_of(workspace, paths, name):
-    return next(
-        (
-            s.reader
-            for (_, a), s in workspace._run_sessions.items()
-            if a.path == paths[name]
-        ),
-        None,
-    )
-
-
-def _hold_first_reader_call(monkeypatch, method):
-    original = getattr(_inspection.RunReader, method)
-    entered, release = Event(), Event()
-    calls = []
-
-    def held(reader, *args, **kwargs):
-        calls.append(reader)
-        if len(calls) == 1:
-            entered.set()
-            assert release.wait(20)
-        return original(reader, *args, **kwargs)
-
-    monkeypatch.setattr(_inspection.RunReader, method, held)
-    return entered, release, calls
-
-
-@pytest.mark.parametrize("method", ["open", "case"])
-def test_another_preparation_leaves_the_reader_a_case_is_waiting_for(
-    three_records, monkeypatch, method
-):
-    workspace, paths, requests = three_records
-    entered, release, readers = _hold_first_reader_call(monkeypatch, method)
-    waiting, queued = Event(), Event()
-    wait = workspace._reader_changed.wait
-
-    def observe(timeout=None):
-        if workspace._preparation_waiters:
-            waiting.set()
-        current = workspace._preparation
-        if current is not None and current[0][1].path == paths["b"]:
-            queued.set()
-        return wait(timeout)
-
-    monkeypatch.setattr(workspace._reader_changed, "wait", observe)
-    with ThreadPoolExecutor(3) as pool:
-        first = pool.submit(workspace.prepare_case, requests["a"])
-        try:
-            assert entered.wait(20)
-            _, stop = workspace._preparation
-            case = pool.submit(workspace.screen_case, requests["a"])
-            assert waiting.wait(10)
-            other = pool.submit(workspace.prepare_case, requests["b"])
-            assert queued.wait(10)
-            assert not stop.is_set()
-        finally:
-            release.set()
-        assert "map" in case.result(20)
-        assert first.result(20) == other.result(20) == {}
-    assert _reader_of(workspace, paths, "a") is readers[0] and readers[0].alive()
-
-
-@pytest.mark.parametrize("finished", [True, False])
-def test_a_case_evicts_the_prepared_record_before_the_open_one(
-    three_records, monkeypatch, finished
-):
-    workspace, paths, requests = three_records
-    workspace.screen_case(requests["b"])
-    shown = _reader_of(workspace, paths, "b")
-    entered, release, readers = _hold_first_reader_call(monkeypatch, "open")
-    with ThreadPoolExecutor(2) as pool:
-        preparing = pool.submit(workspace.prepare_case, requests["a"])
-        try:
-            assert entered.wait(20)
-            if finished:
-                release.set()
-                assert preparing.result(20) == {}
-            assert "map" in pool.submit(workspace.screen_case, requests["c"]).result(20)
-            assert not readers[0].alive()
-            assert shown.alive()
-        finally:
-            release.set()
-        if not finished:
-            with pytest.raises(WorkspaceError) as refused:
-                preparing.result(20)
-            assert refused.value.code == "closed"
-    assert _reader_of(workspace, paths, "b") is shown
-    assert _reader_of(workspace, paths, "a") is None
-
-
-def test_prepared_records_do_not_close_the_case_that_is_open(three_records):
-    workspace, paths, requests = three_records
-    workspace.screen_case(requests["a"])
-    shown = _reader_of(workspace, paths, "a")
-    workspace.prepare_case(requests["b"])
-    prepared = _reader_of(workspace, paths, "b")
-    workspace.prepare_case(requests["c"])
-    assert shown.alive(), "two selections in Study closed the record of the open Case"
-    assert not prepared.alive()
-
-    latest = _reader_of(workspace, paths, "c")
-    workspace.screen_case(requests["c"])
-    workspace.prepare_case(requests["b"])
-    assert latest.alive() and not shown.alive()
-
-
-def test_preparation_does_not_render_for_a_reader_that_is_open(
-    three_records, monkeypatch
-):
-    workspace, paths, requests = three_records
-    workspace.screen_case(requests["a"])
-    shown = _reader_of(workspace, paths, "a")
-
-    def unexpected(*args, **kwargs):
-        pytest.fail("preparation rendered for an open reader")
-
-    monkeypatch.setattr(_inspection.RunReader, "case", unexpected)
-    assert (
-        workspace.prepare_case(
-            {**requests["a"], "ref": {**requests["a"]["ref"], "case_index": 0}}
-        )
-        == {}
-    )
-    assert shown.alive()
-
-
-def test_preparation_survives_repeat_selection_until_another_record_needs_it(
-    three_records, monkeypatch
-):
-    workspace, paths, requests = three_records
-    render = _inspection.RunReader.case
-    entered, release = Event(), Event()
-    readers = []
-
-    def pause(reader, options, *, cancel=None):
-        readers.append(reader)
-        if len(readers) == 1:
-            entered.set()
-            assert release.wait(20)
-        return render(reader, options, cancel=cancel)
-
-    monkeypatch.setattr(_inspection.RunReader, "case", pause)
-    a = requests["a"]
-    other_case = {**a, "ref": {**a["ref"], "case_index": 0}}
-    with ThreadPoolExecutor(3) as pool:
-        first = pool.submit(workspace.prepare_case, a)
-        try:
-            assert entered.wait(20)
-            _, stop = workspace._preparation
-            assert pool.submit(workspace.prepare_case, other_case).result(10) == {}
-            assert not stop.is_set() and not first.done()
-            replacement = pool.submit(workspace.prepare_case, requests["b"])
-            assert stop.wait(10)
-            assert pool.submit(workspace.prepare_case, requests["b"]).result(10) == {}
-        finally:
-            release.set()
-        with pytest.raises(WorkspaceError) as refused:
-            first.result(20)
-        assert refused.value.code == "cancelled"
-        assert replacement.result(20) == {}
-        first_reader, next_reader = readers
-        assert not first_reader.alive()
-        assert _reader_of(workspace, paths, "b") is next_reader and next_reader.alive()
-
-
-@pytest.fixture
-def ready_record_folder(tmp_path):
-    """A folder project whose record is open in Study, and a model that can be run."""
-    source, record, _ = publish_study(tmp_path)
-    editable = tmp_path / "model.yaml"
-    editable.write_text(source.read_text().replace("study: {}\n", ""))
-    workspace = open_workspace(tmp_path)
-    try:
-        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        workspace.open_file({"id": files[record.name]})
-        study = ready(workspace)
-        ref = workspace.screen_table(drilldown(study))["rows"][0]["case_ref"]
-        yield (
-            workspace,
-            files,
-            record,
-            editable,
-            {"snapshot": study["snapshot"], "ref": ref},
-        )
-    finally:
-        workspace.close()
-
-
-def test_a_result_file_opens_while_its_record_is_prepared(
-    ready_record_folder, monkeypatch
-):
-    workspace, files, record, _, request = ready_record_folder
-    workspace._close_run_reader()
-    entered, release, waiting = Event(), Event(), Event()
-    open_run = _inspection.RunReader.open
-    wait = workspace._reader_changed.wait
-    readers = []
-
-    def pause(reader, *args, **kwargs):
-        readers.append(reader)
-        entered.set()
-        assert release.wait(20)
-        return open_run(reader, *args, **kwargs)
-
-    def observe(timeout=None):
-        if workspace._preparation_waiters:
-            waiting.set()
-        return wait(timeout)
-
-    monkeypatch.setattr(_inspection.RunReader, "open", pause)
-    monkeypatch.setattr(workspace._reader_changed, "wait", observe)
-    with ThreadPoolExecutor(2) as pool:
-        preparing = pool.submit(workspace.prepare_case, request)
-        try:
-            assert entered.wait(20)
-            opening = pool.submit(workspace.open_file, {"id": files[record.name]})
-            assert waiting.wait(20)
-        finally:
-            release.set()
-        opening.result(20)
-        assert preparing.result(20) == {}
-        (reader,) = readers
-        assert reader.alive()
-
-
-def test_cancelling_a_file_that_waits_for_preparation(ready_record_folder, monkeypatch):
-    workspace, files, record, _, request = ready_record_folder
-    workspace._close_run_reader()
-    entered, release, _ = _hold_first_reader_call(monkeypatch, "open")
-    waiting = Event()
-    wait = workspace._reader_changed.wait
-
-    def observe(timeout=None):
-        if workspace._preparation_waiters:
-            waiting.set()
-        return wait(timeout)
-
-    monkeypatch.setattr(workspace._reader_changed, "wait", observe)
-    with ThreadPoolExecutor(2) as pool:
-        preparing = pool.submit(workspace.prepare_case, request)
-        try:
-            assert entered.wait(20)
-            opening = pool.submit(
-                workspace.open_file, {"id": files[record.name], "operation": "one"}
-            )
-            assert waiting.wait(10)
-            workspace.cancel_inspection({"id": "one"})
-            with pytest.raises(WorkspaceError) as refused:
-                opening.result(2)
-            assert refused.value.code == "cancelled" and not preparing.done()
-        finally:
-            release.set()
-        assert preparing.result(20) == {}
-
-
-@pytest.mark.parametrize("unavailable", ["different plan", "removed file"])
-def test_http_preparation_skips_unavailable_records(three_records, unavailable):
-    workspace, paths, requests = three_records
-    service = SimpleNamespace(
-        workspace=workspace, assets={}, authority=HOST, origin=ORIGIN, token=TOKEN
-    )
-    request = requests["a"]
-
-    def send(route, body):
-        status, _, reply = post(
-            service, f"/api/v1/screens/{route}", dumps(body).encode()
-        )
-        return status, loads(reply)
-
-    invalid = {**request, "ref": {**request["ref"], "case_index": "one"}}
-    assert send("prepare-case", invalid)[0] == 400
-    if unavailable == "different plan":
-        plan = paths["a"].with_name("other.plan.json")
-        report = {
-            "metrics": ["delivered"],
-            "placement": "placed",
-            "failure_study": "cable",
-            "axis": "design",
-            "baseline": "other-a",
-        }
-        jobs = tuple(
-            ModelJob(
-                name,
-                plan.with_name("model.yaml"),
-                plan.with_name(f"{name}.run.json"),
-                workers=1,
-                coordinates={"design": name},
-                **readings(report),
-            )
-            for name in ("other-a", "other-b")
-        )
-        write_plan(plan, run_jobs(jobs, report=report).study)
-        selected = next(
-            row["id"]
-            for row in workspace.refresh_files({})["files"]
-            if row["name"] == plan.name
-        )
-        workspace.open_file({"id": selected})
-        selection = {"selection": {"question": "placed", "study": "cable"}}
-        study = workspace.screen_study(selection)
-        if study["progress"]["running"]:
-            workspace._screen_reader.join(timeout=30)
-            study = workspace.screen_study(selection)
-        assert study["progress"] == {"ready": 2, "total": 2, "running": False}
-        assert study["snapshot"] != request["snapshot"]
-    else:
-        paths["a"].unlink()
-    assert send("case", request)[0] == 409
-    assert send("prepare-case", request) == (200, {})
-    assert not workspace._run_sessions
-
-
-def test_a_preparation_waits_for_the_case_that_is_being_read(three_records):
-    workspace, _, requests = three_records
-    with ThreadPoolExecutor(1) as pool:
-        with workspace._reading():
-            preparing = pool.submit(workspace.prepare_case, requests["a"])
-            with pytest.raises(TimeoutError):
-                preparing.result(0.5)
-        assert preparing.result(20) == {}
-    assert len(workspace._run_sessions) == 1
-
-
-def test_nothing_is_prepared_while_a_run_goes_on(ready_record_folder, monkeypatch):
-    workspace, files, _, editable, request = ready_record_folder
-    begin, original = Event(), workspace._run
-
-    def held(*args):
-        assert begin.wait(30)
-        original(*args)
-
-    monkeypatch.setattr(workspace, "_run", held)
-    draft = workspace.source({"id": files[editable.name]})
-    job = workspace.start(
-        {"rows": [{"id": draft["id"], "revision": draft["revision"], "name": "next"}]}
-    )
-    try:
-        old = workspace.screen_study(
-            {
-                "snapshot": request["snapshot"],
-                "selection": {"question": "placed", "study": "cable"},
-            }
-        )
-        assert old["progress"]["running"] is False
-        assert workspace.prepare_case(request) == {}
-        assert not workspace._run_sessions, (
-            "a record was opened in the background beside the run"
-        )
-    finally:
-        begin.set()
-        _finished(workspace, job)
-
-
-def test_case_facts_take_over_after_preparation_opens_the_record(
-    three_records, monkeypatch
-):
-    workspace, _, requests = three_records
-    opened, release, waiting = Event(), Event(), Event()
-    open_run, render = _inspection.RunReader.open, _inspection.RunReader.case
-    wait = workspace._reader_changed.wait
-    readers, calls = [], []
-
-    def pause_after_open(reader, *args, **kwargs):
-        result = open_run(reader, *args, **kwargs)
-        readers.append(reader)
-        opened.set()
-        assert release.wait(20)
-        return result
-
-    def observe_wait(timeout=None):
-        if workspace._preparing_run is not None:
-            waiting.set()
-        return wait(timeout)
-
-    def observe_case(reader, options, *, cancel=None):
-        calls.append((reader, options.get("map", True), cancel is not None))
-        return render(reader, options, cancel=cancel)
-
-    monkeypatch.setattr(_inspection.RunReader, "open", pause_after_open)
-    monkeypatch.setattr(_inspection.RunReader, "case", observe_case)
-    monkeypatch.setattr(workspace._reader_changed, "wait", observe_wait)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        request = requests["a"]
-        preparing = pool.submit(workspace.prepare_case, request)
-        try:
-            assert opened.wait(20)
-            facts = pool.submit(workspace.screen_case, {**request, "map": False})
-            assert waiting.wait(20)
-        finally:
-            release.set()
-        assert "map" not in facts.result(20)
-        assert preparing.result(20) == {}
-        (reader,) = readers
-        assert calls == [(reader, False, False)]
-        assert "map" in workspace.screen_case(request)
-        assert calls == [(reader, False, False), (reader, True, False)]
-        assert readers == [reader]
-
-
-@pytest.mark.parametrize("outcome", ["ready", "killed"])
-def test_waiting_case_reuses_or_recovers_preparation(
-    three_records, monkeypatch, outcome
-):
-    workspace, _, requests = three_records
-    entered, release, waiting = Event(), Event(), Event()
-    render, wait = _inspection.RunReader.case, workspace._reader_changed.wait
-    candidate = []
-
-    def pause(reader, options, *, cancel=None):
-        if cancel is not None:
-            candidate.append(reader)
-            entered.set()
-            assert release.wait(20)
-        return render(reader, options, cancel=cancel)
-
-    def observe(timeout=None):
-        if workspace._preparing_run is not None:
-            waiting.set()
-        return wait(timeout)
-
-    monkeypatch.setattr(_inspection.RunReader, "case", pause)
-    monkeypatch.setattr(workspace._reader_changed, "wait", observe)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        preparing = pool.submit(workspace.prepare_case, requests["a"])
-        try:
-            assert entered.wait(20)
-            # The other tab proceeds while this reader's map is still held.
-            assert "map" in workspace.screen_case(requests["b"])
-            if outcome == "killed":
-                candidate[0]._session[0].kill()
-            clicked = pool.submit(workspace.screen_case, requests["a"])
-            assert waiting.wait(20)
-            assert not clicked.done()
-        finally:
-            release.set()
-        if outcome == "ready":
-            assert preparing.result(20) == {}
-        else:
-            with pytest.raises(WorkspaceError) as refused:
-                preparing.result(20)
-            assert refused.value.code == "failed"
-        assert "map" in clicked.result(20)
-        assert candidate[0].alive() == (outcome == "ready")
-        assert len(workspace._run_sessions) == 2
+    assert len(workspace._run_sessions) == 2
 
 
 def test_the_workspace_names_the_wrong_field_as_the_command_does(tmp_path):
@@ -1011,11 +703,9 @@ def test_the_workspace_names_the_wrong_field_as_the_command_does(tmp_path):
     workspace = open_workspace(record)
     try:
         ready(workspace)
-        ref = workspace.screen_table({"selection": {}})["rows"][0]["case_ref"]
-        for screen, request, message in [
-            *WRONG,
-            ("case", {"ref": {**ref, "case_index": 9}}, "ref.case_index: the study"),
-        ]:
+        for screen, request, message in WRONG:
+            if screen == "case":
+                continue
             with pytest.raises(WorkspaceError) as refused:
                 getattr(workspace, f"screen_{screen}")(request)
             assert message in refused.value.message

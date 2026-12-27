@@ -93,13 +93,10 @@ include = ["netlab", "netlab.*", "netlab_ui"]
 netlab = ["world.npz", "quantity.json"]
 netlab_ui = [
     "static/index.html",
-    "static/*.css",
-    "static/*.js",
-    "static/next/index.html",
-    "static/next/**/*.css",
-    "static/next/**/*.js",
-    "static/next/**/*.json",
-    "static/next/**/*.txt",
+    "static/**/*.css",
+    "static/**/*.js",
+    "static/**/*.json",
+    "static/**/*.txt",
     "static/netlab.svg",
     "examples/*.yaml",
 ]

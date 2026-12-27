@@ -778,8 +778,6 @@ def _series(
             dict(
                 value=_quantity(value, unit),
                 weight=_quantity(weight),
-                at_or_above=_quantity(remaining),
-                above=_quantity(remaining - weight),
                 curve_share=_share(
                     remaining if descending else measured - remaining + weight, measured
                 ),

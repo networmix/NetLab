@@ -38,12 +38,12 @@ test("switching sources waits for cancellation, even with an outstanding Preview
 
   const transport = createTransport("test-token");
   const controller = new AbortController();
-  const preview = transport.request("/preview", { text: "old" }, { signal: controller.signal });
+  const preview = transport.request("/preview/drawing", { text: "old" }, { signal: controller.signal });
   controller.abort();
   await assert.rejects(preview, { name: "AbortError" });
 
   const source = transport.request("/source", { id: "new" });
-  assert.deepEqual(requests.map(({ path }) => path), ["/api/v1/preview", "/api/v1/inspection/cancel"]);
+  assert.deepEqual(requests.map(({ path }) => path), ["/api/v1/preview/drawing", "/api/v1/inspection/cancel"]);
   assert.deepEqual(requests[0].body, { text: "old" });
   assert.ok(requests[0].headers["X-NetLab-Inspection"]);
   assert.deepEqual(requests[1].body, { id: requests[0].headers["X-NetLab-Inspection"], running_only: true });
@@ -52,7 +52,7 @@ test("switching sources waits for cancellation, even with an outstanding Preview
   sourceReply.resolve(Response.json({ id: "new" }));
   assert.deepEqual(await source, { id: "new" });
 
-  const next = transport.request("/preview", { text: "new" });
+  const next = transport.request("/preview/drawing", { text: "new" });
   assert.equal(requests.length, 3);
   previewReply.resolve(Response.json({ error: { code: "invalid" } }, { status: 400 }));
   assert.deepEqual(await next, { preview: "new" });
@@ -65,7 +65,7 @@ test("switching sources cancels a late-arriving Preview that took the reader", a
   globalThis.window = { location: { origin: "http://127.0.0.1" } };
   t.after(() => { delete globalThis.window; });
   t.mock.method(globalThis, "fetch", (url, options) => {
-    if (url.pathname === "/api/v1/preview") return previewReply.promise;
+    if (url.pathname === "/api/v1/preview/drawing") return previewReply.promise;
     if (url.pathname === "/api/v1/inspection/cancel") {
       cancellations.push(JSON.parse(options.body));
       return Response.json({});
@@ -77,7 +77,7 @@ test("switching sources cancels a late-arriving Preview that took the reader", a
 
   const transport = createTransport("test-token");
   const controller = new AbortController();
-  const preview = transport.request("/preview", { text: "old" }, { signal: controller.signal });
+  const preview = transport.request("/preview/drawing", { text: "old" }, { signal: controller.signal });
   controller.abort();
   await assert.rejects(preview, { name: "AbortError" });
   assert.deepEqual(await transport.request("/source", { id: "new" }), { id: "new" });
@@ -93,23 +93,22 @@ test("switching records aborts the old Case fetch and sends the new one immediat
   globalThis.window = { location: { origin: "http://127.0.0.1" } };
   t.after(() => { delete globalThis.window; });
   t.mock.method(globalThis, "fetch", (url, options) => {
-    const { ref, map } = JSON.parse(options.body);
-    const id = ref?.record_revision;
+    const { id, view } = JSON.parse(options.body);
     sent.push(id ?? url.pathname);
     if (!id) return Response.json({ error: { code: "busy" } }, { status: 409 });
-    if (map) {
+    if (view === "failure_moment") {
       options.signal.addEventListener("abort", () => held.reject(options.signal.reason), { once: true });
       return held.promise;
     }
     return Response.json({ id });
   });
   const transport = createTransport("test-token");
-  const read = (record, map, signal) =>
-    transport.request("/screens/case", { ref: { record_revision: record }, map }, { signal });
+  const read = (id, view, signal) =>
+    transport.request("/screens/record", { id, view }, { signal });
   const visit = new AbortController();
-  const first = read("old", true, visit.signal);
+  const first = read("old", "failure_moment", visit.signal);
   visit.abort();
-  const next = read("new", false);
+  const next = read("new", "failure");
   assert.deepEqual(sent, ["old", "new"]);
   await assert.rejects(first, { name: "AbortError" });
   await assert.rejects(transport.request("/jobs", {}), { status: 409, code: "busy" });

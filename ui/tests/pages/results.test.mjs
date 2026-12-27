@@ -1,0 +1,252 @@
+// How the pages of the results write numbers, and what their addresses mean.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/address.js";
+import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/metrics/values.js";
+import { drawn, up } from "../../../netlab_ui/static/pages/case/page.js";
+import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/pages/case/panels.js";
+import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
+import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
+import "./document.mjs";
+
+test("a small loss is not zero, and an almost full link is not full", () => {
+  assert.deepEqual([0, 1e-9, 0.001, 0.2236, 0.99999, 1, 1.2].map(percent), ["0%", "<0.1%", "0.1%", "22.4%", ">99.9%", "100%", "100%"]);
+});
+
+test("a rate over seconds is an amount of data, and over another unit the product is named", () => {
+  assert.equal(volume(24, "Gb/s", "s"), "24 Gb");
+  assert.equal(volume(24, "Gb/s", "ms"), "24 Gb/s × ms");
+});
+
+test("the marks of an axis are round, start at zero and cover its end", () => {
+  assert.deepEqual(ticks(0.309, 3), [0, 0.2, 0.4]);
+  assert.deepEqual(ticks(12, 7), [0, 2, 4, 6, 8, 10, 12]);
+  assert.deepEqual(ticks(0, 5), [0]);
+});
+
+test("an exact time is read as a number", () => assert.deepEqual(["12", "1/4", 3].map(exactNumber), [12, 0.25, 3]));
+
+test("a demand is named with its number or by its name alone", () => {
+  const rows = [{ leaf: ["all", 7] }, { leaf: ["a:0", 0] }];
+  assert.deepEqual(readLeaf(leafKey(["all", 3]), rows), ["all", 3]);
+  assert.deepEqual(readLeaf("all", rows), ["all", 7]);
+  assert.deepEqual(readLeaf("a:0", rows), ["a:0", 0]);
+  assert.deepEqual(readLeaf("dc:pop:2", rows), ["dc:pop", 2]);
+  assert.deepEqual(readLeaf("other", rows), ["other", 0]);
+});
+
+test("up leaves the link or the node first, and then the case", () => {
+  const state = { record: "a.run.json", question: "loss", case: "3", at: "1/3", tab: "nodes", failure_group: "g" };
+  assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
+  assert.deepEqual(up({ ...state, link: "a-b" }), { page: "case", state });
+  assert.deepEqual(up(state), { page: "results", state: { record: "a.run.json", question: "loss" } });
+});
+
+test("a moment of a run keeps the interval that the run has chosen", () => {
+  const run = { record: "a.run.json", question: "timed", run: "0", from: "10", to: "20" };
+  assert.deepEqual(up({ ...run, at: "12", tab: "nodes" }), { page: "run", state: { ...run, at: "12" } });
+});
+
+test("a case that a table has opened leads back to that table as it was", () => {
+  const table = writeAddress("tables", { record: "s/plan.json", table: "cases", filter: "loss>0" }), state = { record: "a.run.json", question: "loss", case: "3", above: table };
+  const address = writeAddress("case", state);
+  assert.deepEqual(readAddress(address).state, state);
+  assert.deepEqual(up(state), { page: "tables", state: { record: "s/plan.json", table: "cases", filter: "loss>0" } });
+  assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
+  assert.equal(up({ ...state, above: "https://example.org" }).page, "results");
+});
+
+test("a moment of a run leads back to the run at that time", () => {
+  const run = { record: "a.run.json", question: "nights", study: "1", run: "0" }, state = { ...run, at: "1800/1", tab: "nodes", layer: "loss" };
+  assert.deepEqual(up(state), { page: "run", state: { ...run, at: "1800/1" } });
+  assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
+  // A word is no time of the run. The event that it belongs to is one.
+  assert.deepEqual(up({ ...state, at: "before", event: "3600" }), { page: "run", state: { ...run, at: "3600" } });
+  assert.deepEqual(up({ ...state, at: "after" }), { page: "run", state: run });
+  assert.deepEqual(up(run), { page: "results", state: { record: "a.run.json", question: "nights", study: "1" } });
+});
+
+const parts = { units: { rate: "Gb/s", time: "s" }, network: { nodes: [{ address: "A" }, { address: "B" }] }, words: [], link: change => JSON.stringify(change), find: () => "", leaves: false };
+const shown = nodes => nodes.map(one => one.textContent ?? String(one)).join("|");
+
+test("a part of a case that the run did not record says so and claims no loss", () => {
+  const moment = { demands: null, nodes: null, places: null, loads: null, down: { wires: [], nodes: [], physical: [] } }, course = { flows: null, routes: true };
+  assert.equal(shown(lossPanel({ ...parts, moment, course })), "Lost traffic is not recorded");
+  assert.match(shown(lossPanel({ ...parts, moment: { ...moment, demands: { rows: [], found: 0, total: 0 } }, course })), /^Nothing is lost$/);
+  assert.equal(shown(demandsPanel({ ...parts, moment, course })), "Recovery times are not recorded");
+  // Every node still leads to its forwarding table.
+  const nodes = shown(nodesPanel({ ...parts, moment, course }));
+  assert.match(nodes, /Received traffic is not recorded/);
+  assert.match(nodes, /NodeAB/);
+});
+
+test("a demand that only congestion cuts is not without loss", () => {
+  const flow = (name, more) => ({ leaf: [`x${name}`, 0], from: [name], to: ["Z"], recovered: null, recovery_time: null, lasting: false, volume: 0, ...more });
+  const rows = [flow("A"), flow("B", { volume: 5 }), flow("C", { recovered: "3", recovery_time: 3, volume: 9 }), flow("D", { lasting: true, volume: 9, to: ["Y"] })];
+  const said = shown(demandsPanel({ ...parts, words: ["x"], course: { start: 0, flows: { rows, total: 4, losing: 3 } } }));
+  for (const one of [/AZNo loss/, /BZCongestion only/, /CZ3 s/, /DYNot recovered/]) assert.match(said, one);
+});
+
+test("the map shows the ends of a demand whose path is not recorded", () => {
+  const down = { wires: [], nodes: [], physical: [] }, demands = { rows: [{ leaf: ["bulk", 0], from: ["nyc"], to: ["den"] }] };
+  assert.deepEqual(drawn({ down, demands }, "bulk:0", true), { down, path: { steps: [], ends: ["nyc", "den"] } });
+  assert.deepEqual(drawn({ down, demands }, "other:0", true), { down });
+  const path = { from: "nyc", to: "den", steps: [["nyc", "chi", 1]] };
+  assert.deepEqual(drawn({ down, demands, path }, "bulk:0", true).path, { steps: path.steps, ends: ["nyc", "den"] });
+  assert.deepEqual(drawn({ down, demands, path }, undefined, false), { down });
+});
+
+test("the links of a case start with all that failed", () => {
+  const moment = { down: { wires: [["bd", "B", "D"], ["uv", "U", "V"]] }, loads: [
+    { wire: ["ab", "A", "B"], directions: [[5, 10], [0, 10]], utilization: [{ share: 0.5, rank: 1 }, { share: 0, rank: 2 }] },
+    { wire: ["bd", "B", "D"], directions: [[0, 0], [0, 0]], utilization: [{ share: null, rank: 0 }, { share: null, rank: 0 }] },
+  ] };
+  const said = shown(linksPanel({ ...parts, moment }));
+  assert.match(said, /^\|Failed links \(2\)\|B – DbdU – Vuv/);
+  assert.match(said, /A → B51050.0%/);
+});
+
+const file = `failures:
+  any-link: {links: "**", any: 1}
+questions:
+  static: {type: placement, demands: big, failures: any-link}  # stays
+`;
+const changes = [
+  { path: ["failures", "ab-fails"], value: { links: ["ab"] } },
+  { path: ["questions", "static-over-time"], value: { type: "loss_over_time", demands: "big", failures: "ab-fails", horizon: 20 } },
+];
+
+test("a question over time is added, and the rest of the model stays", () => {
+  const next = written(file, { changes, study: false }).file, lines = next.split("\n");
+  assert.deepEqual(file.split("\n").filter(one => !lines.includes(one)), []);
+  assert.deepEqual(lines.filter(one => !file.split("\n").includes(one)).map(one => one.trim().split(":")[0]), ["ab-fails", "static-over-time"]);
+  assert.equal(written(file, { changes: [], study: false }).file, file);
+});
+
+test("a study file asks for what the pages of a failure show, and keeps what it asks for already", () => {
+  const next = written(`${file}study:\n  time_outputs: {delivery: true}\n`, { changes, study: true });
+  assert.deepEqual(next.value(["study", "time_outputs"]), { delivery: true, loads: true, recovery: true });
+});
+
+/** A page whose model is `draft`, and what it says and asks for. */
+function desk(draft, reply) {
+  const said = [], asked = [], visit = Object.assign(value => value, { request: (path, body) => { asked.push([path, body]); return reply(path); } });
+  const project = { inventory: [{ id: "7", name: "a.yaml", kind: "model" }] };
+  return { said, asked, visit, app: { draft, state: {}, files: { project, beside: () => [] }, say: (...all) => said.push(all[0]), open() {} } };
+}
+const failure = { ask: { question: "static", causes: [{ element: { link: "ab" } }] }, source: { id: "7", row: "a" }, still: () => true };
+
+test("Simulate leaves another draft alone, and says why NetLab refuses a question", async () => {
+  const other = desk({ file: "b.yaml", changed: true, text: "mine" }, () => assert.fail("nothing is asked"));
+  await simulate(other.app, failure, "A – B", other.visit);
+  assert.deepEqual([other.said, other.app.draft.text], [["b.yaml has unsaved changes"], "mine"]);
+  const refused = desk({ file: "a.yaml", id: "7", revision: "r", changed: true, text: file }, () => Promise.reject(new Error("AMES has no detection time")));
+  await simulate(refused.app, failure, "A – B", refused.visit);
+  assert.deepEqual(refused.said, ["AMES has no detection time"]);
+  assert.deepEqual(refused.asked, [["/preview/over-time", { id: "7", revision: "r", text: file, inputs: [], libraries: [], results: [], name: "a", ...failure.ask }]]);
+  const gone = desk({}, () => assert.fail("nothing is asked"));
+  await simulate(gone.app, { ...failure, source: { id: null, row: "a" } }, "A – B", gone.visit);
+  assert.deepEqual(gone.said, ["The model of this record is not in the project"]);
+});
+
+const spf = { path: ["domains", "all", "spf_delay"], label: "SPF delay", unit: "s", target: "all" };
+const later = () => { const one = {}; one.promise = new Promise((resolve, reject) => Object.assign(one, { resolve, reject })); return one; };
+/** A proposal whose requests wait for the test, and the steps that it has shown. */
+function proposing(first, unsaved = false) {
+  const asked = [], steps = [];
+  const request = (path, body, { signal }) => {
+    const reply = later();
+    signal.addEventListener("abort", () => reply.reject(signal.reason));
+    asked.push({ path, text: body.text, signal, ...reply });
+    return reply.promise;
+  };
+  const proposal = createProposal({ body: { text: file }, disk: unsaved ? `${file}# other\n` : file, first: { study: false, exists: false, required: [], times: [], ...first }, request, holds: () => "", onChange: ({ step }) => steps.push(step) });
+  return { asked, steps, proposal, turn: () => new Promise(done => { setTimeout(done); }) };
+}
+
+test("a proposal shows its changes at once, and is ready when the simulator has checked them", async () => {
+  const { asked, steps, proposal, turn } = proposing({ changes }), work = proposal.fill([]);
+  assert.deepEqual(steps, ["checking"]);
+  assert.deepEqual(proposal.state.next.value(["questions", "static-over-time", "horizon"]), 20);
+  assert.deepEqual([asked.length, asked[0].path, asked[0].text], [1, "/preview/over-time/check", proposal.state.next.file]);
+  asked[0].resolve({});
+  await work;
+  await turn();
+  assert.deepEqual(steps, ["checking", "ready"]);
+});
+
+test("a refusal of the simulator is told, and a question of the file needs no check", async () => {
+  const refused = proposing({ changes }), work = refused.proposal.fill([]);
+  refused.asked[0].reject(Object.assign(new Error("ab has no metric"), { code: "invalid" }));
+  await work;
+  assert.deepEqual([refused.proposal.state.step, refused.proposal.state.problem, refused.proposal.state.code], ["refused", "ab has no metric", "invalid"]);
+  const known = proposing({ changes: [], exists: true });
+  await known.proposal.fill([]);
+  assert.deepEqual([known.steps, known.asked, known.proposal.state.next.file], [["ready"], [], file]);
+});
+
+test("a value that only the person knows is asked for, and what follows from it is asked again", async () => {
+  const { asked, steps, proposal, turn } = proposing({ changes, required: [spf] });
+  await proposal.fill([undefined]);
+  await proposal.fill([-1]);
+  assert.deepEqual([steps, asked], [["needed", "needed"], []]);
+  assert.equal(proposal.state.next.value(["domains", "all", "spf_delay"]), null);
+  assert.equal(proposal.state.next.value(["questions", "static-over-time", "horizon"]), null);
+  proposal.fill([0.05]);
+  assert.equal(asked[0].path, "/preview/over-time");
+  assert.equal(written(asked[0].text, { changes: [] }).value(["domains", "all", "spf_delay"]), 0.05);
+  // Another value takes its place, and the answer about the first one changes nothing.
+  const work = proposal.fill([3]);
+  assert.equal(asked[0].signal.aborted, true);
+  asked[1].resolve({ study: false, exists: false, required: [], times: [], changes: [changes[0], { ...changes[1], value: { ...changes[1].value, horizon: 60 } }] });
+  await turn();
+  assert.deepEqual([asked[2].path, asked[2].text], ["/preview/over-time/check", proposal.state.next.file]);
+  asked[2].resolve({});
+  await work;
+  const { next, step } = proposal.state;
+  assert.deepEqual([step, next.value(["domains", "all", "spf_delay"]), next.value(["questions", "static-over-time", "horizon"])], ["ready", 3, 60]);
+  assert.deepEqual(steps.slice(2), ["asking", "asking", "checking", "ready"]);
+});
+
+test("a question that the file has is checked again in a text with other changes", async () => {
+  const { asked, steps, proposal } = proposing({ changes: [], exists: true }, true), work = proposal.fill([]);
+  assert.deepEqual([steps, asked.map(one => one.path)], [["checking"], ["/preview/over-time/check"]]);
+  asked[0].reject(new Error("the demands exceed the capacity"));
+  await work;
+  assert.equal(proposal.state.step, "refused");
+  // The value that a person fills in changes the text as well.
+  const filled = proposing({ changes: [], exists: true, required: [spf] }), both = filled.proposal.fill([1]);
+  filled.asked[0].resolve({ study: false, exists: true, required: [], times: [], changes: [] });
+  await filled.turn();
+  assert.deepEqual(filled.asked.map(one => one.path), ["/preview/over-time", "/preview/over-time/check"]);
+  filled.asked[1].resolve({});
+  await both;
+  assert.equal(filled.proposal.state.step, "ready");
+});
+
+test("a changed value takes back what was checked at once, also when the answer comes later", async () => {
+  const { asked, proposal, turn } = proposing({ changes, required: [spf] }), work = proposal.fill([1]);
+  const answer = { study: false, exists: false, required: [], times: [], changes };
+  asked[0].resolve(answer);
+  await turn();
+  proposal.change();
+  asked[1].resolve({});
+  await work;
+  assert.deepEqual([asked[1].signal.aborted, proposal.state.step], [true, "changed"]);
+  const again = proposal.fill([4]);
+  asked[2].resolve(answer);
+  await turn();
+  asked[3].resolve({});
+  await again;
+  assert.deepEqual([proposal.state.step, proposal.state.next.value(spf.path)], ["ready", 4]);
+  proposal.change();
+  assert.equal(proposal.state.step, "changed");
+});
+
+test("the end of a proposal stops its check", async () => {
+  const { asked, steps, proposal } = proposing({ changes }), work = proposal.fill([]);
+  proposal.end();
+  await work;
+  assert.deepEqual([asked[0].signal.aborted, steps], [true, ["checking"]]);
+});

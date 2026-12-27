@@ -1,0 +1,125 @@
+// The controls that every page uses.
+import { element } from "../dom.js";
+
+export { element };
+
+export function button(label, action, options = {}) {
+  const node = element("button", { type: "button", ...options }, label);
+  node.addEventListener("click", action);
+  return node;
+}
+
+/** Gives the focus to a control, or to the one that stands in its place when its part of the page was drawn again. */
+export function focusOn(old, host = document) {
+  const said = node => node.dataset.action ?? node.getAttribute("aria-label") ?? node.textContent;
+  const same = node => node.tagName === old.tagName && said(node) === said(old);
+  const node = old.isConnected ? old : [...host.querySelectorAll("button, a, input, select, [tabindex]")].find(same);
+  node?.focus({ preventScroll: true });
+}
+
+/** Changes a part of the page without taking the focus away from the control that a person just used. */
+export function keepFocus(host, change) {
+  const old = host.contains(document.activeElement) ? document.activeElement : null;
+  change();
+  if (old && !old.isConnected) focusOn(old, host);
+}
+
+export function field(label, control, help, after) {
+  const line = after ? element("span", { class: "with-unit" }, control, after) : control;
+  return element("label", { class: "field" }, element("span", {}, label), line, help ? element("small", {}, help) : "");
+}
+
+export function input(options = {}) {
+  return element("input", { type: "text", autocomplete: "off", spellcheck: "false", ...options });
+}
+
+/** Options are [value, label], or [name of a group, its options]. */
+export function select(options, chosen) {
+  const item = ([value, label]) => element("option", { value, selected: value === chosen ? "" : null }, label);
+  const made = one => Array.isArray(one[1]) ? element("optgroup", { label: one[0] }, ...one[1].map(item)) : item(one);
+  return element("select", {}, ...options.map(made));
+}
+
+/** A row of choices of which one holds: [{ id, label }]. */
+export function segmented(label, choices, chosen, choose) {
+  return element("div", { class: "segmented", role: "group", "aria-label": label }, ...choices.map(one =>
+    button(one.label, () => choose(one.id), { "aria-pressed": String(one.id === chosen) })));
+}
+
+/**
+ * A form whose problems appear above the buttons. The action returns a message when it cannot go on, and until then
+ * the form cannot be sent again. With `ready` it can be sent only while that is true. The form asks at every change of its
+ * fields, and `update()` of the node asks again after anything else.
+ */
+export function form(className, children, submit, buttons, action, ready = () => true) {
+  const problem = element("p", { class: "problem", role: "alert", hidden: "" }), send = element("button", { type: "submit", class: "primary" }, submit);
+  const node = element("form", { class: className, novalidate: "" }, ...children, problem,
+    element("div", { class: "buttons" }, send, ...buttons));
+  let sending = false;
+  node.update = () => { send.disabled = sending || !ready(); };
+  node.addEventListener("input", () => { problem.hidden = true; node.update(); });
+  node.addEventListener("change", node.update);
+  node.update();
+  node.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (sending || !ready()) return;
+    sending = true;
+    node.update();
+    let said;
+    try { said = await action(); } finally { sending = false; node.update(); }
+    problem.textContent = said ?? "";
+    problem.hidden = !said;
+  });
+  return node;
+}
+
+export function dialog(title, body, { onClose } = {}) {
+  const node = element("dialog", { class: "sheet", "aria-label": title }, element("h2", {}, title), body);
+  document.body.append(node);
+  node.addEventListener("close", () => { node.remove(); onClose?.(); });
+  node.showModal();
+  return node;
+}
+
+let closeMenu = null;
+/**
+ * Opens a menu below a control, in place of an open one. Arrows walk through it, and Escape or a click elsewhere closes
+ * it. The focus goes back to the control.
+ */
+export function openMenu(anchor, label, items, { onClose } = {}) {
+  const menu = element("div", { class: "menu", role: "menu", "aria-label": label }, ...items);
+  const choices = () => [...menu.querySelectorAll("button:not(:disabled)")];
+  const away = event => { if (!menu.contains(event.target) && !anchor.contains(event.target)) close(); };
+  const keys = event => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (event.key === "Escape") { event.preventDefault(); close(); }
+    if (!step) return;
+    event.preventDefault();
+    const all = choices(), at = all.indexOf(document.activeElement);
+    all[(at + step + all.length) % all.length]?.focus();
+  };
+  function close() {
+    if (closeMenu === close) closeMenu = null;
+    const inside = menu.contains(document.activeElement);
+    menu.remove();
+    if (inside) focusOn(anchor);
+    onClose?.();
+    document.removeEventListener("pointerdown", away);
+    document.removeEventListener("keydown", keys, true);
+  }
+  closeMenu?.();
+  closeMenu = close;
+  document.body.append(menu);
+  const at = anchor.getBoundingClientRect();
+  menu.style.top = `${at.bottom + 4}px`;
+  menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
+  document.addEventListener("pointerdown", away);
+  document.addEventListener("keydown", keys, true);
+  choices()[0]?.focus();
+  return close;
+}
+
+/** A menu of [label, what it does, its explanation if it needs one]. */
+export function choose(anchor, label, choices) {
+  const close = openMenu(anchor, label, choices.map(([name, run, about]) => button(name, () => { close(); run(); }, { role: "menuitem", title: about ?? null })));
+}

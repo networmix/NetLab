@@ -1,0 +1,24 @@
+// The words of the map.
+const number = value => Number(value).toLocaleString("en-US", { maximumSignificantDigits: 4 });
+const many = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
+const measured = (value, unit) => unit ? `${number(value)} ${unit}` : number(value);
+
+export const text = {
+  title: "Network", all: "All places", noPlace: "No place", more: n => `+ ${n}`, bare: n => many(n, "empty place"), undrawn: n => `${many(n, "link")} not drawn`,
+  between: (a, b) => `${a} – ${b}`, along: (a, b) => `${a} → ${b}`,
+  nodes: n => many(n, "node"), links: n => many(n, "link"), cables: n => many(n, "cable"),
+  unplaced: names => `${text.noPlace}: ${names}`,
+  omitted: ({ nodes, wires }) => `Not shown: ${many(nodes, "node")}, ${many(wires, "link")}`,
+  layers: { title: "Layers", color: "Color", none: "None", as: "AS", capacity: "Link capacity", delay: "Link delay", utilization: "Link utilization", path: "Path", show: "Show" },
+  overlays: { cables: "Cables", stacked: "Links above cables" },
+  as: { name: asn => `AS ${asn}`, none: "No AS", between: "Between AS" },
+  steps: (from, to, unit) => measured(from, "") + (to > from ? `–${measured(to, "")}` : "") + (unit ? ` ${unit}` : ""),
+  loads: ["0–25%", "25–50%", "50–75%", "75–100%", "100%"],
+  ways: { now: "Path", old: "Path before", blackhole: "Lost here", loop: "Loop" },
+  failed: "Failed", someFailed: (down, of) => `${down} of ${of} failed`,
+  missing: "Traffic not received",
+  load: (way, load, capacity, unit) => `${way}: ${number(load)} of ${measured(capacity, unit)}`,
+  received: (got, want, unit) => `Received ${number(got)} of ${measured(want, unit)}`,
+  zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Show the whole network",
+  credit: "Cities: GeoNames, CC BY 4.0", sources: "GeoNames, CC BY 4.0, shortened; airport codes: OurAirports; outlines: Natural Earth",
+};

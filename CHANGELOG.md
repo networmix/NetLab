@@ -15,6 +15,13 @@ edits, each run is saved to a new directory, and time questions with
   the rated capacity of wires carried in full, and the counts in an imported
   list. Study responses give cumulative case shares and run counts, with exact
   values for editable limits.
+- **Study distribution compatibility**. Points in `distribution.series` from
+  `netlab.views` and `netlab screens study` no longer have `at_or_above` and
+  `above`. Use `curve_share` for the cumulative share in the direction named
+  by `distribution.curve` and `weight` for the weight at the point's value.
+- **Recorded inputs**. Results, Study and Case show which input files have
+  changed since the calculation. A comparison is available when the record
+  preserves the exact source text.
 
 - **Run**. Read the loss chart and event volumes over whole convergence periods.
   The breakdown by failed elements, AS, nodes or demands follows the time selection.
@@ -154,8 +161,7 @@ edits, each run is saved to a new directory, and time questions with
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
 - **Workspace editing**: Save keeps a draft with model errors and shows its
-  check. The local API accepts bounded CSV, JSON, ZIP and GML uploads into the
-  open project folder.
+  check.
 - **Workspace calculations**: startup options set solve and build deadlines
   and how many rows may run at once. Each row has a memory budget of 3 GiB.
   A calculation can run selected questions of one saved model and publish a
@@ -629,7 +635,7 @@ edits, each run is saved to a new directory, and time questions with
 - **Jobs and topology**: Preview input, observe worker and publication events, cancel a batch, and link effective physical and logical topology to a selected case through the public SDK.
 - **Publication**: Pass `overwrite=False` to `run_jobs` or `write_plan` to require unused output names. Published job events carry the producer's checked run digest.
 - **Local workspace**: [Run `netlab ui`](ui/README.md#install-and-open) after installing NetLab to edit example or project models, see source diagnostics, and preview topology changes before saving and starting a run. Explore linked cases and timelines, control batches, and reopen study comparisons.
-- **Saved-run viewer**: Browse long case lists by offset and search large topologies by link, endpoint or other object. The workspace and Python `RunExplorer` page through checked evidence and load focused topology and wire delay on demand. In the workspace, [compare a static case with recorded delivery](ui/README.md#compare-a-case-with-recorded-delivery) at a selected instant when the conditions match. Copy a checked case and object selection with its view and any selected demand and instant, then restore it in another session with the same run file.
+- **Saved-run viewer**: Browse long case lists by offset and search large topologies by link, endpoint or other object. The workspace and Python `RunExplorer` page through checked evidence and load focused topology and wire delay on demand. In the workspace, compare a static case with recorded delivery at a selected instant when the conditions match. Copy a checked case and object selection with its view and any selected demand and instant, then restore it in another session with the same run file.
 - **External clients**: Work through the shared-duct example using the versioned [NetLab skill](skills/netlab/SKILL.md) and public CLI and Python APIs.
 - **Metrics**: Read bandwidth availability, scale and priced equipment from records or calculate [metrics](metrics.md) on plain observations. `placement_bandwidth` returns the exact event area. Specify `probabilities` and name the study when several are available.
 - **Path stretch**: Compare delivered path costs with each flow's least healthy path cost. `best_path_share` counts exact matches. The two threshold shares use inclusive limits of `6/5` and `3/2`.

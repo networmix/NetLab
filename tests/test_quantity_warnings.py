@@ -63,9 +63,14 @@ questions: {busy: {type: placement, demands: flow}}
             if item["name"] == source.name
         )
         content = workspace.source({"id": entry["id"]})
-        response = workspace.preview(
+        response = workspace.preview_drawing(
             {key: content[key] for key in ("id", "revision", "text")}
         )
     finally:
         workspace.close()
-    assert list(response["warnings"]) == observed
+    for actual, expected in zip(response["warnings"], observed, strict=True):
+        assert actual["code"] == expected["code"]
+        place = actual["place"]
+        assert place == expected["place"]
+        prefix = f"{place['source']}:{place['line']}:{place['column']}: "
+        assert prefix + actual["message"] == expected["message"]

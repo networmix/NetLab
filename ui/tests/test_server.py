@@ -43,9 +43,9 @@ class Workspace:
             raise self.failure
         return {"rows": [{"id": "shared"}]}
 
-    def screen_case(self, body, *, abandoned):
+    def screen_record(self, body, *, abandoned):
         assert not abandoned()
-        self.calls.append(("case", body))
+        self.calls.append(("record", body))
         return {"lost": {"exact": "9007199254740993/1", "approx": None, "unit": None}}
 
     def input_revision(self, body):
@@ -58,12 +58,12 @@ class Workspace:
         self.calls.append(("cancel_inspection", body))
         return {}
 
-    def preview(self, body, *, inspection):
-        self.calls.append(("preview", body, inspection))
-        return {}
-
     def preview_drawing(self, body, *, inspection):
         self.calls.append(("preview_drawing", body, inspection))
+        return {}
+
+    def preview_cable_routes(self, body, *, inspection):
+        self.calls.append(("preview_cable_routes", body, inspection))
         return {}
 
     def start(self, body):
@@ -116,7 +116,7 @@ def service():
         workspace=Workspace(),
         assets={
             "/": ("text/html; charset=utf-8", b"<!doctype html>"),
-            "/static/app.js": ("text/javascript; charset=utf-8", b"export {};"),
+            "/static/main.js": ("text/javascript; charset=utf-8", b"export {};"),
         },
         authority=HOST,
         origin=ORIGIN,
@@ -222,7 +222,7 @@ def test_save_reply_limit_includes_escaped_text_and_diagnostics(
 
 
 @pytest.mark.parametrize(
-    ("route", "cancelled"), [("case", False), ("case", True), ("prepare-case", False)]
+    ("route", "cancelled"), [("record", False), ("record", True), ("run", False)]
 )
 @pytest.mark.parametrize("can_read", [False, True])
 def test_case_attempts_reply_after_peer_eof(service, route, cancelled, can_read):
@@ -243,11 +243,7 @@ def test_case_attempts_reply_after_peer_eof(service, route, cancelled, can_read)
     def case(body, *, abandoned):
         return finish(abandoned)
 
-    def prepare(body):
-        return finish()
-
-    service.workspace.screen_case = case
-    service.workspace.prepare_case = prepare
+    setattr(service.workspace, f"screen_{route}", case)
     peer, connection = socketpair()
     with peer, connection, ThreadPoolExecutor(max_workers=1) as pool:
         handler = pool.submit(
@@ -276,11 +272,11 @@ def test_case_attempts_reply_after_peer_eof(service, route, cancelled, can_read)
             peer.settimeout(10)
             response = peer.recv(4096)
             assert response.split(b" ", 2)[1] == (b"409" if cancelled else b"200")
-    assert observed == ([None, None] if route == "prepare-case" else [False, True])
+    assert observed == [False, True]
 
 
 def test_asset_headers_and_fixed_paths(service):
-    status, headers, body = request(service, "GET", "/static/app.js", f"Host: {HOST}")
+    status, headers, body = request(service, "GET", "/static/main.js", f"Host: {HOST}")
     assert (status, body) == (200, b"export {};")
     assert headers["Content-Type"] == "text/javascript; charset=utf-8"
     assert headers["Cache-Control"] == "no-store"
@@ -297,7 +293,7 @@ def test_asset_headers_and_fixed_paths(service):
         "/../app.js",
         "/%2e%2e/app.js",
         "//app.js",
-        "/static/app.js?x=1",
+        "/static/main.js?x=1",
     ):
         assert request(service, "GET", path)[0] in (400, 404)
     assert service.workspace.calls == []
@@ -336,7 +332,7 @@ def test_outline_of_the_world_and_packaged_data_are_json(service):
     for path in (
         "/netlab/world.json",
         "/netlab/fields.json",
-        "/static/next/map/cities.json",
+        "/static/map/cities.json",
     ):
         status, headers, body = request(service, "GET", path)
         assert (status, headers["Content-Type"]) == (200, "application/json")
@@ -353,15 +349,23 @@ def test_the_fields_of_a_model_are_those_of_the_installed_language(service):
 
 
 @pytest.mark.parametrize(
-    "path", ["/next/", "/next/index.html", "/static/next/index.html", "/static/next/"]
+    "path",
+    [
+        "/next",
+        "/next/",
+        "/next/index.html",
+        "/static/index.html",
+        "/static/next/main.js",
+        "/static/app.js",
+    ],
 )
 def test_the_new_page_has_one_address(service, path):
     service.assets = server.load_assets()
     assert request(service, "GET", path)[0] == 404
 
 
-@pytest.mark.parametrize("path", ["/", "/next"])
-def test_editor_style_nonce_is_unique_and_only_applied_to_the_document(service, path):
+def test_editor_style_nonce_is_unique_and_only_applied_to_the_document(service):
+    path = "/"
     service.assets = server.load_assets()
     nonces = []
     for _ in range(2):
@@ -483,7 +487,9 @@ def test_framing_is_rejected_before_dispatch(service, fields, body, status):
     headers = AUTH + f"\r\nOrigin: {ORIGIN}\r\nContent-Type: application/json"
     if fields:
         headers += "\r\n" + fields
-    assert request(service, "POST", "/api/v1/screens/case", headers, body)[0] == status
+    assert (
+        request(service, "POST", "/api/v1/screens/record", headers, body)[0] == status
+    )
     assert service.workspace.calls == []
 
 
@@ -500,23 +506,23 @@ def test_framing_is_rejected_before_dispatch(service, fields, body, status):
     ],
 )
 def test_json_object_rules(service, body):
-    status, _, _ = post(service, "/api/v1/screens/case", body)
+    status, _, _ = post(service, "/api/v1/screens/record", body)
     assert status == (200 if body == b"{}" else 400)
     assert len(service.workspace.calls) == (1 if body == b"{}" else 0)
 
 
 def test_body_budgets_and_write_origin(service):
     body = b"{}" + b" " * (32 * 1024 - 2)
-    assert post(service, "/api/v1/screens/case", body)[0] == 200
-    assert post(service, "/api/v1/screens/case", body + b" ")[0] == 413
-    assert post(service, "/api/v1/screens/case", origin="null")[0] == 403
+    assert post(service, "/api/v1/screens/record", body)[0] == 200
+    assert post(service, "/api/v1/screens/record", body + b" ")[0] == 413
+    assert post(service, "/api/v1/screens/record", origin="null")[0] == 403
     assert (
         request(
-            service, "POST", "/api/v1/screens/case", AUTH + "\r\nContent-Length: 0"
+            service, "POST", "/api/v1/screens/record", AUTH + "\r\nContent-Length: 0"
         )[0]
         == 403
     )
-    assert post(service, "/api/v1/screens/case", content_type="text/plain")[0] == 415
+    assert post(service, "/api/v1/screens/record", content_type="text/plain")[0] == 415
     editor_bytes = 2 * 1024 * 1024
     body = b'{"text":"' + b"x" * editor_bytes + b'"}'
     assert post(service, "/api/v1/save", body)[0] == 200
@@ -644,19 +650,34 @@ def test_read_deadline_applies_to_the_prelude(service, monkeypatch):
 
 
 def test_a_case_keeps_exact_numbers_both_ways(service):
-    ref = {"record_revision": "a", "question": "/duct-cut", "case_index": 1}
-    request = {"snapshot": "b", "ref": {**ref, "study_index": 9007199254740993}}
+    request = {
+        "id": "record",
+        "view": "failure",
+        "question": "/duct-cut",
+        "study": 9007199254740993,
+        "case": 1,
+    }
     status, _, body = post(
-        service, "/api/v1/screens/case", json.dumps(request).encode()
+        service, "/api/v1/screens/record", json.dumps(request).encode()
     )
-    assert status == 200 and service.workspace.calls == [("case", request)]
+    assert status == 200 and service.workspace.calls == [("record", request)]
     assert json.loads(body) == {
         "lost": {"exact": "9007199254740993/1", "approx": None, "unit": None}
     }
 
 
 def test_unknown_paths_do_not_reach_the_workspace(service):
-    assert post(service, "/api/v1/unknown")[0] == 404
+    for route in (
+        "unknown",
+        "preview",
+        "preview/objects",
+        "preview/facts",
+        "preview/sites",
+        "upload",
+        "screens/case",
+        "screens/prepare-case",
+    ):
+        assert post(service, f"/api/v1/{route}")[0] == 404
     assert request(service, "GET", "/api/v1/unknown/item")[0] == 404
     assert service.workspace.calls == []
 
@@ -669,9 +690,11 @@ def test_an_operation_is_cancelled_by_its_own_name(service):
     assert service.workspace.calls == [("cancel_inspection", stop)]
 
 
-@pytest.mark.parametrize("action", ["preview", "preview_drawing"])
+@pytest.mark.parametrize("action", ["preview_drawing", "preview_cable_routes"])
 def test_preview_operation_header_does_not_change_draft(service, action):
-    path = f"/api/v1/{action.replace('_', '/')}"
+    path = "/api/v1/preview/" + action.removeprefix("preview_").replace(
+        "_", "-"
+    ).removeprefix("cable-")
     draft = {"id": "model", "text": "draft", "revision": "revision"}
     payload = json.dumps(draft).encode()
     headers = (
@@ -700,11 +723,6 @@ def test_http_reply_limit_includes_the_workspace_envelope(service, monkeypatch):
 
 
 def test_job_request_preserves_wide_and_tagged_values(service):
-    coordinates = {
-        "large": {"type": "int", "value": "9007199254740993"},
-        "number": {"type": "float", "value": 1.0},
-        "flag": {"type": "bool", "value": True},
-    }
     settings = {
         "time_seed": "9007199254740993",
         "time_outputs": {"tables_at": [{"type": "fraction", "value": "1/3"}]},
@@ -714,22 +732,11 @@ def test_job_request_preserves_wide_and_tagged_values(service):
         "libraries": [{"id": "library", "revision": "b" * 64}],
         "results": [{"id": "snapshot", "revision": "c" * 64}],
     }
-    requested = {
-        "rows": [
-            {
-                "id": "model",
-                "coordinates": coordinates,
-                "settings": settings,
-                **auxiliary,
-            }
-        ]
-    }
+    requested = {"model": {"id": "model", "settings": settings, **auxiliary}}
     status, _, body = post(service, "/api/v1/jobs", json.dumps(requested).encode())
     assert status == 200 and json.loads(body) == {"rows": []}
     [(action, received)] = service.workspace.calls
     assert action == "start" and received == requested
-    assert type(received["rows"][0]["coordinates"]["number"]["value"]) is float
-    assert type(received["rows"][0]["coordinates"]["flag"]["value"]) is bool
 
 
 def test_import_ui_without_sdk(monkeypatch):

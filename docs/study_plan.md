@@ -65,8 +65,8 @@ print(summary_text(summary_view(result, rows=plan.rows, report=plan.report)))
 
 `files` are the original paths and `paths` those of the records, which are read two at a
 time here. Instead of paths you can pass runs that are already open, as a mapping by row
-name. The [local workspace](../ui/README.md#open-your-files-and-resume-a-study) shows
-the SHA-256 of a plan in the **Details** under the study.
+name. For a plan created by the [local workspace](../ui/README.md#compare-designs-in-a-study),
+save its SHA-256 when the workspace publishes it.
 
 The metrics and claims come from the plan. The comparison checks that
 

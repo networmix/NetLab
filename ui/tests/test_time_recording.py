@@ -26,15 +26,12 @@ def test_batch_records_delivery_and_loads_independently(tmp_path, delivery, load
         source = workspace.source({"id": item["id"]})
         job = workspace.start(
             {
-                "rows": [
-                    {
-                        "id": source["id"],
-                        "revision": source["revision"],
-                        "name": "row",
-                        "questions": ["/timed"],
-                        "settings": {"time_outputs": selection},
-                    }
-                ]
+                "model": {
+                    "id": source["id"],
+                    "revision": source["revision"],
+                    "questions": ["/timed"],
+                    "settings": {"time_outputs": selection},
+                }
             }
         )
         for _ in range(200):
