@@ -37,6 +37,7 @@ from ._view_summary import (
     _flow,
     _scale,
     _scale_text,
+    _study_label,
     bottleneck_lines,
     boundary_name,
     scale_quantity,
@@ -647,7 +648,10 @@ class Failures:
             # The page of a case shows these without failures, by question and study.
             "scales": [
                 {
-                    "study": study,
+                    "study": study.study,
+                    "name": _study_label(study.name, study.state).strip()
+                    if study.name or study.state
+                    else None,
                     "factor": scale_quantity(scale, case_scale_digits(case)),
                     "fit": _fit(case),
                 }
@@ -901,15 +905,14 @@ class Failures:
         if listed.type != "max_scale":
             return None
         from ._bottleneck import (
+            bottleneck,
             case_scale_digits,
             corridor_wires,
-            healthy_bottleneck,
         )
 
         case = one.case
         assert case is not None and case.scale is not None
-        found = healthy_bottleneck(self.run[listed.question])
-        held = None if found is None or found[0] is not case else found[1]
+        held = None if case.state else bottleneck(case)
         boundary = None if held is None else held["boundary"]
         if boundary is not None:
             boundary = {

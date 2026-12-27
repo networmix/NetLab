@@ -45,8 +45,8 @@ export function mount(host, app) {
   function answer(question, lists, chosen) {
     if (question.status !== "answered") return [element("strong", {}, text.states[question.status] ?? question.status), ...question.messages.map(one => element("p", { class: "note" }, one))];
     const own = lists.filter(one => one.question === question.name || one.time_questions.includes(question.name));
-    if (!own.length) return [...question.text.map(one => element("p", {}, one)), ...question.scales.map(({ study, factor, fit }) =>
-      element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: question.name, study: study || null }) }, text.scale(quantityText(factor, "ratio"), fit))))];
+    if (!own.length) return [...question.text.map(one => element("p", {}, one)), ...question.scales.map(({ study, name, factor, fit }) =>
+      element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: question.name, study: study || null }) }, text.scale(quantityText(factor, "ratio"), fit)), name ? ` ${name}` : ""))];
     return own.map(list => {
       const { after, during, convergence } = list.summary, joined = list.time_questions.includes(question.name), shown = isShown(list, chosen);
       const lost = one => one.most > 0 ? text.upTo(percent(one.most)) : percent(0), said = list.several_events ? list.summary.peak_share != null && text.runs.lost(lost({ most: list.summary.peak_share })) : joined && list.question !== question.name ? during && text.moving(lost(during), settled(convergence, list.units.time))

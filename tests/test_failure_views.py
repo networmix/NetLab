@@ -577,6 +577,22 @@ def test_a_scale_that_fits_never_reads_as_the_next_one(tmp_path):
     assert reading == scale["factor"]
 
 
+def test_each_study_of_a_largest_scale_has_its_name_and_boundary(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["failures"]["first"] = {"links": "ab", "any": 1}
+    model["failures"]["second"] = {"links": "cd", "any": 1}
+    model["questions"]["growth"]["failures"] = ["first", "second"]
+    explorer = _publish(tmp_path, model)
+    (question,) = [
+        one for one in explorer.failures()["questions"] if one["name"] == "growth"
+    ]
+    names = [(one["study"], one["name"]) for one in question["scales"]]
+    assert names == [(0, "under first"), (1, "under second")]
+    first, second = (explorer.failure("growth", n)["scale"] for n in (0, 1))
+    assert second["bottleneck"]["next_scale"]["text"] == "1.5"
+    assert first == second
+
+
 def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["questions"]["none"] = {**model["questions"]["growth"], "resolution": 3}

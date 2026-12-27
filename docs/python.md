@@ -808,7 +808,8 @@ names the `next`. `cause_sets` of a row is given if several failures leave the s
 network: each set has the places of the `causes` that failed together.
 
 A `max_scale` question has no failures in this list. `scales` of the question names
-the largest scale of each `study` in which one fits. Without `case` and `run`,
+the largest scale of each `study` in which one fits, with the `name` of its failures and
+maintenance. Without `case` and `run`,
 `failure()` opens its network without failures at the largest scale that fits:
 `is_healthy` is true, and `scale` has the `factor`, the `fit` and the `bottleneck`, whose
 corridors also name their wires and say where the traffic goes `from` and `to`.
