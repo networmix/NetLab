@@ -3,7 +3,7 @@
 import { button, element } from "../../frame/controls.js";
 import { text } from "./text.js";
 
-const undone = new WeakMap();  // Why a field is marked and where that is written, by its node.
+const entries = new WeakSet(), undone = new WeakMap();  // Why a field is marked and where that is written, by its node.
 const told = node => node.dispatchEvent(new Event("entry", { bubbles: true }));
 
 /** Shows why a value is not in the model, with the way back to the one that is. */
@@ -28,7 +28,9 @@ function clear(node) {
  */
 export function entry(node, take) {
   const typed = node.tagName !== "SELECT";
-  let held = node.value, refused = null;  // The value that the model has, and the one that it does not take.
+  entries.add(node);
+  // The value that the model has, the one that it does not take, and whether another one follows that is being asked about.
+  let held = node.value, refused = null, next = false;
   const back = () => { node.value = held; refused = null; clear(node); told(node); };
   const refuse = said => {
     refused = { value: node.value, said };
@@ -42,18 +44,18 @@ export function entry(node, take) {
     else { held = node.value; refused = null; clear(node); told(node); }
   }
   function use() {
+    if ("asking" in node.dataset) { next = true; node.setCustomValidity(text.wait); told(node); return; }
     const said = take();
     if (!said?.then) { done(said); return; }
+    const asked = node.value;
     node.setCustomValidity(text.wait);
     node.dataset.asking = "";
     told(node);
-    const asked = node.value;
     said.catch(error => error.message).then(answer => {
       delete node.dataset.asking;
-      if (node.value === asked) { done(answer); return; }
-      // The person types the next value already, which is taken when they leave the field.
+      if (node.value === asked) { next = false; done(answer); return; }
       if (answer !== false && typeof answer !== "string") held = asked;
-      told(node);
+      if (next) { next = false; use(); } else told(node);
     });
   }
   node.addEventListener("input", () => { if (typed) clear(node); });
@@ -66,24 +68,36 @@ export function entry(node, take) {
     if (event.key === "Enter" && node.tagName === "INPUT") { event.preventDefault(); use(); }
   });
   node.addEventListener("keep", event => { node.value = event.detail.value; refuse(event.detail.said); });
+  node.addEventListener("again", use);
   return node;
 }
 
 /** Whether the panel waits for an answer about a value, so that it cannot be drawn again. */
 export const asking = host => host.querySelector("[data-asking]") !== null;
 
-/** Draws a panel again, and puts back what a person typed and the model does not have. */
-export function keepEntries(host, draw) {
+/** Uses the values once more that had to wait for the network. */
+export function takeWaiting(host) {
+  for (const node of host.querySelectorAll("[aria-invalid]")) if (undone.get(node).said === text.wait) node.dispatchEvent(new Event("again"));
+}
+
+/**
+ * Draws a panel again, and puts back what a person typed and the model does not have. A field is found by its record and
+ * name. With `moved` only names have changed and the fields stand in the same order, without those inside `gone`.
+ * Returns the names of the fields that are not there any more.
+ */
+export function keepEntries(host, draw, { moved = false, gone = null } = {}) {
+  const all = () => [...host.querySelectorAll("input, textarea")].filter(node => entries.has(node) && !gone?.contains(node));
   const named = () => {
     const counts = new Map();
-    return new Map([...host.querySelectorAll("input, textarea")].map(node => {
-      const name = [node.closest("fieldset")?.querySelector("legend")?.textContent, node.closest("[data-field]")?.dataset.field, node.getAttribute("aria-label")].join("|"), n = counts.get(name) ?? 0;
+    return new Map(all().map((node, i) => {
+      const name = [node.closest("[data-record]")?.dataset.record ?? node.closest("fieldset")?.querySelector("legend")?.textContent, node.closest("[data-field]")?.dataset.field, node.getAttribute("aria-label")].join("|"), n = counts.get(name) ?? 0;
       counts.set(name, n + 1);
-      return [`${name}|${n}`, node];
+      return [moved ? i : `${name}|${n}`, node];
     }));
   };
-  const kept = [...named()].filter(([, node]) => node.getAttribute("aria-invalid")).map(([name, node]) => [name, { value: node.value, said: undone.get(node).said }]);
+  const kept = [...named()].filter(([, node]) => node.getAttribute("aria-invalid")).map(([name, node]) => [name, node.getAttribute("aria-label"), { value: node.value, said: undone.get(node).said }]);
   draw();
   const now = kept.length ? named() : new Map();
-  for (const [name, detail] of kept) now.get(name)?.dispatchEvent(new CustomEvent("keep", { detail }));
+  for (const [name, , detail] of kept) now.get(name)?.dispatchEvent(new CustomEvent("keep", { detail }));
+  return kept.filter(([name]) => !now.has(name)).map(([, label]) => label);
 }

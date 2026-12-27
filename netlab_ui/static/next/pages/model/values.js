@@ -66,10 +66,11 @@ function several(value, set, names) {
 /** A map from names to values, with a line for every name that the network has. */
 function table(value, set, rows, cell) {
   const all = [...new Set([...rows, ...Object.keys(value ?? {})])];
+  let now = value ?? {};  // Two lines can change one after the other before they are drawn again.
   return element("table", { class: "pairs" }, ...all.map(name => {
     const node = cell(value?.[name], next => {
-      const result = Object.fromEntries(all.map(one => [one, one === name ? next : value?.[one]]).filter(([, one]) => one !== undefined));
-      return set(Object.keys(result).length ? result : undefined);
+      now = Object.fromEntries(all.map(one => [one, one === name ? next : now[one]]).filter(([, one]) => one !== undefined));
+      return set(Object.keys(now).length ? now : undefined);
     });
     node.setAttribute("aria-label", name.replace("->", " → "));
     return element("tr", {}, element("th", { scope: "row" }, name.replace("->", " → ")), element("td", {}, node));

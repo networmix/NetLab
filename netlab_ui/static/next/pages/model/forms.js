@@ -60,13 +60,13 @@ export function createForms(desk) {
    * Asks whether a change goes to one copy of a blueprint or to all, and makes it. A single copy needs no question.
    * Resolves with why it is not possible, with false when the person has gone back, and with null when it is made.
    */
-  function scope(copy, { all, only, keeps = [], apart = false }) {
-    if (copy.all.length < 2) return desk.change(all);
+  function scope(copy, { all, only, keeps = [], apart = false, renamed = null }) {
+    if (copy.all.length < 2) return desk.change(all, { renamed });
     const words = text.copy, choice = (value, label, help) => element("label", { class: "choice" }, element("input", { type: "radio", name: "scope", value, checked: value === "all" ? "" : null }),
       element("span", {}, label, help ? element("small", {}, help) : ""));
     const node = popup(words.scope, [choice("all", words.all(copy.all.length), keeps.length ? words.keeps(text.list(keeps)) : null),
       copy.alone ? choice("only", words.only(copy.holder.id), apart ? words.apart(copy.holder.id) : null) : ""], text.change,
-    () => desk.change(node.querySelector("[name=scope]:checked").value === "all" ? all : only));
+    () => { const every = node.querySelector("[name=scope]:checked").value === "all"; return desk.change(every ? all : only, { renamed, apart: apart && !every }); });
     return show(node);
   }
   /** The same for a button, which has no place for a refusal. */

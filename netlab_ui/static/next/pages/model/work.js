@@ -17,7 +17,7 @@ import { linksOver } from "../../editing/routes.js";
 import { emptyAnswer, modelView } from "../../editing/view.js";
 import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
-import { drawnOf, placeOf } from "../../map/objects.js";
+import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
 import { wireKey } from "../../map/network.js";
 import { axesOf, rowLike, runsOf } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
@@ -27,7 +27,7 @@ import { createCheck, subjectOf } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
 import { chooseFiles, chosenFiles } from "./inputs.js";
-import { asking, keepEntries } from "./entry.js";
+import { asking, keepEntries, takeWaiting } from "./entry.js";
 import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
 import { createOutline } from "./outline.js";
@@ -60,7 +60,7 @@ export function createWork(host, app) {
   const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
-  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, saving = null, options = standard;  // `wanted` is what a change selects once it is drawn.
+  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, moved = null, outdated = null, saving = null, options = standard;  // `wanted` is the object of the card under its new name, once it is drawn.
   const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
 
   const source = createSource(textHost, said => {
@@ -86,13 +86,17 @@ export function createWork(host, app) {
     get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
     problems(path) { const at = source.draft.home(path) ?? path; return refusals.filter(one => about(at, one)); },
     get onMap() { return map.level.mappable && !["diagram", "settings"].includes(state().view); },
-    edit(change) { source.apply(change); },
+    /** Changes the text. `apart` tells that records have other addresses now, so that the open card is about the text before. */
+    edit(change, { apart = false } = {}) { if (apart) outdated = desk.view; source.apply(change); },
+    /** Whether a card that was drawn from `view` is about records that have other addresses now. It is drawn again after the check. */
+    outdated: view => outdated === view,
     write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
     whole() { whole = true; },
-    async change(change, then = null) {
+    /** Makes a change when NetLab accepts it, else says why not. `renamed` is the path in the drawing that the object of the card has then. */
+    async change(change, { renamed = null, apart = false } = {}) {
       // The change is made for the network on the page, which may be that of an earlier text.
       if (check.waiting) return text.wait;
-      const before = source.text, mine = draft.opening, next = new Draft(before);
+      const before = source.text, mine = draft.opening, from = state().select, next = new Draft(before);
       let problem = change(next)?.problem;
       if (!problem) {
         changing += 1;
@@ -102,11 +106,20 @@ export function createWork(host, app) {
       if (problem) return problem;
       if (source.text !== before || draft.opening !== mine) return text.moved;
       forms.close(null);
-      wanted = then;
-      source.apply(change);
+      wanted = renamed && { from, path: renamed };
+      desk.edit(change, { apart: apart || renamed !== null });
       return null;
     },
     select(object) { app.move({ select: writeObject(object) }, { replace: true }); },
+    /**
+     * Goes on with the open panel, whose object has another name or place in the file. What a person has typed there
+     * stays, but for the fields inside `gone`.
+     */
+    follow(object, gone = null) {
+      moved = { gone };
+      goOn(object);
+      if (writeObject(object) === state().select) paint();
+    },
     /** Opens the panel of a record, with the focus in one of its fields. */
     open(address, field = null) {
       forms.close();
@@ -170,7 +183,7 @@ export function createWork(host, app) {
   const check = createCheck(app.request, question, {
     saving: () => saving,
     onStale() { ways.forget(); forms.close(); seen.drop(); },
-    onWait: () => app.refresh(),
+    onWait() { app.refresh(); if (!check.waiting) takeWaiting(side); },
     onRow(at, issue) { built.set(at, issue); if (issue && !desk.partial) paint(); else app.refresh(); },
     onAnswer({ answer, issues: said, read }, asked) {
       valid = !said;
@@ -186,7 +199,9 @@ export function createWork(host, app) {
         if (next !== row) queueMicrotask(() => app.move({ row: next ? String(next) : null }, { replace: true }));
         desk.partial = upto() !== null;
         map.replace(answer, { whole: first, read: desk.view });
-        if (wanted) { const next = wanted; wanted = null; desk.select(next); }
+        const item = wanted && wanted.from === state().select && map.level.items.find(one => one.path.join("/") === wanted.path.join("/"));
+        wanted = null;
+        if (item) goOn(objectOf(item));
       }
       map.lock(!valid || readOnly());
       paint();
@@ -223,18 +238,30 @@ export function createWork(host, app) {
     button(text.paste.title, () => pasteList(desk)), button(text.start.steps, event => outline.addStep(event.currentTarget), { title: text.outline.tips.recipe }),
     button(text.start.draw, () => finder.focus(), { title: text.start.drawTip }), button(text.start.help, () => app.help("model"), { class: "quiet" }))];
 
+  /** Gives the open panel another address. The panel stays the same, so that nothing in it is lost. */
+  function goOn(object) {
+    drawnFor = writeObject(object);
+    if (drawnFor !== state().select) desk.select(object);
+  }
+
   function paintSide(key, holds, make) {
     const same = key === drawnFor;
     late = same && (typed() || asking(side) || holds);
     if (late) return;
-    const top = side.scrollTop, open = same ? new Map(groups().map(([name, node]) => [name, node.open])) : new Map();
+    const top = side.scrollTop, was = same ? groups() : [], change = moved ?? {};
     drawnFor = key;
-    typing = null;
+    typing = moved = null;
     const draw = () => {
       side.replaceChildren(...make());
-      for (const [name, node] of groups()) if (open.has(name)) node.open = open.get(name);
+      groups().forEach(([name, node], i) => {
+        const [, old] = (change.gone === null ? was[i] : was.find(one => one[0] === name)) ?? [];
+        if (old) node.open = old.open;
+      });
     };
-    keepFocus(side, () => { if (same) keepEntries(side, draw); else draw(); });
+    let lost = [];
+    keepFocus(side, () => { if (same) lost = keepEntries(side, draw, { ...change, moved: "gone" in change }); else draw(); });
+    if (lost.length) app.say(text.lost(text.list(lost)));
+    if (!check.waiting) takeWaiting(side);
     side.scrollTop = top;
     if (focus) { record.focusField(focus); focus = null; }
   }
@@ -303,7 +330,7 @@ export function createWork(host, app) {
       map.replace(emptyAnswer(), { whole: true });
       valid = true;
       refusals = [];
-      held = null;
+      held = wanted = moved = null;
       options = standard;
       drawnFor = null;
       forms.close();

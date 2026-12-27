@@ -132,7 +132,7 @@ export function createRecord(desk) {
       let lines = [];
       desk.edit(draft => { lines = renameRecord(draft, path, next); });
       if (lines.length) return text.mixed(name, text.list(lines.map(String)));
-      desk.select({ kind: "record", address: `${section}/${next}` });
+      desk.follow({ kind: "record", address: `${section}/${next}` });
       return null;
     });
   }
@@ -142,7 +142,7 @@ export function createRecord(desk) {
     const [, at] = path, recipe = read().value(["recipe"]), entry = Array.isArray(recipe) ? recipe[at] : null;
     if (!entry) return null;
     const spec = stepOf(entry), inner = [...path, spec.name], value = entry[spec.name] ?? {};
-    const move = to => { desk.edit(draft => draft.shift(["recipe"], at, to)); desk.select({ kind: "record", address: `recipe/${to}` }); };
+    const move = to => { desk.edit(draft => draft.shift(["recipe"], at, to)); desk.follow({ kind: "record", address: `recipe/${to}` }); };
     return [element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
       ...spec.fields.length && isMap(value) ? fields(fieldsFor(spec, value), inner, value) : [raw(value, next => put(inner, next ?? {}))],
       element("div", { class: "buttons" },

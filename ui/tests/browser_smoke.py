@@ -2506,6 +2506,7 @@ blueprints:
 """
 
 ACTIONS_OTHER = "network: {nodes: {a: {}}}\n"
+ACTIONS_NAMES = "network: {nodes: {a: {}, b: {}}}\n"
 
 
 def check_model_actions(
@@ -2518,6 +2519,7 @@ def check_model_actions(
         (project / "m.yaml").write_text(ACTIONS_MODEL, encoding="utf-8")
         (project / "lib.yaml").write_text(ACTIONS_LIBRARY, encoding="utf-8")
         (project / "other.yaml").write_text(ACTIONS_OTHER, encoding="utf-8")
+        (project / "names.yaml").write_text(ACTIONS_NAMES, encoding="utf-8")
         with workspace(
             browser,
             entrypoint,
@@ -2529,7 +2531,83 @@ def check_model_actions(
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             model_actions(page, project)
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-names-{width}-home",
+            project,
+            address="/next#/model?file=names.yaml&left=none&select=node:a",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_names(page, project / "names.yaml")
     print("PASS actions of the model page at 1280 and 390 px", flush=True)
+
+
+def model_names(page: Page, file: Path) -> None:
+    """A card goes on under the new name of its object with what was typed since."""
+    held: list[Route] = []
+    holding = False
+
+    def keep(route: Route) -> None:
+        if holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    def wait_held() -> None:
+        for _ in range(WAIT // 50):
+            if held:
+                return
+            page.wait_for_timeout(50)
+        raise AssertionError("The page did not ask for a check")
+
+    page.route("**/api/v1/preview/drawing", keep)
+    save = page.locator("[data-action=save]")
+    status = page.locator("footer.status")
+    name = page.locator(".side").get_by_label("Name", exact=True)
+    marked = page.locator(".side .entry")
+    old = "a"
+    # The next name is typed while NetLab checks the change, or the text after it, and
+    # the answer comes after Tab or before it.
+    for new, changed, tab in (
+        ("c", False, True),
+        ("d", True, True),
+        ("e", True, False),
+    ):
+        expect(name).to_have_value(old)
+        expect(status).not_to_contain_text("Checking")
+        holding = True
+        name.fill(new)
+        name.press("Tab")
+        wait_held()
+        if changed:
+            held.pop(0).continue_()
+            wait_held()
+        name.fill("b")
+        if tab:
+            name.press("Tab")
+            expect(save).to_be_disabled()
+        holding = False
+        while held:
+            held.pop(0).continue_()
+        expect(status).not_to_contain_text("Checking")
+        expect(name).to_have_value("b")
+        if not tab:
+            name.press("Tab")
+        expect(marked).to_contain_text("b already exists.")
+        expect(save).to_be_disabled()
+        marked.get_by_role("button", name="Restore", exact=True).click()
+        expect(name).to_have_value(new)
+        # The check of a new text starts a moment after the change.
+        page.wait_for_timeout(300)
+        expect(status).not_to_contain_text("Checking")
+        with page.expect_response("**/api/v1/save"):
+            save.click()
+        expect(status).to_contain_text("Saved")
+        assert file.read_text(encoding="utf-8") == ACTIONS_NAMES.replace(
+            "a:", f"{new}:"
+        )
+        old = new
 
 
 def model_actions(page: Page, project: Path) -> None:
