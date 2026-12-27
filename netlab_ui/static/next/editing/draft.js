@@ -1,10 +1,11 @@
 // A model's text that changes the way a person would change it: a few characters in the right place, and
-// comments, order and every other line stay. This module knows YAML and the sections of a model, and no screen.
+// comments, order, line breaks and the way each value is written stay. This module knows YAML and the sections of a
+// model, and no screen.
 //
 // A path leads to a value: ["network", "nodes", "A", "asn"], with a number for an entry of a list. A section
 // that a step of the recipe adds has the same path as one at the start of the file.
 import { ChangeSet, isMap, isSeq, parseDocument } from "../../editor-deps.js";
-import { block, flow, item, written } from "./yaml.js";
+import { block, equal, flow, item, written } from "./yaml.js";
 
 const order = [
   "units", "vars", "components", "physical", "blueprints", "network", "rules", "domains", "demands", "failures",
@@ -16,18 +17,41 @@ const named = pair => String(pair.key?.value ?? pair.key);
 const id = path => JSON.stringify(path.map(String));
 
 export class Draft {
-  constructor(text) {
-    this.text = text;
+  /** The text of a file. In `text` and `changes` every line break is one character, as in an editor. */
+  constructor(file) {
+    this.origin = file;
+    this.text = file.replace(/\r\n?/g, "\n");
     /** All changes so far as one, for an editor: applied together, they are one step of undo. */
     this.changes = null;
   }
 
+  /** The text as the file has it. Each line keeps its line break, and a new line has that of the first one. */
+  get file() {
+    if (!this.origin.includes("\r")) return this.text;
+    const breaks = [...this.origin.matchAll(/\r\n?|\n/g)], wide = [];
+    for (const { 0: one, index } of breaks) if (one.length > 1) wide.push(index - wide.length);
+    const at = place => place + wide.filter(one => one < place).length, parts = [];
+    let done = 0;
+    this.changes?.iterChanges((from, to, start, end, added) => {
+      parts.push(this.origin.slice(at(done), at(from)), added.toString().replaceAll("\n", breaks[0][0]));
+      done = to;
+    }, true);
+    return parts.join("") + this.origin.slice(at(done));
+  }
+
   // The text and its tree ------------------------------------------------------------------------------------
 
-  apply(from, to, insert) {
-    const next = ChangeSet.of({ from, to, insert }, this.text.length);
+  apply(from, to, insert) { this.applyAll([{ from, to, insert }]); }
+
+  /** Makes several changes as one. Their places are those of the text before them. */
+  applyAll(spots) {
+    if (!spots.length) return;
+    spots.sort((a, b) => a.from - b.from);
+    const next = ChangeSet.of(spots, this.text.length);
     this.changes = this.changes ? this.changes.compose(next) : next;
-    this.text = this.text.slice(0, from) + insert + this.text.slice(to);
+    for (const { from, to, insert = "" } of spots.toReversed()) {
+      this.text = this.text.slice(0, from) + insert + this.text.slice(to);
+    }
   }
 
   get tree() {
@@ -39,6 +63,16 @@ export class Draft {
   lineEnd(at) { const end = this.text.indexOf("\n", at); return end < 0 ? this.text.length : end; }
   lineOf(at) { return this.text.slice(0, at).split("\n").length; }
   trimmed(end) { while (/\s/.test(this.text[end - 1])) end -= 1; return end; }
+  /** A value as the file writes it. */
+  source({ range }) { return this.text.slice(range[0], this.trimmed(range[1])); }
+  /** A value as the file writes it, on one line. */
+  inline(node) {
+    if (isSeq(node)) return `[${node.items.map(one => this.inline(one)).join(", ")}]`;
+    if (isMap(node)) return `{${node.items.map(one => `${this.source(one.key)}: ${this.inline(one.value)}`).join(", ")}}`;
+    if (!node) return "null";
+    const said = this.source(node);
+    return said.includes("\n") || /^[|>]/.test(said) ? flow(node.toJSON()) : said || "null";
+  }
 
   /** The end of the last line that a pair takes, with a comment after it. */
   pairEnd(pair) {
@@ -117,15 +151,36 @@ export class Draft {
     this.unfold(path);
   }
 
+  // Only what differs is written, so a part that stays keeps its comments and the way its numbers are written.
   replace(path, { key, value: old }, value, tight) {
-    const end = this.trimmed(old?.range?.[1] ?? key.range[1]);
-    if (!key) {
-      this.apply(old.range[0], end, tight ? flow(value) : item(value, this.column(path)));
+    const was = old?.toJSON?.() ?? null, filled = one => one && typeof one === "object" && Object.keys(one).length;
+    if (old && equal(was, value)) return;
+    if (isMap(old) && filled(was) && filled(value) && !Array.isArray(value)) {
+      for (const [name, one] of Object.entries(value)) this.put([...path, name], one);
+      this.takeOut(Object.keys(was).filter(name => !(name in value)).map(name => [...path, name]));
       return;
     }
-    const from = key.range[1], until = Math.max(from + 1, end);
-    const next = `:${tight ? ` ${flow(value)}` : block(value, key.range[0] - this.lineStart(key.range[0]))}`;
-    if (this.text.slice(from, until) !== next) this.apply(from, until, next);
+    if (isSeq(old) && filled(was) && Array.isArray(value) && value.length) { this.replaceList(path, was, value); return; }
+    const said = old?.range && this.source(old);
+    if (!key) {
+      this.apply(old.range[0], this.trimmed(old.range[1]), tight ? flow(value) : item(value, this.column(path)));
+      return;
+    }
+    const from = key.range[1], next = tight ? ` ${flow(value)}` : block(value, key.range[0] - this.lineStart(key.range[0]));
+    const beside = said && !next.includes("\n") && !this.text.slice(from, old.range[0]).includes("\n");
+    if (beside) this.apply(old.range[0], old.range[0] + said.length, next.slice(1));
+    else this.apply(from, Math.max(from + 1, this.trimmed(old?.range?.[1] ?? from)), `:${next}`);
+  }
+
+  replaceList(path, was, value) {
+    let same = 0, after = 0;
+    const shared = Math.min(was.length, value.length);
+    while (same < shared && equal(was[same], value[same])) same += 1;
+    while (after < shared - same && equal(was.at(-1 - after), value.at(-1 - after))) after += 1;
+    const old = was.length - after, next = value.length - after;
+    for (let i = same; i < Math.min(old, next); i += 1) this.put([...path, i], value[i]);
+    for (let i = old; i < next; i += 1) this.insert(path, i, value[i]);
+    this.takeOut(Array.from({ length: Math.max(0, old - next) }, (_, i) => [...path, next + i]));
   }
 
   /** Writes YAML text in place of the value at a path. A comment after the value stays. */
@@ -215,20 +270,41 @@ export class Draft {
     return Boolean(map?.flow && map.items.length);
   }
 
-  /** Gives a map that has outgrown its line a line for each key. */
+  /** Gives a record that has outgrown its line a line for each key. A record beside it on the line keeps it as it is. */
   unfold(path) {
-    for (let n = 1; n <= path.length; n += 1) {
+    const home = path[0] === "recipe" && path[2] === "add" ? 3 : 0, name = path[home];
+    const depth = home + (name === "network" || name === "study" ? 3 : 2);
+    if (path.length < depth || this.tight(path.slice(0, depth - 1))) return;
+    for (let n = depth; n <= path.length; n += 1) {
       const pair = this.exact(path.slice(0, n)), node = pair?.value;
-      if (!node) return;
-      if (!node.flow || !node.items.length) continue;
-      const [from, end] = node.range, start = this.lineStart(from), now = this.text.slice(from, end);
-      if (this.lineEnd(end) - start <= 110 || now.includes("#") || now.includes("\n") && !isMap(node)) return;
-      if (pair.key) {
-        const column = pair.key.range[0] - this.lineStart(pair.key.range[0]);
-        this.apply(pair.key.range[1] + 1, end, block(node.toJSON(), column));
-      } else this.apply(from, end, item(node.toJSON(), from - start));
+      if (!isMap(node) && !isSeq(node) || !node.items.length) return;
+      if (!node.flow) continue;
+      const [from, end] = node.range, start = this.lineStart(from), now = this.text.slice(from, end), spots = [];
+      if (this.lineEnd(end) - start <= 110 || /[#\n]/.test(now)) return;
+      if (pair.key) this.spread(node, pair.key.range[1] + 1, pair.key.range[0] - this.lineStart(pair.key.range[0]), spots);
+      else if (isMap(node)) this.spread(node, from, from - start - 2, spots, "");
+      this.applyAll(spots);
       return;
     }
+  }
+
+  // The line breaks that take the place of braces and commas. What stands between them stays as it is written.
+  spread(node, from, column, spots, lead = `\n${" ".repeat(column + 2)}`) {
+    const maps = isMap(node), next = `\n${" ".repeat(column + 2)}`;
+    if (!maps && !node.items.every(isMap)) return;
+    let end = from;
+    node.items.forEach((one, i) => {
+      const start = (one.key ?? one).range[0], value = maps ? one.value : one;
+      spots.push({ from: end, to: start, insert: `${i ? next : lead}${maps ? "" : "- "}` });
+      end = value?.range ? this.trimmed(value.range[1]) : one.key.range[1] + 1;
+      const long = value?.flow && value.items.length && end - start + column + 2 >= 90;
+      if (!long) return;
+      const before = spots.length;
+      if (maps) this.spread(value, one.key.range[1] + 1, column + 2, spots);
+      else this.spread(value, start, column + 2, spots, "");
+      if (spots.length > before) end = value.range[1];
+    });
+    spots.push({ from: end, to: node.range[1] });
   }
 
   // Lists ----------------------------------------------------------------------------------------------------
@@ -256,9 +332,9 @@ export class Draft {
     if (from === to) return;
     const list = this.pair(path).value;
     if (list.flow) {
-      const all = this.value(path);
+      const all = list.items.map(one => this.source(one)), spans = list.items.map(({ range }) => range);
       all.splice(to, 0, ...all.splice(from, 1));
-      this.put(path, all);
+      this.applyAll(spans.map(([start, end], i) => ({ from: start, to: this.trimmed(end), insert: all[i] })));
       return;
     }
     const span = ({ range }) =>
@@ -310,13 +386,7 @@ export class Draft {
       const node = inside(path), out = names(node).map(name => gone.has(id([...path, name])));
       spots.push(...node.flow ? this.flowSpots(node, out) : this.lineSpots(node, out));
     }
-    if (!spots.length) return;
-    spots.sort((a, b) => a.from - b.from);
-    const next = ChangeSet.of(spots, this.text.length);
-    this.changes = this.changes ? this.changes.compose(next) : next;
-    for (const { from, to, insert = "" } of spots.reverse()) {
-      this.text = this.text.slice(0, from) + insert + this.text.slice(to);
-    }
+    this.applyAll(spots);
   }
 
   emptied({ key, value }) {

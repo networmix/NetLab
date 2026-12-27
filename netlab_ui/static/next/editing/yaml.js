@@ -19,6 +19,14 @@ export function number(value) {
   return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
+/** Tells whether two values given as plain data are the same. */
+export function equal(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const names = Object.keys(a);
+  return names.length === Object.keys(b).length && names.every(name => name in b && equal(a[name], b[name]));
+}
+
 /** A value on one line. */
 export function flow(value) {
   if (Array.isArray(value)) return `[${value.map(flow).join(", ")}]`;

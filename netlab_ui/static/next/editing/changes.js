@@ -4,6 +4,7 @@ import { free } from "./draft.js";
 import { flow, number, written } from "./yaml.js";
 
 const spot = value => number(Number(value).toFixed(4));
+const unused = (draft, section, name) => free(name, new Set(Object.keys(draft.section(section))));
 const list = names => `[${names.map(written).join(", ")}]`;
 
 // Rules ----------------------------------------------------------------------------------------------------------
@@ -86,14 +87,16 @@ function means(address, id) {
 /** Takes nodes out of the rules that give them an AS number. The other nodes of a rule keep theirs. */
 function unlist(draft, view, ids) {
   for (let i = draft.rules.length - 1; i >= 0; i -= 1) {
-    const rule = draft.rules[i], names = numbered(rule);
-    const chosen = view.nodes.map(node => node.id).filter(id => names?.some(name => means(name, id)));
-    const left = chosen.filter(id => !ids.has(id));
-    if (left.length === chosen.length) continue;
+    const rule = draft.rules[i], names = numbered(rule) ?? [];
+    const chosen = names.map(name => view.nodes.map(node => node.id).filter(id => means(name, id)));
+    const loses = all => all.some(id => ids.has(id));
+    if (!chosen.some(loses)) continue;
+    // A name that means none of these nodes stays, and a pattern becomes the nodes that it still means.
+    const left = [...new Set(names.flatMap((name, n) => loses(chosen[n]) ? chosen[n].filter(id => !ids.has(id)) : [name]))];
     if (Object.keys(rule.set).length > 1) {
       draft.remove(["rules", i, "set", "asn"]);
       if (left.length) draft.insert(["rules"], i + 1, { nodes: left, set: { asn: rule.set.asn } });
-    } else if (left.length) draft.set(["rules", i, "nodes"], list(left));
+    } else if (left.length) draft.put(["rules", i, "nodes"], left);
     else draft.remove(["rules", i]);
   }
 }
@@ -107,10 +110,14 @@ export function needDomain(draft) {
   if (!Object.keys(draft.section("domains")).length) draft.add(["domains"], "net", flow(newDomain));
 }
 
-/** A failure of any one link, node, place or cable. Cables are all of one kind, or listed by their names. */
-export function anyOne(kind, cables) {
+/**
+ * A failure of any one link, node, place or cable. Places are those with coordinates, and cables those of one kind,
+ * or both are listed by their names.
+ */
+export function anyOne(kind, { cables, places } = {}) {
   if (kind === "link") return { links: "**", any: 1 };
   if (kind === "node") return { nodes: "**", any: 1 };
+  if (kind === "place" && places) return { physical: places, any: 1 };
   if (kind === "place") return { physical: "*", match: { "attrs.lat": { exists: true } }, any: 1 };
   if (cables?.kind) return { physical: "**", match: { "attrs.kind": cables.kind }, any: 1 };
   return { physical: cables?.names ?? [], any: 1 };
@@ -150,11 +157,14 @@ export const changes = {
     for (const [own, names] of listed) {
       const at = draft.rules.findIndex(rule => listing(rule) && rule.set.asn === own);
       if (at < 0) draft.addRule(`{nodes: ${list(names)}, set: {asn: ${own}}}`);
-      else draft.set(["rules", at, "nodes"], list([...numbered(draft.rules[at]), ...names]));
+      else draft.put(["rules", at, "nodes"], [...numbered(draft.rules[at]), ...names]);
     }
   },
 
-  /** Sets the routing of a domain with what BGP cannot do without: an IGP below it and an AS number at every node. */
+  /**
+   * Sets the routing of a domain with what BGP cannot do without: an IGP below it and an AS number at each of its
+   * nodes. The nodes of other domains keep what they have.
+   */
   routing(draft, { view, name, routing }) {
     const at = ["domains", name, "forwarding"];
     draft.put([...at, "routing"], routing);
@@ -164,8 +174,9 @@ export const changes = {
     }
     if (!draft.pair([...at, "igp"])) draft.put([...at, "igp"], "shortest_paths");
     if (draft.pair([...at, "admission"])) draft.put([...at, "admission"], "none");  // BGP has no other admission.
-    const without = view.nodes.filter(node => node.asn == null).map(node => node.id);
-    const least = view.nodes.reduce((least, node) => Math.min(least, node.asn ?? least), 65000);
+    const own = new Set(view.domains.find(one => one.name === name).nodes), nodes = view.nodes.filter(node => own.has(node.id));
+    const without = nodes.filter(node => node.asn == null).map(node => node.id);
+    const least = nodes.reduce((least, node) => Math.min(least, node.asn ?? least), 65000);
     if (without.length) changes.asn(draft, { view, ids: new Set(without), asn: least });
   },
 
@@ -197,15 +208,17 @@ export const changes = {
   },
 
   /** Adds single failures of links, nodes, places or cables, each with a question about the traffic lost. */
-  failures(draft, kinds, { cables, overTime = false } = {}) {
+  failures(draft, kinds, { cables, places, overTime = false } = {}) {
     for (const kind of kinds) {
-      draft.add(["failures"], `one-${kind}`, flow(anyOne(kind, cables)));
-      const question = { type: "placement", demands: "**", failures: `one-${kind}` };
-      if (!overTime) draft.add(["questions"], `loss-one-${kind}`, flow(question));
+      const failures = unused(draft, "failures", `one-${kind}`), question = { type: "placement", demands: "**", failures };
+      draft.add(["failures"], failures, flow(anyOne(kind, { cables, places })));
+      if (!overTime) draft.add(["questions"], unused(draft, "questions", `loss-${failures}`), flow(question));
     }
   },
 
-  healthy(draft) { draft.add(["questions"], "no-failures", flow({ type: "placement", demands: "**" })); },
+  healthy(draft) {
+    draft.add(["questions"], unused(draft, "questions", "no-failures"), flow({ type: "placement", demands: "**" }));
+  },
 
   /**
    * The times of a simulation and its questions. A time that the file states gets the new value in its place, and

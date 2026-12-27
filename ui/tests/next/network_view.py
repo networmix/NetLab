@@ -1,13 +1,16 @@
 """Answer the tests of the editing modules: does NetLab accept a text, and which network is it?
 
 Reads one JSON text per line and writes one JSON answer per line. The answer has the
-parts of a network that the modules read, with the key path of each declaration.
+parts of a network that the modules read, with the key path of each declaration. For a
+pair of texts, the answer is what NetLab-Model finds changed between their models.
 """
 
 import json
 import sys
+from collections.abc import Mapping
+from dataclasses import fields
 
-from netlab_model import Refused, build_model, read_document
+from netlab_model import Refused, build_model, changes, read_document
 
 from netlab import topology
 
@@ -46,6 +49,13 @@ def stated(model, table, rows, field):
         found.setdefault(entry[1], item)["count"] += 1
     groups = sorted(found.values(), key=lambda one: -one["count"])
     return {"stated": groups, "without": without if groups else []}
+
+
+def members(domains, nodes, row):
+    """The nodes that a domain selects."""
+    return [
+        nodes.addresses[one] for one in domains.get_relation("nodes").targets_at(row)
+    ]
 
 
 def delay(wire):
@@ -111,10 +121,11 @@ def network(model):
         {"name": name, "type": value(questions, "type", row)}
         for row, name in enumerate(questions.addresses)
     ]
-    fields = ("admission", "routing", "igp")
+    settings = ("admission", "routing", "igp")
     view["domains"] = [
         {"name": name, "spf_delay": value(domains, "spf_delay", row)}
-        | {one: value(domains, f"forwarding.{one}", row) for one in fields}
+        | {"nodes": members(domains, nodes, row)}
+        | {one: value(domains, f"forwarding.{one}", row) for one in settings}
         for row, name in enumerate(domains.addresses)
     ]
     everywhere = range(len(domains))
@@ -126,10 +137,25 @@ def network(model):
     return view
 
 
+def built(text):
+    return build_model(read_document(text or "{}", name="model.yaml"))
+
+
+def changed(before, after):
+    return [
+        {field.name: getattr(change, field.name) for field in fields(change)}
+        for change in changes(built(before), built(after))
+    ]
+
+
+def plain(value):
+    return dict(value) if isinstance(value, Mapping) else str(value)
+
+
 for line in sys.stdin:
     try:
         text = json.loads(line)
-        said = network(build_model(read_document(text or "{}", name="model.yaml")))
+        said = network(built(text)) if isinstance(text, str) else changed(*text)
     except Refused as error:
         said = {"refused": [one.message for one in error.refusals]}
-    print(json.dumps(said), flush=True)
+    print(json.dumps(said, default=plain), flush=True)

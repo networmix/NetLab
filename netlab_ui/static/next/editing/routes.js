@@ -2,7 +2,6 @@
 // own, which all links that take it share.
 import { changes } from "./changes.js";
 import { free } from "./draft.js";
-import { readNames } from "./names.js";
 import { flow, written } from "./yaml.js";
 
 const turned = (a, b) => a.length === b.length && a.every((one, i) => one === b[b.length - 1 - i]);
@@ -63,23 +62,13 @@ export function addCable(draft, { a, b, length, unit }) {
   draft.add(["physical"], name, flow({
     ends: [a, b], ...length == null ? {} : { length: Number(length) }, "attrs.kind": "cable",
   }));
-  // A failure of any one place, stated as everything under physical, must not start to mean cables too.
-  for (const [failure, value] of Object.entries(draft.section("failures"))) {
-    if (value && Object.keys(value).length === 2 && value.physical === "*" && value.any === 1) {
-      draft.add(["failures", failure], "match", "{attrs.lat: {exists: true}}");
-    }
-  }
   return name;
 }
 
-/** Puts a link on a route over the cables, in their order, or on none. */
+/** Puts a link on a route over the cables, in their order, or on none. The record of the route before it stays. */
 export function setRoute(draft, { path, cables }) {
-  const before = draft.value([...path, "via"]);
   if (!cables.length) draft.clear([...path, "via"]);
   else draft.set([...path, "via"], written(cables.length === 1 ? cables[0] : routeOf(draft, cables)));
-  if (typeof before === "string" && draft.value(["physical", before, "segments"]) && !used(draft, before)) {
-    draft.remove(["physical", before]);
-  }
 }
 
 function routeOf(draft, cables) {
@@ -92,10 +81,4 @@ function routeOf(draft, cables) {
   const name = free(plain(`${[...from, ...to].join("-")}-route`), new Set(Object.keys(physical)));
   draft.add(["physical"], name, flow({ segments: cables }));
   return name;
-}
-
-/** Whether anything still runs over a carrier or is made of it. */
-function used(draft, name) {
-  const read = readNames(draft), record = read.record(["physical", name]);
-  return read.names.some(one => !one.all && one.steps.some(step => step.records.has(record)));
 }

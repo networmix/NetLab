@@ -2,7 +2,7 @@
 
 const words = {
   nodes: ["node", "nodes"], links: ["link", "links"], cables: ["cable", "cables"], places: ["place", "places"],
-  domains: ["domain", "domains"], demands: ["demand", "demands"], failures: ["failure", "failures"],
+  domains: ["domain", "domains"], meshes: ["mesh", "meshes"], demands: ["demand", "demands"], failures: ["failure", "failures"],
   questions: ["question", "questions"], maintenance: ["maintenance plan", "maintenance plans"],
   campaigns: ["campaign", "campaigns"], health: ["health policy", "health policies"], rules: ["rule", "rules"],
 };
@@ -18,4 +18,11 @@ export function deleteLabel(kind, found, count = 1) {
   });
   const own = count === 1 ? words[kind][0] : `${count.toLocaleString("en-US")} ${words[kind][1]}`;
   return ["Delete", [own, ...parts].join(", ")].join(" ");
+}
+
+/** The button that changes a record, with everything that the record describes: "Change 512 links". */
+export function changeLabel(found) {
+  const parts = Object.entries(found).filter(([, all]) => all.length)
+    .map(([kind, all]) => `${all.length.toLocaleString("en-US")} ${words[kind][all.length === 1 ? 0 : 1]}`);
+  return `Change ${parts.join(", ")}`;
 }

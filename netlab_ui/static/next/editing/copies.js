@@ -4,6 +4,15 @@ import { free } from "./draft.js";
 import { readNames } from "./names.js";
 import { flow, number, written } from "./yaml.js";
 
+/**
+ * The nodes and links of the network that the record at a path describes: all the members of a family, in every copy
+ * of its blueprint. A change of the record reaches all of them.
+ */
+export function described(view, path) {
+  const same = one => one.path?.join("|") === path.join("|");
+  return { nodes: view.nodes.filter(same).map(one => one.id), links: view.links.filter(same).map(one => one.key) };
+}
+
 const holderPath = (view, id) => view.holders.find(one => one.id === id).path;
 
 /**
@@ -15,7 +24,7 @@ export function copyOf(view, draft, id) {
   const blueprint = holder => holder?.path ? draft.value([...holder.path, "blueprint"]) : null;
   for (let at = id; at; at = at.includes("/") ? at.slice(0, at.lastIndexOf("/")) : "") {
     const holder = holders.get(at), template = blueprint(holder);
-    if (typeof template !== "string") continue;
+    if (typeof template !== "string" || !draft.pair(["blueprints", template])) continue;
     const all = view.holders.filter(one => blueprint(one) === template).map(one => one.id);
     const inner = name => name.slice(holder.id.length + 1);
     return { holder, template, all, alone: holder.own, inside: ["blueprints", template], inner };
@@ -28,7 +37,7 @@ export function setInCopy(draft, { copy, path, field, value, only }) {
   const key = `${path.at(-1)}.${field}`, params = ["blueprints", copy.template, "params"], shared = [...params, key];
   if (!draft.pair(shared)) {
     if (!only) { draft.set([...path, field], number(value)); return; }
-    const before = number(draft.value([...path, field]) ?? 1);
+    const own = draft.pair([...path, field])?.value, before = own ? draft.source(own) : "1";
     draft.clear([...path, field]);
     if (draft.pair(params)) draft.add(params, key, before);
     else {
@@ -101,10 +110,20 @@ export function share(draft, view, { place, nodes, template }) {
     draft.apply(from, to, written(`${name.slice(0, at)}${holder}/${name.slice(at)}`));
   }
 
+  // A record moves with its comments and with its values as they are written, and leaves its location behind.
   const kept = path => {
-    const { value: map } = draft.pair(path), { location, ...value } = draft.value(path) ?? {};
-    const rest = isMap(map) && map.flow ? draft.text.slice(map.range[1], draft.lineEnd(map.range[1])) : "";
-    return `${written(path[2])}: ${flow(value)}${/^[ \t]*#.*/.exec(rest)?.[0] ?? ""}`;
+    const pair = draft.pair(path), map = pair.value, isLocation = one => String(one.key.value) === "location";
+    if (!isMap(map) || map.flow || !map.items.some(one => !isLocation(one))) {
+      const rest = isMap(map) && map.flow ? draft.text.slice(map.range[1], draft.lineEnd(map.range[1])) : "";
+      const facts = isMap(map) ? map.items.filter(one => !isLocation(one)) : [];
+      return `${draft.source(pair.key)}: {${facts.map(one => `${draft.source(one.key)}: ${draft.inline(one.value)}`).join(", ")}}${/^[ \t]*#.*/.exec(rest)?.[0] ?? ""}`;
+    }
+    const start = draft.lineStart(pair.key.range[0]), column = pair.key.range[0] - start, away = map.items.find(isLocation);
+    const text = away ? draft.text.slice(start, draft.lineStart(away.key.range[0]))
+      + draft.text.slice(draft.pairEnd(away) + 1, Math.max(draft.pairEnd(away) + 1, draft.pairEnd(pair)))
+      : draft.text.slice(start, draft.pairEnd(pair));
+    const lines = text.replace(/\n$/, "").split("\n").map(line => /^ *$/.test(line.slice(0, column)) ? line.slice(column) : line.trimStart());
+    return lines.join("\n      ");
   };
   const list = (name, all) => all.length ? [`    ${name}:`, ...all.map(path => `      ${kept(path)}`)] : [];
   const body = `\n${[`  ${written(template)}:`, ...list("nodes", records), ...list("links", links)].join("\n")}`;
@@ -119,7 +138,8 @@ export function share(draft, view, { place, nodes, template }) {
 
 /** Adds one more copy of a holder in another place. */
 export function addCopy(draft, { path, place, taken }) {
-  const { blueprint, location, ...rest } = draft.value(path), name = free(place.split("/").at(-1), taken);
-  draft.add(path.slice(0, -1), name, flow({ blueprint, location: place, ...rest }));
+  const name = free(place.split("/").at(-1), taken), said = draft.pair(path).value.items
+    .filter(one => String(one.key.value) !== "location").map(one => `${draft.source(one.key)}: ${draft.inline(one.value)}`);
+  draft.add(path.slice(0, -1), name, `{${[...said, `location: ${written(place)}`].join(", ")}}`);
   return name;
 }

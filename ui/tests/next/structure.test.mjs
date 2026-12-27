@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { changes } from "../../../netlab_ui/static/next/editing/changes.js";
 import {
-  addCopy, copyOf, keepers, obstacle, patterns, separate, setInCopy, share,
+  addCopy, copyOf, described, keepers, obstacle, patterns, separate, setInCopy, share,
 } from "../../../netlab_ui/static/next/editing/copies.js";
 import { Draft } from "../../../netlab_ui/static/next/editing/draft.js";
 import { removal } from "../../../netlab_ui/static/next/editing/removal.js";
+import { changeLabel } from "../../../netlab_ui/static/next/editing/text.js";
 import { addCable, parts, routes, setRoute } from "../../../netlab_ui/static/next/editing/routes.js";
 import { accepted, model } from "./netlab.mjs";
 
@@ -34,20 +35,24 @@ test("cables, a route over two of them, and back", async () => {
   addCable(draft, { a: "Boston", b: "Chicago", length: 1300, unit: "km" });
   await accepted(draft.text);
   setRoute(draft, { path: link.path, cables: ["boston-chicago"] });
-  assert.ok(!draft.text.includes("segments"), draft.text);
+  assert.match(draft.text, /segments/, "the record of the route stays until a person deletes it");
   view = await accepted(draft.text);
   removal(draft, view, view.cables.map(cable => cable.path)).remove();
   await accepted(draft.text);
   assert.equal(draft.text.replace(", length: km", ""), before);
 });
 
-test("an old rule for any one place does not start to mean cables", async () => {
-  const draft = await three();
-  draft.remove(["failures", "one-place"]);
-  draft.add(["failures"], "one-place", "{physical: '*', any: 1}");
-  addCable(draft, { a: "Boston", b: "Chicago", length: 1300 });
-  await accepted(draft.text);
-  assert.match(draft.text, /one-place: \{physical: '\*', any: 1, match: \{attrs.lat: \{exists: true\}\}\}/);
+test("a selection that the file states stays as it is when a cable comes", async () => {
+  const text = "physical:\n  X: {}\n  Y: {}\nfailures:\n  any: {physical: '*', any: 1}\n", draft = new Draft(text);
+  const made = addCable(draft, { a: "X", b: "Y", length: 4, unit: "km" });
+  assert.equal(draft.text.split("\n").filter(line => !line.includes(made)).join("\n"), text);
+  await accepted(draft.text.replace("physical:", "units: {length: km}\nphysical:"));
+});
+
+test("the button of a shared record says what it changes", async () => {
+  const view = await accepted(model("sites"));
+  assert.equal(changeLabel(described(view, ["blueprints", "Site", "links", "out"])), "Change 12 links");
+  assert.equal(changeLabel(described(view, ["blueprints", "Site", "nodes", "spine"])), "Change 6 nodes");
 });
 
 test("removing one cable of a route removes the route and keeps the link", async () => {

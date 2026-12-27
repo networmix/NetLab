@@ -123,14 +123,12 @@ export function readNames(draft) {
 
   // The values that a variable can have. One of the study has several, and `sure` says that there is only one.
   function valuesOf(variable) {
-    const own = draft.exact(["vars", variable])?.value, all = [];
-    if (isScalar(own)) return [{ node: own, sure: true }];
-    const visit = node => {
-      if (isScalar(node)) all.push({ node, sure: false });
+    const all = [], visit = node => {
+      if (isScalar(node)) all.push(node);
       else if (isSeq(node)) node.items.forEach(visit);
       else if (isMap(node)) for (const pair of node.items) visit(pair.value);
     };
-    visit(own);
+    visit(draft.exact(["vars", variable])?.value);
     const axes = draft.exact(["study", "vars"])?.value;
     if (isMap(axes)) {
       for (const { key, value: axis } of axes.items) {
@@ -140,27 +138,27 @@ export function readNames(draft) {
         }
       }
     }
-    return all;
+    return all.map(node => ({ node, sure: all.length === 1 }));
   }
 
   // Names. `from` says where they are looked up, and `owner` is the record that states them. The `node` of a name
-  // that a variable stands for is the value of the variable.
+  // that a variable stands for is the value of the variable, and `use` is where the record reads the variable.
   function say(node, path, kind, from, owner, isKey = false) {
     const address = String(node?.value ?? "");
     if (!node?.range || !address) return;
     if (address[0] === "$") {
       for (const one of valuesOf(address.slice(1))) {
         const known = typeof one.node.value === "string" && one.node.value[0] !== "$";
-        if (known) put(one.node, path, kind, from, owner, isKey, one.sure);
+        if (known) put(one.node, path, kind, from, owner, isKey, one.sure, node);
       }
     } else put(node, path, kind, from, owner, isKey, true);
   }
-  function put(node, path, kind, from, owner, isKey, sure) {
+  function put(node, path, kind, from, owner, isKey, sure, use = null) {
     const address = String(node.value), inNetwork = kind === "nodes" || kind === "links";
     const holder = (inNetwork ? from.network : kind === "physical" ? from.physical : root) ?? root;
     let found = follow(address, kind === "gate" ? "questions" : kind, holder);
     if (kind === "gate" && !found.chains.length) found = follow(address, "health", root);
-    names.push({ node, path, kind, address, owner, isKey, sure, ...found });
+    names.push({ node, path, kind, address, owner, isKey, sure, use, ...found });
   }
   function value(node, path, kind, from, owner, physical = false) {
     if (isScalar(node)) {
@@ -210,7 +208,7 @@ export function readNames(draft) {
     const fits = ["nodes", "links", "physical"].flatMap(kind => holder.own[kind]?.get(name.slice(0, dot)) ?? []);
     if (!fits.length) return;
     names.push({
-      node: pair.key, path, kind: "params", address: name, owner: record, isKey: true, sure: true, all: false,
+      node: pair.key, path, kind: "params", address: name, owner: record, isKey: true, sure: true, use: null, all: false,
       steps: [{ offset: 0, length: dot, any: false, records: new Set(fits) }], chains: fits.map(one => [one]),
     });
   }
@@ -247,6 +245,18 @@ export function readNames(draft) {
   }
   value(draft.exact(["study"])?.value, ["study"], null, { root }, { kind: "study", places: [["study"]] });
   return { records, names, record: path => records.get(keyOf(path)) ?? null };
+}
+
+/** Every place in the text that reads a variable, also inside a longer value. */
+export function uses(draft, variable) {
+  const found = [], visit = node => {
+    if (isScalar(node)) {
+      const read = typeof node.value === "string" ? node.value.match(/\$[\w-]+/g) ?? [] : [];
+      if (read.includes(variable)) found.push(node);
+    } else for (const one of node?.items ?? []) if (one?.key) { visit(one.key); visit(one.value); } else visit(one);
+  };
+  visit(draft.tree.contents);
+  return found;
 }
 
 /** What the keys of a map in a field name, or null. */

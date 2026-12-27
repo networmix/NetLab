@@ -10,7 +10,7 @@ const id = path => JSON.stringify(path.map(String));
 const needed = {
   nodes: ["location", "blueprint"], physical: ["ends", "segments"], links: ["ends"],
   domains: ["nodes", "links", "physical", "domains"], demands: ["source", "destination"],
-  questions: ["demands", "source", "destination", "failures", "scale", "random_failures"],
+  questions: ["demands", "source", "destination", "failures", "scale", "random_failures", "outages"],
   maintenance: ["select"], campaigns: ["select"], health: ["nodes", "links", "domains"],
 };
 // A holder of only such records goes with the last of them. An empty holder of nodes would be a node itself.
@@ -21,7 +21,7 @@ const named = ["domains", "demands", "failures", "questions", "maintenance", "ca
 
 /**
  * What goes with the records at `paths` of the model. The answer has the nodes and links of the network in `view`
- * by their ids and keys, the names of the places, cables and other records, and the number of rules. The records
+ * by their ids and keys, the names of the places, cables, meshes and other records, and the number of rules. The records
  * that were asked for are only among the nodes, links, places and cables. `remove` takes all of it out of the
  * draft as one change.
  */
@@ -60,7 +60,8 @@ export function removal(draft, view, paths) {
       return;
     }
     if (first === "forwarding" && last === "from") { lose(owner); return; }  // It asks to repeat a question that goes.
-    if (needed[owner.kind]?.includes(first)) {
+    const one = first === "outages" && path.length > home.length + 1;  // One of several, which goes by itself.
+    if (needed[owner.kind]?.includes(first) && !one) {
       const others = owner.kind === "domains" ? needed.domains.filter(one => one !== first && at([...home, one])) : [];
       if (others.every(one => out.has(id([...home, one])))) { lose(owner); return; }
     } else if (selects.has(last) && first !== "forwarding" || last === "nodes") { dies(up, owner); return; }
@@ -97,12 +98,15 @@ export function removal(draft, view, paths) {
 
   const extra = kind => [...gone].filter(one => one.kind === kind && !asked.includes(one)).map(one => one.address);
   const stones = [...gone].filter(one => one.kind === "physical").map(one => one.address);
+  const meshes = [...out.values()].filter(path => path.at(-2) === "meshes" && path.at(-4) === "domains")
+    .map(path => path.slice(-3)).filter(([domain]) => !gone.has(read.record(["domains", domain])));
   const laid = new Set(view.cables.map(one => one.id));
   const links = view.links.filter(one => nodes.has(one.a) || nodes.has(one.b) || isGone(read.record(one.path ?? [])));
   return {
     nodes: [...nodes], links: links.map(one => one.key),
     places: stones.filter(one => !laid.has(one)), cables: stones.filter(one => laid.has(one)),
-    ...Object.fromEntries(named.map(kind => [kind, extra(kind)])), rules: extra("rules").length,
+    ...Object.fromEntries(named.map(kind => [kind, extra(kind)])),
+    meshes: meshes.map(([domain, , mesh]) => `${domain}/${mesh}`), rules: extra("rules").length,
     remove: () => draft.takeOut([...out.values()], [...kept.values()]),
   };
 }

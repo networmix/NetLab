@@ -37,7 +37,8 @@ export function addFailure(draft, view, kind) {
     return addEntry(draft, "failures", "mix", { modes });
   }
   const cables = { kind: single(view.cables.map(one => one.kind)), names: view.cables.map(one => one.id) };
-  return addEntry(draft, "failures", `one-${kind}`, anyOne(kind, cables));
+  const places = view.places.every(one => one.lat != null) ? null : view.places.map(one => one.id);
+  return addEntry(draft, "failures", `one-${kind}`, anyOne(kind, { cables, places }));
 }
 
 const called = { placement: "lost-traffic", max_scale: "growth", max_flow: "max-flow", loss_over_time: "recovery" };

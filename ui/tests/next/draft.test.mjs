@@ -116,3 +116,31 @@ test("a long value takes several lines, and an empty file its first section", ()
   draft.put(["study", "vars", "design", "Single router"], { design: "single", fabric: [] });
   assert.deepEqual(data(draft).study.vars.design, { Clos: { design: "clos", fabric: [{ links: "**", any: 4 }] }, "Single router": { design: "single", fabric: [] } });
 });
+
+test("line breaks stay as each line has them", () => {
+  const file = "# сеть\r\nnetwork:\r\n  nodes:\n    A: {attrs.tag: 'ЦОД', attrs.code: 0.00001000} # имя\r\n    B: {}\r\nrules: []\r\n";
+  const draft = new Draft(file);
+  assert.equal(draft.file, file);
+  changes.node(draft, { name: "C" });
+  assert.equal(draft.file, file.replace("    B: {}\r\n", "    B: {}\r\n    C: {}\r\n"));
+  draft.remove(["network", "nodes", "B"]);
+  draft.put(["network", "nodes", "A", "attrs.tag"], "x");
+  assert.equal(draft.file, file.replace("    B: {}\r\n", "    C: {}\r\n").replace("'ЦОД'", "x"));
+});
+
+test("a value that is put again keeps the parts that stay the same", () => {
+  const draft = new Draft("failures:\n  mix:\n    modes:\n      - {weight: 30.0, failures: [a]}   # roads\n      - {weight: 7.0e+1, failures: [b]}\n    seed:   1\n");
+  const value = draft.value(["failures", "mix"]);
+  value.modes[1].failures = ["b", "c"];
+  value.modes.push({ weight: 5, failures: ["d"] });
+  value.seed = 2;
+  draft.put(["failures", "mix"], value);
+  assert.equal(draft.text, "failures:\n  mix:\n    modes:\n      - {weight: 30.0, failures: [a]}   # roads\n      - {weight: 7.0e+1, failures: [b, c]}\n      - {weight: 5, failures: [d]}\n    seed:   2\n");
+});
+
+test("a record that outgrows its line keeps its values as they are written", () => {
+  const draft = new Draft("domains:\n  wan: {nodes: '**', spf_delay: 0.0100, forwarding: {routing: centralized_te, allocation: optimized}}\n  other: {spf_delay: 1.0}\n");
+  draft.put(["domains", "wan", "controller_period"], 30);
+  draft.put(["domains", "wan", "controller_delay"], 3);
+  assert.equal(draft.text, "domains:\n  wan:\n    nodes: '**'\n    spf_delay: 0.0100\n    forwarding: {routing: centralized_te, allocation: optimized}\n    controller_period: 30\n    controller_delay: 3\n  other: {spf_delay: 1.0}\n");
+});

@@ -169,3 +169,25 @@ test("an entry of a section gets another name where the file means it, and nowhe
     "Router: {capex: 1, attrs: {kind: placement}}",
     "nodes: {A: {attrs.role: lost, hardware: {component: Router}}, B: {}}"]);
 });
+
+test("a variable that means something else too keeps its value", async () => {
+  const text = `vars: {target: A}
+network:
+  nodes: {A: {}, B: {attrs.label: $target}}
+  links: {ab: {ends: [$target, B], capacity: 100}}
+`;
+  const draft = new Draft(text);
+  assert.deepEqual(renameRecord(draft, ["network", "nodes", "A"], "New"), []);
+  assert.equal(draft.text, text.replace("nodes: {A:", "nodes: {New:").replace("[$target, B]", "[New, B]"));
+  await accepted(draft.text);
+});
+
+test("a variable with several values changes only if all that read it mean the record", () => {
+  const text = "vars: {target: A}\nnetwork:\n  nodes: {A: {}, B: {}, C: {}}\n  links:\n    l: {ends: [$target, C], capacity: 1}\nstudy: {vars: {target: [A, B]}}\n";
+  const draft = new Draft(text);
+  assert.deepEqual(renameRecord(draft, ["network", "nodes", "A"], "New"), []);
+  assert.equal(draft.text, text.replaceAll("A", "New"));
+  const labelled = new Draft(text.replace("B: {}", "B: {attrs.label: $target}"));
+  assert.deepEqual(renameRecord(labelled, ["network", "nodes", "A"], "New"), [5]);
+  assert.equal(labelled.changes, null);
+});

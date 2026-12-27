@@ -13,18 +13,26 @@ const waiting = [];
 function start() {
   reader = spawn(process.env.NETLAB_PYTHON ?? "python3", [script], { stdio: ["pipe", "pipe", "inherit"] });
   createInterface({ input: reader.stdout }).on("line", line => waiting.shift().resolve(JSON.parse(line)));
-  reader.on("exit", code => { for (const one of waiting) one.reject(new Error(`The reader ended with ${code}`)); });
+  reader.on("exit", code => {
+    reader = null;
+    for (const one of waiting.splice(0)) one.reject(new Error(`The reader ended with ${code}`));
+  });
 }
 after(() => reader?.stdin.end());
 
-/** The network of a text, or { refused } with NetLab's reasons. */
-export function check(text) {
+function ask(question) {
   if (!reader) start();
   return new Promise((resolve, reject) => {
     waiting.push({ resolve, reject });
-    reader.stdin.write(`${JSON.stringify(text)}\n`);
+    reader.stdin.write(`${JSON.stringify(question)}\n`);
   });
 }
+
+/** The network of a text, or { refused } with NetLab's reasons. */
+export const check = text => ask(text);
+
+/** What differs between the models of two texts, as netlab_model.changes tells it, or { refused }. */
+export const compare = (before, after) => ask([before, after]);
 /** The network of a text that NetLab has to accept. */
 export async function accepted(text) {
   const seen = await check(text);
