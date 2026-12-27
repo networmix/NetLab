@@ -4672,7 +4672,6 @@ def walk_model(page: Page) -> None:
     expect(card).to_be_focused()
     expect(button(page, "Run")).to_be_enabled()
     press(button(card, re.compile("^Delete place")))
-    press(page.get_by_role("dialog").locator("button.danger"))
     expect(place).to_have_count(0)
     expect_focus_kept(page)
     press(button(page, "Undo"))
