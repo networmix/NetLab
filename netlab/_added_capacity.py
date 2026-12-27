@@ -16,7 +16,6 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
-from operator import itemgetter
 from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import QUESTION_LIMITS, display_number, fraction_text, read_fraction
@@ -310,17 +309,20 @@ def _missing(*facts: Mapping[str, Any]) -> Object | None:
 def _different_demand(before: Mapping, after: Mapping, rounded: bool) -> str | None:
     """Say which demands two rows do not share. An equal sum is not one demand.
 
-    With ``rounded`` the rows only round their demand in another way.
+    With ``rounded`` the rows only use different quanta.
     """
-    # The rate, and the digest of the offer or of what it was before it was rounded.
-    parts = itemgetter(0, 2 if rounded else 1)
-    names = [
-        name
-        for name in sorted(before.keys() | after.keys())
-        if name not in before
-        or name not in after
-        or parts(before[name]) != parts(after[name])
-    ]
+
+    def alike(name: str) -> bool:
+        if name not in before or name not in after:
+            return False
+        (rate, key, split), (other_rate, other_key, other_split) = (
+            before[name],
+            after[name],
+        )
+        same = key == other_key or (rounded and split == other_split)
+        return rate == other_rate and same
+
+    names = [name for name in sorted(before.keys() | after.keys()) if not alike(name)]
     if not names:
         return None
     name = names[0]

@@ -4384,6 +4384,7 @@ def check_stopped_run(
 
             # Run is still there, and what is ready at the next Stop stays.
             run.click()
+            expect(page).to_have_url(re.compile(r"#/study"))
             some = re.compile(r"\b[1-9]\d* of 60 runs finished")
             header = page.locator("header").get_by_role("status", name="Progress")
             expect(header).to_have_text(some, timeout=JOB_WAIT)
@@ -4412,6 +4413,65 @@ def check_stopped_run(
             expect(study).to_have_text(some, timeout=JOB_WAIT)
             expect(notice).to_be_hidden()
     print("PASS a stopped run shows what is ready at both widths", flush=True)
+
+
+def check_run_leads_to_results(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """Run opens the study before its first record, and whoever goes back is left there."""
+    project = root / "run-leads"
+    project.mkdir()
+    sizes = "".join(f"      s{n}: {{cap: {n + 10}, last: 100}}\n" for n in range(20))
+    designs = GROUPED_STUDY[GROUPED_STUDY.index("      small: {") :].partition("  met")
+    source = GROUPED_STUDY.replace(designs[0], sizes).replace(
+        "design: small", "design: s0"
+    )
+    for width in WIDTHS:
+        name = f"study-{width}.yaml"
+        (project / name).write_text(source, encoding="utf-8")
+        with workspace(
+            browser, entrypoint, root / f"run-leads-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            results = page.locator("header").get_by_role("link", name="Results")
+            study = page.get_by_role("status", name="Study progress")
+            run = button(page, "Run 20")
+
+            # The records wait, so the page has nothing but the count for a while.
+            def none_yet(route) -> None:
+                answer = route.fetch()
+                found = answer.json()
+                files = [one for one in found["files"] if "run.json" not in one["name"]]
+                route.fulfill(response=answer, json={**found, "files": files})
+
+            page.route("**/api/v1/results", none_yet)
+            model_file(page, name)
+            run.click()
+            expect(study).to_have_text("0 of 20 runs finished", timeout=JOB_WAIT)
+            expect(results).to_have_attribute("aria-current", "page")
+            expect(page.locator("footer")).not_to_contain_text("Loading")
+            link(page, "Model").click()
+            expect(results).not_to_have_attribute("aria-current", "page")
+            results.click()
+            expect(study).to_have_text("0 of 20 runs finished")
+            expect(button(page, name)).to_be_visible()
+            fits(page)
+            page.unroute("**/api/v1/results")
+            expect(page).to_have_url(re.compile(r"#/study\?record="), timeout=JOB_WAIT)
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
+            expect(page.locator("div.notice")).to_be_hidden()
+
+            # The step back leads to the model, and there the next run leaves the person.
+            page.go_back()
+            expect(
+                page.get_by_role("group", name="Network", exact=True)
+            ).to_be_visible()
+            run.click()
+            expect(results).to_have_attribute("aria-current", "page")
+            link(page, "Model").click()
+            expect(run).to_be_enabled(timeout=JOB_WAIT)
+            expect(results).not_to_have_attribute("aria-current", "page")
+    print("PASS Run leads to the results at once at both widths", flush=True)
 
 
 def check_single_results(
@@ -5906,6 +5966,7 @@ SECTIONS = {
     "record-header": check_record_header,
     "frame-switch": check_frame_switch,
     "stopped-run": check_stopped_run,
+    "run-leads": check_run_leads_to_results,
     "single-results": check_single_results,
     "workbench": check_workbench,
     "keyboard": check_keyboard,

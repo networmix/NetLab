@@ -7,7 +7,7 @@ import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
 import { acts, leaveLevel, watchFocus } from "./focus.js";
 import { createHelp } from "./help.js";
-import { active, createJobs, jobMessage, outcome, tellsHowMuch } from "./jobs.js";
+import { active, createJobs, jobMessage, outcome, shownBy, tellsHowMuch } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
 import { createInputVersions, currentRecord, isRecordChange, readRecord, recordAddress } from "./record.js";
 import { createRecordRun } from "./record-run.js";
@@ -96,6 +96,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const recordRun = createRecordRun(request, start, refresh);
   let next = null;  // What opens instead of the results.
   let here = null;  // Where the person pressed Run. The results open by themselves only when they are still there.
+  let ahead = null;  // The address of a study that opened before its first record. That page finds the records itself.
   const jobs = createJobs(transport, files.project.job, {
     onChange: () => refresh(),
     async onRecord(path, job, signal) {
@@ -114,6 +115,10 @@ export async function openFrame(root, { transport, files, pages }) {
         go("results", { file: draft.file, stopped: job.id });
         return;
       }
+      if (location.hash === ahead) {
+        if (cancelled && !found) go("results", { file: draft.file, stopped: job.id }, { replace: true });
+        return;
+      }
       const message = jobMessage(job, found);
       say(message, ...found && (cancelled || !opened) ? [button(text.run.open, () => { clearNotice(); results(job, target); })] : []);
     },
@@ -126,7 +131,12 @@ export async function openFrame(root, { transport, files, pages }) {
     next = then;
     const id = (body.model ?? body.study)?.id, recordSource = stage.shown?.record?.source;
     const source = id === draft.id ? draft.file : recordSource?.id === id ? recordSource?.name : files.project.inventory.find(one => one.id === id)?.name;
+    ahead = null;
     await jobs.start(body, then?.row, source);
+    if (then || !jobs.running || shownBy(jobs.job) !== "study" || here !== location.hash || draft.changed) return;
+    here = null;
+    ahead = app.href("study", { file: draft.file });
+    go("study", { file: draft.file }, { again: true });
   }
 
   function results(job, target) {
@@ -232,6 +242,10 @@ export async function openFrame(root, { transport, files, pages }) {
           followed = target.address = writeAddress(next.id, state);
           history.replaceState(pageEntry, "", target.address);
           if (stage.shown === target) remember(target);
+        };
+        visit.waits = () => {
+          visit.signal.throwIfAborted();
+          if (loading) { loading = false; refresh(); }
         };
         const showOnly = page => { for (const node of host.children) node.hidden = node !== page; };
         const showPage = () => {

@@ -68,7 +68,8 @@ These items are not scheduled. Each entry says what the item is and why it waits
   of the added capacity. One quantum for the whole study would remove both. It has to be
   fine enough for every row and known before the first row runs, and a later row or a
   second study must not change the answers that exist. Until then a stated
-  `units.resolution` does the same.
+  `units.resolution` does the same. The variants of one study have no such note beside
+  their ratio or difference. Only the draws and the price of the added capacity say it.
 
 - **Resume a recipe after an edit.** Build the whole recipe the first time. Between edits, let NetLab
   keep the model, step records and declaration origins through the last unchanged step in memory.
