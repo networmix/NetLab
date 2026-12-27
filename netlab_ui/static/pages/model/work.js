@@ -123,7 +123,7 @@ export function createWork(host, app) {
   const { draft, files } = app, wide = matchMedia("(min-width: 840px)");  // From this width the outline has room beside the drawing.
   const listHost = element("nav", { class: "outline", "aria-label": text.outline.title }), textHost = element("section", { class: "text", "aria-label": text.bar.source, hidden: "" });
   const tools = element("div", { class: "left-tools" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
-  const cut = element("div", { class: "map-step", hidden: "" }), stepName = element("span");
+  const cut = element("div", { class: "map-step", "data-map-overlay": "", hidden: "" }), stepName = element("span");
   const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side", hidden: "" }), middle = element("section", { class: "middle" }, issues, drawing, sheet);
   const page = element("div", { class: "work" }, tools, listHost, textHost, bar, middle, side);
   host.append(page);

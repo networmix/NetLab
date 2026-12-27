@@ -1,6 +1,8 @@
 /* The map and the diagram of a network. */
 .network { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-2); min-width: 0; min-height: 0; height: 100%; }
 .network .canvas { position: relative; grid-row: 2; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--surface); }
+.network .canvas > [data-map-overlay] { position: absolute; inset: var(--space-2) auto auto var(--space-2); }
+.network .canvas:has(.crumbs:not([hidden]), .tray:not([hidden])) > [data-map-overlay] { inset: auto var(--space-2) calc(var(--control) + 2 * var(--space-2)) auto; }
 .network .viewport { height: 100%; overflow: auto; }
 .network .map .viewport { overflow: hidden; }
 .network .canvas.pale .drawing { opacity: .4; }
