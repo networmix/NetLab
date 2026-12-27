@@ -27,7 +27,7 @@ const lowMap = 480;
  * one that fits, and the ids of the overlays that are off. With `stacked` the links stand above the map with its cables. `edit` makes the drawing one that a person changes:
  * onLink(from, to) after a line is pulled, onEmpty({ spot, x, y }) after a click beside everything.
  */
-export function createMap(host, { view, network: prepared, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null, drawingFallback = null }) {
+export function createMap(host, { view, network: prepared, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null, drawingFallback = null, legendBelow = false }) {
   const landPath = svg("path", { class: "land" }), statePath = svg("path", { class: "states" }), sea = svg("rect", { class: "sea" }), ground = svg("g", {}, sea, landPath, statePath), marks = svg("g");
   const edge = svg("rect", {});  // The lower plane ends where the window of the flat map does.
   const root = svg("svg", { class: "drawing", role: "group", "aria-label": text.title }, svg("clipPath", { id: "map-plane" }, edge), ground, marks);
@@ -35,7 +35,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
   const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit);
   const viewport = element("div", { class: "viewport" }, root), fallback = element("div", { class: "map-unavailable", hidden: true });
-  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback), foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: "network" }, legend, canvas, foot);
+  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback), foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
   host.append(node);
 
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
