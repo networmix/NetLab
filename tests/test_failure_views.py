@@ -108,7 +108,7 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     }
     assert summary["convergence"]["most"] == 3
     assert [one["name"] for one in view["questions"]] == ["growth", "static", "timed"]
-    assert "1.25" in " ".join(view["questions"][0]["text"])
+    assert "1.25" in " ".join(one["text"] for one in view["questions"][0]["text"])
 
 
 def test_a_list_can_be_searched_and_cut(small):
