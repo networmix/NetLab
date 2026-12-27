@@ -176,6 +176,31 @@ def test_a_forecast_is_the_decimal_sum_of_its_times(times):
     assert observed.convergence.amount == sum(Fraction(repr(one)) for one in times)
 
 
+def test_a_forecast_bounds_different_router_times():
+    document = _network("link")
+    document["rules"] = [
+        {"nodes": "A", "set": {"detection_time": 4, "fib_update_time": 0}},
+        {"nodes": ["B", "X"], "set": {"detection_time": 1, "fib_update_time": 1}},
+    ]
+    model = build_model(document)
+    proposal = failure_over_time(model, "fit")
+    assert proposal.convergence == 15
+    prepared = _apply(model, proposal)
+    assert failure_over_time(prepared, "fit").convergence == 15
+    (fault,) = [
+        row
+        for study in run(prepared, names=proposal.question)[
+            proposal.question
+        ].time_studies
+        for row in study.runs
+        if not row.control
+    ]
+    assert fault.convergence is not None and fault.convergence.amount <= 15
+
+    del document["rules"][0]["set"]["fib_update_time"]
+    assert failure_over_time(build_model(document), "fit").convergence is None
+
+
 def test_an_address_of_a_run_opens_that_run_and_a_case_says_which_it_took(tmp_path):
     document = _network("physical")
     document["failures"] = {

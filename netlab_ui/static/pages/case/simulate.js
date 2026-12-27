@@ -17,12 +17,12 @@ const settings = { outputs: { loads: true, cost_distribution: true, reference_co
 const said = (value, unit) => typeof value === "number" ? time(value, unit) : String(value);
 
 /** What the run will take besides the times of the form, and the lines that differ from the file on `disk`. */
-function preview({ answer, next }, needs, disk, unsaved) {
+function preview({ answer, next, step }, needs, disk, unsaved) {
   const lines = changedLines(disk, next.file), asked = needs ? [...needs.fields, ...answer.exists ? [] : ["horizon"]] : [];
   const times = (answer.times ?? []).filter(one => !asked.includes(one.field));
   const value = one => one.value === null ? words.missing : said(one.value, one.unit);
   return [
-    typeof answer.convergence === "number" ? element("div", { class: "figures" }, metric("convergence", words.upTo(timeAtMost(answer.convergence, answer.times?.[0]?.unit)))) : "",
+    (step === "checking" || step === "ready") && typeof answer.convergence === "number" ? element("div", { class: "figures" }, metric("convergence", words.upTo(timeAtMost(answer.convergence, answer.times?.[0]?.unit)))) : "",
     !times.length ? "" : element("table", { class: "facts", "aria-label": words.times }, element("thead", {}, element("tr", {}, element("th", {}, words.time), element("th", {}, words.of), element("th", { class: "number" }, words.value), element("th", {}, words.from))),
       element("tbody", {}, ...times.map(one => element("tr", {}, element("td", {}, one.label), element("td", {}, one.count > one.targets.length ? words.many(one.count) : one.targets.join(", ")),
         element("td", { class: "number" }, value(one)), element("td", {}, one.stated ? words.file : words.standard))))),

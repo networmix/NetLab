@@ -329,7 +329,9 @@ and with `random_failures` over time.
 - **Simulate** follows one failure over time from its page, or all failures of a question
   from Results. It asks for the times that the model lacks, says of each value whether it
   is an example, from the model or entered, and lists the lines of the file that will
-  change before it saves them. Undo restores the text.
+  change before it saves them. When all the shortest-path timings are known,
+  it shows a convergence upper bound even if the timings differ by router.
+  Undo restores the text.
 - **Run** shows the lost traffic of a run over time above the times when each element was
   down, and divides it by failed element, work, node, AS or demand for the chosen interval,
   also as CSV. The events can be sorted by their loss during and after convergence, their
