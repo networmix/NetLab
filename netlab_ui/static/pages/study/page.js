@@ -7,6 +7,7 @@ import { button, element, keepFocus, segmented, select } from "../../frame/contr
 import { inputsMatch, recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
+import { whenRead } from "../../frame/visit.js";
 import { readTupleKey, tupleKey } from "../../identity.js";
 import { runLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
@@ -125,19 +126,10 @@ export function mount(host, app) {
       ...answerQuestion ? { answer_question: answerQuestion } : {} };
     const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
-    async function read(endpoint, body) {
-      while (true) {
-        try {
-          return await visit.request(endpoint, body);
-        } catch (error) {
-          if (error.code !== "record-reading" && error.code !== "busy") throw error;
-          if (!host.querySelector(".study-reading")) {
-            host.prepend(element("p", { class: "note study-reading", role: "status" }, text.readingTab));
-          }
-          await visit(new Promise(done => { setTimeout(done, pause[0]); }));
-        }
-      }
-    }
+    const read = (endpoint, body) => whenRead(visit, endpoint, body, { pause: pause[0], waits: () => {
+      if (host.querySelector(".study-reading")) return;
+      host.prepend(element("p", { class: "note study-reading", role: "status" }, text.readingTab));
+    } });
     async function showRows(answer) {
       if (!isRowsTab(state.tab) || !answer?.question || state.unanswered
         || !parts(answer, state.tab).some(one => one.id === state.tab && !one.reading)) return;
