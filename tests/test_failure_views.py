@@ -1248,6 +1248,27 @@ def test_a_simulation_is_offered_only_for_forwarding_that_it_can_have(
     assert one.places and (one.rule == "no-time-question") == (reason is not None)
 
 
+def test_no_simulation_is_offered_where_a_whole_domain_drops_traffic(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["domains"]["pair"] = {"nodes": ["B"], "failure": {}}
+    model["failures"] = {
+        name: {"domains": "pair", "effect": name} for name in ("down", "drop")
+    }
+    asked = {"type": "placement", "demands": "big"}
+    model["questions"] = {name: asked | {"failures": name} for name in ("down", "drop")}
+    explorer = _publish(tmp_path, model)
+    for question, outcome in explorer._run.items():
+        case = next(one for one in outcome.cases if one.causes)
+        offered = explorer.failure(question, case=case.index)["ask"] is not None
+        assert offered == (question == "down")
+        if offered:
+            failure_over_time(explorer._run.model, question, case.causes)
+            continue
+        with pytest.raises(Refused, match="cannot drop domain 'pair'") as error:
+            failure_over_time(explorer._run.model, question, case.causes)
+        assert [one.rule for one in error.value.refusals] == ["no-time-question"]
+
+
 def test_the_answer_of_a_gate_is_not_that_of_the_question(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["demands"]["big"]["scale"] = _DRAWN

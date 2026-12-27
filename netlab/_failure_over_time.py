@@ -119,14 +119,25 @@ def _one_failure(cause: Mapping[str, object], model: Model) -> dict:
     return failure
 
 
-def check_placement(model: Model, question: str) -> None:
-    """Refuse a question that has no counterpart over time, whatever the model states.
+def check_placement(
+    model: Model, question: str, causes: Sequence[Mapping[str, object]]
+) -> None:
+    """Refuse a case that has no counterpart over time, whatever the model states.
 
-    NetLab-Model knows this from the question alone, and no other model is built.
+    NetLab-Model knows this from the question and the causes, which
+    `failure_members` has checked, and no other model is built.
     """
     from netlab_model import Refused, time_question_refusal
 
-    if (reason := time_question_refusal(model, question)) is not None:
+    picks = [
+        (
+            cast(Any, cause["effect"]),
+            (str(cause.get("failure", "")), "domains", model.domains.row(domain)),
+        )
+        for cause in causes
+        if (domain := cast(Mapping, cause["element"]).get("domain")) is not None
+    ]
+    if (reason := time_question_refusal(model, question, picks)) is not None:
         raise Refused((replace(reason, rule=NO_TIME_QUESTION),))
 
 
@@ -442,8 +453,8 @@ def failure_over_time(
     ):
         _refuse("invalid-question", f"No question named {question!r}")
     question = question.removeprefix("/")
-    check_placement(model, question)
     members = failure_members(model, causes)
+    check_placement(model, question, causes)
 
     row = model.questions.row(question)
     table = model.questions

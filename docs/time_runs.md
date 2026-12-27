@@ -70,9 +70,9 @@ The placement needs constant, undrawn demand with unit scale. Replayed
 forwarding, maintenance, snapshots taken at a selected time and a chosen demand with
 `exclude` are refused with the rule `no-time-question`, because no time that the model
 could state helps. So is forwarding that a time question cannot have, such as
-`headroom` or `centralized_te` outside a mesh. `netlab_model.time_question_refusal`
-gives the reason without building a time question. Other refusals name what to change, such as a missing
-`detection_time`.
+`headroom` or `centralized_te` outside a mesh, and a failure domain with the effect
+`drop`. `netlab_model.time_question_refusal` gives the reason without building a time
+question. Other refusals name what to change, such as a missing `detection_time`.
 A link can go down in both directions. A one-way link effect can drop traffic.
 The [routing limits of NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/docs/reference.md#supported-routing)
 apply to the generated question.

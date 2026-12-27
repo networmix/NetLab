@@ -1054,8 +1054,9 @@ class Failures:
         if one.healthy or not one.causes:
             return False
         try:
-            check_placement(self._model, listed.question)
-            failure_members(self._model, self._one_set(one))
+            causes = self._one_set(one)
+            failure_members(self._model, causes)
+            check_placement(self._model, listed.question, causes)
         except Refused:
             return False
         return True
