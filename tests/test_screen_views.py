@@ -412,6 +412,10 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         "No failure",
         "cable",
     }
+    assert all(
+        json.loads(column["key"]) == ["lost", column["pivot"]["value"]]
+        for column in pivot["columns"]
+    )
     values = {
         column["pivot"]["value"]: pivot["rows"][0][column["key"]]
         for column in pivot["columns"]
@@ -685,6 +689,19 @@ def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
     measures = [column for column in grouped["columns"] if column["kind"] == "metric"]
     assert {column["summary_label"] for column in measures} == {"maximum across cases"}
     assert {type(column["pivot"]["value"]) for column in measures} == {int, str}
+    assert all(
+        json.loads(column["key"]) == ["p99", column["pivot"]["value"]]
+        for column in measures
+    )
+    sorted_table = table_view(
+        study,
+        **options,
+        group_by=["coordinate:loss"],
+        pivot="coordinate:seed",
+        value="p99",
+        sort=[{"key": 'p99:"11"', "order": "desc"}],
+    )
+    assert sorted_table["sort"] == [{"key": '["p99","11"]', "order": "desc"}]
     assert {
         row[column["key"]]["exact"]
         for row in grouped["rows"]

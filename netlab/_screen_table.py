@@ -95,10 +95,11 @@ class Column:
     display: str | None = None
     pivot: Object | None = None
     groupable: bool = True
+    source_metric: str | None = None
 
     def view(self, rows: Sequence[Object]) -> Object:
         units = _units_in(rows, self.key)
-        if self.key == "p99" or (self.pivot and self.key.startswith("p99:")):
+        if (self.source_metric or self.key) == "p99":
             reducer = "maximum across cases"
         elif self.aggregate:
             kinds = {row.get("weight_kind") for row in rows}
@@ -1055,14 +1056,18 @@ def _aggregate(
     )
     if metric is None:
         raise ValueError("A pivot needs one value column")
+    pivot_keys = {
+        key: _key([metric.key, category]) for key, category in categories.items()
+    }
     pivot_columns = [
         Column(
-            f"{metric.key}:{key}",
+            pivot_keys[key],
             f"{metric.label} · {labels.get(key) or variant_label(category)}",
             "metric",
             metric.aggregate,
             metric.display or DISPLAY.get(metric.key, "number"),
             pivot={"key": pivot, "value": category},
+            source_metric=metric.key,
         )
         for key, category in categories.items()
     ]
@@ -1072,7 +1077,7 @@ def _aggregate(
         for row in group:
             by_pivot[_key(row.get(pivot))].append(row)
         values = {
-            f"{metric.key}:{category}": _summary(
+            pivot_keys[category]: _summary(
                 category_rows, (metric,), run_count(category_rows, category=category)
             )[metric.key]
             for category, category_rows in by_pivot.items()
@@ -1080,7 +1085,7 @@ def _aggregate(
         row = {**prefix(key, group), **values}
         if metric.key in _WEIGHT_COLUMNS:
             row["weight_kinds"] = {
-                f"{metric.key}:{category}": kind
+                pivot_keys[category]: kind
                 for category, category_rows in by_pivot.items()
                 if (kind := _weight_kind(category_rows)) is not None
             }
@@ -1618,7 +1623,16 @@ def table_view(
         sort = ({"key": "loss", "order": "desc"},)
     rows.sort(key=lambda row: row["id"])
     by_key = {column.key: column for column in columns}
-    for item in reversed(sort):
+    # Saved sort parameters can still name columns using the earlier pivot encoding.
+    earlier_keys = {
+        f"{column.source_metric}:{_key(column.pivot['value'])}": column.key
+        for column in columns
+        if column.pivot is not None
+    }
+    shown_sort = [
+        {**item, "key": earlier_keys.get(item["key"], item["key"])} for item in sort
+    ]
+    for item in reversed(shown_sort):
         key, order = item["key"], item.get("order", "asc")
         if key not in by_key or order not in ("asc", "desc"):
             raise ValueError("Choose a visible column and asc or desc sort")
@@ -1730,7 +1744,7 @@ def table_view(
         group_by=list(group_by),
         pivot=pivot,
         value=value,
-        sort=list(sort),
+        sort=shown_sort,
         table=table,
         tables=tables,
         available_columns=available_columns,
