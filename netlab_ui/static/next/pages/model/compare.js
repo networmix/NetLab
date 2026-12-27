@@ -36,7 +36,7 @@ export function createCompare(desk) {
     if (!axis) return null;
     if (axis.list) return values(axis);
     return element("div", { class: "varied" }, ...axis.options.map(option => {
-      const node = make(axis.values[option]?.[variable], next => desk.edit(draft => draft.put(["study", "vars", axis.name, option, variable], next)), option);
+      const node = make(study.valueIn(read(), axis, option, variable), next => desk.edit(draft => draft.put(["study", "vars", axis.name, option, variable], next)), option);
       const box = node.matches("input, select, textarea") ? node : node.querySelector("input, select, textarea");
       box?.setAttribute("aria-label", `${box.getAttribute("aria-label") ?? ""}, ${option}`);
       return element("div", { class: "variant" }, element("small", {}, option), node);

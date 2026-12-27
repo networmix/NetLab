@@ -372,7 +372,8 @@ is worth having without a screen comes from NetLab and is not computed there.
 `mount` runs once, when the page is opened for the first time, and the page then stays,
 so that it keeps what a person has not saved. It returns `show(state, visit)`, which draws
 the page for an address, and if needed `actions()` for the header, `status()` for the status
-line and `up(state)`, the address one level up for Escape. An action has `id`, `label`
+line, `menu()` for its own entries in the file menu and `up(state)`, the address one level
+up for Escape. An action has `id`, `label`
 and `run`, and `icon`, `disabled`, `primary` and `about` if it needs them. The keys for
 save, undo and redo press the actions `save`, `undo` and `redo`.
 
@@ -405,6 +406,10 @@ with one file, goes on to another and only then lets the first answer come.
 it, and saves it with `draft.save`, which keeps what was written or opened in the
 meantime. The frame asks before another file takes the place of changes that are not saved.
 
+`app.run(body)` starts a run of a saved file. The frame then follows it on every page, and
+opens the record when it is ready if the person is still where they pressed Run.
+`app.choose()` opens the file menu.
+
 ### Words
 
 What a page shows has no explanations. They are tooltips, given with `tip`, and topics of
@@ -425,6 +430,20 @@ use it, `levels.js` groups nodes, links and cables for drawing, and `changes.js`
 `ui/tests/next` make each edit in every example and compare the models before and after it
 with `netlab_model.changes`.
 
+`pages/model/` puts these edits on the screen. The names, units and choices of the fields
+come from `/netlab/fields.json`, the catalog of `netlab_model.fields`, so a new field of the
+language appears without a change of the page. `editing/steps.js` has the fields of the
+recipe steps, and a test compares them with the parameters of NetLab-TopoGen.
+
+After each change `check.js` sends the text to `/api/v1/preview/drawing`, which builds one
+row, up to the step `upto` if it is given. The answer has the drawing, the rows of the study
+and the `warnings`, each with its place in the text. The last accepted drawing stays while a
+text is refused. `/api/v1/preview/row` then builds the other rows, the first 40 at most, and
+says only whether each is accepted. It is a reading in the background: any other request
+stops it, and the page asks again. `/api/v1/preview/changes` lists what the draft changes in
+its file. The libraries and results that a model is read with are chosen by the person, and
+the address keeps them as `libraries` and `results`.
+
 ### Map
 
 `map/map.js` draws a network for every page, on a map in Web Mercator or as a diagram:
@@ -442,7 +461,8 @@ moves or zooms the drawing; `map/state.js` describes what a state has. A load th
 state leaves out is drawn as unknown. `select` marks an object, `open` goes into a place or
 a family of nodes, `layer` chooses the coloring, and `diagram` leaves the map. What a
 person does comes back through `onSelect`, `onOpen` and `onLayer`, and the page keeps it in
-its address. `replace` shows another version of the network, and with `edit` a line can be
+its address. `overlays` hides cables or links and lifts the links above the cables.
+`replace` shows another version of the network, and with `edit` a line can be
 pulled from one node to another.
 
 `map/network.js` reads the view into places, cables, nodes and links, which

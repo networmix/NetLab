@@ -181,7 +181,12 @@ edits, each run is saved to a new directory, and time questions with
   reports their shared cables and length evidence.
 - `read_study` checks saved study publications and keeps missing, foreign and
   damaged rows with their reasons. `compare` can use the available pairs.
-
+- **Model page** at `/next`: draw a network on a map or as a diagram, and edit every part
+  of a model from its outline, the drawing, one page with all settings or the text. Each
+  change keeps the comments and the order of the file. All variants of a study are built
+  after a change, and the ones that NetLab refuses are marked.
+- `netlab.views.short_elements` lists cables that are shorter than the distance between
+  their ends.
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.
 
