@@ -91,6 +91,7 @@ netlab_ui = [
     "static/index.html",
     "static/*.css",
     "static/*.js",
+    "static/next/**/*.js",
     "static/netlab.svg",
     "examples/*.yaml",
 ]

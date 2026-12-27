@@ -1,0 +1,42 @@
+# One value, record or selection serves several purposes here, and numbers are written in their own ways.
+units: {rate: Gb/s, length: km, time: s}
+vars: {hub: A, wide: 100.0, title: A}   # hub is also a label
+physical:
+  X: {}
+  Y: {}
+  Z: {}
+  x-y: {ends: [X, Y], length: 10.50}
+  y-z: {ends: [Y, Z], length: 16.0}
+  x-z: {ends: [X, Z], length: 40}
+  x-y-z: {segments: [x-y, y-z], attrs.kind: route}   # three links take it
+  y-z-x: {segments: [y-z, x-z]}   # one link takes it
+network:
+  nodes:
+    A: {location: X, asn: 65001}   # the hub
+    B: {location: Z, attrs.label: $hub}
+    C:
+      location: X   # upstairs
+      attrs.weight: 0.00001000
+    D: {location: Z}
+    E: {location: Y}
+  links:
+    a-b: {ends: [$hub, B], capacity: $wide, via: x-y-z}
+    a-b-2: {ends: [A, B], capacity: $wide, via: x-y-z}
+    c-d: {ends: [C, D], capacity: 1000.000, via: x-y-z}
+    b-d: {ends: [B, D], capacity: 40.00}
+    d-e: {ends: [D, E], capacity: {D: 5.0, E: 7}}
+    e-a: {ends: [E, A], capacity: 3, via: y-z-x}
+rules:
+  - {nodes: [E, 'D'], set: {attrs.tier: 2.0}}   # both
+domains:
+  one: {nodes: [A, B], forwarding: {routing: shortest_paths}}
+  two: {nodes: [C, D, E], spf_delay: 0.00001000, forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  up: {source: $hub, destination: B, rate: 1.50}
+  over: {source: C, destination: E, rate: 1}
+failures:
+  anything: {physical: '*', any: 1}
+  route: {physical: x-y-z}
+questions:
+  lost: {type: placement, demands: '**', failures: anything}
+  hub: {type: placement, demands: up, failures: route}

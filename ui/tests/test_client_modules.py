@@ -15,7 +15,11 @@ import pytest
 STATIC = Path(__file__).parents[2] / "netlab_ui/static"
 # The bundle of the editor's libraries is generated, and its exports end it.
 BUNDLE = "editor-deps.js"
-MODULES = sorted(path.name for path in STATIC.glob("*.js") if path.name != BUNDLE)
+MODULES = sorted(
+    path.relative_to(STATIC).as_posix()
+    for path in STATIC.rglob("*.js")
+    if path.name != BUNDLE
+)
 
 KEYWORDS = set(
     """async await break case catch class const continue default delete do else
@@ -234,10 +238,11 @@ def _exported(text):
 @pytest.mark.parametrize("name", MODULES)
 def test_a_module_imports_what_another_one_exports(name):
     text = (STATIC / name).read_text(encoding="utf-8")
-    imports = re.findall(r'(?:import|export) \{([^}]*)\} from "\./([^"]+)";', text)
+    imports = re.findall(r'(?:import|export) \{([^}]*)\} from "(\.[^"]+)";', text)
     for listed, source in imports:
-        other = (STATIC / source).read_text(encoding="utf-8")
-        if source == BUNDLE:
+        path = (STATIC / name).parent / source
+        other = path.read_text(encoding="utf-8")
+        if path.name == BUNDLE:
             other = other[other.rindex("export{") :]
         wanted = {item.split(" as ")[0].strip() for item in listed.split(",")}
         assert wanted - {""} <= _exported(other), source

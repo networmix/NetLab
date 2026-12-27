@@ -1,0 +1,33 @@
+units: {rate: Gb/s}
+blueprints:
+  Site:
+    params: {leaf.count: 4, up.capacity: 100}
+    nodes:
+      leaf: {}
+      spine: {count: 2}
+      edge: {count: 2}
+    links:
+      up: {ends: [leaf, spine]}
+      out: {ends: [spine, edge], capacity: 400}
+physical:
+  Bos1: {attrs.lat: 42.36, attrs.lon: -71.06}
+  Den1: {attrs.lat: 39.74, attrs.lon: -104.99}
+  Sea1: {attrs.lat: 47.61, attrs.lon: -122.33}
+network:
+  nodes:
+    Boston: {blueprint: Site, location: Bos1}
+    Denver: {blueprint: Site, location: Den1}
+    Seattle: {blueprint: Site, location: Sea1, params: {leaf.count: 6}}
+  links:
+    boston-denver: {ends: [Boston/edge, Denver/edge], capacity: 400}
+    denver-seattle: {ends: ['Denver/edge[$i]', 'Seattle/edge[$i]'], capacity: 400}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  all: {source: '*/leaf', destination: '*/leaf', rate: 1200, mode: pairwise}
+failures:
+  one-link: {links: '**', any: 1}
+  one-site: {physical: '*', any: 1}
+questions:
+  loss: {type: placement, demands: '**', failures: one-link}
+  site: {type: placement, demands: '**', failures: one-site}
