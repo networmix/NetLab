@@ -2104,15 +2104,18 @@ def test_single_case_redirect_and_authored_timed_outage(tmp_path):
     assert case["statement"]["text"] == "4 Gb lost over the measured window"
     assert case["losses"]["rows"][0]["lost"]["unit"] == "Gb"
     assert case["variant_label"] == answer["variants"][0]["label"] == "spare 1"
-    assert case["timed"] and case["timeline"]["interval"] is None
+    assert case["timed"] and case["timeline"]["interval"] == 1
+    selected = case["timeline"]["intervals"][1]
+    assert (selected["start"]["exact"], selected["stop"]["exact"]) == ("1/1", "3/1")
+    assert (selected["offered"]["exact"], selected["delivered"]["exact"]) == (
+        "2/1",
+        "0/1",
+    )
     assert [event["kind"] for event in case["timeline"]["events"]] == [
         "outage_start",
         "outage_end",
     ]
-    assert case["timeline_message"] == (
-        "Delivery over time was not recorded for this run. "
-        "`netlab run --loads` records it."
-    )
+    assert "timeline_message" not in case
 
 
 def test_demand_table_reads_summary_before_pagination(checked):
