@@ -20,11 +20,11 @@ from threading import Condition, Event, Lock, Thread
 from time import monotonic
 from typing import Any
 
+from ._editor_reply import MAX_VIEW_BYTES, editor_json
 from ._project_files import MAX_SOURCE, Artifact, digest, file_kind
 from ._worker_limits import PROCESS_MEMORY, check_worker, enter_worker, stop_worker
 from .errors import WorkspaceError
 
-MAX_VIEW_BYTES = 4 * 1024 * 1024
 MAX_STUDY_BYTES = 32 * 1024 * 1024
 INSPECTION_SECONDS = 15
 _RUN_OPEN_SECONDS = 60
@@ -116,14 +116,15 @@ def _snapshot(artifact: Artifact, target: Path) -> str:
         ) from error
 
 
-def _source(artifact: Artifact, staging: Path) -> dict:
+def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
     size = artifact.stamp[2]
     revision = None
     if size <= MAX_SOURCE:
         target = staging / artifact.path.name
         revision = _snapshot(artifact, target)
         try:
-            contents = target.read_bytes().decode("utf-8")
+            data = target.read_bytes()
+            contents = data.decode("utf-8")
         except UnicodeDecodeError as error:
             raise WorkspaceError(
                 f"{artifact.path}: the source is not valid UTF-8."
@@ -131,9 +132,10 @@ def _source(artifact: Artifact, staging: Path) -> dict:
         editable = {
             "sha256": revision,
             "text": contents,
-            "study": _declares_study(contents.encode(), artifact.path.name),
+            "study": _declares_study(data, artifact.path.name),
         }
-        if len(_encode({"value": editable})) <= MAX_VIEW_BYTES:
+        view = {**header, "text": contents, "study": editable["study"]}
+        if len(editor_json(view)) <= MAX_VIEW_BYTES:
             return editable
 
     from netlab import ModelJob
@@ -379,11 +381,12 @@ def _send_result(
     limit: int | None = MAX_VIEW_BYTES,
     *,
     memory: int = PROCESS_MEMORY,
+    encode: Callable[[dict], bytes] = _encode,
 ) -> bool:
     from netlab_model import Refused
 
     try:
-        encoded = _encode({"value": render()})
+        encoded = encode({"value": render()})
     except WorkspaceError as error:
         failure = [error.message, error.code, error.issues, error.status]
     except Refused as error:
@@ -422,9 +425,9 @@ def _send_result(
             413,
         ]
 
-    encoded = _encode({"error": failure})
+    encoded = encode({"error": failure})
     if limit is not None and len(encoded) > limit:
-        encoded = _encode(
+        encoded = encode(
             {
                 "error": [
                     f"The reply exceeds its {limit}-byte size limit.",
@@ -475,6 +478,7 @@ def _answer(
             lambda: _render(operation, values),
             limit=limit,
             memory=memory,
+            encode=editor_json if operation in {"source", "validate"} else _encode,
         )
     finally:
         tempfile.tempdir = previous
