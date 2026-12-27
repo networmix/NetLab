@@ -60,7 +60,7 @@ def _network(kind):
 
 
 def _apply(model, proposed):
-    document = model_document(model)
+    document: dict = model_document(model)
     for edit in proposed.changes:
         table = document.setdefault(edit.kind, {})
         *groups, name = edit.address.split("/")
@@ -133,10 +133,8 @@ def test_distinct_failure_gets_a_distinct_question_and_existing_names_are_kept()
     updated = _apply(model, first)
     second = failure_over_time(updated, "fit", another, horizon=30)
     assert second.question != first.question
-    assert (
-        model_document(_apply(updated, second))["questions"][first.question]
-        == first.changes[-1].after
-    )
+    document: dict = model_document(_apply(updated, second))
+    assert document["questions"][first.question] == first.changes[-1].after
 
 
 def test_short_horizon_reports_unsettled_forwarding():
@@ -238,13 +236,14 @@ def test_bgp_horizon_allows_decisions_at_successive_as_hops():
     model = build_model(raw)
     causes = ({"effect": "down", "element": {"link": "l8"}},)
     proposal = failure_over_time(model, "fit", causes)
-    assert proposal.times[-1].value > 8 * 30
+    horizon = proposal.times[-1].value
+    assert horizon is not None and horizon > 8 * 30
     result = run(_apply(model, proposal), names=proposal.question)[proposal.question]
     (fault,) = [
         row for study in result.time_studies for row in study.runs if not row.control
     ]
     assert fault.status == "converged"
-    assert fault.convergence.amount > 78
+    assert fault.convergence is not None and fault.convergence.amount > 78
 
 
 def test_refuses_a_placement_scale_and_unresolved_effects():
@@ -287,7 +286,8 @@ def test_grouped_question_preserves_selection_and_deduplicates_simultaneous_caus
     assert len(case.causes) == 3
     proposal = failure_over_time(model, "g/fit", case.causes)
     edited = _apply(model, proposal)
-    assert model_document(edited)["questions"][proposal.question]["demands"] == selector
+    document: dict = model_document(edited)
+    assert document["questions"][proposal.question]["demands"] == selector
     request = ask(edited, proposal.question)
     (fault,) = [
         one.initial
@@ -322,7 +322,8 @@ def test_proposes_missing_spf_and_uses_plain_document_values(monkeypatch):
     assert observed == []
     check_failure_over_time(model, proposal)
     assert observed == [0]
-    assert "spf_delay" not in model_document(model)["domains"]["net"]
+    document: dict = model_document(model)
+    assert "spf_delay" not in document["domains"]["net"]
     raw["domains"]["net"]["spf_delay"] = 50
     filled = build_model(raw)
     proposal = failure_over_time(filled, "fit", causes, horizon=Fraction(3, 2))
@@ -345,12 +346,8 @@ def test_copies_the_demand_selection_written_in_a_rule():
     model = build_model(raw)
     causes = ({"effect": "down", "element": {"link": "ab"}},)
     proposal = failure_over_time(model, "fit", causes)
-    assert (
-        model_document(_apply(model, proposal))["questions"][proposal.question][
-            "demands"
-        ]
-        == selector
-    )
+    document: dict = model_document(_apply(model, proposal))
+    assert document["questions"][proposal.question]["demands"] == selector
 
 
 @pytest.mark.parametrize(
