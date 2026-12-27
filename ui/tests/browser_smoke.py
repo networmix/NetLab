@@ -1624,7 +1624,7 @@ def progress(page: Page, value: str) -> None:
 
 
 def publish_study(
-    entrypoint: Path, project: Path, source_text: str, *options: str
+    entrypoint: Path, project: Path, source_text: str, *, exit_code: int = 0
 ) -> Path:
     project.mkdir()
     source = project / "study.yaml"
@@ -1639,7 +1639,6 @@ def publish_study(
             str(source),
             "--output-dir",
             str(project),
-            *options,
         ],
         cwd=project,
         capture_output=True,
@@ -1647,7 +1646,9 @@ def publish_study(
         timeout=60,
         check=False,
     )
-    assert run.returncode == 0 and plan.is_file(), clean_error(RuntimeError(run.stderr))
+    assert run.returncode == exit_code and plan.is_file(), clean_error(
+        RuntimeError(run.stderr)
+    )
     return plan
 
 
@@ -2586,12 +2587,14 @@ def check_study_question_scope(
         assert (
             answer["draw_losses"]["limits"][0]["traffic_share_limit"]["exact"] == "1/5"
         )
-    partial = publish_study(
-        entrypoint,
-        root / "study-question-unanswered",
+    incomplete = re.sub(
+        r"^  east: .*",
+        "  east: {type: max_scale, resolution: 0.01}",
         mixed_study().replace("11, 12, 13]", "11]"),
-        "--question",
-        "west",
+        flags=re.MULTILINE,
+    )
+    partial = publish_study(
+        entrypoint, root / "study-question-unanswered", incomplete, exit_code=1
     )
     with workspace(
         browser, entrypoint, root / "study-question-unanswered-ui", partial.parent
@@ -2600,6 +2603,9 @@ def check_study_question_scope(
         progress(page, "3 of 3 runs finished")
         link(page, "east").click()
         expect(link(page, "east")).to_have_attribute("aria-current", "true")
+        expect(
+            page.get_by_text("question 'east' must state demands", exact=False)
+        ).to_be_visible()
         expect(page.get_by_text("Total cost", exact=True)).to_be_visible()
         expect(page.get_by_text("Total power", exact=True)).to_be_visible()
         expect(
