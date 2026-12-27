@@ -321,10 +321,24 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
 
     from .jobs import ModelJob, _check_paths
     from .pipeline import InputError, preview
+    from .results import TimeSelection
     from .study_file import declares_study, read_study_file, record_loads
 
     build = args.command == "build"
     loads = not build and args.loads
+    delivery = None if build else args.delivery
+    recovery = None if build else args.recovery
+    if loads and delivery is False:
+        args.parser.error(
+            "--loads records delivery and cannot be used with --no-delivery"
+        )
+    readings = (
+        TimeSelection(
+            delivery=delivery is not False, recovery=recovery is not False, loads=loads
+        )
+        if delivery is not None or recovery is not None or loads
+        else None
+    )
     source: Path = args.source
     seeds: tuple[int, ...] = tuple(args.seeds) if not build else ()
     directory = source.is_dir()
@@ -348,6 +362,10 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
             )
             expanded = list(file.jobs)
             if expanded and declares_study(expanded[0]):
+                if delivery is not None or recovery is not None:
+                    args.parser.error(
+                        f"{path}: set delivery and recovery in study.time_outputs"
+                    )
                 plans.append(args.output_dir / f"{path.stem}.plan.json")
         except Refused as error:
             if any(
@@ -369,9 +387,11 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
                     _read_refusal=error.refusals,
                 )
             ]
-        if loads:
-            expanded = [record_loads(job) for job in expanded]
         for job in expanded:
+            if loads and (declares_study(job) or job.recipe):
+                job = record_loads(job)
+            elif readings is not None:
+                job = replace(job, time_outputs=readings)
             if seeds and job._study is not None:
                 args.parser.error(
                     "--seeds requires a plain model; use study.vars for a study"
@@ -387,7 +407,6 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
                         timeout=args.deadline,
                         coordinates=job.coordinates if seed is None else {"seed": seed},
                         time_seed=seed,
-                        _default_time_outputs=not build and not declares_study(job),
                     )
                 )
         groups.append((path, jobs[offset:]))
@@ -1070,6 +1089,16 @@ def _parser() -> _Parser:
         "--loads",
         action="store_true",
         help="Record delivery and link loads over time and print where traffic was lost",
+    )
+    run.add_argument(
+        "--delivery",
+        action=argparse.BooleanOptionalAction,
+        help="Keep delivered traffic over time for plain models (default: on)",
+    )
+    run.add_argument(
+        "--recovery",
+        action=argparse.BooleanOptionalAction,
+        help="Keep recovery steps for plain models (default: on)",
     )
     inputs(run)
     inputs(build)

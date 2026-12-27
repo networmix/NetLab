@@ -103,6 +103,11 @@ and with `random_failures` over time.
 
 #### Studies and text
 
+- **Time runs**: **Run** in the workspace, `netlab run` and Python's `ModelJob` keep
+  delivered traffic over time and recovery steps for ordinary models. For smaller
+  records use **Run options** in the workspace, `--no-delivery` and `--no-recovery` on
+  the command line, or `TimeSelection()` in Python. Declared studies and recipe builds
+  keep the readings they select.
 - **Tests only for declared effects**: **BREAKING** An effect or a claim that no plan
   declared before the run has its estimate, without an interval or a `p`. A ratio in the
   table of **Study** has no interval either. The claims below the table keep theirs.
@@ -269,7 +274,8 @@ and with `random_failures` over time.
 - **Failure of a static answer over time**: **Simulate** in Case follows one failure of a
   placement through detection, new routes and their installation. In Python
   `failure_over_time` prepares the question, for one failure or for all of the placement,
-  and `check_failure_over_time` checks it in NetLab-Sim before the model is saved. See
+  and `check_failure_over_time` checks it in NetLab-Sim before the model is saved and
+  counts the failures that it has passed. A refusal names the failure that led to it. See
   [follow a static failure over time](docs/time_runs.md#follow-a-static-failure-over-time).
 - **Steps of the recovery**: with `TimeSelection(recovery=True)` a record keeps the changes
   to forwarding tables and the steps that led to them. Python reads from it the table of a

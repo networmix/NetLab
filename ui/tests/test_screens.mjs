@@ -15,6 +15,15 @@ test("readable quantities use one display unit without changing the original amo
     ["4.9 s", "0.35 s"]);
 });
 
+test("a rounded display amount promotes the whole group to the next unit", () => {
+  assert.deepEqual(readableQuantities([quantity("9999/10", 999.9, "Mb"), quantity("350/1", 350, "Mb")]),
+    ["1 Gb", "0.35 Gb"]);
+  assert.deepEqual(readableQuantities([quantity("9994/10", 999.4, "Mb")]), ["999 Mb"]);
+  assert.deepEqual(readableQuantities([quantity("-1999/2", -999.5, "Mb/s")]), ["−1 Gb/s"]);
+  assert.deepEqual(readableQuantities([quantity("9999/10", 999.9, "ms")]), ["1 s"]);
+  assert.deepEqual(readableQuantities([quantity("9999/10", 999.9, "Eb")]), ["1\u202f000 Eb"]);
+});
+
 test("units of volume and long times agree with the text of an answer", () => {
   assert.equal(quantityText(quantity("12/1", 12, ["Gb/s", "ms"]), "number", true), "12 Mb");
   for (const [unit, threshold] of [["s", 600], ["ms", 600000]]) {

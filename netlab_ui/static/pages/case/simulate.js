@@ -90,7 +90,7 @@ export async function simulate(app, { ask, source, still, started = () => {} }, 
     app.say(error.message, button(words.model, () => app.open("model", { file })));
     return;
   }
-  let since = 0, clock = null, typing = null, sending = false;
+  let since = 0, clock = null, counted = null, typing = null, sending = false;
   const opened = JSON.stringify(model(draft)), moved = () => !still() || JSON.stringify(model(draft)) !== opened, over = new AbortController();
   if (body.text !== draft.text || !still()) return;
   const shown = element("div", {}), status = element("p", { class: "note check", role: "status" });
@@ -129,14 +129,16 @@ export async function simulate(app, { ask, source, still, started = () => {} }, 
     status.classList.add("problem");
   }
   function onChange(state) {
-    const { step, next } = state, tell = () => { status.textContent = step === "needed" ? needs.problem : words.steps[step](Math.round((performance.now() - since) / 1000)); };
+    const { step, next } = state, tell = () => { status.textContent = step === "needed" ? needs.problem : words.steps[step](Math.round((performance.now() - since) / 1000), counted); };
+    // The simulator counts the failures that it has passed, which says how long the check still takes.
+    const count = async () => { tell(); try { const said = await app.request("/preview/over-time/check/state", {}, { signal: over.signal }); if (proposal.state === state) { counted = said; tell(); } } catch { /* The check itself tells what went wrong. */ } };
     clearInterval(clock);
     if (state.code === "times" && !needs) { again({ times: true }); return; }
     shown.replaceChildren(...preview(state, needs, disk, unsaved));
     if (needs) needs.lines.follow.hidden = Boolean(state.answer.exists);
-    since = performance.now();
+    [since, counted] = [performance.now(), null];
     if (step === "refused") refuse(state); else { tell(); status.classList.remove("problem"); }
-    if (step === "checking") clock = setInterval(tell, 1000);
+    if (step === "checking") clock = setInterval(count, 1000);
     send.textContent = next.file !== disk ? words.save : words.run;
   }
   fill();

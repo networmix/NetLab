@@ -527,7 +527,14 @@ def test_case_screen_shows_the_maintenance_gate_without_delivery_series(tmp_path
         Path(netlab.__file__).resolve().parents[1]
         / "netlab_ui/examples/gated_upgrade.yaml"
     )
-    job = ModelJob("gate", source, tmp_path / "gate.run.json", names="timed", workers=1)
+    job = ModelJob(
+        "gate",
+        source,
+        tmp_path / "gate.run.json",
+        names="timed",
+        workers=1,
+        time_outputs=netlab.TimeSelection(),
+    )
     run_jobs((job,))
     case = _screen_run(read_run(job.output))
     assert case["statement"]["lost"]["exact"] == "0/1"
@@ -692,12 +699,12 @@ def test_seeded_rows_are_repeatable_and_change_the_initial_draws(
         assert command.stdout.splitlines() == [
             "drawn_time__seed3 seed=3",
             "  timed  lost 8 Gb, stable from 0 s [draw seeds: 3]",
-            "         lost for 4 s",
+            "         lost for 4 s, at most 2 Gb/s",
             "  build/time/drawn_time__seed3.run.json",
             "drawn_time__seed4 seed=4",
             "  timed  lost 8 Gb, stable from 0 s "
             "(worst: case 1, link ab down) [draw seeds: 4]",
-            "         lost for 4 s",
+            "         lost for 4 s, at most 2 Gb/s",
             "  build/time/drawn_time__seed4.run.json",
         ]
         records = [

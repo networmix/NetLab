@@ -15,7 +15,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
-from ._planned import demand_ends, planned_rates
+from ._planned import _UnavailableDemand, demand_ends, demand_reference, planned_rates
 
 if TYPE_CHECKING:
     from netlab_model import Model, PlannedDemands
@@ -87,8 +87,8 @@ def demand_draws(
     outcome: Outcome, cases: Sequence[Case], *, authored: bool = False
 ) -> Demand:
     """The digest of each draw's demand. Equal digests mean equal demand."""
-    healthy = cases[0]
-    offers = _offers(outcome, healthy, authored=authored)
+    reference = demand_reference(cases)
+    offers = _offers(outcome, reference, authored=authored)
     parts: dict[tuple, str] = {}
 
     def part(keys: tuple[tuple[str, ...], ...]) -> str:
@@ -116,9 +116,9 @@ def demand_draws(
             )
         )
 
-    if draws_demand(healthy):
+    if draws_demand(cases[0]):
         return [draw(case) for case in cases if case.weight]
-    return draw(healthy)
+    return draw(reference)
 
 
 def run_demand(
@@ -252,14 +252,17 @@ def _offers(
 
 def read_draws(outcome: Outcome, cases: Sequence[Case]) -> Draws | None:
     """Read the draws of one study from its judged cases, or None without draws."""
-    healthy = cases[0]
-    if not healthy.iterations or healthy.kind != "placement":
+    if not cases or cases[0].kind != "placement" or not (count := cases[0].iterations):
         return None
     from .results import _cause_weights
 
+    try:
+        demand = demand_draws(outcome, cases)
+    except _UnavailableDemand:
+        return None
     return Draws(
-        healthy.iterations,
-        demand_draws(outcome, cases),
+        count,
+        demand,
         tuple(
             key
             for case in cases

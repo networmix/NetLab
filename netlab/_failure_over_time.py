@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import ceil, isfinite
@@ -699,7 +706,31 @@ def failure_over_time(
     )
 
 
-def check_failure_over_time(model: Model, proposal: TimeQuestion) -> None:
+_CHECKED_TOGETHER = 16
+"""Runs that share one preparation of the network between two calls of ``progress``."""
+
+
+def _parts(request: Request) -> Iterator[tuple[Request, int]]:
+    """A question over time in parts, each with the number of failures in it."""
+    if request.demands.profiles is not None or request.demands.drawn_scales:
+        # Demand that is drawn or changes belongs to the number of a run.
+        yield request, sum(sum(law.values()) for law in _followed(request))
+        return
+    for study in request.studies:
+        for first in range(0, len(study.time_runs), _CHECKED_TOGETHER):
+            runs = study.time_runs[first : first + _CHECKED_TOGETHER]
+            yield (
+                replace(request, studies=(replace(study, time_runs=runs),)),
+                sum(bool(run.initial.causes) for run in runs),
+            )
+
+
+def check_failure_over_time(
+    model: Model,
+    proposal: TimeQuestion,
+    *,
+    progress: Callable[[int, int], object] | None = None,
+) -> None:
     """Check a proposal in NetLab-Sim, including transient forwarding.
 
     Pass the model used to make the proposal. For a new question, a required
@@ -708,8 +739,12 @@ def check_failure_over_time(model: Model, proposal: TimeQuestion) -> None:
     before saving. An existing question is checked as the model has it,
     because other edits can make the simulator refuse it. It is refused while
     a required SPF delay is blank. A refusal is raised as
-    `netlab_model.Refused`. The actual run reports whether forwarding settled
-    within the horizon.
+    `netlab_model.Refused`. If a run was refused after its failure had begun,
+    the message names it and `causes` of the exception has its elements. The
+    actual run reports whether forwarding settled within the horizon.
+
+    `progress(checked, total)` is called before the first failure and after
+    every few of them. An exception that it raises ends the check.
 
     The check uses the effective model supplied by the caller. Comparing it with
     a published answer requires that record's input revisions and the source
@@ -745,4 +780,12 @@ def check_failure_over_time(model: Model, proposal: TimeQuestion) -> None:
             )
     request = ask(build_model(document), proposal.question)
     controller = _make_controller(request) if request.controller is not None else None
-    check_request(request, controller=controller, repeatable_controller=True)
+    parts, checked = list(_parts(request)), 0
+    total = sum(failures for _, failures in parts)
+    for part, failures in parts:
+        if progress is not None:
+            progress(checked, total)
+        check_request(part, controller=controller, repeatable_controller=True)
+        checked += failures
+    if progress is not None:
+        progress(checked, total)

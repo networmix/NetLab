@@ -70,6 +70,7 @@ _POST_ROUTES = {
     "/api/v1/preview/changes": "preview_changes",
     "/api/v1/preview/over-time": "preview_over_time",
     "/api/v1/preview/over-time/check": "check_over_time",
+    "/api/v1/preview/over-time/check/state": "checked_over_time",
     "/api/v1/preview/row": "preview_row",
     "/api/v1/preview/file": "preview_file",
     "/api/v1/preview/routes": "preview_cable_routes",
