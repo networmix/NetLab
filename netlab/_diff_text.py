@@ -297,7 +297,13 @@ def _lines(report):
                     _context(answer)
                 )
                 if answer["reason"]:
-                    yield f"    No comparison: {answer['reason']}"
+                    known, total = answer["compared_cases"].values()
+                    what = (
+                        f"{known} of {total} cases compared"
+                        if known
+                        else "No comparison"
+                    )
+                    yield f"    {what}: {answer['reason']}"
                 if answer["rounding"]:
                     yield f"    Note: {answer['rounding']['text']}"
                 for warning in answer["warnings"]:

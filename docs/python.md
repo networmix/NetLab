@@ -1528,7 +1528,8 @@ case. A reading has `before`, `after`, `delta` and `reason`, and exact values ar
 fractions as text with a unit. A value with `"bound": "at_least"` is only a lower bound,
 because a run stopped early or a case has no answer. Check `delta` before you use it: it is null if [the two
 values cannot be subtracted](cli.md#when-there-is-no-difference), and a missing answer
-never counts as zero.
+never counts as zero. `compared_cases` says for how many of the cases (`known` of `total`)
+the readings have a difference, also where the answer as a whole has none.
 
 A `placement` has the largest reading over its failures as `largest.lost_share`,
 `largest.excused`, `largest.path_stretch` and, if nothing is lost and the loads were

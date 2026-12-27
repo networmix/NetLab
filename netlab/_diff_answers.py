@@ -367,6 +367,8 @@ def _timed_cases(
         values = delivery_view(loss.offered, loss.offered - loss.lost, unit)
         gap = _timed_share(timed, name).gap
         if gap is not None and loss.offered:
+            # A larger loss may follow, so what arrived here is no lowest value.
+            values["delivered"] = None
             for key, value in (
                 ("lost", Quantity(loss.lost, unit)),
                 ("lost_share", loss.share),
@@ -394,6 +396,7 @@ def _timed_cases(
         item["cases"][key] = {
             "causes": json.loads(_case_key(run)),
             "draw": run.occurrence if drawn else None,
+            "complete": run.complete,
             **({"demand": offers[run.occurrence]} if drawn else {}),
             **{
                 each: value
@@ -923,9 +926,12 @@ def _incompatible(a: Object, b: Object) -> str | None:
             a.get("offer"), b.get("offer")
         ):
             return "different demand matrices"
-    if "horizon" in left and not (left["complete"] and right["complete"]):
-        return INCOMPLETE
     return None
+
+
+_INCOMPLETE_WINDOW = "incomplete time window"
+_CASE_FACTS = {"failure", "count", "losses", "causes", "draw", "demand", "complete"}
+"""What a case says of itself beside its metrics."""
 
 
 def _metrics(
@@ -940,7 +946,7 @@ def _metrics(
 ) -> Object:
     result = {}
     for name in dict.fromkeys((*left, *right)):
-        if name in ("failure", "count", "losses", "causes", "draw", "demand"):
+        if name in _CASE_FACTS:
             continue
         why = reason
         if not name.startswith("healthy."):
@@ -1076,11 +1082,12 @@ class AnswerPair:
         self.before, self.after = before, after
         self.unanswered = unanswered
         first, second = before["details"], after["details"]
-        self.reason = (
+        # Why no case has a difference. A run that stopped early hides only its own.
+        self.apart = (
             _unanswered_text(unanswered) if unanswered else _incompatible(before, after)
         )
         if not same_versions:
-            self.reason = self.reason or "different metric versions"
+            self.apart = self.apart or "different metric versions"
         self.unknown = before.get("demand_reason") or after.get("demand_reason")
         self.draws = self.unknown or demand_difference(
             before.get("demand_draws"), after.get("demand_draws")
@@ -1088,6 +1095,9 @@ class AnswerPair:
         self.incomplete = first.get("complete") is False or (
             second.get("complete") is False
         )
+        self.reason = self.apart
+        if self.incomplete and "horizon" in first:
+            self.reason = self.reason or _INCOMPLETE_WINDOW
         old, new = before.get("offer"), after.get("offer")
         drawn = before.get("demand_draws"), after.get("demand_draws")
         self.rounding = rounding(old, new) or demand_rounding(*drawn)
@@ -1118,7 +1128,7 @@ class AnswerPair:
 
     def why(self, x: Object, y: Object) -> str | None:
         """Why the readings of two cases with one name have no difference."""
-        why = self.reason
+        why = self.apart
         if (x or y)["draw"] is not None:
             why = why or self.unknown
         if x and y:
@@ -1127,7 +1137,20 @@ class AnswerPair:
                 why = why or "different demand in this draw"
             if x["causes"] != y["causes"]:
                 why = why or "different failures in this draw"
+            if not (x.get("complete", True) and y.get("complete", True)):
+                why = why or _INCOMPLETE_WINDOW
         return why
+
+    @property
+    def compared(self) -> tuple[int, int]:
+        """How many of the cases have a difference in their readings, and of how many."""
+        a, b = self.before["cases"], self.after["cases"]
+        names = self.cases
+        known = sum(
+            name in a and name in b and self.why(a[name], b[name]) is None
+            for name in names
+        )
+        return known, len(names)
 
     def case(self, x: Object, y: Object, why: str | None = None) -> Object:
         """Pair the readings of one case, or give ``why`` they have no difference."""
@@ -1224,6 +1247,9 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
                 before=first,
                 after=second,
                 reason=reason,
+                compared_cases=dict(
+                    zip(("known", "total"), pair.compared, strict=True)
+                ),
                 unanswered=pair.unanswered,
                 rounding=pair.rounding and rounding_view(pair.rounding),
                 metrics=pair.metrics(a["metrics"], b["metrics"]),

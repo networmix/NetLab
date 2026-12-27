@@ -374,7 +374,8 @@ reason why it does not subtract them:
   of each demand in the same order. The first groups get what is left over when an amount
   is divided, so at some scales another order offers other traffic.
 - A time question needs the same horizon, `quiet_time`, `finish_by` and
-  `controller_phase`.
+  `controller_phase`. The answer as a whole needs all runs of both records complete, a
+  case only its own two.
 - If the demand is drawn, draws are paired by their number. A single draw needs the same
   demand and the same failures in both runs. A mean needs the same demand in all draws
   and the same number of draws.

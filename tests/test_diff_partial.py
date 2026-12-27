@@ -21,8 +21,13 @@ def publish(folder, name, monkeypatch, *, budget=None, horizon=100, rate=10):
 
     document = yaml.safe_load(MODEL.read_text())
     document["failures"] = {"all": EVERY, "node": {"nodes": "B"}}
+    # The failure of a node without links takes fewer events than that of node B.
+    document["network"]["nodes"]["E"] = {}
+    document["failures"]["each"] = {"nodes": ["B", "E"], "any": 1}
     document["demands"]["d"]["rate"] = rate
-    document["questions"]["timed"].update(failures=["all", "node"], horizon=horizon)
+    document["questions"]["timed"].update(
+        failures=["all", "node", "each"], horizon=horizon
+    )
     source = folder / f"{name}.yaml"
     source.write_text(yaml.safe_dump(document))
     job = ModelJob(
@@ -98,3 +103,22 @@ def test_no_traffic_has_no_share_of_loss(tmp_path, monkeypatch):
     metrics = answers["node"]["metrics"]
     assert not any(name.endswith("lost_share") for name in metrics)
     assert metrics["worst.loss"]["after"]["exact"] == "0/1"
+
+
+def test_a_stopped_run_does_not_hide_the_others(tmp_path, monkeypatch):
+    whole = publish(tmp_path, "whole", monkeypatch)
+    stopped = publish(tmp_path, "stopped", monkeypatch, budget=9)
+    study = netlab.read_run(stopped)["timed"].time_studies[2]
+    done = [run.complete for run in study.runs if run.weight]
+    assert sorted(done) == [False, True]
+    answers, text = compared(whole, stopped)
+    answer = answers["each"]
+    assert answer["reason"] == "incomplete time window"
+    assert all(one["delta"] is None for one in answer["metrics"].values())
+    known = [case["metrics"]["end.lost"] for case in answer["cases"]]
+    assert [one["delta"] is not None for one in known] == done
+    assert {one["reason"] for one in known} == {None, "incomplete time window"}
+    assert answer["compared_cases"] == {"known": 1, "total": 2}
+    assert "1 of 2 cases compared: incomplete time window" in text
+    # Nothing is left to compare where the only run stopped.
+    assert "No comparison: incomplete time window" in text
