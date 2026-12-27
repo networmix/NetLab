@@ -1,0 +1,2 @@
+.page.input { padding: var(--space-4) var(--space-6); }
+.input-source { max-width: 100%; overflow: auto; font: var(--text-small)/20px var(--mono); }

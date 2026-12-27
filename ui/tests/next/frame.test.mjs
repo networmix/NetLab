@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/address.js";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
-import { createFiles } from "../../../netlab_ui/static/next/frame/files.js";
+import { createFiles, fileAddress } from "../../../netlab_ui/static/next/frame/files.js";
 import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
 import { up as upFromCase } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { up as upFromRun } from "../../../netlab_ui/static/next/pages/run/page.js";
@@ -16,6 +16,18 @@ test("an address gives back the page and its state", () => {
   assert.match(address, /^#\/case\?record=runs\/a\+b/);
   assert.equal(writeAddress("model", { file: null, tab: undefined, part: "" }), "#/model");
   assert.deepEqual(readAddress(writeAddress("run", { run: 0 })), { page: "run", state: { run: "0" } });
+});
+
+test("the launch file has the same address as a file selected in the project", () => {
+  for (const [kind, name, page, key] of [
+    ["model", "a & b.yaml", "model", "file"],
+    ["recipe", "a.recipe.yaml", "model", "file"],
+    ["run", "a.run.json", "results", "record"],
+    ["plan", "a.plan.json", "results", "record"],
+    ["input", "a.csv", "input", "file"],
+  ]) {
+    assert.deepEqual(fileAddress(kind, name), { page, state: { [key]: name } });
+  }
 });
 
 test("a session key and other fragments are no addresses", () => {

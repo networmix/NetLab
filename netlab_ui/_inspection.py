@@ -140,7 +140,9 @@ def _snapshot(artifact: Artifact, target: Path) -> str:
 def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
     size = artifact.stamp[2]
     revision = None
-    if size <= MAX_SOURCE:
+    is_input = header["kind"] == "input"
+    archive = is_input and artifact.path.suffix == ".zip"
+    if size <= MAX_SOURCE and not archive:
         target = staging / artifact.path.name
         revision = _snapshot(artifact, target)
         try:
@@ -153,16 +155,19 @@ def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
         editable = {
             "sha256": revision,
             "text": contents,
-            "study": _declares_study(data, artifact.path.name),
+            "study": not is_input and _declares_study(data, artifact.path.name),
         }
         view = {**header, "text": contents, "study": editable["study"]}
         if len(editor_json(view)) <= MAX_VIEW_BYTES:
             return editable
 
-    from netlab import ModelJob
-
     if revision is None:
         revision = artifact.read()
+    if is_input:
+        return {"sha256": revision, "size": size, "text": None, "study": False}
+
+    from netlab import ModelJob
+
     views = import_module("netlab.views")
     job = ModelJob("preview", artifact.path, artifact.path)
     model, rows = _draft(job, {artifact.path: revision}, None, 0)
