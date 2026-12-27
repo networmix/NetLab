@@ -6,6 +6,7 @@ import pytest
 
 import netlab
 from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run_jobs
+from netlab._draws import demand_draws
 from netlab._question_definition import demand_facts
 from netlab._screen_questions import demand_difference
 from netlab.views import RunExplorer, compared_failures
@@ -260,6 +261,52 @@ def test_the_largest_reading_is_that_of_the_listed_failures(answered):
     slow = _edited(*_ONE, (rule, f"{others}\n  - {late}"))
     after = compared_failures(one, answered(slow))["lists"]
     assert _exact(after[0]["metrics"]["convergence"]) == ["3/1", "3/1", "0/1"]
+
+
+def _split(b, c, d, scale="1"):
+    """A sends 4 to each site of B, C and D, and equal shares to the nodes of a site."""
+    sites = ", ".join(
+        f"{node}: {{attrs: {{site: {site}}}}}"
+        for node, site in (("B", b), ("C", c), ("D", d))
+    )
+    # One more question takes its scale from a search, so a record alone cannot ask it.
+    asked = "scaled: {type: placement, demands: big, scale: growth}"
+    return _edited(
+        ("{A: {}, B: {}, C: {}, D: {}}", f"{{A: {{}}, {sites}}}"),
+        (
+            "destination: D, rate: 8",
+            "destination: {nodes: [B, C, D], group_by: attrs.site}, "
+            f"mode: pairwise, rate: 8, scale: {scale}",
+        ),
+        (f"  {_STATIC}\n", f"  {_STATIC}\n  {asked}\n"),
+    )
+
+
+@pytest.mark.parametrize("question", ["static", "growth", "scaled", "timed"])
+def test_a_study_sees_equal_pairs_with_another_split_of_the_rate(answered, question):
+    def facts(*sites):
+        run = answered(_split(*sites))
+        assert run[question].status == "answered", run[question].reason
+        return {"demand": demand_facts(run.model, run[question], {})}
+
+    first = facts(1, 2, 2)
+    assert demand_difference(first, facts(1, 1, 2)) == "The runs offer different demand"
+    # The names of the sites do not matter.
+    assert demand_difference(first, facts(3, 1, 1)) is None
+
+
+def test_draws_of_equal_pairs_with_another_split_differ(answered):
+    law = "{mean: 1, distribution: lognormal, sigma: 0.2}"
+
+    def draws(*sites):
+        model = _split(*sites, scale=law)
+        old, new = _drawn(_STATIC, 3)
+        outcome = answered(model.replace(old, new))["static"]
+        return demand_draws(outcome, outcome.static_studies[0].judged_cases)
+
+    first, other = draws(1, 2, 2), draws(1, 1, 2)
+    assert first == draws(3, 1, 1)
+    assert len(first) == 12 and not set(first) & set(other)
 
 
 def _causes(run):

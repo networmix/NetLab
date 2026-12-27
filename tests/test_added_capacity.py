@@ -213,6 +213,27 @@ OTHER_LAW = {
 }
 
 
+def test_an_equal_sum_over_the_same_pairs_can_have_another_split(tmp_path):
+    def design(capacity, *sites):
+        design = _design(capacity, detour=4)
+        nodes = design["network"]["nodes"]
+        nodes["D"] = {}
+        design["network"]["links"]["ad"] = {"ends": ["A", "D"], "capacity": 20}
+        for name, site in zip("BCD", sites, strict=True):
+            nodes[name]["attrs"] = {"site": site}
+        design["demands"]["d0"].update(
+            destination={"nodes": ["B", "C", "D"], "group_by": "attrs.site"},
+            mode="pairwise",
+        )
+        return design
+
+    pair = _pair(tmp_path / "other", design(10, 1, 2, 2), design(20, 1, 1, 2))
+    assert _status(pair, "added_limit") == ["not comparable"]
+    assert "other ends, shares, priority or exclusions" in pair["added_limit"]["reason"]
+    pair = _pair(tmp_path / "same", design(10, 1, 2, 2), design(20, 3, 1, 1))
+    assert _status(pair, "added_limit") == ["established"]
+
+
 def test_other_grids_laws_and_draws_are_not_comparable(tmp_path):
     cases = [
         ({"resolution": 0.25}, "steps of 0.5 and 0.25", None),

@@ -22,7 +22,7 @@ from netlab_model import QUESTION_LIMITS, display_number, fraction_text, read_fr
 
 from ._draws import demand_difference, demand_draws
 from ._failure_laws import law_difference, read_law
-from ._planned import demand_ends, demand_reference, planned_rates
+from ._planned import case_flows, demand_reference, planned_rates
 from .metrics.distributions import middle_value
 from .metrics.model import (
     _case_groups,
@@ -86,14 +86,14 @@ def _settings(model: Model, question: str) -> Object:
 def _demands(model: Model, case: Case) -> dict[str, list[str]]:
     """The planned rate of each demand of a case, and a digest of the rest of it."""
     table = model.demands
-    flows = demand_ends(case)
+    flows = case_flows(case)
     names = sorted(flows)
 
     rate = planned_rates(case)
     found = {}
     for name, row in zip(names, map(int, table.rows(names)), strict=True):
         rest = [
-            sorted(flows[name]),
+            [[*ends, fraction_text(share)] for *ends, share in flows[name]],
             *(table.value(f, row) for f in ("priority", "exclude")),
         ]
         found[name] = [fraction_text(rate(row)), _digest(rest)[:16]]
@@ -322,7 +322,7 @@ def _different_demand(before: Mapping, after: Mapping) -> str | None:
     elif old[0] != new[0]:
         how = f"is {_number(old[0])} and {_number(new[0])}"
     else:
-        how = "has other ends, priority or exclusions"
+        how = "has other ends, shares, priority or exclusions"
     more = f", and {len(names) - 1} more" if len(names) > 1 else ""
     return f"the rows carry different demand: {name!r} {how}{more}"
 

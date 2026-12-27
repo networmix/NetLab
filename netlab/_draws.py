@@ -16,10 +16,17 @@ from hashlib import sha256
 from math import prod
 from typing import TYPE_CHECKING, Any
 
-from ._planned import _UnavailableDemand, demand_ends, demand_reference, planned_rates
+from ._planned import (
+    Flows,
+    _UnavailableDemand,
+    case_flows,
+    demand_flows,
+    demand_reference,
+    planned_rates,
+)
 
 if TYPE_CHECKING:
-    from netlab_model import DemandTree, Model, PlannedDemands
+    from netlab_model import Model, PlannedDemands
 
     from .results import Case, Outcome, TimeRun
 
@@ -89,7 +96,7 @@ def demand_draws(
 ) -> Demand:
     """The digest of each draw's demand. Equal digests mean equal demand."""
     reference = demand_reference(cases)
-    offers = _offers(outcome, reference, authored=authored)
+    offers = static_offers(outcome, reference, authored=authored)
     parts: dict[tuple, str] = {}
 
     def part(keys: tuple[tuple[str, ...], ...]) -> str:
@@ -127,9 +134,10 @@ def run_demand(
 ) -> Demand:
     """The digest of what each weighted run of a time study offers over its horizon.
 
-    A demand is what `time_offers` says of it, and what draws its factor. A run records the factor at its start. A later one also follows from
-    the seed, the draw and the address that states it. Runs with one demand need no
-    more than to differ from drawn ones.
+    A demand is what `time_offers` says of it, and what draws its factor. A run records
+    the factor at its start. A later one also follows from the seed, the draw and the
+    address that states it. Runs with one demand need no more than to differ from drawn
+    ones.
     """
     weighted = [run for run in runs if run.weight]
     if not weighted or "demand_factors" not in weighted[0]._row:
@@ -167,17 +175,15 @@ def time_offers(
     A demand is its flows after its groups are opened, each with its ends and exact
     rate, then its priority and how its mean changes. ``factor`` converts the rates.
     """
-    from netlab_model import Refused, ask, fraction_text, model_number, planned_demands
+    from netlab_model import model_number, planned_demands
 
     planned = planned_demands(model, question)
-    try:
-        request = ask(model, question)
-    except Refused as error:
-        raise _UnavailableDemand(str(error)) from None
-    trees = dict(zip(request.demands.rows, request.demand_trees, strict=True))
-    demands, names = planned.demands, model.nodes.addresses
+    demands = planned.demands
+    opened = demand_flows(model, question)
     courses, found = _mean_courses(planned), []
     for i, row in enumerate(demands.rows):
+        if not (flows := opened[int(row)]):
+            continue
         rate = Fraction(model_number(demands.rate.value_at(i))) * factor
         rate *= Fraction(demands.scale[i])
         steps: list = []
@@ -185,31 +191,16 @@ def time_offers(
             assert demands.profiles is not None
             level, steps = courses[demands.profiles.means_by[i]]
             rate *= level
-        flows = [
-            [
-                *(sorted(str(names[end]) for end in side) for side in ends),
-                fraction_text(rate * share),
-            ]
-            for ends, share in _flow_shares(trees[row])
-        ]
         drawn = demands.drawn_by[i] if demands.drawn_by else ()
-        found.append((drawn, [sorted(flows), str(demands.priority.value_at(i)), steps]))
+        priority = str(demands.priority.value_at(i))
+        found.append((drawn, [_flow_rates(flows, rate), priority, steps]))
     return found
 
 
-def _flow_shares(
-    tree: DemandTree, share: Fraction = Fraction(1)
-) -> Iterable[tuple[tuple[tuple[int, ...], tuple[int, ...]], Fraction]]:
-    """The ends of each flow of a demand, and its share of the demand's rate."""
-    from netlab_model import DemandFlow, DemandSplit
+def _flow_rates(flows: Flows, rate: Fraction) -> list[list]:
+    from netlab_model import fraction_text
 
-    if isinstance(tree, DemandSplit):
-        for child in tree.children:
-            yield from _flow_shares(child, share / len(tree.children))
-    elif isinstance(tree, DemandFlow):
-        yield (tree.sources, tree.targets), share
-    else:
-        yield ((), ()), share
+    return [[*ends, fraction_text(rate * share)] for *ends, share in flows]
 
 
 def planned_matrix(
@@ -298,33 +289,30 @@ def demand_difference(
     return None if count == other else f"{count} and {other} draws of demand"
 
 
-def _offers(
-    outcome: Outcome, case: Case, *, authored: bool = False
+def static_offers(
+    outcome: Outcome, case: Case, *, authored: bool = False, factor: int = 1
 ) -> dict[tuple[str, ...], list]:
     """The demands of a study, by the uncertain scales that multiply them.
 
-    Each has its ends, its priority and its exact rate at the mean scale, before
-    exclusions and rounding. A demand's name is left out.
+    Each has its flows as `time_offers` gives them, at the mean scale, and its
+    priority. A demand's name is left out.
     """
-    from netlab_model import fraction_text
-
     scales = [
         (scale["address"], set(scale["demands"])) for scale in outcome.drawn_scales
     ]
-    model = case.model
-    table = model.demands
-    flows = demand_ends(case)
+    table = case.model.demands
+    flows = case_flows(case)
     names = sorted(flows)
 
     planned = planned_rates(case)
     found = defaultdict(list)
     for name, row in zip(names, map(int, table.rows(names)), strict=True):
-        rate = planned(row)
+        rate = planned(row) * factor
         if not authored and case.kind != "replay":
             rate *= outcome._applied_scale
-        priority = table.value("priority", row)
+        priority = str(table.value("priority", row))
         drawn_by = tuple(address for address, drawn in scales if name in drawn)
-        found[drawn_by].append([sorted(flows[name]), priority, fraction_text(rate)])
+        found[drawn_by].append([_flow_rates(flows[name], rate), priority])
     return {key: sorted(offers, key=str) for key, offers in found.items()}
 
 

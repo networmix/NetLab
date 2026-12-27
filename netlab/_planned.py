@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from netlab_model import Model
+    from netlab_model import DemandTree, Model
 
     from .results import Case
 
@@ -86,17 +86,87 @@ def demand_reference(cases: Sequence[Case]) -> Case:
     raise _UnavailableDemand("No case recorded its demand rows")
 
 
-def demand_ends(case: Case) -> dict[str, set[tuple[tuple[str, ...], ...]]]:
-    """The senders and the receivers of every flow of each demand."""
-    found: dict[str, set[tuple[tuple[str, ...], ...]]] = defaultdict(set)
-    if case.kind == "replay" or (case._live is not None and case.kind == "placement"):
-        for leaf in case.leaves:
-            found[leaf.demand].add((leaf.sources, leaf.destinations))
-    else:
-        for row in case._case["rows"]:
-            ends = tuple(row["sources"]), tuple(row["destinations"])
-            found[row["demand"]].add(ends)
-    return found
+Flows = list[tuple[list[str], list[str], Fraction]]
+"""The senders and the receivers of each flow of a demand, and its share of the rate."""
+
+
+def demand_flows(
+    model: Model, question: str, q: Fraction | None = None
+) -> dict[int, Flows]:
+    """The flows of each demand row of a question after its groups are opened.
+
+    They are those before exclusions, failures and rounding. A demand that has no flow
+    offers nothing. ``q`` is the quantum of an answer, for a question that takes its
+    scale from another one.
+    """
+    from netlab_model import Answer, MissingInput, Refused, ask
+
+    answers = {}
+    try:
+        while True:
+            try:
+                request = ask(model, question, answers=answers)
+                break
+            except MissingInput as error:
+                if q is None or answers:
+                    raise _UnavailableDemand(str(error)) from None
+                # No split depends on the scale, so 1 can stand for the one found.
+                for name in error.names:
+                    answers[name] = Answer(
+                        name,
+                        "",
+                        q,
+                        (),
+                        None,
+                        (),
+                        scalar=Fraction(1),
+                        request=ask(model, name),
+                        view_digest="",
+                        document_digest="",
+                    )
+    except Refused as error:
+        raise _UnavailableDemand(str(error)) from None
+    names = model.nodes.addresses
+    return {
+        int(row): sorted(
+            (
+                sorted(str(names[end]) for end in sources),
+                sorted(str(names[end]) for end in targets),
+                share,
+            )
+            for sources, targets, share in _split(tree, Fraction(1))
+        )
+        for row, tree in zip(request.demands.rows, request.demand_trees, strict=True)
+    }
+
+
+def _split(
+    tree: DemandTree, share: Fraction
+) -> Iterable[tuple[tuple[int, ...], tuple[int, ...], Fraction]]:
+    from netlab_model import DemandFlow, DemandSplit
+
+    if isinstance(tree, DemandSplit):
+        for child in tree.children:
+            yield from _split(child, share / len(tree.children))
+    elif isinstance(tree, DemandFlow):
+        yield tree.sources, tree.targets, share
+
+
+def case_flows(case: Case) -> dict[str, Flows]:
+    """The flows of each demand of a static case that offers something."""
+    if case.kind != "replay":
+        names = case.model.demands.addresses
+        opened = demand_flows(case.model, case.question, case._rate(1).amount)
+        return {names[row]: flows for row, flows in opened.items() if flows}
+    # A replay takes its traffic from its own table.
+    total = case.offered
+    found: dict[str, Flows] = defaultdict(list)
+    for leaf in case.leaves:
+        whole = total[leaf.demand].amount
+        share = Fraction(leaf.offered.amount) / whole if whole else Fraction(0)
+        ends = sorted(leaf.sources), sorted(leaf.destinations)
+        found[leaf.demand].append((*ends, share))
+    return {name: sorted(flows) for name, flows in found.items()}
 
 
 def planned_rates(case: Case) -> Callable[[int], Fraction]:

@@ -465,7 +465,7 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
     """Keep the groups and loads the question actually offers."""
     from netlab_model import planned_demands
 
-    from ._draws import _digest, _offers, demand_draws, run_demand, time_offers
+    from ._draws import _digest, demand_draws, run_demand, static_offers, time_offers
     from ._screen_data import Reading
 
     if outcome.status != "answered" or outcome.type == "max_flow":
@@ -475,9 +475,6 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
     factor = scale.get(unit or "", 1)
     if outcome.type == "loss_over_time":
         offers = [offer for _, offer in time_offers(model, outcome.name, factor)]
-        # One demand can have a flow for each pair of nodes, so a digest stands for them.
-        ends = [_digest([flow[:2] for flow in flows]) for flows, *_ in offers]
-        rates = sorted([_digest(flows), *rest] for flows, *rest in offers)
         timed = next(iter(outcome.time_studies), None)
         draws = (
             None
@@ -499,28 +496,19 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
             study = next(iter(outcome.static_studies), None)
         cases = () if study is None else study.judged_cases
         case = demand_reference(cases)
-        offers = [
-            item
-            for pool in _offers(outcome, case, authored=True).values()
-            for item in pool
-        ]
-        ends = [item[0] for item in offers]
-        rates = sorted(
-            [
-                [group, priority, fraction_text(Fraction(rate) * factor)]
-                for group, priority, rate in offers
-            ],
-            key=str,
-        )
+        pools = static_offers(outcome, case, authored=True, factor=factor)
+        offers = [offer for pool in pools.values() for offer in pool]
         draws = (
             demand_draws(outcome, cases, authored=True)
             if study is not None and study.iterations
             else None
         )
-        total = sum((Fraction(item[2]) for item in offers), Fraction())
+        rates = (Fraction(rate) for flows, _ in offers for *_, rate in flows)
+        total = sum(rates, Fraction()) / factor
     return {
-        "ends": _plain(sorted(ends, key=str)),
-        "rates": _plain(rates),
+        # One demand can have a flow for each pair of nodes, so a digest stands for them.
+        "ends": sorted(_digest([flow[:2] for flow in flows]) for flows, *_ in offers),
+        "rates": sorted([_digest(flows), *rest] for flows, *rest in offers),
         "draws": draws if isinstance(draws, (list, tuple)) else None,
         "total": Reading(total, unit).view(),
     }
