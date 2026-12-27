@@ -56,7 +56,7 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
     const basis = column.bounds.length > 1 || perRate && column.runs.used > 1 ? words.at(column.run?.point) : "";
     return element("td", { class: "number", title: [source, perRate, basis].filter(Boolean).join(" · ") },
       own?.approx == null ? "–" : number(own.approx, 12),
-      column.run ? element("small", { class: "few" }, words.run(column.run.row)) : "",
+      column.run && column.runs.planned > 1 ? element("small", { class: "few" }, words.run(column.run.row)) : "",
       over(column.runs));
   };
   const layout = element("table", { class: "rows equipment-totals", "aria-label": words[kind] },
