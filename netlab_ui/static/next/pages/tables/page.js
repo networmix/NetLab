@@ -1,7 +1,7 @@
 // A study's checked table. Controls and page cursors are stored in the address.
 import { dataTable } from "../../../data-table.js";
 import { chooser, exactText, redraw } from "../../../dom.js";
-import { absent, quantityText, unitText } from "../../../quantity.js";
+import { absent, nameText, quantityText, unitText } from "../../../quantity.js";
 import { button, element, input } from "../../frame/controls.js";
 import { upLink } from "../../frame/tabs.js";
 import { text } from "./text.js";
@@ -115,8 +115,10 @@ export function mount(host, app) {
     const { available_columns: fields, columns, rows, group_by: groups, sort, filters } = answer;
     const grouped = groups.length > 0 || answer.pivot;
     const table = answer.tables.find(one => one.key === answer.table);
-    const dimensions = fields.filter(one => one.kind === "dimension" && one.groupable !== false);
-    const metrics = fields.filter(one => one.kind === "metric");
+    const available = fields.filter(one => one.available !== false);
+    const unavailable = fields.filter(one => one.available === false);
+    const dimensions = available.filter(one => one.kind === "dimension" && one.groupable !== false);
+    const metrics = fields.filter(one => one.kind === "metric" && (one.available !== false || one.key === answer.value));
     const reset = { group: null, pivot: null, value: null, sort: null, filters: null, load: null };
     const selection = answer.selection;
     const selected = ({ question, study, state }) => serial({ question, study, state });
@@ -139,25 +141,43 @@ export function mount(host, app) {
         });
         return element("label", {}, box, one.label);
       })));
-    const pivot = chooser(text.columns, "pivot", [["", text.all],
+    const pivot = chooser(text.columns, "pivot", [["", text.noPivot],
       ...dimensions.filter(one => !groups.includes(one.key)).map(one => [one.key, one.label])],
       answer.pivot ?? "", pivot => change({ pivot, value: null, sort: null }));
     const measure = answer.pivot ? chooser(text.value, "value", metrics.map(one => [one.key, one.label]),
       answer.value, value => change({ value, sort: null })) : "";
     const setFilters = next => change({ filters: serial(next), sort: answer.pivot ? null : state.sort });
-    const field = element("select", { "aria-label": text.filterColumn },
-      ...fields.map(one => element("option", { value: one.key }, one.label)));
-    const search = input({ "aria-label": text.filterValue, placeholder: text.filterValue, required: "" });
-    const form = element("form", { class: "tables-filter", "aria-label": text.filters }, field, search,
+    const field = element("select", { "aria-label": text.filterColumn, "data-focus": "filter-column" },
+      ...available.map(one => element("option", { value: one.key }, one.label)),
+      unavailable.length ? element("optgroup", { label: text.emptyColumns, disabled: "" },
+        ...unavailable.map(one => element("option", { value: one.key }, one.label))) : "");
+    const search = input({ "aria-label": text.filterValue, "data-focus": "filter-value", required: "" });
+    const suggestions = element("select", { "aria-label": text.filterChoices, class: "tables-choices", hidden: "" });
+    function offerValues(column) {
+      const choices = column?.choices ?? [];
+      suggestions.replaceChildren(element("option", { value: "" }, text.filterChoices), ...choices.map(({ value, rows }) =>
+        element("option", { value: `=${serial(value)}` }, text.choice(nameText(value), count(rows)))));
+      suggestions.hidden = !choices.length;
+      search.placeholder = column?.kind === "metric" ? text.measureFilter : text.filterValue;
+    }
+    offerValues(available[0]);
+    field.addEventListener("change", () => offerValues(available.find(one => one.key === field.value)));
+    suggestions.addEventListener("change", () => {
+      if (suggestions.value) search.value = suggestions.value;
+    });
+    const form = element("form", { class: "tables-filter", "aria-label": text.filters }, field, search, suggestions,
       element("button", { type: "submit" }, text.apply));
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (!search.value.trim() || !field.value) return;
+      search.dataset.sent = search.value;
       setFilters([...filters.filter(one => one.key !== field.value).map(sent), { key: field.value, text: search.value.trim() }]);
     });
     const chips = filters.length ? element("ul", { class: "tables-chips", "aria-label": text.filters },
       ...filters.map((filter, index) => {
-        const label = [filter.label, filter.text].filter(Boolean).join(" ");
+        const label = filter.label && /^(?:[<>!=])/.test(filter.text)
+          ? `${filter.label}${filter.text.replace(/^(<=|>=|!=|=|<|>)\s+/, "$1")}`
+          : [filter.label, filter.text].filter(Boolean).join(" ");
         return element("li", {}, button(`${label} ×`, () => setFilters(filters.filter((_, n) => n !== index).map(sent)),
           { "aria-label": text.remove(label) }));
       }), element("li", {}, button(text.clear, () => setFilters([]), { class: "quiet" }))) : "";
@@ -193,7 +213,7 @@ export function mount(host, app) {
         if (column.key === lead && row.case_ref && answer.case_records[row.case_ref.record_revision]) {
           const ref = row.case_ref;
           const record = answer.case_records[ref.record_revision];
-          const place = { record, question: ref.question, study: ref.study_index, ref: serial(ref) };
+          const place = { record, question: ref.question, study: ref.study_index };
           extra.href = ref.run_index === undefined
             ? app.href("case", { ...place, case: ref.case_index }) : app.href("run", { ...place, run: ref.run_index });
         }

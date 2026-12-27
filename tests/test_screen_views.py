@@ -14,7 +14,7 @@ import yaml
 from netlab import ModelJob, TimeSelection, read_run, readings, run_jobs
 from netlab._screen_case import _cause_statement
 from netlab._screen_claims import _ratio_texts
-from netlab._screen_data import pack_summary, unpack_summary
+from netlab._screen_data import Reading, pack_summary, unpack_summary
 from netlab._screen_study import ScreenConflict, ScreenRecordConflict, ScreenStudy
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
@@ -405,6 +405,15 @@ def test_csv_exports_decimal_half_with_units_and_json_preserves_the_fraction(tmp
 def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
     _, _, study, selection = checked
     (row,) = study.rows
+    row = replace(
+        row,
+        observations=tuple(
+            replace(
+                item, readings={**item.readings, "p99": Reading(Fraction(case + 2))}
+            )
+            for case, item in enumerate(row.observations)
+        ),
+    )
     point = {"loss": "east", "seed": 11}
     other = {"loss": "west", "seed": "11"}
     study = ScreenStudy.from_rows(
@@ -417,6 +426,15 @@ def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
     sort = [{"key": "loss", "order": "desc"}]
     page = table_view(study, **options, filters=filters, sort=sort, limit=1)
     assert page["columns"][0]["key"] == "case"
+    fields = {column["key"]: column for column in page["available_columns"]}
+    assert not fields.keys() & {"seed", "variant", "lost"}
+    assert fields["coordinate:seed"]["choices"] == [
+        {"value": 11, "rows": 2},
+        {"value": "11", "rows": 2},
+    ]
+    assert fields["coordinate:loss"]["label"] == "loss (axis)"
+    assert not fields["scale"]["available"]
+    assert "scale" not in {column["key"] for column in page["columns"]}
     assert (page["matched"], page["available"], page["missing_count"]) == (2, 4, 1)
     second = table_view(
         study, **options, filters=filters, sort=sort, limit=1, cursor=page["next"]
@@ -445,6 +463,12 @@ def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
     measures = [column for column in grouped["columns"] if column["kind"] == "metric"]
     assert {column["summary_label"] for column in measures} == {"max across cases"}
     assert {type(column["pivot"]["value"]) for column in measures} == {int, str}
+    assert {
+        row[column["key"]]["exact"]
+        for row in grouped["rows"]
+        for column in measures
+        if row.get(column["key"], {}).get("exact")
+    } == {"3/1"}
 
 
 def test_case_sentence_rounds_without_changing_loss_amounts():

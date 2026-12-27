@@ -27,6 +27,7 @@
 .tables .screen-table { inline-size: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .tables .screen-table :is(th, td) { padding: var(--space-2) var(--space-3); border-block-end: 1px solid var(--line); text-align: end; white-space: nowrap; }
 .tables .screen-table [data-kind=dimension] { text-align: start; }
+.tables .screen-table [data-numeric] { text-align: end; }
 .tables .screen-table thead, .tables .screen-table tfoot { background: var(--paper); }
 .tables .screen-table thead button { min-height: var(--control-least); padding: 0; text-align: inherit; background: none; border: 0; }
 .tables .screen-table thead button:hover { color: var(--accent); }
@@ -42,6 +43,7 @@
   .tables-controls > label:first-child { flex-basis: 100%; }
   .tables-controls select { max-inline-size: 100%; }
   .tables-filter select, .tables-filter input { flex: 1 1 0; }
+  .tables-filter .tables-choices { flex-basis: 100%; }
   .tables-filter button { flex-basis: 100%; }
   .tables-paging { justify-content: space-between; }
 }

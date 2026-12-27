@@ -52,6 +52,8 @@ _SUMMARY_LABELS = {
     "median": "median",
 }
 _COORDINATE = "coordinate:"
+_FILTER_CHOICES = 20
+_EARLY_COLUMNS = ("case", "delivery", "area", "loss", "p99", "scale")
 
 
 def _units_in(rows: Sequence[Object], key: str) -> set[Unit]:
@@ -1052,6 +1054,39 @@ def _missing_readings(
     ]
 
 
+def _column_has_values(column: Column, rows: Sequence[Object]) -> bool:
+    if column.kind == "metric":
+        return any(
+            isinstance(value := row.get(column.key), Reading)
+            and value.value is not None
+            for row in rows
+        )
+    return any(row.get(column.key) is not None for row in rows)
+
+
+def _axis_fields(
+    coordinates: Mapping[str, Object], counts: Mapping[str, int]
+) -> Object:
+    fields: Object = {}
+    for row, count in counts.items():
+        for key, value in coordinates.get(row, {}).items():
+            field = fields.setdefault(key, {"numeric": True, "choices": {}})
+            field["numeric"] &= type(value) in {int, float}
+            seen = field["choices"]
+            if seen is None:
+                continue
+            choice = seen.setdefault(_key(value), {"value": value, "rows": 0})
+            choice["rows"] += count
+            if len(seen) > _FILTER_CHOICES:
+                field["choices"] = None
+    return {
+        key: {"numeric": field["numeric"], "choices": list(field["choices"].values())}
+        if field["choices"] is not None
+        else {"numeric": field["numeric"]}
+        for key, field in fields.items()
+    }
+
+
 def table_view(
     study: ScreenStudy,
     *,
@@ -1134,23 +1169,44 @@ def table_view(
     )
     coordinate_values: dict[str, Object] = {}
     if include_axes:
-        names = dict.fromkeys(
-            name
-            for coordinates in study.report.get("coordinates", {}).values()
-            for name in coordinates
-        )
-        for row in study.rows:
-            names.update(dict.fromkeys(row.coordinates))
-            coordinate_values[row.row] = {
-                _COORDINATE + name: value for name, value in row.coordinates.items()
-            }
+        planned = {
+            name: coordinates
+            for name, _, coordinates, _, _ in study.selected_rows(selection, axis)
+        }
+        names = dict.fromkeys(key for entry in planned.values() for key in entry)
+        coordinate_values = {
+            row: {_COORDINATE + key: value for key, value in entry.items()}
+            for row, entry in planned.items()
+        }
+        repeated = {"lost"}
+        if "seed" in names:
+            repeated.add("seed")
+        variant_axes = set(names) - {"seed"} if axis is None else {axis}
+        if len(variant_axes) == 1 and all(
+            variant_axes <= entry.keys() for entry in planned.values()
+        ):
+            repeated.add("variant")
         # Keep a separate key even when an axis is named like a metric or a row field.
-        coordinates = tuple(Column(_COORDINATE + name, name) for name in names)
-        # Keep the link to the source case in view even with many study axes.
+        service_names = {
+            column.label.casefold() for column in columns if column.key not in repeated
+        }
+        coordinates = tuple(
+            Column(
+                _COORDINATE + name,
+                f"{name} (axis)" if name.casefold() in service_names else name,
+            )
+            for name in names
+        )
+        # Keep the source case and its readings in view even with many study axes.
+        by_key = {column.key: column for column in columns}
         columns = (
-            *(column for column in columns if column.key == "case"),
+            *(by_key[key] for key in _EARLY_COLUMNS if key in by_key),
             *coordinates,
-            *(column for column in columns if column.key != "case"),
+            *(
+                column
+                for column in columns
+                if column.key not in repeated | set(_EARLY_COLUMNS)
+            ),
         )
         for entry in bases:
             entry.update(coordinate_values[entry["row"]])
@@ -1213,7 +1269,8 @@ def table_view(
         columns = (*columns[:place], _WEIGHT_KIND, *columns[place:])
     if not any(row.get("failed") for row in raw_rows):
         columns = tuple(column for column in columns if column.key != "failed")
-    available_columns = [column.view(raw_rows) for column in columns]
+    filter_columns = columns
+    available_columns = [column.view(raw_rows) for column in filter_columns]
     filters = _parse_filters(filters, available_columns)
     if not grouped_failures:
         columns = tuple(column for column in columns if column.key != "failure_group")
@@ -1288,7 +1345,13 @@ def table_view(
     if load_ref is not None:
         query["load_ref"] = load_ref
     value = value or next(
-        (column.key for column in columns if column.kind == "metric"), None
+        (
+            column.key
+            for column in columns
+            if column.kind == "metric"
+            and (not include_axes or _column_has_values(column, raw_rows))
+        ),
+        None,
     )
     if group_by or pivot is not None:
         rows, columns, matched = _aggregate(
@@ -1315,6 +1378,34 @@ def table_view(
         elif by_key[key].pivot is not None and value in _WEIGHT_COLUMNS:
             rows.sort(key=lambda row: row.get("weight_kinds", {}).get(key, ""))
         rows.sort(key=lambda row: _sort_value(row.get(key))[0])
+    axes: Object = {}
+    if include_axes:
+        counts = (
+            Counter(row["row"] for row in raw_rows)
+            if demand_cases is None
+            else Counter()
+        )
+        if demand_cases is not None:
+            for base, _, _, demands in demand_cases:
+                counts[base["row"]] += len(demands)
+        axes = _axis_fields(coordinate_values, counts)
+        demand_dimensions = {"demand", "from", "to"} if demand_cases else set()
+        selectable = {*demand_dimensions, "failure_group"}
+        available_columns = [
+            {
+                **field,
+                **axes.get(column.key, {}),
+                "available": column.key in selectable
+                or _column_has_values(column, raw_rows),
+            }
+            for column, field in zip(filter_columns, available_columns, strict=True)
+        ]
+        if rows:
+            columns = tuple(
+                column
+                for column in columns
+                if column.key in demand_dimensions or _column_has_values(column, rows)
+            )
     if format == "csv":
         return _csv(rows, columns, raw_rows, value)
     tag = sha256(
@@ -1410,7 +1501,17 @@ def table_view(
             else {}
         ),
         available=available,
-        columns=[column.view(rows) for column in columns],
+        columns=[
+            {
+                **column.view(rows),
+                **(
+                    {"numeric": True}
+                    if include_axes and axes.get(column.key, {}).get("numeric")
+                    else {}
+                ),
+            }
+            for column in columns
+        ],
         rows=[_wire(row) for row in page],
         summary=_wire(_summary(matched, source_columns, selected_runs)),
         total=total,
