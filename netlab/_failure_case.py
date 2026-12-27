@@ -1180,6 +1180,7 @@ class Failures:
                     "to": list(destinations),
                     "offered": _number(offered),
                     "delivered": _number(delivered),
+                    "lost": _number(offered - delivered),
                     "healthy": None
                     if (whole := healthy.get((demand, expansion))) is None
                     else _number(whole),

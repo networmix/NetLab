@@ -379,7 +379,7 @@ def test_the_demands_of_a_case_can_be_searched_and_cut(tmp_path):
     found = demands(query=f"{name} a", limit=2)
     assert [one["leaf"][0] for one in found["rows"]] == [name]
     assert (found["found"], found["total"]) == (1, everything["total"])
-    lost = sum(one["offered"] - one["delivered"] for one in everything["rows"])
+    lost = sum(one["lost"] for one in everything["rows"])
     row = explorer.failure("static", case=case)["row"]
     assert lost == pytest.approx(row["after"]["lost"])
 

@@ -43,7 +43,7 @@ export function lossPanel({ moment, units, course, link, chosen, find }) {
     element("h3", {}, text.loss.demands, units.rate ? `, ${units.rate}` : ""), find(demands.found, demands.total),
     rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(chosen === leafKey(one.leaf) || chosen === one.leaf[0],
       element("td", {}, element("a", { href: link({ tab, demand: leafKey(one.leaf) }), title: one.leaf[0] }, flowName(one))), ...whole ? [number("td", one.healthy === null ? "" : amount(one.healthy))] : [], number("td", amount(one.delivered)),
-      number("td", amount(one.offered - one.delivered)), ...known ? [element("td", {}, list(Object.keys(one.loss).map(causeName)))] : []))) : "",
+      number("td", amount(one.lost)), ...known ? [element("td", {}, list(Object.keys(one.loss).map(causeName)))] : []))) : "",
     demands.found > rows.length ? element("p", { class: "note" }, `${text.loss.more(demands.found - rows.length)} `, element("a", { href: link({ all: 1 }) }, text.all)) : "",
   ];
 }

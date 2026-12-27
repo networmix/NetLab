@@ -1,22 +1,22 @@
 // What a case or a moment of a run adds to a network: what failed, how full the links are, what each node receives,
 // and the way of one demand. Everything is named by the addresses of `topology_view`:
 //   down:  { nodes: [address], wires: [identity], physical: [address] }
-//   loads: [{ wire: identity, directions: [[load, capacity], [load, capacity]] }], in the order of the wire's directions
-//   nodes: [{ node: address, offered, delivered }]
+//   loads: [{ wire: identity, directions: [[load, capacity], [load, capacity]], utilization: [{ share }, { share }] }]
+//   nodes: [{ node: address, offered, delivered, loss_share }]
 //   path:  { steps: [{ wire: identity, from: node, to: node, kind: "now" | "old" | "blackhole" | "loop" }], ends: [node] }
 // What a state leaves out is unknown, and the map does not show it as zero.
 import { wireKey } from "./network.js";
 import { text } from "./text.js";
 
 /** The fuller direction decides. A direction without capacity has no share. */
-function share(directions) {
-  const known = directions.filter(one => one && one[0] !== null && one[1] > 0).map(([load, capacity]) => load / capacity);
+function share(utilization) {
+  const known = utilization.map(one => one.share).filter(one => one !== null);
   return known.length ? Math.max(...known) : undefined;
 }
 
 export function readState(state, network) {
   const down = { nodes: new Set(state?.down?.nodes), wires: new Set((state?.down?.wires ?? []).map(wireKey)), physical: new Set(state?.down?.physical) };
-  const loads = new Map((state?.loads ?? []).map(({ wire, directions }) => [wireKey(wire), { directions, share: share(directions) }]));
+  const loads = new Map((state?.loads ?? []).map(({ wire, directions, utilization }) => [wireKey(wire), { directions, share: share(utilization) }]));
   const received = new Map((state?.nodes ?? []).map(one => [one.node, one])), { rate } = network.units;
   const failedLink = link => down.wires.has(link.key);
 
@@ -26,7 +26,8 @@ export function readState(state, network) {
     const [offered, delivered] = ["offered", "delivered"].map(key => known.reduce((sum, one) => sum + one[key], 0));
     const failed = down.physical.has(placeId) || nodes.length > 0 && gone === nodes.length, some = failed || !gone ? null : text.someFailed(gone, nodes.length);
     const lines = [nodes.length === 1 && nodes[0].id === name ? name : `${name}, ${text.nodes(nodes.length)}`, failed ? text.failed : some, known.length ? text.received(delivered, offered, rate) : null];
-    return { failed, some, missing: offered > 0 ? Math.max(0, 1 - delivered / offered) : 0, said: lines.filter(Boolean).join("\n") };
+    const missing = known.length === 1 ? known[0].loss_share ?? 0 : offered > 0 ? 1 - delivered / offered : 0;
+    return { failed, some, missing: Math.max(0, missing), said: lines.filter(Boolean).join("\n") };
   }
 
   function bundle({ a, b, links }) {

@@ -46,6 +46,7 @@ from .results import Run
 
 OPERATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
 OPPOSITE = {"eq": "ne", "ne": "eq", "lt": "ge", "le": "gt", "gt": "le", "ge": "lt"}
+_HIGHER_IS_BETTER = frozenset({"delivery", "scale"})
 
 
 def _key(value: object) -> str:
@@ -769,7 +770,7 @@ def _series(
         raise ValueError(f"{metric} has more than one unit; select comparable records")
     unit, weights = next(iter(points.items()), (None, {}))
     measured = sum(weights.values(), Fraction())
-    descending = metric in {"delivery", "scale"}
+    descending = metric in _HIGHER_IS_BETTER
     result = []
     remaining = Fraction(measured)
     for value, weight in sorted(weights.items()):
@@ -854,7 +855,7 @@ def _attribution(
     uncertain: set[str] = set()
     uncertain_all = False
     worst: dict[str, tuple[Reading, CaseRef]] = {}
-    worse = lt if metric in {"delivery", "scale"} else gt
+    worse = lt if metric in _HIGHER_IS_BETTER else gt
     total = sum((row.weight for row in rows), Fraction())
     weight_kind = rows[0].weight_kind
     filters = _past_filters(rows, limits)
@@ -1845,7 +1846,7 @@ def study_view(
             metric=metric,
             label=_METRIC_NOTES[metric] + traffic,
             display=DISPLAY.get(metric, "number"),
-            curve="at_or_above" if metric in {"delivery", "scale"} else "above",
+            curve="at_or_above" if metric in _HIGHER_IS_BETTER else "above",
             unit=chosen["unit"] if chosen else None,
             limit=limit,
             past={"label": past_label + traffic},
