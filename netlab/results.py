@@ -393,12 +393,14 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
     instants at which the forwarding tables are captured. ``loads`` selects the links
     whose traffic and capacity a run keeps: True for every link, or a tuple of link
     addresses. The mapping names it only when set. Its addresses are checked against
-    the model when a time question is asked.
+    the model when a time question is asked. ``recovery`` keeps changes in
+    forwarding and the steps that caused them.
     """
 
     delivery: bool
     tables_at: tuple[_Offset, ...]
     loads: _Loads
+    recovery: bool
 
     def __init__(
         self,
@@ -406,9 +408,12 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
         delivery: bool = False,
         tables_at: Sequence[_Offset] = (),
         loads: _Loads = False,
+        recovery: bool = False,
     ) -> None:
         if type(delivery) is not bool:
             raise _OutputError("time_outputs.delivery: expected a boolean", "delivery")
+        if type(recovery) is not bool:
+            raise _OutputError("time_outputs.recovery: expected a boolean", "recovery")
         if not isinstance(tables_at, Sequence) or isinstance(
             tables_at, (str, bytes, bytearray)
         ):
@@ -435,6 +440,7 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
         object.__setattr__(self, "delivery", delivery)
         object.__setattr__(self, "tables_at", offsets)
         object.__setattr__(self, "loads", loads)
+        object.__setattr__(self, "recovery", recovery)
 
     def __getitem__(self, key: str) -> bool | tuple[_Offset, ...] | tuple[str, ...]:
         if key not in tuple(self):
@@ -445,9 +451,11 @@ class TimeSelection(Mapping[str, bool | tuple[_Offset, ...] | tuple[str, ...]]):
         yield from ("delivery", "tables_at")
         if self.loads is not False:
             yield "loads"
+        if self.recovery:
+            yield "recovery"
 
     def __len__(self) -> int:
-        return 2 + (self.loads is not False)
+        return 2 + (self.loads is not False) + self.recovery
 
 
 def _normalize_static_outputs(
@@ -485,6 +493,7 @@ def _time_settings(time: TimeSelection | None) -> _Data | None:
             str(value) if type(value) is Fraction else value for value in time.tables_at
         ],
         **({} if time.loads is False else {"loads": _written_loads(time.loads)}),
+        **({"recovery": True} if time.recovery else {}),
     }
 
 
@@ -513,7 +522,7 @@ def _read_static_settings(value: object, *, publish: bool = True) -> StaticSelec
 
 
 def _read_time_settings(value: object) -> TimeSelection:
-    if not isinstance(value, dict) or value.keys() - {"loads"} != {
+    if not isinstance(value, dict) or value.keys() - {"loads", "recovery"} != {
         "delivery",
         "tables_at",
     }:
@@ -541,6 +550,7 @@ def _read_time_settings(value: object) -> TimeSelection:
         offsets.append(offset)
     return TimeSelection(
         delivery=value["delivery"],
+        recovery=value.get("recovery", False),
         tables_at=offsets,
         loads=_read_loads(value["loads"], "settings.time_outputs.loads")
         if "loads" in value

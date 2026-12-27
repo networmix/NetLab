@@ -11,6 +11,10 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Changed
 
+- A time selection can keep the changes to forwarding tables and their recovery
+  steps with `TimeSelection(recovery=True)`. The record checks this evidence
+  when read.
+
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and

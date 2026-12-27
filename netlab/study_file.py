@@ -680,7 +680,10 @@ def record_loads(job: ModelJob) -> ModelJob:
 
     stated = _normalize_time_outputs(job.time_outputs)
     outputs = TimeSelection(
-        delivery=True, tables_at=stated.tables_at if stated else (), loads=True
+        delivery=True,
+        tables_at=stated.tables_at if stated else (),
+        loads=True,
+        recovery=stated.recovery if stated else False,
     )
     study = job._study
     if study is not None and "metrics" in study["settings"]:
