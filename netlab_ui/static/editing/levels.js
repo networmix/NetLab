@@ -1,11 +1,12 @@
 // What a drawing shows at once. The path of a node is its place, then its name, and a level of the drawing groups
-// nodes by the next step of their paths. A step that starts with ">" is a place.
+// nodes by the next step of their paths.
+import { tupleKey } from "../identity.js";
 import { groupPoint, neighbouringParts } from "../map/geo.js";
+import { drawingAddress, drawingPath, sameStep } from "../map/path.js";
 
 const family = name => name.replace(/\[.*?\]/g, "");
 const split = address => address.split("/");
 const above = address => address.includes("/") ? address.slice(0, address.lastIndexOf("/")) : "";
-const placed = address => split(address).map(step => `>${step}`);
 const holds = (place, end) => end === place || end.startsWith(`${place}/`);
 const meets = (a, b) => holds(a, b) || holds(b, a);
 
@@ -30,52 +31,53 @@ export function indexModel(view) {
   // A name that repeats its place, as generated ones do, goes on from the place.
   const inner = ({ id, place }) => place?.includes("/") && id.startsWith(`${place}/`) ? id.slice(place.length + 1) : id;
   const nodes = view.nodes.map(node =>
-    ({ ...node, spot: spot(node), trail: [...node.place ? placed(node.place) : [], ...split(inner(node))] }));
+    ({ ...node, spot: spot(node), trail: [...node.place ? drawingPath("place", node.place) : [], ...drawingPath("node", inner(node))] }));
   const used = new Set();
   for (const node of view.nodes) for (let at = node.place ?? ""; at && !used.has(at); at = above(at)) used.add(at);
   const holding = new Set(view.places.map(place => above(place.id)));
   const empty = view.places.filter(place => !used.has(place.id) && !holding.has(place.id))
-    .map(place => ({ place, spot: placeSpot(place.id), path: placed(place.id) }));
+    .map(place => ({ place, spot: placeSpot(place.id), path: drawingPath("place", place.id) }));
   const byName = new Map(nodes.map(node => [node.id, node]));
   return { view, places, cables, nodes, empty, titled: view.places.some(place => place.label), byName };
 }
 
-const under = (path, at) => at.every((step, i) => path[i] === step || family(path[i] ?? "") === step);
+const under = (path, at) => at.every((step, i) => sameStep(path[i], step)
+  || step.kind === "node" && path[i]?.kind === "node" && family(path[i].name) === step.name);
+const stepKey = ({ kind, name }) => tupleKey([kind, name]);
 
 function grouped(index, at, depth, unfolded) {
   const groups = new Map();
   const limit = index.view.mapGroupChord;
   const put = (path, node, spot) => {
     if (path.length <= depth || !under(path, at)) return;
-    const key = unfolded || path[depth][0] === ">" ? path[depth] : family(path[depth]);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ path, node, spot });
+    const { kind, name } = path[depth], step = { kind, name: unfolded || kind === "place" ? name : family(name) }, key = stepKey(step);
+    if (!groups.has(key)) groups.set(key, { step, held: [] });
+    groups.get(key).held.push({ path, node, spot });
   };
   for (const node of index.nodes) put(node.trail, node, node.spot);
   for (const item of index.empty) put(item.path, null, item.spot);
   // Members of a family that stand in different cities are drawn one by one.
-  for (const [key, held] of [...groups]) {
-    const members = Map.groupBy(held, item => item.path[depth]);
+  for (const [key, { held }] of [...groups]) {
+    const members = Map.groupBy(held, item => stepKey(item.path[depth]));
     if (members.size < 2) continue;
     const spots = [...members.values()].map(items => items.map(item => item.spot).filter(Boolean));
     if (!spots.some(part => part.length) || neighbouringParts(spots, limit)) continue;
     groups.delete(key);
-    for (const [step, items] of members) groups.set(step, items);
+    for (const [member, items] of members) groups.set(member, { step: items[0].path[depth], held: items });
   }
-  return groups;
+  return groups.values();
 }
 
-function described(index, [key, held], before) {
-  const depth = before.length, path = [...before, key], place = key[0] === ">";
+function described(index, { step, held }, before) {
+  const depth = before.length, path = [...before, step], place = step.kind === "place";
   const nodes = held.map(item => item.node).filter(Boolean), deeper = held.some(item => item.path.length > depth + 1);
-  const placeId = place ? path.filter(step => step[0] === ">").map(step => step.slice(1)).join("/") : null;
+  const placeId = place ? drawingAddress(path, "place") : null;
   const own = place ? index.places.get(placeId) : null;
-  const name = place ? key.slice(1) : key;
   return {
-    key, path, name: own?.label ? own.label : name,
+    key: stepKey(step), path, name: own?.label || step.name,
     kind: place ? "place" : nodes.length === 1 && !deeper ? "node" : "group",
     way: Boolean(own && index.titled && !own.label && !nodes.length),  // A point on a road between named places.
-    placeId, nodes, copies: new Set(held.map(item => item.path[depth])).size,
+    placeId, nodes, copies: new Set(held.map(item => stepKey(item.path[depth]))).size,
     inner: place || nodes.length > 1 || deeper,
     spot: place ? own?.mapPoint ?? null : groupPoint(held.map(item => item.spot), index.view.mapGroupChord),
   };
@@ -97,12 +99,13 @@ function trace(cables, cable, path) {
 
 /**
  * The drawing at a path: its items, the bundles of links between them, the cables between places, and the links
- * that leave it. `mappable` tells whether the items stand at different points of a map.
+ * that leave it. `mappable` tells whether the items stand at different points of a map, and `unplaced` counts the
+ * links that a map cannot draw, because an end of theirs has no point.
  */
 export function level(index, at) {
   // A family such as leaf[1], leaf[2] opens into its members, which stand at the same step of the path.
   const unfolded = at.length > 0
-    && index.nodes.some(node => under(node.trail, at) && node.trail[at.length - 1] !== at.at(-1));
+    && index.nodes.some(node => under(node.trail, at) && !sameStep(node.trail[at.length - 1], at.at(-1)));
   const depth = unfolded ? at.length - 1 : at.length, before = at.slice(0, depth);
   const items = [...grouped(index, at, depth, unfolded)].map(group => described(index, group, before));
   items.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
@@ -110,7 +113,7 @@ export function level(index, at) {
   const home = new Map(items.flatMap(item => item.nodes.map(node => [node.id, item])));
   const bundles = new Map(), out = new Map(), cables = new Map();
   const join = (map, prefix, a, b, field, one) => {
-    const [x, y] = a.key < b.key ? [a, b] : [b, a], key = `${prefix}${x.key}|${y.key}`;
+    const [x, y] = a.key < b.key ? [a, b] : [b, a], key = tupleKey([prefix, x.key, y.key]);
     if (!map.has(key)) map.set(key, { key, a: x, b: y, [field]: [] });
     map.get(key)[field].push(one);
   };
@@ -119,9 +122,9 @@ export function level(index, at) {
     const a = home.get(link.a), b = home.get(link.b);
     if (a && b) {
       inside += 1;
-      if (a !== b) join(bundles, "", a, b, "links", link);
+      if (a !== b) join(bundles, "bundle", a, b, "links", link);
     } else if (a || b) {
-      const item = a ?? b, far = index.byName.get(a ? link.b : link.a), key = `${item.key}|out|${far.id}`;
+      const item = a ?? b, far = index.byName.get(a ? link.b : link.a), key = tupleKey(["out", item.key, far.id]);
       if (!out.has(key)) out.set(key, { key, item, far, name: far.place ? split(far.place)[0] : far.id, links: [] });
       out.get(key).links.push(link);
     }
@@ -131,7 +134,7 @@ export function level(index, at) {
     if (cable.ends.length !== 2) continue;
     if (!cable.segments.length) {
       const [a, b] = cable.ends.map(standing);
-      if (a && b && a !== b) join(cables, "cable|", a, b, "cables", cable);
+      if (a && b && a !== b) join(cables, "cable", a, b, "cables", cable);
       continue;
     }
     const path = [cable.ends[0]];
@@ -143,15 +146,16 @@ export function level(index, at) {
       if (!place.mapPoint) { missing.push(place.label ?? place.id); continue; }
       const to = standing(name);
       if (from?.spot && to?.spot && from !== to && missing.length) {
-        join(cables, "gap|", from, to, "cables", { ...cable, missing });
+        join(cables, "gap", from, to, "cables", { ...cable, missing });
       }
       from = to;
       missing = [];
     }
   }
   const spots = items.map(item => item.spot).filter(Boolean), apart = spots.length > 1 && !groupPoint(spots, index.view.mapGroupChord);
+  const unplaced = [...bundles.values()].reduce((sum, { a, b, links }) => sum + (a.spot && b.spot ? 0 : links.length), 0);
   return {
-    at, items, bundles: [...bundles.values()], cables: [...cables.values()], out: [...out.values()], inside,
+    at, items, unplaced, bundles: [...bundles.values()], cables: [...cables.values()], out: [...out.values()], inside,
     nodes: items.reduce((sum, item) => sum + item.nodes.length, 0), mappable: at.length ? apart : spots.length > 0,
   };
 }

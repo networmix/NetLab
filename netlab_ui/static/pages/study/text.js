@@ -1,5 +1,9 @@
 // The words of the page of a study.
 export const text = {
+  badAddress: {
+    variant: "A Study address must give the variant type and value together.",
+    baseline: "A Study address must give the baseline type and value together.",
+  },
   back: "Results", none: "No study is open", current: "Current study", noRecord: "The run ended without a record", parts: "Parts of the study",
   tabs: { overview: "Overview", distribution: "Distribution", loss: "Loss", growth: "Growth", equipment: "Equipment" }, tables: "Tables",
   progress: "Study progress", finished: (ready, total) => `${ready} of ${total} runs finished`, refused: count => `${count} refused`, reading: (ready, total) => `${ready} of ${total} runs ready`,

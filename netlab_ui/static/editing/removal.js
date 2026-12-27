@@ -31,6 +31,7 @@ export function removal(draft, view, paths) {
   const at = path => draft.exact(path)?.value;
   const take = path => out.set(id(path), path);
   const isGone = record => Boolean(record) && (gone.has(record) || isGone(record.holder));
+  const inBlueprint = record => Boolean(record) && (record.kind === "blueprints" || inBlueprint(record.holder));
   function lose(record) {
     gone.add(record);
     record.places.forEach(take);
@@ -84,7 +85,7 @@ export function removal(draft, view, paths) {
     nodes = new Set([...own, ...view.nodes.map(one => one.id).filter(name => within(name, holders))]);
     for (const [record, links] of wires) {
       // The links of a blueprint stay when a copy of it goes.
-      const lost = record.key.startsWith("blueprints|") ? own : nodes;
+      const lost = inBlueprint(record) ? own : nodes;
       if (!isGone(record) && links.every(one => lost.has(one.a) || lost.has(one.b))) lose(record);
     }
     for (const { path, owner, chains, all, isKey, sure } of read.names) {

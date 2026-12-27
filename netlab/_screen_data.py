@@ -7,7 +7,6 @@ from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
 from functools import cache
-from json import dumps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -307,7 +306,7 @@ def source_view(fact: Object | None) -> Object | None:
 
 
 def demand_address(question: str, study: int, case: int) -> str:
-    return dumps((question, study, case), ensure_ascii=False, separators=(",", ":"))
+    return object_key([question, study, case])
 
 
 def demand_units(case: Object) -> list:

@@ -1,5 +1,6 @@
 // The frame around the pages: the header with the file, the sections and the actions of the page, the notice and the
 // status line. It turns an address into a page and its state. See dev/ARCHITECTURE.md for what a page gives back.
+import { tupleKey } from "../identity.js";
 import { button, dialog, element, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
@@ -27,6 +28,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const showsVersions = new Set(["results", "case", "study"]);
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))]);
+  let styled = null;  // The style of the page on the screen.
   const last = {};  // The address that a section showed last, so that its tab returns to it.
   const stage = createStage(request, staged);
   let followed = null, loading = false;
@@ -96,14 +98,18 @@ export async function openFrame(root, { transport, files, pages }) {
     notice.hidden = false;
   }
 
+  /** The style of a page counts only while the page is shown, because pages use the same names for different things. */
+  function counts(style, on) { if (style?.sheet) style.sheet.disabled = !on; }
+
   async function load(id) {
     const { mount } = await import(new URL(`${id}/page.js`, folder).href);
     const style = element("link", { rel: "stylesheet", href: new URL(`${id}/page.css`, folder).href });
     // A page measures its room when it draws, so its style comes first.
     await new Promise(done => { style.onload = style.onerror = done; document.head.append(style); });
+    counts(style, false);
     const node = element("section", { class: `page ${id}`, hidden: "" });
     host.append(node);
-    return { node, ...mount(node, app) };
+    return { node, style, ...mount(node, app) };
   }
 
   /** What the page shows has changed: another file is being read, has been read, or could not be. */
@@ -155,6 +161,13 @@ export async function openFrame(root, { transport, files, pages }) {
           if (stage.shown === target) last[next.section] = target.address;
         };
         const showOnly = page => { for (const node of host.children) node.hidden = node !== page; };
+        const showPage = () => {
+          showOnly(made.node);
+          if (styled === made.style) return;
+          counts(made.style, true);
+          counts(styled, false);
+          styled = made.style;
+        };
         const problem = (...parts) => {
           target.blocked = true;
           recordProblem.replaceChildren(element("div", { role: "alert" }, ...parts));
@@ -166,7 +179,7 @@ export async function openFrame(root, { transport, files, pages }) {
             if (!record) { problem(element("p", {}, text.missing.file(state.record))); return; }
             if (!state.revision) visit.pin({ revision: record.revision });
           }
-          showOnly(made.node);
+          showPage();
           const showing = made.show(state, visit, { again });
           if (visit.record || !state.record && !state.file) visit.opened();
           const refused = await visit(showing);
@@ -348,7 +361,7 @@ export async function openFrame(root, { transport, files, pages }) {
   window.addEventListener("beforeunload", event => { if (draft.changed) event.preventDefault(); });
   let was = "";
   draft.on(() => {
-    const now = `${draft.file}|${draft.changed}`;
+    const now = tupleKey([draft.file, draft.changed]);
     if (now !== was) refresh();
     was = now;
   });

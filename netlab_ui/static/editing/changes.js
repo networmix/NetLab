@@ -1,5 +1,6 @@
 // The changes that the drawing and its forms make. Each takes a Draft and what the person chose, and several of
 // them on one draft are one change of the file.
+import { tupleKey } from "../identity.js";
 import { free } from "./draft.js";
 import { flow, number, written } from "./yaml.js";
 
@@ -146,7 +147,7 @@ export const changes = {
   asn(draft, { view, ids, asn }) {
     const listed = new Map();
     unlist(draft, view, ids);
-    for (const nodes of Map.groupBy(view.nodes, node => node.path?.join("|") ?? "").values()) {
+    for (const nodes of Map.groupBy(view.nodes, node => tupleKey(node.path ?? [])).values()) {
       if (!nodes.some(node => ids.has(node.id))) continue;
       const { path } = nodes[0], stated = path && draft.value([...path, "asn"]) !== null;
       if (path && path[0] !== "rules" && nodes.every(node => ids.has(node.id)) && draft.pair(path)) {

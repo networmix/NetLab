@@ -19,6 +19,7 @@
 - Double-click a place to see what is inside, and drag between its nodes to connect them.
 - Click a place, a node, a link or a cable to see its properties.
 - Paste a list turns nodes and links in CSV or GML into a model.
+- A node without coordinates stands above the map under “No place”, with the number of empty places and of links that the map cannot draw. The diagram shows them all.
 - Layers colors the map by AS, capacity or delay. The delay of a link is its own value or that of its cable, and never comes from the distance on the map.
 - When the model has cables, “Links above cables” in Layers lifts the links over the map, and a dotted line leads from each place to the cables below it.
 - Places, Nodes, Links and Cables in the outline open a list to find one object.
@@ -26,7 +27,7 @@
 
 # Generating a network {steps}
 A large network is made in steps. Each step takes the network of the step before it. Select a step to see the network right after it.
-1. Map: metros and road corridors, read from a file that `geography_from_census` made or that you wrote.
+1. Map: metros and road corridors, from a map file or from Census data of the United States. For Census data, put the three archives that the step names into the folder of the model and press Build the map. This takes longer than a check, and you can stop it. The map then serves every later change until you close NetLab, but another number of cities or another setting of the map needs a new build. A run builds the map for itself.
 2. Sites: PoPs in every metro and data centres in the metros that you choose.
 3. Site links: links inside metros and along the corridors, with a starting capacity.
 4. Traffic matrix: demands between the data centres from their power.

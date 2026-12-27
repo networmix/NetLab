@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from ._geography import one_name
 from ._map import labels, vectors
-from ._view_cases import link_name
 from ._view_graph import cause_target, ref_json
 from ._view_map import MAX_ROUTES, Geography, NetworkMap, Position
 from ._view_rows import rows
@@ -63,7 +62,7 @@ def _count(number: int, noun: str) -> str:
 
 def _wire_name(key: WireID) -> str:
     link, *ends = key
-    return f"{link_name(link)} · {' ↔ '.join(ends)}"
+    return f"{link} · {' ↔ '.join(ends)}"
 
 
 def _wire_state(state: CaseState | None, key: WireID) -> str:

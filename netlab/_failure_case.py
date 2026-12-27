@@ -425,11 +425,22 @@ class Course:
                     "next": instant(following[key]) if key in following else None,
                 }
             )
+        visible = rows[:_ROUTES]
+        destinations = {row["to"] for row in visible}
+        demands: dict[str, dict] = {}
+        for leaf, (sources, ends) in self.ends.items():
+            if sources != (node,) or len(ends) != 1 or ends[0] not in destinations:
+                continue
+            choices = demands.setdefault(ends[0], {"leaves": [], "total": 0})
+            choices["total"] += 1
+            if len(choices["leaves"]) < _LOSING:
+                choices["leaves"].append(list(leaf))
         return {
             "node": node,
-            "rows": rows[:_ROUTES],
+            "rows": visible,
             "total": len(rows),
             "changed": sum(row["was"] is not None for row in rows),
+            "demands": demands,
         }
 
     def updates(self, node: str | None = None) -> dict:
@@ -1482,6 +1493,7 @@ class Failures:
         query: str,
         limit: int,
         chosen: Iterable | None,
+        demand: str | None,
     ) -> dict:
         """The demands that lose traffic, the greatest loss first, and the chosen one."""
         leaves = list(leaves)
@@ -1511,12 +1523,25 @@ class Failures:
             asked = next((one for one in leaves if list(one[:2]) == list(chosen)), None)
             if asked is None:
                 raise ValueError("Unknown demand")
-        return {
+        view = {
             "rows": [row(one) for one in found[:limit]],
             "found": len(found),
             "total": len(losing),
             "chosen": None if asked is None else row(asked),
         }
+        if demand is not None:
+            parts = [one for one in leaves if one[0] == demand]
+            if not parts:
+                raise ValueError("Unknown demand")
+            offered = sum(one[4] for one in parts)
+            delivered = sum(one[5] for one in parts)
+            view["whole"] = {
+                "name": demand,
+                "offered": _number(offered),
+                "delivered": _number(delivered),
+                "lost": _number(offered - delivered),
+            }
+        return view
 
     def demands(
         self,
@@ -1596,6 +1621,7 @@ class Failures:
         event: str | None = None,
         loads: bool = False,
         leaf: list | None = None,
+        demand: str | None = None,
         node: str | None = None,
         query: str = "",
         limit: int = _LOSING,
@@ -1610,6 +1636,10 @@ class Failures:
         _check_page(query, limit)
         if leaf is not None and (not isinstance(leaf, (list, tuple)) or len(leaf) != 2):
             raise ValueError("leaf must be a demand and its number")
+        if demand is not None and (
+            not isinstance(demand, str) or not demand or leaf is not None
+        ):
+            raise ValueError("Choose a whole demand by name or a single expansion.")
         listed, one = self._find(question, study, case, run)
         chosen = at not in ("before", "after")
         requested = _exact(at) if chosen else None
@@ -1639,6 +1669,7 @@ class Failures:
             query=query,
             limit=limit,
             chosen=leaf,
+            demand=demand,
         )
         phase = at if requested is None else "during"
         if when is not None:

@@ -4,11 +4,14 @@ import { test } from "node:test";
 
 import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/address.js";
 import { recordNotice, recordStatus } from "../../../netlab_ui/static/frame/record.js";
+import { readWireKey, wireKey } from "../../../netlab_ui/static/map/network.js";
+import { readState } from "../../../netlab_ui/static/map/state.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
-import { demandsPanel, leafKey, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, readLeaf, verdictOf } from "../../../netlab_ui/static/pages/case/panels.js";
+import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
+import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, verdictOf } from "../../../netlab_ui/static/pages/case/panels.js";
 import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
-import { cableCard, groupOf, linkCard, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
+import { cableCard, linkCard, nodesAt, readNodeGroup, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
 import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
 import { caseName, caseWord, failureName, planned, sentence } from "../../../netlab_ui/static/pages/results/page.js";
@@ -84,19 +87,22 @@ test("the marks of an axis are round, start at zero and cover its end", () => {
 
 test("an exact time is read as a number", () => assert.deepEqual(["12", "1/4", 3].map(exactNumber), [12, 0.25, 3]));
 
-test("a demand is named with its number or by its name alone", () => {
-  const rows = [{ leaf: ["all", 7] }, { leaf: ["a:0", 0] }];
-  assert.deepEqual(readLeaf(leafKey(["all", 3]), rows), ["all", 3]);
-  assert.deepEqual(readLeaf("all", rows), ["all", 7]);
-  assert.deepEqual(readLeaf("a:0", rows), ["a:0", 0]);
-  assert.deepEqual(readLeaf("dc:pop:2", rows), ["dc:pop", 2]);
-  assert.deepEqual(readLeaf("other", rows), ["other", 0]);
+test("each demand name and expansion survives its own address", () => {
+  for (const leaf of [["gold", 0], ["gold:0", 0], ["dc:pop|gold:0", 2]]) {
+    const address = writeAddress("case", demandAddress(leaf));
+    assert.deepEqual(demandChoice(readAddress(address).state), leaf);
+  }
+  assert.equal(demandChoice({ demand: "gold:0" }), null);
+  assert.equal(demandChoice({ demand_part: "0" }), null);
+  for (const demand_part of ["", "-1", "1.0", "0x1", "9007199254740992"]) {
+    assert.equal(demandChoice({ demand: "gold", demand_part }), null);
+  }
 });
 
 test("up leaves the link or the node first, and then the case", () => {
   const state = { record: "a.run.json", question: "loss", case: "3", at: "1/3", tab: "nodes", failure_group: "g" };
   assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
-  assert.deepEqual(up({ ...state, link: "a-b" }), { page: "case", state });
+  assert.deepEqual(up({ ...state, wire: wireKey(["w|a", "s/b:c", "z:q"]) }), { page: "case", state });
   assert.deepEqual(up(state), { page: "results", state: { record: "a.run.json", question: "loss" } });
 });
 
@@ -115,7 +121,7 @@ test("a case that a table has opened leads back to that table as it was", () => 
 });
 
 test("a moment of a run leads back to the run at that time", () => {
-  const run = { record: "a.run.json", question: "nights", study: "1", run: "0" }, state = { ...run, at: "1800/1", tab: "nodes", layer: "loss" };
+  const run = { record: "a.run.json", question: "nights", study: "1", run: "0" }, state = { ...run, at: "1800/1", tab: "nodes", layer: "loss", ...demandAddress(["gold:0", 2]) };
   assert.deepEqual(up(state), { page: "run", state: { ...run, at: "1800/1" } });
   assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
   // A word is no time of the run. The event that it belongs to is one.
@@ -145,12 +151,34 @@ test("a demand that only congestion cuts is not without loss", () => {
   for (const one of [/AZNo loss/, /BZCongestion only/, /CZ3 s/, /DYNot recovered/]) assert.match(said, one);
 });
 
+test("a loss location opens the link by its full identity in either direction", () => {
+  const identity = ["w|a", "s/b:c", "z:q"], network = { wires: [{ identity: ["w|a", "x", "z:q"] }, { identity }] };
+  const moment = {
+    demands: { rows: [], found: 0, total: 1 },
+    places: [
+      { link: "w|a", from: identity[1], to: identity[2], cause: "congestion", lost: 1 },
+      { link: "w|a", from: identity[2], to: identity[1], cause: "congestion", lost: 1 },
+    ],
+  };
+  const table = lossPanel({ ...parts, network, moment }).find(one => one.tag === "table");
+  for (const row of table.children.at(-1).children) {
+    const change = JSON.parse(row.children[0].children[0].attributes.href);
+    assert.equal(change.tab, "links");
+    assert.deepEqual(readWireKey(change.wire), identity);
+    assert.equal(change.link, undefined);
+  }
+});
+
 test("the map shows the ends of a demand whose path is not recorded", () => {
-  const down = { wires: [], nodes: [], physical: [] }, demands = { rows: [], chosen: { leaf: ["bulk", 0], from: ["nyc"], to: ["den"] } };
-  assert.deepEqual(drawn({ down, demands }, "bulk:0", true), { down, path: { steps: [], ends: ["nyc", "den"] } });
-  assert.deepEqual(drawn({ down, demands: { rows: [], chosen: null } }, undefined, true), { down });
+  const down = { wires: [], nodes: [], physical: [] }, demands = {
+    chosen: { leaf: ["bulk", 0], from: ["nyc"], to: ["den"] },
+    rows: [{ leaf: ["bulk:0", 0], from: ["bwi"], to: ["den"] }],
+  };
+  assert.deepEqual(drawn({ down, demands }, ["bulk", 0], true), { down, path: { steps: [], ends: ["nyc", "den"] } });
+  assert.deepEqual(drawn({ down, demands }, ["bulk:0", 0], true), { down, path: { steps: [], ends: ["bwi", "den"] } });
+  assert.deepEqual(drawn({ down, demands }, ["bulk", 1], true), { down });
   const path = { from: "nyc", to: "den", steps: [["nyc", "chi", 1]] };
-  assert.deepEqual(drawn({ down, demands, path }, "bulk:0", true).path, { steps: path.steps, ends: ["nyc", "den"] });
+  assert.deepEqual(drawn({ down, demands, path }, ["bulk", 0], true).path, { steps: path.steps, ends: ["nyc", "den"] });
   assert.deepEqual(drawn({ down, demands, path }, undefined, false), { down });
 });
 
@@ -159,7 +187,7 @@ test("the links of a case start with all that failed", () => {
     { wire: ["ab", "A", "B"], directions: [[5, 10], [0, 10]], utilization: [{ share: 0.5, rank: 1 }, { share: 0, rank: 2 }] },
     { wire: ["bd", "B", "D"], directions: [[0, 0], [0, 0]], utilization: [{ share: null, rank: 0 }, { share: null, rank: 0 }] },
   ] };
-  const said = shown(linksPanel({ ...parts, moment }));
+  const said = shown(linksPanel({ ...parts, moment, chosen: () => false }));
   assert.match(said, /^\|Failed links \(2\)\|B – DbdU – Vuv/);
   assert.match(said, /A → B51050.0%/);
 });
@@ -170,7 +198,7 @@ test("the page of the largest scale starts with the links that limit it, and say
   const scale = { text: "scale 1.27", bottleneck: { text: ["bottleneck: Denver, in, 3 corridors", "100 Gb/s of capacity, 100.001 needed at 1.28"], boundary } };
   const said = shown(limitPanel({ ...parts, moment: { demands: null }, scale }));
   assert.match(said, /^Bottleneck: Denver, in, 3 corridors\|100 Gb\/s of capacity, 100\.001 needed at 1\.28\|/);
-  assert.match(said, /Chicago → Denver58\.7560/);
+  assert.match(said, /Chicago → Denverc1c258\.7560/);
   assert.match(said, /\+ 1 more pair of places$/);
   assert.deepEqual(limiting({ scale }).map(([id]) => id), ["c1", "c2", "a1"]);
   // The search can stop at its own limit, and then nothing is known to hold the traffic.
@@ -205,7 +233,7 @@ const net = {
 };
 
 test("the field of a case finds nodes, places, links and cables of the whole network", () => {
-  const found = typed => objectsWith(typed, net).map(([label, , { node, place, link, cable }]) => [label, node ?? place ?? link ?? cable]);
+  const found = typed => objectsWith(typed, net).map(([label, , { node, place, wire, cable }]) => [label, node ?? place ?? readWireKey(wire)?.[0] ?? cable]);
   assert.deepEqual(found("chi"), [["chi1", "chi1"], ["chi2", "chi2"], ["Chicago", "Chicago"], ["chi1 – den", "up-1"], ["chi2 – den", "up-2"], ["east", "east"], ["route", "route"]]);
   assert.deepEqual(found("den chi2"), [["chi2 – den", "up-2"]]);
   // A place without nodes is a point of a cable.
@@ -213,8 +241,11 @@ test("the field of a case finds nodes, places, links and cables of the whole net
   assert.deepEqual([found(""), found("x")], [[], []]);
 });
 
-test("a place has its nodes, a group has those of its name, and several nodes have a name together", () => {
-  assert.deepEqual([groupOf(net, "Chicago"), groupOf(net, "Omaha"), groupOf(net, "pod/a")], [["chi1", "chi2"], [], ["pod/a[1]", "pod/a[2]"]]);
+test("a place has its resident nodes and a group address has its own list", () => {
+  const group = ["Chicago/u", "Chicago/v"];
+  assert.deepEqual(nodesAt(net, "Chicago"), ["chi1", "chi2"]);
+  assert.deepEqual(nodesAt(net, "Omaha"), []);
+  assert.deepEqual(readNodeGroup(JSON.stringify(group)), group);
   assert.deepEqual([["pod/a[1]", "pod/a[2]"], ["pod/a[1]", "pod/b[1]"], ["S[1]", "S[10]"], ["a", "b"]].map(sharedName), ["pod/a", "pod", "S", null]);
 });
 
@@ -226,7 +257,37 @@ test("a cable lists the links that it carries, and a link its cables and the lin
   assert.match(card("east"), /StateEither east or west failed/);
   assert.match(card("route"), /StateCut at east or westSections/);
   assert.ok(!shown(cableCard({ network: net, down: { ...one, either: [["north"], ["south"]] }, either: "north or south", link, name: "east" })).includes("State"));
-  assert.match(shown(linkCard({ network: net, down, link, name: "up-1" })), /^chi1 – den\|Nameup-1StateFailedCapacity60 Gb\/sCablesrouteBeside itchi2 – den$/);
+  assert.match(shown(linkCard({ network: net, down, link, wire: net.wires[0] })), /^chi1 – den\|Nameup-1StateFailedCapacity60 Gb\/sCablesrouteBeside itchi2 – den$/);
+});
+
+test("wire identities with punctuation give the same numbers in Links and on the map", () => {
+  const failed = ["w|a", "s/b:c", "z:q"], healthy = ["w", "a|s/b:c", "z:q"];
+  const entry = (wire, load, capacity) => ({
+    wire, directions: [[load, capacity], null], utilization: [{ share: capacity ? load / capacity : null, rank: 1 }],
+  });
+  const bundleOf = wire => ({
+    a: { name: wire[1] }, b: { name: wire[2] },
+    links: [{ key: wireKey(wire), a: wire[1], b: wire[2] }],
+  });
+  const failure = { down: { wires: [failed] }, loads: [entry(healthy, 15, 20), entry(failed, 0, 0)] };
+  const before = { down: { wires: [] }, loads: [entry(healthy, 15, 20), entry(failed, 2, 10)] };
+  for (const [moment, hasFailure] of [[failure, true], [before, false]]) {
+    const { bundle } = readState(moment, parts);
+    const tables = linksPanel({ ...parts, moment, chosen: wire => wireKey(wire) === wireKey(healthy) }).filter(one => one.tag === "table");
+    const rows = tables.at(-1).children.at(-1).children;
+    const healthyRow = rows[0], healthyTip = bundle(bundleOf(healthy)), failedTip = bundle(bundleOf(failed));
+    assert.deepEqual(healthyRow.children.map(cell => cell.textContent), ["a|s/b:c → z:q", "15", "20", "75.0%"]);
+    assert.ok(healthyTip.said.includes("a|s/b:c → z:q: 15 of 20 Gb/s"));
+    assert.deepEqual([healthyTip.failed, failedTip.failed], [false, hasFailure]);
+    if (hasFailure) {
+      assert.match(tables[0].textContent, /s\/b:c – z:qw\|a/);
+      assert.ok(failedTip.said.includes("s/b:c → z:q: 0 of 0 Gb/s"));
+      assert.equal(rows.length, 1);
+    } else {
+      assert.deepEqual(rows[1].children.map(cell => cell.textContent), ["s/b:c → z:q", "2", "10", "20.0%"]);
+      assert.ok(failedTip.said.includes("s/b:c → z:q: 2 of 10 Gb/s"));
+    }
+  }
 });
 
 const file = `failures:
@@ -384,7 +445,7 @@ test("a case starts with its limits, and names the demands that are late", () =>
   assert.equal(verdictOf({ verdict: "held", rows: [rows[1]] }), "Limits held");
   assert.match(said, /max_loss 5 Gb\/sviolated9 Gb\/smax_utilization 80%heldmax_delay 2 msviolated14 of 38 Gb\/s in time, 36.8421%/);
   // Both demands go from A to B, so their names tell them apart.
-  assert.match(said, /Late, max_delay 2 ms.*A → B first1010A → B second104/);
+  assert.match(said, /Late, max_delay 2 ms.*A → B · first1010A → B · second104/);
   const unknown = { ...rows[2], late: null, can_find_late: true };
   assert.match(shown(limitsPanel({ ...parts, limits: { verdict: "violated", rows: [unknown] } })), /Find late demands$/);
   assert.deepEqual(limitsPanel({ ...parts, limits: null }), []);
@@ -394,7 +455,7 @@ test("lost demands with the same ends have their names", () => {
   const lost = (name, to) => ({ leaf: [name, 0], from: ["A"], to: [to], healthy: 1, delivered: 0, lost: 1, loss: {} });
   const demands = { rows: [lost("first", "B"), lost("second", "B"), lost("third", "C")], found: 3, total: 3 };
   const said = shown(lossPanel({ ...parts, moment: { demands, places: [], reasons: null, down: { wires: [], nodes: [], physical: [] } } }));
-  assert.match(said, /A → B first.*A → B second.*A → C\d/);
+  assert.match(said, /A → B · first.*A → B · second.*A → C\d/);
 });
 
 test("a line of an answer begins as a sentence, and a name of the model stays as it is", () => {

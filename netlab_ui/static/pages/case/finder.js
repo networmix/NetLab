@@ -1,8 +1,9 @@
 // The field that finds a node, a place, a link, a cable or a demand of a case. The network is known to the page. The
 // demands are asked for, because a page only has those that lose traffic.
 import { button, element, input } from "../../frame/controls.js";
-import { groupOf, isCable, linkName } from "./objects.js";
-import { leafKey, flowName } from "./panels.js";
+import { isCable, linkName, nodesAt, wireAddress } from "./objects.js";
+import { demandAddress } from "./demand.js";
+import { flowName } from "./panels.js";
 import { text } from "./text.js";
 
 const few = 4, words = typed => typed.toLowerCase().split(/\s+/).filter(Boolean);
@@ -14,11 +15,11 @@ export function objectsWith(typed, network) {
   const hits = (list, names, make) => list.map(one => [one, names(one).filter(Boolean)]).filter(([, found]) => { const all = found.join(" ").toLowerCase(); return asked.every(word => all.includes(word)); })
     // A name that begins with what was typed comes first.
     .sort(([, a], [, b]) => b.some(name => name.toLowerCase().startsWith(start)) - a.some(name => name.toLowerCase().startsWith(start))).slice(0, few).map(([one]) => make(one));
-  const stones = network.physical, places = stones.filter(one => !isCable(one) && groupOf(network, one.address).length);
+  const stones = network.physical, places = stones.filter(one => !isCable(one) && nodesAt(network, one.address).length);
   return [
     ...hits(network.nodes.filter(one => one.is_leaf), one => [one.address, one.site], one => [one.address, text.finder.node, { tab: "nodes", node: one.address }]),
     ...hits(places, one => [one.address], one => [one.address, text.finder.place, { tab: "nodes", place: one.address }]),
-    ...hits(network.wires, one => one.identity, one => [linkName(one.identity), one.identity[0], { tab: "links", link: one.identity[0] }]),
+    ...hits(network.wires, one => one.identity, one => [linkName(one.identity), one.identity[0], { tab: "links", ...wireAddress(one.identity) }]),
     ...hits(stones.filter(isCable), one => [one.address, ...one.ends ?? []], one => [one.address, text.finder.cable, { tab: "links", cable: one.address }]),
   ];
 }
@@ -47,7 +48,7 @@ export function createFinder({ network, demands, choose }) {
       let found;
       try { found = await demands(typed, few); } catch (error) { if (own === asked && error.name !== "AbortError") list(near, error.message); return; }
       if (own !== asked) return;
-      const all = [...near, ...found.rows.map(one => [flowName(one), text.finder.demand(one.leaf[0]), { tab: null, demand: leafKey(one.leaf) }])];
+      const all = [...near, ...found.rows.map(one => [flowName(one), text.finder.demand(one.leaf[0]), { tab: null, ...demandAddress(one.leaf) }])];
       list(all, all.length ? found.found > found.rows.length ? text.finder.more(found.found - found.rows.length) : "" : text.nothing);
     }, 200);
   }

@@ -876,8 +876,6 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         )
     except ValueError as error:
         raise ValueError(f"{args.request}: {error}") from error
-    if args.screen == "table" and args.plan is None and len(args.runs) == 1:
-        request.setdefault("include_axes", True)
     report, readings, expected, receipts = {}, {}, None, None
     if args.plan is not None:
         plan = read_plan(args.plan)
@@ -921,7 +919,6 @@ def _cmd_screens(args: argparse.Namespace, _machine: bool) -> _Reply:
         rows = {key: row for key, row in records.items() if key in revisions}
         return screen_cache.record_parts(part, rows, processes=args.jobs)
 
-    missing: list[dict] = []
     missing: list[dict] = []
     if args.screen == "study":
         populations = partial(parts, "composition")
@@ -1203,7 +1200,8 @@ def _parser() -> _Parser:
         "--build-seconds",
         type=int,
         metavar="SECONDS",
-        help="Recipe build time (1–600 s, default: 30 for a run, 10 for a draft)",
+        help="Recipe build time (1–600 s, default: 30 for a run, 10 for a draft, "
+        "600 for a map from Census data)",
     )
     ui.add_argument(
         "--rows-at-once",

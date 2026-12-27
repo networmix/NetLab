@@ -10,6 +10,8 @@ import { readNames } from "../../../netlab_ui/static/editing/names.js";
 import { removal } from "../../../netlab_ui/static/editing/removal.js";
 import { renameRecord } from "../../../netlab_ui/static/editing/rename.js";
 import { addCable, setRoute } from "../../../netlab_ui/static/editing/routes.js";
+import { tupleKey } from "../../../netlab_ui/static/identity.js";
+import { readWireKey } from "../../../netlab_ui/static/map/network.js";
 import { accepted, cableRoutes, compare } from "./netlab.mjs";
 import { only } from "./only.mjs";
 
@@ -20,7 +22,7 @@ const most = Number(process.env.EACH ?? 4);
 const some = list => list.filter((_, i) => i % Math.max(1, Math.ceil(list.length / most)) === 0);
 const id = address => address.replace(/ \(.*$/, "");  // A link of a family is named with its ends.
 const among = (...names) => { const all = new Set(names); return (kind, address) => all.has(id(address)); };
-const paths = list => [...new Map(list.filter(one => one.path).map(one => [one.path.join("|"), one.path])).values()];
+const paths = list => [...new Map(list.filter(one => one.path).map(one => [tupleKey(one.path), one.path])).values()];
 
 for (const file of files) {
   const name = String(file).split("/").at(-1), text = readFileSync(file, "utf8");
@@ -79,7 +81,7 @@ for (const file of files) {
         await only(text, draft => {
           const { remove, rules, links, ...found } = removal(draft, view, [path]);
           remove();
-          const lines = links.map(key => key.split("|")), holders = view.holders.filter(holder =>
+          const lines = links.map(readWireKey), holders = view.holders.filter(holder =>
             view.nodes.every(one => !one.id.startsWith(`${holder.id}/`) || found.nodes.includes(one.id)));
           const gone = among(...Object.values(found).flat(), ...lines.map(([link]) => link), ...holders.map(one => one.id),
             ...found.meshes.map(mesh => mesh.split("/").at(-1)));
@@ -93,12 +95,12 @@ for (const file of files) {
 
   each("facts of nodes and links", async view => {
     for (const path of some(paths(view.links))) {
-      const { links } = described(view, path), own = among(...links.map(key => key.split("|")[0]));
+      const { links } = described(view, path), own = among(...links.map(key => readWireKey(key)[0]));
       const params = path[0] === "blueprints" && new Draft(text).value(["blueprints", path[1], "params", `${path.at(-1)}.capacity`]);
       if (params == null || params === false) {
         await only(text, draft => { changes.capacity(draft, { path, capacity: 1.5 }); return (kind, address) => kind === "links" && own(kind, address); }, `capacity ${path.join("/")}`);
       }
-      const link = view.links.find(one => one.path?.join("|") === path.join("|")), site = end => view.nodes.find(node => node.id === end)?.place;
+      const link = view.links.find(one => tupleKey(one.path) === tupleKey(path)), site = end => view.nodes.find(node => node.id === end)?.place;
       const source = site(link.a), destination = site(link.b);
       if (path[0] !== "network" || !source || !destination || !view.cables.length) continue;
       const [cables] = await cableRoutes(text, source, destination);

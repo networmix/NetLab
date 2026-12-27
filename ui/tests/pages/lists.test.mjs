@@ -6,6 +6,7 @@ import { indexModel, level } from "../../../netlab_ui/static/editing/levels.js";
 import { cableName, linksOver, routeAround } from "../../../netlab_ui/static/editing/routes.js";
 import { modelView } from "../../../netlab_ui/static/editing/view.js";
 import { drawnOf, placeOf } from "../../../netlab_ui/static/map/objects.js";
+import { drawingPath } from "../../../netlab_ui/static/map/path.js";
 import { matching, objectsOf } from "../../../netlab_ui/static/pages/model/lists.js";
 import { drawing } from "./netlab.mjs";
 
@@ -48,7 +49,7 @@ network:
 demands: {d: {source: a, destination: b, rate: 1}}
 `;
   const view = modelView(await drawing(inside), new Draft(inside)), index = indexModel(view);
-  assert.deepEqual(placeOf(index, { kind: "physical", address: "in" }), [">A"]);
+  assert.deepEqual(placeOf(index, { kind: "physical", address: "in" }), drawingPath("place", "A"));
   assert.deepEqual(placeOf(index, { kind: "wire", address: view.links.find(link => link.id === "ab").wire }), []);
   assert.deepEqual(["x", "way", "in"].map(id => linksOver(view, id).map(({ link, whole }) => [link.id, whole])), [[["ab", true]], [["ab", true]], [["ac", true]]]);
   for (const what of ["places", "nodes", "links", "cables", "demands/d"]) for (const { label, object } of objectsOf(view, what)) if (object) assert.ok(drawnOf(level(index, placeOf(index, object)), object), `${what}: ${label}`);

@@ -7,6 +7,7 @@ import { kilometres } from "../../editing/levels.js";
 import { addCable, cableName, setRoute } from "../../editing/routes.js";
 import { number } from "../../editing/yaml.js";
 import { findPlaces } from "../../map/cities.js";
+import { drawingAddress } from "../../map/path.js";
 import { amount, chosenUnit, clean, recordsOf, unitOf } from "./parts.js";
 import { text } from "./text.js";
 
@@ -110,14 +111,14 @@ export function createForms(desk) {
 
   /** Adds a node to what the drawing shows, and returns why that is not possible. */
   function newNode(raw, at) {
-    const { view } = desk, name = clean(raw), steps = at.filter(step => step[0] !== ">"), draft = desk.source.draft;
+    const { view } = desk, name = clean(raw), parent = drawingAddress(at, "node"), draft = desk.source.draft;
     if (!name) return text.needName;
-    if ([...view.nodes, ...view.holders].some(one => one.id === [...steps, name].join("/"))) return text.taken(name);
-    const holder = view.holders.find(one => one.id === steps.join("/")), copy = holder && copyOf(view, draft, holder.id);
+    if ([...view.nodes, ...view.holders].some(one => one.id === (parent ? `${parent}/${name}` : name))) return text.taken(name);
+    const holder = view.holders.find(one => one.id === parent), copy = holder && copyOf(view, draft, holder.id);
     if (copy?.holder === holder && holder) {
       ask(copy, { all: one => one.add([...copy.inside, "nodes"], name, "{}"), only: one => one.add([...separate(one, copy).inside, "nodes"], name, "{}"), apart: true });
     } else if (holder?.own) desk.edit(one => one.add([...holder.path, "nodes"], name, "{}"));
-    else desk.edit(one => changes.node(one, { name, place: at.filter(step => step[0] === ">").map(step => step.slice(1)).join("/") || null, asn: onlySystem(view) }));
+    else desk.edit(one => changes.node(one, { name, place: drawingAddress(at, "place") || null, asn: onlySystem(view) }));
     return null;
   }
 

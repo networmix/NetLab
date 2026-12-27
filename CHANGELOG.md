@@ -61,6 +61,14 @@ edits, each run is saved to a new directory, and time questions with
   the latitude at the center of the visible map. Nearby nodes in a group
   have a spherical center independent of their names. Model uses the same
   place points on the map and for straight cable length.
+- The map of a model lists nodes without coordinates beside it and says how many
+  links it cannot draw. It never puts such a node at an estimated point.
+- A model file over 2 MiB opens at once with its size, is checked as it is and can
+  be run. Before, one with an error did not open, and after a visit to another
+  page an empty editor stood under its name. When another program changes the
+  file, Model checks it again before it can be run.
+- A change to one value of a comparison keeps the type of the others. Before, `'10'`
+  became a number, `'007'` became 7, and `'a,b'` became two values.
 - **Study workspace**: opening plans and reading study views reuses a bounded
   pool of local readers. A reader that fails or exceeds a limit is discarded.
 
@@ -273,6 +281,11 @@ edits, each run is saved to a new directory, and time questions with
   change keeps the comments and the order of the file. All variants of a study are built
   after a change, and the ones that NetLab refuses are marked. **Save** writes the text at
   once, also while the model is being checked or when NetLab refuses it.
+  While a run goes on, **Save** is refused, because the run still reads its files.
+- **Map from Census data** on the Model page: the step `geography_from_census` has all its
+  settings there. **Build the map** starts its build, shows the step it has reached and can
+  be stopped. Later checks use the map until its settings change. In `netlab ui` this build
+  has up to 600 seconds and 12 GiB, also in a run.
 - `netlab.views.short_elements` lists cables that are shorter than the distance between
   their ends.
 - Draw a model, topology or case through `topology_view`, with domain membership,

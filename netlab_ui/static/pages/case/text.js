@@ -2,6 +2,12 @@
 const many = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 
 export const text = {
+  address: {
+    demand: "A Case address must give the demand name and its expansion index.",
+    wholeDemand: "A Case address must give one demand selection.",
+    wire: "A Case address must identify a link by its name and both ends.",
+    nodes: "A Case address must list the nodes in a selected group.",
+  },
   group: { title: "Failure group", clear: "Clear", members: n => many(n, "failure") },
   back: { failure: "All failures", draw: "All draws" }, none: "No case is chosen", healthy: "No failure", parts: "Parts of the case",
   event: time => `Events at ${time}`, changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers", task_start: "starts", task_end: "ends" },
@@ -28,6 +34,7 @@ export const text = {
     back: "Results", links: "Tightest links", between: "Between places", more: n => `+ ${many(n, "more pair")} of places`,
   },
   scaleTabs: { limit: "Limit", nodes: "Nodes", links: "Links" },
+  expansion: (name, part) => `${name} (expansion ${part})`,
   tabs: { loss: "Loss", demands: "Demands", path: "Path", nodes: "Nodes", links: "Links" },
   causes: { down: "Blackhole", loop: "Micro-loop", no_route: "No route", capacity: "Congestion", lost_path: "No path", lost_capacity: "Not enough capacity", drop: "Dropped", hard_drain: "Drained" },
   chart: { lost: "Lost traffic", unknown: "Lost traffic over time is not recorded", healthy: "without failures", mean: "at mean demand", last: "Last FIB update", demands: n => many(n, "demand"), fewer: "Show fewer", more: n => `+ ${n}` },
@@ -38,9 +45,9 @@ export const text = {
   },
   looks: { detection: "Detection", session: "Session setup", propagation: "Propagation", computation: "Route computation", deletion: "Delete delay", controller: "Controller", install: "FIB update" },
   finder: { label: "Find a link, node or demand", node: "Node", place: "Place", cable: "Cable", demand: name => `Demand ${name}`, asking: "Looking for demands…", more: n => `+ ${many(n, "demand")}` },
-  objects: {
+  objects: { links: n => many(n, "link"),
     name: "Name", state: "State", failed: "Failed", either: names => `Either ${names} failed`, section: names => `Cut at ${names}`, ends: "Ends", length: "Length", unknown: "Not stated", sections: "Sections", within: "Part of", cables: "Cables", beside: "Beside it",
-    through: n => `Links through it (${n})`, allLinks: "All links", nodes: n => many(n, "node"), enter: "Show on the map",
+    through: n => `Links through it (${n})`, allLinks: "All links", group: "Group of nodes", nodes: n => many(n, "node"), enter: "Show on the map",
   },
   weight: { draws: (n, all) => `${n} of ${many(all, "draw")}`, chance: share => `Chance ${share}`, tip: "How much this case counts in the metrics over all cases of its study" },
   factors: { of: (name, factor) => `${name} at ${factor} its mean`, traffic: factor => `Traffic ${factor} the mean`, title: n => `Drawn demands (${n})`, demand: "Demand", factor: "× mean", first: n => `The ${n} furthest from their mean` },
@@ -55,7 +62,7 @@ export const text = {
   nodes: { node: "Node", received: "Received", offered: "Offered", all: "All nodes", updates: "FIB updates", none: "No FIB updates", unknown: "FIBs are not recorded", notRecorded: "Received traffic is not recorded", several: "No demand ends at a single node", more: n => many(n, "more node"), of: name => `Links of ${name}`, routes: n => many(n, "destination") },
   fib: {
     title: "Forwarding table", destination: "Destination", next: "Next hop", protocol: "Protocol", update: "Next update", was: hops => `was ${hops}`, noRoute: "No route", tunnel: "Tunnel",
-    protocols: { igp: "IGP", open_r: "Open/R", bgp: "BGP" }, changed: (n, all) => `${n} of ${many(all, "route")} changed`, first: n => `First ${n}`,
+    protocols: { igp: "IGP", open_r: "Open/R", bgp: "BGP" }, changed: (n, all) => `${n} of ${many(all, "route")} changed`, first: n => `First ${n}`, more: n => `${many(n, "more demand")} for this destination`,
   },
   links: { failed: n => `Failed links (${n})`, link: "Link", load: "Load", capacity: "Capacity", utilization: "Utilization", unknown: "Loads are not recorded", compute: "Compute loads", settled: "Loads after convergence", source: question => `From the placement answer ${question}`, show: "Show loads", more: n => many(n, "more direction"), others: n => many(n, "more link") },
 };

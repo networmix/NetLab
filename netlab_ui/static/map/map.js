@@ -1,6 +1,7 @@
 // The map or the diagram of a network, for every page. `view` is the answer of `netlab.views.topology_view`. The
 // network stays while its state changes: `show` neither places nor zooms anything again. What a person selects, opens or
 // colors is told to the page, which keeps it in its address.
+import { tupleKey } from "../identity.js";
 import { button, element, keepFocus, openMenu } from "../frame/controls.js";
 import { svgElement as svg } from "../dom.js";
 import { placeLabels, planes, shortName } from "../network-layout.js";
@@ -72,7 +73,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
   /** The line between two marks, in the direction from the first to the second. */
   function lineOf(a, b, plane = stack().links) {
     if (flat()) { const [p, q] = [spots.get(a.key), spots.get(b.key)]; return [[[p.x, p.y], [q.x, q.y]]]; }
-    const turned = a.key > b.key, key = turned ? `${b.key}|${a.key}` : `${a.key}|${b.key}`;
+    const turned = a.key > b.key, key = tupleKey(turned ? [b.key, a.key] : [a.key, b.key]);
     if (!arcs.has(key)) arcs.set(key, partsOf(turned ? arcOf(b.spot, a.spot) : arcOf(a.spot, b.spot), side));
     const parts = arcs.get(key).map(points => points.map(point => onPlane(plane, pixel(point))));
     return turned ? parts.reverse().map(points => points.reverse()) : parts;
@@ -200,13 +201,14 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
     marks.replaceChildren(...apart ? [...drawnCables(), ...feet.flatMap(([top, [x, y]]) => [svg("line", { class: "upright", x1: top.x, y1: top.y, x2: x, y2: y }), svg("circle", { class: "foot", cx: x, cy: y, r: 3 })]),
       svg("rect", { class: "plane", width, height, transform: `matrix(${upper.matrix.join(" ")})` }), ...wires] : [...wires, ...drawnCables()],
       ...drawn.filter((_, i) => placed[i].way), ...ways(id), ...names, ...drawn.filter((_, i) => !placed[i].way));
-    const off = now.items.filter(item => !item.spot);
-    tray.hidden = !off.length;
+    // A generated map can have many places without nodes, and the outline lists them.
+    const away = now.items.filter(item => !item.spot), off = away.filter(item => item.nodes.length), bare = away.length - off.length;
+    tray.hidden = !away.length;
     tray.replaceChildren(element("strong", {}, text.noPlace), ...off.slice(0, 40).map(item => {
       const mark = button(item.nodes.length > 1 ? `${item.name} (${item.nodes.length})` : item.name, () => pick(item), { "data-key": item.key, class: isChosen(item) ? "chosen" : null });
       mark.addEventListener("dblclick", () => item.inner && open(item));
       return mark;
-    }), off.length > 40 ? text.more(off.length - 40) : "");
+    }), off.length > 40 ? text.more(off.length - 40) : "", ...[bare && text.bare(bare), now.unplaced && text.undrawn(now.unplaced)].filter(Boolean).map(one => element("span", { class: "note" }, one)));
   }
 
   function drawDiagram(paint, id) {
@@ -282,7 +284,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
   function drawCrumbs() {
     crumbs.hidden = !at.length;
     if (!at.length) { crumbs.replaceChildren(); return; }
-    const steps = at.map((step, i) => [step.replace(/^>/, ""), at.slice(0, i + 1)]).filter(([name], i, all) => all[i + 1]?.[0] !== name);
+    const steps = at.map(({ name }, i) => [name, at.slice(0, i + 1)]);
     const inside = steps.flatMap(([name, path], i) => [element("span", { "aria-hidden": "true" }, "›"), i === steps.length - 1 ? element("strong", {}, name) : button(name, () => go(path), { class: "quiet" })]);
     keepFocus(crumbs, () => crumbs.replaceChildren(button(text.all, () => go([]), { class: "quiet" }), ...inside));
   }

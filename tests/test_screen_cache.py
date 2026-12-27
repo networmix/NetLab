@@ -135,8 +135,28 @@ def test_a_table_of_a_part_of_the_runs_says_so_beside_the_csv(
         data = json.loads(capsys.readouterr().out)["data"]
         assert data["runs"] == {"used": len(given), "planned": planned}
         assert data["csv"].rstrip("\n") == shown.out.rstrip("\n")
-        part = f"Warning: The table has {len(given)} of {planned} runs\n"
-        assert shown.err == ("" if len(given) == planned else part)
+        warnings = []
+        if len(given) < planned:
+            warnings.append(f"Warning: The table has {len(given)} of {planned} runs")
+            warnings.extend(
+                f"Warning: {read_run(path).row}: Published record is unavailable."
+                for path in paths[len(given) :]
+            )
+        assert shown.err.splitlines() == warnings
+
+
+def test_standalone_table_csv_uses_the_requested_columns_for_any_record_count(
+    published, folder, ask
+):
+    _, paths = published
+    request = {**SELECTION, "table": "cases", "format": "csv"}
+    single = ask("table", paths[:1], request).splitlines()[0]
+    multiple = ask("table", paths, request).splitlines()[0]
+    assert single == multiple
+    assert {"seed", "scale", "lost (Gb/s)"} <= set(single.split(","))
+    with_axes = {**request, "include_axes": True}
+    explicit = ask("table", paths[:1], with_axes).splitlines()[0]
+    assert "coordinate:design" in explicit.split(",")
 
 
 def test_a_repeated_question_reads_no_record_again(published, folder, reads, ask):

@@ -18,9 +18,11 @@ import { emptyAnswer, modelView } from "../../editing/view.js";
 import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
 import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
-import { wireKey } from "../../map/network.js";
+import { readWireKey, wireKey } from "../../map/network.js";
+import { readDrawingPath, writeDrawingPath } from "../../map/path.js";
 import { rowLike } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
+import { createBuilding, unbuilt } from "./building.js";
 import { createCard } from "./card.js";
 import { showChanges, showWarnings } from "./changes.js";
 import { createCheck, keyOf, subjectOf } from "./check.js";
@@ -48,7 +50,8 @@ export function writeObject(object) {
 export function readObject(said) {
   const [, kind, one] = /^(nodes?|wires?|physical|record):(.+)$/s.exec(said ?? "") ?? [];
   if (!kind) return null;
-  const address = kind.startsWith("wire") ? one.split("|") : one;
+  const address = kind.startsWith("wire") ? readWireKey(one) : one;
+  if (!address) return null;
   return { kind, address: /^(nodes|wires)$/.test(kind) ? [address] : address };
 }
 
@@ -155,11 +158,11 @@ export function createWork(host, app) {
     close() { app.move({ select: null, ...back && !wide.matches ? { left: "outline" } : {} }, { replace: true }); back = false; },
     /** Draws the panel with a field that a person has just chosen by typing its name. */
     repaint() { typing = null; paint(); },
-    go(at) { app.move({ at: at.join("/"), select: null }); },
+    go(at) { app.move({ at: writeDrawingPath(at), select: null }); },
     /** Shows an object at the level where it stands by itself. */
     find(object) {
       const at = opened(map.index, placeOf(map.index, object));
-      app.move({ at: at.join("/"), select: writeObject(object) });
+      app.move({ at: writeDrawingPath(at), select: writeObject(object) });
       const spot = drawnOf(map.level, object)?.spot;
       if (spot && !at.length) map.look(spot);
     },
@@ -176,7 +179,7 @@ export function createWork(host, app) {
     onOpen: at => {
       clearTimeout(second);
       forms.close();
-      if (at.join("/") !== (state().at ?? "")) desk.go(at);
+      if (writeDrawingPath(at) !== (state().at ?? null)) desk.go(at);
     },
     onLayer: ({ color, hidden, stacked }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() || null, stacked: stacked ? "1" : null }, { replace: true }),
     edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
@@ -199,6 +202,7 @@ export function createWork(host, app) {
   const place = () => app.place, seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || unfinished(), changed: () => app.refresh(), place });
   // A save needs only the whole text and its file, so that a person can always keep their work.
   const written = () => ({ text: draft.text, id: draft.id, opening: draft.opening }), kept = createSeen({ holds: written, unfinished: () => seen.acting || halfway(), changed: () => app.refresh(), place, itself: () => ({ text: draft.text, read: null }) });
+  const building = createBuilding(app.request, question, { changed: () => paint(), done: () => check.again() });
   const check = createCheck(app.request, question, {
     saving: () => saving,
     onStale() { drawingKey = null; ways.forget(); forms.close(); seen.drop(); },
@@ -210,6 +214,7 @@ export function createWork(host, app) {
       drawingKey = answer ? keyOf(asked) : null;
       built = new Map();
       refusals = said ?? [];
+      if (unbuilt(refusals)) building.look();
       if (answer) {
         const first = whole || !desk.view.nodes.length && !desk.view.places.length;
         whole = false;
@@ -304,6 +309,17 @@ export function createWork(host, app) {
       rows.length > 1 ? variant : ""));
   }
 
+  const problem = ({ message, places }) => {
+    const place = places?.find(one => one.line > 0);
+    return element("p", {}, element("span", {}, message), place ? button(text.status.line(place.line), () => desk.reveal(place.line, place.column ?? 1)) : "");
+  };
+  /** What stands above the drawing while the model has no map from Census data. */
+  function census() {
+    const { running } = building, words = text.census;
+    if (running) return [element("p", {}, element("span", {}, running.model === draft.id ? words.running(running) : words.other), button(words.stop, building.stop))];
+    return [...building.issues(draft.id).slice(0, 6).map(problem), element("p", {}, element("span", {}, refusals[0].message), button(words.build, building.start, { class: "primary" }))];
+  }
+
   let before = null;  // What the panel showed until now.
   /** Gives the focus back to what a closed panel was opened from. */
   function focusOrigin(object) {
@@ -315,10 +331,8 @@ export function createWork(host, app) {
   function paint() {
     paintBar();
     issues.hidden = !refusals.length;
-    issues.replaceChildren(...refusals.slice(0, 6).map(({ message, places }) => {
-      const place = places?.find(one => one.line > 0);
-      return element("p", {}, element("span", {}, message), place ? button(text.status.line(place.line), () => desk.reveal(place.line, place.column ?? 1)) : "");
-    }));
+    issues.classList.toggle("waits", unbuilt(refusals));
+    keepFocus(issues, () => issues.replaceChildren(...unbuilt(refusals) ? census() : refusals.slice(0, 6).map(problem)));
     const chosen = readOnly() ? null : readObject(state().select), panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
     const object = valid && chosen?.kind !== "record" ? chosen : null, drawn = object && drawnOf(map.level, object);
     map.select(drawn ? object : null);
@@ -340,7 +354,7 @@ export function createWork(host, app) {
   }
 
   /** Draws the page for a state of its address. The draft has the file of that state. */
-  function show(now) {
+  function show(now, visit) {
     const file = draft.file ?? "";
     // The steps of Undo belong to one opening of one file. A new model that was just saved has a name now, and keeps them.
     if (!ready || source.text !== draft.text || opening !== draft.opening || shownFile && shownFile !== file) {
@@ -372,7 +386,7 @@ export function createWork(host, app) {
     map.diagram(now.view === "diagram");
     drawing.hidden = now.view === "settings";
     sheet.hidden = !drawing.hidden;
-    map.open(now.at ? now.at.split("/") : []);
+    map.open(readDrawingPath(now.at) ?? []);
     check.start();
     paint();
     if (beside === "yaml" && /^[1-9]\d*$/.test(now.line)) {
@@ -382,11 +396,13 @@ export function createWork(host, app) {
       const add = listHost.querySelector('[data-section="questions"] .plus');
       add?.focus();
     }
+    // A link asks for this once. In the address it would come again with every change of the page.
+    if (now.line || now.column || now.focus) visit.pin({ line: null, column: null, focus: null });
   }
 
   /** Why a run is not possible although the page shows what was checked, or null. The steps after the chosen one can still fail. */
   function obstacle(answer) {
-    const problem = missing(answer);
+    const problem = unbuilt(refusals) ? text.census.first : missing(answer);
     if (problem || !desk.partial) return problem;
     return built.has(row) ? built.get(row)?.message ?? null : text.held.check;
   }
@@ -411,9 +427,9 @@ export function createWork(host, app) {
   const rowName = at => { const { coordinates, name } = desk.view.rows[at]; return Object.values(coordinates).join(", ") || name; };
   /** The state of the runs that are not on the screen. */
   function variants() {
-    const all = desk.view.rows.length, bad = [...built].filter(([at, issue]) => issue && desk.view.rows[at]), left = all - 1 - built.size;
+    const all = desk.view.rows.length, bad = [...built].filter(([at, issue]) => issue && desk.view.rows[at]), named = ([at, issue]) => (unbuilt([issue]) ? text.census.variant : text.status.variant)(rowName(at)), left = all - 1 - built.size;
     if (!valid || all < 2 || desk.partial) return [];
-    return [...bad.slice(0, 1).map(([at, issue]) => button(text.status.variant(rowName(at)), () => app.move({ row: at ? String(at) : null }, { replace: true }), { class: "quiet problem", title: issue.message })),
+    return [...bad.slice(0, 1).map(([at, issue]) => button(named([at, issue]), () => app.move({ row: at ? String(at) : null }, { replace: true }), { class: "quiet problem", title: issue.message })),
       ...bad.length > 1 ? [element("span", { class: "problem" }, text.more(bad.length - 1))] : [], ...left > 0 ? [element("span", {}, text.status.built(built.size + 1, all))] : []];
   }
 
@@ -436,10 +452,10 @@ export function createWork(host, app) {
     status() {
       const { nodes, links } = desk.view, more = desk.view.omitted, counts = nodes.length ? [text.status.nodes(nodes.length + more.nodes), text.status.links(links.length + more.wires)] : [], after = desk.partial ? [text.status.after(Number(upto() ?? 0))] : [];
       // The drawing and its numbers are those of the last text that NetLab accepted.
-      const said = valid ? [...counts, ...counts.length ? after : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
+      const said = valid ? [...counts, ...counts.length ? after : []] : unbuilt(refusals) ? [text.census.unbuilt, ...counts.length ? [text.census.before] : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
       const besides = Object.values(chosenFiles(state())).flat();
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
-      return [...[...said, ...check.waiting || valid && desk.partial && !built.has(row) ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one)),
+      return [...[...said, ...check.waiting || valid && desk.partial && !built.has(row) ? [text.status.check] : []].map(one => element("span", { class: valid || unbuilt(refusals) ? null : "problem" }, one)),
         besides.length && !readOnly() ? button(text.inputs.with(besides.join(", ")), () => chooseFiles(app), { class: "quiet", title: text.inputs.title }) : "",
         ...variants(),
         valid && desk.view.warnings.length ? button(text.warnings.count(desk.view.warnings.length), () => showWarnings(desk.view.warnings, desk.view.source, desk.reveal), { class: "quiet", title: text.warnings.tip }) : "",
