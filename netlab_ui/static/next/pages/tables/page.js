@@ -70,9 +70,10 @@ export function mount(host, app) {
   async function read(scope) {
     const { visit } = scope;
     const answer = await visit.request(endpoint, scope.body);
-    scope.answer = answer;
-    host.dataset.record = scope.state.record;
+    scope.shown = null;
     draw(scope, answer);
+    scope.shown = { answer, body: scope.body };
+    host.dataset.record = scope.state.record;
     if (answer.progress.running && !scope.state.snapshot) {
       timer = setTimeout(async () => {
         if (!active(scope)) return;
@@ -85,7 +86,7 @@ export function mount(host, app) {
 
   function problem(scope, error) {
     const recover = () => scope.state.snapshot ? change({}) : app.open("tables", { record: scope.state.record });
-    if (error.code === "conflict" || !scope.answer) {
+    if (error.code === "conflict" || !scope.shown) {
       const previous = host.querySelector(".tables-content");
       const notice = element("div", { class: "tables-problem", role: "alert" },
         element("p", {}, error.message), button(text.reload, recover));
@@ -97,11 +98,12 @@ export function mount(host, app) {
 
   async function save(visit) {
     const scope = current;
-    if (!active(scope) || scope.busy || !scope.answer) return;
+    if (!scope || !active(scope) || scope.busy || !scope.shown || scope.shown.answer.progress.running) return;
+    const { answer, body } = scope.shown;
     const { signal } = visit;
     try {
       const { name, content } = await visit(app.download(endpoint, {
-        ...scope.body, snapshot: scope.answer.snapshot, cursor: undefined, format: "csv",
+        ...body, snapshot: answer.snapshot, cursor: undefined, format: "csv",
       }, { signal }));
       const file = element("a", { href: URL.createObjectURL(content), download: name ?? "" });
       file.click();
@@ -191,12 +193,13 @@ export function mount(host, app) {
         ? text.page(count(answer.offset + 1), count(answer.offset + rows.length), count(answer.total))
         : answer.message ?? table.message ?? text.empty),
       button(text.next, () => page(answer.next), { disabled: answer.next && !answer.progress.running ? null : "" }));
-    const lead = columns.find(one => one.key === "case")?.key ?? columns.find(one => one.kind === "dimension")?.key;
+    const lead = columns.find(one => one.key === "case")?.key ?? columns.find(one => one.key === "row")?.key
+      ?? columns.find(one => one.kind === "dimension")?.key;
     const grid = dataTable({
       label: table.label, columns: columns.map(one => grouped && one.summary_label
         ? { ...one, note: [one.summary_label, unitText(one.unit)].filter(Boolean).join(" · ") } : one),
       rows, sort: sort[0], onSort: one => change({ sort: serial([one]) }),
-      footer: !grouped && rows.length ? { ...answer.summary, id: "summary", [columns[0].key]: text.all } : undefined,
+      footer: !grouped && rows.length ? { ...answer.summary, id: "summary" } : undefined,
       cell(row, column) {
         const value = row[column.key], metric = column.kind === "metric";
         const extra = {};
@@ -204,7 +207,8 @@ export function mount(host, app) {
           extra.title = exactText(value);
           if (column.unit == null && value.unit) extra.text = quantityText(value, column.display, true);
         }
-        if (row.id === "summary") return { ...extra, note: !absent(value) ? column.summary_label : undefined };
+        if (row.id === "summary") return column.key === lead
+          ? { text: text.all } : { ...extra, note: !absent(value) ? column.summary_label : undefined };
         if (column.key === "variant") extra.text = row.variant_label;
         if (column.key === "failure_group" && row.failure_group_label) extra.text = row.failure_group_label;
         if (row.table_query && metric && !absent(value)) extra.href = app.href("tables", tableAddress(state.record, {
@@ -215,7 +219,8 @@ export function mount(host, app) {
           const record = answer.case_records[ref.record_revision];
           const place = { record, question: ref.question, study: ref.study_index };
           extra.href = ref.run_index === undefined
-            ? app.href("case", { ...place, case: ref.case_index }) : app.href("run", { ...place, run: ref.run_index });
+            ? app.href("case", { ...place, case: ref.case_index, demand: row.demand, failure_group: row.failure_group })
+            : app.href("run", { ...place, run: ref.run_index });
         }
         return extra;
       },
@@ -229,6 +234,6 @@ export function mount(host, app) {
   }
 
   const actions = () => [{ id: "csv", label: text.csv, run: save,
-    disabled: !current || !active(current) || current.busy || !current.answer || current.answer.progress.running }];
+    disabled: !current || !active(current) || current.busy || !current.shown || current.shown.answer.progress.running }];
   return { show, up, actions };
 }

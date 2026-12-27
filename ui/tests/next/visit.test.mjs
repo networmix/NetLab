@@ -27,12 +27,12 @@ class Node {
 globalThis.document = { createElement: tag => new Node(tag) };
 
 /** A project of two models and two records whose answers come when the test lets them. */
-function workspace(results = "run") {
+function workspace(results = "run", readTable = table) {
   const names = ["A.yaml", "B.yaml", `A.${results}.json`, `B.${results}.json`], waiting = [], said = [];
   const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? results : "model" }));
   const project = rows => ({ files: inventory, inventory, examples: [], rows });
   const request = (path, { id, plan }) => new Promise(resolve => waiting.push(() => {
-    if (path === "/screens/table") resolve(table(names[plan]));
+    if (path === "/screens/table") resolve(readTable(names[plan]));
     else if (path === "/source") resolve({ text: `text of ${names[id]}`, revision: id });
     else resolve(project([{ name: names[id], status: "completed" }]));
   }));
@@ -99,6 +99,20 @@ test("tables: an old query cannot replace the table of the current plan", async 
   answerA();
   await gone;
   assert.deepEqual([JSON.stringify(host), files(app), said], [before, ["B.plan.json"], []]);
+});
+
+test("tables: a response that fails to draw cannot be exported", async () => {
+  const { app, waiting, visit } = workspace("plan", name => ({ ...table(name), columns: null }));
+  const { mount } = await import(page("tables")), host = new Node("section");
+  const { show, actions } = mount(host, app), current = visit();
+  const shown = show({ record: "A.plan.json" }, current);
+  await settled();
+  waiting.shift()();
+  await settled();
+  waiting.shift()();
+  await shown;
+  assert.match(host.textContent, /Reload table/);
+  assert.equal(actions()[0].disabled, true);
 });
 
 test("whatever a page waits for goes through its visit", () => {

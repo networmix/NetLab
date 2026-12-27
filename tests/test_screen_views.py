@@ -352,15 +352,21 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
     _, _, study, selection = checked
     page = table_view(study, selection=selection, limit=1)
     lost = next(column for column in page["columns"] if column["key"] == "lost")
-    assert (lost["label"], lost["summary_label"]) == ("Lost", "mean")
+    assert (lost["label"], lost["summary_label"]) == (
+        "Lost",
+        "weighted mean by case probabilities",
+    )
     assert (
         next(column for column in page["columns"] if column["key"] == "weight")[
             "summary_label"
         ]
-        is None
+        == "sum of case probabilities"
     )
     pivot = table_view(study, selection=selection, pivot="kind", value="lost")
-    assert all(column["summary_label"] == "mean" for column in pivot["columns"])
+    assert all(
+        column["summary_label"] == "weighted mean by case probabilities"
+        for column in pivot["columns"]
+    )
     assert {column["pivot"]["value"] for column in pivot["columns"]} == {
         "No failure",
         "cable",
@@ -461,7 +467,7 @@ def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
         value="p99",
     )
     measures = [column for column in grouped["columns"] if column["kind"] == "metric"]
-    assert {column["summary_label"] for column in measures} == {"max across cases"}
+    assert {column["summary_label"] for column in measures} == {"maximum across cases"}
     assert {type(column["pivot"]["value"]) for column in measures} == {int, str}
     assert {
         row[column["key"]]["exact"]
@@ -469,6 +475,89 @@ def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
         for column in measures
         if row.get(column["key"], {}).get("exact")
     } == {"3/1"}
+
+
+def test_table_cells_keep_their_reducers_when_opened(checked):
+    _, run, checked_study, selection = checked
+    original = checked_study.rows[0]
+    with_extra = {
+        case: (unit, quantum, (*demands, ("extra", "A", "B", 6, 0)))
+        for case, (unit, quantum, demands) in original.demand_readings.items()
+    }
+    coordinates = [(7, 11), (7, 12), (10, 11), (10, 12), (10, 13)]
+    study = ScreenStudy.from_rows(
+        [
+            replace(
+                original,
+                row=f"c{capacity}s{seed}",
+                coordinates={"capacity": capacity, "seed": seed},
+                demand_readings=with_extra
+                if (capacity, seed) == (7, 11)
+                else original.demand_readings,
+                cost={
+                    "totals": {"capex": Fraction(capacity), "power": Fraction(seed)},
+                    "parts": [
+                        {
+                            "item": ["platforms", None],
+                            "label": "Router platforms",
+                            "capex": Fraction(capacity),
+                            "power": Fraction(seed),
+                        }
+                    ],
+                },
+            )
+            for capacity, seed in coordinates
+        ]
+    )
+    options = dict(include_axes=True, selection=selection, load=lambda _: run)
+    group = ["coordinate:capacity"]
+
+    def cells(answer, pivot_metric=None):
+        compared = set()
+        for row in answer["rows"]:
+            for column in answer["columns"]:
+                key = column["key"]
+                if column["kind"] != "metric" or not row.get(key, {}).get("exact"):
+                    continue
+                query = row["table_query"]
+                filters = [*query["filters"], *column.get("filters", [])]
+                opened = table_view(
+                    study, **{**query, "filters": filters}, load=lambda _: run
+                )
+                metric = pivot_metric or key
+                assert row[key] == opened["summary"][metric], (
+                    answer["table"],
+                    filters,
+                    key,
+                )
+                compared.add(metric)
+        return compared
+
+    for tab in ("cases", "runs", "demands", "link_loads", "cost"):
+        metrics = cells(table_view(study, **options, table=tab, group_by=group))
+        assert metrics, tab
+        for metric in sorted(metrics):
+            assert cells(
+                table_view(
+                    study,
+                    **options,
+                    table=tab,
+                    group_by=group,
+                    pivot="coordinate:seed",
+                    value=metric,
+                ),
+                pivot_metric=metric,
+            ) == {metric}, (tab, metric)
+
+    grouped = table_view(study, **options, table="demands", group_by=[*group, "demand"])
+    (extra,) = [row for row in grouped["rows"] if row["demand"] == "extra"]
+    assert extra["offered"]["exact"] == "3/1"
+    opened = table_view(study, **extra["table_query"], load=lambda _: run)
+    assert opened["summary"]["offered"] == extra["offered"]
+    assert (opened["summary"]["present_runs"], opened["summary"]["selected_runs"]) == (
+        1,
+        2,
+    )
 
 
 def test_case_sentence_rounds_without_changing_loss_amounts():

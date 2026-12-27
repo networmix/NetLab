@@ -26,6 +26,7 @@ from ._screen_data import (
 from ._screen_groups import (
     caption,
     cause_label,
+    combination_groups,
     combinations,
 )
 from ._screen_study import (
@@ -43,17 +44,34 @@ from .results import Run
 LoadRun = Callable[[str], Run]
 Loads = Callable[[set[str]], Mapping[str, Object]]
 DemandCase = tuple[Object, Unit, Fraction, list]
-_SUMMARY_LABELS = {
-    "count": "count",
-    "max": "max",
-    "mean": "mean",
-    "weighted_mean": "mean",
-    "mean_per_run": "mean per run",
-    "median": "median",
-}
 _COORDINATE = "coordinate:"
 _FILTER_CHOICES = 20
-_EARLY_COLUMNS = ("case", "delivery", "area", "loss", "p99", "scale")
+_EARLY_COLUMNS = ("case", "row", "delivery", "area", "loss", "p99", "scale")
+
+
+def _run_dimension(key: str) -> bool:
+    return key.startswith(_COORDINATE) or key in {
+        "row",
+        "seed",
+        "variant",
+        "weight_kind",
+    }
+
+
+def _summary_label(aggregate: str, kinds: set[str | None]) -> str | None:
+    basis = {
+        frozenset({"chance"}): "case probabilities",
+        frozenset({"occurrences"}): "draw counts",
+    }.get(frozenset(kinds), "case probabilities or draw counts")
+    return {
+        "count": "count of runs",
+        "sum": f"sum of {basis}",
+        "max": "maximum",
+        "mean": "arithmetic mean across run rows",
+        "weighted_mean": f"weighted mean by {basis}",
+        "mean_per_run": f"mean across runs, weighted within each run by {basis}",
+        "median": "median across rows",
+    }.get(aggregate)
 
 
 def _units_in(rows: Sequence[Object], key: str) -> set[Unit]:
@@ -77,15 +95,20 @@ class Column:
 
     def view(self, rows: Sequence[Object]) -> Object:
         units = _units_in(rows, self.key)
+        if self.key == "p99" or (self.pivot and self.key.startswith("p99:")):
+            reducer = "maximum across cases"
+        elif self.aggregate:
+            kinds = {row.get("weight_kind") for row in rows}
+            reducer = _summary_label(self.aggregate, kinds)
+        else:
+            reducer = None
         return dict(
             key=self.key,
             label=self.label,
             kind=self.kind,
             unit=next(iter(units)) if len(units) == 1 else None,
             aggregate=self.aggregate,
-            summary_label="max across cases"
-            if self.key == "p99" or (self.pivot and self.key.startswith("p99:"))
-            else _SUMMARY_LABELS.get(self.aggregate or ""),
+            summary_label=reducer,
             **(
                 {"groupable": False}
                 if self.kind == "dimension" and not self.groupable
@@ -481,6 +504,12 @@ def _base_rows(
         )
         for key in METRICS:
             base[key] = observation.readings.get(key, unavailable)
+        if table == "demands" and not grouped_failures:
+            groups = combination_groups(
+                observation, tuple(range(len(observation.causes)))
+            )
+            if len(groups) == 1:
+                base["failure_group"] = next(iter(groups))
         if not split:
             yield base
             continue
@@ -500,6 +529,9 @@ def _base_rows(
             group_fields: Object = {}
             if grouped_failures:
                 group_fields = {
+                    "failure_group": next(iter(combination))
+                    if len(combination) == 1
+                    else None,
                     "_failure_groups": {
                         key: cause_label(cause) for key, cause in combination.items()
                     },
@@ -831,18 +863,7 @@ def _aggregate(
     groups: dict[str, list[Object]] = defaultdict(list)
     for row in rows:
         groups[_key([row.get(key) for key in group_by])].append(row)
-    run_dimensions = dimensions - {
-        "demand",
-        "kind",
-        "failure_group",
-        "case",
-        "link",
-        "scope",
-        "from",
-        "to",
-        "item",
-        "link_kind",
-    }
+    run_dimensions = {key for key in dimensions if _run_dimension(key)}
     groups_of_runs: dict[tuple[str, ...], set[str]] = defaultdict(set)
     runs_by_pivot: dict[tuple[str, ...], set[str]] = defaultdict(set)
     rollup = [key for key in group_by if key in run_dimensions]
@@ -1143,11 +1164,13 @@ def table_view(
 
     group_filters = filter_keys(filters) & {"failure_group", "failure_group_alone"}
     grouped_failures = "failure_group" in failure_dimensions or bool(group_filters)
-    if table in {"runs", "cases"}:
+    if table in {"runs", "cases", "demands"}:
         place = 1 + max(
             i for i, item in enumerate(columns) if item.key in {"seed", "kind"}
         )
         columns = (*columns[:place], _FAILURE_GROUP, *columns[place:])
+    if include_axes and table == "runs":
+        columns = (*columns, Column("row", "Run"))
     if not include_axes and axis is not None and axis != "variant":
         columns = tuple(
             Column("variant", axis.replace("_", " ").capitalize())
@@ -1288,12 +1311,16 @@ def table_view(
         if (group_by or pivot is not None) and item.get("key") in metric_columns
     ]
     pre = [item for item in filters if item not in post]
-    kinds = [item for item in pre if filter_keys([item]) == {"weight_kind"}]
-    if kinds:
+    run_filters = [
+        item
+        for item in pre
+        if (keys := filter_keys([item])) and all(map(_run_dimension, keys))
+    ]
+    if run_filters:
         measured_bases = [
             row
             for row in measured_bases
-            if all(_predicate(row, item) for item in kinds)
+            if all(_predicate(row, item) for item in run_filters)
         ]
     selected_runs = len({row["row"] for row in measured_bases})
     rows = [
