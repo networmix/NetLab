@@ -20,9 +20,9 @@ from ._screen_data import screen_record_identity, screen_source_fact
 from ._screen_study import check_screen_records
 from .inputs import _parent
 from .metrics.model import _published
-from .plan import _read_document, read_plan
+from .plan import _read_document, _read_plan
 from .results import Run
-from .run_record import _same_typed, read_run
+from .run_record import _read_checked, _same_typed
 from .study import _check_comparison_cancelled
 from .tasks import TaskQueue
 from .views import _exact, summary_view
@@ -74,7 +74,7 @@ def _plans(
     unpublished = set()
     for path in paths:
         with _snapshot(path, parent) as copy:
-            plan = read_plan(copy)
+            plan = _read_plan(path, copy=copy)
         rows = plan._study_plan_document["rows"]
         receipts = plan.receipts
         for job, stored in zip(plan.rows, rows, strict=True):
@@ -165,7 +165,7 @@ def _read_row(
     path: Path, expected: Object | None, parent: tuple[int, int], staging: str
 ) -> Object:
     with _snapshot(path, parent, staging) as copy:
-        run = read_run(copy)
+        run = _read_checked(path, copy.open("rb"))
     record = _published(run)
     provenance = record.get("provenance", {})
     model = provenance.get("model")

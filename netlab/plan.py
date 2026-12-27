@@ -1009,6 +1009,23 @@ def read_plan(
     ``write_plan`` returned as ``expected_sha256`` and every original input in
     ``inputs``. ``input_max_bytes`` limits each later read of an input.
     """
+    return _read_plan(
+        path,
+        inputs=inputs,
+        expected_sha256=expected_sha256,
+        input_max_bytes=input_max_bytes,
+    )
+
+
+def _read_plan(
+    path: str | Path,
+    *,
+    inputs: Collection[Path] | Mapping[Path, str] = (),
+    expected_sha256: str | None = None,
+    input_max_bytes: int | None = None,
+    copy: Path | None = None,
+) -> StudyPlan:
+    """Open a plan, whose bytes may come from a copy. Errors name ``path``."""
     from .inputs import _Inputs
     from .study import _planned_report
 
@@ -1018,7 +1035,7 @@ def read_plan(
     with _located(Path(path)):
         if expected_sha256 is not None and not _RECORD_DIGEST(_text(expected_sha256)):
             raise ValueError("invalid expected plan SHA-256")
-        raw = Path(path).read_bytes()
+        raw = (copy or Path(path)).read_bytes()
         if expected_sha256 is not None and expected_sha256 != _digest(raw).removeprefix(
             "sha256:"
         ):

@@ -5,16 +5,14 @@ from __future__ import annotations
 import json
 import math
 import re
-from codecs import getincrementaldecoder
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 from hashlib import sha256
-from io import BytesIO, TextIOWrapper
+from io import TextIOWrapper
 from pathlib import Path
-from types import MappingProxyType
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, BinaryIO, TypedDict
 
 from .artifacts import fingerprint
 
@@ -1886,140 +1884,8 @@ def _json_float(text: str) -> float:
     return value
 
 
-@dataclass(frozen=True, slots=True)
-class RunHeader:
-    """An unverified listing entry derived only from a record's prefix."""
-
-    schema: str
-    row: str
-    coordinates: Mapping[str, str | int | float | bool | None]
-    status: str
-    source_name: str | None
-    source_sha256: str | None
-
-    @property
-    def verified(self) -> bool:
-        return False
-
-
-_HEADER_BYTES = 64 * 1024
-_HEADER_FIELDS = {"schema", "row", "coordinates", "status", "source"}
-
-
-def _header_fields(text: str) -> dict | None:
-    decode = json.JSONDecoder(
-        object_pairs_hook=_json_object,
-        parse_float=_json_float,
-        parse_constant=_json_float,
-    ).raw_decode
-    text = text.lstrip()
-    if not text:
-        return None
-    if not text.startswith("{"):
-        _check_schema(None)
-    position = 1
-    fields: dict = {}
-    try:
-        while True:
-            while position < len(text) and text[position] in " \t\n\r":
-                position += 1
-            if position == len(text):
-                return None
-            if text[position] == "}":
-                text[:position].encode("utf-8")
-                _check_schema(fields.get("schema"))
-                return fields if _HEADER_FIELDS - {"source"} <= fields.keys() else None
-            key, position = decode(text, position)
-            if not isinstance(key, str):
-                raise ValueError("the header key must be a string")
-            while position < len(text) and text[position] in " \t\n\r":
-                position += 1
-            if position == len(text):
-                return None
-            if text[position] != ":":
-                raise ValueError("expected ':' after a record field")
-            position += 1
-            while position < len(text) and text[position] in " \t\n\r":
-                position += 1
-            value, position = decode(text, position)
-            if key in fields:
-                raise ValueError(f"duplicate JSON key {key!r}")
-            fields[key] = value
-            if key == "schema":
-                _check_schema(value)
-            if _HEADER_FIELDS <= fields.keys():
-                text[:position].encode("utf-8")
-                return fields
-            while position < len(text) and text[position] in " \t\n\r":
-                position += 1
-            if position == len(text):
-                return None
-            if text[position] == ",":
-                position += 1
-            elif text[position] != "}":
-                raise ValueError("expected ',' or '}' after a record field")
-    except json.JSONDecodeError:
-        # A value can continue beyond the prefix. Only the full reader can
-        # classify the remaining document.
-        return None
-
-
-def read_header(path: str | Path) -> RunHeader | None:
-    """Read a bounded listing prefix. Return None if the header is incomplete."""
-    try:
-        with Path(path).open("rb") as stream:
-            prefix = stream.read(_HEADER_BYTES)
-        fields = _header_fields(
-            getincrementaldecoder("utf-8")(errors="surrogateescape").decode(
-                prefix, final=False
-            )
-        )
-        if fields is None:
-            return None
-        row, status, coordinates = (
-            fields["row"],
-            fields["status"],
-            fields["coordinates"],
-        )
-        source = fields.get("source")
-        if (
-            not isinstance(row, str)
-            or not row.strip()
-            or not isinstance(status, str)
-            or status not in STATUSES
-            or not isinstance(coordinates, dict)
-            or any(
-                value is not None and type(value) not in (str, bool, int, float)
-                for value in coordinates.values()
-            )
-            or source is not None
-            and (
-                not isinstance(source, dict)
-                or source.keys() != {"name", "sha256"}
-                or not _input_name(source["name"])
-                or not isinstance(source["sha256"], str)
-                or not _SOURCE_DIGEST(source["sha256"])
-            )
-        ):
-            raise ValueError("invalid run header")
-        return RunHeader(
-            RUN_SCHEMA,
-            row,
-            MappingProxyType(coordinates),
-            status,
-            source["name"] if source is not None else None,
-            source["sha256"] if source is not None else None,
-        )
-    except RecordError:
-        raise
-    except (ValueError, RecursionError) as error:
-        raise RecordError(
-            str(error), "record-damaged", locations=(str(path),)
-        ) from error
-
-
-def _read_record(path: str | Path, data: BytesIO | None = None) -> dict:
-    """Parse a record, or the given bytes that were read from its path."""
+def _read_record(path: str | Path, data: BinaryIO | None = None) -> dict:
+    """Parse a record, from its path or from an open copy of it."""
     with _located(Path(path)):
         with Path(path).open("rb") if data is None else data as file:
             text = TextIOWrapper(file, encoding="utf-8").read()
@@ -2061,8 +1927,8 @@ def read_run(path: str | Path) -> Run:
     return _read_checked(path)
 
 
-def _read_checked(path: str | Path, data: BytesIO | None = None) -> Run:
-    """Check a record or consume a buffer of its already-read bytes."""
+def _read_checked(path: str | Path, data: BinaryIO | None = None) -> Run:
+    """Check a record, from its path or from an open copy that is then closed."""
     try:
         record = _read_record(path, data)
         with _located(Path(path)):

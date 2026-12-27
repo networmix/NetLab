@@ -1308,9 +1308,11 @@ class Case:
         load = Quantity(read_fraction(loads[direction]), self._unit)
         if capacity.amount:
             return Fullest(direction, load, capacity, load.amount / capacity.amount)
+        nothing = {"nodes": (), "links": (), "edges": ()}
         held = {
             **self._case,
-            "down": {"nodes": (), "links": (), "edges": ()},
+            "down": nothing,
+            "drop": nothing,
             "circuits": (),
             "drained": self._study["drained"],
         }
