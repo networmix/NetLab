@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from fractions import Fraction
-from functools import partial
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any, cast
 
 from ._case_time import static_case
@@ -25,6 +25,7 @@ from ._failure_list import (
     messages,
     name_key,
     order,
+    parallel_pairs,
 )
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
@@ -533,12 +534,19 @@ class Failures:
             self._courses[key] = Course(self.run, part, self.topology)
         return self._courses[key]
 
+    @cached_property
+    def _parallel(self) -> frozenset[frozenset[str]]:
+        return parallel_pairs(self.topology)
+
     def _named(self, listed: FailureList) -> dict:
         """Name and order the rows once. The order gives a failure its rank."""
         key = listed.question, listed.study
         if key not in self._ordered:
             causes = {
-                one.position: [cause_view(cause, self.topology) for cause in one.causes]
+                one.position: [
+                    cause_view(cause, self.topology, self._parallel)
+                    for cause in one.causes
+                ]
                 for one in listed.failures
             }
             names = {position: name_key(found) for position, found in causes.items()}
@@ -808,7 +816,7 @@ class Failures:
                     if part.settled is None
                     else _number(part.settled - part.start),
                     "causes": [
-                        cause_view(cause, self.topology)
+                        cause_view(cause, self.topology, self._parallel)
                         for cause in course.moments.at(course.start).causes
                     ],
                 }
@@ -938,14 +946,19 @@ class Failures:
         for place in part.period.events:
             event = part.run.events[place]
             if "element" in event:
-                element = cause_view({**event, "effect": "down"}, self.topology)
+                element = cause_view(
+                    {**event, "effect": "down"}, self.topology, self._parallel
+                )
                 if isinstance(element["address"], tuple):  # A task or a group.
                     element["address"] = member_text(element["address"])
                 found.append(
                     {
                         "at": instant(event["instant"].amount),
                         "event": event["kind"],
-                        **{name: element[name] for name in ("kind", "address", "ends")},
+                        **{
+                            name: element[name]
+                            for name in ("kind", "address", "ends", "parallel")
+                        },
                     }
                 )
         return found

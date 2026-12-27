@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from itertools import islice
@@ -334,8 +335,19 @@ def gather(run: Run) -> list[FailureList]:
     return [*(one for one, _ in static), *apart]
 
 
-def cause_view(cause: Mapping, topology: Topology) -> dict:
-    """What failed: its kind, address and, for a link, its two nodes."""
+def parallel_pairs(topology: Topology) -> frozenset[frozenset[str]]:
+    """The pairs of nodes that several links join."""
+    joined = Counter(frozenset(key[1:]) for key in topology.wires)
+    return frozenset(pair for pair, links in joined.items() if links > 1)
+
+
+def cause_view(
+    cause: Mapping, topology: Topology, parallel: Collection[frozenset[str]]
+) -> dict:
+    """What failed: its kind, address and, for a link, its two nodes.
+
+    ``parallel`` has the pairs of nodes that do not name one link.
+    """
     element = cause["element"]
     (kind, address), *_ = element.items()
     ends = None
@@ -354,6 +366,7 @@ def cause_view(cause: Mapping, topology: Topology) -> dict:
         "kind": _KINDS.get(kind, kind),
         "address": address,
         "ends": None if ends is None else list(ends),
+        "parallel": ends is not None and frozenset(ends) in parallel,
         "effect": cause["effect"],
     }
 
@@ -395,7 +408,11 @@ def fullest_view(case: Case | None, topology: Topology) -> dict | None:
 
 def name_key(causes: Sequence[Mapping]) -> str:
     return " + ".join(
-        " ".join(cause["ends"]) if cause["ends"] else str(cause["address"])
+        " ".join(
+            [*(cause["ends"] or ()), str(cause["address"])]
+            if cause["parallel"] or not cause["ends"]
+            else cause["ends"]
+        )
         for cause in causes
     )
 

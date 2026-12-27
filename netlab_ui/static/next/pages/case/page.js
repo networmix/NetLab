@@ -14,6 +14,7 @@ import { wireKey } from "../../map/network.js";
 import { metric } from "../../metrics/metric.js";
 import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
 import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
+import { causeName } from "../results/page.js";
 import { simulate } from "./simulate.js";
 import { text } from "./text.js";
 import { createTimeline } from "./timeline.js";
@@ -38,7 +39,7 @@ const back = state => state.above ? readAddress(state.above) : null;
 
 /** What stays chosen on the way to the next failure. */
 const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "demand", "find", "all"];
-const nameOf = causes => causes.map(one => one.ends ? text.between(...one.ends) : one.address).join(" + ");
+const nameOf = causes => causes.map(causeName).join(" + ");
 /** What changes in a part of a run with several events, in the order of time. */
 const eventsOf = (course, unit) => course.events.map(one => [nameOf([one]), text.changes[one.event]].filter(Boolean).join(" ")).join(", ") || text.event(time(course.start, unit));
 const place = ({ question, study, case: one, run }) => ({ question, study: study || null, case: one, run });
@@ -48,6 +49,7 @@ export function mount(host, app) {
   let shown = null;  // The visit of the page as it is now. What a button asks for ends with it.
 
   function clear() {
+    host.removeAttribute("aria-busy");
     clearTimeout(waiting);
     clearTimeout(typing);
     timeline?.destroy();
@@ -215,6 +217,7 @@ export function mount(host, app) {
   }
 
   function draw(state, now) {
+    host.removeAttribute("aria-busy");
     const { failure, moment } = known, tab = chosenTab(list, state);
     known.now = now;
     known.update = failure.time?.last_updates.find(one => moment.path && leafKey(one.leaf) === leafKey(moment.path.leaf)) ?? null;
@@ -260,7 +263,10 @@ export function mount(host, app) {
     if (record !== known.record) { clear(); host.replaceChildren(); }
     if (!await visit(openRecord(app, host, record, visit))) return;
     const { id } = await visit(app.files.find(record, visit)), ask = (view, more) => visit.request("/screens/record", { id, view, ...more });
-    const named = { question, study, ...one }, key = JSON.stringify([named, group]), chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
+    const named = { question, study, ...one }, key = JSON.stringify([named, group]);
+    // Until the answer comes, the page still shows another case.
+    if (known.key && known.key !== key) host.setAttribute("aria-busy", "true");
+    const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
     // The server reads the record again when the file has changed or another one was open.
     if (known.id !== id) {
       const network = await visit(ask("network"));

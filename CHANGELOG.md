@@ -59,6 +59,9 @@ edits, each run is saved to a new directory, and time questions with
   of a node at any time of one failure. What a run did not record is `None` and is
   never taken from another answer. See
   [List failures](docs/python.md#list-failures-and-follow-one-over-time).
+- A failed link that has others beside it is shown with its own name, on Results and Case
+  and in `RunExplorer.failures`, where `parallel` marks it. A case opened from Study or
+  Tables leads back to the place it was opened from.
 - **Simulate** on the page of a case without a run over time shows the question that
   it adds to the model and asks for an SPF delay that the model leaves out. When
   NetLab-Sim has checked the question, it saves the model after consent, runs it and

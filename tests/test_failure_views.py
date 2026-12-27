@@ -219,6 +219,19 @@ def test_without_loss_the_fullest_link_orders_the_list(tmp_path):
     assert shares == [0.5, 0.5, 0.3, 0.3]
 
 
+def test_a_link_beside_another_is_told_by_its_own_name(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    del model["questions"]["timed"]
+    links = model["network"]["links"]
+    links["second"] = dict(links["ab"])
+    explorer = _publish(tmp_path, model)
+    causes = [row["causes"][0] for row in explorer.failures()["list"]["rows"]]
+    told = {cause["address"] for cause in causes if cause["parallel"]}
+    assert told == {"ab", "second"}
+    (found,) = explorer.failures(query="second")["list"]["rows"]
+    assert found["causes"][0]["address"] == "second"
+
+
 def test_arpanet_loses_a_third_before_convergence(tmp_path):
     model = yaml.safe_load((_MODELS / "arpanet.yaml").read_text())
     explorer = _publish(tmp_path, model, **_ALL)

@@ -9,8 +9,10 @@ import { holds, isStudy } from "../study/running.js";
 import { text } from "./text.js";
 
 const first = 30, every = 1000;
+/** The name of one failed element. The nodes do not name a link that has others beside it. */
+export const causeName = one => !one.ends ? one.address : one.parallel ? `${text.between(...one.ends)} (${one.address})` : text.between(...one.ends);
 /** The name of what failed. */
-export const failureName = causes => causes.map(one => one.ends ? text.between(...one.ends) : one.address).join(" + ") || text.healthy;
+export const failureName = causes => causes.map(causeName).join(" + ") || text.healthy;
 
 export function mount(host, app) {
   let asked = null, typing = null;
