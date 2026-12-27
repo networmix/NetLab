@@ -1,7 +1,7 @@
 // The frame around the pages: the header with the file, the sections and the actions of the page, the notice and the
 // status line. It turns an address into a page and its state. See dev/ARCHITECTURE.md for what a page gives back.
 import { tupleKey } from "../identity.js";
-import { button, dialog, element, keepFocus, openMenu } from "./controls.js";
+import { button, dialog, element, focusOn, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
@@ -17,6 +17,7 @@ import { hideTip, tip, watchTips } from "./tips.js";
 import { createVisit, patient } from "./visit.js";
 
 const folder = new URL("../pages/", import.meta.url);
+const pageEntry = { netlabPage: true };
 
 export async function openFrame(root, { transport, files, pages }) {
   const request = patient(transport.request), draft = createDraft(), known = new Map(pages.map(one => [one.id, one])), open = new Map();
@@ -28,7 +29,12 @@ export async function openFrame(root, { transport, files, pages }) {
   const recordNotices = element("div", { class: "record-notices" }, replacement, inputVersions.root);
   const showsVersions = new Set(["results", "case", "study"]);
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
-  const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))]);
+  const runSeconds = element("span", { role: "timer" });
+  let ticker = null;
+  const narrow = matchMedia("(max-width: 839px)");
+  const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))], {
+    changed: blockCovered, fallback: () => header.querySelector("[data-action=help]")?.focus(),
+  });
   let styled = null;  // The style of the page on the screen.
   let model = null;
   const last = {};  // The address that a section showed last and its model, so that its tab returns to it for that model.
@@ -67,7 +73,7 @@ export async function openFrame(root, { transport, files, pages }) {
      * end, or the page that `then` names: { page, state, row }, with the record of that row of a study.
      */
     save: (mine, options) => send.save(mine, options), run: (mine, options, then) => send.run(mine, options, then),
-    get running() { return jobs.running; },
+    get running() { return jobs.running || jobs.preparing; },
     /** Waits for the end of the run that goes on. */
     ended: () => jobs.running ? new Promise(done => { ends.push(done); }) : Promise.resolve(),
   };
@@ -96,9 +102,12 @@ export async function openFrame(root, { transport, files, pages }) {
   });
 
   async function start(body, then = null) {
+    if (jobs.preparing) return;
     here = location.hash;
     next = then;
-    await jobs.start(body, then?.row);
+    const id = (body.model ?? body.study)?.id, recordSource = stage.shown?.record?.source;
+    const source = id === draft.id ? draft.file : recordSource?.id === id ? recordSource?.name : files.project.inventory.find(one => one.id === id)?.name;
+    await jobs.start(body, then?.row, source);
   }
 
   function results(job, target) {
@@ -109,7 +118,7 @@ export async function openFrame(root, { transport, files, pages }) {
   /** With `again` the file is read again, and with `discard` the changes of the open one are lost once the other is there. */
   function go(id, next = {}, { replace = false, again = false, discard = false } = {}) {
     const address = app.href(id, next);
-    if (address !== location.hash) history[replace ? "replaceState" : "pushState"](null, "", address);
+    if (address !== location.hash) history[replace ? "replaceState" : "pushState"](pageEntry, "", address);
     else if (!again) return undefined;
     return follow({ again, discard });
   }
@@ -151,8 +160,14 @@ export async function openFrame(root, { transport, files, pages }) {
     const { shown, opening } = stage;
     if (shown && !opening) remember(shown);
     host.classList.toggle("opening", opening);
-    host.inert = opening || switching;
+    blockCovered();
     refresh();
+  }
+
+  function blockCovered() {
+    host.inert = stage.opening || switching || help.shown;
+    recordNotices.inert = footer.inert = help.shown;
+    notice.inert = switching || help.shown;
   }
 
   /** Shows what the address says. With `back` it is the file before, after another one could not be read. */
@@ -162,14 +177,15 @@ export async function openFrame(root, { transport, files, pages }) {
     followed = location.hash;
     if (!said || !known.has(said.page)) {
       if (said) say(text.missing.page(said.page));
-      history.replaceState(null, "", writeAddress(pages[0].id));
+      history.replaceState(pageEntry, "", writeAddress(pages[0].id));
       follow();
       return;
     }
+    if (!history.state?.netlabPage) history.replaceState(pageEntry, "");
     const next = known.get(said.page), { shown } = stage, record = (said.state.record ?? said.state.file) !== (shown?.state.record ?? shown?.state.file);
     const other = next.section === "model" ? (said.state.file ?? null) !== draft.file : record;
     if (other && next.section === "model" && draft.changed && !discard) {
-      history.replaceState(null, "", shown.address);
+      history.replaceState(pageEntry, "", shown.address);
       followed = location.hash;
       if (!stage.usable) follow();
       leaving(() => go(said.page, said.state, { discard: true }));
@@ -193,7 +209,7 @@ export async function openFrame(root, { transport, files, pages }) {
           visit.signal.throwIfAborted();
           Object.assign(state, change);
           followed = target.address = writeAddress(next.id, state);
-          history.replaceState(null, "", target.address);
+          history.replaceState(pageEntry, "", target.address);
           if (stage.shown === target) remember(target);
         };
         const showOnly = page => { for (const node of host.children) node.hidden = node !== page; };
@@ -215,6 +231,7 @@ export async function openFrame(root, { transport, files, pages }) {
             if (!record) { problem(element("p", {}, text.missing.file(state.record))); return; }
             target.record = record;
             if (!state.revision) visit.pin({ revision: record.revision });
+            else if (stage.shown === target) remember(target);
           }
           showPage();
           const showing = made.show(state, visit, { again });
@@ -237,7 +254,7 @@ export async function openFrame(root, { transport, files, pages }) {
     } catch (error) {
       if (error.name !== "AbortError") say(error.message);
       if (error.name !== "AbortError" && stage.shown && stage.shown !== target && !back) {
-        history.replaceState(null, "", stage.shown.address);
+        history.replaceState(pageEntry, "", stage.shown.address);
         follow({ back: true });
         return;
       }
@@ -250,7 +267,10 @@ export async function openFrame(root, { transport, files, pages }) {
     refresh();
   }
 
-  let current = null, pressing = false, owed = false;
+  let current = null, pressing = false, owed = false, focusStop = null;
+  document.addEventListener("focusin", event => {
+    if (event.target.dataset?.action !== "run") focusStop = null;
+  });
   // A button that is drawn again between the press and the release of the mouse gets no click. A press takes the focus
   // from a field, whose change draws the header again, so that waits for the end of the press.
   for (const node of [header, footer]) node.addEventListener("pointerdown", () => { pressing = true; });
@@ -266,24 +286,49 @@ export async function openFrame(root, { transport, files, pages }) {
     const { page } = stage.shown ?? stage, made = await open.get(page)?.catch(() => null);
     if (!made || page !== (stage.shown ?? stage).page) return;
     current = made;
-    const usable = stage.usable && !switching, state = stage.shown?.state ?? {}, actions = current.actions?.() ?? [];
-    const run = resultAction();
+    const usable = stage.usable && !switching, state = stage.shown?.state ?? {}, local = current.actions?.() ?? [];
+    const result = resultAction(), run = result ?? local.find(one => one.id === "run");
+    const actions = local.filter(one => one.id !== "run");
+    const buttons = actions.map(one => action(usable ? one : { ...one, disabled: true }));
+    const stop = app.running ? stopButton() : null;
+    if (!stop && run) buttons.push(action(usable ? run : { ...run, disabled: true }));
     const file = fileButton(state, stage.shown?.record);
-    keepFocus(header, () => header.replaceChildren(logo(),
-      run ? element("div", { class: "file-controls" }, file, action(usable ? run : { ...run, disabled: true })) : file,
+    const openedFile = stage.shown?.record?.source?.name ?? state.file;
+    header.classList.toggle("running", Boolean(stop));
+    keepFocus(header, () => header.replaceChildren(logo(), file,
       sections(known.get(page).section), element("div", { class: "right" },
-      element("div", { class: "actions" }, ...actions.map(one => action(usable ? one : { ...one, disabled: true }))), element("div", { class: "actions common" }, iconButton(text.theme.title, "◐", themeMenu), iconButton(text.help.title, "?", () => help.toggle(page))))));
+      element("div", { class: "actions controls" }, element("div", { class: "actions page-actions" }, ...buttons),
+        stop ? element("div", { class: "actions run-controls" }, progress(openedFile), stop) : ""),
+      element("div", { class: "actions common" }, iconButton(text.theme.title, "◐", themeMenu),
+        button("?", event => help.toggle(page, event.currentTarget), { class: "icon", title: text.help.title, "aria-label": text.help.title, "data-action": "help" })))));
+    if (stop && focusStop && !stop.disabled) { focusStop = null; focusOn(stop); }
     // Whether the model is saved is not told below the name of a record.
     const kept = !usable || known.get(page).section !== "model" ? "" : draft.changed ? text.unsaved : draft.file ? text.saved : "";
-    const status = run && usable ? run.status.map(one => element("span", {}, one)) : [];
-    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, element("span", {}, loading || switching ? text.loading : kept), ...jobs.running ? progress() : []));
+    const status = result && usable ? result.status.map(one => element("span", {}, one)) : [];
+    const fileStatus = loading || switching ? text.loading : kept;
+    footer.classList.toggle("model-status", page === "model");
+    keepFocus(footer, () => footer.replaceChildren(...usable ? current.status?.() ?? [] : [], ...status, fileStatus ? element("span", { class: "file-status" }, fileStatus) : ""));
+    if (jobs.running && ticker === null) ticker = setInterval(showSeconds, 250);
+    if (!jobs.running && ticker !== null) { clearInterval(ticker); ticker = null; }
     document.title = [stage.shown?.record?.source?.name ?? state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
   }
 
-  function progress() {
-    const [done, total] = jobs.progress, said = jobs.stopping ? text.run.stopping : total > 1 ? text.run.ready(done, total) : text.run.running;
-    return [element("span", { role: "status", "aria-label": text.run.progress, class: "progress" }, said),
-      button(text.run.stop, () => attempt(jobs.stop), { "data-action": "stop", disabled: jobs.stopping ? "" : null })];
+  function showSeconds() {
+    const label = text.run.seconds(jobs.elapsed);
+    if (runSeconds.textContent !== label) runSeconds.textContent = label;
+  }
+  function stopButton() {
+    const name = jobs.source ? text.run.stopFile(jobs.source) : text.run.stop;
+    return button(text.run.stop, () => attempt(jobs.stop), { class: "primary", "data-action": "stop",
+      "aria-label": name, title: name, disabled: jobs.stopping ? "" : null });
+  }
+  function progress(file) {
+    const [done, total] = jobs.progress;
+    const said = jobs.stopping ? text.run.stopping : jobs.preparing ? text.run.preparing : total > 1 ? text.run.ready(done, total) : text.run.running;
+    const source = jobs.source && jobs.source !== file ? text.run.forFile(jobs.source) : "";
+    showSeconds();
+    return element("span", { class: "progress" }, element("span", { role: "status", "aria-label": text.run.progress }, source, said),
+      ...jobs.preparing ? [] : [", ", runSeconds]);
   }
 
   const logo = () => element("span", { class: "logo", "aria-hidden": "true" }, "N");
@@ -297,15 +342,19 @@ export async function openFrame(root, { transport, files, pages }) {
   function resultAction() {
     const { record } = stage.shown ?? {};
     const action = draftRun(record);
-    if (action) return { ...action, status: [draft.changed ? text.unsaved : text.saved,
-      action.waits ?? (action.disabled && !jobs.running ? action.about : text.run.good)] };
-    return recordRun.action(record, stage.place, draft.changed && draft.file === record?.source?.name, jobs.running);
+    if (action) return { ...action, status: [action.waits ?? (action.disabled && !app.running ? action.about : text.run.good),
+      draft.changed ? text.unsaved : text.saved] };
+    return recordRun.action(record, stage.place, draft.changed && draft.file === record?.source?.name, app.running);
   }
 
   /** Runs an action of the page if it is possible at this moment. One that is off tells why, if it can. */
   function press(id) {
     const now = !switching && stage.usable && (id === "run" && resultAction() || current?.actions?.().find(one => one.id === id));
-    if (now && !now.disabled) attempt(() => now.run(stage.visit)); else if (now?.waits) say(now.waits);
+    if (now && !now.disabled) attempt(async () => {
+      const owner = {};
+      if (id === "run" && document.activeElement?.dataset.action === "run") focusStop = owner;
+      try { await now.run(stage.visit); } finally { if (focusStop === owner) focusStop = null; }
+    }); else if (now?.waits) say(now.waits);
   }
 
   function action({ id, label, icon, disabled, primary, about }) {
@@ -331,13 +380,19 @@ export async function openFrame(root, { transport, files, pages }) {
     const opens = stage.opening && known.get(stage.page).section === "model", model = opens ? stage.state.file ?? null : draft.file;
     // On a page of Results the tab keeps to what is shown, whatever model the editor has.
     const back = name => last[name] && (name === section && !opens || name === "model" || last[name].model === model);
-    return element("nav", { class: "tabs" }, ...names.map(name => {
+    return element("nav", { class: "tabs" }, ...names.flatMap(name => {
       const source = stage.shown?.record?.source;
       const file = name === "model" ? source?.id && source.name || files.project.record_model : model;
+      const href = name === "model" && source?.id && draft.file !== file ? writeAddress("model", { file })
+        : back(name) ? last[name].address : writeAddress(pages.find(one => one.section === name).id, file ? { file } : {});
+      if (name === "model" && narrow.matches) {
+        const state = readAddress(href).state, outline = ["yaml", "outline"].includes(stage.shown?.state.left);
+        return [["model", "none"], ["outline", "outline"]].map(([tab, left]) => element("a", {
+          href: writeAddress("model", { ...state, left }), "aria-current": section === "model" && outline === (tab === "outline") ? "page" : null,
+        }, text.sections[tab]));
+      }
       return element("a", {
-        href: name === "model" && source?.id && draft.file !== file ? writeAddress("model", { file })
-          : back(name) ? last[name].address : writeAddress(pages.find(one => one.section === name).id, file ? { file } : {}),
-        "aria-current": name === section ? "page" : null,
+        href, "aria-current": name === section ? "page" : null,
       }, text.sections[name]);
     }));
   }
@@ -395,7 +450,7 @@ export async function openFrame(root, { transport, files, pages }) {
   async function openExample(id) {
     if (switching) return;
     switching = true;
-    notice.inert = host.inert = true;
+    blockCovered();
     endDraftCheck();
     stage.end();
     refresh();
@@ -406,8 +461,7 @@ export async function openFrame(root, { transport, files, pages }) {
       problem = error;
     } finally {
       switching = false;
-      notice.inert = false;
-      host.inert = stage.opening;
+      blockCovered();
       refresh();
     }
     if (project) return openProject(project);
@@ -471,6 +525,7 @@ export async function openFrame(root, { transport, files, pages }) {
   }
 
   // Keys -----------------------------------------------------------------------------------------------------
+  narrow.addEventListener("change", refresh);
 
   const writes = node => node.closest?.("input:not([type=checkbox]), select, textarea, .cm-editor");
   document.addEventListener("keydown", event => {
@@ -490,7 +545,8 @@ export async function openFrame(root, { transport, files, pages }) {
   for (const name of ["popstate", "hashchange"]) {
     window.addEventListener(name, event => {
       if (location.hash && !location.hash.startsWith("#/")) location.reload();
-      else if (location.hash !== followed) follow({ again: event.type === "popstate" && Boolean(readAddress(location.hash)?.state.record) });
+      // Following a new fragment link also emits popstate, with no saved entry.
+      else if (location.hash !== followed) follow({ again: event.type === "popstate" && event.state?.netlabPage === true && Boolean(readAddress(location.hash)?.state.record) });
     });
   }
   window.addEventListener("focus", async () => {
@@ -516,7 +572,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const launch = files.project.launch_file;
   if (!location.hash && launch) {
     const target = fileAddress(launch.kind, launch.name);
-    history.replaceState(null, "", writeAddress(target.page, target.state));
+    history.replaceState(pageEntry, "", writeAddress(target.page, target.state));
   }
   await follow();
 }

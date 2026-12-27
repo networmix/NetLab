@@ -20,6 +20,14 @@ function fraction({ exact }) {
   return match && [BigInt(match[1]), BigInt(match[2])];
 }
 
+
+/** Compare the changes of two pairs of quantities in the same unit. */
+export function sameDifference(before, after, otherBefore, otherAfter) {
+  const [a, b] = fraction(before), [c, d] = fraction(after);
+  const [e, f] = fraction(otherBefore), [g, h] = fraction(otherAfter);
+  return (c * b - a * d) * f * h === (g * f - e * h) * b * d;
+}
+
 function percent(quantity) {
   const share = 100 * quantity.approx;
   const [above, below] = fraction(quantity) ?? [share, 100];

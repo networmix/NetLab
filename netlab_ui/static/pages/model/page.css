@@ -1,9 +1,12 @@
 /* The model page: the text, the drawing and the panel of what is selected, side by side. */
 @import url("../../editor.css");
 .model .room { height: 100%; }
-.model .work { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; height: 100%; }
+.model .work { display: grid; grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr) auto; height: 100%; }
 .model .work.with-text { grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr) auto; }
 .model .work.with-outline { grid-template-columns: 290px minmax(0, 1fr) auto; }
+.model .left-tools { grid-area: 1 / 1; padding: var(--space-3); border-bottom: 1px solid var(--line); }
+.model :is(.with-text, .with-outline) > .left-tools { border-right: 1px solid var(--line); }
+.model :is(.outline, .text) { grid-area: 2 / 1; }
 .model .outline { min-width: 0; overflow: auto; padding: var(--space-3); border-right: 1px solid var(--line); }
 .model .outline section { margin-bottom: var(--space-3); }
 .model .outline .head { display: flex; justify-content: space-between; align-items: center; min-height: var(--control); }
@@ -21,11 +24,16 @@
 .model .outline .part[aria-current] { background: var(--accent-light); color: var(--accent); }
 .model .outline .part.bad { color: var(--danger); }
 .model .outline small { text-align: end; }
-.model .text { min-width: 0; overflow: hidden; border-right: 1px solid var(--line); }
-.model .middle { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: var(--space-2); min-width: 0; padding: var(--space-3); background: var(--paper); }
+.model .text { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; overflow: hidden; border-right: 1px solid var(--line); }
+.model .middle { display: grid; grid-area: 2 / 1 / auto / 3; grid-template-rows: auto minmax(0, 1fr); min-width: 0; padding: 0 var(--space-3) var(--space-3); background: var(--paper); }
+.model :is(.with-text, .with-outline) > .middle { grid-column: 2; }
+.model .bar { grid-area: 1 / 2; padding: var(--space-3); background: var(--paper); }
 .model :is(.bar, .views) { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
-.model .drawing-host { grid-row: 3; min-height: 0; }
-.model .side { width: 336px; overflow: auto; padding: var(--space-4); border-left: 1px solid var(--line); overflow-wrap: anywhere; }
+.model .drawing-host { grid-row: 2; min-height: 0; }
+.model .map-step { display: flex; align-items: center; gap: var(--space-2); max-width: calc(100% - 2 * var(--space-2)); padding: var(--space-half) var(--space-2); border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--glass); overflow-wrap: anywhere; }
+.model .map-step > button { flex: none; }
+.model .new-as { color: var(--accent); }
+.model .side { grid-area: 1 / 3 / span 2; width: 336px; overflow: auto; padding: var(--space-4); border-left: 1px solid var(--line); overflow-wrap: anywhere; }
 .model .side > :is(.close, .actions) { float: right; }
 .model .side > .actions { min-height: var(--control-small); padding: 0 var(--space-2); border-color: transparent; }
 .model .side .title { width: calc(100% - 80px); margin-bottom: var(--space-3); font-size: var(--text-head); font-weight: 600; }
@@ -79,9 +87,11 @@
 .model .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .model .warn { padding: var(--space-2) var(--space-3); border: 1px solid var(--warn-line); border-radius: var(--round); background: var(--warn-light); }
 
-.model .issues { grid-row: 2; max-height: 30vh; overflow: auto; padding: var(--space-2) var(--space-3); border: 1px solid var(--danger-line); border-radius: var(--round-panel); background: var(--danger-light); overflow-wrap: anywhere; }
+.model .issues { max-height: 30vh; overflow: auto; margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--danger-line); border-radius: var(--round-panel); background: var(--danger-light); overflow-wrap: anywhere; }
+.model .text > .issues { margin: 0 var(--space-3) var(--space-3); }
 .model .issues.waits { border-color: var(--line); background: var(--surface); }
 .model .issues p { display: flex; gap: var(--space-3); align-items: center; justify-content: space-between; margin: 0; }
+.model .issues p > button { flex: none; white-space: nowrap; }
 
 .model .finder { position: relative; display: flex; flex: 1 1 220px; gap: var(--space-2); max-width: 420px; }
 .model .find { flex: 1; }
@@ -103,11 +113,20 @@
 .model .model-editor-input .cm-editor { height: 100%; min-height: 0; max-height: none; }
 
 @media (max-width: 839px) {
-  .model .work, .model .work:is(.with-text, .with-outline) { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
-  .model .middle { padding: var(--space-2); }
+  .model .work { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .model .left-tools, .model .bar { padding: var(--space-2); }
+  .model .work:not(.with-text, .with-outline) > .left-tools { display: none; }
+  .model .bar { grid-area: 1 / 1; }
+  .model .work > .middle { grid-area: 2 / 1; padding: 0 var(--space-2) var(--space-2); }
+  .model .work:is(.with-text, .with-outline) { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .model :is(.with-text, .with-outline) > :is(.bar, .middle, .side) { display: none; }
   .model :is(.text, .outline) { border-right: 0; border-bottom: 1px solid var(--line); }
-  .model .work:is(.with-text, .with-outline) { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto; }
-  .model .side { width: auto; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
+  .model .side { grid-area: -2 / 1; width: auto; max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); }
+  /* A long step inspector shares the space left below the toolbars with the map. */
+  .model .work:not(.with-text, .with-outline):has(> .side:not([hidden])):has(.drawing-host:not([hidden]) .map-step:not([hidden])) {
+    grid-template-rows: auto minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .popup.new-place { position: fixed; top: 50% !important; left: 50% !important; transform: translate(-50%, -50%); max-height: calc(100dvh - var(--header) - var(--space-6)); }
   .model .prop { grid-template-columns: minmax(0, 1fr) var(--control-small); }
   .model .prop > :is(.name, .found-count) { grid-column: 1 / -1; }
   .model .prop > .with-unit { grid-column: 1; }
@@ -136,7 +155,7 @@
 .model .menu-list.tall { max-height: none; margin-top: var(--space-2); }
 .model .side .menu-list button { display: flex; gap: var(--space-3); justify-content: space-between; align-items: center; }
 dialog .menu-list .choice { padding: 0 var(--space-2); }
-.model .settings { min-height: 0; overflow: auto; padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--surface); }
+.model .settings { grid-row: 2; min-height: 0; overflow: auto; padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--surface); }
 .model .settings > div { columns: 340px; column-gap: var(--space-6); }
 .model .settings[hidden] { display: none; }
 .model .settings section { break-inside: avoid; margin-bottom: var(--space-4); }

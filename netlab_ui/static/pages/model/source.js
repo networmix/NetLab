@@ -7,7 +7,7 @@ import { Draft } from "../../editing/draft.js";
 
 export function createSource(host, onChange, onStep) {
   let own = false;
-  const editor = createModelEditor(host, { onChange: ({ text }) => onChange(text, own) }), code = EditorView.findFromDOM(host);
+  const editor = createModelEditor(host, { onChange: ({ text }) => onChange(text, own), showSyntaxStatus: false }), code = EditorView.findFromDOM(host);
   const steps = { undo, redo };
   let read = null;
   const dispatch = change => { own = true; try { code.dispatch(change); } finally { own = false; } };

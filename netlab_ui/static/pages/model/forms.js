@@ -106,7 +106,7 @@ export function createForms(desk) {
       if (city) desk.whole();
       desk.edit(draft => changes.place(draft, { name: called, lat: spot[0], lon: spot[1], nodes: names, asn: onlySystem(view) }));
       return null;
-    }), desk.map.point(spot));
+    }, "popup new-place"), desk.map.point(spot));
   }
 
   /** Adds a node to what the drawing shows, and returns why that is not possible. */
@@ -276,10 +276,13 @@ export function createForms(desk) {
   const setSystem = (nodes, asn) => desk.change(draft => { changes.asn(draft, { view: desk.view, ids: new Set(nodes.map(node => node.id)), asn }); });
   function newSystem(nodes) {
     const words = text.as, asn = input({ value: String(Math.max(64999, ...systems(desk.view)) + 1), inputmode: "numeric", "data-first": "" });
-    return show(popup(words.add, [field(words.number, asn)], text.add, () => {
+    const items = nodes ? [] : desk.map.level.items.filter(one => one.nodes.length);
+    const target = nodes ? null : select([["", words.choose], ...items.map(one => [one.key, one.name])], "");
+    return show(popup(words.add, [field(words.number, asn), target ? field(words.target, target) : ""], text.add, () => {
       const value = amount(asn.value);
       if (!Number.isInteger(value) || value < 1 || value > 4294967295) return words.need;
-      return setSystem(nodes, value);
+      const members = nodes ?? items.find(one => one.key === target.value)?.nodes;
+      return members ? setSystem(members, value) : words.choose;
     }));
   }
 

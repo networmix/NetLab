@@ -37,7 +37,7 @@
 .compare .group th { padding-top: var(--space-4); color: var(--muted); font-weight: 600; }
 .compare .chosen { background: var(--accent-light); }
 .compare .variant { display: flex; flex-wrap: wrap; align-items: center; }
-.compare .variant button { max-width: 100%; color: var(--ink); font-weight: 600; text-align: start; overflow-wrap: anywhere; }
+.compare .variant button { max-width: 100%; color: var(--ink); font-weight: 600; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compare .variant small { margin-inline-start: var(--space-2); }
 .compare .value { font-size: var(--text-head); }
 .compare .effect { white-space: nowrap; }

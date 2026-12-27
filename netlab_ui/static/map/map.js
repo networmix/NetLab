@@ -25,9 +25,11 @@ const lowMap = 480;
 /**
  * Makes a map in a host. `layers` is { color, hidden }: the id of the coloring, null for none and undefined for the
  * one that fits, and the ids of the overlays that are off. With `stacked` the links stand above the map with its cables. `edit` makes the drawing one that a person changes:
- * onLink(from, to) after a line is pulled, onEmpty({ spot, x, y }) after a click beside everything.
+ * onLink(from, to) after a line is pulled, onEmpty({ spot, x, y }) after a click beside everything,
+ * legendAction(layer) adds an editing control to the active legend. An optional overlay shares the map's canvas
+ * and keeps labels out of the area that it occupies.
  */
-export function createMap(host, { view, network: prepared, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null, drawingFallback = null, legendBelow = false }) {
+export function createMap(host, { view, network: prepared, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null, drawingFallback = null, legendBelow = false, overlay = null }) {
   const landPath = svg("path", { class: "land" }), statePath = svg("path", { class: "states" }), sea = svg("rect", { class: "sea" }), ground = svg("g", {}, sea, landPath, statePath), marks = svg("g");
   const edge = svg("rect", {});  // The lower plane ends where the window of the flat map does.
   const root = svg("svg", { class: "drawing", role: "group", "aria-label": text.title }, svg("clipPath", { id: "map-plane" }, edge), ground, marks);
@@ -35,7 +37,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
   const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit);
   const viewport = element("div", { class: "viewport" }, root), fallback = element("div", { class: "map-unavailable", hidden: true });
-  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback), foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
+  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback, overlay), foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
   host.append(node);
 
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
@@ -117,9 +119,11 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const isLow = () => node.classList.contains("low");
   /** The place that they take over the drawing. */
   function covered() {
-    if (isLow()) return [];
+    const controls = isLow() ? [] : [credit, tools];
+    if (overlay && !overlay.hidden) controls.push(overlay);
+    if (!controls.length) return [];
     const { left, top } = viewport.getBoundingClientRect();
-    return [credit, tools].map(one => one.getBoundingClientRect()).map(box => [box.left - left, box.top - top, box.right - left, box.bottom - top]);
+    return controls.map(one => one.getBoundingClientRect()).map(box => [box.left - left, box.top - top, box.right - left, box.bottom - top]);
   }
   /** Zooms in on the middle. The map then moves if that brought a mark or a cross under the credit or the buttons. */
   function zoomIn() {
@@ -346,7 +350,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     };
     const key = (name, label) => element("span", {}, element("i", { class: name }), element("span", {}, label));
     const gridHint = drawingFallback && flat() && diagramUsesGrid(now) && now.bundles.length;
-    const rows = [...layer ? [element("strong", {}, text.layers[layer.id]), ...parts.map(row)] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
+    const action = layer && !locked ? edit?.legendAction?.(layer.id) : null;
+    const rows = [...layer ? [element("strong", {}, text.layers[layer.id]), ...parts.map(row), action ?? ""] : [], ...look.shows.down ? [key("line failed", text.failed)] : [], ...look.shows.either ? [key("line either", text.either)] : [],
       ...gridHint ? [element("span", { class: "note" }, text.gridHint)] : [],
       ...look.shows.nodes && layer?.id !== "path" ? [key("ring", text.missing)] : [], ...Object.values(network.omitted ?? {}).some(Boolean) ? [element("span", { class: "note" }, text.omitted(network.omitted))] : []];
     legend.hidden = !rows.length;
