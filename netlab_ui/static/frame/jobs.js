@@ -2,7 +2,7 @@ import { text } from "./text.js";
 
 // The run that the server computes now. It goes on while the person is on another page, so the frame follows it.
 const pause = 1000, tries = 5;  // A lost connection is tried again this often before the person is asked.
-const active = job => job?.status === "running" || job?.status === "cancelling";
+export const active = job => job?.status === "running" || job?.status === "cancelling";
 
 /** The page that shows the records of a run: a study has its variants side by side. */
 export const shownBy = ({ rows }) => rows.length > 1 || Object.keys(rows[0]?.coordinates ?? {}).length ? "study" : "results";
@@ -80,6 +80,7 @@ export function createJobs({ request, stream }, job, { onChange, onRecord, onEnd
   if (active(job)) follow(watching.signal);
 
   return {
+    get id() { return job?.id; },
     get running() { return active(job); },
     get stopping() { return job?.status === "cancelling"; },
     /** How many runs have finished, and how many there are. */

@@ -9,11 +9,16 @@ export function fileAddress(kind, name) {
 export function createFiles(transport, project) {
   let record = null;  // The record that the server has read last.
   let lifetime = new AbortController();
+  let projectChanged = () => {};
   const known = path => project.inventory.find(one => one.name === path);
-  async function readProject(path, body, visit) {
+  async function readProject(path, body, visit, update = true) {
     const { signal } = lifetime, found = await visit.request(path, body);
     signal.throwIfAborted();
-    if (found) project = found;
+    if (found && found.location !== project.location) {
+      projectChanged(found);
+      throw new DOMException("The project changed", "AbortError");
+    }
+    if (found && update) project = found;
     return found;
   }
   const open = (body, visit) => readProject("/open", body, visit);
@@ -22,6 +27,9 @@ export function createFiles(transport, project) {
   return {
     get project() { return project; },
     get signal() { return lifetime.signal; },
+    /** Reports another tab's project before accepting any of its files. */
+    onProjectChange: listener => { projectChanged = listener; },
+    checkProject: visit => readProject("/project", undefined, visit, false),
     /** The path in the project of a file of the shown folder. */
     pathOf: file => project.inventory.find(one => one.id === file.id)?.name ?? file.name,
     /** The files in the folder of a file, or those of the shown folder for a model that has no file yet. */
@@ -58,14 +66,14 @@ export function createFiles(transport, project) {
         return null;
       }
     },
-    /** Opens an example and ends outstanding reads of the previous project. */
-    async openExample(id) {
-      const opened = await transport.request("/open", { example: id });
+    /** Opens an example on the server. The frame adopts it once the answer arrives. */
+    openExample: id => transport.request("/open", { example: id }),
+    /** Adopts an opened project and ends outstanding reads of the previous one. */
+    replace(opened) {
       lifetime.abort();
       lifetime = new AbortController();
       project = opened;
       record = null;
-      return project;
     },
     /** Shows the folder of a file, where a copy of it belongs. Gives false when there is none. */
     async openFolder(path, visit) {

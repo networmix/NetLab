@@ -90,7 +90,7 @@ test("a new project drops the previous checked record and late file lists", asyn
   const files = createFiles({ request }, first), visit = createVisit(request);
   assert.equal((await files.openRecord(path, visit)).revision, "before");
   const refreshing = files.refresh(visit), previous = files.signal;
-  await files.openExample("timed");
+  files.replace(await files.openExample("timed"));
   assert.equal(previous.aborted, true);
   release();
   await assert.rejects(refreshing, { name: "AbortError" });

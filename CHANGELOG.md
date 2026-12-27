@@ -133,7 +133,8 @@ and with `random_failures` over time.
 
 - **Opening an example**. Run notices and their actions follow the open project.
   The new example reports its own results, and the workspace explains when an
-  active run needs to finish before another project can open.
+  active run needs to finish before another project can open. When a different
+  tab opens a project, the workspace asks before discarding unsaved changes.
 - **New pages**: **Model** takes the place of the text editor with its preview, **Run** in
   the header that of the batch panel, and **Results** opens a record or a plan. Study, Case
   and Tables have been rebuilt, and Run is a new page for one run over time. The
@@ -150,6 +151,7 @@ and with `random_failures` over time.
 - **Run options** selects the questions of a single model. The file of a study says itself
   which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.
+- **Table exports** use filenames that name the table.
 - **Models over 2 MiB** are checked and can be run without opening their text.
 - **Maps** use spherical Mercator, also in the JSON of the geographic views, in place of an
   equal-area projection. Routes follow great-circle arcs, and the scale bar holds for the
