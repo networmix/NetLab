@@ -130,6 +130,10 @@ def test_operation_overlap_counts_full_loss_and_only_one_total(tmp_path):
             "Campaigns": "",
             "Lost volume (Gb)": "24",
             "Sole cause (Gb)": "8",
+            "Question": "time",
+            "Time study": str(screen["study"]),
+            "Run": str(screen["run"]),
+            "Reducer": "sum",
             "Scope": "run",
             "From (s)": "0",
             "To (s)": "8",
@@ -552,11 +556,14 @@ def test_run_window_extends_at_convergence_and_clips_quiet_loss(tmp_path):
     moving = explorer.time_screen(start="2", end="3")
     (period,) = moving["events"]["rows"]
     assert (period["start"]["exact"], period["end"]["exact"]) == ("1/1", "4/1")
+    assert period["duration"]["exact"] == "3/1"
+    assert period["peak_after_reading"]["gaps"][0]["kind"] == "not_in_interval"
     quiet = explorer.time_screen(start="5", end="7")
     (period,) = quiet["events"]["rows"]
     assert (period["start"]["exact"], period["end"]["exact"]) == ("5/1", "7/1")
     assert quiet["events"]["count"] == 0
     assert quiet["lost"]["exact"] == period["lost"]["exact"] == "16/1"
+    assert period["peak_during_reading"]["gaps"][0]["kind"] == "not_in_interval"
 
 
 @pytest.mark.parametrize(

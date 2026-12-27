@@ -402,8 +402,12 @@ def _span_loss(
         return {"status": "not_recorded"}
     measured = _span_traffic(measured, start, end)
     offered = sum(
-        (min(end, row.end.amount) - max(start, row.start.amount)) * row.offered.amount
-        for row in measured
+        (
+            (min(end, row.end.amount) - max(start, row.start.amount))
+            * row.offered.amount
+            for row in measured
+        ),
+        Fraction(),
     )
     lost, peak = Fraction(), Fraction()
     moment = next(
@@ -456,6 +460,8 @@ def _period_window(
         )
         if (settled := row.get("settled")) is not None:
             found["settled"] = Quantity(max(start, min(end, settled.amount)), unit)
+            found["during_outside"] = row["start"].amount < settled.amount <= start
+            found["after_outside"] = end <= settled.amount < row["end"].amount
             found["no_change"] = (
                 row["start"].amount == settled.amount and start == settled.amount
             )
@@ -498,10 +504,11 @@ def _period_readings(
             ("after", middle, end, "not_reached" if settled is None else "no_time"),
         )
         for phase, left, right, empty in when:
-            reading = (
+            outside = period.get(f"{phase}_outside", False)
+            reading: Object = (
                 _span_loss(traffic, measurement, left, right, run)
                 if left < right
-                else {"status": empty}
+                else {"status": "not_in_interval" if outside else empty}
             )
             period[f"peak_{phase}"] = reading.get("peak_share")
             period[f"peak_{phase}_status"] = reading["status"]
@@ -510,6 +517,7 @@ def _period_readings(
             phase_gap = (
                 stopped
                 if stopped
+                and not outside
                 and (period["unfinished"] or phase == "after" and missing != "no_time")
                 else ReadingGap(missing)
                 if missing
@@ -528,6 +536,8 @@ def _period_readings(
             if period["duration"] is not None
             else "not_reached"
             if settled is None
+            else "not_in_interval"
+            if period.get("during_outside")
             else "no_change"
             if period.get("no_change")
             else "no_time"
@@ -541,6 +551,8 @@ def _convergence_part(period: Object, unit: str, gap: ReadingGap | None) -> Part
             Quantity(stop.amount - start.amount, unit),
             (gap or ReadingGap("not_reached")) if period["unfinished"] else None,
         )
+    if period.get("during_outside"):
+        return PartReading(None, ReadingGap("not_in_interval"))
     return PartReading(
         None, ReadingGap("no_change" if period.get("no_change") else "no_time")
     )
@@ -578,7 +590,7 @@ def _breakdown(
     project: Callable[[Fraction], Fraction],
     label: Callable[[object], str | None],
     *,
-    export: Literal["run", "interval"] | None = None,
+    export: tuple[Literal["run", "interval"], str, int, int] | None = None,
 ) -> Object:
     table = model.tables()["nodes"]
     asns = {table.value("asn", index) for index in range(len(table))} - {None}
@@ -639,6 +651,7 @@ def _breakdown(
         ((bands[key][0], zero, zero, None, None) for key in empty),
     )
     if export:
+        scope, question, study, run_index = export
         name = "works" if by == "operation" else by
         file = StringIO(newline="")
         csv = writer(file)
@@ -653,6 +666,10 @@ def _breakdown(
                 *columns,
                 f"Lost volume ({unit})",
                 f"Sole cause ({unit})",
+                "Question",
+                "Time study",
+                "Run",
+                "Reducer",
                 "Scope",
                 f"From ({run.time_unit})",
                 f"To ({run.time_unit})",
@@ -663,9 +680,13 @@ def _breakdown(
             )
         )
         gap = run.gap
-        scope_gap = gap if export == "run" else None
+        scope_gap = gap if scope == "run" else None
         interval = (
-            export,
+            question,
+            study,
+            run_index,
+            "sum",
+            scope,
             _csv_number(start),
             _csv_number(end),
             _csv_number(run.horizon.amount),
@@ -708,7 +729,7 @@ def _breakdown(
                     lost_reading.reason or alone_reading.reason,
                 )
             )
-        suffix = ("-interval" if export == "interval" else "") + (
+        suffix = ("-interval" if scope == "interval" else "") + (
             "-stopped" if gap else ""
         )
         filename = f"run-{name}{suffix}"
@@ -1119,7 +1140,7 @@ def time_run_view(
         )
         index = min(len(bounds) - 2, bisect_right(bounds, moment) - 1)
         if schedule_view and index >= 0:
-            interval = bounds[index : index + 2]
+            interval = bounds[index], bounds[index + 1]
             instant["span"] = [Quantity(bound, chosen.time_unit) for bound in interval]
             instant["span_positions"] = [project(bound) for bound in interval]
             instant["span_loss"] = _span_loss(traffic, measurement, *interval, chosen)
@@ -1148,7 +1169,12 @@ def time_run_view(
             limit,
             project,
             label,
-            export=("interval" if start is not None or end is not None else "run")
+            export=(
+                "interval" if start is not None or end is not None else "run",
+                question,
+                study,
+                run,
+            )
             if format == "csv"
             else None,
         )

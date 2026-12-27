@@ -1260,7 +1260,8 @@ def test_table_cells_keep_their_reducers_when_opened(checked):
 
     grouped = table_view(study, **options, table="demands", group_by=[*group, "demand"])
     (extra,) = [row for row in grouped["rows"] if row["demand"] == "extra"]
-    assert extra["offered"]["exact"] == "3/1"
+    assert extra["offered"]["exact"] == "6/1"
+    assert extra["offered"]["recording"]["label"] == "1 of 2 runs"
     opened = table_view(study, **extra["table_query"], load=lambda _: run)
     assert opened["summary"]["offered"] == extra["offered"]
     assert (opened["summary"]["present_runs"], opened["summary"]["selected_runs"]) == (
