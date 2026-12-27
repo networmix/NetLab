@@ -1509,10 +1509,11 @@ class Workspace:
         job_id: str | None = None,
         record: tuple[Relative, str | None] | None = None,
         abandoned: Callable[[], bool] | None = None,
+        network_visit: str | None = None,
     ) -> dict:
         from netlab.views import check_screen_request
 
-        plan_revision = other_revision = network_visit = None
+        plan_revision = other_revision = None
         if (
             action in {"study", "variants", "table"}
             and isinstance(body, dict)
@@ -1523,9 +1524,6 @@ class Workspace:
         if action == "variants" and isinstance(body, dict) and "other_revision" in body:
             body = body.copy()
             other_revision = _text(body.pop("other_revision"), limit=128)
-        if action == "variants" and isinstance(body, dict) and "network_visit" in body:
-            body = body.copy()
-            network_visit = _text(body.pop("network_visit"), limit=128)
         try:
             request = check_screen_request(action, body)
         except ValueError as error:
@@ -2541,13 +2539,15 @@ class Workspace:
     def screen_study(self, body: object) -> dict:
         return self._study_screen("study", body)
 
-    def _study_screen(self, action: str, body: object) -> dict:
+    def _study_screen(
+        self, action: str, body: object, *, network_visit: str | None = None
+    ) -> dict:
         """Answer about the open study, or about the one ``record`` that is named.
 
         A record of the current run stands for the whole run until its plan does.
         """
         if not isinstance(body, dict) or "record" not in body:
-            return self._screen_view(action, body)
+            return self._screen_view(action, body, network_visit=network_visit)
         request = body.copy()
         key = _text(request.pop("record"))
         with self._changed, self._progress:
@@ -2557,7 +2557,9 @@ class Workspace:
                 for row in self._job_rows()
             )
         record = None if whole else (path, None)
-        return self._screen_view(action, request, record=record)
+        return self._screen_view(
+            action, request, record=record, network_visit=network_visit
+        )
 
     def screen_run(
         self, body: object, *, abandoned: Callable[[], bool] | None = None
@@ -2625,7 +2627,12 @@ class Workspace:
             return {"visit": self._screen_networks.open()}
 
     def screen_variants(self, body: object) -> dict:
-        return self._study_screen("variants", body)
+        if not isinstance(body, dict) or "network_visit" not in body:
+            return self._study_screen("variants", body)
+        request = body.copy()
+        visit = _text(request.pop("network_visit"), limit=128)
+        with self._screen_networks.serving(visit):
+            return self._study_screen("variants", request, network_visit=visit)
 
     def screen_table(
         self, body: object, *, abandoned: Callable[[], bool] | None = None

@@ -1,7 +1,8 @@
 """Network comparisons still wanted by open Study views."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from secrets import token_urlsafe
 from threading import Event, Lock
@@ -18,6 +19,7 @@ _IDLE = (
 @dataclass
 class _Visit:
     until: float = field(default_factory=lambda: monotonic() + _IDLE)
+    requests: int = 0
     pending: dict[_Pair, None] = field(default_factory=dict)
     failed: dict[_Pair, dict] = field(default_factory=dict)
 
@@ -54,22 +56,39 @@ class ScreenNetworks:
         self.reset()
         self._worker.shutdown()
 
+    @contextmanager
+    def serving(self, key: str) -> Iterator[None]:
+        with self._lock:
+            self._expire()
+            visit = self._visit(key)
+            visit.requests += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                visit.requests -= 1
+                visit.until = monotonic() + _IDLE
+
     def known(self, key: str | None) -> dict:
         with self._lock:
             self._expire()
             if key is None:
                 self._visits.setdefault(None, _Visit())
-            visit = self._visits.get(key)
-            if visit is None:
-                raise WorkspaceError(
-                    "The open comparison changed.", code="conflict", status=409
-                )
-            visit.until = monotonic() + _IDLE
+            visit = self._visit(key)
             known = {**self._results, **visit.failed}
             if key is None:
                 # A request without a visit receives the failure once.
                 visit.failed.clear()
+                visit.until = monotonic() + _IDLE
             return known
+
+    def _visit(self, key: str | None) -> _Visit:
+        try:
+            return self._visits[key]
+        except KeyError:
+            raise WorkspaceError(
+                "The open comparison changed.", code="conflict", status=409
+            ) from None
 
     def want(self, key: str | None, pairs: Iterable[_Pair]) -> None:
         with self._lock:
@@ -88,7 +107,12 @@ class ScreenNetworks:
 
     def _expire(self) -> None:
         now = monotonic()
-        for key in [key for key, visit in self._visits.items() if visit.until <= now]:
+        expired = [
+            key
+            for key, visit in self._visits.items()
+            if not visit.requests and visit.until <= now
+        ]
+        for key in expired:
             del self._visits[key]
         self._cancel_if_unwanted()
 

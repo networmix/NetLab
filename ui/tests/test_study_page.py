@@ -10,6 +10,7 @@ import yaml
 
 from netlab import ModelJob, _screen_cache, write_plan
 from netlab.jobs import _publish, _run_job
+from netlab_ui import _screen_networks
 from netlab_ui import workspace as workspace_module
 from netlab_ui._screen_networks import ScreenNetworks
 from netlab_ui.workspace import WorkspaceError, open_workspace
@@ -209,6 +210,42 @@ def test_failed_network_comparison_leaves_other_pairs_and_retries_on_reopen(
         assert len(calls) == 3 and calls[2] == calls[0]
     finally:
         workspace.screen_network_interest({"leave": second})
+
+
+def test_network_visit_stays_open_during_a_slow_read_and_renews_when_polled(
+    project, monkeypatch
+):
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    ready(workspace, {})
+
+    now = 0.0
+    monkeypatch.setattr(_screen_networks, "_IDLE", 1)
+    monkeypatch.setattr(_screen_networks, "monotonic", lambda: now)
+    read = workspace._read_screen_row
+
+    def slow_row(row, report):
+        nonlocal now
+        if row.artifact.relative == ("second", "thin-10.run.json"):
+            now = 2.0  # One row takes longer than the entire idle period.
+        return read(row, report)
+
+    monkeypatch.setattr(workspace, "_read_screen_row", slow_row)
+    visit = workspace.screen_network_interest({})["visit"]
+    request = {"other": files["second/study.plan.json"], "network_visit": visit}
+    assert workspace.screen_variants(request)["other"]["progress"]["ready"] == 2
+
+    # Each poll occurs within one idle period of the previous answer. By the
+    # second poll the first answer alone would no longer keep the visit open.
+    now = 2.75
+    assert workspace.screen_variants(request)["other_revision"]
+    now = 3.5
+    assert workspace.screen_variants(request)["other_revision"]
+
+    now = 4.75
+    with pytest.raises(WorkspaceError, match="The open comparison changed"):
+        workspace.screen_variants(request)
 
 
 def test_network_queue_keeps_only_wanted_pairs_and_prefers_the_new_view():
