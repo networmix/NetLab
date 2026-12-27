@@ -2493,8 +2493,8 @@ def check_project_notices(
             expect(page).to_have_url(re.compile(rf"record={re.escape(record)}(?:&|$)"))
             # The example has one question with one run over time, which opens at once.
             expect(page).to_have_url(re.compile(r"#/run\?.*question=timed"))
-            lost = page.get_by_role("group", name="Lost traffic", exact=True)
-            expect(lost).to_contain_text("50.00%", timeout=JOB_WAIT)
+            lost = page.get_by_role("group", name="Lost volume", exact=True)
+            expect(lost).to_contain_text("4 Gb", timeout=JOB_WAIT)
             fits(page)
             link(page, re.compile("All runs")).click()
             expect(table(page, "Runs (1)")).to_contain_text("Run 0")
