@@ -30,6 +30,10 @@ def priced(source=DIAMOND, **facts):
     return model
 
 
+def unchanged_model(model):
+    return model
+
+
 @pytest.fixture
 def solve(tmp_path, monkeypatch):
     """Publish a row, with the package identities of an installed wheel, and say if it was solved."""
@@ -57,7 +61,9 @@ def solve(tmp_path, monkeypatch):
             timeout=60,
             **settings,
         )
-        record = jobs._run_job(job, previous=previous)
+        record = jobs._run_job(
+            job, previous=None if previous is None else jobs._EarlierRun(previous)
+        )
         jobs._publish(job, record)
         return job.output, bool(solved)
 
@@ -277,3 +283,46 @@ def test_run_jobs_takes_the_records_by_row(tmp_path):
         run_jobs([job], previous={"row": "a.json"})
     batch = run_jobs([job], previous={"row": tmp_path / "absent.json"})
     assert batch["row"].status == "completed", batch["row"].issues
+
+
+def test_a_custom_build_neither_takes_nor_gives_answers(tmp_path, monkeypatch):
+    from netlab_topogen import Step
+
+    from netlab import pipeline
+
+    def local_submit(self, function, *args, timeout=None):
+        future = Future()
+        future.set_result(function(*args))
+        return future
+
+    run_packages = reuse.run_packages
+
+    def attested(**stage):
+        record = {"provenance": {"packages": run_packages(**stage)}}
+        return with_wheel_identities(record)["provenance"]["packages"]
+
+    monkeypatch.setattr(jobs.TaskQueue, "submit", local_submit)
+    for module in (jobs, pipeline, reuse):
+        monkeypatch.setattr(module, "run_packages", attested)
+    monkeypatch.setattr(jobs, "recheck_run_packages", lambda *args, **kwargs: [])
+
+    def publish(name, *, previous=None, custom=False):
+        recipe = [{"same": {}}] if custom else ()
+        output = tmp_path / f"{name}.run.json"
+        job = ModelJob("row", priced(), output, names=("cut",), recipe=recipe)
+        batch = run_jobs(
+            [job],
+            previous={} if previous is None else {"row": previous},
+            steps={"same": Step(unchanged_model)} if custom else None,
+        )
+        assert batch["row"].status == "completed", batch["row"].issues
+        return output, json.loads(output.read_text())
+
+    plain, original = publish("plain")
+    _, control = publish("control", previous=plain)
+    assert control["provenance"]["answers_from"] == original["content_sha256"]
+    custom, built = publish("custom", previous=plain, custom=True)
+    assert built["build"]["custom_steps"] is True
+    assert "answers_from" not in built["provenance"]
+    _, returned = publish("returned", previous=custom)
+    assert "answers_from" not in returned["provenance"]

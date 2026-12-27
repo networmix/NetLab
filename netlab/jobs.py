@@ -478,13 +478,20 @@ def _price_model(job: ModelJob, model: Model, provenance: dict) -> None:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class _EarlierRun:
+    """A nominated record for a direct model or an attested built-in recipe."""
+
+    path: Path
+    build_packages: Mapping | None = None
+
+
 def _run_job(
     job: ModelJob,
     *,
     checked: _CheckedModel | None = None,
     source_files: list[dict] | None = None,
-    previous: Path | None = None,
-    build_packages: Mapping | None = None,
+    previous: _EarlierRun | None = None,
 ) -> _JobRecord:
     from .inputs import _AccessError, _located
 
@@ -556,11 +563,17 @@ def _run_job(
         provenance["tables"] = snapshots
         provenance["results_count"] = len(job.results)
         provenance["input_files"].extend(files)
-        if previous is not None and (not job.build_steps or build_packages is not None):
+        if previous is not None and (
+            not job.build_steps or previous.build_packages is not None
+        ):
             from ._reuse import earlier_answers
 
             earlier = earlier_answers(
-                previous, model, _record(job, "completed"), provenance, build_packages
+                previous.path,
+                model,
+                _record(job, "completed"),
+                provenance,
+                previous.build_packages,
             )
             if earlier is not None:
                 _price_model(job, model, earlier["provenance"])
@@ -1359,11 +1372,10 @@ def _solve_and_seal(
     checked = None
     given = (
         {}
-        if previous is None
+        if previous is None or (info is not None and info.get("custom_steps"))
         else {
-            "previous": previous,
-            "build_packages": (
-                None if info is None or info.get("custom_steps") else info["packages"]
+            "previous": _EarlierRun(
+                previous, None if info is None else info["packages"]
             ),
         }
     )
