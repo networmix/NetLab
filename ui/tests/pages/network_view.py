@@ -9,6 +9,7 @@ import json
 import sys
 from collections.abc import Mapping
 from dataclasses import asdict, fields
+from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,7 +23,9 @@ from netlab.study_file import read_study_file
 from netlab_ui._drawing import drawing
 
 
+@lru_cache(maxsize=64)
 def built(text):
+    """The model of a text. The tests make many edits of one text and compare each with it."""
     return build_model(read_document(text or "{}", name="model.yaml"))
 
 
