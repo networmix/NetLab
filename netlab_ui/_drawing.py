@@ -130,6 +130,9 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
         row = stones[item["address"]]
         item["kind"] = _value(model.physical, "attrs.kind", row)
         item["name"] = _value(model.physical, "attrs.name", row)
+    demands = {name: row for row, name in enumerate(model.demands.addresses)}
+    for item in view["demands"]:
+        item["rate"] = _value(model.demands, "rate", demands[item["address"]])
     nodes = {name: row for row, name in enumerate(model.nodes.addresses)}
     leaves = [nodes[node["address"]] for node in view["nodes"] if node["is_leaf"]]
     source = model.sources[0].name if model.sources else None
