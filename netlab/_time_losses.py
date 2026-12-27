@@ -209,6 +209,7 @@ class _Failures(_Participants):
         self, run: TimeRun, operations: _Operations, covered: Fraction
     ) -> None:
         super().__init__()
+        self._operations = operations
         spans = failure_spans(run._row)
         unmasked = unmasked_starts(
             run._row, run._owner_model, spans, operations.down, covered
@@ -245,9 +246,7 @@ class _Failures(_Participants):
                 if span.stop_changed:
                     self.entries[span.stop].add(key)
 
-    def advance(
-        self, instant: Fraction, *, new_period: bool, operations: _Operations
-    ) -> None:
+    def advance(self, instant: Fraction, *, new_period: bool) -> None:
         super().advance(instant, new_period=new_period)
         for key, sign in self.mask_changes.get(instant, ()):
             self.masked[key] += sign
@@ -256,6 +255,7 @@ class _Failures(_Participants):
         if released := self.releases.get(instant):
             # A same-element handoff can continue this period's cause without
             # changing the network. It cannot join an unrelated convergence.
+            operations = self._operations
             earlier = {
                 (_identity(cause["element"]), cause["effect"])
                 for key in self.joined
@@ -582,7 +582,7 @@ def time_losses(
             start, settled, end, _ = starts[instant]
             lost_before = prior_loss
         operations.advance(instant, new_period=new_period)
-        failures.advance(instant, new_period=new_period, operations=operations)
+        failures.advance(instant, new_period=new_period)
         for change, sign in delivery.get(instant, ()):
             rates.change(change, sign)
         observed = rates.covered == leaves
