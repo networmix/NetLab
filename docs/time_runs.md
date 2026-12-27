@@ -141,6 +141,14 @@ the installed routes at node A, including changes at `at`. Without an
 instant it gives the initial routes. `traffic` gives the total offered,
 delivered, excused and lost rates in each interval.
 
+`recovery.walk(leaf, at)` takes one of `TimeRun.leaves` and traces the
+installed forwarding at that instant. Each result gives the nodes, links and
+exact share of the forwarding split and says whether the path delivers, lacks
+a route, hits an unusable direction or loops. The shares describe the routes
+and LSP groups. Measured delivery depends on the traffic and is in `delivery`.
+Published static cases and time runs have a `ref` that `Run.case(ref)` resolves
+within that record revision.
+
 `convergence_periods` gives the event indices and loss volumes before and
 after forwarding settled in each half-open interval. A change at the right
 boundary can finish the preceding period when its cause belongs there. The

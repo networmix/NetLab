@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
@@ -27,6 +28,7 @@ class RouteTunnel:
     tail: str
     links: tuple[str, ...]
     lsps: tuple[int, ...]
+    endpoints: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +64,14 @@ class RecoveryStep:
 
 
 @dataclass(frozen=True, slots=True)
+class RecoveryPath:
+    nodes: tuple[str, ...]
+    links: tuple[str, ...]
+    share: Fraction
+    outcome: Literal["delivered", "no_route", "blackhole", "loop"]
+
+
+@dataclass(frozen=True, slots=True)
 class Recovery:
     """Forwarding at the start of coverage and the changes recorded afterward."""
 
@@ -70,6 +80,7 @@ class Recovery:
     changes: tuple[RoutingChange, ...]
     steps: tuple[RecoveryStep, ...]
     covered: tuple[Quantity, Quantity]
+    _run: TimeRun | None = field(default=None, repr=False, compare=False)
 
     def chain(self, step: int | None) -> tuple[RecoveryStep, ...]:
         """Follow the preceding step of the same cause, earliest first."""
@@ -88,13 +99,8 @@ class Recovery:
         Without `at` this returns the initial table. Supply the run's time
         unit and an instant in its covered half-open interval for a later table.
         """
-        start, end = self.covered
-        if at is not None and (
-            at.unit != start.unit or not start.amount <= at.amount < end.amount
-        ):
-            raise ValueError(
-                f"at must lie in [{start.amount}, {end.amount}) {start.unit}"
-            )
+        if at is not None:
+            self._check_instant(at)
         plain = dict(self.initial.get(node, {}))
         meshed = dict(self.initial_mesh.get(node, {}))
         if at is not None:
@@ -121,6 +127,153 @@ class Recovery:
             if route.next_hops or route.tunnels
         }
 
+    def _check_instant(self, at: Quantity) -> None:
+        start, end = self.covered
+        if at.unit != start.unit or not start.amount <= at.amount < end.amount:
+            raise ValueError(
+                f"at must lie in [{start.amount}, {end.amount}) {start.unit}"
+            )
+
+    def walk(self, leaf: tuple[str, int], at: Quantity) -> tuple[RecoveryPath, ...]:
+        """Walk the installed routes for a time leaf using exact forwarding shares.
+
+        Shares describe the recorded split. Actual rates can also depend on
+        whole traffic units, congestion and other traffic sharing these routes.
+        """
+        from netlab_model import ask
+
+        from ._view_moment import steps
+        from .results import _without_capacity
+
+        self._check_instant(at)
+        run = self._run
+        if run is None or run._q is None:
+            raise ValueError("Walking routes needs the recorded run and its quantum")
+        model = run._model
+        request = ask(model, run._row["context"]["question"])
+        nodes, demands = model.nodes.addresses, model.demands.addresses
+        pairs = request.pairs
+        for i in pairs.leaf_order:
+            demand = int(pairs.demand[i])
+            if (demands[demand], int(pairs.expansion[i])) == leaf:
+                source, destination = (
+                    nodes[int(pairs.source[i])],
+                    nodes[int(pairs.target[i])],
+                )
+                break
+        else:
+            raise ValueError(f"No forwarding pair for leaf {leaf!r}")
+
+        demand_index = tuple(map(int, request.demands.rows)).index(demand)
+        policy = request.forwarding_models[request.demands.forwarding[demand_index]]
+        mesh = None
+        if policy.mesh is not None:
+            assert request.controller is not None
+            mesh = f"{model.domains.addresses[request.controller.domain]}/{policy.mesh}"
+
+        state = steps(run)
+        held = state[bisect_right(state, at.amount, key=lambda step: step.start) - 1]
+        closed = _without_capacity(model, held.consequences, run._q, held.capacities)
+        down = set(held.consequences["down"]["nodes"]) | set(
+            held.consequences["drop"]["nodes"]
+        )
+        adjacent: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
+        network = request.network
+        for link, a, b in zip(network.link_rows, network.a, network.b, strict=True):
+            name, left, right = (
+                model.links.addresses[int(link)],
+                nodes[int(a)],
+                nodes[int(b)],
+            )
+            adjacent[name, left].append(right)
+            adjacent[name, right].append(left)
+
+        def cross(node: str, link: str, receiver: str | None) -> str:
+            neighbors = adjacent.get((link, node), ())
+            if receiver is None and len(neighbors) == 1:
+                return neighbors[0]
+            if receiver is None or receiver not in neighbors:
+                raise ValueError(f"Recovery route cannot cross {link!r} from {node!r}")
+            return receiver
+
+        routes = (
+            {node: table.get(destination) for node, table in self.initial.items()}
+            if mesh is None
+            else {
+                node: table.get((mesh, destination))
+                for node, table in self.initial_mesh.items()
+            }
+        )
+        for change in self.changes:
+            if change.instant.amount > at.amount:
+                break
+            if mesh is None and destination in change.routes:
+                routes[change.node] = change.routes[destination]
+            if mesh is not None and (mesh, destination) in change.mesh_routes:
+                routes[change.node] = change.mesh_routes[mesh, destination]
+
+        found: list[RecoveryPath] = []
+        pending: list[
+            tuple[tuple[str, ...], tuple[str, ...], frozenset[str], Fraction]
+        ] = [((source,), (), frozenset(), Fraction(1))]
+        while pending:
+            path, links, visited, share = pending.pop()
+            node = path[-1]
+            route = routes.get(node)
+            if node in down:
+                found.append(RecoveryPath(path, links, share, "blackhole"))
+            elif node == destination:
+                found.append(RecoveryPath(path, links, share, "delivered"))
+            elif node in visited:
+                found.append(RecoveryPath(path, links, share, "loop"))
+            elif route is None or not (route.next_hops or route.tunnels):
+                found.append(RecoveryPath(path, links, share, "no_route"))
+            else:
+                branches = [
+                    (
+                        ((hop.link, () if hop.to is None else (hop.to,)),),
+                        hop.weight,
+                        None,
+                    )
+                    for hop in route.next_hops
+                ] + [
+                    (
+                        tuple(
+                            zip(
+                                tunnel.links,
+                                tunnel.endpoints or ((),) * len(tunnel.links),
+                                strict=True,
+                            )
+                        ),
+                        Fraction(len(tunnel.lsps)),
+                        tunnel.tail,
+                    )
+                    for tunnel in route.tunnels
+                ]
+                total = sum(weight for _, weight, _ in branches)
+                for hops, weight, tail in reversed(branches):
+                    branch, wires = path, links
+                    portion = share * weight / total
+                    for link, target in hops:
+                        sender = branch[-1]
+                        receiver = cross(
+                            sender,
+                            link,
+                            next((end for end in target if end != sender), None),
+                        )
+                        wires += (link,)
+                        if (link, sender, receiver) in closed:
+                            found.append(
+                                RecoveryPath(branch, wires, portion, "blackhole")
+                            )
+                            break
+                        branch += (receiver,)
+                    else:
+                        if tail is not None and branch[-1] != tail:
+                            raise ValueError(f"Recovery tunnel did not reach {tail!r}")
+                        pending.append((branch, wires, visited | {node}, portion))
+        return tuple(found)
+
 
 def _routes(
     rows: Sequence[Mapping[str, Any]],
@@ -139,6 +292,7 @@ def _routes(
                     tunnel["tail"],
                     tuple(link["link"] for link in tunnel["links"]),
                     tuple(tunnel["lsps"]),
+                    tuple(tuple(link.get("ends", ())) for link in tunnel["links"]),
                 )
                 for tunnel in row.get("tunnels", ())
             ),
@@ -195,4 +349,5 @@ def recovery(run: TimeRun) -> Recovery | None:
             for row in raw["steps"]
         ),
         run.covered,
+        run,
     )
