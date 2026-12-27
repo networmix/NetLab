@@ -506,6 +506,9 @@ def _warm_inspect(pipe: Connection, memory: int) -> None:
             except EOFError:
                 return
             _answer(pipe, operation, values, memory, staging)
+            # Drop the command and collect model cycles before waiting for another project.
+            del operation, values, staging
+            gc.collect()
 
 
 def _case_view(explorer: Any, options: dict) -> dict:

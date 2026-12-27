@@ -1,10 +1,14 @@
 """Warm readers reuse processes and keep failures local to one request."""
 
+import pickle
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from multiprocessing import active_children
 from pathlib import Path
 from sys import platform
 from threading import Event
+from types import SimpleNamespace
+from weakref import ref
 
 import pytest
 
@@ -59,6 +63,34 @@ def test_reuses_worker_and_recovers_after_exit(readers, tmp_path):
         ask(readers, tmp_path, "die")
     assert error.value.code == "failed"
     assert ask(readers, tmp_path) != pid
+
+
+class _CommandData:
+    pass
+
+
+def test_worker_releases_command_and_cycles_before_receiving_again(monkeypatch):
+    live = []
+
+    def receive():
+        if live:
+            assert [reference() is None for reference in live] == [True, True]
+            raise EOFError
+        return pickle.dumps(("screen_summary", (_CommandData(),), "staging"))
+
+    def answer(pipe, operation, values, memory, staging):
+        model = _CommandData()
+        model.cycle = model
+        live.extend((ref(values[0]), ref(model)))
+
+    pipe = nullcontext()
+    monkeypatch.setattr(pipe, "recv_bytes", receive, raising=False)
+    monkeypatch.setattr(inspection, "enter_worker", lambda memory: None)
+    monkeypatch.setattr(
+        inspection, "Thread", lambda **_: SimpleNamespace(start=lambda: None)
+    )
+    monkeypatch.setattr(inspection, "_answer", answer)
+    inspection._warm_inspect(pipe, inspection.PROCESS_MEMORY)
 
 
 def test_reaps_a_hung_worker_and_bounds_waiting_tabs(readers, tmp_path):
