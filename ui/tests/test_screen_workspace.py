@@ -920,10 +920,11 @@ def test_polling_studies_finish_above_the_budget_then_release_cold_rows(
 ):
     workspace, paths, _ = three_records
     plan = paths["a"].parent / "study.plan.json"
-    beside = plan.with_name("beside.plan.json")
-    copyfile(plan, beside)
+    copies = [plan.with_name(f"polled-{number}.plan.json") for number in range(2)]
+    for copy in copies:
+        copyfile(plan, copy)
     ids = {file["name"]: file["id"] for file in workspace.refresh_files({})["files"]}
-    clock = [100.0]
+    clock = [workspace_module.monotonic() + 11]
     monkeypatch.setattr(workspace_module, "monotonic", lambda: clock[0])
     monkeypatch.setattr(
         workspace_module,
@@ -938,7 +939,7 @@ def test_polling_studies_finish_above_the_budget_then_release_cold_rows(
         return read(entry, report)
 
     monkeypatch.setattr(workspace, "_read_screen_row", held)
-    requests = [{"plan": ids[file.name]} for file in (plan, beside)]
+    requests = [{"plan": ids[file.name]} for file in copies]
     try:
         for request in requests * 3:
             assert workspace.screen_variants(request)["progress"]["running"]
@@ -963,9 +964,11 @@ def test_polling_studies_finish_above_the_budget_then_release_cold_rows(
 
 def test_opening_a_plan_can_start_with_all_row_readers_held(three_records, monkeypatch):
     workspace, paths, _ = three_records
-    first = paths["a"].parent / "study.plan.json"
-    beside = first.with_name("beside.plan.json")
-    copyfile(first, beside)
+    plan = paths["a"].parent / "study.plan.json"
+    first = plan.with_name("held.plan.json")
+    beside = plan.with_name("beside.plan.json")
+    copyfile(plan, first)
+    copyfile(plan, beside)
     ids = {file["name"]: file["id"] for file in workspace.refresh_files({})["files"]}
     release, plan_started = Event(), Event()
     started: Queue = Queue()
