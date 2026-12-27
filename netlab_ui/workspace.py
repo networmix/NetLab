@@ -2004,7 +2004,7 @@ class Workspace:
             artifact = self._artifact(project, entry.relative)
 
         def check_current() -> None:
-            if project is not self._project or self._entries.get(key) != entry:
+            if project is not self._project or self._entry(key, "run") != entry:
                 raise _unknown("file")
             self._check_artifact(project, artifact, run=True)
 
