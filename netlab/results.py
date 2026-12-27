@@ -873,7 +873,11 @@ class Case:
             LspPlan(
                 self._live.demands[row.position],
                 row.expansion or 0,
-                tuple(nodes[i] for i in pair.head.sources or (pair.head.node,)),
+                tuple(
+                    nodes[i]
+                    for i in pair.head.sources or (pair.head.node,)
+                    if i is not None
+                ),
                 nodes[pair.tail],
                 self._rate(pair.design_demand),
                 self._rate(pair.bandwidth),
