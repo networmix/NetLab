@@ -1919,10 +1919,10 @@ def read_header(path: str | Path) -> RunHeader | None:
         raise RecordError(f"{path}: {error}", "record-damaged") from error
 
 
-def _read_record(path: str | Path, data: bytes | None = None) -> dict:
+def _read_record(path: str | Path, data: BytesIO | None = None) -> dict:
     """Parse a record, or the given bytes that were read from its path."""
     with _located(str(path)):
-        with Path(path).open("rb") if data is None else BytesIO(data) as file:
+        with Path(path).open("rb") if data is None else data as file:
             text = TextIOWrapper(file, encoding="utf-8").read()
         if not text.lstrip().startswith("{"):
             _check_schema(None)
@@ -1959,8 +1959,13 @@ def _read_published(path: Path, row: str, receipt: str) -> Run:
 
 def read_run(path: str | Path) -> Run:
     """Open and verify a run using only its published evidence."""
+    return _read_checked(path)
+
+
+def _read_checked(path: str | Path, data: BytesIO | None = None) -> Run:
+    """Check a record or consume a buffer of its already-read bytes."""
     try:
-        record = _read_record(path)
+        record = _read_record(path, data)
         with _located(str(path)):
             return _decode_record(record)
     except RecordError:
