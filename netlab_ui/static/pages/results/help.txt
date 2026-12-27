@@ -3,6 +3,7 @@ Results opens with the newest results of the open model. The list Saved results 
 ## Questions
 - Each tab is a set of failures that a question asks about, or an answer without failures. The tooltip of a tab names the question. If two tabs have the same kind of failure, they say what the questions ask differently.
 - The tabs keep the order of the model file. A question about loss over time shares the tab of the same failures without time, which stands where the first of the two is written. The page opens with the first tab that lost traffic. A question with one run over time opens that run.
+- A question with several runs over time lists them by the volume that they lost. A bar with a gap stands for a loss so large that the others would not be seen beside it. If the runs have planned work, two curves show the greatest loss of each run during and after convergence, and Cases has these numbers in a table.
 - Questions without an answer and limits that are broken stand above the tabs.
 - All answers has every answer in words. A question with several sets of failures or states of maintenance has an answer for each of them.
 - Path stretch compares the paths after convergence with the shortest paths without failures, for 99% of the traffic. The page names the failure where it is greatest.

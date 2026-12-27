@@ -329,9 +329,12 @@ and with `random_failures` over time.
   from Results. It asks for the times that the model lacks, says of each value whether it
   is an example, from the model or entered, and lists the lines of the file that will
   change before it saves them. Undo restores the text.
-- **Run** has the lost traffic of a run over time and divides it by failed element, node, AS
-  or demand for the chosen interval. Maintenance shows the work, its stages and what it
-  waited for.
+- **Run** shows the lost traffic of a run over time above the times when each element was
+  down, and divides it by failed element, node, AS or demand for the chosen interval. The
+  events can be sorted by their loss during and after convergence, their convergence time
+  and their lost volume. A run with planned work shows the work on the same time axis, with
+  the traffic of each node at a chosen moment. Maintenance has the stages and what the work
+  waited for. Several runs are listed by the volume that they lost.
 - **Study** can show the runs of one seed on every tab, draw single seeds in Distribution
   and choose one of several questions. A plan without metrics shows what each run delivers
   and loses.

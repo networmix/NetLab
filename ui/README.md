@@ -69,7 +69,7 @@ the file menu offers three ways to begin:
   States. A map from Census data and a traffic matrix by gravity or random hose need the
   packages of `'netlab[geography]'`. Install them before you start the workspace.
 
-If you prefer to write the model as text, choose **YAML** above the drawing.
+If you prefer to write the model as text, choose **YAML** above the outline.
 
 The outline on the left has all parts of the model and a `+` to add one. The drawing, the
 panel of the selected object, the page **Settings** and the text show the same file. A
@@ -113,8 +113,9 @@ see the paths, the loads and the forwarding tables at any moment.
 A question over time can also describe a whole series of failures, repairs and planned
 work. Choose the example **Timed outage** in the file menu, and **Results** when it has
 finished. The question has only one run, so the page of this run opens at once. The link is
-down from 1 s to 3 s, and 4 Gb are lost. Select **1 s – 3 s** to limit the page to this
-interval, or an event to open the network at that moment.
+down from 1 s to 3 s, and 4 Gb are lost. In the table of events, choose the time **1 s** to
+limit the page to the interval until the repair, or the event **A – B down** to open the
+network at that moment.
 [Time runs](../docs/time_runs.md) explains these questions.
 
 ## Compare designs in a study
@@ -186,7 +187,7 @@ Case and Run show their numbers before the map. When a network has too many obje
 draw, they offer a table instead: the links of the network in Case, and the losses in Run.
 **Draw anyway** draws the map all the same. In Case, the search field finds nodes, links and
 demands of the whole network, drawn or not. In Run, choose what to divide the loss by under
-**Break down by**, for example **Demands**, and the table names those that lost traffic.
+**Lost volume by**, for example **Demands**, and the list names those that lost traffic.
 
 The **Link loads** table has every direction of every link in every case. Filter it by
 case, variant or link if the workspace reports that the answer is too large.
