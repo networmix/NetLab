@@ -274,7 +274,7 @@ def _missing_time(error: Exception) -> str | None:
 
 
 def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
-    """The model of a draft and the question that follows one failure of it over time.
+    """The model of a draft and the question that follows its failures over time.
 
     A model without the times of a simulation gives no question but what it lacks.
     """
@@ -299,7 +299,7 @@ def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
     }
     about |= _recorded_changes(model, own, options)
     try:
-        found = failure_over_time(model, options["question"], options["causes"])
+        found = failure_over_time(model, options["question"], options.get("causes"))
     except Refused as error:
         if (missing := _missing_time(error)) is None:
             raise
@@ -362,7 +362,7 @@ def _check_over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
 
 
 def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
-    """Name the question that follows a failure of a draft over time, and its changes."""
+    """Name the question that follows failures of a draft over time, and its changes."""
     from netlab_model import fields
 
     from ._changes import _plain
@@ -381,6 +381,7 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
         **about,
         "question": found.question,
         "exists": found.exists,
+        "runs": found.runs,
         "changes": [
             {
                 "path": _place(one.kind, one.address, one.field),

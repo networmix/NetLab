@@ -195,6 +195,71 @@ def test_an_address_of_a_run_opens_that_run_and_a_case_says_which_it_took(tmp_pa
             assert row["settled"] == time["settled"]
 
 
+@pytest.mark.parametrize("drawn", [{}, {"iterations": 30, "seed": 4}])
+def test_every_failure_of_a_question_gets_its_own_run(tmp_path, drawn):
+    document = _network("link")
+    document["failures"] = {
+        "one": {"links": "**", "any": 1},
+        "pairs": {"links": "**", "any": 2},
+    }
+    document["questions"]["fit"] |= {"failures": ["one", "pairs"], **drawn}
+    model = build_model(document)
+    proposal = failure_over_time(model, "fit")
+    assert (proposal.exists, proposal.runs) == (False, 6)
+    (added,) = proposal.changes
+    assert (added.kind, added.address) == ("questions", "fit-over-time")
+    assert added.after == {
+        "type": "loss_over_time",
+        "demands": "d",
+        "failures": ["one", "pairs"],
+        **drawn,
+        "horizon": 1000,
+    }
+    check_failure_over_time(model, proposal)
+
+    changed = _apply(model, proposal)
+    repeated = failure_over_time(changed, "fit")
+    assert (repeated.question, repeated.exists) == (proposal.question, True)
+    assert (repeated.runs, repeated.changes) == (6, ())
+    # One failure of the set is another question.
+    one = ({"effect": "down", "element": {"link": "ab"}},)
+    assert not failure_over_time(changed, "fit", one).exists
+    assert failure_over_time(changed, "fit", one).runs == 1
+
+    found = {}
+    for name, asked in (("before", model), ("after", changed)):
+        job = ModelJob(
+            name,
+            model_document(asked),
+            tmp_path / f"{name}.run.json",
+            time_outputs=TimeSelection(delivery=True) if name == "after" else None,
+            workers=1,
+        )
+        found[name] = RunExplorer(run_jobs([job])[name])
+    # Until the runs exist, each list offers to follow its question.
+    lists = found["before"].failures()["lists"]
+    assert [one["ask"] for one in lists] == [{"question": "fit"}] * 2
+    lists = found["after"].failures()["lists"]
+    assert [(one["question"], one["ask"]) for one in lists] == [("fit", None)] * 2
+    for study in (0, 1):
+        listed = found["after"].failures(question="fit", study=study)["list"]
+        assert len(listed["rows"]) == 3
+        assert all(row["timed"] and row["during"] for row in listed["rows"])
+
+
+def test_a_question_that_nothing_follows_over_time_is_refused_whole():
+    document = _network("link")
+    document["failures"]["cut"] = {"domains": "net", "effect": "drop"}
+    with pytest.raises(Refused) as refused:
+        failure_over_time(build_model(document), "fit")
+    assert refused.value.refusals[0].rule == "no-time-question"
+
+    document = _network("link")
+    del document["questions"]["fit"]["failures"]
+    with pytest.raises(Refused, match="no failures"):
+        failure_over_time(build_model(document), "fit")
+
+
 def test_distinct_failure_gets_a_distinct_question_and_existing_names_are_kept():
     model = build_model(_network("link"))
     one = ({"effect": "down", "element": {"link": "ab"}},)

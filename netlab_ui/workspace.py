@@ -3066,7 +3066,10 @@ class Workspace:
         )
 
     def preview_over_time(self, body: object, *, inspection: object = None) -> dict:
-        """Say what a draft needs to follow one failure of a question over time."""
+        """Say what a draft needs to follow a question over time.
+
+        Without ``causes`` that is every failure of the question.
+        """
         return self._time_question("over_time", body, inspection)
 
     def check_over_time(self, body: object, *, inspection: object = None) -> dict:
@@ -3085,15 +3088,16 @@ class Workspace:
         if isinstance(body, dict):
             _text(body.get("question"))
             _text(body.get("name"))
-            _items(body.get("causes"), MAX_CAUSES)
+            if "causes" in body:
+                _items(body["causes"], MAX_CAUSES)
             if "record" in body:
                 reference = _body(body["record"], {"id", "revision"})
                 _text(reference["revision"], limit=128)
         return self._inspect_draft(
             body,
             operation,
-            frozenset({"record"}),
-            frozenset({"question", "causes", "name"}),
+            frozenset({"record", "causes"}),
+            frozenset({"question", "name"}),
             inspection=inspection,
             **limits,
         )

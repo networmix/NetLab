@@ -523,6 +523,7 @@ class Failures:
         self._largest: dict[tuple[str, int], FailureList | None] = {}
         self._shares: dict[str, Callable[[Mapping], Fraction] | None] = {}
         self._groups: FailureGroups | None = None
+        self._asks: dict[str, bool] = {}
 
     @cached_property
     def called(self) -> PlaceNames:
@@ -916,6 +917,9 @@ class Failures:
                     if one.healthy is None
                     else self._row(one, one.healthy, self._named(one)),
                     "summary": self._summary(one, self._named(one)),
+                    "ask": {"question": one.question}
+                    if self._all_to_follow(one)
+                    else None,
                 }
                 for one in self.lists
             ],
@@ -1066,6 +1070,36 @@ class Failures:
         """The model of the record. A record that answers a question has one."""
         assert self.run.model is not None
         return self.run.model
+
+    def _all_to_follow(self, listed: FailureList) -> bool:
+        """Whether one question over time can follow all failures of a placement.
+
+        Not if the list has the runs already.
+        """
+        from netlab_model import Refused
+
+        from ._failure_over_time import check_placement
+
+        if listed.type != "placement" or all(
+            one.timed is not None or not one.causes for one in listed.rows
+        ):
+            return False
+        question = listed.question
+        if question not in self._asks:
+            causes = [
+                cause
+                for each in self.lists
+                if each.question == question
+                for one in each.failures
+                for cause in one.causes
+            ]
+            try:
+                check_placement(self._model, question, causes)
+            except Refused:
+                self._asks[question] = False
+            else:
+                self._asks[question] = True
+        return self._asks[question]
 
     def _to_follow(
         self, listed: FailureList, one: Failure

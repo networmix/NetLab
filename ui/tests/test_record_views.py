@@ -455,6 +455,23 @@ def test_case_groups_equal_field_changes_before_limiting_the_readings():
     assert all("count" not in one for one in ungrouped["changes"])
 
 
+def test_a_draft_can_follow_every_failure_of_a_question_over_time(tmp_path):
+    model = _time_model()
+    model["failures"]["any"] = {"links": "**", "any": 1}
+    path = tmp_path / "model.yaml"
+    path.write_text(yaml.safe_dump(model))
+    with closing(open_workspace(path)) as workspace:
+        (file,) = workspace.project_view()["files"]
+        source = workspace.source({"id": file["id"]})
+        request = {name: source[name] for name in ("id", "revision", "text")}
+        request |= {"question": "q", "name": "model"}
+        found = workspace.preview_over_time(request)
+        assert found["runs"] == len(model["network"]["links"])
+        (added,) = found["changes"]
+        assert added["value"]["failures"] == model["questions"]["q"]["failures"]
+        assert workspace.check_over_time(request)["missing"] is None
+
+
 def test_time_proposal_compares_the_effective_yaml_model_with_the_record(tmp_path):
     model = _time_model()
     original = yaml.safe_dump(model)
