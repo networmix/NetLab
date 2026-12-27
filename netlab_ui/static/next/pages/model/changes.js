@@ -1,0 +1,26 @@
+// What the open text changes in the model of its saved file, as NetLab compares them.
+import { button, dialog, element } from "../../frame/controls.js";
+import { flow } from "../../editing/yaml.js";
+import { inputsOf } from "./save.js";
+import { text } from "./text.js";
+
+const words = text.changes;
+const shown = value => value === null ? words.unset : typeof value === "string" ? value : flow(value);
+
+/** One change in words. `label(kind, field)` is the name of a field on the page. */
+export function sentence({ kind, address, status, field, before, after }, label) {
+  const of = `${words.kinds[kind] ?? text.words(kind)} ${address}`.trim();
+  return status !== "changed" ? `${of} ${words.said[status]}` : `${of}${field ? `, ${label(kind, field)}` : ""}: ${words.from(shown(before), shown(after))}`;
+}
+
+/** Shows the changes of a draft that has a file. */
+export async function showChanges(app, row, label) {
+  const { draft } = app, asked = draft.text, inputs = await inputsOf(app, asked, draft.id, app);
+  const { total, changes } = await app.request("/preview/changes", { id: draft.id, revision: draft.revision, text: asked, before: draft.saved, row, inputs });
+  if (draft.text !== asked) return;  // The person has gone on.
+  const said = total === null ? words.fresh : total ? "" : words.none;
+  const sheet = dialog(words.title, element("div", {},
+    said ? element("p", {}, said) : element("ul", { class: "change-list" }, ...changes.map(one => element("li", {}, sentence(one, label)))),
+    total > changes.length ? element("p", { class: "note" }, words.more(total - changes.length)) : "",
+    element("div", { class: "buttons" }, button(text.close, () => sheet.close()))));
+}

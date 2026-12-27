@@ -1862,6 +1862,14 @@ class Workspace:
                 readers=self._screen_readers,
             )
 
+    def preview_changes(self, body: object) -> dict:
+        """List what a draft changes in the model of its file, whose text is `before`."""
+        if isinstance(body, dict):
+            _source_bytes(body.get("before"))
+        return self._inspect_draft(
+            body, "changes", frozenset({"row"}), frozenset({"before"})
+        )
+
     def preview_objects(self, body: object) -> dict:
         return self._inspect_draft(body, "preview_objects", _OBJECT_OPTIONS | {"row"})
 

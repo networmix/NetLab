@@ -4,7 +4,7 @@ const list = names => new Intl.ListFormat("en").format(names);
 
 export const text = {
   tooLarge: "This file is too large for the editor.", list, more: n => `and ${n} more`,
-  cancel: "Cancel", close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needName: "Enter a name.",
+  use: "Use", cancel: "Cancel", close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needName: "Enter a name.",
   taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", copies: "Copies",
   actions: { undo: "Undo", redo: "Redo", save: "Save" },
   save: { title: "Save the model", copy: "Save a copy", name: "File name", first: "model.yaml", form: "End the name with .yaml.", folder: "Open a project folder to save the model." },
@@ -47,6 +47,13 @@ export const text = {
   },
   run: {
     one: "Run", many: n => `Run ${n.toLocaleString("en-US")}`, save: "Save and run", tip: "Saves the model and runs it.", ask: "Add a question to run the model.", mend: "Correct the errors to run the model.",
+    options: "Run options", questions: "Questions", some: (n, all) => `Runs ${n} of ${count(all, "question")}.`, solve: "Time limit of one run", build: "Time limit to build the network", seconds: "s", most: n => `At most ${n}`, needLimit: n => `Enter a time up to ${n} s.`, needQuestion: "Choose a question.",
+    keep: "Keep in the results", loads: "Load of every link", delivery: "Delivered traffic over time", timeLoads: "Load of every link over time", keepTip: "The results of a large network need more space with it.",
+  },
+  changes: {
+    title: "Changes", tip: "What differs from the saved file.", none: "The model is the same.", fresh: "The saved file does not have this variant.", more: n => `and ${n.toLocaleString("en-US")} more`, unset: "not set",
+    said: { added: "added", removed: "deleted" }, from: (before, after) => `${before} → ${after}`,
+    kinds: { units: "Units", physical: "Cable or place", nodes: "Node", links: "Link", components: "Equipment", domains: "Routing", demands: "Traffic", failures: "Failure", questions: "Question", campaigns: "Campaign", maintenance: "Planned work", health: "Health policy" },
   },
   record: {
     unset: "Not set", yes: "Yes", no: "No", standard: value => `Default: ${value}`, default: "Default", add: "+ Add a field", find: "Find a field", reset: "Remove this value", yaml: "Show in YAML", duplicate: "Duplicate", remove: "Delete",
@@ -55,7 +62,7 @@ export const text = {
     askTips: {
       placement: "Places the traffic in every case and shows what is lost.", max_scale: "Finds how many times the traffic can grow.", max_flow: "The most traffic that can go between two groups of nodes, whatever the demands are.", loss_over_time: "Simulates failures, detection and recovery in time.",
     },
-    choices: { shortest_paths: "Shortest paths", open_r: "Open/R", bgp: "BGP", centralized_te: "Centralized TE", distributed_te: "Distributed TE", wcmp_controller: "WCMP controller", drop: "Drop traffic", random_hose: "Random hose", by_metric: "By metric", even: "Evenly", single_router: "One router", clos_l16_s4: "Clos: 16 leaf, 4 spine", dragonfly_a3_h2_g7: "Dragonfly: 7 groups of 3", dragonfly_custom_g4: "Dragonfly: 4 groups of 4", per_group: "One for each group", group_pairwise: "Each pair of groups" },
+    choices: { shortest_paths: "Shortest paths", open_r: "Open/R", bgp: "BGP", centralized_te: "Centralized TE", distributed_te: "Distributed TE", wcmp_controller: "WCMP controller", drop: "Drop traffic", random_hose: "Random hose", ecmp: "ECMP", even: "Equally over the PoPs", single_router: "One router", clos_l16_s4: "Clos: 16 leaf, 4 spine", dragonfly_a3_h2_g7: "Dragonfly: 7 groups of 3", dragonfly_custom_g4: "Dragonfly: 4 groups of 4", per_group: "One for each group", group_pairwise: "Each pair of groups" },
   },
   vary: {
     vary: "Vary between runs", stop: "Stop varying", end: "Stop comparing", title: name => `Vary: ${name}`, between: "Between", named: "New named variants", list: "New list of values", options: "Names of the variants, separated by commas", values: "Values, separated by commas", go: "Vary",

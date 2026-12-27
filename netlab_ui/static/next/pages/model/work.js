@@ -17,8 +17,9 @@ import { createMap } from "../../map/map.js";
 import { drawnOf } from "../../map/objects.js";
 import { wireKey } from "../../map/network.js";
 import { axesOf, rowLike, runsOf } from "../../editing/vary.js";
-import { loadFields } from "../../editing/schema.js";
+import { kindOf, loadFields } from "../../editing/schema.js";
 import { createCard } from "./card.js";
+import { showChanges } from "./changes.js";
 import { createCheck } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
@@ -26,7 +27,7 @@ import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
 import { createOutline } from "./outline.js";
 import { createRecord } from "./record.js";
-import { missing, run } from "./run.js";
+import { askOptions, chosen, missing, run, standard } from "./run.js";
 import { save, saveCopy } from "./save.js";
 import { createSource } from "./source.js";
 import { text } from "./text.js";
@@ -52,7 +53,7 @@ export function createWork(host, app) {
   const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
-  let shownFile = "", valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false;  // `wanted` is what a change selects once it is drawn.
+  let shownFile = "", valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, options = standard;  // `wanted` is what a change selects once it is drawn.
   const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
 
   const source = createSource(textHost, said => {
@@ -242,6 +243,7 @@ export function createWork(host, app) {
       valid = true;
       refusals = [];
       held = null;
+      options = standard;
       forms.close();
     }
     shownFile = file;
@@ -260,7 +262,7 @@ export function createWork(host, app) {
   }
 
   // The network after a chosen step has no questions yet, and the steps after it can still fail.
-  const present = () => ({ valid, questions: desk.partial ? Object.keys(source.draft.section("questions")) : desk.view.questions, study: desk.view.study });
+  const present = () => ({ valid, questions: desk.partial ? Object.entries(source.draft.section("questions")).map(([name, one]) => ({ name, type: one?.type })) : desk.view.questions, study: desk.view.study });
   const checked = async () => {
     await check.settled();
     return !valid || !desk.partial ? present() : { ...present(), valid: await check.refusal(source.text) === null };
@@ -274,15 +276,19 @@ export function createWork(host, app) {
       { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
       { id: "save", label: text.actions.save, disabled: !draft.changed, run: visit => save(app, visit) },
       {
-        id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true, about: missing(present()) ?? text.run.tip,
-        disabled: app.running || !check.waiting && missing(present()) !== null, run: visit => run(app, checked, visit),
+        id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true,
+        about: missing(present()) ?? (chosen(present(), options) && !desk.view.study ? text.run.some(chosen(present(), options).length, present().questions.length) : text.run.tip),
+        disabled: app.running || !check.waiting && missing(present()) !== null, run: visit => run(app, checked, options, visit),
       },
+      { id: "options", icon: "⋯", label: text.run.options, disabled: missing(present()) !== null, run: () => askOptions(app, present(), options, next => { options = next; app.refresh(); }) },
     ],
     status() {
       const { nodes, links } = desk.view, more = desk.view.omitted, counts = nodes.length ? [text.status.nodes(nodes.length + more.nodes), text.status.links(links.length + more.wires)] : [], after = desk.partial ? [text.status.after(Number(upto() ?? 0))] : [];
       // The drawing and its numbers are those of the last text that NetLab accepted.
       const said = valid ? [...counts, ...counts.length ? after : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
-      return [...said, ...check.waiting ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one));
+      const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
+      return [...[...said, ...check.waiting ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one)),
+        draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : ""];
     },
   };
 }
