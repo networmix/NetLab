@@ -3,7 +3,7 @@
 import { button, element } from "../../frame/controls.js";
 import { kindOf } from "../../editing/schema.js";
 import { fieldsFor, stepOf, stepsOf } from "../../editing/steps.js";
-import { axesOf, axisOf, runsOf, variableOf } from "../../editing/vary.js";
+import { axesOf, axisOf, runsOf, valueIn, variableOf } from "../../editing/vary.js";
 import { flow } from "../../editing/yaml.js";
 import { studyFields } from "./compare.js";
 import { text } from "./text.js";
@@ -21,7 +21,7 @@ export function settingsOf(draft, view, schema) {
   function said(spec, value) {
     const variable = variableOf(value), axis = variable && axisOf(draft, variable), [type] = spec.types, unit = unitOf(spec), behind = one => unit ? `${one} ${unit}` : one;
     if (axis?.list) return axis.list.map(one => said(spec, one)).join(", ");
-    if (axis) return axis.options.map(one => [one, said(spec, axis.values[one]?.[variable])]);
+    if (axis) return axis.options.map(one => [one, said(spec, valueIn(draft, axis, one, variable))]);
     if (variable) { const fixed = draft.value(["vars", variable]); return fixed === undefined ? value : said(spec, fixed); }
     if (value === undefined || value === null) return words.unset;
     if (typeof value === "boolean") return value ? words.yes : words.no;

@@ -24,6 +24,9 @@ export function rowLike(rows, coordinates, at) {
 }
 export const axisOf = (draft, variable) => axesOf(draft).find(one => one.vars.includes(variable)) ?? null;
 
+/** The value of a variable in a variant. One that the variant leaves out has the default of the file. */
+export const valueIn = (draft, axis, option, variable) => variable in (axis.values[option] ?? {}) ? axis.values[option][variable] : draft.value(["vars", variable]);
+
 /** Every place of the file that reads a variable. */
 export function placesOf(draft, variable) {
   const found = [], visit = (value, path) => {
@@ -73,8 +76,8 @@ function dropAxis(draft, name) {
 export function fix(draft, variable) {
   const axis = axisOf(draft, variable);
   if (!axis) return;
-  const base = axis.options && [draft.value(["study", "baseline", axis.name]), ...axis.options].find(one => variable in (axis.values[one] ?? {}));
-  const value = axis.list ? axis.list[0] : axis.values[base][variable];
+  const all = axis.list ?? axis.options, stated = draft.value(["study", "baseline", axis.name]), base = all.includes(stated) ? stated : all[0];
+  const value = axis.list ? base : valueIn(draft, axis, base, variable);
   for (const path of placesOf(draft, variable)) draft.put(path, value);
   if (axis.vars.length === 1) dropAxis(draft, axis.name);
   else for (const option of axis.options) if (variable in (axis.values[option] ?? {})) draft.remove(["study", "vars", axis.name, option, variable]);
