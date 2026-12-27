@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from math import ceil, isfinite
@@ -10,16 +10,22 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from netlab_model import (
     Change,
+    Index,
     Refusal,
     Refused,
     State,
+    TimeCaseResolver,
     ask,
     build_model,
+    case_capacities,
     model_document,
+    resolved_network,
 )
 
+from .simulation import _make_controller
+
 if TYPE_CHECKING:
-    from netlab_model import Model, Number, Request, Table
+    from netlab_model import Model, Number, Request, Table, TimedFault
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,17 +34,20 @@ class QuestionTime:
 
     field: str
     target: str
-    value: Number | None
+    value: int | float | None
     unit: str
     stated: bool
+    required: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class TimeQuestion:
     """The question to open or the additions that create it.
 
-    Each addition uses `Change.kind` for the YAML section, `address` for the
-    key and `after` for the value. `times` includes the selected horizon.
+    Each change uses `Change.kind` for the YAML section, `address` for the
+    element address, the optional `field` for a field, and `after` for the
+    value. A change with `after=None` is a field to fill in before saving.
+    Its timing fact has `required=True`. `times` includes the selected horizon.
     """
 
     question: str
@@ -75,12 +84,6 @@ def _one_failure(cause: Mapping[str, object], model: Model) -> dict:
     if kind == "link":
         rows = model.links.rows((name,))
         if "from" in element:
-            if effect == "down":
-                _refuse(
-                    "not-implemented",
-                    f"{name}: Sim cannot report a directional down fault",
-                    name,
-                )
             sender, receiver = element["from"], element.get("to")
             if not isinstance(sender, str) or sender not in model.nodes.addresses:
                 _refuse("unknown-element", f"No sending node matches {sender!r}")
@@ -120,7 +123,19 @@ def _free_name(section: Mapping[str, object], prefix: str) -> str:
     return name
 
 
-def _failure_key(request: Request) -> frozenset | None:
+def _entry(section: dict, kind: str, address: str) -> dict:
+    *groups, name = address.split("/")
+    for group in groups:
+        section = section[group][kind]
+    return section[name]
+
+
+def _plain_number(value: Number) -> int | float:
+    exact = Fraction(value)
+    return exact.numerator if exact.denominator == 1 else float(value)
+
+
+def _fixed_fault(request: Request) -> TimedFault | None:
     time = request.time
     assert time is not None
     if time.outages or time.processes or time.maintenance or time.campaigns:
@@ -128,25 +143,40 @@ def _failure_key(request: Request) -> frozenset | None:
     runs = [
         run for study in request.studies for run in study.time_runs if not run.control
     ]
-    if len(runs) != 1:
+    return runs[0].initial if len(runs) == 1 else None
+
+
+def _failure_key(request: Request) -> frozenset | None:
+    fault = _fixed_fault(request)
+    if fault is None:
         return None
     return frozenset(
-        (effect, kind, target) for effect, (_, kind, target) in runs[0].initial.causes
+        (effect, kind, target) for effect, (_, kind, target) in fault.causes
     )
 
 
 def _stated(table: Table, row: int, field: str) -> bool:
     column = table.get_column(field)
-    return column is not None and column.state[row] == State.STATED
+    return column is not None and bool(column.state[row] == State.STATED)
 
 
-def _times(request: Request) -> tuple[QuestionTime, ...]:
+def _times(
+    request: Request, *, missing_spf: Collection[str]
+) -> tuple[QuestionTime, ...]:
     model, time = request.model, request.time
     assert time is not None
     values = []
 
-    def put(field: str, target: str, value: Number | None, stated: bool = True) -> None:
-        values.append(QuestionTime(field, target, value, time.unit, stated))
+    def put(
+        field: str,
+        target: str,
+        value: Number | None,
+        stated: bool = True,
+        *,
+        required: bool = False,
+    ) -> None:
+        number = None if value is None else _plain_number(value)
+        values.append(QuestionTime(field, target, number, time.unit, stated, required))
 
     question_row = model.questions.row(request.question)
     put(
@@ -155,7 +185,8 @@ def _times(request: Request) -> tuple[QuestionTime, ...]:
         time.quiet_time,
         _stated(model.questions, question_row, "quiet_time"),
     )
-    for row, name in enumerate(model.nodes.addresses):
+    for row in map(int, request.network.leaves):
+        name = model.nodes.addresses[row]
         for field in ("detection_time", "fib_update_time"):
             if _stated(model.nodes, row, field):
                 put(
@@ -163,37 +194,55 @@ def _times(request: Request) -> tuple[QuestionTime, ...]:
                 )
             else:
                 put(field, name, None, False)
+    policies = request.forwarding_models
+    if request.controller is not None:
+        policies = (*policies, request.controller.forwarding)
+    open_r = False
     for domain in request.network.routing_domains:
         row = domain.row
         name = model.domains.addresses[row]
         for field in ("spf_delay", "decision_delay"):
-            if _stated(model.domains, row, field):
+            if field == "spf_delay" and name in missing_spf:
+                put(field, name, None, False, required=True)
+            elif _stated(model.domains, row, field):
                 put(
                     field,
                     name,
                     cast("Number", model.domains.column(field).value_at(row)),
                 )
-        policies = request.forwarding_models
-        if request.controller is not None:
-            policies = (*policies, request.controller.forwarding)
-        if any(
+            elif field == "spf_delay" or request.bgp is not None:
+                put(field, name, None, False)
+        if not any(
             policy.domain == row
             and (policy.routing == "open_r" or policy.options.get("igp") == "open_r")
             for policy in policies
         ):
-            try:
-                from netlab_sim.frontend import open_r_timers
-            except ImportError as error:
-                raise Refused(
-                    (
-                        Refusal(
-                            "missing-sim",
-                            "Install NetLab-Sim to read the Open/R timers",
-                        ),
-                    )
-                ) from error
-            for field, value in open_r_timers(request, row).items():
-                put(field, name, value, _stated(model.domains, row, field))
+            continue
+        open_r = True
+        try:
+            from netlab_sim.frontend import open_r_timers
+
+            timers = open_r_timers(request, row)
+        except (ImportError, Refused):
+            # Report the written facts even if Sim cannot supply defaults.
+            timers = time.open_r_timers(model, row)
+        for field, value in timers.items():
+            put(field, name, value, _stated(model.domains, row, field))
+    if open_r or request.bgp is not None:
+        network = request.network
+        for pos, row in enumerate(map(int, network.link_rows)):
+            name = model.links.identity(row)
+            for sender, column in (
+                (network.a[pos], network.delay.from_a),
+                (network.b[pos], network.delay.from_b),
+            ):
+                known = bool(column.state[pos] == State.STATED)
+                put(
+                    "delay",
+                    f"{name} from {model.nodes.addresses[int(sender)]}",
+                    column.value_at(pos) if known else None,
+                    known,
+                )
     if (controller := request.controller) is not None:
         name = model.domains.addresses[controller.domain]
         put(
@@ -217,6 +266,76 @@ def _times(request: Request) -> tuple[QuestionTime, ...]:
     return tuple(values)
 
 
+def _components(nodes: Sequence[int], edges: Sequence[tuple[int, int]]) -> int:
+    neighbours: dict[int, list[int]] = {node: [] for node in nodes}
+    for a, b in edges:
+        neighbours[a].append(b)
+        neighbours[b].append(a)
+    remaining = set(neighbours)
+    count = 0
+    while remaining:
+        count += 1
+        pending = [remaining.pop()]
+        while pending:
+            for other in neighbours[pending.pop()]:
+                if other in remaining:
+                    remaining.remove(other)
+                    pending.append(other)
+    return count
+
+
+def _open_r_window(request: Request, maxima: Mapping[str, Fraction]) -> Fraction:
+    fault = _fixed_fault(request)
+    assert fault is not None
+    model, network = request.model, request.network
+    failed = TimeCaseResolver(model).resolve((fault,)).failures
+    remaining = case_capacities(model, network, failed.circuits)
+    broken = set(failed.links)
+    broken.update(row for row, capacities in remaining.items() if not any(capacities))
+    down = set(failed.nodes)
+    igp_links = None if request.bgp is None else set(request.bgp.igp_links)
+    nodes = tuple(map(int, network.leaves))
+    leaves = set(nodes)
+    intact, after = [], []
+    reporting = set()
+    for row, a, b in zip(network.link_rows, network.a, network.b, strict=True):
+        if igp_links is not None and row not in igp_links:
+            continue
+        ends = (int(a), int(b))
+        if not leaves.issuperset(ends):
+            continue
+        intact.append(ends)
+        if row in broken or down.intersection(ends):
+            reporting.update(set(ends) - down)
+        else:
+            after.append(ends)
+    if not reporting:
+        return Fraction(0)
+    detection = model.nodes.get_column("detection_time")
+    carrier = (
+        max(
+            (
+                Fraction(cast("Number", detection.value_at(node)))
+                for node in reporting
+                if detection.state[node] == State.STATED
+            ),
+            default=Fraction(0),
+        )
+        if detection is not None
+        else Fraction(0)
+    )
+    # The local port reports the cut even if a peer expires its hold earlier.
+    loss_notice = carrier + maxima["link_down_delay"]
+    spf = maxima.get("spf_delay", Fraction(0))
+    decision = max(spf, maxima.get("debounce_max", Fraction(0))) if spf else spf
+    withdrawal = (
+        maxima.get("route_delete_delay", Fraction(0))
+        if _components(nodes, after) > _components(nodes, intact)
+        else 0
+    )
+    return loss_notice + decision + withdrawal
+
+
 def _default_horizon(request: Request, times: tuple[QuestionTime, ...]) -> int:
     maxima: dict[str, Fraction] = {}
     for fact in times:
@@ -224,49 +343,28 @@ def _default_horizon(request: Request, times: tuple[QuestionTime, ...]) -> int:
             maxima[fact.field] = max(
                 maxima.get(fact.field, Fraction(0)), Fraction(fact.value)
             )
-    delay = request.network.delay
-    known = max(
-        (
-            column.value_at(row)
-            for column in (delay.from_a, delay.from_b)
-            for row, state in enumerate(column.state)
-            if state == State.STATED
-        ),
-        default=0,
+    propagation = max(0, len(request.network.leaves) - 1) * maxima.get("delay", 0)
+    ordinary = sum(
+        maxima.get(field, Fraction(0))
+        for field in (
+            "fib_update_time",
+            "controller_phase",
+            "controller_period",
+            "controller_delay",
+        )
     )
-    propagation = max(0, len(request.model.nodes) - 1) * Fraction(known)
+    if "link_down_delay" in maxima:
+        routing = _open_r_window(request, maxima)
+    else:
+        routing = maxima.get("detection_time", 0) + maxima.get("spf_delay", 0)
+    if (bgp := request.bgp) is not None:
+        as_count = len(set(bgp.asn.values()))
+        if "link_down_delay" in maxima:
+            routing = max(routing, maxima.get("detection_time", 0))
+        routing += max(1, as_count - 1) * bgp.decision_delay
     second = 1000 if request.model.units.effective_time == "ms" else 1
-    return max(second, ceil(2 * (sum(maxima.values()) + propagation)))
-
-
-def _validate_time(request: Request) -> None:
-    if request.network.units.resolution == "auto":
-        _refuse(
-            "not-implemented",
-            "NetLab-Sim needs an explicit units.resolution",
-            request.question,
-        )
-    if len(request.network.routing_domains) > 1:
-        _refuse(
-            "not-implemented",
-            "NetLab-Sim supports one routing domain",
-            request.question,
-        )
-    if request.demands.drawn_scales or request.demands.profiles:
-        _refuse(
-            "not-implemented",
-            "A fixed static case needs constant, undrawn demand",
-            request.question,
-        )
-    if request.controller is not None and any(
-        policy.admission != "none"
-        for policy in (*request.forwarding_models, request.controller.forwarding)
-    ):
-        _refuse(
-            "not-implemented",
-            "NetLab-Sim requires admission: none for meshes",
-            request.question,
-        )
+    quiet = maxima.get("quiet_time", 0)
+    return max(second, ceil(2 * (ordinary + routing + propagation) + quiet))
 
 
 def failure_over_time(
@@ -283,11 +381,11 @@ def failure_over_time(
     `Case.cause_weights`. Every supplied cause takes effect at time zero. If the
     file already asks this question, return its name with no changes.
 
-    The horizon is in the model's time unit. By default use twice the sum of
-    the largest timing fact per field and one traversal of the longest possible
-    simple path at the maximum propagation delay, with a one-second minimum.
-    This sets a finite observation window. The actual run reports convergence.
-    Unsupported requests raise `netlab_model.Refused`.
+    The horizon is in the model's time unit. Its default allows time for
+    propagation, routing, forwarding and any controller, with a one-second
+    minimum. The actual run reports convergence. A missing required SPF delay
+    is marked for the caller to fill in. Use `check_failure_over_time` to check
+    a new question in NetLab-Sim before saving.
     """
     if horizon is not None and (
         type(horizon) not in (int, float, Fraction)
@@ -305,7 +403,10 @@ def failure_over_time(
     question = question.removeprefix("/")
     row = model.questions.row(question)
     table = model.questions
-    if table.column("type").value_at(row) != "placement":
+    if (
+        not _stated(table, row, "type")
+        or table.column("type").value_at(row) != "placement"
+    ):
         _refuse(
             "not-implemented",
             "A time question can follow a computed placement",
@@ -326,42 +427,104 @@ def failure_over_time(
         document.setdefault("questions", {}),
         document.setdefault("failures", {}),
     )
-    wanted = tuple(map(int, table.relation("demands").targets_at(row)))
-    demand_names = model.demands.address(wanted)
-    failure_name = _free_name(failures, f"{question}-case")
-    question_name = _free_name(questions, f"{question}-over-time")
-    members = [_one_failure(cause, model) for cause in causes]
+    selection = table.relation("demands")
+    wanted = set(map(int, selection.targets_at(row)))
+    original = _entry(questions, "questions", question)
+    places = int(selection.places[row])
+    written = selection.pool[places] if places >= 0 else ()
+    demands: Any = original.get("demands")
+    if len(written) == 1:
+        path = model.place(written[0]).key_path
+        authored: Any = document
+        try:
+            for key in path:
+                authored = authored[key.position if isinstance(key, Index) else key]
+        except (KeyError, TypeError, IndexError):
+            pass
+        else:
+            if path and path[-1] == "demands":
+                demands = authored
+    if demands is None:
+        _refuse(
+            "invalid-question", "Cannot copy the written demand selection", question
+        )
+    prefix = question.replace("/", "-")
+    failure_name = _free_name(failures, f"{prefix}-case")
+    question_name = _free_name(questions, f"{prefix}-over-time")
+    members = []
+    for cause in causes:
+        member = _one_failure(cause, model)
+        if member not in members:
+            members.append(member)
     failure = {"modes": [{"weight": 1, "failures": members}]}
+    written_horizon = None if horizon is None else _plain_number(horizon)
     timed = {
         "type": "loss_over_time",
-        "demands": demand_names,
+        "demands": demands,
         "failures": failure_name,
-        "horizon": horizon if horizon is not None else 1,
+        "horizon": written_horizon if written_horizon is not None else 1,
     }
     failures[failure_name], questions[question_name] = failure, timed
+    spf_changes: list[Change] = []
+    for domain in resolved_network(model).routing_domains:
+        domain_row = domain.row
+        if _stated(model.domains, domain_row, "spf_delay"):
+            continue
+        name = model.domains.addresses[domain_row]
+        original_domain = _entry(document["domains"], "domains", name)
+        forwarding = (
+            cast(Mapping, model.domains.column("forwarding").value_at(domain_row))
+            if _stated(model.domains, domain_row, "forwarding")
+            else {}
+        )
+        if forwarding.get("routing") == "bgp" and not forwarding.get("igp"):
+            continue
+        original_domain["spf_delay"] = 0
+        spf_changes.append(Change("domains", name, "changed", field="spf_delay"))
     prepared = ask(build_model(document), question_name)
-    _validate_time(prepared)
+    assert prepared.time is not None
+    if prepared.demands.drawn_scales or prepared.demands.profiles:
+        _refuse(
+            "not-implemented",
+            "A fixed static case needs constant, undrawn demand",
+            question,
+        )
+    if set(map(int, prepared.demands.rows)) != wanted:
+        _refuse(
+            "invalid-question",
+            "The written demand selection did not give the same demands",
+            question,
+        )
     expected = _failure_key(prepared)
     if not expected or len(expected) != len(members):
         _refuse(
             "ambiguous-failure",
             "The supplied elements do not identify one exact set of failures",
         )
+    missing_spf = {change.address for change in spf_changes}
+    # Model binds the SPF timer when asking an Open/R question. Use the same
+    # temporary defaults to recognize a written question with a missing timer.
+    lookup = prepared.model if missing_spf else model
     for other in table.addresses:
-        if table.column("type").value_at(table.row(other)) != "loss_over_time":
+        other_row = table.row(other)
+        if (
+            not _stated(table, other_row, "type")
+            or table.column("type").value_at(other_row) != "loss_over_time"
+        ):
             continue
         try:
-            old = ask(model, other)
+            old = ask(lookup, other)
         except Refused:
             continue
         assert old.time is not None
         if (
-            set(map(int, old.demands.rows)) == set(wanted)
+            set(map(int, old.demands.rows)) == wanted
             and _failure_key(old) == expected
-            and (horizon is None or old.time.horizon == horizon)
+            and (horizon is None or old.time.horizon == prepared.time.horizon)
         ):
-            _validate_time(old)
-            times = _times(old)
+            if old.demands.drawn_scales or old.demands.profiles:
+                continue
+            times = _times(old, missing_spf=missing_spf)
             return TimeQuestion(
                 other,
                 True,
@@ -369,20 +532,24 @@ def failure_over_time(
                 (
                     *times,
                     QuestionTime(
-                        "horizon", other, old.time.horizon, old.time.unit, True
+                        "horizon",
+                        other,
+                        _plain_number(old.time.horizon),
+                        old.time.unit,
+                        True,
                     ),
                 ),
             )
 
-    times = _times(prepared)
+    times = _times(prepared, missing_spf=missing_spf)
     if horizon is None:
         # An absent propagation reading contributes no estimate. Ask uses the
         # model's own delay checks when the selected routing protocol needs it.
         timed["horizon"] = _default_horizon(prepared, times)
-        ask(build_model(document), question_name)
     changes = (
         Change("failures", failure_name, "added", after=failure),
         Change("questions", question_name, "added", after=timed),
+        *spf_changes,
     )
     return TimeQuestion(
         question_name,
@@ -399,3 +566,46 @@ def failure_over_time(
             ),
         ),
     )
+
+
+def check_failure_over_time(model: Model, proposal: TimeQuestion) -> None:
+    """Check a new proposal in NetLab-Sim, including transient forwarding.
+
+    Pass the model used to make the proposal. A required SPF delay left
+    blank uses zero only during this check. Once the person fills it in,
+    prepare and check the proposal against the edited draft before saving.
+    Existing questions are ready to run and need no check here. A simulator
+    refusal is raised as `netlab_model.Refused`. The actual run reports
+    whether forwarding settled within the horizon.
+    """
+    if proposal.exists:
+        return
+    try:
+        from netlab_sim.frontend import check_request
+    except ImportError as error:
+        raise Refused(
+            (
+                Refusal(
+                    "missing-sim", "Install NetLab-Sim with `pip install 'netlab[sim]'`"
+                ),
+            )
+        ) from error
+
+    document: dict = model_document(model)
+    for edit in proposal.changes:
+        section = document.setdefault(edit.kind, {})
+        if edit.field is None:
+            if edit.address in section:
+                _refuse(
+                    "invalid-question",
+                    "Prepare new changes for the edited model",
+                    edit.address,
+                )
+            section[edit.address] = edit.after
+        else:
+            _entry(section, edit.kind, edit.address)[edit.field] = (
+                0 if edit.after is None else edit.after
+            )
+    request = ask(build_model(document), proposal.question)
+    controller = _make_controller(request) if request.controller is not None else None
+    check_request(request, controller=controller)

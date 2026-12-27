@@ -1,11 +1,13 @@
 """One fixed time failure has the same settled delivery as its static case."""
 
+import json
+from dataclasses import asdict
 from fractions import Fraction
 
 import pytest
 from netlab_model import Refused, ask, build_model, model_document
 
-from netlab import TimeSelection, failure_over_time, run
+from netlab import TimeSelection, check_failure_over_time, failure_over_time, run
 
 
 def _network(kind):
@@ -58,10 +60,16 @@ def _network(kind):
 
 
 def _apply(model, proposed):
-    document = model_document(model)
+    document: dict = model_document(model)
     for edit in proposed.changes:
-        assert edit.status == "added"
-        document.setdefault(edit.kind, {})[edit.address] = edit.after
+        table = document.setdefault(edit.kind, {})
+        *groups, name = edit.address.split("/")
+        for group in groups:
+            table = table[group][edit.kind]
+        if edit.field is None:
+            table[name] = edit.after
+        else:
+            table[name][edit.field] = edit.after
     return build_model(document)
 
 
@@ -125,10 +133,8 @@ def test_distinct_failure_gets_a_distinct_question_and_existing_names_are_kept()
     updated = _apply(model, first)
     second = failure_over_time(updated, "fit", another, horizon=30)
     assert second.question != first.question
-    assert (
-        model_document(_apply(updated, second))["questions"][first.question]
-        == first.changes[-1].after
-    )
+    document: dict = model_document(_apply(updated, second))
+    assert document["questions"][first.question] == first.changes[-1].after
 
 
 def test_short_horizon_reports_unsettled_forwarding():
@@ -136,12 +142,30 @@ def test_short_horizon_reports_unsettled_forwarding():
     causes = ({"effect": "down", "element": {"link": "ab"}},)
     proposal = failure_over_time(model, "fit", causes, horizon=1)
     assert proposal.times[-1].value == 1 and proposal.times[-1].stated
-    result = run(_apply(model, proposal), names=proposal.question)[proposal.question]
+    edited = _apply(model, proposal)
+    repeated = failure_over_time(edited, "fit", causes)
+    assert repeated.exists and repeated.changes == ()
+    assert repeated.times[-1].value == 1
+    result = run(edited, names=proposal.question)[proposal.question]
     (fault,) = [
         row for study in result.time_studies for row in study.runs if not row.control
     ]
     assert fault.status == "deadline_exceeded"
     assert fault.convergence is None
+
+
+@pytest.mark.parametrize("horizon", [0.3, Fraction(3, 10)])
+def test_existing_question_matches_the_same_decimal_horizon(horizon):
+    model = build_model(_network("link"))
+    causes = ({"effect": "down", "element": {"link": "ab"}},)
+    proposal = failure_over_time(model, "fit", causes, horizon=horizon)
+    edited = _apply(model, proposal)
+    repeated = failure_over_time(edited, "fit", causes, horizon=horizon)
+    assert repeated.exists and repeated.question == proposal.question
+    assert repeated.times[-1].value == 0.3
+    assert not failure_over_time(
+        edited, "fit", causes, horizon=0.30000000000000004
+    ).exists
 
 
 def test_optional_delays_do_not_prevent_a_shortest_paths_question():
@@ -164,12 +188,62 @@ def test_open_r_timers_distinguish_written_values_from_defaults():
     times = {time.field: time for time in proposal.times if time.target == "net"}
     assert times["hold_time"].value == 30_000 and not times["hold_time"].stated
     assert times["hello_time"].value == 25_000 and times["hello_time"].stated
-    assert proposal.times[-1].value > times["hold_time"].value
+    assert proposal.times[-1].value == 1000
     result = run(_apply(model, proposal), names=proposal.question)[proposal.question]
     (fault,) = [
         row for study in result.time_studies for row in study.runs if not row.control
     ]
     assert fault.status == "converged"
+
+
+def test_invalid_open_r_timers_are_refused_in_the_check():
+    raw = _network("link")
+    domain = raw["domains"]["net"]
+    domain["forwarding"]["routing"] = "open_r"
+    domain.update(hello_time=1, link_down_delay=2)
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "ab"}},)
+    proposal = failure_over_time(model, "fit", causes)
+    assert any(
+        fact.field == "hello_time" and fact.value == 1 for fact in proposal.times
+    )
+    with pytest.raises(Refused, match="fastinit_hello_time"):
+        check_failure_over_time(model, proposal)
+
+
+def test_bgp_horizon_allows_decisions_at_successive_as_hops():
+    routers = [f"R{i}" for i in range(9)]
+    raw = _network("link")
+    raw["units"]["time"] = "s"
+    raw["network"]["nodes"] = {
+        node: {"asn": 65000 + i, "local_repair": False}
+        for i, node in enumerate(routers)
+    }
+    raw["network"]["links"] = {
+        f"l{i}": {"ends": [a, b], "delay": 1, "capacity": 10}
+        for i, (a, b) in enumerate(
+            zip(routers, [*routers[1:], routers[0]], strict=True)
+        )
+    }
+    raw["rules"][0]["set"] = {"detection_time": 1, "fib_update_time": 0}
+    domain = raw["domains"]["net"]
+    domain["spf_delay"] = 0
+    domain["decision_delay"] = 30
+    domain["forwarding"].update(routing="bgp", igp="shortest_paths", multipath=False)
+    raw["demands"] = {"d": {"source": "R1", "destination": "R8", "rate": 6}}
+    raw["failures"]["cut"]["links"] = "l8"
+    raw.pop("physical")
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "l8"}},)
+    proposal = failure_over_time(model, "fit", causes)
+    horizon = proposal.times[-1].value
+    assert horizon is not None and horizon > 8 * 30
+    result = run(_apply(model, proposal), names=proposal.question)[proposal.question]
+    (fault,) = [
+        row for study in result.time_studies for row in study.runs if not row.control
+    ]
+    assert fault.status == "converged"
+    assert fault.convergence is not None and fault.convergence.amount > 78
 
 
 def test_refuses_a_placement_scale_and_unresolved_effects():
@@ -185,7 +259,162 @@ def test_refuses_a_placement_scale_and_unresolved_effects():
         failure_over_time(
             model, "fit", ({"effect": "down", "element": {"link": "missing"}},)
         )
+    directional = failure_over_time(
+        model, "fit", ({"effect": "down", "element": {"link": "ab", "from": "A"}},)
+    )
     with pytest.raises(Refused, match="directional down"):
-        failure_over_time(
-            model, "fit", ({"effect": "down", "element": {"link": "ab", "from": "A"}},)
+        check_failure_over_time(model, directional)
+
+
+@pytest.mark.parametrize("selector", [["d", "untouched"], "**"])
+def test_grouped_question_preserves_selection_and_deduplicates_simultaneous_causes(
+    selector,
+):
+    raw = _network("link")
+    original = raw["questions"]["fit"]
+    raw["questions"] = {"g": {"questions": {"fit": {**original, "demands": selector}}}}
+    raw["failures"]["cut"] = {
+        "modes": [
+            {
+                "weight": 1,
+                "failures": [{"links": "ab"}, {"links": ["ab", "ax"], "any": "all"}],
+            }
+        ]
+    }
+    model = build_model(raw)
+    case = next(row for row in run(model, names="g/fit")["g/fit"].cases if row.causes)
+    assert len(case.causes) == 3
+    proposal = failure_over_time(model, "g/fit", case.causes)
+    edited = _apply(model, proposal)
+    document: dict = model_document(edited)
+    assert document["questions"][proposal.question]["demands"] == selector
+    request = ask(edited, proposal.question)
+    (fault,) = [
+        one.initial
+        for study in request.studies
+        for one in study.time_runs
+        if not one.control
+    ]
+    assert len(fault.causes) == 2
+    assert failure_over_time(edited, "/g/fit", case.causes).exists
+
+
+def test_proposes_missing_spf_and_uses_plain_document_values(monkeypatch):
+    observed = []
+
+    def collect(request, *, controller):
+        assert controller is None
+        observed.append(
+            request.time.spf_delay(request.model, request.model.domains.row("net"))
         )
+
+    monkeypatch.setattr("netlab_sim.frontend.check_request", collect)
+    raw = _network("link")
+    del raw["domains"]["net"]["spf_delay"]
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "ab"}},)
+    proposal = failure_over_time(model, "fit", causes, horizon=Fraction(3, 2))
+    (spf,) = [fact for fact in proposal.times if fact.field == "spf_delay"]
+    assert spf.value is None and not spf.stated and spf.required
+    assert proposal.changes[-1].field == "spf_delay"
+    assert proposal.changes[-1].after is None
+    json.dumps(asdict(proposal))
+    assert observed == []
+    check_failure_over_time(model, proposal)
+    assert observed == [0]
+    document: dict = model_document(model)
+    assert "spf_delay" not in document["domains"]["net"]
+    raw["domains"]["net"]["spf_delay"] = 50
+    filled = build_model(raw)
+    proposal = failure_over_time(filled, "fit", causes, horizon=Fraction(3, 2))
+    (spf,) = [fact for fact in proposal.times if fact.field == "spf_delay"]
+    assert spf.value == 50 and spf.stated and not spf.required
+    check_failure_over_time(filled, proposal)
+    edited = _apply(filled, proposal)
+    repeated = failure_over_time(edited, "fit", causes)
+    assert repeated.exists and repeated.changes == ()
+    assert repeated.times[-1].value == 1.5
+    check_failure_over_time(edited, repeated)
+    assert observed == [0, 50]
+
+
+@pytest.mark.parametrize("routing", ["shortest_paths", "open_r"])
+def test_existing_question_reports_a_required_missing_spf(routing):
+    raw = _network("link")
+    domain = raw["domains"]["net"]
+    domain["forwarding"]["routing"] = routing
+    del domain["spf_delay"]
+    raw["questions"]["timed"] = {
+        "type": "loss_over_time",
+        "demands": "d",
+        "failures": "cut",
+        "horizon": 500,
+    }
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "ab"}},)
+    proposal = failure_over_time(model, "fit", causes)
+    assert proposal.exists and proposal.question == "timed" and proposal.changes == ()
+    (spf,) = [fact for fact in proposal.times if fact.field == "spf_delay"]
+    assert spf.value is None and not spf.stated and spf.required
+
+
+def test_copies_the_demand_selection_written_in_a_rule():
+    raw = _network("link")
+    del raw["questions"]["fit"]["demands"]
+    selector = {"match": {"source": "A"}}
+    raw["rules"].append({"questions": "fit", "set": {"demands": selector}})
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "ab"}},)
+    proposal = failure_over_time(model, "fit", causes)
+    document: dict = model_document(_apply(model, proposal))
+    assert document["questions"][proposal.question]["demands"] == selector
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("capacity", "capacity"),
+        ("combine", "mode: pairwise"),
+        ("controlled", "admission: controlled"),
+        ("repair", "local_repair"),
+    ],
+)
+def test_simulators_refusal_is_returned_by_the_separate_check(defect, message):
+    raw = _network("link")
+    if defect == "capacity":
+        raw["network"]["links"]["ax"]["capacity"] = {"A": 8, "X": 4}
+    elif defect == "combine":
+        raw["demands"]["d"].update(source=["A", "X"], mode="combine")
+    elif defect == "controlled":
+        raw["demands"]["d"]["rate"] = 9
+        raw["domains"]["net"]["forwarding"]["admission"] = "controlled"
+    else:
+        raw["network"]["links"]["ab"]["metric"] = 2
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "ab"}},)
+    proposal = failure_over_time(model, "fit", causes)
+    with pytest.raises(Refused, match=message):
+        check_failure_over_time(model, proposal)
+
+
+def test_separate_check_still_checks_the_healthy_control():
+    raw = _network("link")
+    raw["rules"][0]["set"] = {
+        "detection_time": 0,
+        "fib_update_time": 0,
+        "local_repair": False,
+    }
+    domain = raw["domains"]["net"]
+    domain["spf_delay"] = 0
+    domain["forwarding"].update(
+        allocation="weighted",
+        edge_weights="v",
+        weights={"v": {"entries": [{"router": "A", "link": "ax", "value": 1}]}},
+    )
+    model = build_model(raw)
+    causes = ({"effect": "down", "element": {"link": "ab"}},)
+    proposal = failure_over_time(model, "fit", causes)
+    with pytest.raises(
+        Refused, match="has weights but none for its next hop 'ab' at 0 ms"
+    ):
+        check_failure_over_time(model, proposal)
