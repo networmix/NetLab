@@ -8,7 +8,7 @@ export const text = {
   taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", copies: "Copies",
   actions: { undo: "Undo", redo: "Redo", save: "Save" },
   save: { title: "Save the model", copy: "Save a copy", name: "File name", first: "model.yaml", form: "End the name with .yaml.", folder: "Open a project folder to save the model." },
-  bar: { source: "YAML", map: "Map", diagram: "Diagram", variant: "Variant" },
+  bar: { source: "YAML", map: "Map", diagram: "Diagram", settings: "Settings", variant: "Variant" },
   status: { nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: n => `After step ${n}`, before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}` },
   find: { any: "Find by name", place: "Find a city, airport or node", node: "Name of a node", show: "Show", nothing: "Nothing found", airport: (code, city, area) => `${code}: ${city}, ${area}`, city: (name, area) => `${name}, ${area}` },
   paste: {
@@ -55,6 +55,7 @@ export const text = {
     tips: { libraries: "Files with blueprints and equipment that this model uses.", results: "Files with forwarding tables that this model uses." },
     with: names => `With ${names}`, gone: name => `${name} is not in the folder of this model.`,
   },
+  settings: { none: "None", values: "Values", runs: "Runs", baseline: "Compare with", empty: "This model has no settings yet." },
   warnings: { title: "To check", count: n => `To check: ${n}`, tip: "Settings that NetLab takes but that look like a slip." },
   changes: {
     title: "Changes", tip: "What differs from the saved file.", none: "The model is the same.", fresh: "The saved file does not have this variant.", more: n => `and ${n.toLocaleString("en-US")} more`, unset: "not set",
