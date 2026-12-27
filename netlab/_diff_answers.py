@@ -337,17 +337,17 @@ def timed_largest(rows: Iterable[Failure]) -> Object:
             f"{moment}.lost_share",
             [getattr(timed, f"loss_{name}") for timed in failed],
         )
-    _largest(
-        metrics,
-        "convergence",
-        [
-            PartReading(None, timed.unsettled)
-            if timed.settled is None
-            else PartReading(Quantity(timed.settled, run.time_unit))
-            for timed in failed
-        ],
-    )
+    _largest(metrics, "convergence", [timed.convergence for timed in failed])
     return metrics
+
+
+def _convergence(name: str, runs: Iterable[Followed]) -> Object:
+    """The longest time from an event until the routes were at rest.
+
+    It is null if no run knows it, and left out if no route changed in any of them.
+    """
+    found = combine_readings("largest", (one.convergence for one in runs))
+    return {name: _bounded(found)} if found.total else {}
 
 
 def _timed_cases(
@@ -402,7 +402,7 @@ def _timed_cases(
                 for name, moment in _MOMENTS.items()
                 for each, value in view(one.timed, name, moment).items()
             },
-            "convergence": json_value(run.convergence),
+            **_convergence("convergence", [one.timed]),
         }
 
 
@@ -775,19 +775,15 @@ def _question(
             loss = combine_readings(
                 "largest", [PartReading(r.lost, r.gap) for r in runs]
             )
-            stable = [
-                PartReading(r.convergence)
-                if r.convergence is not None
-                else PartReading(None, r.gap or ReadingGap("not_reached"))
-                for r in runs
-            ]
+            listed = lists.get(index)
+            rows = [] if listed is None else list(listed.failures)
+            followed = [one.timed for one in rows if one.timed and one.timed.run.weight]
             entry["metrics"] = {
                 "worst.loss": _bounded(loss),
                 "mean.loss": json_value(timed.weighted_loss),
-                "largest.convergence": _bounded(combine_readings("largest", stable)),
+                **_convergence("largest.convergence", followed),
             }
-            if unknown is None and (listed := lists.get(index)) is not None:
-                rows = list(listed.failures)
+            if unknown is None and rows:
                 entry["metrics"] = timed_largest(rows) | entry["metrics"]
                 _timed_cases(entry, rows, timed, demand)
             if entry["details"]["complete"]:

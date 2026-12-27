@@ -1542,11 +1542,14 @@ a case is not a result.
 
 A `placement` has the largest reading over its failures as `largest.lost_share`,
 `largest.excused`, `largest.path_stretch` and, if nothing is lost and the loads were
-kept, `largest.utilization`. A `loss_over_time` question has `largest.during.lost_share`,
-the greatest loss at any moment while routes change, and `largest.end.lost_share`, that
-at the end of the runs whose routes came to rest. Its `cases` are the runs with one
-failure from start to end. They are matched by what fails, or by the number of the draw
-if the demand is drawn. A run is left out if another one of the question fails the same.
+kept, `largest.utilization`. A `loss_over_time` question has
+`largest.during.lost_share`, the greatest loss at any moment while routes change, and
+`largest.end.lost_share`, that at the end of the runs whose routes came to rest.
+`largest.convergence` is the longest time from an event until the last change of a route
+that it caused, and a run in which no route changed has none. With several events in a
+run it needs `recovery` in the record. Its `cases` are the runs with one failure from
+start to end. They are matched by what fails, or by the number of the draw if the demand
+is drawn. A run is left out if another one of the question fails the same.
 
 Two files that you name are compared whatever they are called. If you have both runs
 open, `netlab.views.compared_failures(before, after)` puts the same readings at the

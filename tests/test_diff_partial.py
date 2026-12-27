@@ -25,6 +25,7 @@ def publish(
     rate=10,
     delivery=True,
     outages=(),
+    recovery=False,
 ):
     """Run one failure that is over at once and one that takes longer."""
     from netlab_sim import frontend
@@ -47,7 +48,7 @@ def publish(
         source,
         folder / f"{name}.run.json",
         workers=1,
-        time_outputs=TimeSelection(delivery=delivery),
+        time_outputs=TimeSelection(delivery=delivery, recovery=recovery),
     )
     with monkeypatch.context() as patch:
         if budget is not None:
@@ -151,11 +152,14 @@ def test_a_case_without_a_difference_is_not_counted(tmp_path, monkeypatch):
         ]
         for study, answer in answers.items()
     }
-    # Only the failure of the node without links is over at once.
-    assert (given["all"], given["node"], sum(given["each"])) == ([False], [False], 1)
+    assert not any(map(any, given.values()))
     for study, answer in answers.items():
-        counts = {"known": sum(given[study]), "total": len(given[study])}
+        counts = {"known": 0, "total": len(given[study])}
         assert answer["compared_cases"] == counts
+    # A difference of 0 is one.
+    whole = publish(tmp_path, "whole", monkeypatch)
+    answers, _ = compared(whole, whole)
+    assert answers["each"]["compared_cases"] == {"known": 2, "total": 2}
 
 
 def test_the_schedule_is_the_declared_one(tmp_path, monkeypatch):
@@ -173,3 +177,45 @@ def test_the_schedule_is_the_declared_one(tmp_path, monkeypatch):
     answers, _ = compared(whole, moved)
     reasons = {answer["reason"] for answer in answers.values()}
     assert reasons == {"different outage schedules"}
+
+
+def test_convergence_counts_from_the_event(tmp_path, monkeypatch):
+    # Routes change after 0, 200 and 400 ms, and come to rest 50 ms later each time.
+    outages = [{"failures": "node", "start": 200, "end": 400}]
+    run = publish(
+        tmp_path, "run", monkeypatch, horizon=600, outages=outages, recovery=True
+    )
+    # The runs stop after the first change, so a later one can take longer.
+    stopped = publish(
+        tmp_path,
+        "stopped",
+        monkeypatch,
+        budget=9,
+        horizon=600,
+        outages=outages,
+        recovery=True,
+    )
+    assert netlab.read_run(run)["timed"].time_studies[0].largest_convergence.amount > 50
+    answers, text = compared(run, stopped)
+    reading = answers["all"]["metrics"]["largest.convergence"]
+    assert (reading["before"]["exact"], reading["before"].get("bound")) == (
+        "50/1",
+        None,
+    )
+    assert (reading["after"]["exact"], reading["after"]["bound"]) == (
+        "50/1",
+        "at_least",
+    )
+    assert "largest.convergence  50 ms → at least 50 ms" in text
+
+
+def test_a_failure_that_changes_no_route_has_no_convergence(tmp_path, monkeypatch):
+    run = publish(tmp_path, "run", monkeypatch)
+    answers, _ = compared(run, run)
+    found = {
+        str(case["causes"]): case["metrics"].get("convergence")
+        for case in answers["each"]["cases"]
+    }
+    (with_routes,) = [one for key, one in found.items() if "'B'" in key]
+    (without,) = [one for key, one in found.items() if "'E'" in key]
+    assert with_routes["delta"]["exact"] == "0/1" and without is None
