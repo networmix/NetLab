@@ -23,6 +23,7 @@ import { quantityText } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "./panels.js";
 import { createFinder } from "./finder.js";
+import { addresses, namesOf, tipOf } from "./names.js";
 import { isCable, nodesAt, readNodeGroup, readWireGroup, sharedName, wireAddress } from "./objects.js";
 import { caseName, caseWord, causeName, failureName } from "../results/page.js";
 import { text as resultsText } from "../results/text.js";
@@ -53,11 +54,12 @@ const back = state => state.above ? readAddress(state.above) : null;
 
 /** What stays chosen on the way to the next failure. */
 const kept = ["above", "tab", "layer", "hide", "stacked", ...object, "demand", "demand_part", "whole_demand", "find", "all"];
-const nameOf = causes => causes.map(causeName).join(" + ");
+const nameOf = (causes, names) => causes.map(one => causeName(names.cause(one))).join(" + ");
+const withNames = (row, names) => ({ ...row, causes: row.causes.map(names.cause) });
 /** The name of an event in a draw of the demand has the number of the draw. */
 const inDraw = ({ draw }, name) => draw && draw.number !== null ? resultsText.draw.both(draw.number, name) : name;
 /** What changes in a part of a run with several events, in the order of time. */
-const eventsOf = (course, unit) => course.events.map(one => [nameOf([one]), text.changes[one.event]].filter(Boolean).join(" ")).join(", ") || text.event(time(course.start, unit));
+const eventsOf = (course, unit, names) => course.events.map(one => [nameOf([one], names), text.changes[one.event]].filter(Boolean).join(" ")).join(", ") || text.event(time(course.start, unit));
 /** What the address says about the failure, as numbers. */
 const asks = state => ({ question: state.question, study: Number(state.study ?? 0), ...state.run !== undefined ? { run: Number(state.run) } : state.case !== undefined ? { case: Number(state.case) } : {} });
 /** Which failure an address means. What the page shows and what it does belong to one of them. */
@@ -159,7 +161,8 @@ export function mount(host, app) {
     const { row, rank, failures, previous, next, is_healthy: healthy } = known.failure;
     const to = one => app.href("case", { record: app.state.record, ...place(one), ...Object.fromEntries(kept.map(name => [name, app.state[name]])) });
     const go = (one, sign, label) => one ? element("a", { class: "go", href: to(one), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
-    const title = element("h1", {}, known.failure.time?.part ? inDraw(row, eventsOf(known.failure.time, known.failure.units.time)) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : known.failure.scale ? resultsText.scale(quantityText(known.failure.scale.factor, "ratio"), known.failure.scale.fit) : healthy || !row.causes.length ? caseName(row) : text.title(caseName(row), row.cause_sets ? 1 : row.causes.length));
+    const said = names => known.failure.time?.part ? inDraw(row, eventsOf(known.failure.time, known.failure.units.time, names)) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : known.failure.scale ? resultsText.scale(quantityText(known.failure.scale.factor, "ratio"), known.failure.scale.fit) : healthy || !row.causes.length ? caseName(withNames(row, names)) : text.title(caseName(withNames(row, names)), row.cause_sets ? 1 : row.causes.length);
+    const title = element("h1", { title: tipOf(said(addresses), said(known.names ?? addresses)) }, said(known.names ?? addresses));
     const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const above = back(app.state) ?? results();
     const { weight, same_loss: same, demand_factors: factors, limits } = known.failure, one = caseWord(known.failure.kind), counts = [
@@ -196,10 +199,14 @@ export function mount(host, app) {
   function follow() {
     const { key } = known, still = () => key === failureKey(app.state);
     if (!still()) return null;
-    const { row, asked_set: one } = known.failure, title = one ? text.simulate.one(failureName({ ...row, cause_sets: [one] }), row.cause_sets.length) : failureName(row);
+    const { row, asked_set: one } = known.failure, called = withNames(row, known.names ?? addresses), title = one ? text.simulate.one(failureName({ ...called, cause_sets: [one] }), row.cause_sets.length) : failureName(called);
     return simulate(app, { ...known.failure, still }, `${text.simulate.run}: ${title}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
   }
-  const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: course ? text.at(text.flow(one.from, one.to), text.when.after.toLowerCase()) : text.flow(one.from, one.to) }) : "";
+  const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: fullestName(one, course) }) : "";
+  function fullestName({ from, to }, course) {
+    const { node } = known.names ?? addresses, said = text.flow(node(from), node(to)), below = course ? text.at(said, text.when.after.toLowerCase()) : said, title = tipOf(text.flow(from, to), said);
+    return title ? element("span", { title }, below) : below;
+  }
 
   /** All events of a run with several, and the placement with the elements that are down in this part of it. */
   function history() {
@@ -232,9 +239,9 @@ export function mount(host, app) {
   function panel(state, now) {
     const { failure, moment, network } = known, tab = chosenTab(partsOf(failure), state);
     const group = readNodeGroup(state.node_group), names = group ?? (state.place && network ? nodesAt(network, state.place) : null);
-    const collection = names && { name: group ? sharedName(group) ?? text.objects.group : state.place, nodes: names,
+    const collection = names && { name: group ? sharedName(group) ?? text.objects.group : state.place, place: !group, nodes: names,
       enter: map ? () => map.open(placeOf(map.index, { kind: "nodes", address: names })) : null };
-    const all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
+    const all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, names: known.names, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
     const address = readWireKey(state.wire), key = address && wireKey(address);
     const chosen = identity => key === wireKey(identity);
     const details = known.details, wire = address && details?.wires.find(one => chosen(one.identity));
@@ -244,7 +251,7 @@ export function mount(host, app) {
         ...!state.node && state.place && !collection ? [element("p", { class: "note", role: "status" }, text.placeNeedsMap(state.place))] : [],
         ...nodesPanel({ ...all, collection }),
       ],
-      links: () => linksPanel({ ...all, network: details, chosen, wire, wireGroup: readWireGroup(state.wire_group), cable: state.cable, inventory: known.inventory, detailError: address || state.cable ? known.detailError ?? known.detailTooLarge : null, either: failure.row.cause_sets && failureName(failure.row), compute: () => app.move({ loads: 1 }) }),
+      links: () => linksPanel({ ...all, network: details, chosen, wire, wireGroup: readWireGroup(state.wire_group), cable: state.cable, inventory: known.inventory, detailError: address || state.cable ? known.detailError ?? known.detailTooLarge : null, either: failure.row.cause_sets && failureName(withNames(failure.row, known.names ?? addresses)), compute: () => app.move({ loads: 1 }) }),
     };
     return panels[tab]();
   }
@@ -426,13 +433,14 @@ export function mount(host, app) {
     if (!map && !known.mapError) {
       try {
         const network = recordNetworkOf(await visit(ask("record_map")));
+        known.names = namesOf(network);
         known.network = {
           nodes: network.nodes.map(one => ({ address: one.id, site: one.place, is_leaf: true })),
           wires: network.links.map(one => ({ identity: one.wire })),
           physical: [...network.places.map(one => ({ address: one.id, ends: null, segments: [] })),
             ...network.cables.map(one => ({ address: one.id, ends: one.ends, segments: one.segments }))],
         };
-        finder = createFinder({ network: known.network, choose: move, demands: (query, limit) => shown.request("/screens/record", { id: known.id, revision: known.revision, view: "failure_demands", ...asks(app.state), query, limit }) });
+        finder = createFinder({ network: known.network, names: known.names, choose: move, demands: (query, limit) => shown.request("/screens/record", { id: known.id, revision: known.revision, view: "failure_demands", ...asks(app.state), query, limit }) });
         map = createMap(element("div", {}), { network,
           drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
           const next = { layer: color === null ? "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
@@ -443,9 +451,8 @@ export function mount(host, app) {
         if (error.code === "too_large") known.mapError = text.mapTooLarge;
         else scene.mapRoom.replaceChildren(mapNotice(error.message));
       }
-      if (map && (tab === "loss" || tab === "nodes" && (state.place || state.node_group))) {
-        keepFocus(host, () => scene.panel.replaceChildren(...panel(state, now)));
-      }
+      // The names of the places and the links of the parts come with the map.
+      if (map) draw(state, now);
     }
     drawMap(state);
     if (tab === "links") {

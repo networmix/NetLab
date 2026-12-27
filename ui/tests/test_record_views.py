@@ -13,6 +13,7 @@ import netlab_ui.workspace as workspace_module
 from netlab import ModelJob, read_run, run_jobs, write_plan
 from netlab.study_file import read_study_file
 from netlab_ui._changes import model_changes
+from netlab_ui._drawing import drawing
 from netlab_ui._inspection import _render
 from netlab_ui._project_files import digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
@@ -104,6 +105,62 @@ def test_the_views_of_a_record(workspace):
     assert failure["source"].keys() == {"id", "row"}
     moment = {**named, "view": "failure_moment", "at": "after"}
     assert workspace.screen_record(moment)["down"]["wires"] == [["one", "A", "B"]]
+
+
+def test_the_map_of_a_record_has_the_names_of_its_cities(tmp_path):
+    places = {
+        "metro-1": {"attrs": {"lat": 40, "lon": -74, "name": "Two--Rivers, NY"}},
+        "junction-1": {"attrs": {"lat": 41, "lon": -75}},
+        "metro-2": {"attrs": {"lat": 42, "lon": -76, "name": 5}},
+    }
+    names = {"metro-1": "Two--Rivers, NY", "junction-1": None, "metro-2": None}
+    model = _MODEL | {"physical": places}
+    drawn = drawing(build_model(model))["physical"]
+    assert {item["address"]: item["name"] for item in drawn} == names
+    job = ModelJob("r", model, tmp_path / "r.run.json")
+    assert run_jobs((job,))["r"].status == "completed"
+    with closing(open_workspace(tmp_path)) as workspace:
+        view = workspace.screen_record({"id": _file(workspace), "view": "record_map"})
+    assert {view["names"][row[0]]: row[3] for row in view["places"]} == names
+    called = [
+        [*map(view["names"].__getitem__, row[:2]), row[2]]
+        for row in view["place_names"]
+    ]
+    assert called == [["metro-1", "metro-1", "Two–Rivers, NY"]]
+    assert view["node_names"] == []
+
+
+@pytest.mark.parametrize("typed", ["metro-1", "Two–Rivers, NY: pop[1]", "two--rivers"])
+def test_a_node_a_link_and_a_demand_are_found_by_the_name_of_their_place(
+    tmp_path, typed
+):
+    places = {
+        name: {"attrs": {"lat": 40, "lon": -74, "name": title}}
+        for name, title in {"metro-1": "Two--Rivers, NY", "metro-2": "Hill"}.items()
+    }
+    pop = {"count": 1}
+    groups = {
+        name: {"nodes": {"pop": {**pop, "location": f"/{name}"}}} for name in places
+    }
+    demand = {"source": "metro-1/pop", "destination": "metro-2/pop", "rate": 1}
+    network = {
+        "nodes": groups,
+        "links": {"up": {"ends": ["metro-1/pop", "metro-2/pop"], "capacity": 5}},
+    }
+    model = _MODEL | {"physical": places, "network": network}
+    model["demands"] = {"d": demand}
+    job = ModelJob("r", model, tmp_path / "r.run.json")
+    result = run_jobs((job,))["r"]
+    assert result.status == "completed", result
+    with closing(open_workspace(tmp_path)) as workspace:
+        ask = {"id": _file(workspace), "query": typed}
+        assert workspace.screen_record({**ask, "view": "record_links"})["matched"] == 1
+        case = {**ask, "question": "q", "case": 0}
+        found = workspace.screen_record({**case, "view": "failure_demands"})
+        assert [row["leaf"][0] for row in found["rows"]] == ["d"]
+        moment = {**case, "view": "failure_moment", "at": "after", "list_nodes": True}
+        listed = workspace.screen_record(moment)["node_list"]
+        assert listed == {"names": ["metro-1/pop[1]"], "total": 2}
 
 
 @pytest.mark.parametrize(

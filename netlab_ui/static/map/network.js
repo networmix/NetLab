@@ -25,21 +25,23 @@ export function readWireKey(key) {
 }
 
 /** A checked record's drawing carries no editor provenance. Its references index one table of addresses. */
-export function recordNetworkOf({ names, nodes, wires, places, cables, units, map_group_chord }) {
+export function recordNetworkOf({ names, nodes, wires, places, cables, units, map_group_chord, node_names: nodeNames, place_names: placeNames }) {
   const name = index => names[index];
+  const called = rows => rows.map(([id, city, text]) => ({ id: name(id), city: name(city), text }));
   const point = coords => ({ lat: coords?.[0] ?? null, lon: coords?.[1] ?? null });
   const leaves = [], holders = [];
   for (const [id, place, coords, asn, leaf] of nodes) {
     (leaf ? leaves : holders).push({ id: name(id), place: name(place) ?? null, ...point(coords), asn });
   }
   return {
-    places: places.map(([id, coords, mapPoint]) => ({ id: name(id), ...point(coords), mapPoint })),
+    places: places.map(([id, coords, mapPoint, title]) => ({ id: name(id), ...point(coords), mapPoint, title, label: title?.replaceAll("--", "–") ?? null })),
     cables: cables.map(([id, ends, segments]) => ({ id: name(id), ends: ends.map(name), segments: segments.map(name) })),
     nodes: leaves, holders,
     links: wires.map(([id, a, b, capacity, delay]) => {
       const wire = [name(id), name(a), name(b)];
       return { key: wireKey(wire), id: wire[0], a: wire[1], b: wire[2], wire, capacity, delay };
     }),
+    nodeNames: called(nodeNames), placeNames: called(placeNames),
     units, mapGroupChord: map_group_chord,
   };
 }

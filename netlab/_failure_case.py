@@ -33,6 +33,7 @@ from ._failure_list import (
     order,
     parallel_pairs,
 )
+from ._place_names import PlaceNames
 from ._question_traffic import traffic_share
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
@@ -109,9 +110,12 @@ def _check_page(query: object, limit: object) -> None:
         raise ValueError("query must be text")
 
 
-def _named_by(query: str, leaf: Sequence) -> bool:
+def _named_by(query: str, leaf: Sequence, called: PlaceNames) -> bool:
     """Whether the name and the ends of a demand together have all the words."""
-    said = " ".join((leaf[0], *leaf[2], *leaf[3])).casefold()
+    if not query:
+        return True
+    ends = map(called.searched, (*leaf[2], *leaf[3]))
+    said = " ".join((leaf[0].casefold(), *ends))
     return all(word in said for word in query.casefold().split())
 
 
@@ -528,6 +532,11 @@ class Failures:
         self._largest: dict[tuple[str, int], FailureList | None] = {}
         self._shares: dict[str, Callable[[Mapping], Fraction] | None] = {}
         self._groups: FailureGroups | None = None
+
+    @cached_property
+    def called(self) -> PlaceNames:
+        """The names of nodes and places, by which a search finds them too."""
+        return PlaceNames(self.topology)
 
     def _list(self, question: object, study: object) -> FailureList:
         for listed in self.lists:
@@ -1502,8 +1511,8 @@ class Failures:
             for row in course.moments.at(course.instants[-1]).rows
         }
 
-    @staticmethod
     def _demands(
+        self,
         leaves: Iterable[tuple],
         healthy: Mapping[_Leaf, Fraction],
         query: str,
@@ -1515,7 +1524,7 @@ class Failures:
         leaves = list(leaves)
         losing = [one for one in leaves if one[4] > one[5]]
         losing.sort(key=lambda one: (one[5] - one[4], one[0], one[1]))
-        found = [one for one in losing if _named_by(query, one)]
+        found = [one for one in losing if _named_by(query, one, self.called)]
 
         def row(one: tuple) -> dict:
             demand, expansion, sources, destinations, offered, delivered, loss = one
@@ -1581,7 +1590,7 @@ class Failures:
             course = self._course(one)
             assert course is not None
             leaves = [(*key, *ends) for key, ends in course.ends.items()]
-        found = [row for row in leaves if _named_by(query, row)]
+        found = [row for row in leaves if _named_by(query, row, self.called)]
         return {
             "rows": [
                 {

@@ -10,7 +10,6 @@
 .drawing-blocked :is(.drawing, .legend, .tray, .credit) { display: none; }
 .drawing-blocked .canvas { min-height: 5rem; overflow: auto; border: 0; background: transparent; }
 .drawing-blocked .viewport { position: absolute; inset: 0; visibility: hidden; }
-.drawing-blocked .tools { position: static; justify-content: flex-end; }
 .drawing text { font-size: var(--text-body); text-anchor: middle; fill: var(--ink); pointer-events: none; }
 .drawing [tabindex] { cursor: pointer; outline: none; }
 .drawing .reach { fill: none; stroke: transparent; stroke-width: 14; }
@@ -21,8 +20,9 @@
 .wire .line { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 .network .measure-wire { fill: none; stroke: var(--lost); stroke-linecap: round; pointer-events: none; }
 .network .measure-node { fill: var(--lost); opacity: .35; pointer-events: none; }
-.wire .many rect { fill: var(--surface); stroke: var(--wire); }
-.wire .many text { font-size: var(--text-small); }
+.many { cursor: pointer; }
+.many rect { fill: var(--surface); stroke: var(--wire); }
+.many text { font-size: var(--text-small); }
 .wire.between .line { stroke-dasharray: 7 5; }
 .wire.unknown .line { stroke-dasharray: 2 5; }
 .wire.quiet .line { stroke-width: 1.6; opacity: .4; }
@@ -111,18 +111,22 @@
 .tray button { min-height: var(--control-small); }
 .tray .chosen { border-color: var(--focus); }
 .crumbs:not([hidden]) ~ .tray { top: 56px; }
-.tools { position: absolute; right: 10px; bottom: 10px; display: flex; gap: var(--space-1); }
+/* The credit and the buttons lie over the drawing. Under a low one they have a row of their own. */
+.map-foot { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: var(--space-half); align-items: flex-end; pointer-events: none; }
+.map-foot > * { pointer-events: auto; }
+.network:is(.low, .drawing-blocked) { grid-template-rows: auto minmax(0, 1fr) auto; }
+.network:is(.low, .drawing-blocked) .map-foot { position: static; grid-row: 3; flex-direction: row; gap: var(--space-2); align-items: center; }
+.tools { display: flex; flex: none; gap: var(--space-1); margin-left: auto; }
 .tools > button { width: var(--control); padding: 0; font-size: var(--text-head); }
 .tools .layers-button { width: auto; padding: 0 var(--space-3); font-size: var(--text-body); }
 .layers-menu { gap: var(--space-1); padding: var(--space-3); }
 .layers-menu label { display: flex; gap: var(--space-2); align-items: center; min-height: var(--control-least); }
-.credit { position: absolute; right: 10px; bottom: 50px; padding: var(--space-half) var(--space-1); border-radius: var(--round); background: var(--glass); color: var(--muted); font-size: var(--text-mark); text-decoration: none; }
+.credit { padding: var(--space-half) var(--space-1); border-radius: var(--round); background: var(--glass); color: var(--muted); font-size: var(--text-mark); text-decoration: none; }
 .credit:hover { text-decoration: underline; }
 
 /* A drawing counts with these sizes when it places its names. */
 @media (pointer: coarse) {
   .drawing { --text-small: 12px; --text-body: 13px; }
-  .credit { bottom: 62px; }
 }
 
 .sea { fill: none; }

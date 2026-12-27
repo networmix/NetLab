@@ -13,8 +13,14 @@ edits, each run is saved to a new directory, and time questions with
 
 - **Case and Run maps**. The workspace reads the results before drawing the checked
   network. It keeps the layer controls and offers **Draw anyway** when a drawing exceeds
-  its limit. `RunExplorer.record_map()` gives the compact map, `record_links()` gives
-  pages of links, and `failure_moment(list_nodes=True)` includes the matching leaf names.
+  its limit. Cities have their full names, as on the Model page, and the points on the
+  roads between them are small. The heading and the tables of a case call a node by
+  the city where it stands too, such as `Atlanta, GA: pop[1]`, with its address in the
+  tooltip, and a search finds it by either. A node keeps its address where two cities
+  share a name or the record does not say where it stands. `record_map()` has these
+  names. `RunExplorer.record_map()` gives the compact map,
+  `record_links()` gives pages of links, and `failure_moment(list_nodes=True)` includes
+  the matching leaf names.
 - **Model and Study**. Model previews give the straight length of a new cable,
   the rated capacity of wires carried in full, and the counts in an imported
   list. Study responses give cumulative case shares and run counts, with exact
@@ -75,11 +81,14 @@ edits, each run is saved to a new directory, and time questions with
 - The map of a model lists nodes without coordinates beside it and says how many
   links it cannot draw. It never puts such a node at an estimated point.
 - The cross of a failed link stands above its nodes and can be selected there, and
-  the cross where the path of a demand is lost stands above them too. A diagram
-  becomes higher, and scrolls, where its nodes would cover each other; where that
-  does not part them, they stand in rows.
-  What you select beside a drawing is brought into sight: a map moves, and comes
-  closer to a link between near nodes.
+  the cross where the path of a demand is lost stands above them too. The count of
+  failed links stands beside such a line. A diagram becomes higher, and scrolls,
+  where its nodes would cover each other; where that does not part them, they stand
+  in rows. What you select beside a drawing is brought into sight: a map moves, and
+  comes closer to a link between near nodes.
+- Under a low map its credit and its buttons have a row of their own. Before, on a
+  phone, they covered marks and took their clicks. On a higher map the names of the
+  nodes keep clear of them.
 - A model file over 2 MiB opens at once with its size, is checked as it is and can
   be run. Before, one with an error did not open, and after a visit to another
   page an empty editor stood under its name. When another program changes the
