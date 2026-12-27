@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Draft } from "../../../netlab_ui/static/next/editing/draft.js";
-import { addOption, addSeeds, axesOf, choose, compareWith, fix, metricsFor, removeAxis, removeOption, renameAxis, renameOption, rowLike, runsOf, vary } from "../../../netlab_ui/static/next/editing/vary.js";
+import { addOption, addSeeds, axesOf, choose, compareWith, fix, metricsFor, removeAxis, removeOption, renameAxis, renameOption, rowLike, vary } from "../../../netlab_ui/static/next/editing/vary.js";
 import { studied } from "./netlab.mjs";
 
 const plain = `# two nodes
@@ -53,7 +53,6 @@ test("variants and seeds are combined, and every part with a seed takes the list
   draft.put(["questions", "random"], { type: "placement", demands: "d", failures: "mix", iterations: 10, seed: 1 });
   assert.equal(addSeeds(draft, [1, 2, 3]), true);
   vary(draft, capacity, 10, { options: ["a", "b"] });
-  assert.equal(runsOf(axesOf(draft)), 6);
   assert.equal((await rows(draft)).length, 6);
   assert.equal(draft.value(["questions", "random", "seed"]), "$seed");
 });

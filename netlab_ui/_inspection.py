@@ -7,7 +7,7 @@ import json
 import os
 import pickle
 import tempfile
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from functools import partial
@@ -196,8 +196,10 @@ def _draft(
 ) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
-    if rows is not None and row >= len(rows):
-        raise WorkspaceError("The study has no such row.")
+    if rows is None:
+        row = 0
+    elif row >= len(rows):
+        raise WorkspaceError("The study has no such row.", code="row_not_found")
     netlab = import_module("netlab")
     model = netlab.preview(
         job if rows is None else rows[row],
@@ -214,7 +216,7 @@ def _draft(
             for row in declared
         ]
         if declared is not None
-        else None
+        else None,
     }
 
 
@@ -350,15 +352,27 @@ def _read_topology_list(text: bytes, options: dict) -> dict:
                 }
             ],
         ) from error
+    network = imported.document["network"]
+    missing = Counter(item.field for item in imported.missing)
     return {
         "document": imported.document,
         "format": imported.format,
         "missing": [asdict(measurement) for measurement in imported.missing],
         "places": [asdict(place) for place in imported.places],
+        "counts": {
+            "nodes": len(network["nodes"]),
+            "links": len(network["links"]),
+            "missing": {field: missing[field] for field in ("coordinates", "capacity")},
+        },
     }
 
 
 def _render(operation: str, values: tuple) -> dict:
+    if operation == "recipe_inputs":
+        from netlab.study_file import recipe_input_names
+
+        text, name = values
+        return {"names": recipe_input_names(text, name=name)}
     if operation == "import_list":
         return _read_topology_list(*values)
     if operation == "study_rows":
@@ -396,7 +410,11 @@ def _render(operation: str, values: tuple) -> dict:
             from ._drawing import drawing
 
             files = [str(path) for path in (job.model, *job.libraries)]
-            return {**drawing(model, _source_names(model, files)), **rows, "row": row}
+            return {
+                **drawing(model, _source_names(model, files)),
+                **rows,
+                "row": row if rows["rows"] is not None else 0,
+            }
         if operation == "preview":
             declared = rows["rows"]
             shown = None if declared is None else declared[row]["name"]

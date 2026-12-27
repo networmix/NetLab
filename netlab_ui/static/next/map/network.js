@@ -13,8 +13,8 @@ const amount = quantity => quantity === null ? null : quantity.approx;
 
 /** One value for both directions of a link, or a pair when they differ. Null when a direction has none. */
 function both(directions, field) {
-  const [a, b] = directions.map(one => amount(one[field]));
-  return a === null || b === null ? null : a === b ? a : [a, b];
+  const [a, b] = directions.map(one => one[field]);
+  return a === null || b === null ? null : a.exact === b.exact ? a.approx : [a.approx, b.approx];
 }
 
 export const wireKey = identity => identity.join("|");
@@ -22,11 +22,12 @@ export const wireKey = identity => identity.join("|");
 /** Reads a view. Objects that it left out for their number are counted in `omitted`. */
 export function networkOf(view) {
   const cable = item => item.ends !== null || item.segments.length > 0;
-  const places = view.physical.filter(item => !cable(item)).map(item => ({ id: item.address, ...record(item), ...point(item), label: item.name?.replaceAll("--", "–") ?? null, kind: item.kind ?? null }));
+  const places = view.physical.filter(item => !cable(item)).map(item => ({ id: item.address, ...record(item), ...point(item), mapPoint: item.map_point, label: item.name?.replaceAll("--", "–") ?? null, kind: item.kind ?? null }));
   const cables = view.physical.filter(cable).map(item => ({
     id: item.address, ...record(item), ends: item.ends ?? [], segments: item.segments,
-    length: amount(item.length), kind: item.kind ?? null,
-    over: item.wires.map(wireKey), partly: item.partly.map(wireKey),
+    length: amount(item.length), kind: item.kind ?? null, ratedCapacity: item.rated_capacity ?? null,
+    // Only the drawing of a model says which links lie on a cable in part. A record does not.
+    over: item.wires.map(wireKey), partly: item.partly?.map(wireKey) ?? null,
   }));
   const named = item => ({
     id: item.address, ...record(item), ...point(item), place: item.site, asn: item.asn, role: item.role, family: item.family,

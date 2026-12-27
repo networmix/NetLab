@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from random import Random
@@ -272,6 +273,19 @@ def test_a_run_that_is_missing_is_named_with_its_reason(solved):
     assert [
         [p["row"] for p in one["points"] if p["included"]] for one in area["variants"]
     ] == [["thin-10"], ["wide-10"]]
+
+
+def test_run_status_includes_refusals_outside_selected_coordinates(solved):
+    _, _, study = solved
+    rows = [
+        replace(row, status="refused", observations=()) if row.row == "wide-8" else row
+        for row in study.rows
+    ]
+    study = ScreenStudy.from_rows(rows, expected=study.expected, report=study.report)
+    view = variants_view(study, coordinates={"load": [10]})
+    visible = [row for variant in view["variants"] for row in variant["rows"]]
+    assert {row["row"] for row in visible} == {"thin-10", "wide-10"}
+    assert view["run_status"] == {"completed": 3, "refused": 1}
 
 
 def test_runs_without_a_common_point_say_what_is_missing(solved):

@@ -7,7 +7,7 @@ import { kilometres } from "../../editing/levels.js";
 import { addCable, cableName, setRoute } from "../../editing/routes.js";
 import { number } from "../../editing/yaml.js";
 import { findPlaces } from "../../map/cities.js";
-import { amount, chosenUnit, clean, perKilometre, recordsOf, span, unitOf } from "./parts.js";
+import { amount, chosenUnit, clean, recordsOf, unitOf } from "./parts.js";
 import { text } from "./text.js";
 
 const systems = view => [...new Set(view.nodes.map(node => node.asn).filter(asn => asn != null))].sort((a, b) => a - b);
@@ -193,14 +193,25 @@ export function createForms(desk) {
   }
 
   function newCable(a, b, title, kinds) {
-    const words = text.cable, { view } = desk, unit = view.units.length, far = span(a, b), known = far !== null && unit in perKilometre;
-    const length = input({ value: known ? String(Math.round(far * perKilometre[unit])) : "", inputmode: "decimal", "data-first": "" });
+    const words = text.cable, { view } = desk, unit = view.units.length;
+    const length = input({ inputmode: "decimal", "data-first": "" });
     // The links between these places that no cable carries yet can take the new one.
     const place = id => desk.map.index.byName.get(id)?.place, both = [a.placeId, b.placeId];
     const free = recordsOf(view.links.filter(link => link.path?.[0] === "network" && !link.over.length)).filter(({ links }) => links.every(link => both.every(one => [link.a, link.b].map(place).includes(one))));
     const take = element("input", { type: "checkbox", checked: "" });
-    show(popup(title, [kinds, field(known ? words.straight : words.length, length, null, element("span", {}, unit)),
-      free.length ? element("label", { class: "choice" }, take, words.take(free.length)) : ""], words.go, () => {
+    const fieldName = element("span", {}, words.length), unread = element("p", { class: "note", role: "status" });
+    let edited = false;
+    length.addEventListener("input", () => { edited = true; });
+    const finding = desk.ways.length(a.placeId, b.placeId).then(found => {
+      if (!edited && found?.approx > 0) {
+        length.value = String(found.approx);
+        fieldName.textContent = words.straight;
+        if (document.activeElement === length) length.select();
+      }
+    }, error => { unread.textContent = error.message; });
+    show(popup(title, [kinds, field(fieldName, length, null, element("span", {}, unit)),
+      free.length ? element("label", { class: "choice" }, take, words.take(free.length)) : "", unread], words.go, async () => {
+      await finding;
       const value = length.value.trim() ? amount(length.value) : null;
       if (value !== null && !(value > 0)) return text.needNumber;
       return desk.change(draft => {
@@ -208,7 +219,6 @@ export function createForms(desk) {
         if (take.checked) for (const { path } of free) setRoute(draft, { path, cables: [name] });
       });
     }), middle(a, b));
-    length.select();
   }
 
   /** Moves a node, and says the same as `scope`. Its links over cables take the shortest way from the new place, or none, after a question. */

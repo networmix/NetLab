@@ -320,6 +320,7 @@ def test_source_and_exact_table_links_survive_summary_transport(checked):
     assert answer["source"] == expected_source
     (series,) = answer["distribution"]["series"]
     assert series["points"][0]["value"]["exact"] == "0/1"
+    assert series["points"][0]["curve_share"]["exact"] == "1/1"
     assert series["past"]["share"]["exact"] == "1/1"
     failures = answer["failure_kinds"]
     assert [(entry["kinds"], entry["share"]["exact"]) for entry in failures] == [
@@ -351,6 +352,12 @@ def test_source_and_exact_table_links_survive_summary_transport(checked):
     assert case["case_ref"] in [row["case_ref"] for row in reopened["rows"]]
     no_threshold = study_view(study, selection=selection, limits=[])
     assert no_threshold["limits"] == []
+    precise = study_view(
+        study,
+        selection=selection,
+        limits=[{"metric": "delivery", "op": "ge", "exact": "1/3", "unit": None}],
+    )
+    assert precise["limits"][0]["input"] == "100/3"
     assert no_threshold["distribution"]["past"]["label"] == "Cases losing traffic"
     assert (
         study_view(

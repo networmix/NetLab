@@ -42,7 +42,7 @@ export function mount(host, app) {
     if (!own.length) return question.text.map(one => element("p", {}, one));
     return own.map(list => {
       const { after, during, convergence } = list.summary, joined = list.time_questions.includes(question.name), shown = isShown(list, chosen);
-      const lost = one => one.most > 0 ? text.upTo(percent(one.most)) : percent(0), said = list.several_events ? during && text.runs.lost(lost({ most: Math.max(during.most ?? 0, after?.most ?? 0) })) : joined && list.question !== question.name ? during && text.moving(lost(during), settled(convergence, list.units.time))
+      const lost = one => one.most > 0 ? text.upTo(percent(one.most)) : percent(0), said = list.several_events ? list.summary.peak_share != null && text.runs.lost(lost({ most: list.summary.peak_share })) : joined && list.question !== question.name ? during && text.moving(lost(during), settled(convergence, list.units.time))
         : after && text.loss(lost(after), joined && during ? lost(during) : null);
       return element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null }), "aria-current": shown ? "true" : null },
         // The figures of the list that is shown stand below.
@@ -53,12 +53,12 @@ export function mount(host, app) {
   /** Runs with a history of events. The page of a run shows them. */
   function histories(list, chosen) {
     // The network can also lose the most after the last change.
-    const highest = one => Math.max(one.during?.share ?? 0, one.after?.share ?? 0);
+    const highest = one => one.peak_share ?? 0;
     const at = one => app.href("run", { record: app.state.record, question: list.question, study: list.study || null, run: one.case });
     const marks = ticks(Math.max(0.001, ...list.rows.map(highest)), 5), end = marks.at(-1);
     return [element("table", { class: "rows losses", "aria-label": text.kinds.run(chosen.failures) },
       element("thead", {}, element("tr", {}, element("th", {}, text.failed.run), element("th", { class: "number" }, text.runs.highest), element("th", { class: "bars" }))),
-      element("tbody", {}, ...list.rows.map(one => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, text.runs.name(one.case))), element("td", { class: "number strong" }, one.during || one.after ? percent(highest(one)) : missing(one)),
+      element("tbody", {}, ...list.rows.map(one => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, text.runs.name(one.case))), element("td", { class: "number strong" }, one.peak_share == null ? missing(one) : percent(one.peak_share)),
         element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "after", width: `${highest(one) / end * 100}%`, height: 16 }))))))), rest(list)];
   }
   function rest(list) {

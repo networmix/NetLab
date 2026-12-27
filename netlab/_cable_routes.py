@@ -9,12 +9,14 @@ from heapq import heappop, heappush
 from itertools import count
 from typing import TYPE_CHECKING
 
-from ._geography import distance_km
-from ._view_attributes import Attributes
+from ._geography import Point, distance_km
+from ._view_attributes import Attributes, Location
 from .results import Quantity
-from .topology import topology
+from .topology import Topology, topology
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from netlab_model import Model
 
 
@@ -125,7 +127,45 @@ def cable_routes(
     """
     if type(limit) is not int or limit < 1:
         raise ValueError("limit must be a positive integer")
+    return _routes(
+        topology(model), source, destination, model.units.effective_length, limit
+    )
+
+
+def route_reading(
+    model: Model, source: str, destination: str
+) -> tuple[tuple[CableRoute, ...], Quantity | None]:
     base = topology(model)
+    unit = model.units.effective_length
+    attributes = Attributes(base)
+    routes = _routes(base, source, destination, unit, 4, attributes.places)
+    points = attributes.map_points(base)
+    length = _straight_length(points.get(source), points.get(destination), unit)
+    suggested = (
+        None
+        if length is None
+        else Quantity(Fraction(format(float(length), ".4g")), unit)
+    )
+    return routes, suggested
+
+
+def _straight_length(
+    first: Point | None, last: Point | None, unit: str
+) -> Fraction | None:
+    if first is None or last is None:
+        return None
+    km = distance_km(first, last)
+    return Fraction(str(km)) * (1000 if unit == "m" else 1)
+
+
+def _routes(
+    base: Topology,
+    source: str,
+    destination: str,
+    unit: str,
+    limit: int,
+    locations: Mapping[str, Location | None] | None = None,
+) -> tuple[CableRoute, ...]:
     for name in (source, destination):
         place = base.physical[name]
         if place.ends is not None or place.segments:
@@ -133,8 +173,6 @@ def cable_routes(
     if source == destination:
         return ()
 
-    unit = model.units.effective_length
-    locations = None
     graph: dict[str, list[_Edge]] = defaultdict(list)
     for cable in base.physical.values():
         if cable.ends is None or cable.segments:
@@ -146,11 +184,12 @@ def cable_routes(
             if locations is None:
                 locations = Attributes(base).places
             first, last = locations.get(a), locations.get(b)
-            if first is None or last is None:
-                cost = (1, 0, Fraction(0))
-            else:
-                km = distance_km((first[0], first[1]), (last[0], last[1]))
-                cost = (0, 1, Fraction(str(km)) * (1000 if unit == "m" else 1))
+            length = _straight_length(
+                None if first is None else (first[0], first[1]),
+                None if last is None else (last[0], last[1]),
+                unit,
+            )
+            cost = (1, 0, Fraction()) if length is None else (0, 1, length)
         graph[a].append((b, cable.address, cost))
         graph[b].append((a, cable.address, cost))
 

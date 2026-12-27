@@ -43,7 +43,7 @@ export function lossPanel({ moment, units, course, link, chosen, find }) {
     element("h3", {}, text.loss.demands, units.rate ? `, ${units.rate}` : ""), find(demands.found, demands.total),
     rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(chosen === leafKey(one.leaf) || chosen === one.leaf[0],
       element("td", {}, element("a", { href: link({ tab, demand: leafKey(one.leaf) }), title: one.leaf[0] }, flowName(one))), ...whole ? [number("td", one.healthy === null ? "" : amount(one.healthy))] : [], number("td", amount(one.delivered)),
-      number("td", amount(one.offered - one.delivered)), ...known ? [element("td", {}, list(Object.keys(one.loss).map(causeName)))] : []))) : "",
+      number("td", amount(one.lost)), ...known ? [element("td", {}, list(Object.keys(one.loss).map(causeName)))] : []))) : "",
     demands.found > rows.length ? element("p", { class: "note" }, `${text.loss.more(demands.found - rows.length)} `, element("a", { href: link({ all: 1 }) }, text.all)) : "",
   ];
 }
@@ -53,9 +53,9 @@ const shades = 5;
 export function demandsPanel({ course, units, link, chosen, find, words }) {
   if (!course) return [note(text.demands.noTimes)];
   if (!course.flows) return [note(text.demands.notRecorded)];
-  const { rows, total, losing } = course.flows, value = exactNumber, late = Math.max(0, ...rows.filter(one => one.recovered !== null).map(one => value(one.recovered) - course.start));
-  const said = one => one.lasting ? text.demands.lasting : one.recovered === null ? one.volume > 0 ? text.demands.full : text.demands.none : time(value(one.recovered) - course.start, units.time);
-  const look = one => one.lasting ? "lasting" : one.recovered === null ? one.volume > 0 ? "full" : "" : `late-${Math.max(1, Math.ceil((value(one.recovered) - course.start) / late * shades))}`;
+  const { rows, total, losing } = course.flows, late = Math.max(0, ...rows.map(one => one.recovery_time ?? 0));
+  const said = one => one.lasting ? text.demands.lasting : one.recovery_time === null ? one.volume > 0 ? text.demands.full : text.demands.none : time(one.recovery_time, units.time);
+  const look = one => one.lasting ? "lasting" : one.recovery_time === null ? one.volume > 0 ? "full" : "" : `late-${Math.max(1, Math.ceil(one.recovery_time / late * shades))}`;
   const cell = one => element("a", { class: `cell ${look(one)}`, href: link({ tab: "path", demand: leafKey(one.leaf) }), "aria-current": leafKey(one.leaf) === chosen ? "true" : null, title: `${flowName(one)}: ${said(one)}`, "aria-label": `${flowName(one)}: ${said(one)}` });
   const single = rows.every(one => one.from.length === 1 && one.to.length === 1), pairs = new Map(rows.map(one => [`${one.from[0]}|${one.to[0]}`, one]));
   const sorted = key => [...new Set(rows.map(one => one[key][0]))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
@@ -68,7 +68,7 @@ export function demandsPanel({ course, units, link, chosen, find, words }) {
     return [head, find(rows.length, rows.length), element("div", { class: "matrix-room" }, element("table", { class: "matrix" }, element("thead", {}, element("tr", {}, element("th", {}, text.demands.corner), ...to.map(name => element("th", { scope: "col" }, element("span", {}, name))))),
       element("tbody", {}, ...sorted("from").map(from => element("tr", {}, element("th", { scope: "row" }, from), ...to.map(name => { const one = pairs.get(`${from}|${name}`); return element("td", {}, one ? cell(one) : ""); })))))), legend];
   }
-  const ordered = rows.filter(one => has(words, one.leaf[0], ...one.from, ...one.to)).sort((a, b) => b.lasting - a.lasting || value(b.recovered ?? "0") - value(a.recovered ?? "0") || b.volume - a.volume);
+  const ordered = rows.filter(one => has(words, one.leaf[0], ...one.from, ...one.to));
   return [head, find(ordered.length, rows.length), table(text.tabs.demands, heads(text.demands.from, text.demands.to, number("th", metricName("recovery"))), ordered.slice(0, most).map(one => opens(leafKey(one.leaf) === chosen,
     element("td", {}, element("a", { href: link({ tab: "path", demand: leafKey(one.leaf) }) }, list(one.from))), element("td", {}, list(one.to)), number("td", said(one))))), ordered.length > most ? note(text.loss.more(ordered.length - most)) : "", legend];
 }
@@ -82,13 +82,13 @@ export function pathPanel({ course, moment, units, link, now }) {
   const flow = course.flows.rows.find(one => leafKey(one.leaf) === leafKey(path.leaf));
   return [
     element("h3", {}, text.flow(path.from, path.to)),
-    flow?.recovered ? element("p", {}, metricName("recovery"), ` ${time(exactNumber(flow.recovered) - course.start, units.time)}`) : flow?.lasting ? element("p", {}, text.demands.lasting) : "",
+    flow?.recovered ? element("p", {}, metricName("recovery"), ` ${time(flow.recovery_time, units.time)}`) : flow?.lasting ? element("p", {}, text.demands.lasting) : "",
     table(text.path.ways, heads(text.path.ways, number("th", text.path.share)), path.ways.map(one => element("tr", {}, element("td", {}, way(one.nodes, one.outcome)), number("td", percent(one.share))))),
     path.ways_total > path.ways.length ? note(text.path.more(path.ways_total - path.ways.length)) : "",
     paths ? table(text.path.changes, heads(text.when.title, text.path.changes), paths.map(one => opens(one.at === now, element("td", { class: "number" }, element("a", { href: link({ at: one.at }) }, time(exactNumber(one.at)))),
       element("td", {}, way(one.nodes, one.outcome), one.ways > 1 ? element("small", {}, ` ${text.path.more(one.ways - 1)}`) : "")))) : "",
     update?.steps.length ? table(text.path.step, heads(text.path.step, text.path.node, number("th", units.time ?? "")), update.steps.map(step => element("tr", {}, element("td", {}, swatch(lookOf[step.kind]), text.steps[step.kind] ?? step.kind),
-      element("td", {}, [step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")), number("td", time(step.end - step.start))))) : "",
+      element("td", {}, [step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")), number("td", time(step.duration))))) : "",
   ];
 }
 
@@ -96,11 +96,11 @@ export function nodesPanel({ moment, network, units, link, node, course, leaves,
   const { fib, updates } = moment;
   if (!node) {
     // Every node is here for its forwarding table, also when no traffic ends at it.
-    const received = new Map((moment.nodes ?? []).map(one => [one.node, one])), lost = one => received.has(one) ? received.get(one).offered - received.get(one).delivered : -1;
-    const names = network.nodes.map(one => one.address), nodes = names.filter(one => has(words, one)).sort((a, b) => lost(b) - lost(a) || a.localeCompare(b, "en", { numeric: true })), counted = received.size > 0;
+    const received = new Map((moment.nodes ?? []).map(one => [one.node, one])), rank = one => received.get(one)?.loss_rank ?? received.size;
+    const names = network.nodes.map(one => one.address), nodes = names.filter(one => has(words, one)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "en", { numeric: true })), counted = received.size > 0;
     return [moment.nodes === null ? note(text.nodes.notRecorded) : counted ? "" : note(text.nodes.several), find(nodes.length, names.length),
       table(text.tabs.nodes, heads(text.nodes.node, ...counted ? [number("th", `${text.nodes.received}, ${units.rate ?? ""}`), number("th", text.nodes.offered), number("th", text.loss.lost)] : []), nodes.slice(0, most).map(name => {
-        const one = received.get(name), cells = one ? [amount(one.delivered), amount(one.offered), one.offered > 0 ? percent(1 - one.delivered / one.offered) : ""] : ["", "", ""];
+        const one = received.get(name), cells = one ? [amount(one.delivered), amount(one.offered), one.loss_share === null ? "" : percent(one.loss_share)] : ["", "", ""];
         return opens(false, element("td", {}, element("a", { href: link({ node: name }) }, name)), ...counted ? cells.map(said => number("td", said)) : []);
       })), nodes.length > most ? note(text.nodes.more(nodes.length - most)) : "",
       ...course?.routes ? updated(updates, link, true) : []];
@@ -129,8 +129,8 @@ function updated(updates, link, all) {
 }
 
 /** The directions of the links that carry traffic or could, the fullest first. */
-const loadsOf = moment => (moment.loads ?? []).flatMap(({ wire: [name, a, b], directions }) => directions.flatMap((one, i) => one && one[0] !== null ? [{ name, from: i ? b : a, to: i ? a : b, load: one[0], capacity: one[1], share: one[1] > 0 ? one[0] / one[1] : null }] : []))
-  .filter(one => one.capacity > 0 || one.load > 0).sort((a, b) => (b.share ?? Infinity) - (a.share ?? Infinity) || a.name.localeCompare(b.name));
+const loadsOf = moment => (moment.loads ?? []).flatMap(({ wire: [name, a, b], directions, utilization }) => directions.flatMap((one, i) => one && one[0] !== null ? [{ name, from: i ? b : a, to: i ? a : b, load: one[0], capacity: one[1], ...utilization[i] }] : []))
+  .filter(one => one.capacity > 0 || one.load > 0).sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
 const loadsTable = (label, rows, units, link, chosen) => table(label, heads(text.links.link, number("th", `${text.links.load}, ${units.rate ?? ""}`), number("th", text.links.capacity), number("th", text.links.utilization)), rows.map(one => opens(one.name === chosen,
   element("td", {}, element("a", { href: link({ tab: "links", node: null, link: one.name === chosen ? null : one.name }), title: one.name }, text.flow(one.from, one.to))), number("td", amount(one.load)), number("td", amount(one.capacity)), number("td", one.share === null ? "" : percent(one.share)))));
 

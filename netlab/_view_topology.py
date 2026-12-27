@@ -338,9 +338,11 @@ def describe_drawing(view: dict, topology: Topology, attributes: Attributes) -> 
     effective_asn = nodes.get_effective("asn")
     asn = effective_asn.value if effective_asn else nodes.get_column("asn")
     physical_rows = {name: row for row, name in enumerate(physical.addresses)}
+    map_points = attributes.map_points(topology)
     for item in view["physical"]:
         address = item["address"]
         item["geo_location"] = geo_location(attributes.places, address)
+        item["map_point"] = map_points.get(address)
         item["fields"] = _provenance(facts["physical"], physical_rows[address])
     for item in view["nodes"]:
         name = item["address"]

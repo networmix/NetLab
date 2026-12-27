@@ -3,7 +3,7 @@
 import { button, element } from "../../frame/controls.js";
 import { kindOf } from "../../editing/schema.js";
 import { fieldsFor, stepOf, stepsOf } from "../../editing/steps.js";
-import { axesOf, axisOf, runsOf, valueIn, variableOf } from "../../editing/vary.js";
+import { axesOf, axisOf, valueIn, variableOf } from "../../editing/vary.js";
 import { flow } from "../../editing/yaml.js";
 import { studyFields } from "./compare.js";
 import { text } from "./text.js";
@@ -13,7 +13,7 @@ const exact = value => Number(value.toPrecision(12)), number = value => exact(va
 const readable = one => words.choices[one] ?? words.asks[one] ?? String(one);
 
 /** The parts of a model: [{ title, address, rows }]. A row is [name, value] or [name, value, true] for a value that is not in the file. A value is a text, or [option, value] for each variant. */
-export function settingsOf(draft, view, schema) {
+export function settingsOf(draft, view, schema, checked) {
   const places = new Map(view.places.map(one => [one.id, one.label ?? one.id])), root = draft.value([]) ?? {};
   const place = id => places.get(id) ?? places.get(id.split("/")[0]) ?? id;
   const unitOf = spec => spec.types[0] === "per_mega" ? words.perMega(view.units.rate) : view.units[spec.unit] ?? words.units[spec.unit] ?? "";
@@ -58,9 +58,9 @@ export function settingsOf(draft, view, schema) {
   });
   for (const section of ["domains", "demands", "failures", "questions", "maintenance", "campaigns", "health", "components", "vars"]) {
     for (const [name, one] of Object.entries(draft.section(section))) {
-      const total = Array.isArray(one?.modes) ? one.modes.reduce((sum, mode) => sum + (Number(mode.weight) || 0), 0) : 0;
+      const shares = checked && section === "failures" ? view.modeShares.get(name) : null;
       const inside = section === "vars" ? [[words.value, said({ types: ["any"] }, one)]]
-        : total ? one.modes.map(({ weight, failures }) => [`${number(100 * weight / total)}%`, said({ types: ["any"] }, failures)])
+        : shares && shares.length === one?.modes?.length ? one.modes.map(({ failures }, i) => [new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 12 }).format(shares[i].approx), said({ types: ["any"] }, failures)])
         : rows(schema.fieldsOf(kindOf(section), one), one);
       parts.push({ title: `${text.outline[section]}: ${name}`, address: `${section}/${name}`, rows: inside });
     }
@@ -70,7 +70,7 @@ export function settingsOf(draft, view, schema) {
   for (const axis of axes) parts.push({ title: `${text.outline.compare}: ${axis.name}`, address: `compare/${axis.name}`, rows: axis.list ? [[text.settings.values, axis.list.map(one => said({ types: ["any"] }, one)).join(", ")]] : axis.options.map(one => [one, flow(axis.values[one])]) });
   if (root.study) {
     const { vars, baseline, ...more } = root.study;
-    parts.push({ title: text.outline.metrics, address: "metrics", rows: [...axes.length ? [[text.settings.runs, number(runsOf(axes))]] : [], ...baseline ? [[text.settings.baseline, Object.values(baseline).join(", ")]] : [], ...rows(studyFields, more)] });
+    parts.push({ title: text.outline.metrics, address: "metrics", rows: [...checked && view.study ? [[text.settings.runs, number(view.rows.length)]] : [], ...baseline ? [[text.settings.baseline, Object.values(baseline).join(", ")]] : [], ...rows(studyFields, more)] });
   }
   if (root.units) parts.push({ title: text.outline.units, address: "units", rows: rows(schema.fieldsOf("units", root.units), root.units) });
   return parts;

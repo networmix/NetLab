@@ -197,12 +197,11 @@ export function createCard(desk) {
     const shown = [...Map.groupBy(cables, cable => cable.own ? cable : routeAround(view, cable.id) ?? cable).keys()];
     return [element("h3", {}, text.link.between(a.name, b.name)), ...shown.slice(0, 12).map(cable => {
       const over = linksOver(view, cable.id), carried = over.map(({ link }) => link);
-      // A link that partly runs elsewhere has no known share of its capacity here.
-      const total = over.every(({ link, whole }) => whole && typeof link.capacity === "number") ? carried.reduce((sum, link) => sum + link.capacity, 0) : null;
+      const total = cable.ratedCapacity;
       return element("fieldset", {}, element("legend", {}, cableName(cable.id)),
         numberField(text.cable.length, cable.length, value => value > 0, value => desk.edit(draft => { if (!view.stated.length) changes.measure(draft, "length", unit); draft.set([...cable.path, "length"], number(value)); }), { unit, locked: !cable.own }),
         element("p", {}, `${text.status.links(carried.length)}${carried.length ? `: ${some(carried.map(link => text.link.between(link.a, link.b)))}` : ""}`),
-        total ? element("p", {}, `${text.link.total}: ${total.toLocaleString("en-US")} ${view.units.rate}`) : "",
+        total === null ? "" : element("p", {}, `${text.link.total}: ${total.approx.toLocaleString("en-US")} ${total.unit}`),
         cable.own ? remove("cables", [cable.path], 1) : lineButton(cable));
     }), shown.length > 12 ? element("p", {}, text.more(shown.length - 12)) : ""];
   }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -627,6 +627,8 @@ def variants_view(
 
     ``other`` is another run. Its medians stand beside those of the variants with the
     same name, with a difference where unit, horizon and points are the same.
+    ``run_status`` counts completed and refused records across the study snapshot,
+    regardless of the coordinate selection.
     """
     from ._screen_capacity import capacity_view
     from ._screen_cost import cost_view
@@ -758,11 +760,13 @@ def variants_view(
         for metric in ("capex", "power")
     }
     metrics = _metrics(study, groups, keys, axis, base)
+    run_status = Counter(row.status for row in study.rows)
     return {
         "snapshot": study.snapshot,
         "title": screen_title(report, selection.get("question"), study.expected),
         "source": study.source,
         "progress": study.progress,
+        "run_status": {name: run_status[name] for name in ("completed", "refused")},
         "axes": [
             {**item, "values": [_coordinate(value) for value in item["values"]]}
             for item in study.axes

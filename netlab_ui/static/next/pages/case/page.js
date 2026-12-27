@@ -48,6 +48,14 @@ const asks = state => ({ question: state.question, study: Number(state.study ?? 
 export const failureKey = state => JSON.stringify([state.record, asks(state), state.failure_group ?? null]);
 const place = ({ question, study, case: one, run }) => ({ question, study: study || null, case: one, run });
 
+/** What the map draws: numbers that the answer does not have are left out. `path` says whether the path is drawn. */
+export function drawn(moment, demand, path) {
+  // Without paths the ends of a demand are still known.
+  const flow = !moment.path && demand && moment.demands?.rows.find(one => leafKey(one.leaf) === demand);
+  const way = flow ? { steps: [], ends: [...flow.from, ...flow.to] } : path && moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to] } : null;
+  return { down: moment.down, ...moment.nodes ? { nodes: moment.nodes } : {}, ...moment.loads ? { loads: moment.loads } : {}, ...way ? { path: way } : {} };
+}
+
 export function mount(host, app) {
   let known = {}, map = null, timeline = null, looks = {}, waiting = null, typing = null, scene = null;
   let shown = null;  // The visit of the page as it is now. What a button asks for ends with it.
@@ -83,14 +91,9 @@ export function mount(host, app) {
     if (!course || row.after?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
   }
-  function worst() {
-    const { course, settled } = known.failure.time, share = part => part.offered ? Object.values(part.loss).reduce((a, b) => a + b, 0) / part.offered : 0;
-    const part = course.filter(one => settled === null || one.start < settled).sort((a, b) => share(b) - share(a))[0];
-    return part ? before(part.start) : instants()[0].exact;
-  }
+  const worst = () => known.failure.time.worst_at ?? instants()[0].exact;
   /** The last instant at which something changed, up to a time. The network stays as it was then. */
-  const before = when => (instants().findLast(one => one.at <= when + 1e-9) ?? instants()[0]).exact;
-  const phaseOf = at => isWord(at) ? at : known.failure.time.settled !== null && exactNumber(at) >= known.failure.time.settled ? "after" : "during";
+  const before = when => (instants().findLast(one => one.at <= when) ?? instants()[0]).exact;
   /** A time as a number of the axis, or null before the failure. */
   function onAxis(at) {
     const course = known.failure.time;
@@ -99,7 +102,7 @@ export function mount(host, app) {
   }
   const choose = (at, options) => app.move({ at, event: isWord(at) ? event() : null }, options);
   function step(by, now) {
-    const all = instants(), at = now === "after" ? before(known.failure.time.settled ?? known.failure.time.end) : now, i = all.findIndex(one => one.exact === at);
+    const all = instants(), at = now === "after" ? known.failure.time.settled_at : now, i = all.findIndex(one => one.exact === at);
     const next = all[Math.min(all.length - 1, Math.max(0, i + by))];
     if (next && next.exact !== at) choose(next.exact, { replace: true });
   }
@@ -109,8 +112,8 @@ export function mount(host, app) {
     if (healthy) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = phaseOf(now), choices = whole ? [] : [...known.failure.has_before ? [["before", text.when.before]] : [], ...course && (course.settled === null || course.settled > course.start) ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
-    const all = instants(), i = all.findIndex(one => one.exact === (now === "after" ? before(course?.settled ?? 0) : now));
+    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
+    const all = instants(), i = all.findIndex(one => one.exact === (now === "after" ? course?.settled_at : now));
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: all[i + by] ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now), units.time)), walk(1, "›", text.later)) : "");
@@ -139,7 +142,7 @@ export function mount(host, app) {
     if (whole) return element("div", { class: "figures" }, metric("loss_healthy", after ? percent(after.share) : text.notRecorded), ...placed);
     return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
       metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: known.follow = button(text.simulate.run, follow) } : {}),
-      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.end - course.start, units.time)) }) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
+      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.duration, units.time)) }) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
       // While traffic is still lost at the end, the volume only tells how long the simulation is.
       course?.volume > 0 && !(after?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", ...placed);
   }
@@ -220,14 +223,6 @@ export function mount(host, app) {
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
 
-  /** What the map draws: numbers that the answer does not have are left out. */
-  function drawn(moment, path) {
-    // Without paths the ends of a demand are still known.
-    const flow = !moment.path && app.state.demand && moment.demands?.rows.find(one => leafKey(one.leaf) === app.state.demand);
-    if (flow) return { ...drawn(moment, false), path: { steps: [], ends: [...flow.from, ...flow.to] } };
-    return { down: moment.down, ...moment.nodes ? { nodes: moment.nodes } : {}, ...moment.loads ? { loads: moment.loads } : {}, ...path && moment.path ? { path: { steps: moment.path.steps, ends: [moment.path.from, moment.path.to] } } : {} };
-  }
-
   function draw(state, now) {
     waits(false);
     const { failure, moment } = known, tab = chosenTab(list, state);
@@ -241,7 +236,7 @@ export function mount(host, app) {
     });
     timeline?.show(onAxis(now), known.update);
     map.mark((failure.group?.wires ?? []).map(wireKey));
-    map.show(drawn(moment, tab === "path" || Boolean(state.demand)));
+    map.show(drawn(moment, state.demand, tab === "path" || Boolean(state.demand)));
     looks = { layer: state.layer ?? null, hide: state.hide ?? null, stacked: state.stacked ?? null };
     map.overlays({ hidden: state.hide?.split(",") ?? [], stacked: state.stacked === "1" });
     map.layer(state.layer === "none" ? null : state.layer);

@@ -44,13 +44,13 @@ const choices = (failures, set, names) => Array.isArray(failures) && failures.le
 
 /** The controls for a mix: each kind of failure has a share and its own elements. */
 export function mix(path, { modes }, { put, desk, names }) {
-  const total = modes.reduce((sum, one) => sum + (Number(one.weight) || 0), 0);
+  const shares = desk.checked ? desk.view.modeShares.get(path.slice(1).join("/")) : null;
   return [
     ...modes.map(({ weight, failures }, i) => {
       const at = [...path, "modes", i], what = [...at, "failures"], each = desk.compare.varied(failures, (now, set, option) => orNothing(now, set, names, option)), items = desk.compare.items(what, failures, words.what);
       const share = line(weight, next => next === undefined ? words.needShare : put([...at, "weight"], next), { read: said => { const n = amount(said); return n >= 0 ? n : undefined; }, bad: words.needShare, inputmode: "decimal" });
       return element("fieldset", {}, element("legend", {}, words.mode(i + 1)),
-        row(words.share, words.tips.share, labelled(share, words.share), element("span", {}, total && Number(weight) >= 0 ? `${Math.round(weight / total * 1000) / 10}%` : "")),
+        row(words.share, words.tips.share, labelled(share, words.share), shares?.length === modes.length ? element("span", {}, new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 }).format(shares[i].approx)) : ""),
         ...each ? [each] : choices(failures, next => put(what, next), names),
         element("div", { class: "buttons" }, items.length ? button(items[0][0], items[0][1], { class: "quiet" }) : "",
           modes.length > 1 ? button(words.remove, event => { desk.edit(draft => draft.remove(at)); desk.follow({ kind: "record", address: path.join("/") }, event.currentTarget.closest("fieldset")); }, { class: "danger" }) : ""));

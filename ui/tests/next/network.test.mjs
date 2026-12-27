@@ -27,6 +27,13 @@ network:
 const network = networkOf(await drawing(text));
 const now = level(indexModel(network), []), called = name => now.items.find(item => item.name === name);
 
+test("the network of a record does not say which links a cable carries in part", async () => {
+  const view = structuredClone(await drawing(text));
+  assert.deepEqual(networkOf(view).cables.map(one => one.partly), [[]]);
+  for (const item of view.physical) delete item.partly;
+  assert.deepEqual(networkOf(view).cables.map(one => [one.id, one.partly]), [["duct", null]]);
+});
+
 test("a view gives the network with the records of the file", () => {
   assert.deepEqual(network.places.map(one => [one.id, one.lat, one.path]), [["Oslo", 59.9, ["physical", "Oslo"]], ["Rome", 41.9, ["physical", "Rome"]]]);
   assert.deepEqual(network.cables.map(one => [one.id, one.ends, one.length]), [["duct", ["Rome", "Oslo"], 2000]]);
@@ -48,22 +55,29 @@ test("an object is found again in the drawing by its address", () => {
 test("a state tells what failed, and the fuller direction of a link decides", () => {
   const { item, bundle, cable, loads } = readState({
     down: { nodes: ["r[1]"], wires: [["up", "o", "r[1]"]], physical: ["duct"] },
-    loads: [{ wire: ["up", "o", "r[2]"], directions: [[20, 100], [90, 100]] }, { wire: ["uneven", "far", "o"], directions: [[0, 0], null] }],
-    nodes: [{ node: "r[1]", offered: 0, delivered: 0 }, { node: "r[2]", offered: 30, delivered: 10 }, { node: "o", offered: 10, delivered: 10 }],
+    loads: [
+      { wire: ["up", "o", "r[2]"], directions: [[20, 100], [90, 100]], utilization: [{ share: 0.2 }, { share: 0.9000000000000001 }] },
+      { wire: ["uneven", "far", "o"], directions: [[0, 0], null], utilization: [{ share: null }, { share: null }] },
+    ],
+    nodes: [
+      { node: "r[1]", offered: 0, delivered: 0, loss_share: null },
+      { node: "r[2]", offered: 30, delivered: 10, loss_share: 2 / 3 },
+      { node: "o", offered: 2 ** 53, delivered: 2 ** 53, loss_share: 2 ** -54 },
+    ],
   }, network);
   const rome = item(called("Rome")), links = now.bundles.find(one => one.links.length === 2);
   assert.deepEqual([rome.failed, rome.some], [false, "1 of 2 failed"]);
   assert.ok(Math.abs(rome.missing - 2 / 3) < 1e-9);
-  assert.equal(item(called("Oslo")).missing, 0);
+  assert.equal(item(called("Oslo")).missing, 2 ** -54);
   assert.deepEqual([bundle(links).failed, bundle(links).some], [false, "1 of 2 failed"]);
   assert.match(bundle(links).said, /r\[2\] → o: 90 of 100 Gb\/s/);
   assert.equal(cable(now.cables[0]).failed, true);
-  assert.equal(loads.get("up|o|r[2]").share, 0.9);
+  assert.equal(loads.get("up|o|r[2]").share, 0.9000000000000001);
   assert.equal(loads.get("uneven|far|o").share, undefined);  // A direction without capacity has no share.
 });
 
 test("a load that is not known is not drawn as an empty link", () => {
-  const state = { loads: [{ wire: ["up", "o", "r[1]"], directions: [[0, 100], [0, 100]] }] }, look = readState(state, network);
+  const state = { loads: [{ wire: ["up", "o", "r[1]"], directions: [[0, 100], [0, 100]], utilization: [{ share: 0 }, { share: 0 }] }] }, look = readState(state, network);
   const paint = coloring(network, state).paint(network, undefined, look.loads);
   assert.deepEqual(now.bundles.map(one => paint.bundle(one).look).sort(), ["load-1", "unknown"]);
   assert.deepEqual([0, 0.24, 0.25, 0.75, 0.99, 1, 1.3].map(loadStep), [1, 1, 2, 4, 4, 5, 5]);

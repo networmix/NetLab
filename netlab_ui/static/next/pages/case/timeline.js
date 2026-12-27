@@ -19,23 +19,23 @@ export function createTimeline({ course, healthy, unit, onTime, onPick, onStep }
   const { start, end: last, settled } = course, node = element("div", { class: "timeline" }), curve = 72, few = 3;
   // Convergence takes most of the width. A run in which no route changes is shown whole.
   const end = settled === null || settled <= start ? last : Math.min(last, start + (settled - start) * 1.15);
-  const parts = course.course.filter(part => part.start < end), shares = parts.map(part => part.offered ? Object.values(part.loss).reduce((a, b) => a + b, 0) / part.offered : 0);
-  const used = [...new Set(parts.flatMap(part => Object.keys(part.loss).filter(cause => part.loss[cause] > 0)))].sort((a, b) => (causes.indexOf(a) + 9) % 9 - (causes.indexOf(b) + 9) % 9);
+  const parts = course.course.filter(part => part.start < end);
+  const used = [...new Set(parts.flatMap(part => Object.keys(part.loss_shares).filter(cause => part.loss_shares[cause] > 0)))].sort((a, b) => (causes.indexOf(a) + 9) % 9 - (causes.indexOf(b) + 9) % 9);
   let width = 0, at = null, picked = null, all = false, scale = null, marker = null, dragged = false;
 
   function draw() {
     const small = width < 480, left = small ? 44 : 56, updates = course.last_updates, shown = all ? updates : updates.slice(0, few);
     // The words of a row stand beside its steps, and above them where there is no room.
     const row = small ? 34 : 22, right = small || !shown.length ? 16 : 190, drop = small ? 17 : 5;
-    const marks = ticks(Math.max(0.001, healthy, ...shares), 3), high = marks.at(-1), top = 12, floor = top + curve, y = share => floor - share / high * curve;
+    const marks = ticks(Math.max(0.001, healthy, ...parts.map(part => part.share)), 3), high = marks.at(-1), top = 12, floor = top + curve, y = share => floor - share / high * curve;
     const first = floor + 50, height = shown.length ? first + shown.length * row + 2 : floor + 24, x = when => left + (Math.min(when, end) - start) / (end - start) * (width - left - right);
     scale = { x, when: place => Math.min(end, Math.max(start, start + (place - left) / (width - left - right) * (end - start))) };
     const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": text.chart.lost });
     for (const mark of marks) root.append(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(mark), y2: y(mark) }), svg("text", { class: "axis", x: left - 6, y: y(mark) + 4, "text-anchor": "end" }, `${Number((mark * 100).toPrecision(3))}%`));
     parts.forEach(part => {
       let sum = 0;
-      for (const cause of used.filter(one => part.loss[one] > 0)) {
-        const share = part.loss[cause] / part.offered;
+      for (const cause of used.filter(one => part.loss_shares[one] > 0)) {
+        const share = part.loss_shares[cause];
         root.append(svg("rect", { class: causeLook(cause), x: x(part.start), y: y(sum + share), width: Math.max(1, x(part.end) - x(part.start)), height: y(sum) - y(sum + share) }));
         sum += share;
       }
@@ -52,7 +52,7 @@ export function createTimeline({ course, healthy, unit, onTime, onPick, onStep }
       const line = svg("g", { class: update === picked ? "update chosen" : "update", tabindex: "0", role: "button", "aria-label": tail },
         svg("rect", { class: "row", x: 0, y: from, width, height: row }),
         ...update.steps.map(step => svg("rect", { class: `step ${lookOf[step.kind]}`, x: x(step.start), y: from + drop, width: Math.max(1.5, x(step.end) - x(step.start) - 1), height: 12 },
-          svg("title", {}, `${text.steps[step.kind] ?? step.kind}, ${[step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")}: ${time(step.end - step.start, unit)}`))),
+          svg("title", {}, `${text.steps[step.kind] ?? step.kind}, ${[step.node ?? text.looks.controller, step.to].filter(Boolean).join(" → ")}: ${time(step.duration, unit)}`))),
         svg("text", { class: "tail", x: small ? left : width - right + 8, y: from + (small ? 13 : 15) }, short(tail, small ? 44 : 28)));
       line.addEventListener("click", () => onPick(update));
       line.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onPick(update); } });

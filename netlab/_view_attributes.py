@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
+from ._geography import Point, distance_km
+
 if TYPE_CHECKING:
     from netlab_model import Table, ValueColumn
 
@@ -161,6 +163,68 @@ class Attributes:
             "geo_location": {"available": self.located, "total": places},
             "rejected": [{**item, "ref": dict(item["ref"])} for item in self.rejected],
         }
+
+    def map_points(self, base: Topology) -> dict[str, Point | None]:
+        """Find the point that the map uses for each physical place.
+
+        A place states its own point. Otherwise the first leaf node or empty
+        subplace stands for the place if all its members are within 1 km of it.
+        Nodes use their own point, then the nearest declared place, then a
+        logical holder. An unlocated member prevents the group having a point.
+        """
+        places = {
+            name: item.holder
+            for name, item in base.physical.items()
+            if item.ends is None and not item.segments
+        }
+        own = {
+            name: (value[0], value[1])
+            for name in places
+            if (value := self.places[name]) is not None and value[2] is None
+        }
+        node_points = {
+            name: (value[0], value[1])
+            for name, value in self.nodes.items()
+            if value is not None and value[2] is None
+        }
+
+        def place_point(name: str | None) -> Point | None:
+            while name is not None and name not in own:
+                name = places.get(name)
+            return own.get(name) if name is not None else None
+
+        groups: dict[str, Point | None] = {}
+        used: set[str] = set()
+
+        def add(name: str | None, point: Point | None) -> None:
+            while name is not None and name in places:
+                first = groups.setdefault(name, point)
+                if (
+                    first is not None
+                    and point != first
+                    and (point is None or distance_km(first, point) >= 1)
+                ):
+                    groups[name] = None
+                name = places[name]
+
+        for node in base.nodes.values():
+            if not node.is_leaf or node.site is None:
+                continue
+            name = node.site
+            while name is not None and name in places and name not in used:
+                used.add(name)
+                name = places[name]
+            point = node_points.get(node.address) or place_point(node.site)
+            holder = node.holder
+            while point is None and holder is not None:
+                point = node_points.get(holder)
+                holder = base.nodes[holder].holder
+            add(node.site, point)
+        holding = set(places.values())
+        for name in places:
+            if name not in used and name not in holding:
+                add(name, place_point(name))
+        return {name: own.get(name, groups.get(name)) for name in places}
 
 
 def geo_location(

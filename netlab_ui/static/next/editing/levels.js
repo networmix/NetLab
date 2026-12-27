@@ -72,7 +72,7 @@ function described(index, [key, held], before) {
     way: Boolean(own && index.titled && !own.label && !nodes.length),  // A point on a road between named places.
     placeId, nodes, copies: new Set(held.map(item => item.path[depth])).size,
     inner: place || nodes.length > 1 || deeper,
-    spot: own?.lat != null ? [own.lat, own.lon] : held.every(item => near(item.spot, first)) ? first : null,
+    spot: place ? own?.mapPoint ?? null : held.every(item => near(item.spot, first)) ? first : null,
   };
 }
 

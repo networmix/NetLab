@@ -239,11 +239,24 @@ def test_preview_routes_uses_draft_cable_lengths_and_checks_the_revision(
     document["physical"]["trunk-2"]["length"] = 600
     edited = {**draft, "text": yaml.safe_dump(document, sort_keys=False)}
 
-    (unknown,) = client.ok("/preview/routes", {**draft, **pair})["routes"]
+    before = client.ok("/preview/routes", {**draft, **pair})
+    (unknown,) = before["routes"]
+    assert before["straight_length"] is None
     assert unknown["length"] is None
     assert unknown["unknown"] == ["trunk-1", "trunk-2"]
     reply = client.ok("/preview/routes", {**edited, **pair})
     assert reply == _sdk(cable_routes_view(_model(edited["text"], path), **pair))
+    document["physical"].update(
+        west={"attrs.lat": 0, "attrs.lon": 0},
+        east={"attrs.lat": 0, "attrs.lon": 0.000001},
+    )
+    short = {**draft, "text": yaml.safe_dump(document, sort_keys=False)}
+    distance = client.ok(
+        "/preview/routes", {**short, "source": "west", "destination": "east"}
+    )
+    assert distance["routes"] == []
+    assert distance["straight_length"]["unit"] == "m"
+    assert distance["straight_length"]["approx"] == 0.1112
     assert reply["routes"] == [
         {
             "cables": ["trunk-1", "trunk-2"],
@@ -262,6 +275,40 @@ def test_preview_routes_uses_draft_cable_lengths_and_checks_the_revision(
         client.refused("/preview/routes", {**edited, **pair}, 409, "conflict")
     finally:
         path.write_bytes(original)
+
+
+@pytest.mark.parametrize(
+    ("longitude", "map_point", "length"),
+    [(None, [0, 0], 1112), (0.001, [0, 0], 1112), (2, None, None)],
+)
+def test_straight_length_uses_the_same_place_as_the_drawing(
+    client, longitude, map_point, length
+):
+    a = {"location": "W", "attrs.lat": 0, "attrs.lon": 0}
+    nodes = {
+        "a": a,
+        "z": {"location": "E", "attrs.lat": 0, "attrs.lon": 10},
+    }
+    if longitude is not None:
+        nodes["b"] = {**a, "attrs.lon": longitude}
+    text = yaml.safe_dump(
+        {
+            "units": {"length": "km"},
+            "physical": {"W": {}, "E": {}},
+            "network": {"nodes": nodes},
+        }
+    )
+    route = client.ok(
+        "/preview/routes", {"text": text, "source": "W", "destination": "E"}
+    )
+    assert (
+        None if route["straight_length"] is None else route["straight_length"]["approx"]
+    ) == length
+    drawn = client.ok("/preview/drawing", {"text": text})
+    assert {one["address"]: one["map_point"] for one in drawn["physical"]} == {
+        "W": map_point,
+        "E": [0, 10],
+    }
 
 
 def test_binding_places_leaves_the_sdk_answer_unchanged(project):

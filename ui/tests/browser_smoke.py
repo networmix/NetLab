@@ -3011,6 +3011,47 @@ questions:
     )
 
 
+def record_with_cables(page: Page, record: str) -> None:
+    """The pages of a failure and of a run draw a network that lies on cables."""
+    address = page.url.partition("#")[0]
+    demand = page.get_by_role("link", name="DC1 → DC2", exact=True)
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        page.goto(f"{address}#/case?record={record}&question=duct-cut&case=1")
+        expect(page.get_by_role("heading", name="duct fails")).to_be_visible()
+        expect(page.locator(".map-room .wire.failed")).to_have_count(2)
+        # The record of a placement has no paths, and the map marks the ends.
+        demand.click()
+        expect(page).to_have_url(re.compile("demand=sync"))
+        expect(page.locator("tr.chosen")).to_contain_text("DC1 → DC2")
+        expect(page.locator(".map-room .way-end")).to_have_count(2)
+        page.goto(f"{address}#/run?record={record}&question=duct-timeline&run=0")
+        loss = page.get_by_role("group", name="Lost volume", exact=True)
+        expect(loss.get_by_role("status")).to_have_text("172 Gb")
+        expect(page.locator(".run-map .wire").first).to_be_visible()
+        page.goto(f"{address}#/case?record={record}&question=duct-timeline&run=0&at=1")
+        expect(page.locator(".map-room .wire.failed")).to_have_count(2)
+
+
+def check_record_with_cables(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "cables"
+    project.mkdir()
+    name = "static-timed-cut"
+    example = package_files("netlab_ui").joinpath("examples", f"{name}.yaml")
+    source = project / f"{name}.yaml"
+    source.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+    record = project / f"{name}.run.json"
+    run = run_jobs([ModelJob("cut", source, record, workers=1)])["cut"]
+    assert run.status == "completed", run.reason
+    with workspace(
+        browser, entrypoint, root / "cables-run", project, address="/next"
+    ) as page:
+        record_with_cables(page, record.name)
+    print("PASS a failure and a run of a network on cables", flush=True)
+
+
 def check_held_run(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -3142,6 +3183,7 @@ SECTIONS = {
     "later-runs": check_later_runs,
     "outages": check_outages,
     "run-map": check_run_map,
+    "cables": check_record_with_cables,
     "held-run": check_held_run,
     "failure-groups": check_failure_groups,
     "failure-weights": check_failure_weights,

@@ -73,6 +73,7 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     assert _named(view) == [["A-B"], ["B-D"], ["A-C"], ["C-D"]]
     first, last = view["list"]["rows"][0], view["list"]["rows"][-1]
     assert (first["after"]["share"], first["during"]["share"]) == (0.25, 1)
+    assert first["peak_share"] == 1
     assert (last["after"]["share"], last["during"]["share"]) == (0, 0)
     summary = listed["summary"]
     assert summary["after"] | {"most": None} == {
@@ -110,12 +111,24 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
         (3, 20, {"capacity": 2}),
     ]
     assert time["volume"] == 3 * 8 + 17 * 2
+    assert time["duration"] == 20 and time["has_convergence"]
+    assert time["worst_at"] == "0"
+    assert time["settled_at"] == "3"
+    assert [(part["share"], part["loss_shares"]) for part in time["course"]] == [
+        (1, {"down": 1}),
+        (0.25, {"capacity": 0.25}),
+    ]
     (flow,) = time["flows"]["rows"]
     # What a full link drops does not count: the demand has its route again.
-    assert (flow["recovered"], flow["lasting"]) == ("3", False)
+    assert (flow["recovered"], flow["recovery_time"], flow["lasting"]) == (
+        "3",
+        3,
+        False,
+    )
     (update,) = time["last_updates"]
     assert (update["node"], update["at"]) == ("A", "3")
     assert [step["kind"] for step in update["steps"]][-1] == "fib_update"
+    assert update["steps"][-1]["duration"] == 1
     run = small.failure("timed", run=time["run"])
     assert run["row"] == view["row"]
     with pytest.raises(ValueError, match="either a case or a run"):
@@ -139,6 +152,15 @@ def test_the_network_before_during_and_after(small):
     assert during["down"]["wires"] == after["down"]["wires"] == [["bd", "B", "D"]]
     assert _load(before, "ab") == [[8, 10], [0, 10]]
     assert _load(after, "ac") == [[6, 6], [0, 6]]
+    ab = next(one for one in before["loads"] if one["wire"][0] == "ab")
+    assert ab["utilization"][0]["share"] == 0.8
+    (received,) = after["nodes"]
+    assert received["loss_share"] == 0.25
+    assert [before["phase"], during["phase"], after["phase"]] == [
+        "before",
+        "during",
+        "after",
+    ]
     ways = {
         name: {(one["wire"][0], one["kind"]) for one in view["path"]["steps"]}
         for name, view in (("before", before), ("during", during), ("after", after))
@@ -357,7 +379,7 @@ def test_the_demands_of_a_case_can_be_searched_and_cut(tmp_path):
     found = demands(query=f"{name} a", limit=2)
     assert [one["leaf"][0] for one in found["rows"]] == [name]
     assert (found["found"], found["total"]) == (1, everything["total"])
-    lost = sum(one["offered"] - one["delivered"] for one in everything["rows"])
+    lost = sum(one["lost"] for one in everything["rows"])
     row = explorer.failure("static", case=case)["row"]
     assert lost == pytest.approx(row["after"]["lost"])
 

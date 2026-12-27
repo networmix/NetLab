@@ -19,11 +19,11 @@ import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
 import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
 import { wireKey } from "../../map/network.js";
-import { axesOf, rowLike, runsOf } from "../../editing/vary.js";
+import { rowLike } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
 import { createCard } from "./card.js";
 import { showChanges, showWarnings } from "./changes.js";
-import { createCheck, subjectOf } from "./check.js";
+import { createCheck, keyOf, subjectOf } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
 import { chooseFiles, chosenFiles } from "./inputs.js";
@@ -82,6 +82,7 @@ export function createWork(host, app) {
     /** The files that a step can read. */
     files: () => files.beside(draft.file).filter(one => one.id !== draft.id && ["model", "input"].includes(one.kind)),
     get editable() { return !readOnly(); },
+    get checked() { return drawingKey === keyOf(question()); },
     /** The address of the record that the panel shows. */
     get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
     problems(path) { const at = source.draft.home(path) ?? path; return refusals.filter(one => about(at, one)); },
@@ -131,7 +132,7 @@ export function createWork(host, app) {
     refusedIn: (axis, option) => [...built].find(([at, issue]) => issue && desk.view.rows[at]?.coordinates[axis] === option)?.[1].message ?? null,
     /** Draws a variant of a comparison, with the other comparisons as they are. */
     showVariant(axis, option) {
-      const { rows } = desk.view, wanted = { ...rows[row]?.coordinates, [axis]: option }, at = rows.findIndex(({ coordinates }) => Object.entries(wanted).every(([name, value]) => coordinates[name] === value));
+      const { rows } = desk.view, wanted = { ...rows[desk.view.row]?.coordinates, [axis]: option }, at = rows.findIndex(({ coordinates }) => Object.entries(wanted).every(([name, value]) => coordinates[name] === value));
       if (at >= 0) app.move({ row: at ? String(at) : null }, { replace: true });
     },
     /** Closes the panel. On a narrow page this leads back to the outline that it was opened from. */
@@ -172,9 +173,11 @@ export function createWork(host, app) {
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   let built = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
-  const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()), opening: draft.opening }), ways = createWays(app.request, question);
+  let drawingKey = null;
+  const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()), opening: draft.opening });
+  const ways = createWays(app.request, () => ({ ...question(), row: desk.view.row }));
   /** The routes over cables between two places. `known` gives those that need no waiting. */
-  desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [] };
+  desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [], length: ways.length };
   /** Whether a field of the panel has a value that is not in the text. */
   const typed = () => Boolean(typing?.isConnected), halfway = () => changing > 0 || side.querySelector(":invalid") !== null, unfinished = () => halfway() || typed();
   const place = () => app.place, seen = createSeen({ holds: () => subjectOf(question()), unfinished: () => kept.acting || unfinished(), changed: () => app.refresh(), place });
@@ -182,11 +185,13 @@ export function createWork(host, app) {
   const written = () => ({ text: draft.text, id: draft.id, opening: draft.opening }), kept = createSeen({ holds: written, unfinished: () => seen.acting || halfway(), changed: () => app.refresh(), place, itself: () => ({ text: draft.text, read: null }) });
   const check = createCheck(app.request, question, {
     saving: () => saving,
-    onStale() { ways.forget(); forms.close(); seen.drop(); },
+    onStale() { drawingKey = null; ways.forget(); forms.close(); seen.drop(); },
     onWait() { app.refresh(); if (!check.waiting) takeWaiting(side); },
+    onMissingRow() { held = null; app.move({ row: null }, { replace: true }); },
     onRow(at, issue) { built.set(at, issue); if (issue && !desk.partial) paint(); else app.refresh(); },
     onAnswer({ answer, issues: said, read }, asked) {
       valid = !said;
+      drawingKey = answer ? keyOf(asked) : null;
       built = new Map();
       refusals = said ?? [];
       if (answer) {
@@ -312,7 +317,7 @@ export function createWork(host, app) {
     const close = button("×", () => desk.close(), { class: "close", title: text.close, "aria-label": text.close });
     paintSide(state().select, holds, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
     if (left() === "outline") outline.paint();
-    if (!sheet.hidden && desk.schema && !source.draft.tree.errors.length) paintSettings(sheet, settingsOf(source.draft, desk.view, desk.schema), desk.open);
+    if (!sheet.hidden && desk.schema && !source.draft.tree.errors.length) paintSettings(sheet, settingsOf(source.draft, desk.view, desk.schema, desk.checked), desk.open);
     if (leaves && side.hidden) focusOrigin(readObject(before));
     before = state().select;
     app.refresh();

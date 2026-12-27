@@ -149,7 +149,8 @@ class Course:
         if self.timed.delivery is None:
             return None
         losses = self._losses()
-        rows = list(self.ends) if len(self.ends) <= _FLOWS else list(losses)[:_FLOWS]
+        leaves = self.ends if len(self.ends) <= _FLOWS else losses
+        rows = sorted(leaves, key=lambda leaf: self._flow_order(losses, leaf))[:_FLOWS]
         view = []
         for leaf in rows:
             last, volume = losses.get(leaf, (self.start, Fraction(0)))
@@ -162,11 +163,20 @@ class Course:
                     "recovered": instant(last)
                     if self.start < last < self.end
                     else None,
+                    "recovery_time": _number(last - self.start)
+                    if self.start < last < self.end
+                    else None,
                     "lasting": last == self.end,
                     "volume": _number(volume),
                 }
             )
         return {"rows": view, "total": len(self.ends), "losing": len(losses)}
+
+    def _flow_order(
+        self, losses: Mapping[_Leaf, tuple[Fraction, Fraction]], leaf: _Leaf
+    ) -> tuple[bool, Fraction, Fraction]:
+        last, volume = losses.get(leaf, (self.start, Fraction()))
+        return last != self.end, self.start - last, -volume
 
     def events(self) -> dict:
         """Everything that happened in the whole run, in the order of time."""
@@ -233,6 +243,7 @@ class Course:
             "link": step.link,
             "start": _number(step.start.amount),
             "end": _number(step.end.amount),
+            "duration": _number(step.end.amount - step.start.amount),
         }
 
     # Routes -----------------------------------------------------------------------
@@ -617,6 +628,10 @@ class Failures:
             "causes": named["causes"][one.position],
             "after": None if after is None else after.view(),
             "during": None if during is None else during.view(),
+            "peak_share": max(
+                (_number(loss.share) for loss in (after, during) if loss is not None),
+                default=None,
+            ),
             "loss_recorded": one.loss_recorded,
             "stretch": None if one.stretch is None else _number(one.stretch),
             "timed": timed is not None,
@@ -663,6 +678,10 @@ class Failures:
         )
         return {
             **view,
+            "peak_share": max(
+                (summary["most"] for summary in view.values() if summary is not None),
+                default=None,
+            ),
             "loss_recorded": all(recorded) if recorded else None,
             "stretch": None
             if longest is None
@@ -921,6 +940,19 @@ class Failures:
             ((end - start) * loss.lost for start, end, loss, _ in part.traffic),
             Fraction(0),
         )
+        worst = max(
+            (
+                row
+                for row in part.traffic
+                if part.settled is None or row[0] < part.settled
+            ),
+            key=lambda row: row[2].share,
+            default=None,
+        )
+        worst_at = None
+        if worst is not None and course.instants:
+            i = max(0, bisect_right(course.instants, worst[0]) - 1)
+            worst_at = instant(course.instants[i])
         return {
             "question": part.question,
             "study": part.study,
@@ -932,14 +964,22 @@ class Failures:
             "loss_recorded": part.recorded,
             "start": _number(course.start),
             "end": _number(course.end),
+            "duration": _number(course.end - course.start),
+            "has_convergence": part.settled is None or part.settled > course.start,
             "complete": course.timed.complete,
             "volume": _number(volume) if part.recorded else None,
+            "worst_at": worst_at,
             "course": [
                 {
                     "start": _number(start),
                     "end": _number(end),
                     "offered": _number(loss.offered),
                     "loss": {why: _number(rate) for why, rate in by.items()},
+                    "share": _number(loss.share),
+                    "loss_shares": {
+                        why: _number(rate / loss.offered) if loss.offered else 0
+                        for why, rate in by.items()
+                    },
                 }
                 for start, end, loss, by in part.traffic
             ],
@@ -947,6 +987,11 @@ class Failures:
                 {"exact": instant(at), "at": _number(at)} for at in course.instants
             ],
             "settled": None if part.settled is None else _number(part.settled),
+            "settled_at": None
+            if part.settled is None or not course.instants
+            else instant(
+                course.instants[max(0, bisect_right(course.instants, part.settled) - 1)]
+            ),
             "routes": course.recovery is not None,
             "flows": course.flows(),
             "last_updates": course.last_updates(),
@@ -1028,9 +1073,19 @@ class Failures:
     def _loads_view(self, loads: Mapping[tuple, tuple] | None) -> list[dict] | None:
         if loads is None:
             return None
+        shares = {
+            key: load / capacity
+            for key, (load, capacity) in loads.items()
+            if capacity > 0
+        }
+        order = {
+            share: rank
+            for rank, share in enumerate(sorted(set(shares.values()), reverse=True), 1)
+        }
         rows = []
         for link, a, b in self.topology.wires:
-            pair = [loads.get(key) for key in ((link, a, b), (link, b, a))]
+            directions = ((link, a, b), (link, b, a))
+            pair = [loads.get(key) for key in directions]
             if any(one is not None for one in pair):
                 rows.append(
                     {
@@ -1038,6 +1093,12 @@ class Failures:
                         "directions": [
                             None if one is None else [_number(part) for part in one]
                             for one in pair
+                        ],
+                        "utilization": [
+                            {"share": _number(shares[key]), "rank": order[shares[key]]}
+                            if key in shares
+                            else {"share": None, "rank": 0}
+                            for key in directions
                         ],
                     }
                 )
@@ -1052,8 +1113,25 @@ class Failures:
                 row = found.setdefault(destinations[0], [Fraction(0), Fraction(0)])
                 row[0] += offered
                 row[1] += delivered
+        order = {
+            lost: rank
+            for rank, lost in enumerate(
+                sorted(
+                    {offered - delivered for offered, delivered in found.values()},
+                    reverse=True,
+                )
+            )
+        }
         return [
-            {"node": node, "offered": _number(offered), "delivered": _number(delivered)}
+            {
+                "node": node,
+                "offered": _number(offered),
+                "delivered": _number(delivered),
+                "loss_share": _number((offered - delivered) / offered)
+                if offered
+                else None,
+                "loss_rank": order[offered - delivered],
+            }
             for node, (offered, delivered) in found.items()
         ]
 
@@ -1102,6 +1180,7 @@ class Failures:
                     "to": list(destinations),
                     "offered": _number(offered),
                     "delivered": _number(delivered),
+                    "lost": _number(offered - delivered),
                     "healthy": None
                     if (whole := healthy.get((demand, expansion))) is None
                     else _number(whole),
@@ -1156,13 +1235,14 @@ class Failures:
         _check_page(query, limit)
         listed, one = self._find(question, study, case, run)
         chosen = at not in ("before", "after")
+        requested = _exact(at) if chosen else None
         course = self._course(one, at if chosen else event)
         calm = self._course(listed.healthy)
         shown, when, static = course, None, one.case
-        if chosen:
+        if requested is not None:
             if course is None:
                 raise ValueError("This failure has no answer over time")
-            when = course.state(_exact(at))
+            when = course.state(requested)
         elif at == "after":
             if course is not None:
                 if course.followed.settled is None:
@@ -1179,16 +1259,19 @@ class Failures:
         demands = partial(
             self._demands, healthy=self._whole(listed), query=query, limit=limit
         )
+        phase = at if requested is None else "during"
         if when is not None:
             assert shown is not None
             view = self._followed(shown, when, demands)
             settled = shown.followed.settled
+            if requested is not None and settled is not None and requested >= settled:
+                phase = "after"
             if (
                 view["loads"] is None
                 and shown is course
                 and one.case is not None
                 and settled is not None
-                and (at == "after" or (chosen and _exact(at) >= settled))
+                and phase == "after"
             ):
                 # The same network by another answer, which the view names.
                 view["placement_loads"] = {
@@ -1198,7 +1281,14 @@ class Failures:
         else:
             assert static is not None
             view = self._static(static, loads, demands)
-        view |= {"at": at, "path": None, "paths": None, "fib": None, "updates": None}
+        view |= {
+            "at": at,
+            "phase": phase,
+            "path": None,
+            "paths": None,
+            "fib": None,
+            "updates": None,
+        }
         if shown is None or shown.recovery is None:
             return view
         # The routes of a static answer are those of its run.

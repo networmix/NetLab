@@ -19,6 +19,7 @@ export function createFiles(transport, project) {
     /** The files in the folder of a file, or those of the shown folder for a model that has no file yet. */
     beside(path) {
       if (!path) return project.files;
+      if (project.launch_file?.name === path) return project.inventory.filter(one => one.declared);
       const folder = path.slice(0, path.lastIndexOf("/") + 1);
       return project.inventory.filter(one => one.name.startsWith(folder) && !one.name.slice(folder.length).includes("/")).map(one => ({ ...one, name: one.name.slice(folder.length) }));
     },

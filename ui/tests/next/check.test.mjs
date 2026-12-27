@@ -72,6 +72,24 @@ test("the whole recipe is checked after the network of a chosen step", async () 
   assert.deepEqual(rows, [[0, null]]);
 });
 
+test("the page asks for row zero after a drawing refuses the selected row", async () => {
+  const { question } = page(undefined, { row: 3, files: [], chosen: { libraries: [], results: [] } });
+  const asked = [];
+  let answered;
+  const answer = new Promise(done => { answered = done; });
+  const check = createCheck(async (path, { row }) => {
+    asked.push([path, row]);
+    if (row === 3) throw Object.assign(new Error("The study has no such row."), { code: "row_not_found" });
+    return { row, rows: [{ coordinates: {} }] };
+  }, () => question, {
+    onAnswer: answered, onWait() {}, onRow() {}, onStale() {},
+    onMissingRow() { question.row = 0; check.start(); },
+  });
+  check.start();
+  assert.equal((await answer).answer.row, 0);
+  assert.deepEqual(asked, [["/preview/drawing", 3], ["/preview/drawing", 0]]);
+});
+
 test("a save during the check asks again, and the refusal of the old version is not shown", async () => {
   const question = { text: "network: {}\n", id: "a", revision: "1", row: 0, opening: 1, files: [], chosen: { libraries: [], results: [] } }, asked = [], said = [];
   let saved, first;

@@ -46,6 +46,7 @@ from .results import Run
 
 OPERATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
 OPPOSITE = {"eq": "ne", "ne": "eq", "lt": "ge", "le": "gt", "gt": "le", "ge": "lt"}
+_HIGHER_IS_BETTER = frozenset({"delivery", "scale"})
 
 
 def _key(value: object) -> str:
@@ -625,7 +626,13 @@ class Limit:
         return OPERATORS[self.operator](reading.value, self.value)
 
     def view(self) -> Object:
+        from .views import _number, _rational_text
+
         quantity = _quantity(self.value, self.unit)
+        value = (
+            self.value * 100 if DISPLAY.get(self.metric) == "percent" else self.value
+        )
+        entered = _number(value)
         return dict(
             metric=self.metric,
             op=self.operator,
@@ -633,6 +640,7 @@ class Limit:
             unit=quantity["unit"],
             approx=quantity["approx"],
             label=self.label,
+            input=_rational_text(value) if entered.startswith("about ") else entered,
         )
 
     @property
@@ -761,7 +769,8 @@ def _series(
     if len(points) > 1:
         raise ValueError(f"{metric} has more than one unit; select comparable records")
     unit, weights = next(iter(points.items()), (None, {}))
-    measured = sum(weights.values())
+    measured = sum(weights.values(), Fraction())
+    descending = metric in _HIGHER_IS_BETTER
     result = []
     remaining = Fraction(measured)
     for value, weight in sorted(weights.items()):
@@ -771,6 +780,9 @@ def _series(
                 weight=_quantity(weight),
                 at_or_above=_quantity(remaining),
                 above=_quantity(remaining - weight),
+                curve_share=_share(
+                    remaining if descending else measured - remaining + weight, measured
+                ),
             )
         )
         remaining -= weight
@@ -843,7 +855,7 @@ def _attribution(
     uncertain: set[str] = set()
     uncertain_all = False
     worst: dict[str, tuple[Reading, CaseRef]] = {}
-    worse = lt if metric in {"delivery", "scale"} else gt
+    worse = lt if metric in _HIGHER_IS_BETTER else gt
     total = sum((row.weight for row in rows), Fraction())
     weight_kind = rows[0].weight_kind
     filters = _past_filters(rows, limits)
@@ -1834,7 +1846,7 @@ def study_view(
             metric=metric,
             label=_METRIC_NOTES[metric] + traffic,
             display=DISPLAY.get(metric, "number"),
-            curve="at_or_above" if metric in {"delivery", "scale"} else "above",
+            curve="at_or_above" if metric in _HIGHER_IS_BETTER else "above",
             unit=chosen["unit"] if chosen else None,
             limit=limit,
             past={"label": past_label + traffic},

@@ -14,6 +14,7 @@ export const byFile = ({ id, revision }) => ({ kind: "file", id, revision });
  * server is busy, and asks `allow()` each time.
  */
 export function createSend({ request, draft, files, start }) {
+  let renewing = null;
   /** An error that tells the person that nothing was sent. The code sets it apart from a refusal of the server. */
   const changed = () => Object.assign(new Error(text.changed), { code: "changed" });
   /** What the action may send now. `own` is what it has changed itself, `left` tells that its place has ended, and `place` is a dialog of its own. */
@@ -45,12 +46,18 @@ export function createSend({ request, draft, files, start }) {
       const allow = () => { agreed(mine, text.leftUnsaved, { text: checked }, place); };
       try {
         const saved = await draft.save(async () => {
-          if (name === null) return { file, id, revision: (await request("/save", { id, text: checked, revision, ...read, check: false }, { allow })).revision };
+          if (name === null) {
+            const saved = await request("/save", { id, text: checked, revision, ...read, check: false }, { allow });
+            return { file, id, revision: saved.revision };
+          }
           const made = await request("/save", { name, text: checked, new_model_prefix: files.project.new_model_prefix, check: false }, { allow });
           await files.refresh({ request });
           return { file: files.pathOf(made), id: made.id, revision: made.revision };
         }, place);
         if (place?.aborted) takeBack(); else mine.keep({ text: checked, id: saved.id, revision: saved.revision });
+        if (name === null && files.project?.launch_file?.name === file) {
+          renewing = files.refresh({ request }).catch(() => {});
+        }
         return saved;
       } catch (error) {
         takeBack();
@@ -59,6 +66,7 @@ export function createSend({ request, draft, files, start }) {
     },
     /** Runs the saved file of an answer that has a `proof`. `settings` is the rest of the request, and `then` says what opens with the results. */
     async run(mine, { study, settings }, then) {
+      if (renewing) await renewing;
       proven(mine.answer);
       const { text: checked, read } = agreed(mine, text.left), { id, revision } = draft;
       if (!id || draft.changed || draft.text !== checked) throw changed();
