@@ -138,8 +138,11 @@ readings in a record, pass the same selection as `ModelJob.time_outputs`.
 With `TimeSelection(recovery=True, delivery=True, loads=True)`, each
 `TimeRun` can show how routing recovered. `recovery.table("A", at)` gives
 the installed routes at node A, including changes at `at`. Without an
-instant it gives the initial routes. `traffic` gives the total offered,
-delivered, excused and lost rates in each interval.
+instant it gives the initial routes. A route with protocol `local` delivers
+at its own node. It can be absent while the node rebuilds after a restart.
+A mesh table also records whether the node can decapsulate arriving tunnels.
+`traffic` gives the total offered, delivered, excused and lost rates in each
+interval.
 
 `recovery.walk(leaf, at)` takes one of `TimeRun.leaves` and traces the
 installed forwarding at that instant. Each result gives the nodes, links and

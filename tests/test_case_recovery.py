@@ -137,7 +137,14 @@ def test_walk_distinguishes_loop_blackhole_and_withdrawal(tmp_path):
         }
 
     row["recovery"] = {
-        "initial": [route("A", ("AB", 1), ("AT", 3)), route("B", ("AB", 1))],
+        "initial": [
+            route("A", ("AB", 1), ("AT", 3)),
+            route("B", ("AB", 1)),
+            {
+                "node": "T",
+                "routes": [{"destination": "T", "protocol": "local", "next_hops": []}],
+            },
+        ],
         "changes": [
             {"instant": 1, "event": 0, **route("B", ("BT", 1))},
             {"instant": 3, "cause": "unknown", **route("B")},
@@ -161,3 +168,54 @@ def test_walk_distinguishes_loop_blackhole_and_withdrawal(tmp_path):
         }
     with pytest.raises(ValueError, match="must lie in"):
         recovery.walk(leaf, Quantity(4, "s"))
+
+
+@pytest.mark.parametrize("mesh", [None, "net/te"])
+def test_walk_requires_an_installed_local_route_after_restart(tmp_path, mesh):
+    model = _network()
+    model["network"]["nodes"] = {
+        node: {"detection_time": 2, "fib_update_time": 0} for node in "AT"
+    }
+    model["network"]["links"] = {"AT": model["network"]["links"]["AT"]}
+    model["network"]["links"]["AT"]["delay"] = 1
+    model["domains"]["net"]["spf_delay"] = 30
+    if mesh is not None:
+        for node in model["network"]["nodes"].values():
+            node.update(local_repair=False, switchover=False)
+        model["domains"]["net"].update(
+            controller_period=100,
+            controller_delay=2,
+            meshes={
+                "te": {
+                    "demands": "d",
+                    "routing": "centralized_te",
+                    "admission": "none",
+                    "count": 1,
+                }
+            },
+        )
+    model["failures"] = {"restart": {"nodes": "T", "effect": "down"}}
+    timed = model["questions"]["timed"]
+    timed.update(horizon=60, outages=[{"failures": "restart", "start": 0, "end": 5}])
+    model["questions"] = {"timed": timed}
+    _, run = _publish(tmp_path, model)
+    timed = run["timed"].time_studies[0].runs[0]
+    recovery = timed.recovery
+    assert recovery is not None
+    (leaf,) = timed.leaves
+    for instant, outcome in (
+        (4, "blackhole"),
+        (5, "no_route"),
+        (34, "no_route"),
+        (35, "delivered"),
+    ):
+        assert {
+            path.outcome for path in recovery.walk(leaf, Quantity(instant, "s"))
+        } == {outcome}
+    while_restarting = recovery.table("T", Quantity(5, "s"), mesh=mesh).get("T")
+    assert while_restarting is None or not while_restarting.decapsulates
+    recovered = recovery.table("T", Quantity(35, "s"), mesh=mesh)["T"]
+    assert recovered.protocol == "local"
+    assert recovered.decapsulates == (mesh is not None)
+    after_repair = timed.convergence_periods[-1]
+    assert (after_repair.start.amount, after_repair.settled.amount) == (5, 35)
