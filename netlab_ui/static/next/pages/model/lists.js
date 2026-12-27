@@ -1,6 +1,6 @@
 // The panel with all places, nodes, links, cables or demands of a kind, to find one by its name.
 import { button, element, input } from "../../frame/controls.js";
-import { linksOver } from "../../editing/routes.js";
+import { cableName, linksOver } from "../../editing/routes.js";
 import { text } from "./text.js";
 
 const words = text.outline, most = 200;
@@ -20,7 +20,7 @@ export function objectsOf(view, what) {
   if (what === "places") return view.places.map(one => ({ label: names.get(one.id), note: one.label ? one.id : "", object: { kind: "physical", address: one.id } }));
   if (what === "nodes") return view.nodes.map(one => ({ label: one.id, note: names.get(one.place) ?? "", object: { kind: "node", address: one.id } }));
   if (what === "links") return view.links.map(one => ({ label: text.link.between(one.a, one.b), name: one.id, note: number(one.capacity, view.units.rate), object: { kind: "wire", address: one.wire } }));
-  if (what === "cables") return view.cables.map(one => ({ label: one.id, note: number(one.length, view.units.length), get object() { return cableObject(view, one); } }));
+  if (what === "cables") return view.cables.map(one => ({ label: cableName(one.id), note: number(one.length, view.units.length), get object() { return cableObject(view, one); } }));
   const set = what.slice("demands/".length);
   return view.demands.filter(({ name }) => name === set || name.startsWith(`${set}/`)).sort((a, b) => (b.rate ?? 0) - (a.rate ?? 0))
     .map(one => ({ label: `${ends(one.from)} → ${ends(one.to)}`, name: one.name, note: number(one.rate, view.units.rate), object: one.from.length === 1 ? { kind: "node", address: one.from[0] } : null }));

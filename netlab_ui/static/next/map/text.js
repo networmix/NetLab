@@ -9,7 +9,7 @@ export const text = {
   nodes: n => many(n, "node"), links: n => many(n, "link"), cables: n => many(n, "cable"),
   omitted: ({ nodes, wires }) => `Not shown: ${many(nodes, "node")}, ${many(wires, "link")}`,
   layers: { title: "Layers", color: "Color", none: "None", as: "AS", capacity: "Link capacity", delay: "Link delay", utilization: "Link utilization", path: "Path", show: "Show" },
-  overlays: { cables: "Cables" },
+  overlays: { cables: "Cables", stacked: "Links above cables" },
   as: { name: asn => `AS ${asn}`, none: "No AS", between: "Between AS" },
   steps: (from, to, unit) => measured(from, "") + (to > from ? `–${measured(to, "")}` : "") + (unit ? ` ${unit}` : ""),
   loads: ["0–25%", "25–50%", "50–75%", "75–100%", "100%"],

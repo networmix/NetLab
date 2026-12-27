@@ -3,7 +3,7 @@
 // colors is told to the page, which keeps it in its address.
 import { button, element, keepFocus, openMenu } from "../frame/controls.js";
 import { svgElement as svg } from "../../dom.js";
-import { placeLabels, shortName } from "../../network-layout.js";
+import { placeLabels, planes, shortName } from "../../network-layout.js";
 import { indexModel, level, opened } from "../editing/levels.js";
 import { arcOf, loadLand, onMap, outline, partsOf, project, sideOf, unproject } from "./geo.js";
 import { arrange, edgeStubs } from "./layout.js";
@@ -19,12 +19,13 @@ const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /**
  * Makes a map in a host. `layers` is { color, hidden }: the id of the coloring, null for none and undefined for the
- * one that fits, and the ids of the overlays that are off. `edit` makes the drawing one that a person changes:
+ * one that fits, and the ids of the overlays that are off. With `stacked` the links stand above the map with its cables. `edit` makes the drawing one that a person changes:
  * onLink(from, to) after a line is pulled, onEmpty({ spot, x, y }) after a click beside everything.
  */
 export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null }) {
-  const landPath = svg("path", { class: "land" }), statePath = svg("path", { class: "states" }), ground = svg("g", {}, landPath, statePath), marks = svg("g");
-  const root = svg("svg", { class: "drawing", role: "group", "aria-label": text.title }, ground, marks);
+  const landPath = svg("path", { class: "land" }), statePath = svg("path", { class: "states" }), sea = svg("rect", { class: "sea" }), ground = svg("g", {}, sea, landPath, statePath), marks = svg("g");
+  const edge = svg("rect", {});  // The lower plane ends where the window of the flat map does.
+  const root = svg("svg", { class: "drawing", role: "group", "aria-label": text.title }, svg("clipPath", { id: "map-plane" }, edge), ground, marks);
   const legend = element("div", { class: "legend", role: "group", "aria-label": text.layers.color });
   const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
   const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit);
@@ -32,13 +33,24 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
   host.append(node);
 
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
-  let color = layers.color, hidden = new Set(layers.hidden);
+  let color = layers.color, hidden = new Set(layers.hidden), stacked = Boolean(layers.stacked);
   let land = null, width = 0, height = 0, page = 0, frame = 0, drag = null, last = { time: -1e9 };
   let camera = { x: 500, y: 390, scale: 1.2 }, moved = false;  // The view follows the size of the page until a person moves it.
   let side = 0;  // Where the map begins, in the units of the camera.
   let arcs = new Map(), spots = new Map(), plan = null;
 
   const flat = () => plain || !now.mappable && !(edit && !at.length && !now.items.length);
+
+  const showsCables = () => overlaysOf(network).length > 0 && !hidden.has("cables");
+  /** The planes of the links and of the cables, which are one plane unless they stand above each other. */
+  const isStacked = () => stacked && !flat() && showsCables();
+  const stack = () => planes(width, height, isStacked());
+  const onPlane = (plane, [x, y]) => { const at = plane.at({ x, y }); return [at.x, at.y]; };
+  /** The point of the flat map under a point of the window. In the stacked view that is a point of the nearer plane. */
+  function flatPoint(x, y) {
+    const { links, routes } = stack(), [a, , c, d, e, f] = (y > height / 2 ? routes : links).matrix, down = (y - f) / d;
+    return [(x - e - c * down) / a, down];
+  }
 
   // Places on the screen ---------------------------------------------------------------------------------------
   const pixel = ([x, y]) => [(x - camera.x) * camera.scale + width / 2, (y - camera.y) * camera.scale + height / 2];
@@ -57,11 +69,11 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
     plan = null;
   }
   /** The line between two marks, in the direction from the first to the second. */
-  function lineOf(a, b) {
+  function lineOf(a, b, plane = stack().links) {
     if (flat()) { const [p, q] = [spots.get(a.key), spots.get(b.key)]; return [[[p.x, p.y], [q.x, q.y]]]; }
     const turned = a.key > b.key, key = turned ? `${b.key}|${a.key}` : `${a.key}|${b.key}`;
     if (!arcs.has(key)) arcs.set(key, partsOf(turned ? arcOf(b.spot, a.spot) : arcOf(a.spot, b.spot), side));
-    const parts = arcs.get(key).map(points => points.map(pixel));
+    const parts = arcs.get(key).map(points => points.map(point => onPlane(plane, pixel(point))));
     return turned ? parts.reverse().map(points => points.reverse()) : parts;
   }
 
@@ -124,11 +136,11 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
 
   /** A cable lies beside the links, so that both can be seen and picked. */
   function cable(group) {
-    const said = look.cable(group), thin = now.cables.length > 40, parts = aside(lineOf(group.a, group.b), thin ? 3.5 : 7);
+    const said = look.cable(group), thin = now.cables.length > 40, beside = isStacked() ? 0 : thin ? 3.5 : 7, parts = aside(lineOf(group.a, group.b, stack().routes), beside);
     return pickable({ class: classes("cable", thin && "thin", isChosen(group) && "chosen", said.failed && "failed", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, said.said,
       svg("path", { class: "line", d: pathOf(parts) }), ...said.failed ? [cross(pointAt(parts, length(parts) / 2))] : []);
   }
-  const drawnCables = () => overlaysOf(network).length && !hidden.has("cables") ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];
+  const drawnCables = () => showsCables() ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];
 
   /** The way of one demand. An arrow stops short of its node, and each direction of a link keeps to its own side. */
   function ways(id) {
@@ -160,9 +172,13 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
       landPath.setAttribute("d", paths.land);
       statePath.setAttribute("d", paths.states);
     }
-    const placed = now.items.filter(item => item.spot);
+    const { links: upper, routes: lower } = stack(), apart = isStacked(), inside = ([x, y]) => x >= 0 && x <= width && y >= 0 && y <= height;
+    // Beyond the edge of a plane there is nothing.
+    const placed = now.items.filter(item => item.spot && (!apart || inside(toScreen(item.spot))));
+    if (apart) { ground.setAttribute("transform", `matrix(${lower.matrix.join(" ")})`); ground.setAttribute("clip-path", "url(#map-plane)"); } else { ground.removeAttribute("transform"); ground.removeAttribute("clip-path"); }
+    for (const one of [sea, edge]) { one.setAttribute("width", width); one.setAttribute("height", height); }
     spots = new Map(placed.map(item => {
-      const [x, y] = toScreen(item.spot), count = item.nodes.length;
+      const count = item.nodes.length, [x, y] = onPlane(apart && !count ? lower : upper, toScreen(item.spot));
       return [item.key, { x, y, reach: item.way ? 2 : count > 1 ? 11 : 6.5 }];
     }));
     const drawn = placed.map(item => {
@@ -173,7 +189,10 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
     });
     const names = placeLabels(placed.filter(item => !item.way).map(item => ({ ...spots.get(item.key), label: `${shortName(item.name, 22)}    ` })), width, height)
       .map(({ box: [left, , right], base, label }) => svg("text", { class: "name", x: (left + right) / 2, y: base }, label.trim()));
-    marks.replaceChildren(...now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint)), ...drawnCables(),
+    const wires = now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint));
+    const feet = apart ? placed.filter(item => item.nodes.length).map(item => [spots.get(item.key), onPlane(lower, toScreen(item.spot))]) : [];
+    marks.replaceChildren(...apart ? [...drawnCables(), ...feet.flatMap(([top, [x, y]]) => [svg("line", { class: "upright", x1: top.x, y1: top.y, x2: x, y2: y }), svg("circle", { class: "foot", cx: x, cy: y, r: 3 })]),
+      svg("rect", { class: "plane", width, height, transform: `matrix(${upper.matrix.join(" ")})` }), ...wires] : [...wires, ...drawnCables()],
       ...drawn.filter((_, i) => placed[i].way), ...ways(id), ...names, ...drawn.filter((_, i) => !placed[i].way));
     const off = now.items.filter(item => !item.spot);
     tray.hidden = !off.length;
@@ -233,14 +252,15 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
     const colors = colorsOf(network, state), more = overlaysOf(network), anchor = event.currentTarget;
     const close = openMenu(anchor, text.layers.title, [
       ...colors.length ? [element("strong", {}, text.layers.color), choice("radio", text.layers.none, now === null, () => layer(null)), ...colors.map(one => choice("radio", text.layers[one.id], one.id === now, () => layer(one.id)))] : [],
-      ...more.length ? [element("strong", {}, text.layers.show), ...more.map(one => choice("checkbox", text.overlays[one.id], !hidden.has(one.id), on => { if (on) hidden.delete(one.id); else hidden.add(one.id); changed(); }))] : [],
+      ...more.length ? [element("strong", {}, text.layers.show), ...more.map(one => choice("checkbox", text.overlays[one.id], !hidden.has(one.id), on => { if (on) hidden.delete(one.id); else hidden.add(one.id); changed(); })),
+        ...!flat() && showsCables() ? [choice("checkbox", text.overlays.stacked, stacked, on => { stacked = on; changed(); })] : []] : [],
     ]);
     const menu = document.querySelector(".menu");
     menu.classList.add("layers-menu");
     menu.style.top = `${Math.max(8, anchor.getBoundingClientRect().top - menu.offsetHeight - 4)}px`;
     (menu.querySelector("input:checked") ?? menu.querySelector("input")).focus();
   }
-  function changed() { draw(); onLayer({ color: color === undefined ? undefined : color, hidden: [...hidden] }); }
+  function changed() { draw(); onLayer({ color: color === undefined ? undefined : color, hidden: [...hidden], stacked }); }
   /** Colors the network by a layer, by none for null, or by the one that fits for undefined. */
   function layer(id) { color = id; part = undefined; changed(); }
 
@@ -264,6 +284,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
     if (!width || !network) return;
     const focused = node.contains(document.activeElement) ? document.activeElement.dataset?.key : null, map = !flat(), layer = coloring(network, state, color), paint = layer?.paint(network, part, look.loads);
     canvas.classList.toggle("map", map);
+    canvas.classList.toggle("stacked", isStacked());
     canvas.classList.toggle("pale", locked);
     ground.toggleAttribute("hidden", !map);
     credit.hidden = !map;
@@ -333,8 +354,9 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
     drag.moved = true;
     if (drag.start && edit && !locked) { drag.item = drag.start; pull(); return; }
     if (flat()) return;
-    camera.x = drag.camera.x - (drag.x - drag.from[0]) / camera.scale;
-    camera.y = drag.camera.y - (drag.y - drag.from[1]) / camera.scale;
+    const [from, to] = [drag.from, [drag.x, drag.y]].map(([x, y]) => { const [a, , c, d] = stack().routes.matrix; return [(x - c * y / d) / a, y / d]; });
+    camera.x = drag.camera.x - (to[0] - from[0]) / camera.scale;
+    camera.y = drag.camera.y - (to[1] - from[1]) / camera.scale;
     moved = true;
     root.classList.add("moving");
     clamp();
@@ -351,7 +373,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
     else if (done.line) pick(done.line);
     else {
       if (chosen) { chosen = null; draw(); onSelect(null, null); return; }
-      edit?.onEmpty({ spot: flat() ? null : toWorld(done.x, done.y), x: done.x, y: done.y });
+      edit?.onEmpty({ spot: flat() || isStacked() ? null : toWorld(done.x, done.y), x: done.x, y: done.y });
     }
   };
   root.addEventListener("pointerup", finish);
@@ -359,7 +381,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
   root.addEventListener("wheel", event => {
     if (flat()) return;
     event.preventDefault();
-    zoomBy(Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0022)), ...where(event));
+    zoomBy(Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0022)), ...flatPoint(...where(event)));
   }, { passive: false });
   root.addEventListener("keydown", event => {
     const item = itemOf(event.target), drawn = item ?? lineAt(event.target);
@@ -403,6 +425,8 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
     /** Marks links and cables that belong to what is selected, by the keys of `network.js`. */
     mark(keys) { marked = new Set(keys); draw(); },
     layer(id) { if (id !== color) { color = id; part = undefined; draw(); } },
+    /** Shows or hides what lies over the network: { hidden, stacked } as in `layers`. */
+    overlays({ hidden: off = [], stacked: on = false }) { if (on !== stacked || !same([...hidden], off)) { hidden = new Set(off); stacked = on; draw(); } },
     /** Shows a level: the steps to a place or a family, and none for the whole network. */
     open(path) { if (!same(path, at)) show(path); },
     /** Shows the diagram in place of the map. */
@@ -419,7 +443,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
       clamp();
       draw();
     },
-    point: toScreen,
+    point: spot => onPlane(stack().links, toScreen(spot)),
     /** What the drawing shows now: { at, items, bundles, cables, out, mappable }. */
     get level() { return now; },
     get index() { return index; },
