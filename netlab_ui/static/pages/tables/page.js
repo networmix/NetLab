@@ -249,7 +249,8 @@ export function mount(host, app) {
     }
     const missing = answer.missing_count ? element("details", { class: "tables-missing" },
       element("summary", { "data-focus": "missing" }, text.missing(count(answer.missing_count))),
-      element("ul", {}, ...[...reasons].map(([message, names]) => element("li", {}, [...names].join(", "), " · ", recordReason(message))))) : "";
+      element("ul", {}, ...[...reasons].map(([message, names]) => element("li", {}, [...names].join(", "), " · ", recordReason(message)))),
+      answer.missing_omitted ? element("p", { class: "note" }, text.missingMore(count(answer.missing_omitted))) : "") : "";
     const page = cursor => app.move({ cursor, snapshot: answer.snapshot });
     const pagination = element("div", { class: "tables-paging", "aria-label": text.pages },
       button(text.previous, () => page(answer.previous), { disabled: answer.previous && !answer.progress.running ? null : "" }),

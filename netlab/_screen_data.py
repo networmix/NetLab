@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ._combined import PartReading, ReadingGap
 from ._comparison import (
@@ -102,6 +102,7 @@ class Reading:
     omissions: tuple[tuple[str, int], ...] = ()
     # A scale of a search is written with the digits that tell it from the next probe.
     digits: int | None = None
+    recording_unit: Literal["runs"] | None = None
 
     @property
     def inapplicable(self) -> bool:
@@ -111,6 +112,8 @@ class Reading:
         if self.recording is None:
             return None
         recorded, total = self.recording
+        if self.recording_unit == "runs":
+            return f"{recorded} of {total} {'run' if total == 1 else 'runs'}"
         ending = (
             "recorded"
             if all(reason in _UNRECORDED_READINGS for reason, _ in self.omissions)
@@ -159,9 +162,10 @@ class Reading:
         if self.recording is not None:
             recorded, total = self.recording
             recording: Object = {"recorded": recorded, "total": total}
+            if self.omissions or self.recording_unit:
+                recording["label"] = self.recording_label()
             if self.omissions:
                 recording.update(
-                    label=self.recording_label(),
                     message=self.omission_message(),
                     reasons=dict(self.omissions),
                 )

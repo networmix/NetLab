@@ -2,7 +2,7 @@
 import { chooser, exactText } from "../../dom.js";
 import { atLeastMinute, isLong, nameText, numberFormat, quantityText, readableQuantities, readableQuantityFormatter, timeText, timeTexts, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
-import { gapText } from "../../metrics/reading.js";
+import { gapText, lacking } from "../../metrics/reading.js";
 import { percent } from "../../metrics/values.js";
 import { button, element, focusOn, input, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
@@ -18,8 +18,15 @@ import { text } from "./text.js";
 const sections = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
 const volume = quantity => readableQuantities([quantity])[0];
 const recordedVolume = quantity => quantity == null ? text.notRecorded : volume(quantity);
-const reading = (amount, shown) => amount
-  ? element("span", { title: exactText(amount) }, amount.approx === 0 ? "0" : shown) : text.notRecorded;
+const reading = (amount, shown, missing = text.notRecorded) => amount
+  ? element("span", { title: exactText(amount) }, shown) : missing;
+const combinedText = (combined, format) => {
+  const { value, bound, complete, reason } = combined;
+  const said = value ? (bound === "at_least" ? text.atLeast(format(value)) : format(value)) : lacking(combined);
+  // The words for one missing reading are its reason.
+  if (complete || !reason || !value && said !== "–") return reading(value, said, said);
+  return element("span", {}, reading(value, said, said), " · ", reason);
+};
 const smallPercent = numberFormat({ style: "percent", maximumSignificantDigits: 3 });
 const precise = (label, ...args) => value(label, reading(...args));
 const value = (label, amount) => element("div", { role: "group", "aria-label": label },
@@ -77,7 +84,7 @@ function eventTable(app, state, events, instant, saved, clock, showVolume) {
   const milliseconds = item => item && quantityText({ ...item, approx: item.approx * (item.unit === "s" ? 1000 : 1) });
   const cell = (item, shown, className = "number", missing = text.notRecorded) => element("td", {
     class: className, title: item && exactText(item),
-  }, item == null ? missing : item.approx === 0 ? "0" : shown);
+  }, item == null ? missing : shown);
   const { record, question, study, run, from, to, revision, by, participant, participant_by } = state;
   const caseAddress = { record, question, study, run, from, to, revision, by, participant, participant_by, order: state.order };
   const eventText = event => `${clock(event.at)} · ${event.label}`;
@@ -93,11 +100,11 @@ function eventTable(app, state, events, instant, saved, clock, showVolume) {
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
       index === current ? element("div", { class: "run-at", title: exactText(instant.at) }, text.at(timeText(instant.at))) : ""),
     ...events.convergence && saved ? [
-      cell(row.peak_during, quantityText(row.peak_during, "percent"), "number", gapText(row.gaps.during)),
-      cell(row.peak_after, quantityText(row.peak_after, "percent"), "number run-after", gapText(row.gaps.after)),
+      element("td", { class: "number" }, combinedText(row.peak_during_reading, amount => quantityText(amount, "percent"))),
+      element("td", { class: "number run-after" }, combinedText(row.peak_after_reading, amount => quantityText(amount, "percent"))),
     ] : [],
-    ...events.convergence ? [cell(row.duration, milliseconds(row.duration), "number", row.unfinished ? text.notSettled : text.notRecorded)] : [],
-    ...saved ? [cell(row.lost, showVolume(row.lost))] : [],
+    ...events.convergence ? [element("td", { class: "number" }, combinedText(row.duration_reading, milliseconds))] : [],
+    ...saved ? [element("td", { class: "number" }, combinedText(row.lost_reading, showVolume))] : [],
   ]);
   const head = (order, label) => {
     if (!events.convergence) return label;
@@ -202,6 +209,7 @@ function schedule(data, choose) {
         .map(([kind, items]) => bars(items, undefined, kind))));
   });
   const selection = instant?.span_positions;
+  const loss = instant?.span_loss;
   const band = selection ? element("div", { class: "run-interval", "aria-hidden": "true" }, element("span")) : "";
   if (band) {
     band.firstChild.style.left = `${100 * selection[0].approx}%`;
@@ -217,7 +225,12 @@ function schedule(data, choose) {
     navigation: instant?.span ? element("div", { class: "run-moment-nav" },
       move(previous, "‹", text.previousTime),
       element("strong", { role: "status", title: exactText(instant.at) }, span(instant.span, true)),
-      instant.share == null ? "" : `${text.share} ${percent(instant.share.approx)}`,
+      loss ? element("span", {}, [
+        loss.lost && `${text.lost} ${volume(loss.lost)}`,
+        loss.offered && `${text.offeredVolume} ${volume(loss.offered)}`,
+        `${text.intervalShare} ${loss.share == null ? gapText(loss.status) : quantityText(loss.share, "percent")}`,
+        loss.peak_share && `${text.intervalPeak} ${quantityText(loss.peak_share, "percent")} · ${timeText(loss.peak_at)}`,
+      ].filter(Boolean).join(" · ")) : "",
       move(next, "›", text.nextTime)) : "",
   };
 }
@@ -413,6 +426,7 @@ export function mount(host, app) {
         shown ? maintenance(app, pinned, data.work, showVolume) : table()) : table());
     const share = data.chart.share;
     const zoomed = Boolean(state.from || state.to);
+    const shareLabel = zoomed ? text.intervalShare : data.complete ? text.share : text.coveredShare;
     const shareText = share?.approx > 0 && share.approx < 0.001 ? smallPercent(share.approx) : percent(share?.approx);
     const lead = several || state.above ? toList(app, pinned) : "";
     const chart = lossChart(data, zoom, choose, axis, visit.signal);
@@ -425,15 +439,15 @@ export function mount(host, app) {
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
       zoomed ? element("p", { class: "note" }, `${text.interval} · ${span([data.start, data.end])}`) : "",
       element("div", { class: "figures" },
-        metric("lost_volume", reading(data.lost, showVolume(data.lost))),
+        metric("lost_volume", combinedText(data.lost_reading, showVolume)),
         ...isSchedule ? [data.work.finish ? metric("work_finish", data.work.finish.late?.approx > 0
           ? text.lateBy(timeText(data.work.finish.late))
           : data.work.finish.slack?.approx > 0 ? text.earlyBy(timeText(data.work.finish.slack))
             : text.finishStatus[data.work.finish.status], { label: text.by }) : ""] : [
-        metric("run_loss", reading(share, shareText), { label: zoomed ? text.intervalShare : text.share }),
+        metric("run_loss", reading(share, shareText, gapText(data.chart.share_status)), { label: shareLabel }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0])),
-        metric("convergence", data.convergence_at_least && !data.convergence_time ? text.notSettled : reading(data.convergence_time, data.convergence_time
-          ? (data.convergence_at_least ? text.atLeast : text.upTo)(readableQuantities([data.convergence_time])[0]) : ""))]),
+        metric("convergence", combinedText(data.convergence_reading,
+          amount => data.convergence_reading.complete ? text.upTo(readableQuantities([amount])[0]) : readableQuantities([amount])[0]))]),
       element("div", { class: "run-choices" }, ...choices),
       element("div", { class: `run-layout ${isSchedule ? "run-schedule-layout" : ""}` },
         element("section", { class: `run-time ${isSchedule ? "" : "run-history"} ${data.breakdown?.by === "element" ? "run-failure-axis" : ""}` },

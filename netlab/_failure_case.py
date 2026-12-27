@@ -1420,7 +1420,7 @@ class Failures:
                 traffic = run.traffic or ()
                 recorded, periods = _periods(run, traffic)
                 if recorded and traffic:
-                    _period_readings(periods, traffic, run)
+                    _period_readings(periods, traffic, traffic, run, run.gap)
                 for phase, curve in curves.items():
                     shares = [
                         value

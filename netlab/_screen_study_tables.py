@@ -489,6 +489,11 @@ def study_table(
             source_rows if fixed_header else rows,
             None,
             fixed_header=fixed_header,
+            column_names={
+                "value": "power" if selection.get("cost_metric") == "power" else "cost"
+            }
+            if table == "equipment_summary"
+            else None,
         )
     tag = sha256(
         _key([study.snapshot, selection, table, filters, order]).encode()

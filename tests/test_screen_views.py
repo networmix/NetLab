@@ -24,6 +24,7 @@ from netlab._screen_data import (
     unpack_summary,
 )
 from netlab._screen_study import ScreenConflict, ScreenRecordConflict, ScreenStudy
+from netlab._screen_table import Column, _summary
 from netlab._view_topology import record_links
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
@@ -807,6 +808,12 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
     }
     assert values["cable"]["exact"] == "10/1"
     assert "exact" not in values["No failure"]  # Zero probability in this study.
+    pivot_csv = table_view(
+        study, selection=selection, pivot="kind", value="lost", format="csv"
+    )
+    (exported,) = csv.DictReader(StringIO(pivot_csv))
+    for column in pivot["columns"]:
+        assert exported[f"{column['key']} statistic"] == column["summary_label"]
     csv_text = table_view(study, selection=selection, format="csv")
     heading, *rows = csv.reader(StringIO(csv_text))
     assert rows[1][heading.index("lost (Gb/s)")] == "10"
@@ -817,6 +824,26 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
         table_view(
             study, selection=selection, cursor=page["next"], sort=[{"key": "lost"}]
         )
+
+
+def test_demand_mean_counts_only_runs_with_a_weighted_reading():
+    column = Column("offered", "Offered", "metric", "mean_per_run")
+    rows = [
+        {
+            "row": run,
+            "offered": Reading(Fraction(offered), "Gb/s"),
+            "weight": Reading(Fraction(weight)),
+            "weight_kind": "occurrences",
+        }
+        for run, offered, weight in [("a", 6, 3), ("b", 5, 1), ("c", 99, 0)]
+    ]
+    average = _summary(rows, [column], run_count=6)["offered"]
+    assert average.value == Fraction(11, 2)
+    assert average.recording_label() == "2 of 6 runs"
+    zero = {**rows[1], "offered": Reading(Fraction(0), "Gb/s")}
+    average = _summary([rows[0], zero], [column], run_count=6)["offered"]
+    assert average.value == 3
+    assert average.recording_label() == "2 of 6 runs"
 
 
 def test_table_aggregates_report_incomplete_readings(checked):
@@ -1233,7 +1260,8 @@ def test_table_cells_keep_their_reducers_when_opened(checked):
 
     grouped = table_view(study, **options, table="demands", group_by=[*group, "demand"])
     (extra,) = [row for row in grouped["rows"] if row["demand"] == "extra"]
-    assert extra["offered"]["exact"] == "3/1"
+    assert extra["offered"]["exact"] == "6/1"
+    assert extra["offered"]["recording"]["label"] == "1 of 2 runs"
     opened = table_view(study, **extra["table_query"], load=lambda _: run)
     assert opened["summary"]["offered"] == extra["offered"]
     assert (opened["summary"]["present_runs"], opened["summary"]["selected_runs"]) == (
@@ -2310,16 +2338,17 @@ def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
     assert equipment["per_rate"][0]["total"]["unit"] == "cost per Gb/s"
     query = {**priced["table_query"], "table": "equipment_summary"}
     assert table_view(transported, **query)["rows"][0]["count"]["exact"] == "2/1"
-    exported = list(
-        csv.DictReader(StringIO(table_view(transported, **query, format="csv")))
-    )
-    assert [row["name"] for row in exported] == ["box", "optic"]
-    assert [row["cost"] for row in exported] == ["10", "12"]
-    power = {**query, "selection": {**query["selection"], "cost_metric": "power"}}
-    exported = list(
-        csv.DictReader(StringIO(table_view(transported, **power, format="csv")))
-    )
-    assert exported and "power (W)" in exported[0]
+    for metric, filename, heading, amounts in (
+        ("capex", "equipment_cost", "cost (model currency)", ["10", "12"]),
+        ("power", "equipment_power", "power (W)", ["4", "4"]),
+    ):
+        metadata = {}
+        request = {**query, "selection": {**query["selection"], "cost_metric": metric}}
+        data = table_view(transported, **request, format="csv", csv_metadata=metadata)
+        assert metadata["filename_stem"] == filename
+        exported = list(csv.DictReader(StringIO(data)))
+        assert [row["name"] for row in exported] == ["box", "optic"]
+        assert [row[heading] for row in exported] == amounts
 
 
 def test_equipment_prices_each_component_and_the_rows_are_the_total(tmp_path):

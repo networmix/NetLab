@@ -10,6 +10,7 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
+from ._combined import PartReading, ReadingGap
 from .results import Quantity, _LossByReason
 
 if TYPE_CHECKING:
@@ -44,6 +45,28 @@ class ConvergencePeriod:
     lost_after: Quantity | None
     excused: Quantity | None
     peak: DirectionPeak | None
+    last_change: Quantity | None = None
+    """The last observed routing change, even if the run did not confirm settlement."""
+
+    def convergence(self, gap: ReadingGap | None) -> PartReading:
+        """The time from the start to the last route change, as `convergence_reading`."""
+        last = self.settled or self.last_change
+        if last is None:
+            return convergence_reading(None, gap)
+        lasted = Quantity(last.amount - self.start.amount, last.unit)
+        return convergence_reading(lasted, gap)
+
+
+def convergence_reading(lasted: Quantity | None, gap: ReadingGap | None) -> PartReading:
+    """The convergence time, which every page takes from here.
+
+    ``lasted`` is the time from an event to the last change of a route that it caused.
+    ``gap`` says why the run does not know that the routes were at rest then. The time
+    is then a lower bound. Without any change there is no convergence to measure.
+    """
+    if lasted is not None and lasted.amount:
+        return PartReading(lasted, gap)
+    return PartReading(None, gap or ReadingGap("no_change"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,6 +313,7 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
                 lost_after,
                 excused,
                 peaks.get(index),
+                Quantity(settled, run.time_unit),
             )
         )
     return tuple(found)

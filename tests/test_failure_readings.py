@@ -281,11 +281,15 @@ def test_an_event_right_after_convergence_leaves_no_time_after_it(solve):
     whole = explorer.time_screen(question="edge", run=0, event_order="time")
     rows = {row["start"]["exact"]: row for row in whole["events"]["rows"]}
     row = rows["100/1"]
-    assert (row["gaps"]["after"], row["peak_after"]) == ("no_time", None)
+    assert (row["peak_after_reading"]["gaps"][0]["kind"], row["peak_after"]) == (
+        "no_time",
+        None,
+    )
     assert row["duration"]["approx"] == 50
     part = explorer.time_screen(question="edge", run=0, start="250", end="300")
     (row,) = part["events"]["rows"]
-    assert row["gaps"] == {"during": "outside", "after": None}
+    assert row["peak_during_reading"]["gaps"][0]["kind"] == "not_in_interval"
+    assert row["peak_after_reading"]["complete"]
 
 
 def test_the_network_after_convergence_begins_where_its_loss_stays(solve):
@@ -296,14 +300,39 @@ def test_the_network_after_convergence_begins_where_its_loss_stays(solve):
     assert float(Fraction(time["after_at"])) <= time["after"]
 
 
+def test_a_failure_that_changes_no_route_has_no_convergence_time(solve):
+    # A – C carries nothing. The other runs stop before any route has changed.
+    explorer = RunExplorer(solve(14, timed=_timed(horizon=45)))
+    view = explorer.failures(question="timed")
+    (summary,) = (one["summary"] for one in explorer.failures()["lists"])
+    found = summary["convergence"]
+    assert (found["value"], found["bound"], found["known"]) == (None, None, 0)
+    kinds = {}
+    for row in view["list"]["rows"]:
+        case = explorer.failure("timed", run=row["case"])["row"]["readings"]
+        gap = case["convergence"]["gap"]["kind"]
+        kinds[gap] = kinds.get(gap, 0) + 1
+        screen = explorer.time_screen(question="timed", run=row["case"])
+        assert screen["convergence_time"] is None
+        assert screen["convergence_reading"]["gaps"][0]["kind"] == gap
+    assert kinds == {"no_change": 1, "not_reached": 4}
+
+
 def test_run_and_case_have_one_convergence_time(solve):
-    for horizon in (300, 45):
-        explorer = RunExplorer(solve(timed=_timed(horizon)))
-        rows = explorer.failures(question="timed")["list"]["rows"]
-        for row in rows:
-            case = explorer.failure("timed", run=row["case"])
-            screen = explorer.time_screen(question="timed", run=row["case"])
-            found, said = case["row"]["readings"]["convergence"], screen
-            lasted = said["convergence_time"]
-            assert found["value"] == (None if lasted is None else lasted["approx"])
-            assert (found["bound"] == "exact") != said["convergence_at_least"]
+    # With an outage at 150 ms each time counts from its own event.
+    late = _timed(300) | {"outages": [{"failures": "hub", "start": 150}]}
+    for question in (late, _timed(300), _timed(45)):
+        explorer = RunExplorer(solve(timed=question))
+        for row in explorer.failures(question="timed")["list"]["rows"]:
+            said = explorer.time_screen(question="timed", run=row["case"])
+            times = []
+            for event in said["events"]["rows"]:
+                at = event["start"]["exact"].removesuffix("/1")
+                case = explorer.failure("timed", run=row["case"], at=at)["row"]
+                found, lasted = case["readings"]["convergence"], event["duration"]
+                assert found["value"] == (None if lasted is None else lasted["approx"])
+                assert found["bound"] == event["duration_reading"]["bound"]
+                times.append(found["value"] or 0)
+            longest = said["convergence_time"]
+            assert max(times) == (0 if longest is None else longest["approx"])
+            assert question is not late or max(times) == 50

@@ -14,7 +14,7 @@ from netlab_model import fraction_text
 
 from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
-from ._run_course import routing_periods
+from ._run_course import convergence_reading, routing_periods
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
 from .metrics.model import _published as published
@@ -215,22 +215,15 @@ class Followed:
 
     @property
     def convergence(self) -> PartReading:
-        """The longest time from an event until the routes were at rest.
-
-        A run that ended before that knows only the last change of a route. They can
-        have been at rest since then.
-        """
+        """The longest time from an event until the last change of a route it caused."""
+        if self.period is not None:
+            return self.period.convergence(self.unsettled)
         unit = self.run.time_unit
-        if self.settled is not None and (self.one_state or self.period is not None):
-            return PartReading(Quantity(self.settled - self.start, unit))
-        windows = [
-            window
-            for window in routing_periods(self.run, self.run.recovery) or ()
-            if self.period is None or window[0] == self.start
-        ]
-        if windows:
-            longest = max(settled - start for start, settled, *_ in windows)
-            return PartReading(Quantity(longest, unit), self.unsettled)
+        if windows := routing_periods(self.run, self.run.recovery):
+            longest = max(changed - start for start, changed, *_ in windows)
+            return convergence_reading(Quantity(longest, unit), self.unsettled)
+        if self.settled is not None and self.one_state:
+            return convergence_reading(Quantity(self.settled - self.start, unit), None)
         return PartReading(None, self.unsettled or ReadingGap("not_recorded"))
 
 
