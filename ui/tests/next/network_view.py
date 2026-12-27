@@ -151,9 +151,17 @@ def changed(before, after):
     ]
 
 
+def routes(question):
+    model = built(question["text"])
+    found = cable_routes(model, question["source"], question["destination"])
+    return [route.cables for route in found]
+
+
 def answer(question):
     if isinstance(question, str):
         return network(built(question))
+    if isinstance(question, dict) and "source" in question:
+        return routes(question)
     if isinstance(question, dict):
         if "draw" in question:
             return topology_view(built(question["draw"]))
