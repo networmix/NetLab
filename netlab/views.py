@@ -2409,7 +2409,7 @@ class RunExplorer:
 
         ``with_map`` adds ``map``, which is the same for every case. Its
         ``layout`` is ``map`` when a place states coordinates. Then ``routes``
-        are the courses of the links on an equal-area plane in km, each part
+        are the courses of the links on a Mercator plane in projected km, each part
         that links share drawn once, and ``points`` counts the places by source:
         ``stated``, ``inherited`` from the place around them, ``estimated`` from
         the lengths of the elements that lead to them, or ``unplaced``.

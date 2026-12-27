@@ -2,7 +2,7 @@
 
 from fractions import Fraction
 from functools import partial
-from math import hypot, pi, radians, sin
+from math import cos, pi, radians
 
 import numpy as np
 import pytest
@@ -24,25 +24,25 @@ def _plane(*places):
 # Projection
 
 
-def test_the_plane_keeps_directions_and_distances_near_its_center():
+def test_the_plane_keeps_local_directions_and_equatorial_scale():
     plane = _plane((40, -100), (40, -100))
     assert plane.center == (pytest.approx(40), pytest.approx(-100))
-    north, east = plane.project(vectors([(41, -100), (40, -99)]))
-    degree = radians(1) * EARTH_KM
-    assert north == pytest.approx([0, -degree], rel=1e-4, abs=1e-6)
-    assert hypot(*east) == pytest.approx(distance_km((40, -100), (40, -99)), rel=1e-4)
-    assert east[0] > 0
+    north, east = plane.project(vectors([(40.01, -100), (40, -99.99)]))
+    step = radians(0.01) * EARTH_KM
+    assert north == pytest.approx([0, -step / cos(radians(40))], rel=1e-3, abs=1e-6)
+    assert east == pytest.approx([step, 0], rel=1e-3, abs=1e-6)
+    far = plane.project(vectors([(45, -60), (39, -60)]))
+    assert far[0, 0] == pytest.approx(far[1, 0])
 
 
-def test_the_plane_keeps_areas_far_from_its_center():
+def test_the_plane_keeps_shapes_far_from_its_center():
     plane = _plane((0, 0))
-    # A cell of the globe that spans 10 by 10 degrees, 60 degrees away.
-    steps = np.linspace(0, 10, 200)
-    ring = [(s, 60) for s in steps] + [(10, 60 + s) for s in steps]
-    ring += [(10 - s, 70) for s in steps] + [(0, 70 - s) for s in steps]
-    x, y = plane.project(vectors(ring)).T
-    area = abs(np.sum(x * np.roll(y, -1) - y * np.roll(x, -1))) / 2
-    assert area == pytest.approx(EARTH_KM**2 * radians(10) * sin(radians(10)), rel=1e-3)
+    corner, north, east = plane.project(vectors([(60, 20), (60.001, 20), (60, 20.002)]))
+    up, across = north - corner, east - corner
+    # At 60 degrees everything is twice as large, in both directions.
+    step = radians(0.001) * EARTH_KM * 2
+    assert up == pytest.approx([0, -step], rel=1e-3, abs=1e-6)
+    assert across == pytest.approx([step, 0], rel=1e-3, abs=1e-6)
 
 
 def test_the_plane_joins_both_sides_of_the_date_line():
@@ -56,7 +56,39 @@ def test_places_all_around_the_globe_still_have_a_plane():
     plane = _plane((0, 0), (0, 90), (0, 180), (0, -90))
     points = plane.project(vectors([(0, 0), (0, 180)]))
     assert np.isfinite(points).all()
-    assert np.hypot(*points.T).max() <= 2 * EARTH_KM * 1.001
+    assert abs(points[:, 0]).max() <= plane.around / 2
+    pole = plane.project(vectors([(90, 0), (-90, 0)]))
+    assert np.isfinite(pole).all() and pole[0, 1] < points[0, 1] < pole[1, 1]
+
+
+def test_the_map_ends_in_the_widest_gap_between_places():
+    # New York, London and Tokyo: nothing stands between Tokyo and New York.
+    plane = _plane((41, -74), (51, 0), (36, 140))
+    assert plane.center[1] == pytest.approx(33)
+    x = plane.project(vectors([(41, -74), (51, 0), (36, 140)]))[:, 0]
+    assert (np.diff(x) > 0).all()
+
+
+def test_a_line_over_the_side_of_the_map_has_two_parts():
+    plane = _plane((41, -74), (51, 0), (36, 140))
+    side = plane.around / 2
+    left, right = plane.lines(bend(vectors([(41, -74), (36, 140)])))
+    assert left[-1] == pytest.approx([-side, right[0, 1]])
+    assert right[0, 0] == pytest.approx(side)
+    assert max(abs(np.diff(part[:, 0])).max() for part in (left, right)) < 1000
+    assert len(plane.lines(bend(vectors([(41, -74), (51, 0)])))) == 1
+
+
+def test_high_latitudes_stay_distinct():
+    plane = _plane((86, 10), (89, 10))
+    low, high, pole = plane.project(vectors([(86, 10), (89, 10), (90, 10)]))
+    assert low[0] == high[0] == pole[0]
+    assert pole[1] < high[1] < low[1]
+    # The great circle between the two 89° sites reaches about 89.293°.
+    line = bend(vectors([(89, -45), (89, 45)]))
+    (path,) = _plane((89, -45), (89, 45)).lines(line)
+    middle = _plane((89, -45), (89, 45)).project(vectors([(89.29286, 0)]))[0]
+    assert path[:, 1].min() == pytest.approx(middle[1], abs=15)
 
 
 # Lines
@@ -114,6 +146,29 @@ def test_land_at_the_other_side_of_the_globe_does_not_cover_the_map(center):
         around.append(abs(turns.sum()) > pi)
     # The first point is at sea; the second is inside Argentina alone.
     assert sum(around) == (center[0] != 0)
+
+
+def test_the_outline_of_the_globe_stays_within_its_sides():
+    plane = _plane((41, -74), (51, 0), (36, 140))
+    side = plane.around / 2
+    drawn = outline(plane, (-3 * side, -3 * side, 3 * side, 3 * side), 30)
+    places = [(-84.5, 33 - 170), (-84.5, 33), (-84.5, 33 + 170), (62, 100), (20, -150)]
+    inside = []
+    for x, y in plane.project(vectors(places)):
+        turns = [
+            np.diff(np.unwrap(np.arctan2(ring[:, 1] - y, ring[:, 0] - x)))
+            for ring in (np.vstack((ring, ring[:1])) for ring in drawn["land"])
+        ]
+        inside.append(any(abs(turn.sum()) > pi for turn in turns))
+    # Antarctica fills the bottom from side to side; the last place is at sea.
+    assert inside == [True, True, True, True, False]
+    assert all(
+        abs(line[:, 0]).max() <= side for line in (*drawn["land"], *drawn["states"])
+    )
+    # No border runs across the whole map.
+    lines = [*drawn["land"], *drawn["states"]]
+    steps = [abs(np.diff(line[:, 0])).max() for line in lines if line[:, 1].max() < 0]
+    assert max(steps) < side / 2
 
 
 # Names

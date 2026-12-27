@@ -2,7 +2,7 @@
 // It draws an answer and reports what the person picks; the selection itself lives in the link.
 import { element, svgElement } from "./dom.js";
 import { absent, distinctTexts, quantityText, unitText } from "./quantity.js";
-import { corridorsOf, insetSize, layoutNetwork, placeInsets, placeLabels, planes, scaleBar, shortName, standInRows } from "./network-layout.js";
+import { corridorsOf, insetSize, layoutNetwork, placeInsets, placeLabels, planes, scaleBar, shortName, standInRows, stretch } from "./network-layout.js";
 
 // A window narrower than this many km shows no outline: its detail is some kilometers.
 const outlineKm = 150;
@@ -190,7 +190,9 @@ export function createDrawing({ signal, onPick, onOpen }) {
     put(...drawNames(shown, ends, width, room, insets, filled, layered ? [] : amounts));
     if (layered) put(...drawNames(links, ends, width, height, [], filled, amounts));
     if (place && !layered) {
-      const bar = scaleBar(place.perKm, 110), y = place.room - 12;
+      // The bar is true along the middle of the window.
+      const across = stretch(view.map.projection, (place.room / 2 - place.y) / place.perKm);
+      const bar = scaleBar(place.perKm * across, 110), y = place.room - 12;
       put(svgElement("path", { class: "net-scale", d: `M12 ${y}h${bar.width}` }),
         svgElement("text", { class: "net-label", x: 18 + bar.width, y: y + 4 }, bar.text));
     }

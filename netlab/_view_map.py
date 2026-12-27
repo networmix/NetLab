@@ -9,7 +9,7 @@ from functools import cached_property
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
-from ._geography import Point, distance_km, estimate, leading, vector
+from ._geography import EARTH_KM, Point, distance_km, estimate, leading, vector
 from ._lengths import Chain, Known, lengths
 from ._map import Plane, bend, outline, simplified
 from ._view_graph import ref_json
@@ -510,7 +510,11 @@ class NetworkMap:
         import numpy as np
 
         self._lines = [
-            [self.plane.project(bend(geography.line(line))) for line in route.lines]
+            [
+                part
+                for line in route.lines
+                for part in self.plane.lines(bend(geography.line(line)))
+            ]
             for route in self.routes
         ]
         drawn = np.concatenate(
@@ -624,7 +628,9 @@ class NetworkMap:
             steps = self.geography.course(address)
             places = [steps[0][1], *(step[2] for step in steps)]
         line = self.geography.line(places)
-        return [self._flat(self.plane.project(bend(line)))] if len(line) else []
+        if not len(line):
+            return []
+        return [self._flat(part) for part in self.plane.lines(bend(line))]
 
     def wire_paths(self, key: WireID) -> list[list[float]]:
         """The whole course of a wire between cities."""
@@ -655,10 +661,12 @@ class NetworkMap:
         conflicts = self.geography.conflicts
         return {
             "projection": {
-                "name": "Lambert azimuthal equal-area",
+                "name": "Mercator",
                 "latitude": latitude,
                 "longitude": longitude,
                 "unit": "km",
+                "radius_km": EARTH_KM,
+                "equator_y": self.plane.equator_y,
             },
             "extent": self._extent,
             "outline": self._outline,

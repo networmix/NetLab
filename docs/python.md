@@ -730,8 +730,17 @@ most that one city, or a site outside a city, loses in any case of the run, so t
 drawings of different cases can share a scale.
 
 `with_map=True` adds `map`, which is the same for every case of the run. Its `layout` is
-`plain` if no place states coordinates. Otherwise it is `map`, on an equal-area plane in
-km to the east and south of its center:
+`plain` if no place states coordinates. Otherwise it is `map`, on a spherical Mercator plane
+in projected km east and south of its center. The scale is true at the equator.
+The `projection` includes the sphere's `radius_km` and the equator's vertical
+coordinate `equator_y`. At vertical coordinate `y`, a local km spans
+`cosh((equator_y - y) / radius_km)` projected km. Latitudes above 85°
+remain distinct. The poles themselves are drawn at finite endpoints.
+
+The map ends at the sides of the largest gap in longitudes between its places.
+Each route follows great-circle arcs between its waypoints. A route going
+through the seam has separate paths ending and resuming on opposite edges.
+Land rings and inner borders are clipped to the same map sheet.
 
 - `routes` are the courses of the links. A part that several links share is one route,
   with their number in `links` and the sum of their `capacity` in the `unit` of the

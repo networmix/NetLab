@@ -18,6 +18,11 @@ export function scaleBar(perKm, width) {
   return { km, width: km * perKm, text: km < 1 ? `${Math.round(km * 1000)} m` : `${km.toLocaleString("en-US")} km` };
 }
 
+// Mercator's local length scale at a vertical map coordinate.
+export function stretch({ equator_y, radius_km }, y) {
+  return Math.cosh((equator_y - y) / radius_km);
+}
+
 // Chooses which names fit: the first ones win, and each takes the first side of its mark that is free.
 // One that states its side stands there or nowhere.
 export function placeLabels(labels, width, height, taken = []) {

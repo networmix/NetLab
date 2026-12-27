@@ -11,6 +11,10 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Changed
 
+- **Maps**. Geographic views and their JSON use spherical Mercator. Routes
+  follow great-circle arcs, split at the map seam, and the scale bar follows
+  the latitude at the center of the visible map.
+
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
