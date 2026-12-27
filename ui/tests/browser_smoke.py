@@ -1582,7 +1582,9 @@ rules:
                 "West deleted. Also changed: many, mix, pair and 1 more"
             )
             expect(notice.get_by_role("link")).to_have_count(3)
-            expect(notice.get_by_text("and 1 more")).to_have_attribute("title", "Rule 1")
+            expect(notice.get_by_text("and 1 more")).to_have_attribute(
+                "title", "Rule 1"
+            )
             link(notice, "many").click()
             expect(page.locator(".cm-activeLine")).to_contain_text("many: {source: [B]")
             link(notice, "mix").click()
