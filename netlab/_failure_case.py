@@ -854,7 +854,7 @@ class Failures:
         if case.has_loads or recompute:
             if self._loads is None or self._loads[0] is not case:
                 self._loads = case, self.run.loads_of(case)
-            capacities = case.capacities
+            capacities = case.open_capacities
             total: defaultdict[tuple, Fraction] = defaultdict(Fraction)
             for scope in self._loads[1].values():
                 for direction, amount in scope.items():

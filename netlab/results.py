@@ -1208,7 +1208,7 @@ class Case:
         for scope in self.loads.values():
             for direction, amount in scope.items():
                 loads[direction] += amount.amount
-        capacities = self.capacities
+        capacities = self.open_capacities
         if not capacities:
             return None
 
