@@ -4,9 +4,10 @@
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
 import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
-import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
+import { inputsMatch, recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
+import { runLabels } from "../results/labels.js";
 import { tableAddress } from "../tables/page.js";
 import { apart, comparison, least, leftOut, pairedReadings, readingTable, updateNetworkDifferences } from "./compare.js";
 import { asked as askedCases, distribution } from "./cases.js";
@@ -195,6 +196,15 @@ export function mount(host, app) {
         draw({ ...drawn, map: { error: error.message } });
       }
     }
+    if (tab === "overview" && visit.record.source?.name) {
+      try {
+        const { files: saved } = await visit.request("/results", { model: visit.record.source.name });
+        const sameInputs = saved.some(one => one.name === state.record) && await inputsMatch(visit);
+        draw({ ...drawn, runNames: new Map(runLabels(saved, sameInputs ? state.record : null)) });
+      } catch (error) {
+        if (error.name === "AbortError" || error.code === "record_changed") throw error;
+      }
+    }
     if (!beside) return;
     const interest = "/screens/network-interest";
     let networkVisit, gone = false;
@@ -269,7 +279,7 @@ export function mount(host, app) {
     }
   }
 
-  function drawnPage({ state, title, files, answer, waiting, cases, rows, rowError, saveRows, saveCsv, map }) {
+  function drawnPage({ state, title, files, answer, waiting, cases, rows, rowError, saveRows, saveCsv, map, runNames }) {
     const { variants, progress, run_status: runStatus } = answer;
     const chosen = designOf(variants, state.variant, readKey, same);
     const list = parts(answer, state.tab), tab = chosenTab(list, state);
@@ -360,11 +370,12 @@ export function mount(host, app) {
     function overviewPickers() {
       const others = files.filter(one => one.name !== state.record);
       if (!files.length) return "";
-      const menu = [[state.record, state.record.split("/").at(-1)],
-        ...others.filter(one => one.kind === "plan").map(one => [one.name, one.name])];
+      const label = name => runNames?.get(name) ?? name;
+      const menu = [[state.record, runNames?.get(state.record) ?? state.record.split("/").at(-1)],
+        ...others.filter(one => one.kind === "plan").map(one => [one.name, label(one.name)])];
       const record = select(menu, state.record);
       record.addEventListener("change", () => app.open("study", { record: record.value }));
-      const versus = select([["", text.noVersus], ...others.map(one => [one.name, one.name])], state.versus ?? "");
+      const versus = select([["", text.noVersus], ...others.map(one => [one.name, label(one.name)])], state.versus ?? "");
       versus.addEventListener("change", () => app.move({ versus: versus.value || null, versus_revision: null, other_question: null, other_variant: null }));
       return element("div", { class: "study-design study-runs" },
         element("label", { class: "picker" }, element("span", {}, text.run), record),

@@ -145,6 +145,7 @@
   .study-overview-table .compare :is(thead th:first-child, th[scope="row"]) {
     position: sticky;
     inset-inline-start: 0;
+    z-index: 1;
     background: var(--surface);
   }
   .study .picker { width: 100%; }
