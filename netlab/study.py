@@ -1225,6 +1225,14 @@ def _power_unit(rate: str) -> str:
     return f"W/({rate})"
 
 
+def _reading_unit(readings: dict, metric: str) -> str | tuple[str, str] | None:
+    """The unit of one row's reading. A model names no currency for its CAPEX."""
+    kind, _, part = metric.partition(".")
+    if part.startswith("cost_per_") and readings[kind].get("value") is not None:
+        return f"CAPEX/({readings[kind]['value']['rate_unit']})"
+    return _scalar_unit(readings, metric)
+
+
 def _scalar_unit(result: dict, metric: str) -> str | tuple[str, str] | None:
     """The unit one row states for a scalar reading, or None without a unit."""
     kind, _, part = metric.partition(".")
@@ -1239,18 +1247,6 @@ def _scalar_unit(result: dict, metric: str) -> str | tuple[str, str] | None:
     return component.unit if isinstance(component, Quantity) else None
 
 
-_DURATIONS = {
-    "time_metrics.largest_convergence",
-    "campaigns.time_to_finish",
-    "campaigns.mean_sick",
-    "campaigns.mean_mixed",
-    "maintenance.mean_end",
-    "maintenance.mean_waited",
-    "health.mean_unhealthy",
-    "health.mean_drained",
-    "finish_by.mean_late",
-    "finish_by.most_late",
-}
 _ReadingUnits = tuple[str | None, str | None, Fraction | None]
 
 
@@ -1271,6 +1267,8 @@ def _check_claim_units(
     claim_pairs: Mapping[str, list[tuple[str, str]]],
 ) -> dict[str, str | tuple[str, str] | None]:
     """Check claim units and horizons, returning units for physical differences."""
+    from .metrics.catalog import metric as metric_facts
+
     units: dict[str, str | tuple[str, str] | None] = {}
     for name, claim in report.get("claims", {}).items():
         metric = claim["metric"]
@@ -1306,7 +1304,7 @@ def _check_claim_units(
             rate, time = next(iter(rates), None), next(iter(times), None)
             if metric == "delivered":
                 unit = rate
-            elif metric in _DURATIONS:
+            elif metric_facts(metric).quantity == "time":
                 unit = time
             elif metric.partition(".")[0] in _NAMED:
                 unit = None  # a count or a share of runs
@@ -1583,9 +1581,15 @@ def compare(
     """Compare the runs of planned rows, without running or changing any of them.
 
     A ``StudyPlan`` has the report that was declared before the run, and requires
-    records that were run for exactly its readings and metric versions. Ordinary
-    rows give a descriptive comparison: ``report`` can name any metric that the
-    records have, and each claim is marked ``post_hoc`` instead of concluded.
+    records that were run for exactly its readings and metric versions. Another
+    ``report`` for its rows, such as one with another baseline, and ordinary rows
+    give a descriptive comparison: ``report`` can name any metric that the records
+    have, and each claim is marked ``post_hoc`` instead of concluded.
+
+    ``metrics`` of the result sets the variants side by side. For each scalar reading
+    it has the median of each variant over the points that every variant measured,
+    all points with their values or the reason why one has none, and the ``effect``
+    on the baseline over the pairs of rows.
 
     ``records`` is a mapping of opened runs by row name or, for a ``StudyPlan``, a
     sequence of record paths. Paths are opened and checked in up to ``processes``
@@ -1605,6 +1609,7 @@ def _compare(
     project: _Project | None = None,
 ) -> dict[str, Any]:
     """Optionally project checked publications in the same workers that measure them."""
+    from ._comparison import compared_metrics
     from .metrics.paired import PairedClaim, compare_claims
     from .plan import StudyPlan
 
@@ -1614,20 +1619,23 @@ def _compare(
         raise ValueError("cancel must be a threading.Event or None")
     _check_comparison_cancelled(cancel)
     study = rows if isinstance(rows, StudyPlan) else None
+    declared_report = report
     if study is not None:
-        if report is not None:
-            raise ValueError("A StudyPlan supplies its own report")
         if not study._trusted:
             raise ValueError(
                 "Comparison requires a locally produced StudyPlan "
                 "or an independently pinned plan digest"
             )
         study._require_representable()
-        report = study.report
+        declared_report = study.report
+        report = declared_report if report is None else report
         rows = study.rows
-    if report is None:
+    if report is None or declared_report is None:
         raise ValueError("Explicit planned rows require a report")
-    selected, levels = _validate(report)
+    formal = study is not None and report is declared_report
+    selected, levels = _validate(declared_report)
+    if report is not declared_report:
+        levels = _validate(report)[1]
     plan, keys, pairs, claim_pairs = _comparison_grid(
         cast(Iterable[ModelJob], rows), report
     )
@@ -1760,13 +1768,29 @@ def _compare(
         )
         for name, result in results.items():
             result["effect_unit"] = claim_units[name]
-            if study is None:
+            if not formal:
                 result["post_hoc"] = True
                 if result["status"] == "tested":
                     result["conclusion"] = "descriptive"
     _check_comparison_cancelled(cancel)
+    declared = {}
+    for name, claim in report.get("claims", {}).items():
+        aimed = claim["metric"], _coordinate(claim["variant"], name)
+        declared.setdefault(aimed, (name, claim["normalization"]))
     return {
         "rows": values,
+        "metrics": compared_metrics(
+            plan,
+            keys,
+            pairs,
+            values,
+            _scalar_metrics(report["metrics"], levels),
+            levels,
+            _coordinate(report.get("baseline"), "baseline"),
+            report.get("significance"),
+            declared,
+            formal=formal,
+        ),
         "pairs": tuple(pairs),
         "claims": results,
         **(

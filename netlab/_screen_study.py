@@ -40,7 +40,7 @@ from ._screen_groups import (
     population_stats,
     size_note,
 )
-from .metrics.distributions import common_points, middle_value
+from .metrics.distributions import common_points, middle_value, weighted_median
 from .results import Run
 
 OPERATORS = {"eq": eq, "ne": ne, "lt": lt, "le": le, "gt": gt, "ge": ge}
@@ -899,6 +899,20 @@ _METRIC_NOTES = {
 }
 
 
+def _median_p99(observations: list[Observation]) -> Object:
+    """The median over the cases that deliver traffic, as ``latency_stretch`` has it."""
+    measured = []
+    for row in observations:
+        reading = row.readings.get("p99")
+        if not row.weight or reading is None:
+            continue
+        if reading.value is not None:
+            measured.append((reading.value, row.weight))
+        elif reading.reason != "no-delivered-paths":
+            return Reading(None, reason=reading.reason).view()
+    return _quantity(weighted_median(measured))
+
+
 def _variant_values(
     snapshot: str, selected: Object, observations: list[Observation]
 ) -> Object:
@@ -920,9 +934,14 @@ def _variant_values(
         elif any(reading.horizon != first.horizon for reading, _, _ in measured):
             value = Reading(None, reason="different-horizons").view()
         else:
-            total = sum((amount * weight for _, amount, weight in measured), Fraction())
-            weight = sum((weight for _, _, weight in measured), Fraction())
-            value = _quantity(total / weight, first.unit)
+            if key == "p99":
+                value = _median_p99(observations)
+            else:
+                total = sum(
+                    (amount * weight for _, amount, weight in measured), Fraction()
+                )
+                weight = sum((weight for _, _, weight in measured), Fraction())
+                value = _quantity(total / weight, first.unit)
             if first.horizon is not None:
                 value["horizon"] = first.horizon
         values[key] = dict(value=value, table_query=query)
@@ -1379,7 +1398,7 @@ def study_view(
     )
     for (kind, tag, point), rows in by_point.items():
         for name, cell in _variant_values(study.snapshot, {}, rows).items():
-            if name in {"delivery", "scale"} and "exact" in cell["value"]:
+            if name in {"delivery", "scale", "p99"} and "exact" in cell["value"]:
                 readings_by_point[kind, name][tag][point] = Fraction(
                     cell["value"]["exact"]
                 )
@@ -1450,7 +1469,7 @@ def study_view(
                 continue
             values = _variant_values(study.snapshot, narrowed, group)
             by_kind[kind] = values
-            for name in values.keys() & {"delivery", "scale"}:
+            for name in values.keys() & {"delivery", "scale", "p99"}:
                 if cell := medians.get((kind, name), {}).get(tag):
                     values[name].update(cell)
             if "delivery" in values:
@@ -1581,9 +1600,9 @@ def study_view(
                     if key == "delivery" and (pooled or drawn)
                     else "mean of runs"
                     if key == "loss" and timed
-                    else f"mean of draws, {pooled}"
+                    else f"{'median' if key == 'p99' else 'mean'} of draws, {pooled}"
                     if key in {"loss", "p99"} and pooled
-                    else "mean of draws"
+                    else f"{'median' if key == 'p99' else 'mean'} of draws"
                     if key in {"loss", "p99"}
                     else _scale_note(observations, points.median)
                     if key == "scale"

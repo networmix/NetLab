@@ -263,6 +263,11 @@ checked against the jobs, but not against a receipt of their publication, so use
 form only for records whose origin you trust. For records from someone else use a [study
 plan](study_plan.md) and a digest of it that you kept separately.
 
+The rows of a study plan can also be compared in a way that it did not declare, for
+example with another baseline:
+`compare(plan, paths, report={**plan.report, "baseline": 40, "claims": {}, "family": ()})`.
+The records are still checked against the plan, and every effect is `post_hoc`.
+
 `check_row(job, result)` makes the check of one row on its own. It compares the row name
 and coordinates, the model, the selected questions, the settings and metric versions,
 the build steps, and the paths and content of all inputs. A source file that has changed
@@ -327,6 +332,27 @@ Recipes that use `gravity` or `random_hose` traffic need `netlab-topogen[geograp
 `compare` returns the measurements of each row as `measure` gives them, the job names of
 each pair, and the claims. A metric can be established in part. A time metric can then
 have its loss and not its stable start, and `reasons` explains each part that is `None`.
+
+`metrics` sets the variants side by side. It has an entry for each scalar reading, such
+as `delivered` or `bac.bw_at_90`, with a list of `variants`, the baseline first:
+
+- `median` is the median over the points that every variant measured. A point is one
+  combination of the other coordinates, such as a seed. `points` lists all rows of the
+  variant with their coordinates and values, whether each is `included` in the median,
+  and the `reason` if one has no value.
+- `effect` compares the variant with the baseline pair by pair. With the
+  `normalization` `difference` its `estimate` is the mean difference, and with
+  `log_ratio` the geometric mean of the ratios. This is not the difference of the
+  medians. If one variant gives 1, 1 and 7 and the baseline 2, 2 and 2, the medians
+  differ by -1 and the pairs by +1 on average.
+- An effect has the limits `ci_low` and `ci_high` only if the report states a
+  `significance` and every planned pair is usable. Otherwise `pairs` counts the usable
+  ones and `unusable` says why the others are not. An effect without a claim of the plan
+  is `post_hoc`, and its interval is not adjusted for the number of comparisons.
+
+`catalog(metrics, bw_levels=...)` in `netlab.metrics.catalog` lists the scalar readings
+with their labels, which direction is `better`, the `normalization` of an effect without
+a claim, and the report fields that each reading `needs`.
 
 `summary_view(result, rows=jobs, report=report)` in `netlab.views` reduces a comparison
 to the median of each metric by variant and the claims, and `summary_text` prints it as
