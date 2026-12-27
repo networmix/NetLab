@@ -1786,6 +1786,27 @@ def test_a_record_opens_with_the_first_list_of_the_file_that_lost_traffic(tmp_pa
     assert view["list"]["question"] == "work/idle"
 
 
+def test_joined_questions_stand_at_the_first_of_them_in_the_file(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    static, timed = (model["questions"][name] for name in ("static", "timed"))
+    model["questions"] = {
+        "over-time": timed,
+        "growth": model["questions"]["growth"],
+        "middle": static | {"scale": 2},
+        "after": static,
+    }
+    view = _publish(tmp_path, model).failures()
+    assert view["tabs"] == [
+        {"question": "after", "study": 0},
+        {"question": "growth", "study": None},
+        {"question": "middle", "study": 0},
+    ]
+    assert [one["question"] for one in view["lists"]] == ["after", "middle"]
+    assert view["lists"][0]["time_questions"] == ["over-time"]
+    # Both lost traffic, and the pair is written first.
+    assert view["list"]["question"] == "after"
+
+
 def test_a_record_opens_with_a_run_that_kept_only_its_lost_volume(tmp_path):
     model = yaml.safe_load(_MODEL)
     timed = model["questions"]["timed"]
@@ -1793,7 +1814,8 @@ def test_a_record_opens_with_a_run_that_kept_only_its_lost_volume(tmp_path):
         "idle": model["questions"]["static"] | {"scale": 0.001},
         "timed": timed,
     }
-    view = _publish(tmp_path, model).failures()
+    selected = TimeSelection(recovery=True)
+    view = _publish(tmp_path, model, time_outputs=selected).failures()
     peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
     assert peaks == {"idle": 0, "timed": None}
     assert view["list"]["question"] == "timed"

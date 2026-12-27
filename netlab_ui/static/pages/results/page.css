@@ -28,6 +28,8 @@
 .earlier:empty { display: none; }
 .earlier label { display: flex; gap: var(--space-2); align-items: center; color: var(--muted); }
 :is(.results, .case) .figures { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-12); margin: var(--space-3) 0 var(--space-4); }
+.results .part .figures { margin: 0; }
+.results .part > small { display: block; margin-top: var(--space-1); padding-top: var(--space-1); border-top: 1px solid var(--line); }
 .results .metric-value button { font-size: var(--text-body); font-weight: 500; }
 .find { display: flex; gap: var(--space-3); align-items: center; margin-bottom: var(--space-3); }
 .find input { width: min(320px, 100%); }
@@ -59,7 +61,9 @@
   .results :is(th, td) { padding-right: var(--space-3); }
   .losses tr > :first-child { min-width: 56px; }
   .results .losses :is(th, td) { padding-right: var(--space-2); }
-  .results .losses .bars { min-width: 72px; width: 30%; padding-right: var(--space-1); }
+  .results .losses .bars { min-width: 72px; width: 22%; padding-right: var(--space-1); }
+  /* The name of what failed has the room that the numbers leave. */
+  .losses .number { width: 1px; }
   .losses .scale text:not(:first-child, :last-child) { display: none; }
   .results .figures { gap: var(--space-3) var(--space-6); }
 }

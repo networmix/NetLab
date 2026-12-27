@@ -529,17 +529,22 @@ const tagged = (node, tag) => all(node, one => one.tag === tag);
 const classed = (node, name) => all(node, one => one.attributes?.class?.split(" ").includes(name));
 const line = (text, name = null, capitalize = true) => ({ text, name, capitalize });
 const question = (name, more) => ({ name, type: "placement", status: "answered", messages: [], text: [], studies: [], scales: [], broken: [], ...more });
-const list = (name, kind, failures, more) => ({ question: name, study: 0, name: "one", type: "placement", kind, failures, time_questions: [], several_events: false, units: { rate: "Gb/s", time: null },
+const list = (name, kind, failures, more) => ({ question: name, study: 0, name: "one", type: "placement", kind, failures, runs: { timed: 0, total: failures }, time_questions: [], several_events: false, units: { rate: "Gb/s", time: null },
   healthy: null, apart: [], ask: null, summary: { after: { most: 0.25, known: failures, losing: 1, higher: 1, lower: 0 }, during: null, simulated: null, convergence: null, excused: 0, fullest: null, stretch: null, loss_recorded: null }, ...more });
 const lost = (address, share) => ({ case: 1, causes: [{ kind: "link", address, ends: null }], cause_sets: null, draw: null, after: { share, interval: null }, during: null, simulated: null, fullest: null });
 /** The page of results after `answer`, the view of a record. `files` are the results of its model. */
-async function results(answer, { state = {}, files = [], running = false } = {}) {
+async function results(answer, { state = {}, files = [], truncated = false, running = false, project = { rows: [], job: null } } = {}) {
   const host = new Node("section"), moves = [], asked = [], opened = [];
-  const app = { href: (page, to = {}) => writeAddress(page, to), state: { record: "a.run.json", ...state }, running, draft: { file: null }, files: { project: { rows: [], job: null } },
+  const app = { href: (page, to = {}) => writeAddress(page, to), state: { record: "a.run.json", ...state }, running, draft: { file: null }, files: { project },
     move: (...change) => moves.push(change), open: (...to) => opened.push(to), say() {} };
   const visit = async work => work;
+  // Without another order, that of the questions, as NetLab gives it.
+  if (answer.questions) answer = { tabs: answer.questions.filter(one => one.status === "answered").flatMap(({ name }) => {
+    const lists = answer.lists.filter(one => one.question === name);
+    return lists.length ? lists.map(({ study }) => ({ question: name, study })) : [{ question: name, study: null }];
+  }), ...answer };
   Object.assign(visit, { signal: new AbortController().signal, record: app.state.record ? { id: "a", kind: "run" } : undefined,
-    request: async (path, body) => { asked.push([path, body]); return path === "/results" ? { files } : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer }; } });
+    request: async (path, body) => { asked.push([path, body]); return path === "/results" ? { files, truncated } : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer }; } });
   await mount(host, app).show(app.state, visit);
   return { host, moves, asked, opened };
 }
@@ -593,13 +598,13 @@ test("times and rates stand in a readable unit, and a failure says how much of i
   assert.deepEqual(cells, ["50.0%1 of 2 simulated", "50.0%"]);
 });
 
-test("the loss at the end of a run stands apart only where it differs", async () => {
-  const names = async differs => {
-    const links = list("lost", "link", 1, { summary: { ...list("lost", "link", 1).summary, simulated: { most: 0.5, known: 1, losing: 1, higher: 1, lower: 0, differs } } });
-    const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, rows: [{ ...lost("a-b", 0.25), simulated: { share: 0.5, interval: null } }], found: 1, rest: null } });
-    return [classed(host, "metric").map(one => one.attributes["data-metric"]).includes("loss_simulated"), classed(host, "losses")[0].children[1].children[0].children.length];
+test("the loss at the end of a run stands apart only where it reads as another", async () => {
+  const names = async end => {
+    const links = list("lost", "link", 1, { summary: { ...list("lost", "link", 1).summary, simulated: { most: end, known: 1, losing: 1, higher: 1, lower: 0, differs: Number(end !== 0.25) } } });
+    const { host } = await results({ questions: [question("lost")], lists: [links], list: { ...links, rows: [{ ...lost("a-b", 0.25), simulated: { share: end, interval: null } }], found: 1, rest: null } });
+    return [classed(host, "metric").some(one => one.attributes["data-metric"] === "loss_simulated"), classed(host, "losses")[0].children[1].children[0].children[1].textContent];
   };
-  assert.deepEqual([await names(0), await names(1)], [[false, 3], [true, 4]]);
+  assert.deepEqual([await names(0.25), await names(0.25001), await names(0.5)], [[false, "25.0%"], [false, "25.0%"], [true, "25.0%50.0% at the end"]]);
 });
 
 test("one list of failures has no tabs", async () => {
@@ -621,20 +626,29 @@ test("a refused question and a broken limit stand above the results", async () =
 });
 
 test("a list that nobody followed over time offers to simulate all failures of its question", async () => {
-  const both = ["link", "node"].map((kind, i) => list("lost", kind, [22, 18][i], { study: i, ask: { question: "lost" } }));
+  const both = ["link", "node"].map((kind, i) => list("lost", kind, [22, 18][i], { study: i, ask: { question: "lost" }, ask_runs: 41 }));
   const answer = { questions: [question("lost")], lists: both, list: { ...both[0], rows: [], found: 0, rest: null } };
   const { host } = await results(answer), [figure] = all(host, one => one.attributes?.["data-metric"] === "loss_before");
-  assert.deepEqual([tagged(figure, "button")[0].textContent, tagged(figure, "small")[0].textContent], ["Simulate", "40 failures"]);
+  assert.deepEqual([tagged(figure, "button")[0].textContent, tagged(figure, "small")[0].textContent], ["Simulate", "41 failures"]);
   const { host: without } = await results({ ...answer, lists: both.map(one => ({ ...one, ask: null })) });
   assert.deepEqual(tagged(all(without, one => one.attributes?.["data-metric"] === "loss_before")[0], "button"), []);
 });
 
-test("a maximum over some of the failures says over how many", async () => {
-  const during = { most: 0.309, known: 1, losing: 1, higher: 1, lower: 0 }, one = list("lost", "link", 22, { ask: { question: "lost" } });
-  one.summary = { ...one.summary, during };
+test("what some of the runs measured says once over how many, also where one failure needs several", async () => {
+  const during = { most: 0.309, known: 1, losing: 1, higher: 1, lower: 0 }, one = list("lost", "link", 1, { runs: { timed: 1, total: 2 }, ask: { question: "lost" }, ask_runs: 2 });
+  one.summary = { ...one.summary, during, simulated: { ...during, most: 0.5, differs: 1 }, convergence: { most: 12, same: true, unfinished: 0 } };
   const { host } = await results({ questions: [question("lost")], lists: [one], list: { ...one, rows: [], found: 0, rest: null } });
-  const [figure] = all(host, node => node.attributes?.["data-metric"] === "loss_before");
-  assert.deepEqual([tagged(figure, "output")[0].textContent, tagged(figure, "small")[0].textContent], ["up to 30.9%", "1 of 22 simulated Simulate"]);
+  const [group] = classed(host, "part");
+  assert.deepEqual(classed(group, "metric").map(one => one.attributes["data-metric"]), ["loss_before", "loss_simulated", "convergence"]);
+  assert.deepEqual(tagged(group, "small").map(one => one.textContent), ["1 of 2 simulated Simulate"]);
+  one.runs.timed = 2;
+  assert.deepEqual(classed((await results({ questions: [question("lost")], lists: [one], list: { ...one, rows: [], found: 0, rest: null } })).host, "part"), []);
+});
+
+test("the tabs stand in the order that NetLab gives", async () => {
+  const joined = list("a-static", "link", 4, { time_questions: ["zt"] }), middle = list("middle", "node", 3);
+  const { host } = await results({ questions: ["zt", "middle", "a-static"].map(name => question(name)), lists: [joined, middle], tabs: [{ question: "a-static", study: 0 }, { question: "middle", study: 0 }], list: { ...joined, rows: [], found: 0, rest: null } });
+  assert.deepEqual(classed(host, "segmented")[0].children.map(one => one.textContent), ["One link fails (4)", "One node fails (3)"]);
 });
 
 test("no scale stands beside failures whose loss was not recorded", async () => {
@@ -661,6 +675,16 @@ test("the results of a folder are listed when no model is open", async () => {
   assert.deepEqual(asked, [["/results", { model: null }]]);
   assert.deepEqual(tagged(host, "tr").slice(1).map(row => [row.children[0].textContent, row.children[2].textContent]), [["net.yaml", "completed"], ["study.yaml", "Study"]]);
   assert.equal((await results({}, { state: { record: undefined } })).host.textContent, "No results");
+  assert.match((await results({}, { state: { record: undefined }, files, truncated: true })).host.textContent, /The newest 2 are listed, and the file menu opens the others$/);
+});
+
+test("a model without results says so, and only its own study that is still computed has rows", async () => {
+  const job = { model: "net.yaml", location: "/w/results-1", rows: [{ name: "a" }, { name: "b" }] };
+  const project = { job, rows: [{ name: "a", record: "results-1/1.run.json", status: "completed" }, { name: "other", record: "old.run.json", status: "completed" }] };
+  const shown = async (file, running) => (await results({}, { state: { record: undefined, file }, project, running })).host.textContent;
+  assert.deepEqual([await shown("b/net.yaml", true), await shown("net.yaml", false)], ["No results", "No results"]);
+  const text = await shown("net.yaml", true);
+  assert.deepEqual([text.includes("completed"), text.includes("other")], [true, false]);
 });
 
 test("the results of a model open with the newest, and the earlier ones are in a list with their time and outcome", async () => {
@@ -674,6 +698,10 @@ test("the results of a model open with the newest, and the earlier ones are in a
   picker.value = "b.run.json";
   picker.listeners.change();
   assert.deepEqual(opened, [["results", { record: "b.run.json" }]]);
+  // Two of one minute and outcome differ by the second, and two of one second by the name.
+  const at = Date.UTC(2026, 11, 27, 12, 0, 5), near = [["a.run.json", at], ["b.run.json", at + 9000], ["c.run.json", at + 9000]].map(([name, changed]) => ({ name, kind: "run", status: "completed", changed }));
+  const labels = tagged((await results({ questions: [question("q")], lists: [] }, { files: near })).host, "select")[0].children.map(one => one.textContent.replace(/, \d\d:/, ", "));
+  assert.deepEqual(labels, ["27 Dec 2026, 00:05 · completed", "27 Dec 2026, 00:14 · b.run.json · completed", "27 Dec 2026, 00:14 · c.run.json · completed"]);
   // One result needs no list.
   assert.deepEqual(tagged((await results({ questions: [question("q")], lists: [] }, { files: files.slice(1) })).host, "select"), []);
 });

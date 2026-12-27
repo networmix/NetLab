@@ -31,7 +31,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))]);
   let styled = null;  // The style of the page on the screen.
   let model = null;
-  const last = {};  // The address that a section showed last, so that its tab returns to it.
+  const last = {};  // The address that a section showed last and its model, so that its tab returns to it for that model.
   const stage = createStage(request, staged);
   let draftCheck = new AbortController();
   function endDraftCheck() {
@@ -140,10 +140,16 @@ export async function openFrame(root, { transport, files, pages }) {
     return page;
   }
 
+  /** Results return to their address only for the model they are about. */
+  function remember({ page, state, record, address }) {
+    const { section } = known.get(page), source = record?.source;
+    last[section] = { address, model: record ? source?.id && source.name || files.project.record_model || null : state.file ?? null };
+  }
+
   /** What the page shows has changed: another file is being read, has been read, or could not be. */
   function staged() {
     const { shown, opening } = stage;
-    if (shown && !opening) last[known.get(shown.page).section] = shown.address;
+    if (shown && !opening) remember(shown);
     host.classList.toggle("opening", opening);
     host.inert = opening || switching;
     refresh();
@@ -188,7 +194,7 @@ export async function openFrame(root, { transport, files, pages }) {
           Object.assign(state, change);
           followed = target.address = writeAddress(next.id, state);
           history.replaceState(null, "", target.address);
-          if (stage.shown === target) last[next.section] = target.address;
+          if (stage.shown === target) remember(target);
         };
         const showOnly = page => { for (const node of host.children) node.hidden = node !== page; };
         const showPage = () => {
@@ -321,12 +327,14 @@ export async function openFrame(root, { transport, files, pages }) {
 
   function sections(section) {
     const names = [...new Set(pages.map(one => one.section))];
+    // A model that is still being read counts already, so that Results never lead to those of the one before.
+    const model = stage.opening && known.get(stage.page).section === "model" ? stage.state.file ?? null : draft.file;
     return element("nav", { class: "tabs" }, ...names.map(name => {
       const source = stage.shown?.record?.source;
-      const file = name === "model" ? source?.id && source.name || files.project.record_model : draft.file;
+      const file = name === "model" ? source?.id && source.name || files.project.record_model : model;
       return element("a", {
         href: name === "model" && source?.id && draft.file !== file ? writeAddress("model", { file })
-          : last[name] ?? writeAddress(pages.find(one => one.section === name).id, file ? { file } : {}),
+          : last[name] && (name === "model" || last[name].model === model) ? last[name].address : writeAddress(pages.find(one => one.section === name).id, file ? { file } : {}),
         "aria-current": name === section ? "page" : null,
       }, text.sections[name]);
     }));

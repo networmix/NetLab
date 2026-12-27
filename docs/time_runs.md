@@ -252,7 +252,8 @@ The answer is a `TimeQuestion`:
 - `runs` counts the failures that the question follows, each in a run of its own. Each
   failure policy adds one run without failures. If several sets of causes lead to one
   static case, each set has its own run. `timed` in a row of `RunExplorer.failures` is
-  true when all of them have run, and `timed_sets` counts them.
+  true when all of them have run, and `timed_sets` counts them. `runs` of a list counts
+  the runs of all its rows, and `ask_runs` is the number for the whole question.
 - `times` lists every time that the simulation uses, in the unit of the model, with the
   defaults of the routers and the horizon. `stated` says whether the model states it.
 

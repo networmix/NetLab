@@ -2244,7 +2244,7 @@ def test_published_studies_do_not_exhaust_the_file_registry(tmp_path, monkeypatc
         workspace.close()
 
 
-def test_the_results_of_a_model_are_listed_the_newest_first(tmp_path):
+def test_the_results_of_a_model_are_listed_the_newest_first(tmp_path, monkeypatch):
     (tmp_path / "net").mkdir()
     for name in ("one.yaml", "net/two.yaml"):
         (tmp_path / name).write_text(
@@ -2277,6 +2277,7 @@ def test_the_results_of_a_model_are_listed_the_newest_first(tmp_path):
             }
         )
         job = _finished(workspace, workspace.start({"study": selected}))
+        assert job["model"] == "study.yaml"
         plan = f"{Path(job['location']).name}/plan.json"
     finally:
         workspace.close()
@@ -2308,6 +2309,12 @@ def test_the_results_of_a_model_are_listed_the_newest_first(tmp_path):
             "net/two.yaml",
             "one.yaml",
         ]
+        with monkeypatch.context() as patch:
+            patch.setattr(service, "MAX_INVENTORY", 1)
+            cut = workspace.result_files({"model": "one.yaml"})
+            assert [one["name"] for one in cut["files"]] == [second]
+            assert cut["truncated"]
+            assert not workspace.result_files({"model": "net/two.yaml"})["truncated"]
         (newest, *_) = workspace.result_files({"model": "one.yaml"})["files"]
         opened = workspace.open_file({"id": newest["id"]})
         view = workspace.screen_record(

@@ -246,6 +246,7 @@ def test_every_failure_of_a_question_gets_its_own_run(tmp_path, drawn):
     # Until the runs exist, each list offers to follow its question.
     lists = before.failures()["lists"]
     assert [one["ask"] for one in lists] == [{"question": "fit"}] * 2
+    assert [one["ask_runs"] for one in lists] == [proposal.runs] * 2
     lists = after.failures()["lists"]
     assert [(one["question"], one["ask"]) for one in lists] == [("fit", None)] * 2
     assert [one["time_questions"] for one in lists] == [[proposal.question]] * 2
@@ -326,7 +327,9 @@ def test_a_case_is_simulated_when_each_of_its_sets_of_causes_is(tmp_path):
     explorer = _recorded(tmp_path, document)
     (row,) = explorer.failures()["list"]["rows"]
     assert (row["timed"], row["timed_sets"]) == (False, {"timed": 1, "total": 2})
-    assert explorer.failures()["lists"][0]["ask"] == {"question": "fit"}
+    (listed,) = explorer.failures()["lists"]
+    assert (listed["ask"], listed["ask_runs"]) == ({"question": "fit"}, 2)
+    assert (listed["failures"], listed["runs"]) == (1, {"timed": 1, "total": 2})
     found = explorer.failure("fit", case=row["case"])
     assert found["time"]["question"] == "aaa"
     # What is left to simulate is the cable, though the link fails more often.
@@ -335,13 +338,15 @@ def test_a_case_is_simulated_when_each_of_its_sets_of_causes_is(tmp_path):
     assert found["asked_set"] in row["cause_sets"]
 
     proposal = failure_over_time(build_model(document), "fit")
-    assert (proposal.exists, proposal.runs) == (False, 2)
+    assert (proposal.exists, proposal.runs) == (False, listed["ask_runs"])
     (added,) = proposal.changes
     document["questions"][added.address] = added.after
     explorer = _recorded(tmp_path, document, "whole")
     (row,) = explorer.failures()["list"]["rows"]
     assert (row["timed"], row["timed_sets"]) == (True, {"timed": 2, "total": 2})
-    assert explorer.failures()["lists"][0]["ask"] is None
+    (listed,) = explorer.failures()["lists"]
+    assert (listed["ask"], listed["ask_runs"]) == (None, None)
+    assert listed["runs"] == {"timed": 2, "total": 2}
     assert explorer.failure("fit", case=row["case"])["ask"] is None
 
 

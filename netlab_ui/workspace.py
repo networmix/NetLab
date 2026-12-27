@@ -391,6 +391,8 @@ class _ScreenState:
 class _Job:
     rows: dict[str, dict]
     location: str
+    model: str | None = None
+    """The model or study file that is computed, by its path in the project."""
     id: str = field(default_factory=token_urlsafe)
     revision: int = 0
     status: str = "running"
@@ -421,6 +423,7 @@ class _Job:
             "status": self.status,
             "reason": self.reason,
             "location": self.location,
+            "model": self.model,
             **rows,
         }
 
@@ -1138,7 +1141,7 @@ class Workspace:
                 }
                 for changed, entry, source, status in results[:MAX_INVENTORY]
             ],
-            "truncated": truncated,
+            "truncated": truncated or len(results) > MAX_INVENTORY,
         }
 
     def _find_result(self, path: str) -> dict:
@@ -3633,6 +3636,7 @@ class Workspace:
                 declared["report"],
                 build_timeout,
                 study=study,
+                model="/".join(entry.relative),
                 census=declared["census"],
             )
             self._close_run_reader()
@@ -3683,7 +3687,12 @@ class Workspace:
                 **settings,
             )
             result = self._launch(
-                (job,), inputs, None, build_timeout, census=checked["census"]
+                (job,),
+                inputs,
+                None,
+                build_timeout,
+                model="/".join(entry.relative),
+                census=checked["census"],
             )
             self._close_run_reader()
         return result
@@ -3701,6 +3710,7 @@ class Workspace:
         build_timeout: float,
         study: ModelJob | None = None,
         *,
+        model: str | None = None,
         census: bool = False,
     ) -> dict:
         from netlab.views import screen_report
@@ -3726,6 +3736,7 @@ class Workspace:
                 for j in pending
             },
             str(location),
+            model,
             screen_report=screen_report(
                 report or {}, coordinates={job.row: job.coordinates for job in jobs}
             ),

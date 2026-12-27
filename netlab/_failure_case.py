@@ -1058,8 +1058,8 @@ class Failures:
         from ._question_choice import first_question
 
         _check_page(query, limit)
-        order = {name: i for i, name in enumerate(self._written)}
-        lists = sorted(self.lists, key=lambda one: order[one.question])
+        tabs = self._tabs()
+        lists = [one for _, one in tabs if one is not None]
         listed = (
             first_question(
                 lists,
@@ -1077,6 +1077,10 @@ class Failures:
                 issue.get("message") or issue["rule"] for issue in self.run.issues
             ],
             "questions": [self._question(name) for name in self._written],
+            "tabs": [
+                {"question": name, "study": None if one is None else one.study}
+                for name, one in tabs
+            ],
             "lists": [
                 {
                     "question": one.question,
@@ -1085,6 +1089,7 @@ class Failures:
                     "type": one.type,
                     "kind": self._named(one)["kind"],
                     "failures": len(one.rows),
+                    "runs": self._runs(one),
                     "time_questions": one.time_questions,
                     "several_events": one.several_events,
                     "units": {"rate": one.rate_unit, "time": one.time_unit},
@@ -1094,6 +1099,15 @@ class Failures:
                     "summary": self._summary(one, self._named(one)),
                     "apart": apart[one.question, one.study],
                     "ask": {"question": one.question}
+                    if self._all_to_follow(one)
+                    else None,
+                    "ask_runs": sum(
+                        len(each.sets)
+                        for other in lists
+                        if other.question == one.question
+                        for each in other.rows
+                        if each.causes
+                    )
                     if self._all_to_follow(one)
                     else None,
                 }
@@ -1246,6 +1260,40 @@ class Failures:
         """The model of the record. A record that answers a question has one."""
         assert self.run.model is not None
         return self.run.model
+
+    def _tabs(self) -> list[tuple[str, FailureList | None]]:
+        """The lists, and the answered questions without one, in the order of the file.
+
+        A list that joins several questions stands where the first of them is written.
+        """
+        order = {name: i for i, name in enumerate(self._written)}
+        placed: list[tuple[tuple[int, int], str, FailureList | None]] = []
+        listed = set()
+        for one in self.lists:
+            names = one.question, *one.time_questions
+            listed.update(names)
+            place = min(order[name] for name in names), order[one.question]
+            placed.append((place, one.question, one))
+        placed.extend(
+            ((i, i), name, None)
+            for name, i in order.items()
+            if name not in listed and self.run[name].status == "answered"
+        )
+        return [(name, one) for _, name, one in sorted(placed, key=lambda one: one[0])]
+
+    @staticmethod
+    def _runs(listed: FailureList) -> dict[str, int]:
+        """How many runs over time the failures of a list need, and how many there are.
+
+        A case that several sets of causes lead to needs a run for each of them.
+        """
+        return {
+            "timed": sum(
+                sum(one.sets.values()) if one.sets else one.timed is not None
+                for one in listed.rows
+            ),
+            "total": sum(len(one.sets) or 1 for one in listed.rows),
+        }
 
     def _all_to_follow(self, listed: FailureList) -> bool:
         """Whether one question over time can follow all failures of a placement.

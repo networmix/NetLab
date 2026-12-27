@@ -2426,9 +2426,18 @@ class RunExplorer:
         ``loss_over_time`` question. A run over time joins the case of a placement
         that takes the same elements down for the same traffic. If all runs of a
         question join a list, ``time_questions`` of the list names the question.
-        Questions and lists keep the order of the model file. ``apart`` says what
-        the question of a list asks differently from others about the same kind of
-        failure, or gives its name if that is all.
+        ``runs`` counts the runs that the failures of the list need, ``total``, and
+        those that the record has, ``timed``. A case that several sets of causes lead
+        to needs one for each. ``ask`` is there if one question over time can follow
+        all failures of the question, and ``ask_runs`` counts them. ``apart`` says
+        what the question of a list asks differently from others about the same kind
+        of failure, or gives its name if that is all.
+
+        Questions and lists keep the order of the model file, and a list that joins
+        several questions stands at the first of them. ``tabs`` has that order for
+        the lists together with the answered questions that have none, whose
+        ``study`` is ``None``.
+
         ``list`` is that of ``question`` and ``study``, or the first that lost
         traffic. If none did, it is the first with failures.
         Its ``rows`` start with the greatest loss after convergence, ``after``.
@@ -2453,6 +2462,7 @@ class RunExplorer:
                 "warnings": [one["message"] for one in self._run.warnings],
                 "issues": [one["message"] for one in status["notice"]["issues"]],
                 "questions": [],
+                "tabs": [],
                 "lists": [],
                 "list": None,
             }
