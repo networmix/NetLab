@@ -773,15 +773,21 @@ both of its ends.
 
 `record_map()` reads the whole saved network for drawing. Its node, wire, place and
 cable rows refer to addresses in `names` by index. A place row ends with the text of
-its `attrs.name`, such as the full name of a city, or `None`. For a page of links, use
+its `attrs.name`, such as the full name of a city, or `None`. `node_names` and
+`place_names` have a row for each node and place that a named place holds: its address,
+this city and the text that calls it by the city, such as `Atlanta, GA: pop[1]`. A node
+stands at its `location` or that of its parents, and its address decides nothing. The
+text is `None` if two places share the name of the city or if something else would be
+called the same. Use the address then. For a page of links, use
 `record_links(query="DC1", offset=0)`. It gives the link identities, endpoints,
 capacities and display names, with counts for the matching links and the whole
 network.
 
 Pass `list_nodes=True` to `failure_moment()` to include `node_list` with the leaf
 names matching `query` and the total before filtering. This `query` and those of
-`record_links()` and `failure_demands()` find a node by its address and by the
-`attrs.name` of the nearest place that its address begins with.
+`record_links()` and `failure_demands()` find a node by its address, the address of its
+place, the `attrs.name` of its city, also one that two cities share, and its text in
+`record_map()`.
 
 ### List failures and follow one over time
 

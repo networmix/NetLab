@@ -41,8 +41,8 @@ const linkTo = (link, wire, names, label = linkName(wire, names)) => element("a"
 const cableTo = (link, name) => element("a", { href: link({ tab: "links", ...wireAddress(null), cable: name }) }, name);
 
 /** The head of the nodes of a place. `enter` shows them on the map by themselves. */
-export function placeHead({ link, name, nodes, enter, names = addresses }) {
-  return [back(link, { place: null, node_group: null }, text.nodes.all), element("h3", {}, names.show(name)), element("p", { class: "note" }, text.objects.nodes(nodes.length)), nodes.length > 1 && enter ? button(text.objects.enter, enter) : ""];
+export function placeHead({ link, name, place, nodes, enter, names = addresses }) {
+  return [back(link, { place: null, node_group: null }, text.nodes.all), element("h3", {}, (place ? names.showPlace : names.show)(name)), element("p", { class: "note" }, text.objects.nodes(nodes.length)), nodes.length > 1 && enter ? button(text.objects.enter, enter) : ""];
 }
 
 /** A chosen link: what it can carry, the cables that it runs over, and the links beside it. */
@@ -71,7 +71,7 @@ export function cableCard({ network, down, either, link, name, names = addresses
   const state = cut.length ? cut[0] === name ? text.objects.failed : text.objects.section(cut.join(", "))
     : !ways.some(one => one.length) ? null : ways.every(one => one.length) ? text.objects.section(ways.map(one => one.join(", ")).join(text.loss.or)) : text.objects.either(either);
   return [back(link, { cable: null }, text.objects.allLinks), element("h3", {}, name), facts([
-    ...cable.ends ? [[text.objects.ends, names.show(cable.ends[0]), " – ", names.show(cable.ends[1])]] : [],
+    ...cable.ends ? [[text.objects.ends, names.showPlace(cable.ends[0]), " – ", names.showPlace(cable.ends[1])]] : [],
     [text.objects.length, cable.length ? quantityText(cable.length, "number", true) : text.objects.unknown],
     ...state ? [[text.objects.state, state]] : [],
     ...cable.segments.length ? [[text.objects.sections, ...list(cable.segments.map(one => cableTo(link, one)))]] : [],

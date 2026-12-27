@@ -144,7 +144,7 @@ network:
 });
 
 test("the map of a record names the cities and leaves the points on a road without a name", () => {
-  const { places } = recordNetworkOf({ names: ["metro", "junction"], nodes: [], wires: [], cables: [], units: {}, map_group_chord: 0, places: [[0, [40, -74], [40, -74], "Two--Rivers, NY"], [1, [41, -75], [41, -75], null]] });
+  const { places } = recordNetworkOf({ names: ["metro", "junction"], nodes: [], wires: [], cables: [], units: {}, map_group_chord: 0, node_names: [], place_names: [], places: [[0, [40, -74], [40, -74], "Two--Rivers, NY"], [1, [41, -75], [41, -75], null]] });
   const { items } = level(indexModel({ places, nodes: [], links: [], cables: [], holders: [], mapGroupChord: 0 }), []);
   assert.deepEqual(items.map(item => [item.name, item.way]).sort(), [["Two–Rivers, NY", false], ["junction", true]]);
 });

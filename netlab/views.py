@@ -2372,20 +2372,25 @@ class RunExplorer:
         ``names`` holds the addresses referenced by the rows. Nodes give the
         name, place, own point, AS number and leaf flag. Wires give the link name,
         its two endpoints, capacity and delay. Places give their name, own point,
-        map point and the text in ``attrs.name``. Cables give their name, endpoints and ordered segments.
+        map point and the text in ``attrs.name``. Cables give their name, endpoints
+        and ordered segments. ``node_names`` and ``place_names`` give an address, its
+        city, which is the nearest place with an ``attrs.name`` that holds it, and the
+        text that a screen calls it by, or ``None`` where only the address is clear.
         """
         from ._view_topology import record_drawing
 
-        topology = self._failure_reader().topology
+        failures = self._failure_reader()
         assert self._graph is not None
-        return record_drawing(topology, self._graph.attributes)
+        return record_drawing(
+            failures.topology, self._graph.attributes, failures.called
+        )
 
     def record_links(self, *, query: str = "", offset: int = 0) -> dict:
         """Page through the network's link identities, capacities and display names."""
         from ._view_topology import record_links
 
         failures = self._failure_reader()
-        return record_links(failures.topology, failures.titles, query, offset)
+        return record_links(failures.topology, failures.called, query, offset)
 
     def _failure_reader(self) -> Failures:
         from ._failure_case import Failures
@@ -2545,8 +2550,6 @@ class RunExplorer:
             limit=limit,
         )
         if list_nodes:
-            from ._view_topology import searched
-
             words = query.casefold().split()
             names = [
                 name for name, item in failures.topology.nodes.items() if item.is_leaf
@@ -2555,8 +2558,7 @@ class RunExplorer:
                 "names": [
                     name
                     for name in names
-                    if not words
-                    or all(word in searched(name, failures.titles) for word in words)
+                    if not words or failures.called.has(words, name)
                 ],
                 "total": len(names),
             }

@@ -2294,6 +2294,96 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
     print("PASS a failed link between near nodes is seen and selected", flush=True)
 
 
+def check_case_names(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """A case names the city where a node stands, whatever its address begins with."""
+    project = root / "case-names"
+    project.mkdir()
+    source = project / "swapped.yaml"
+    source.write_text(
+        """\
+units: {rate: Gb/s, time: s, resolution: 1}
+physical:
+  hub: {attrs: {lat: 39.5, lon: -119.8, name: Reno}}
+  Reno: {attrs: {lat: 30.3, lon: -97.7, name: Austin}}
+  east: {attrs: {lat: 42.4, lon: -71.1, name: Twin}}
+  west: {attrs: {lat: 47.6, lon: -122.3, name: Twin}}
+network:
+  nodes:
+    hub: {nodes: {pop: {count: 2, location: /Reno}}}
+    Reno: {nodes: {pop: {count: 1, location: /hub}}}
+    east: {nodes: {pop: {count: 1, location: /east}}}
+    west: {nodes: {pop: {count: 1, location: /west}}}
+  links:
+    one: {ends: ['hub/pop[2]', 'east/pop[1]'], capacity: 10}
+    two: {ends: ['hub/pop[2]', 'Reno/pop[1]'], capacity: 10}
+    three: {ends: ['Reno/pop[1]', 'east/pop[1]'], capacity: 10}
+    four: {ends: ['hub/pop[1]', 'west/pop[1]'], capacity: 10}
+    five: {ends: ['hub/pop[1]', 'hub/pop[2]'], capacity: 10}
+rules: [{nodes: '**', set: {detection_time: 1, fib_update_time: 1}}]
+domains:
+  all: {nodes: '**', spf_delay: 1, forwarding: {routing: shortest_paths, admission: none}}
+demands: {load: {source: 'hub/pop[2]', destination: 'east/pop[1]', rate: 1}}
+failures: {cut: {links: two}, ahead: {links: one}}
+questions:
+  placed: {type: placement, demands: load, failures: cut}
+  timed:
+    type: loss_over_time
+    demands: load
+    horizon: 9
+    outages: [{failures: ahead, start: 1, end: 8}]
+""",
+        encoding="utf-8",
+    )
+    job = ModelJob(
+        "names",
+        source,
+        project / "names.run.json",
+        workers=1,
+        time_outputs=TimeSelection(delivery=True, recovery=True),
+    )
+    result = run_jobs((job,))
+    assert result["names"].status == "completed", result["names"].reason
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"case-names-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            case = page.locator("section.page.case:not([hidden])")
+            address = page.url.split("#", 1)[0] + "#/case?record=names.run.json"
+            page.goto(f"{address}&question=placed&case=1&tab=nodes")
+            title = case.get_by_role("heading", level=1)
+            expect(title).to_have_text("Reno: Reno/pop[1] – Austin: hub/pop[2] fails")
+            expect(title).to_have_attribute("title", "Reno/pop[1] – hub/pop[2] fails")
+            nodes = table(page, "Nodes")
+            expect(link(nodes, "Austin: hub/pop[1]")).to_be_visible()
+            expect(link(nodes, "east/pop[1]")).to_be_visible()
+            search = case.get_by_role("searchbox", name="Find a link, node or demand")
+            found = case.locator(".case-finder .found li")
+            # Two cities have this name, so the addresses tell the nodes apart.
+            search.fill("Twin")
+            for name in ("east/pop[1]Node", "west/pop[1]Node"):
+                expect(found.filter(has_text=name)).to_have_count(1)
+            expect(
+                found.filter(has_text="east/pop[1] – Austin: hub/pop[2]one")
+            ).to_have_count(1)
+            expect(found.filter(has_text="Demand load")).to_have_count(1)
+            search.fill("Austin hub/pop[2]")
+            node = found.filter(has_text=re.compile(r"^Austin: hub/pop\[2\]Node$"))
+            node.get_by_role("button").click()
+            expect(page).to_have_url(re.compile(r"node=hub(/|%2F)pop"))
+            fits(page)
+            page.goto(f"{address}&question=timed&run=0&at=3&tab=nodes")
+            updates = table(page, "FIB updates")
+            expect(updates).to_contain_text("Austin: hub/pop[2]")
+            expect(updates.locator("tbody td:last-child").first).to_have_text(
+                "east/pop[1]"
+            )
+            fits(page)
+    print("PASS a case names the city where a node stands", flush=True)
+
+
 def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     project = root / "refresh"
     project.mkdir()
@@ -2339,6 +2429,7 @@ SECTIONS = {
     "draft-recovery": check_draft_recovery,
     "map": check_map,
     "near-links": check_near_links,
+    "case-names": check_case_names,
     "refresh": check_refresh,
 }
 

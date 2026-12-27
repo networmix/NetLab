@@ -3,13 +3,13 @@
 import { button, element, input } from "../../frame/controls.js";
 import { isCable, linkName, nodesAt, wireAddress } from "./objects.js";
 import { demandAddress } from "./demand.js";
-import { addresses } from "./names.js";
+import { addresses, tipOf } from "./names.js";
 import { flowName } from "./panels.js";
 import { text } from "./text.js";
 
 const few = 4, words = typed => typed.toLowerCase().split(/\s+/).filter(Boolean);
 
-/** The objects of a network with all the words in their names, as [label, kind, change of the address]. */
+/** The objects of a network with all the words in their names, as [label, kind, change of the address, tooltip]. */
 export function objectsWith(typed, network, names = addresses) {
   const asked = words(typed), start = asked.join(" ");
   if (!asked.length) return [];
@@ -18,9 +18,9 @@ export function objectsWith(typed, network, names = addresses) {
     .sort(([, a], [, b]) => b.some(name => name.toLowerCase().startsWith(start)) - a.some(name => name.toLowerCase().startsWith(start))).slice(0, few).map(([one]) => make(one));
   const stones = network.physical, places = stones.filter(one => !isCable(one) && nodesAt(network, one.address).length);
   return [
-    ...hits(network.nodes.filter(one => one.is_leaf), one => [one.address, one.site, names.node(one.address)], one => [names.node(one.address), text.finder.node, { tab: "nodes", node: one.address }]),
-    ...hits(places, one => [one.address, names.node(one.address)], one => [names.node(one.address), text.finder.place, { tab: "nodes", place: one.address }]),
-    ...hits(network.wires, one => [...one.identity, linkName(one.identity, names)], one => [linkName(one.identity, names), one.label ?? one.identity[0], { tab: "links", ...wireAddress(one.identity) }]),
+    ...hits(network.nodes.filter(one => one.is_leaf), one => [one.site, ...names.words(one.address)], one => [names.node(one.address), text.finder.node, { tab: "nodes", node: one.address }, tipOf(one.address, names.node(one.address))]),
+    ...hits(places, one => names.placeWords(one.address), one => [names.place(one.address), text.finder.place, { tab: "nodes", place: one.address }, tipOf(one.address, names.place(one.address))]),
+    ...hits(network.wires, one => [one.identity[0], ...one.identity.slice(1).flatMap(names.words)], one => [linkName(one.identity, names), one.label ?? one.identity[0], { tab: "links", ...wireAddress(one.identity) }, tipOf(linkName(one.identity), linkName(one.identity, names))]),
     ...hits(stones.filter(isCable), one => [one.address, ...one.ends ?? []], one => [one.address, text.finder.cable, { tab: "links", cable: one.address }]),
   ];
 }
@@ -33,8 +33,8 @@ export function createFinder({ network, names, demands, choose }) {
   const close = () => { clearTimeout(waiting); asked += 1; listed.hidden = true; };
   function list(all, more) {
     listed.hidden = false;
-    listed.replaceChildren(...all.map(([label, about, change]) => {
-      const choice = button(label, () => { close(); box.value = ""; choose(change); });
+    listed.replaceChildren(...all.map(([label, about, change, title]) => {
+      const choice = button(label, () => { close(); box.value = ""; choose(change); }, { title });
       choice.append(element("small", {}, about));
       return element("li", {}, choice);
     }), ...more ? [element("li", { class: "note", role: "status" }, more)] : []);
@@ -49,7 +49,7 @@ export function createFinder({ network, names, demands, choose }) {
       let found;
       try { found = await demands(typed, few); } catch (error) { if (own === asked && error.name !== "AbortError") list(near, error.message); return; }
       if (own !== asked) return;
-      const all = [...near, ...found.rows.map(one => [flowName(one, names), text.finder.demand(one.leaf[0]), { tab: null, ...demandAddress(one.leaf) }])];
+      const all = [...near, ...found.rows.map(one => [flowName(one, names), text.finder.demand(one.leaf[0]), { tab: null, ...demandAddress(one.leaf) }, tipOf(flowName(one), flowName(one, names))])];
       list(all, all.length ? found.found > found.rows.length ? text.finder.more(found.found - found.rows.length) : "" : text.nothing);
     }, 200);
   }

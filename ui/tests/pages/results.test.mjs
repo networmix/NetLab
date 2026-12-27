@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/address.js";
 import { recordNotice, recordNotices, recordStatus } from "../../../netlab_ui/static/frame/record.js";
-import { readWireKey, wireKey } from "../../../netlab_ui/static/map/network.js";
+import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
@@ -263,12 +263,19 @@ test("a place has its resident nodes and a group address has its own list", () =
   assert.deepEqual([["pod/a[1]", "pod/a[2]"], ["pod/a[1]", "pod/b[1]"], ["S[1]", "S[10]"], ["a", "b"]].map(sharedName), ["pod/a", "pod", "S", null]);
 });
 
-test("a case calls nodes and places by the names of their places and keeps the addresses in tooltips", () => {
-  const names = namesOf([{ id: "metro-1", label: "Atlanta, GA" }, { id: "metro-2", label: "Portland" }, { id: "metro-3", label: "Portland" }, { id: "metro-4", label: null }]);
-  assert.deepEqual(["metro-1/pop[1]", "metro-1", "metro-12/pop[1]", "metro-4/pop[1]"].map(names.node), ["Atlanta, GA: pop[1]", "Atlanta, GA", "metro-12/pop[1]", "metro-4/pop[1]"]);
-  // Two places with one name are told apart by their addresses.
-  assert.deepEqual(["metro-2/pop[1]", "metro-3/pop[1]"].map(names.node), ["metro-2/pop[1]", "metro-3/pop[1]"]);
-  assert.equal(caseName({ causes: [names.cause({ address: "road", ends: ["metro-1/pop[1]", "den"] }), names.cause({ address: "metro-1/pop[2]" })], cause_sets: null, draw: null }), "Atlanta, GA: pop[1] – den + Atlanta, GA: pop[2]");
+test("a case calls nodes and places as the answer does and keeps the addresses in tooltips", () => {
+  // An address that begins with a city says nothing about where the node stands: metro-2/pop[1] stands in Atlanta.
+  const rows = ["metro-1", "metro-2", "twin-1", "twin-2", "metro-1/pop[1]", "metro-1/pop[2]", "metro-1/pop[3]", "metro-2/pop[1]", "twin-1/pop[1]", "twin-2/pop[1]", "den"], at = name => rows.indexOf(name);
+  const cities = { "metro-1": "Atlanta, GA", "metro-2": "Two--Rivers", "twin-1": "Portland", "twin-2": "Portland" }, called = (name, city, text) => [at(name), at(city), text];
+  const nodeNames = [...[1, 2, 3].map(i => called(`metro-1/pop[${i}]`, "metro-1", `Atlanta, GA: pop[${i}]`)), called("metro-2/pop[1]", "metro-1", "Atlanta, GA: metro-2/pop[1]"), called("twin-1/pop[1]", "twin-1", null), called("twin-2/pop[1]", "twin-2", null)];
+  const names = namesOf(recordNetworkOf({
+    names: rows, wires: [], cables: [], units: {}, map_group_chord: 0,
+    places: Object.entries(cities).map(([name, title]) => [at(name), null, null, title]), nodes: nodeNames.map(([name, city]) => [name, city, null, null, true]),
+    node_names: nodeNames, place_names: [called("metro-1", "metro-1", "Atlanta, GA"), called("metro-2", "metro-2", "Two–Rivers"), called("twin-1", "twin-1", null), called("twin-2", "twin-2", null)],
+  }));
+  assert.deepEqual(["metro-1/pop[1]", "metro-2/pop[1]", "twin-1/pop[1]", "den", "unknown"].map(names.node), ["Atlanta, GA: pop[1]", "Atlanta, GA: metro-2/pop[1]", "twin-1/pop[1]", "den", "unknown"]);
+  assert.deepEqual(["metro-1", "metro-2", "twin-1"].map(names.place), ["Atlanta, GA", "Two–Rivers", "twin-1"]);
+  assert.equal(caseName({ causes: [names.cause({ kind: "link", address: "road", ends: ["metro-1/pop[1]", "den"] }), names.cause({ kind: "node", address: "metro-2/pop[1]" }), names.cause({ kind: "place", address: "metro-2" })], cause_sets: null, draw: null }), "Atlanta, GA: pop[1] – den + Atlanta, GA: metro-2/pop[1] + Two–Rivers");
 
   const leaf = ["web", 0], all = { ...parts, names, network: { wires: [{ identity: ["up", "metro-1/pop[1]", "den"] }] } }, titles = node => [node.attributes?.title, ...(node.children ?? []).flatMap(titles)].filter(Boolean);
   const moment = { demands: { rows: [{ leaf, from: ["metro-1/pop[1]"], to: ["den"], offered: 2, delivered: 1, lost: 1, loss: {}, healthy: null }], found: 1, total: 1 }, places: [{ node: "metro-1/pop[1]", cause: "no_route", lost: 1 }], reasons: null, down: { wires: [["up", "metro-1/pop[1]", "den"]], nodes: [], physical: [] }, loads: [] };
@@ -287,9 +294,17 @@ test("a case calls nodes and places by the names of their places and keeps the a
   assert.deepEqual(way.flatMap(titles), ["metro-1/pop[1] → den", "metro-1/pop[1] den"]);
   const fib = { changed: 0, total: 1, demands: {}, rows: [{ to: "metro-1/pop[1]", hops: [{ to: "metro-1/pop[2]" }], tunnels: [], was: null, protocol: "igp", next: null }] };
   assert.match(shown(nodesPanel({ ...all, node: "metro-1/pop[3]", course, moment: { fib, updates: { rows: [], total: 0 }, loads: [], path: null } })), /\|Atlanta, GA: pop\[3\]\|.*Atlanta, GA: pop\[1\]Atlanta, GA: pop\[2\]IGP/);
-  // Both the name and the address find a node.
-  const network = { nodes: [{ address: "metro-1/pop[1]", site: "metro-1", is_leaf: true }], wires: [], physical: [] };
-  for (const typed of ["atlanta", "metro-1"]) assert.deepEqual(objectsWith(typed, network, names).map(([label]) => label), ["Atlanta, GA: pop[1]"]);
+  const updates = { total: 1, rows: [{ at: "3", node: "metro-1/pop[1]", routes: 2, to: ["metro-1/pop[2]", "metro-2/pop[1]"] }] };
+  const updated = nodesPanel({ ...all, course, moment: { fib: null, updates, nodes: [], node_list: { names: [], total: 0 } } });
+  assert.match(shown(updated), /3 sAtlanta, GA: pop\[1\]Atlanta, GA: pop\[2\], Atlanta, GA: metro-2\/pop\[1\]\|$/);
+  assert.deepEqual(updated.flatMap(titles), ["metro-1/pop[1]", "metro-1/pop[2]", "metro-2/pop[1]"]);
+
+  // The address and the name find a node and its links, and so does a name that two cities share.
+  const network = { nodes: rows.slice(4).map(address => ({ address, site: null, is_leaf: true })), wires: [{ identity: ["w", "twin-1/pop[1]", "den"] }], physical: ["twin-1", "twin-2"].map(address => ({ address, ends: null, segments: [] })) };
+  const found = typed => objectsWith(typed, network, names).map(([label, kind, , title]) => [label, kind, title]);
+  assert.deepEqual(found("atlanta metro-2"), [["Atlanta, GA: metro-2/pop[1]", "Node", "metro-2/pop[1]"]]);
+  assert.deepEqual(found("rivers"), []);
+  assert.deepEqual(found("portland"), [["twin-1/pop[1]", "Node", null], ["twin-2/pop[1]", "Node", null], ["twin-1/pop[1] – den", "w", null]]);
 });
 
 test("a cable lists the links that it carries, and a link its cables and the links beside it", () => {

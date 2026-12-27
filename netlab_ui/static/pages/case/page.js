@@ -239,7 +239,7 @@ export function mount(host, app) {
   function panel(state, now) {
     const { failure, moment, network } = known, tab = chosenTab(partsOf(failure), state);
     const group = readNodeGroup(state.node_group), names = group ?? (state.place && network ? nodesAt(network, state.place) : null);
-    const collection = names && { name: group ? sharedName(group) ?? text.objects.group : state.place, nodes: names,
+    const collection = names && { name: group ? sharedName(group) ?? text.objects.group : state.place, place: !group, nodes: names,
       enter: map ? () => map.open(placeOf(map.index, { kind: "nodes", address: names })) : null };
     const all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, names: known.names, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
     const address = readWireKey(state.wire), key = address && wireKey(address);
@@ -433,7 +433,7 @@ export function mount(host, app) {
     if (!map && !known.mapError) {
       try {
         const network = recordNetworkOf(await visit(ask("record_map")));
-        known.names = namesOf(network.places);
+        known.names = namesOf(network);
         known.network = {
           nodes: network.nodes.map(one => ({ address: one.id, site: one.place, is_leaf: true })),
           wires: network.links.map(one => ({ identity: one.wire })),

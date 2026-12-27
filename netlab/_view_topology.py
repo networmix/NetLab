@@ -20,6 +20,7 @@ from .views import _coordinate
 if TYPE_CHECKING:
     from netlab_model import Place, Table
 
+    from ._place_names import Called, PlaceNames
     from .results import Quantity
     from .topology import Topology
 
@@ -34,7 +35,9 @@ def _wire_delays(wires: _WireTable) -> bool:
     )
 
 
-def record_drawing(topology: Topology, attributes: Attributes) -> dict:
+def record_drawing(
+    topology: Topology, attributes: Attributes, called: PlaceNames
+) -> dict:
     """The read-only map's points, endpoints and colors, with names interned once."""
     from .views import json_value
 
@@ -72,6 +75,13 @@ def record_drawing(topology: Topology, attributes: Attributes) -> dict:
             (name(label), name(a), name(b), both(left.capacity, right.capacity), delay)
         )
 
+    def named(table: Mapping[str, Called]) -> list[tuple[int, int, str | None]]:
+        return [
+            (name(address), name(one.city), one.text)
+            for address, one in table.items()
+            if one.city is not None
+        ]
+
     node_rows = []
     table = model.nodes
     effective = table.get_effective("asn")
@@ -90,7 +100,6 @@ def record_drawing(topology: Topology, attributes: Attributes) -> dict:
         )
 
     points = attributes.map_points(topology)
-    titles = place_titles(topology)
     places = []
     cables = []
     for item in topology.physical.values():
@@ -109,15 +118,18 @@ def record_drawing(topology: Topology, attributes: Attributes) -> dict:
                     address,
                     own_point(attributes.places, item.address),
                     points.get(item.address),
-                    titles.get(item.address),
+                    called.titles.get(item.address),
                 )
             )
+    node_names, place_names = named(called.nodes), named(called.places)
     return {
         "names": list(indices),
         "nodes": node_rows,
         "wires": wire_rows,
         "places": places,
         "cables": cables,
+        "node_names": node_names,
+        "place_names": place_names,
         "map_group_chord": MAP_GROUP_CHORD,
         "units": {
             "rate": model.units.effective_rate,
@@ -127,34 +139,8 @@ def record_drawing(topology: Topology, attributes: Attributes) -> dict:
     }
 
 
-def place_titles(topology: Topology) -> dict[str, str]:
-    """The names that places have in ``attrs.name``, by their addresses."""
-    physical = cast("_WireTable", topology.wires).model.physical
-    titles = {}
-    for row, address in enumerate(topology.physical):
-        title = physical.effective_at("attrs.name", row)
-        if title and isinstance(title[0], str):
-            titles[address] = title[0]
-    return titles
-
-
-def searched(address: str, titles: Mapping[str, str]) -> str:
-    """The text in which a search looks for a node: its address and its name.
-
-    The name begins with that of the nearest place in the address, as on a screen,
-    where two hyphens are a dash.
-    """
-    steps = address.split("/")
-    for count in range(len(steps), 0, -1):
-        if title := titles.get("/".join(steps[:count])):
-            rest = "/".join(steps[count:])
-            name = f"{title}: {rest}" if rest else title
-            return f"{address} {name} {name.replace('--', '–')}".casefold()
-    return address.casefold()
-
-
 def record_links(
-    topology: Topology, titles: Mapping[str, str], query: str, offset: int
+    topology: Topology, called: PlaceNames, query: str, offset: int
 ) -> dict:
     from .views import json_value
 
@@ -167,7 +153,7 @@ def record_links(
         show = offset <= matched < offset + limit
         label = link_label(key[0], key[1:]) if words or show else key[0]
         if words:
-            ends = (searched(end, titles) for end in key[1:])
+            ends = map(called.searched, key[1:])
             text = " ".join((key[0].casefold(), label.casefold(), *ends))
             if not all(word in text for word in words):
                 continue

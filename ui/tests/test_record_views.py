@@ -122,6 +122,12 @@ def test_the_map_of_a_record_has_the_names_of_its_cities(tmp_path):
     with closing(open_workspace(tmp_path)) as workspace:
         view = workspace.screen_record({"id": _file(workspace), "view": "record_map"})
     assert {view["names"][row[0]]: row[3] for row in view["places"]} == names
+    called = [
+        [*map(view["names"].__getitem__, row[:2]), row[2]]
+        for row in view["place_names"]
+    ]
+    assert called == [["metro-1", "metro-1", "Two–Rivers, NY"]]
+    assert view["node_names"] == []
 
 
 @pytest.mark.parametrize("typed", ["metro-1", "Two–Rivers, NY: pop[1]", "two--rivers"])
