@@ -34,7 +34,7 @@ BUILT_IN = set(
     TextEncoder TypeError URL URLSearchParams WeakMap Worker WorkerGlobalScope
     cancelAnimationFrame clearInterval clearTimeout crypto decodeURIComponent document encodeURIComponent fetch
     getComputedStyle globalThis history
-    innerHeight innerWidth localStorage location navigator parseFloat performance queueMicrotask
+    innerHeight innerWidth localStorage location matchMedia navigator parseFloat performance queueMicrotask
     requestAnimationFrame
     setInterval setTimeout structuredClone window""".split()
 )

@@ -19,6 +19,7 @@ from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from netlab_model import fields
 
 from netlab.cli import main
 from netlab_ui import _launch, server
@@ -312,10 +313,23 @@ def test_quantity_module_reads_only_the_shared_display_units(service):
 
 def test_outline_of_the_world_and_packaged_data_are_json(service):
     service.assets = server.load_assets()
-    for path in ("/netlab/world.json", "/static/next/map/cities.json"):
+    for path in (
+        "/netlab/world.json",
+        "/netlab/fields.json",
+        "/static/next/map/cities.json",
+    ):
         status, headers, body = request(service, "GET", path)
         assert (status, headers["Content-Type"]) == (200, "application/json")
         assert json.loads(body)
+
+
+def test_the_fields_of_a_model_are_those_of_the_installed_language(service):
+    service.assets = server.load_assets()
+    _, _, body = request(service, "GET", "/netlab/fields.json")
+    found = {one["path"]: one for one in json.loads(body)}
+    assert set(found) == {one.path for one in fields()}
+    assert found["demand.rate"]["unit"] == "rate"
+    assert "shortest_paths" in found["domain.forwarding.routing"]["allowed"]
 
 
 @pytest.mark.parametrize(

@@ -179,7 +179,7 @@ export function createCard(desk) {
 
   /** The panel for a mark, a line or a cable of the drawing. */
   return drawn => {
-    const inside = drawn.links ? linkCard(drawn) : drawn.cables ? cableCard(drawn) : itemCard(drawn);
-    return [button("×", () => desk.select(null), { class: "close", title: text.close, "aria-label": text.close }), ...inside];
+    if (drawn.links) return linkCard(drawn);
+    return drawn.cables ? cableCard(drawn) : itemCard(drawn);
   };
 }
