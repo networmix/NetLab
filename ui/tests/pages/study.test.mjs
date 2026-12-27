@@ -4,7 +4,7 @@ import test from "node:test";
 import { readFields } from "../../../netlab_ui/static/editing/schema.js";
 import { chosenTab } from "../../../netlab_ui/static/frame/tabs.js";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/pages/study/cases.js";
-import { stepAt } from "../../../netlab_ui/static/pages/study/curve.js";
+import { stepAt, tickLabels } from "../../../netlab_ui/static/pages/study/curve.js";
 import { apart, comparison, least, leftOut, networkDifferences, pairedReadings } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits, noteOf } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
@@ -70,6 +70,11 @@ test("four variants have columns beside each other at 1280 pixels, and rows on a
 test("a step holds up to its share of the cases", () => {
   const steps = [[0.5, 1, 1, 1], [0.9, 0.4, 0.4, 0.4], [1, 0, 0, 0]];
   assert.deepEqual([0, 0.5, 0.51, 0.9, 1].map(one => stepAt(steps, one)[2]), [1, 1, 0.4, 0.4, 0]);
+});
+
+test("nearby distribution marks get distinct text", () => {
+  const marks = [1.00000001, 1.00000002, 1.00000003];
+  assert.deepEqual(tickLabels(marks, (value, digits) => value.toPrecision(digits)), marks.map(String));
 });
 
 test("runs that are left out for one reason take one line", () => {

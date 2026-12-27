@@ -1768,6 +1768,9 @@ def table_view(
             raise ValueError("Study summaries have fixed columns and groups")
         if format == "csv" and csv_metadata is not None:
             csv_metadata["table"] = table
+            if table == "equipment_summary":
+                metric = "power" if selection.get("cost_metric") == "power" else "cost"
+                csv_metadata["table"] = f"equipment_{metric}"
         return study_table(
             study,
             selection,

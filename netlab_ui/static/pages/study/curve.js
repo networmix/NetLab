@@ -6,7 +6,7 @@ import { hue } from "./names.js";
 import { text } from "./text.js";
 
 const high = 264, right = 12, top = 12, base = top + high;
-const percent = share => `${Number((100 * share).toFixed(4))}%`;
+const percent = (share, digits = 6) => `${Number((100 * share).toPrecision(digits))}%`;
 const nines = share => -Math.log10(1 - share);
 
 /** The step [cases, low, median, high] that holds at a share of the cases. */
@@ -14,9 +14,21 @@ export const stepAt = (steps, share) => steps.find(([cases]) => cases >= share -
 
 /** Round marks between two values. */
 function marks(low, upper) {
-  const span = upper - low || 1, size = 10 ** Math.floor(Math.log10(span / 4)), step = [1, 2, 2.5, 5, 10].map(one => one * size).find(one => span / one <= 5);
+  const magnitude = Math.max(Math.abs(low), Math.abs(upper));
+  const span = upper - low || Math.max(1, magnitude / 10);
+  const size = 10 ** Math.floor(Math.log10(span / 4));
+  const step = Math.max(Number.MIN_VALUE, magnitude * Number.EPSILON,
+    [1, 2, 2.5, 5, 10].map(one => one * size).find(one => span / one <= 5) ?? 0);
   const from = Math.floor(low / step + 1e-9);
-  return Array.from({ length: Math.max(2, Math.ceil(upper / step - 1e-9) - from + 1) }, (_, i) => Number(((from + i) * step).toFixed(10)));
+  return [...new Set(Array.from({ length: Math.max(2, Math.ceil(upper / step - 1e-9) - from + 1) }, (_, i) => (from + i) * step))];
+}
+
+export function tickLabels(values, format) {
+  for (let digits = 6; digits <= 17; digits += 1) {
+    const labels = values.map(value => format(value, digits));
+    if (new Set(labels).size === values.length) return labels;
+  }
+  return values.map(value => String(value));
 }
 
 function axisWidth(labels) {
@@ -39,7 +51,7 @@ export function curves(lines, levels, width, { title = text.curve.title, number 
   const start = [0.95, 0.9, 0.8, 0.5, 0].find(share => share <= full + 1e-9) ?? 0, end = Math.max(0.999, ...levels.filter(level => level < 1));
   const values = [...known, ...thin].flatMap(({ steps }) => steps.filter(([cases], i) => cases >= start && (i ? steps[i - 1][0] : 0) <= end).flatMap(step => step.slice(1))).concat(limit ?? []);
   const scale = marks(Math.min(...values), Math.max(...values)), y = value => base - (value - scale[0]) / (scale.at(-1) - scale[0]) * high;
-  const labels = scale.map(tick), left = axisWidth(labels), inner = width - left - right;
+  const labels = tickLabels(scale, tick), left = axisWidth(labels), inner = width - left - right;
   const x = share => left + (nines(Math.min(end, Math.max(start, share))) - nines(start)) / (nines(end) - nines(start)) * inner;
   const path = (steps, column) => steps.reduce((made, step, i) => {
     const from = i ? steps[i - 1][0] : 0;
@@ -50,11 +62,13 @@ export function curves(lines, levels, width, { title = text.curve.title, number 
   const root = svg("svg", { class: "curves", viewBox: `0 0 ${width} ${base + 44}`, width, height: base + 44, role: "img", "aria-label": `${title}, ${known.map(one => one.name).join(", ")}` });
   for (const [i, mark] of scale.entries()) root.append(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(mark), y2: y(mark) }), svg("text", { class: "axis", x: left - 8, y: y(mark) + 4 }, labels[i]));
   let last = -Infinity;
-  for (const share of [...new Set([start, 0.5, 0.9, 0.95, 0.99, 0.999, end])].filter(one => one >= start && one <= end).sort((a, b) => a - b)) {
+  const shares = [...new Set([start, 0.5, 0.9, 0.95, 0.99, 0.999, end])].filter(one => one >= start && one <= end).sort((a, b) => a - b);
+  const shareLabels = tickLabels(shares, percent);
+  for (const [i, share] of shares.entries()) {
     root.append(svg("line", { class: "grid", x1: x(share), x2: x(share), y1: top, y2: base }));
     if (x(share) - last < 40) continue;
     last = x(share);
-    root.append(svg("text", { class: `under ${share === start ? "first" : share === end ? "last" : ""}`, x: x(share), y: base + 18 }, percent(share)));
+    root.append(svg("text", { class: `under ${share === start ? "first" : share === end ? "last" : ""}`, x: x(share), y: base + 18 }, shareLabels[i]));
   }
   root.append(svg("text", { class: "under", x: left + inner / 2, y: base + 38 }, words.cases));
   for (const line of thin) if (line.steps.length) root.append(svg("path", { class: "curve thin", stroke: hue(line.at), d: `M${path(line.steps, 2).join("L")}` }));

@@ -2314,6 +2314,12 @@ def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
         csv.DictReader(StringIO(table_view(transported, **query, format="csv")))
     )
     assert [row["name"] for row in exported] == ["box", "optic"]
+    assert [row["cost"] for row in exported] == ["10", "12"]
+    power = {**query, "selection": {**query["selection"], "cost_metric": "power"}}
+    exported = list(
+        csv.DictReader(StringIO(table_view(transported, **power, format="csv")))
+    )
+    assert exported and "power (W)" in exported[0]
 
 
 def test_equipment_prices_each_component_and_the_rows_are_the_total(tmp_path):

@@ -93,6 +93,20 @@ def test_timed_maxima_give_only_positive_bounds_for_incomplete_reads():
         3,
     )
     assert loss["gaps"] == [{**stop.view(), "count": 1}]
+    missing = ReadingGap("not_run")
+    loss = _time_overview(rows[:2], 2, [missing])["metrics"]["loss"]
+    assert (
+        loss["value"]["exact"],
+        loss["bound"],
+        loss["known"],
+        loss["failure_total"],
+    ) == (
+        "1/1",
+        "at_least",
+        2,
+        2,
+    )
+    assert loss["gaps"] == [{**missing.view(), "count": 1}]
 
 
 def linked_study(

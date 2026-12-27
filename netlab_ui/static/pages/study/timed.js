@@ -70,12 +70,14 @@ function stoppedRuns(rows, variants, link) {
 function reading(key, row, link) {
   const words = text.timed, measured = row?.metrics[key];
   if (!row) return ["–"];
-  const { value: maximum, bound, known, total, positive, reasons } = measured;
+  const { value: maximum, bound, known, failure_total: total, positive, reasons } = measured;
   const phase = phases.includes(key) || key === "loss_at_end";
   const notes = Object.entries(reasons).map(([reason, count]) => element("small", {},
     known || Object.keys(reasons).length > 1 ? `${words.reasons[reason]} (${count})` : words.reasons[reason]));
   const stopped = measured.gaps.filter(gap => gap.kind === "stopped").reduce((n, gap) => n + gap.count, 0);
   if (stopped) notes.push(element("small", {}, `${stopped} ${words.stoppedReading.toLowerCase()}`));
+  if (row.not_run) notes.push(element("small", {}, words.uncomputed(row.not_run)));
+  if (row.unavailable_runs > row.not_run) notes.push(element("small", {}, words.unavailable(row.unavailable_runs - row.not_run)));
   if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
   const value = quantityText(maximum, phase ? "percent" : "number", !phase);
   return [element("span", { class: "timed-reading" },
@@ -97,7 +99,7 @@ function worstCases(rows, variants, link) {
       return !complete || ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
     });
     return [element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
-      element("p", {}, words.worst, " · ", caseLink(row.worst.case_ref, link)),
+      element("p", {}, row.metrics.loss.complete ? words.worst : words.worstRecorded, " · ", caseLink(row.worst.case_ref, link)),
       element("dl", { class: "facts" }, ...keys.flatMap(key => [
         element("dt", {}, words[key]), element("dd", {}, row.worst.readings[key].message ?? quantityText(row.worst.readings[key], "number", true)),
       ]), ...different.flatMap(key => [

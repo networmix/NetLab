@@ -64,6 +64,7 @@ _READING_MESSAGES = {
     "no-offered-traffic": "No traffic was offered.",
     "incomplete-horizon": "The run does not cover the full horizon.",
     "did-not-converge": "Did not converge",
+    "no-route-changed": "No route changed",
     "no-time-after-convergence": "No interval after convergence",
     "different-case-readings": "This reading differs among the cases in this row.",
     "different-horizons": "The runs cover different horizons.",
@@ -251,6 +252,10 @@ def time_part(row: Observation, key: str) -> tuple[PartReading, str | None]:
     reason = item.reason if item and item.reason else "not-recorded"
     if reason == "no-time-after-convergence":
         gap = ReadingGap("no_time")
+    elif reason == "no-route-changed":
+        gap = ReadingGap("no_change")
+    elif reason == "no-offered-traffic":
+        gap = ReadingGap("no_traffic")
     elif reason == "did-not-converge":
         gap = ReadingGap("not_reached", reason)
     else:
@@ -599,13 +604,26 @@ def _timed(
             )
             if course.recorded:
                 if (during := course.during) is not None:
-                    observed["loss_during"] = Reading(during.share)
+                    observed["loss_during"] = (
+                        Reading(during.share)
+                        if during.offered
+                        else Reading(None, reason="no-offered-traffic")
+                    )
                 elif course.settled == course.start and course.traffic:
-                    observed["loss_during"] = Reading(Fraction())
+                    observed["loss_during"] = Reading(None, reason="no-route-changed")
                 if (after := course.after) is not None and after.start != after.end:
-                    observed["loss_after"] = Reading(after.share)
+                    observed["loss_after"] = (
+                        Reading(after.share)
+                        if after.offered
+                        else Reading(None, reason="no-offered-traffic")
+                    )
                 if course.traffic and course.traffic[-1][1] == end.amount:
-                    observed["loss_at_end"] = Reading(course.traffic[-1][2].share)
+                    last = course.traffic[-1][2]
+                    observed["loss_at_end"] = (
+                        Reading(last.share)
+                        if last.offered
+                        else Reading(None, reason="no-offered-traffic")
+                    )
                 if course.traffic:
                     observed["peak_loss"] = Reading(
                         max(loss.lost for _, _, loss, _ in course.traffic),

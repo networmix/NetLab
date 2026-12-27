@@ -478,6 +478,11 @@ def study_table(
                     and (causes := row.get("causes")) is not None
                 ):
                     item["failed_elements"] = _failed_elements(causes)
+        else:
+            metric = "power" if selection.get("cost_metric") == "power" else "cost"
+            columns = (*layout[:-1], Column(metric, layout[-1].label, "metric"))
+            for item in exported:
+                item[metric] = item["value"]
         return _csv(
             exported,
             columns,

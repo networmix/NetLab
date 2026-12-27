@@ -339,7 +339,11 @@ def _timed_failure(entry: Observation) -> bool:
     )
 
 
-def _time_overview(rows: Sequence[Observation], planned: int) -> Object:
+def _time_overview(
+    rows: Sequence[Observation],
+    planned: int,
+    unavailable: Sequence[ReadingGap] = (),
+) -> Object:
     """Read maxima with their coverage and rank cases that reached the horizon."""
     complete = []
     stopped: Object = {}
@@ -384,7 +388,11 @@ def _time_overview(rows: Sequence[Observation], planned: int) -> Object:
                 else part
                 for part in parts
             ]
-        maximum = combine_readings("largest", parts)
+        # A missing run can hide any number of failures. It affects the bound,
+        # but must not add a failure to the coverage shown next to the value.
+        maximum = combine_readings(
+            "largest", [*parts, *(PartReading(None, gap) for gap in unavailable)]
+        )
         recorded = [
             (part.value.amount if isinstance(part.value, Quantity) else part.value, row)
             for row, part in zip(rows, parts, strict=True)
@@ -392,6 +400,7 @@ def _time_overview(rows: Sequence[Observation], planned: int) -> Object:
         ]
         metrics[key] = {
             **maximum.view(),
+            "failure_total": maximum.total - len(unavailable),
             "recorded": maximum.known,
             "positive": sum(value > 0 for value, _ in recorded),
             "reasons": dict(reasons),
@@ -1712,8 +1721,28 @@ def variants_view(
                 elif _timed_failure(entry):
                     timed.append(entry)
         if timed:
+            unavailable = []
+            for row, record in zip(rows, records, strict=True):
+                if record is not None and record.unread is None:
+                    continue
+                reason = (study.unavailable.get(row.row) or {}).get("reason")
+                gap = (
+                    ReadingGap("not_run")
+                    if reason == "record-not-published"
+                    or study.running
+                    and reason is None
+                    else ReadingGap(
+                        "not_recorded", reason or (record and record.unread)
+                    )
+                )
+                unavailable.append(gap)
             timed_overview.append(
-                {"variant_key": _key(address), **_time_overview(timed, len(rows))}
+                {
+                    "variant_key": _key(address),
+                    **_time_overview(timed, len(rows), unavailable),
+                    "unavailable_runs": len(unavailable),
+                    "not_run": sum(gap.kind == "not_run" for gap in unavailable),
+                }
             )
         narrowed = only_variant(selection, address)
         found = (

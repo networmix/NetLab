@@ -10,7 +10,6 @@ import { axisSelection } from "./selection.js";
 import { text } from "./text.js";
 
 const words = text.cases;
-const tickNumber = numberFormat();
 const few = 20;  // The elements of a kind that are shown before a person asks for all.
 
 /** The least width in which the kinds of failure have a column for each variant. */
@@ -56,7 +55,8 @@ export function distribution(found, variants, { width, move, table, every, point
   const { distribution: shown, limits, metrics, failure_kinds: failures } = found;
   if (!shown?.series.length) return element("p", {}, found.message ?? words.none);
   const { display, unit } = shown, limit = limits[shown.limit], at = one => placeOf(variants, one.variant_key);
-  const number = value => quantityText({ approx: value }, display), tick = value => `${tickNumber(Number((display === "percent" ? 100 * value : value).toPrecision(6)))}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
+  const number = value => quantityText({ approx: value }, display);
+  const tick = (value, digits) => `${numberFormat({ maximumSignificantDigits: digits })(display === "percent" ? 100 * value : value)}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
   const name = unitText(unit) || (display === "percent" ? "%" : display === "ratio" ? "×" : "");
   const pooled = shown.series.filter(one => one.seed === null), weights = [...new Set(pooled.map(one => one.weight_kind))];
 
