@@ -155,6 +155,25 @@ def test_elements_that_fail_together_both_have_the_whole_loss():
     assert [r.present for r in deep.rows] == [F(1, 2)] * 2
 
 
+def test_values_that_never_meet_leave_no_loss():
+    study = _solve(_document(demands=TWO))
+    cable, link = losses(study, by="failure").rows
+    assert (cable.lost.amount, link.lost.amount) == (6, 2)
+    apart = [
+        {"demand": "gold", "source": "B"},
+        {"element": LINK, "failure": cable.key},
+    ]
+    for one in apart:
+        for where in (one, dict(reversed(one.items()))):
+            for by in ("demand", "element"):
+                found = losses(study, by=by, where=where)
+                assert (found.lost.amount, found.weight, found.rows) == (0, 0, ())
+            # A value that no case has is still named, whatever stands beside it.
+            for name in where:
+                with pytest.raises(ValueError, match=f"no case has the {name} 'x'"):
+                    losses(study, by="demand", where={**where, name: "x"})
+
+
 def test_a_loss_without_a_failure_has_no_row():
     demands = {"d": {"source": "A", "destination": "T", "rate": 12}}
     study = _solve(

@@ -187,11 +187,13 @@ class _Traffic:
         return ends
 
     def _keeps(self, part: _Part) -> bool:
-        for axis, value in self.where.items():
-            if value not in map(_identity, self.names(axis, part)):
-                return False
-            self.found.add(axis)
-        return True
+        having = {
+            axis
+            for axis, value in self.where.items()
+            if value in map(_identity, self.names(axis, part))
+        }
+        self.found |= having
+        return len(having) == len(self.where)
 
     def parts(self, case: Case) -> list[_Part]:
         kept = []
@@ -312,11 +314,13 @@ def losses(
     causes_known = True
 
     def involves(causes: Sequence[Mapping[str, object]]) -> bool:
-        for axis, value in failed_with.items():
-            if value not in (_identity(cause[axis]) for cause in causes):
-                return False
-            found.add(axis)
-        return True
+        having = {
+            axis
+            for axis, value in failed_with.items()
+            if value in (_identity(cause[axis]) for cause in causes)
+        }
+        found.update(having)
+        return len(having) == len(failed_with)
 
     for case in study.judged_cases:
         weight = Fraction(case.weight)

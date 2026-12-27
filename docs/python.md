@@ -243,8 +243,9 @@ traffic was lost. Each of them then has the loss of the flow in `lost` and none 
 
 `where` keeps the failures and the traffic with the given values. With
 `where={"source": "a", "element": {"link": "ab"}}` only the losses of traffic from `a`
-while `ab` was down count. `beyond=0.01` leaves out the cases that lose 1% of this traffic
-or less.
+while `ab` was down count. A value that no case has is refused, and values that never meet
+in one case leave a loss of zero. `beyond=0.01` leaves out the cases that lose 1% of this
+traffic or less.
 
 Read three more numbers before you rely on the rows. `no_failure` is the loss with
 nothing failed. `unknown` is the loss of cases whose cause is not recorded, as in some
