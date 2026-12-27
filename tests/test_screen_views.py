@@ -200,14 +200,22 @@ def test_study_questions_use_their_own_offered_traffic(checked):
             ),
         ]
     )
-    works, placed, growth, unanswered = variants_view(study)["study_questions"]
-    assert [(item["question"], item["panel"]) for item in (works, placed, growth)] == [
-        ("works", "time"),
-        ("placed", "placement"),
+    answer = variants_view(study, use_study_question=True)
+    growth, placed, works, unanswered = answer["study_questions"]
+    assert [(item["question"], item["panel"]) for item in (growth, placed, works)] == [
         ("growth", "growth"),
+        ("placed", "placement"),
+        ("works", "time"),
     ]
+    assert answer["default_study_question"] == {
+        "question": "placed",
+        "study": placed["study"],
+    }
+    assert answer["question"] == "placed"
     assert [item["loss"]["exact"] for item in (works, placed)] == ["3/10", "1/5"]
     assert unanswered["reason"] == "Missing work inputs"
+    explicit = variants_view(study, question="works", use_study_question=True)
+    assert explicit["question"] == "works"
 
 
 def test_case_explains_why_a_scale_search_has_no_loads(tmp_path):

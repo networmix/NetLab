@@ -464,7 +464,8 @@ def _timed(
     kind = "chance" if "chance" in case else "occurrences"
     weight = read_fraction(case["chance"] if kind == "chance" else case["count"])
     full = run.get("covered") == [0, run["horizon"]]
-    amount = _covered_loss(row) if full else None
+    reported_loss = _covered_loss(row)
+    amount = reported_loss if full else None
     observed = {
         "loss": Reading(
             amount,
@@ -474,6 +475,10 @@ def _timed(
         ),
         "loss_share": _time_loss_share(row, amount),
     }
+    if not full and reported_loss is not None:
+        observed["recorded_loss"] = Reading(
+            reported_loss, (run["rate_unit"], run["time_unit"])
+        )
     plans = tuple(plan["plan"] for plan in row.get("tasks", ()))
     if maintenance_plan is None and len(plans) == 1:
         (maintenance_plan,) = plans
@@ -514,6 +519,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     """Take the readings of the screens from a run, with the address of each case."""
     from ._added_capacity import capacity_facts
     from ._bottleneck import healthy_bottleneck
+    from ._question_choice import written_questions
     from ._screen_claims import measured_readings, plan_readings
     from ._screen_cost import summarize_cost
     from ._screen_losses import loss_facts
@@ -595,7 +601,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         run.status,
         issues,
         run.warnings,
-        tuple(run),
+        written_questions(run),
         tuple(observations),
         summarize_cost(run),
         None
