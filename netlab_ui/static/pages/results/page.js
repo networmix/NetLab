@@ -7,7 +7,7 @@ import { button, element, input, keepFocus, segmented, select } from "../../fram
 import { exactText, svgElement as svg } from "../../dom.js";
 import { quantityText, readableQuantities } from "../../quantity.js";
 import { jobMessage } from "../../frame/jobs.js";
-import { inputsMatch, isRecordChange, recordNotice } from "../../frame/record.js";
+import { isRecordChange, modelNow, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
 import { roundingText } from "../../metrics/rounding.js";
@@ -450,9 +450,9 @@ export function mount(host, app) {
     const { files, truncated } = source.name ? await visit.request("/results", { model: source.name }) : { files: [] };
     if (visit !== shownBy) return;
     if (files.length < 2 || !files.some(one => one.name === record)) { earlier.replaceChildren(); return; }
-    const current = await visit(inputsMatch(visit));
+    const now = await visit(modelNow(visit, files));
     if (visit !== shownBy) return;
-    const list = select(runLabels(files, current ? record : null), record);
+    const list = select(runLabels(files, now), record);
     list.setAttribute("aria-label", text.savedResults);
     list.addEventListener("change", () => {
       const { versus, versus_revision } = app.state;

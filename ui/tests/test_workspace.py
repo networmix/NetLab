@@ -2479,6 +2479,11 @@ def test_the_results_of_a_model_are_listed_the_newest_first(tmp_path, monkeypatc
             (first, "run", "completed", 1_000_000),
         ]
         assert results("net/two.yaml") == [(other, "run", "completed", 1_001_000)]
+        text = (tmp_path / "one.yaml").read_bytes()
+        assert {
+            one["model_sha256"]
+            for one in workspace.result_files({"model": "one.yaml"})["files"]
+        } == {f"sha256:{sha256(text).hexdigest()}"}
         ((name, kind, status, _),) = results("study.yaml")
         assert (name, kind, status) == (plan, "plan", None)
         assert results("none.yaml") == []

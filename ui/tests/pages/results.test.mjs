@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/address.js";
-import { recordNotice, recordNotices, recordStatus } from "../../../netlab_ui/static/frame/record.js";
+import { createInputVersions, modelNow, recordNotice, recordNotices, recordStatus } from "../../../netlab_ui/static/frame/record.js";
+import { createVisit } from "../../../netlab_ui/static/frame/visit.js";
+import { runLabels } from "../../../netlab_ui/static/pages/results/labels.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { metricText } from "../../../netlab_ui/static/metrics/text.js";
@@ -920,4 +922,28 @@ test("a time that is promised as the longest is rounded up", () => {
   assert.equal(timeAtMost(18.000004, "ms"), "18.00001 ms", "the run takes 4500001/250000 ms");
   assert.equal(timeAtMost(12345691, "ms"), "12,345,700 ms");
   for (const [value, said] of [[12, "12 s"], [0.6, "0.6 s"], [12.6, "12.6 s"], [350, "350 s"]]) assert.equal(timeAtMost(value, "s"), said, "a short number stays as it is");
+});
+
+test("a run of an earlier model says so and leads to the run of the model as it is now", async () => {
+  const change = (name, current) => ({ name, recorded: ["sha256:old"], current }), said = [];
+  const file = { id: "1", name: "old/plan.json", kind: "plan", revision: "r", source: { name: "a.yaml", read: {} } };
+  const saved = [{ name: "new/plan.json", kind: "plan", changed: 2, model_sha256: "sha256:now" }, { name: "old/plan.json", kind: "plan", changed: 1, model_sha256: "sha256:old" }];
+  const notice = async (changes, files = saved, more = {}) => {
+    const visit = Object.assign(createVisit(async path => path === "/results" ? { files } : { changes }), { record: file }, more);
+    const versions = createInputVersions(() => {}, { open: one => said.push(one.name), again: () => said.push("again") });
+    await versions.read(visit);
+    return { visit, line: versions.root.children[0].textContent, buttons: versions.root.children[1].children };
+  };
+  const { visit, line, buttons } = await notice([change("a.yaml", "sha256:now")]);
+  assert.deepEqual([line, buttons.map(one => one.textContent)], ["The model has changed since this run.", ["Open the run of this model", "Run again"]]);
+  for (const one of buttons) one.listeners.click();
+  assert.deepEqual(said, ["new/plan.json", "again"]);
+  assert.equal(await modelNow(visit, saved), "sha256:now");
+  // Without a run of the model as it is now there is only another run. An input beside the model is counted.
+  const alone = await notice([change("a.yaml", "sha256:other"), change("map.csv", null)]);
+  assert.deepEqual([alone.line, alone.buttons.map(one => one.textContent)], ["The model has changed since this run. · 1 other input changed or unavailable", ["Run again"]]);
+  // A model that is gone, and another input, keep their own words.
+  assert.match((await notice([change("a.yaml", null)])).line, /^a\.yaml · .* unavailable$/);
+  assert.match((await notice([change("map.csv", "sha256:now")])).line, /^map\.csv · /);
+  assert.deepEqual(runLabels(saved, "sha256:now").map(([name, label]) => [name, label.endsWith("as the model is now")]), [["new/plan.json", true], ["old/plan.json", false]]);
 });

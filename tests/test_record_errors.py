@@ -1,6 +1,7 @@
 """A refused record says why in a code, without its text being parsed."""
 
 import json
+from hashlib import sha256
 from pickle import dumps, loads
 
 import pytest
@@ -58,6 +59,7 @@ def test_the_header_of_a_record_is_read_without_the_rest(tmp_path):
     assert (header.row, header.status) == (run.row, run.status) == ("w", "completed")
     assert dict(header.coordinates) == dict(run.coordinates)
     assert header.source == str(source)
+    assert header.source_sha256 == f"sha256:{sha256(source.read_bytes()).hexdigest()}"
 
     # What follows the header is not looked at.
     data = path.read_bytes()

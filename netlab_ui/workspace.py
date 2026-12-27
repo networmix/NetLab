@@ -1259,6 +1259,7 @@ class Workspace:
             path = path.relative_to(self._project.path)
         return changed, {
             "model": path.as_posix() if header.source else None,
+            "model_sha256": header.source_sha256,
             "changed": changed // 1_000_000,
             "status": header.status if entry.kind == "run" else None,
         }

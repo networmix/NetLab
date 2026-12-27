@@ -91,21 +91,26 @@ async function askInputs(visit, file, more) {
   }
 }
 
-/** Whether the saved run used the versions that are on disk now. */
-export async function inputsMatch(visit) {
+const ofModel = (file, change) => change.name === file.source?.name;
+
+/** The digest of the model file of a record as it is on disk now, or null. `saved` are the results of that model. */
+export async function modelNow(visit, saved) {
   const file = visit.record;
-  if (!file?.source?.read) return false;
+  if (!file?.source?.read) return null;
   try {
-    const { changes } = await askInputs(visit, file);
-    return changes.length === 0;
+    const { changes } = await askInputs(visit, file), change = changes.find(one => ofModel(file, one));
+    return change ? change.current : saved.find(one => one.name === file.name)?.model_sha256 ?? null;
   } catch (error) {
     if (error.name === "AbortError" || isRecordChange(error)) throw error;
-    return false;
+    return null;
   }
 }
 
-/** The versions of the inputs behind the answer in the frame. */
-export function createInputVersions(replaced) {
+/**
+ * The versions of the inputs behind the answer in the frame. A model that has changed since then is said in words, with
+ * the way to the newest run of the model as it is now, `open(result)`, and to another run, `again()`.
+ */
+export function createInputVersions(replaced, { open, again }) {
   const status = element("span", { class: "record-notice-text", role: "status" });
   const actions = element("span", { class: "version-actions" });
   const root = element("div", { class: "input-versions record-notice", role: "region", "aria-label": "Recorded input versions", hidden: "" }, status, actions);
@@ -164,18 +169,31 @@ export function createInputVersions(replaced) {
       shown = key;
       details?.close();
       if (!changes.length) { show(""); return; }
+      const differ = (count, more) => `${count} ${more}${count === 1 ? "input" : "inputs"} changed or unavailable`;
       function expand() {
         details = dialog("Recorded input versions", element("div", {},
           element("ul", { class: "input-versions-list" }, ...changes.map(item => element("li", {},
             element("span", {}, versions(item)), ...action(visit, item)))),
           closeButton()));
       }
+      const [file] = files, model = changes.find(item => item.file === file && item.change.current !== null && ofModel(file, item.change));
+      if (model) {
+        // The run beside this one can be of an earlier text of the same model. The list of versions says so.
+        const others = changes.filter(item => item !== model && !(ofModel(file, item.change) && item.change.current !== null));
+        const message = [text.record.modelChanged, ...others.length ? [differ(others.length, "other ")] : []].join(" · ");
+        const rerun = button(text.record.again, again);
+        show(message, [rerun], expand);
+        const { files: saved } = await visit.request("/results", { model: file.source.name });
+        const same = saved.find(one => one.model_sha256 === model.change.current && one.name !== file.name);
+        if (reading === mine && shown === key && same) show(message, [button(text.record.sameModel, () => open(same)), rerun], expand);
+        return;
+      }
       if (changes.length === 1 && !paired) {
         show(versions(changes[0]), action(visit, changes[0]), expand);
         return;
       }
       const names = [...new Set(changes.map(item => item.file.name))];
-      show(`${changes.length} ${changes.length === 1 ? "input" : "inputs"} changed or unavailable${paired ? ` · ${names.join(", ")}` : ""}`,
+      show(`${differ(changes.length, "")}${paired ? ` · ${names.join(", ")}` : ""}`,
         [button("Input versions", expand)]);
     } catch (error) {
       if (reading !== mine || error.name === "AbortError") return;

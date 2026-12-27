@@ -27,7 +27,13 @@ export async function openFrame(root, { transport, files, pages }) {
   const recordProblem = element("section", { class: "page record-problem", hidden: "" });
   host.append(recordProblem);
   const replacement = element("div", { class: "record-replaced record-notice", hidden: "" });
-  const inputVersions = createInputVersions(visit => { if (visit === stage.visit) follow({ again: true }); });
+  const inputVersions = createInputVersions(visit => { if (visit === stage.visit) follow({ again: true }); }, {
+    open: one => app.open(one.kind === "plan" ? "study" : "results", { record: one.name }),
+    again() {
+      const now = resultAction();
+      if (now?.disabled && (now.waits ?? now.about)) say(now.waits ?? now.about); else press("run");
+    },
+  });
   const recordNotices = element("div", { class: "record-notices" }, replacement, inputVersions.root);
   const showsVersions = new Set(["results", "case", "study"]);
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });

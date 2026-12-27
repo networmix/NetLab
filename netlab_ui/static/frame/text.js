@@ -21,6 +21,7 @@ export const text = {
     status: { completed: "finished", refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" }, open: "Open the results", none: "The run gave no results.", without: name => `The run gave no result for ${name}.`, lost: "NetLab does not answer.",
   },
   record: {
+    modelChanged: "The model has changed since this run.", sameModel: "Open the run of this model", again: "Run again",
     changed: "Records changed after this link was made", current: "Show current records",
     status: { refused: "Run refused", timeout: "Run timed out", failed: "Run failed", not_answered: "Run not answered" },
     noQuestions: "The model has no questions.", addQuestion: "Add a question", whereToAdd: "To add a question, open the model and use + in Questions.", model: "Open the model",

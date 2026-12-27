@@ -4,7 +4,7 @@
 // (cost or power), metric and limit (of the distribution), kind (of failure whose elements are shown), objects
 // ("all" of these elements).
 import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
-import { inputsMatch, recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
+import { modelNow, recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { chosenTab, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { whenRead } from "../../frame/visit.js";
@@ -206,8 +206,7 @@ export function mount(host, app) {
     if (tab === "overview" && visit.record.source?.name) {
       try {
         const { files: saved } = await visit.request("/results", { model: visit.record.source.name });
-        const sameInputs = saved.some(one => one.name === state.record) && await visit(inputsMatch(visit));
-        draw({ ...drawn, runNames: new Map(runLabels(saved, sameInputs ? state.record : null)) });
+        draw({ ...drawn, runNames: new Map(runLabels(saved, await visit(modelNow(visit, saved)))) });
       } catch (error) {
         if (error.name === "AbortError" || error.code === "record_changed") throw error;
       }
