@@ -153,11 +153,12 @@ test("the curves of single seeds are thin, and one seed is only the curve of its
 
 test("growth names the way of the traffic and the scale that does not fit, and opens the largest one", () => {
   const ratio = (exact, approx) => ({ exact, approx, unit: null, text: String(approx) }), rate = (exact, approx) => ({ exact, approx, unit: "Gb/s" }), ref = { record_revision: "r", question: "growth", study_index: 0, case_index: 0 };
-  const row = direction => ({ variant_key: "a", coordinates: {}, status: "established", text: [""], scale: ratio("127/100", 1.27), next_scale: ratio("32/25", 1.28), ref,
+  const row = direction => ({ variant_key: "a", coordinates: {}, question: "growth", status: "established", text: [""], scale: ratio("127/100", 1.27), next_scale: ratio("32/25", 1.28), ref,
     boundary: { direction, limit: ratio("127/100", 1.27), capacity: rate("160/1", 160), needed_next: rate("160001/1000", 160.001), corridors: [{ ends: ["Denver", "Chicago"], load: rate("1/1", 1), capacity: rate("160/1", 160) }] } });
   const drawn = (one, link = found => `case of ${found.question}`) => limits({ axis: "design", variants: [{ label: "a", variant_key: "a" }], bottleneck: { boundaries: [{ name: "Denver", rows: [one] }], unnamed: [] } }, link);
   assert.ok(drawn(row("out")).textContent.includes("Denver → Chicago") && drawn(row("in")).textContent.includes("Chicago → Denver"));
   assert.ok(drawn(row("in")).textContent.includes("160.001 Gb/s at 1.28×"));
+  assert.equal(drawn(row("in")).find("td")[0].textContent, "growth");
   assert.deepEqual(drawn(row("in")).find("a").map(one => one.attributes.href), ["case of growth"]);
   assert.ok(!drawn({ ...row("in"), scale: null }).find("a").length && !drawn(row("in"), () => null).find("a").length);
 });

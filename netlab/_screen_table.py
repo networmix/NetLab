@@ -14,6 +14,7 @@ from io import StringIO
 from statistics import median
 from typing import Any
 
+from ._combined import combine_readings
 from ._link_label import link_label
 from ._screen_data import (
     DISPLAY,
@@ -24,6 +25,7 @@ from ._screen_data import (
     demand_address,
     demand_units,
     runs_view,
+    time_part,
 )
 from ._screen_groups import (
     caption,
@@ -44,7 +46,7 @@ from ._screen_study import (
     variant_label,
     variant_names,
 )
-from .results import Run
+from .results import Quantity, Run
 
 LoadRun = Callable[[str], Run]
 Loads = Callable[[set[str]], Mapping[str, Object]]
@@ -570,6 +572,15 @@ def _base_rows(
                 else delivery
             )
             if ref.timed:
+                part, reason = time_part(observation, "loss")
+                measured = combine_readings("sum", [part])
+                base["complete"] = measured.complete
+                base["loss_bound"] = measured.bound
+                volume = measured.value
+                if isinstance(volume, Quantity):
+                    base["lost"] = Reading(volume.amount, volume.unit)
+                elif reason is not None:
+                    base["lost"] = Reading(None, reason=reason)
                 base.update(
                     (key, observation.readings[key])
                     for key in ("loss_during", "loss_after", "loss_at_end")
@@ -580,6 +591,10 @@ def _base_rows(
                     base["time_coverage"] = " / ".join(
                         f"{fraction_text(read_fraction(stop[key]['exact']))} {stop[key]['unit']}"
                         for key in ("start", "end", "horizon")
+                    )
+                elif reason is not None:
+                    base["time_status"] = base["lost"].omission_message() or str(
+                        part.gap
                     )
         if table == "demands" and not grouped_failures:
             groups = combination_groups(
@@ -1295,6 +1310,25 @@ def _summary(
             or None,
         )
     return output
+
+
+def _loss_bars(
+    page: Sequence[Object],
+    rows: Iterable[Object],
+    key: str,
+    *,
+    largest: str | None = None,
+) -> None:
+    """Use the same per-unit scale for every page of the filtered rows."""
+    maxima: dict[Unit, Fraction] = {}
+    for row in rows:
+        value = row.get(largest or key)
+        if isinstance(value, Reading) and value.value:
+            maxima[value.unit] = max(maxima.get(value.unit, Fraction()), value.value)
+    for row in page:
+        value = row.get(key)
+        if isinstance(value, Reading) and value.value and maxima.get(value.unit):
+            row["loss_bar"] = float(value.value / maxima[value.unit])
 
 
 def _wire(row: Mapping[str, Any], names: Mapping[str, Mapping[str, str]]) -> Object:
@@ -2151,6 +2185,10 @@ def table_view(
             page = _demand_page(demand_cases, offset, limit)
             total = matched_count = available
         summary = _summary(matched, source_columns, selected_runs)
+    if table == "demands" and include_axes and not (group_by or pivot is not None):
+        _loss_bars(
+            page, matched, "loss", largest="most" if demand_cases is not None else None
+        )
     status = "partial" if missing else "ready"
     has_demands = load is not None or any(
         row.demand_readings is not None for row in study.rows

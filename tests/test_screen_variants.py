@@ -10,9 +10,20 @@ from random import Random
 
 import pytest
 
-from netlab import ModelJob, compare, losses, read_run, readings, run_jobs
+from netlab import (
+    ModelJob,
+    Quantity,
+    ReadingGap,
+    compare,
+    losses,
+    read_run,
+    readings,
+    run_jobs,
+)
+from netlab._comparison import _effect
+from netlab._screen_data import CaseRef, Observation, Reading
 from netlab._screen_study import ScreenStudy, study_view
-from netlab._screen_variants import _thin
+from netlab._screen_variants import _thin, _time_overview
 from netlab.views import (
     screen_report,
     screen_summary,
@@ -23,6 +34,65 @@ from netlab.views import (
 
 F = Fraction
 METRICS = ["bac", "delivered", "draw_losses", "alpha_star"]
+
+
+def test_zero_baseline_disables_the_ratio_and_keeps_the_difference():
+    pairs = [("a", "x"), ("b", "y"), ("c", "z")]
+    values = {"a": F(0), "x": F(1), "b": F(0), "y": F(0), "c": F(4), "z": F(2)}
+    ratio = _effect("loss", pairs, values, "ratio", None, declared=True)
+    assert ratio["exact_estimate"] is None
+    assert ratio["pairs"] == {"usable": 1, "planned": 3}
+    assert ratio["zero_pairs"] == {"both": 1, "baseline": 1}
+    difference = _effect("loss", pairs, values, "difference", None, declared=True)
+    assert difference["exact_estimate"] == F(-1, 3)
+    assert difference["pairs"] == {"usable": 3, "planned": 3}
+    ratio = _effect("loss", pairs[1:], values, "ratio", None, declared=True)
+    assert ratio["exact_estimate"] == F(1, 2)
+    assert ratio["zero_pairs"] == {"both": 1, "baseline": 0}
+
+
+def test_timed_maxima_give_only_positive_bounds_for_incomplete_reads():
+    def row(index, readings, gap=None):
+        return Observation(
+            CaseRef("record", "timed", 0, index, True),
+            "failures",
+            [],
+            "chance",
+            F(1, 3),
+            readings,
+            False,
+            (),
+            None,
+            time_gap=gap,
+        )
+
+    stop = ReadingGap(
+        "stopped",
+        "budget_exceeded",
+        (Quantity(F(0), "s"), Quantity(F(1), "s")),
+        Quantity(F(10), "s"),
+    )
+    rate = "Gb/s"
+    volume = (rate, "s")
+    rows = [
+        row(1, {"loss": Reading(F(1), volume), "peak_loss": Reading(F(0), rate)}),
+        row(2, {"loss": Reading(F(0), volume), "peak_loss": Reading(F(0), rate)}),
+        row(3, {"recorded_loss": Reading(F(2), volume)}, stop),
+    ]
+    metrics = _time_overview(rows, 1)["metrics"]
+    peak, loss = metrics["peak_loss"], metrics["loss"]
+    assert (peak["value"], peak["bound"], peak["known"], peak["total"]) == (
+        None,
+        None,
+        2,
+        3,
+    )
+    assert (loss["value"]["exact"], loss["bound"], loss["case_ref"]["run_index"]) == (
+        "2/1",
+        "at_least",
+        3,
+    )
+    assert loss["gaps"] == [{**stop.view(), "count": 1}]
 
 
 def linked_study(

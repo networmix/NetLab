@@ -27,10 +27,10 @@ export function limits({ bottleneck, axis, variants }, link) {
   const corridor = direction => one => element("li", {}, `${way(one.ends, direction)}: ${quantityText(one.load)} / ${amount(one.capacity)}`);
   const tight = ({ boundary, name }) => boundary ? element("details", {}, element("summary", {}, name), element("ul", { "aria-label": words.corridors }, ...boundary.corridors.map(corridor(boundary.direction)))) : "";
   const largest = row => { const href = row.scale && link(row.ref); return href ? element("a", { href }, times(row.scale)) : times(row.scale); };
-  const names = [text.variant, "", metricName("alpha_star"), metricName("boundary"), tip(element("span", { class: "metric-label" }, words.allow), words.allowTip), words.capacity, words.needed];
+  const names = [text.variant, text.question, "", metricName("alpha_star"), metricName("boundary"), tip(element("span", { class: "metric-label" }, words.allow), words.allowTip), words.capacity, words.needed];
   return element("section", {}, element("h2", {}, words.limits), element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.limits },
     element("thead", {}, element("tr", {}, ...names.map(one => element("th", { scope: "col" }, one)))),
-    element("tbody", {}, ...rows.sort((a, b) => rank(a) - rank(b)).map(row => element("tr", {}, element("th", { scope: "row" }, variants[rank(row)].label), element("td", { class: "place" }, place(row)), element("td", { class: "number" }, largest(row)),
+    element("tbody", {}, ...rows.sort((a, b) => rank(a) - rank(b)).map(row => element("tr", {}, element("th", { scope: "row" }, variants[rank(row)].label), element("td", {}, row.question), element("td", { class: "place" }, place(row)), element("td", { class: "number" }, largest(row)),
       element("td", {}, unknown(row), tight(row)), element("td", { class: "number" }, times(row.boundary?.limit)), element("td", { class: "number" }, amount(row.boundary?.capacity)), element("td", { class: "number" }, lacks(row))))))));
 }
 

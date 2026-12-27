@@ -106,6 +106,7 @@ def _effect(
     from .metrics.paired import paired_comparison, paired_effect
 
     design, baseline, reasons = {}, {}, []
+    both_zero = baseline_zero = 0
     for before, after in pairs:
         effect, unusable = paired_effect(
             values[after],
@@ -115,6 +116,11 @@ def _effect(
             baseline_label=before,
         )
         if effect is None:
+            if len(unusable) == 1 and unusable[0].kind == "zero_denominator":
+                if values[after] == 0:
+                    both_zero += 1
+                else:
+                    baseline_zero += 1
             reasons.append(
                 {
                     "baseline": before,
@@ -132,7 +138,9 @@ def _effect(
         "significance": significance,
         **dict.fromkeys((*_ESTIMATE, *_TEST)),
     }
-    if design:
+    if both_zero or baseline_zero:
+        result["zero_pairs"] = {"both": both_zero, "baseline": baseline_zero}
+    if design and not baseline_zero:
         # The estimate does not depend on the level of the interval.
         found = paired_comparison(
             design,

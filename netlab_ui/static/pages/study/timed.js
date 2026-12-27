@@ -70,17 +70,18 @@ function stoppedRuns(rows, variants, link) {
 function reading(key, row, link) {
   const words = text.timed, measured = row?.metrics[key];
   if (!row) return ["–"];
-  const { maximum, positive, recorded, reasons } = measured;
+  const { value: maximum, bound, known, total, positive, reasons } = measured;
   const phase = phases.includes(key) || key === "loss_at_end";
   const notes = Object.entries(reasons).map(([reason, count]) => element("small", {},
-    recorded || Object.keys(reasons).length > 1 ? `${words.reasons[reason]} (${count})` : words.reasons[reason]));
-  if (!maximum) return notes.length ? notes : [row.stopped.length ? words.stoppedReading : "–"];
+    known || Object.keys(reasons).length > 1 ? `${words.reasons[reason]} (${count})` : words.reasons[reason]));
+  const stopped = measured.gaps.filter(gap => gap.kind === "stopped").reduce((n, gap) => n + gap.count, 0);
+  if (stopped) notes.push(element("small", {}, `${stopped} ${words.stoppedReading.toLowerCase()}`));
+  if (!maximum) return [element("span", { class: "timed-reading" }, "–", known ? element("small", {}, words.zeroIn(key, known, total)) : "", ...notes)];
   const value = quantityText(maximum, phase ? "percent" : "number", !phase);
-  const partial = recorded < row.failures;
   return [element("span", { class: "timed-reading" },
-    partial ? element("small", {}, words.highest(recorded, row.failures)) : "",
-    element("strong", { title: exactText(maximum) }, partial ? value : words.upTo(value)),
-    phase ? element("small", {}, words.failures(positive, recorded)) : "",
+    element("strong", { title: exactText(maximum) }, bound === "at_least" ? words.atLeast(value) : words.upTo(value)),
+    bound === "at_least" ? element("small", {}, words.measured(known, total)) : "",
+    phase ? element("small", {}, words.failures(positive, known)) : "",
     ...notes,
     element("small", {}, caseLink(measured.case_ref, link)))];
 }
@@ -92,8 +93,8 @@ function worstCases(rows, variants, link) {
     if (!row.worst) return [];
     const keys = ["peak_loss", "time_with_loss"];
     const different = keys.filter(key => {
-      const ref = row.metrics[key].case_ref;
-      return ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
+      const { case_ref: ref, complete } = row.metrics[key];
+      return !complete || ref && Object.keys(ref).some(name => ref[name] !== row.worst.case_ref[name]);
     });
     return [element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
       element("p", {}, words.worst, " · ", caseLink(row.worst.case_ref, link)),

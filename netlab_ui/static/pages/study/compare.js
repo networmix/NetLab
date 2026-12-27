@@ -29,12 +29,13 @@ export const least = variants => first + column * variants.length;
 
 const placeOf = point => point.coordinates.map(one => `${one.name} ${one.value}`).join(", ");
 
-const factor = value => `×${value.toFixed(2)}`;
+const factor = value => `×${value !== 0 && Math.abs(value) < 0.01 ? Number(value.toPrecision(3)) : value.toFixed(2)}`;
 const limitsText = limits => (limits ?? []).map(one => one.text).join(" · ");
 
-function effectOf(effect, { better, share }, baseline, compact, ratio, ratioPairs, showSupport) {
+function effectOf(effect, metric, baseline, compact, cell, showSupport) {
   if (!effect) return "";
-  const words = text.effect;
+  const words = text.effect, { better, share } = metric;
+  const { baseline_ratio: ratio, baseline_ratio_pairs: ratioPairs, baseline_ratio_zeros: ratioZeros } = cell;
   const { pairs, direction } = effect;
   const good = direction && better ? (direction > 0) === (better === "higher") : null;
   const lines = [
@@ -50,8 +51,13 @@ function effectOf(effect, { better, share }, baseline, compact, ratio, ratioPair
   const value = tip(element("span", { class: `effect ${compact || good == null ? "unclear" : good ? "better" : "worse"}` },
     compact ? display?.approx == null ? "–" : factor(display.approx) : effectText(effect, share),
     showSupport && compact ? "" : support.usable ? over({ used: support.usable, planned: support.planned }, words.few) : ""), null, { lines });
-  return compact && showSupport ? element("span", {}, value,
-    element("small", { class: "compare-support" }, text.ratioPairs(support.usable, support.planned, baseline))) : value;
+  const zeros = compact && ratioPairs ? ratioZeros : effect.zero_pairs;
+  const notes = [];
+  if (compact && showSupport) notes.push(text.ratioPairs(support.usable, support.planned, baseline));
+  if (zeros?.baseline) notes.push(text.zeroBaseline(zeros.baseline, support.planned, metric.metric === "draw_losses.lost_volume_ratio"));
+  if (zeros?.both) notes.push(text.zeroBoth(zeros.both, support.planned));
+  return notes.length ? element("span", {}, value,
+    ...notes.map(note => element("small", { class: "compare-support" }, note))) : value;
 }
 
 function besideOf(metric, other) {
@@ -79,7 +85,7 @@ function cellOf(metric, cell, { baseline, other, range, overview }) {
   const incompleteMedian = metric.variants.length > 1 && cell.runs.used < cell.runs.planned;
   const pairs = cell.baseline_ratio_pairs ?? cell.effect?.pairs;
   const effect = cell.comparison_reason ? tip(element("span", { class: "effect unclear" }, "–"), cell.comparison_reason)
-    : effectOf(cell.effect, metric, baseline, overview, cell.baseline_ratio, cell.baseline_ratio_pairs,
+    : effectOf(cell.effect, metric, baseline, overview, cell,
       incompleteMedian || pairs?.usable < pairs?.planned);
   const median = incompleteMedian ? element("span", {}, value,
     element("small", { class: "compare-support" }, text.medianPoints(cell.runs.used, cell.runs.planned))) : value;

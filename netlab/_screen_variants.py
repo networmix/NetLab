@@ -10,9 +10,10 @@ from itertools import pairwise
 from json import dumps
 from typing import TYPE_CHECKING, Any
 
+from ._combined import PartReading, ReadingGap, combine_readings
 from ._comparison import ScalarReading, _effect, compared_metrics
 from ._losses import Participation, WeightedLoss
-from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view
+from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view, time_part
 from ._screen_groups import (
     caption,
     cause_address,
@@ -23,6 +24,7 @@ from ._screen_groups import (
 )
 from ._screen_questions import QuestionScope, scope_facts
 from .metrics.distributions import common_points, middle_value
+from .results import Quantity
 from .run_record import STATUSES
 
 if TYPE_CHECKING:
@@ -236,7 +238,15 @@ def _sources(
             losing.add(failed, weight)
     total = sum((row.weight for row in rows), Fraction())
     if not loss.offered:
-        return None
+        return (
+            {
+                "reason": "no-offered-traffic",
+                "rows": [],
+                "runs": runs_view(len(used), planned),
+            }
+            if used and not unanswered
+            else None
+        )
     all_lost = Fraction(loss.lost)
 
     def entry(part: str, amount: Fraction | int) -> Object:
@@ -330,7 +340,7 @@ def _timed_failure(entry: Observation) -> bool:
 
 
 def _time_overview(rows: Sequence[Observation], planned: int) -> Object:
-    """Compare full horizons and describe excluded cases separately."""
+    """Read maxima with their coverage and rank cases that reached the horizon."""
     complete = []
     stopped: Object = {}
     for row in rows:
@@ -354,29 +364,44 @@ def _time_overview(rows: Sequence[Observation], planned: int) -> Object:
     metrics = {}
     worst = None
     for key in _TIME_METRICS:
-        recorded = []
+        parts = []
         reasons: Counter[str] = Counter()
-        for row in complete:
-            item = row.readings.get(key)
-            if item is not None and item.value is not None:
-                recorded.append((item.value, item, row))
-            else:
-                reasons[item.reason if item and item.reason else "not-recorded"] += 1
-        if len({item.unit for _, item, _ in recorded}) > 1:
-            reasons["mixed-units"] = len(recorded)
-            recorded = []
-        metrics[key] = {"recorded": len(recorded), "reasons": dict(reasons)}
-        if recorded:
-            _, greatest, found = max(recorded, key=lambda one: one[0])
-            metrics[key].update(
-                maximum=greatest.view(),
-                positive=sum(value > 0 for value, _, _ in recorded),
-                case_ref=found.ref.view(),
-            )
-            if key == "loss":
-                worst = found
+        for row in rows:
+            part, reason = time_part(row, key)
+            parts.append(part)
+            if reason is not None:
+                reasons[reason] += 1
+        units = {
+            part.value.unit if isinstance(part.value, Quantity) else None
+            for part in parts
+            if part.value is not None
+        }
+        if len(units) > 1:
+            reasons["mixed-units"] = sum(part.value is not None for part in parts)
+            parts = [
+                PartReading(None, ReadingGap("not_recorded", "mixed units"))
+                if part.value is not None
+                else part
+                for part in parts
+            ]
+        maximum = combine_readings("largest", parts)
+        recorded = [
+            (part.value.amount if isinstance(part.value, Quantity) else part.value, row)
+            for row, part in zip(rows, parts, strict=True)
+            if part.gap is None and part.value is not None
+        ]
+        metrics[key] = {
+            **maximum.view(),
+            "recorded": maximum.known,
+            "positive": sum(value > 0 for value, _ in recorded),
+            "reasons": dict(reasons),
+        }
+        if maximum.position is not None:
+            metrics[key]["case_ref"] = rows[maximum.position].ref.view()
+        if key == "loss" and recorded:
+            worst = max(recorded, key=lambda one: one[0])[1]
         if key in ("loss_after", "loss_during"):
-            ordered = sorted((value for value, _, _ in recorded), reverse=True)
+            ordered = sorted((value for value, _ in recorded), reverse=True)
             # Keep the largest value in each group of adjacent ranks for the plot.
             stride = max(1, (len(ordered) + 511) // 512)
             series[key] = [
@@ -597,6 +622,8 @@ def _metrics(
                     None if estimate is None else _paired_amount(estimate, None)
                 )
                 item["baseline_ratio_pairs"] = ratio["pairs"]
+                if "zero_pairs" in ratio:
+                    item["baseline_ratio_zeros"] = ratio["zero_pairs"]
             if effect is not None and effect["estimate"] is not None:
                 interval = effect["interval"]
                 effect.update(

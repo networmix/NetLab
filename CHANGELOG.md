@@ -458,6 +458,11 @@ and with `random_failures` over time.
 
 - **Study over time**: the variants show their greatest losses during and after
   convergence, how many failures caused each loss, and ranked loss across the cases.
+  Incomplete readings carry their coverage and reason. A positive maximum from
+  incomplete readings is a lower bound. Cases names each time run and its seed.
+- **Study selections**: Cases and Demands follow the active batch. Changing a
+  question clears the Distribution limit. A baseline ratio reports its own pairs
+  and is unavailable if the baseline is zero against a nonzero value.
 - **Saved results in Files**: the file menu shows the source file and save time for
   saved results and their workspace output folders when the record names a source.
 - **Available bandwidth**: the Study axis makes room for all digits of nearby values.

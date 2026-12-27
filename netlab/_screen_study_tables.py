@@ -19,6 +19,7 @@ from ._screen_table import (
     _demand_cases,
     _demand_rows,
     _equal_to,
+    _loss_bars,
     _parse_filters,
     _predicate,
     _sort_value,
@@ -366,7 +367,9 @@ def study_table(
                     "loss_after", "Lost after convergence", "metric", display="percent"
                 ),
                 Column("loss_at_end", "Lost at the end", "metric", display="percent"),
-                Column("time_status", "Stop reason"),
+                Column("complete", "Complete"),
+                Column("loss_bound", "Loss bound"),
+                Column("time_status", "Reason"),
                 Column("time_coverage", "Covered start / end / horizon"),
             )
     elif table == "demand_summary":
@@ -407,6 +410,8 @@ def study_table(
             reverse=item.get("order") == "desc",
         )
         rows.sort(key=lambda row: _sort_value(row.get(key))[0])
+        if timed and key in {"lost", "loss_share"}:
+            rows.sort(key=lambda row: row.get("complete") is False)
 
     runs = table_runs(study, selection)
     partial = runs["used"] < runs["planned"]
@@ -487,6 +492,9 @@ def study_table(
         cursor or None, tag, "This cursor belongs to another table selection"
     )
     stop = offset + limit
+    page = rows[offset:stop]
+    if table in {"case_summary", "demand_summary"}:
+        _loss_bars(page, rows, "loss_share" if table == "case_summary" else "loss")
     if available or table == "case_summary":
         reason = {}
     elif table == "demand_summary" and any(
@@ -514,7 +522,7 @@ def study_table(
         available=available,
         rows=[
             {**_wire(row, {"variant": variants}), "variant_key": _key(row["variant"])}
-            for row in rows[offset:stop]
+            for row in page
         ],
         total=len(rows),
         offset=offset,
