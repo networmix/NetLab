@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from .results import Quantity
@@ -100,11 +101,13 @@ def traffic(run: TimeRun) -> tuple[TrafficPeriod, ...] | None:
             quantity(now.get("offered", Fraction(0))),
             quantity(now.get("delivered", Fraction(0))),
             quantity(now.get("excused", Fraction(0))),
-            {
-                name.removeprefix("loss "): quantity(value)
-                for name, value in sorted(now.items())
-                if name.startswith("loss ")
-            },
+            MappingProxyType(
+                {
+                    name.removeprefix("loss "): quantity(value)
+                    for name, value in sorted(now.items())
+                    if name.startswith("loss ")
+                }
+            ),
         )
         for (at, now), end in zip(found, ends, strict=True)
     )

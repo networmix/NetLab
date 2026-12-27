@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from dataclasses import replace
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
@@ -597,6 +598,18 @@ def _shown(run, **interval):
     return record_case_view(
         run, RunExplorer(run), ref=ref, snapshot="s", title="t", variant=None, map=False
     )["timeline"]
+
+
+def test_a_run_reads_its_long_rows_once_and_gives_them_read_only(tmp_path):
+    _, run = _publish(tmp_path, _model())
+    timed = run["timed"].time_studies[0].runs[0]
+    for name in ("delivery", "traffic", "recovery"):
+        assert getattr(timed, name) is getattr(timed, name)
+    for row in (*timed.delivery, *timed.traffic):
+        with pytest.raises(TypeError):
+            row.loss["drop"] = None
+    assert replace(timed).delivery == timed.delivery
+    assert replace(timed).delivery is not timed.delivery
 
 
 def test_time_readers_with_split_and_coalesced_delivery(tmp_path):
