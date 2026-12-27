@@ -519,14 +519,15 @@ def _first_wrong(cases, part="failures"):
 
 
 def _swapped_losses(monkeypatch):
-    """Two equally likely cases show the delivery of each other."""
+    """Of equally likely cases each shows the delivery of the next."""
     delivered = results.Case.delivered.fget
 
     def swapped(case):
         chances = [Fraction(x["chance"]) for x in case._study["cases"]]
         same = [i for i, x in enumerate(chances) if x and x == chances[case.index]]
-        if len(same) == 2:
-            case = replace(case, _index=sum(same) - case.index)
+        if len(same) > 1:
+            place = same.index(case.index) + 1
+            case = replace(case, _index=same[place % len(same)])
         return delivered(case)
 
     monkeypatch.setattr(results.Case, "delivered", property(swapped))
