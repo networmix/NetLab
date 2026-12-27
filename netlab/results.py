@@ -63,6 +63,7 @@ _Amount = int | str | Fraction
 _OutcomeStatus = Literal["answered", "refused", "not_answered"]
 _CaseKind = Literal["placement", "replay", "max_scale", "max_flow"]
 _Task = tuple[str, str, str | Mapping[str, Any]]
+_StateTask = _Task | tuple[str, str, str | Mapping[str, Any], str]
 _Direction = tuple[str, str, str | None]
 _DelayBound = tuple["int | None", "str | None", Fraction]
 _Offset = int | float | Fraction
@@ -655,7 +656,7 @@ class Case:
         return self._study["name"]
 
     @property
-    def state(self) -> tuple[_Task, ...]:
+    def state(self) -> tuple[_StateTask, ...]:
         return _facts(self._study["state"])
 
     @property

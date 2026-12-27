@@ -16,7 +16,7 @@ from .bandwidth import Availability, _availability
 from .path_stretch import PathDraw, PathObservation, latency_stretch
 
 if TYPE_CHECKING:
-    from ..results import Case, Delay, Outcome, Run, _Task
+    from ..results import Case, Delay, Outcome, Run, _StateTask
 
 BANDWIDTH_AVAILABILITY_VERSION = "3"
 
@@ -54,7 +54,7 @@ class StaticStudy:
     _violations: tuple[dict[str, Any], ...] = field(repr=False)
 
     @property
-    def state(self) -> tuple[_Task, ...]:
+    def state(self) -> tuple[_StateTask, ...]:
         return self.judged_cases[0].state
 
     @property
