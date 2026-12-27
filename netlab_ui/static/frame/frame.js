@@ -5,7 +5,7 @@ import { button, dialog, element, focusOn, keepFocus, openMenu } from "./control
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
-import { active, createJobs, jobMessage, outcome } from "./jobs.js";
+import { active, createJobs, jobMessage, outcome, tellsHowMuch } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
 import { createInputVersions, currentRecord, isRecordChange, readRecord, recordAddress } from "./record.js";
 import { createRecordRun } from "./record-run.js";
@@ -93,15 +93,16 @@ export async function openFrame(root, { transport, files, pages }) {
       refresh();
       settleEnds();
       if (refusal === job.id) clearNotice();
-      const target = next, found = outcome(job, target), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
-      if (["cancelled", "completed"].includes(job.status) && opened) return;
+      // What is ready of a stopped run is its study, whatever one row was asked for.
+      const cancelled = job.status === "cancelled", target = cancelled ? null : next, found = outcome(job, target), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
+      if (cancelled ? tellsHowMuch(job, stage) : job.status === "completed" && opened) return;
       // A run that was stopped before its first record has only its count to show.
-      if (job.status === "cancelled" && !found && here === location.hash && !draft.changed && stage.shown?.page === "model") {
+      if (cancelled && !found && here === location.hash && !draft.changed && stage.shown?.page === "model") {
         go("results", { file: draft.file, stopped: job.id });
         return;
       }
       const message = jobMessage(job, found);
-      say(message, ...found && !opened ? [button(text.run.open, () => { clearNotice(); results(job, target); })] : []);
+      say(message, ...found && (cancelled || !opened) ? [button(text.run.open, () => { clearNotice(); results(job, target); })] : []);
     },
     onLost: again => say(text.run.lost, button(text.start.again, () => { clearNotice(); again(); })),
   });

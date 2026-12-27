@@ -1,7 +1,7 @@
 // A run goes on in the server. The page follows it through lost connections and tells its first record once.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createJobs, jobMessage, outcome, shownBy } from "../../../netlab_ui/static/frame/jobs.js";
+import { createJobs, jobMessage, outcome, shownBy, tellsHowMuch } from "../../../netlab_ui/static/frame/jobs.js";
 
 const row = (n, more = {}) => ({ id: `r${n}`, name: `m-${n}`, coordinates: { load: n }, state: "pending", ...more });
 const done = n => row(n, { state: "published", record: { path: `results/${n}.run.json`, content_sha256: `revision-${n}` } });
@@ -158,4 +158,10 @@ test("a stopped run says how much of it is there, and never that it has finished
   const stopped = (...rows) => { const job = state(1, "cancelled", ...rows); return jobMessage(job, outcome(job)); };
   const left = n => row(n, { state: "cancelled" }), ready = { ...done(1), status: "completed" };
   assert.deepEqual([stopped(left(1), left(2)), stopped(ready, left(2)), stopped(left(1))], ["0 of 2 runs finished", "1 of 2 runs finished", "0 of 1 run finished"]);
+});
+
+test("only the study of a run shows how much of it is ready", () => {
+  const job = state(1, "cancelled", done(1), row(2)), shown = (page, record) => tellsHowMuch(job, { page, state: { record } });
+  assert.deepEqual([shown("study", "results/1.run.json"), shown("study", "results/plan.json")], [true, true]);
+  assert.deepEqual([shown("results", "results/1.run.json"), shown("study", "other/plan.json"), shown("study"), shown("model")], [false, false, false, false]);
 });

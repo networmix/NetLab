@@ -3329,7 +3329,11 @@ def check_stopped_run(
         name = f"study-{width}.yaml"
         (project / name).write_text(source, encoding="utf-8")
         with workspace(
-            browser, entrypoint, root / f"stopped-run-{width}", project
+            browser,
+            entrypoint,
+            root / f"stopped-run-{width}",
+            project,
+            allow_refusal=lambda path, status, body: '"cancelled"' in body,
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             main = page.get_by_role("main")
@@ -3358,6 +3362,23 @@ def check_stopped_run(
             expect(run).to_be_enabled(timeout=JOB_WAIT)
             expect(page.locator("div.notice")).to_be_hidden()
             fits(page)
+
+            # The results of one row look finished, so a line tells of the others.
+            link(page, "Model").click()
+            run.click()
+            expect(header).to_have_text(some, timeout=JOB_WAIT)
+            expect(page).to_have_url(re.compile(r"#/study\?record=.*run\.json"))
+            first = opened_record(page)
+            screen(page, f"results?record={first}")
+            expect(answers(page)).to_be_visible()
+            stop.click()
+            notice = page.locator("div.notice")
+            expect(notice).to_contain_text(some, timeout=JOB_WAIT)
+            assert opened_record(page) == first
+            fits(page)
+            notice.get_by_role("button", name="Open the results").click()
+            expect(study).to_have_text(some, timeout=JOB_WAIT)
+            expect(notice).to_be_hidden()
     print("PASS a stopped run shows what is ready at both widths", flush=True)
 
 
