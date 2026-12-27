@@ -31,6 +31,8 @@
 .find input { width: min(320px, 100%); }
 .results .scroll { overflow-x: auto; }
 .losses .number { overflow-wrap: normal; }
+/* A reason in place of a number is longer than a number. */
+.losses tbody .number.why { min-width: 13ch; white-space: normal; }
 .losses td small { display: block; }
 .losses tr > :first-child { min-width: 88px; }
 .losses.two tr > :first-child { min-width: 128px; }

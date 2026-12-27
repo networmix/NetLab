@@ -637,6 +637,9 @@ export function mount(host, app) {
 
   if (globalThis.ResizeObserver) new ResizeObserver(() => { if (drawn && !host.hidden && host.clientWidth !== width) draw(drawn); }).observe(host);
   return {
+    // What stands above and below them are the choices themselves.
+    numbers: [[":scope > :not(.study-navigation, .choices, .study-detail-links, .study-list), .study-list tbody",
+      ["axis", "axis_values", "question", "failures", "seed", "baseline", "answer_question", "unanswered"]]],
     show, drawing: () => mapped?.drawing?.node,
     /** Escape lets go of what is chosen on the map first. */
     up(state) {

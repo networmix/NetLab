@@ -303,5 +303,6 @@ export function mount(host, app) {
 
   const actions = () => [{ id: "csv", label: text.csv, run: save,
     disabled: !current || !active(current) || current.busy || !current.shown || current.shown.answer.progress.running }];
-  return { show, up, actions };
+  return { show, up, actions,
+    numbers: [[".tables-content tbody, .tables-count", ["table", "selection", "filters", "sort", "group", "pivot", "value", "load", "cursor"]]] };
 }

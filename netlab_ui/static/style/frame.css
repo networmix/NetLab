@@ -34,6 +34,8 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 
 .pages { grid-row: 3; min-width: 0; min-height: 0; }
 .pages.opening { visibility: hidden; }
+/* The numbers of the choice before. An answer that comes at once takes their place without a flicker. */
+[data-old] { visibility: hidden; transition: visibility 0s .15s; }
 .page { height: 100%; overflow: auto; background: var(--surface); }
 .record-problem { padding: var(--space-6); }
 .empty { display: grid; place-content: center; height: 100%; margin: 0; padding: var(--space-6); color: var(--muted); text-align: center; }

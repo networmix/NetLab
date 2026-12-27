@@ -184,6 +184,14 @@ def test_the_rows_that_are_not_shown_say_what_is_unknown_of_them(solve):
     assert [gap["kind"] for gap in rest["gaps"]] == ["not_recorded"]
 
 
+def test_an_unknown_loss_stands_before_none_and_after_those_that_are_known(solve):
+    run = solve(12, timed=_timed())
+    rows = RunExplorer(run).failures()["list"]["rows"]
+    after = [_said(row["readings"]["after"])[2] for row in rows]
+    assert after == ["stopped"] * 4 + [None]
+    assert rows[-1]["readings"]["after"]["value"] == 0
+
+
 def test_the_lost_volume_of_a_stopped_run_is_a_bound(solve):
     view = RunExplorer(solve(18)).failures()
     runs = view["course_runs"]

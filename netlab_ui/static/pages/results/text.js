@@ -23,7 +23,7 @@ export const text = {
   failed: { run: "Run", link: "Failed link", node: "Failed node", place: "Failed place", cable: "Failed cable", other: "Failure", demand: "Draw", demand_and_failure: "Draw and failure" },
   draw: { name: n => `Draw ${n}`, both: (n, name) => `Draw ${n}: ${name}`, mean: "Mean demand", healthy: "No failure, mean demand", traffic: "Traffic, × mean" },
   runs: { name: n => `Run ${n}`, drawn: (n, draw) => `Run ${n}, ${draw}`, draw: n => `draw ${n}`, mean: "mean demand", highest: "Highest loss at one time", volume: "Lost volume", lost: value => `${value} lost at one time`,
-    measured: (measured, total) => `${measured} of ${total} runs recorded`, readings: "Readings", stopped: (end, horizon) => `ended at ${end} of ${horizon}`, partly: "What they lost until then is a part, so the order can be another.", cases: "Cases", inTime: "Work done in time" },
+    measured: (measured, total) => `${measured} of ${total} runs recorded`, readings: "Readings", stopped: (end, horizon) => `ended at ${end} of ${horizon}`, partly: early => `${early}: they can have lost more, and the order can be another`, cases: "Cases", inTime: "Work done in time" },
   or: " or ", others: n => `${n} more`, healthy: "No failure", scale: (factor, fit) => `No failure, traffic ${fit === "at_least" ? "at least " : ""}${factor}`, upTo: value => `up to ${value}`, lossIn: (n, all, one) => `${n} of ${many(all, one)}`,
   atLeast: value => `at least ${value}`,
   one: { failure: "failure", draw: "draw" },
