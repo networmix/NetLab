@@ -17,20 +17,30 @@ if TYPE_CHECKING:
     from .study import StudyReport
 
 
-def plan_readings(run: Run, report: Mapping[str, Any]) -> Object:
-    from .study import StudyReport, _levels, _scalar_unit, _scalar_value, measure
+def measured_readings(
+    run: Run, report: Mapping[str, Any]
+) -> tuple[Object | None, str | None]:
+    """What the metrics of the report read from this run, or why they read nothing."""
+    from .study import StudyReport, measure
 
-    metrics = {claim["metric"] for claim in report.get("claims", {}).values()}
-    if "alpha_star" in report.get("metrics", ()):
-        metrics.add("alpha_star")
-    if not metrics or run.status != "completed":
-        return {}
+    if not report.get("metrics") or run.status != "completed":
+        return None, None
     settings = {
         key: report[key] for key in StudyReport.__annotations__ if key in report
     }
     try:
-        values = measure(run, report=cast("StudyReport", settings))
-    except ValueError:
+        return measure(run, report=cast("StudyReport", settings)), None
+    except ValueError as error:
+        return None, str(error)
+
+
+def plan_readings(values: Object | None, report: Mapping[str, Any]) -> Object:
+    from .study import _levels, _scalar_unit, _scalar_value
+
+    metrics = {claim["metric"] for claim in report.get("claims", {}).values()}
+    if "alpha_star" in report.get("metrics", ()):
+        metrics.add("alpha_star")
+    if not metrics or values is None:
         return {}
     levels = _levels(report.get("bw_levels", ()))
     result = {}

@@ -1,0 +1,708 @@
+"""The variants of a study side by side, with their curves and what loses traffic."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any
+
+from ._comparison import ScalarReading, compared_metrics
+from ._losses import Participation, WeightedLoss
+from ._screen_data import Object, Observation, Reading, ScreenRow
+from ._screen_groups import (
+    caption,
+    cause_address,
+    cause_label,
+    combinations,
+    failed_part,
+)
+from .metrics.distributions import common_points, middle_value
+
+if TYPE_CHECKING:
+    from ._screen_study import ScreenStudy
+
+_Key = tuple[type, Any]
+_Curve = Sequence[Sequence[float]]
+
+_STEPS = 1000
+_SOURCES = 20
+_NO_PAIR = "Another variant has no value at this point"
+_MOST_SOURCES = 1000
+
+
+@dataclass(frozen=True, slots=True)
+class _Row:
+    row: str
+    coordinates: Mapping[str, Any]
+
+
+def _typed(value: Any) -> _Key:
+    return type(value), value
+
+
+def _absent(row: ScreenRow | None, name: str) -> ScalarReading:
+    """Why a planned row has no numbers."""
+    if row is None:
+        return ScalarReading(None, reason="This run has no record yet")
+    message = next((issue["message"] for issue in row.issues), None)
+    return ScalarReading(
+        None, reason=row.unread or message or f"The record has no {name}"
+    )
+
+
+# The curves
+
+
+def _delivered(curve: _Curve, cases: float) -> float:
+    """What at least this share of the cases delivers. The steps fall in ``cases``."""
+    low, high = 0, len(curve) - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if curve[middle][1] >= cases:
+            low = middle
+        else:
+            high = middle - 1
+    return curve[low][0]
+
+
+def _band(curves: Sequence[_Curve]) -> list[list[float]]:
+    """The median of several curves and their range, wherever one of them steps.
+
+    A step ``[cases, low, median, high]`` holds from the step before to ``cases``.
+    """
+    steps: list[list[float]] = []
+    for cases in sorted({share for curve in curves for _, share in curve}):
+        found = [_delivered(curve, cases) for curve in curves]
+        values = [min(found), float(middle_value(found)), max(found)]
+        if steps and steps[-1][1:] == values:
+            steps[-1][0] = cases
+        else:
+            steps.append([cases, *values])
+    return steps
+
+
+def _thin(
+    steps: Sequence[list[float]], limit: int, levels: Iterable[float]
+) -> tuple[list[list[float]], float]:
+    """Leave out small steps, and say how far the curve can now be from its place.
+
+    A jump greater than that stays where it is. So do the values at ``levels``.
+    """
+    if len(steps) <= limit:
+        return list(steps), 0.0
+    exact = {
+        next((at for at, step in enumerate(steps) if step[0] >= level), len(steps) - 1)
+        for level in levels
+    }
+    error = 3 * (steps[0][3] - steps[-1][1]) / limit
+    kept, first = [], steps[0]
+    for at, (step, after) in enumerate(pairwise(steps)):
+        apart = max(a - b for a, b in zip(first[1:], after[1:], strict=True))
+        if at in exact or at + 1 in exact or apart > error:
+            kept.append(step)
+            first = after
+    return [*kept, steps[-1]], error
+
+
+def _availability(
+    groups: Mapping[_Key, Sequence[_Row]],
+    points: Mapping[str, Any],
+    ready: Mapping[str, ScreenRow],
+    levels: Sequence[float],
+    limit: int,
+) -> list[Object] | None:
+    """The curve of each variant over the points that every variant measured."""
+    curves = {
+        key: {
+            points[row.row]: found.availability
+            for row in rows
+            if (found := ready.get(row.row)) is not None
+            and found.availability is not None
+        }
+        for key, rows in groups.items()
+    }
+    if not any(curves.values()):
+        return None
+    shared = common_points(curves.values())
+    result = []
+    for (_, variant), found in curves.items():
+        used = [curve for point, curve in found.items() if point in shared]
+        steps, error = _thin(_band(used), limit, levels) if used else ([], 0.0)
+        result.append(
+            {"variant": variant, "points": len(used), "steps": steps, "error": error}
+        )
+    return result
+
+
+# What loses traffic
+
+
+def _sources(
+    study: ScreenStudy,
+    selection: Object,
+    rows: Sequence[Observation],
+    limit: int,
+) -> Object | None:
+    """The loss of one variant by failed elements, over all its cases together.
+
+    An element has the whole loss of each case in which it failed, so the shares
+    can add up to more than one. ``alone`` is the part in which nothing else failed.
+    The weight without an answer is ``unanswered``, and then the loss is a lower bound.
+    """
+    from ._screen_study import _group_facts, _jump, _share
+
+    facts = _group_facts(study, list(rows))
+    whole, losing, loss = Participation(), Participation(), WeightedLoss()
+    path = no_failure = unknown = unanswered = Fraction()
+    path_known = True
+    parts: dict[str, dict[str, Object]] = defaultdict(dict)
+    worst: dict[str, tuple[Fraction, Observation]] = {}
+    unit = None
+    for row in rows:
+        reading, offer = row.readings.get("loss"), row.readings.get("offered_rate")
+        lost = None if reading is None else reading.value
+        offered = None if offer is None else offer.value
+        if not row.weight:
+            continue
+        if reading is None or lost is None or offered is None:
+            unanswered += row.weight
+            continue
+        unit = reading.unit
+        loss.add(row.weight, offered, lost)
+        if not lost:
+            continue
+        by_path = row.readings.get("path")
+        if by_path is None or by_path.value is None:
+            path_known = False
+        else:
+            path += row.weight * by_path.value
+        if row.cause_weights is None:
+            unknown += row.weight * lost
+            continue
+        for _, _, combination, weight in combinations(row):
+            if not combination:
+                no_failure += weight * lost
+            failed = set()
+            for key, cause in combination.items():
+                part = failed_part(cause, facts.get(key))
+                parts[part].setdefault(key, cause)
+                failed.add(part)
+                if part not in worst or lost > worst[part][0]:
+                    worst[part] = lost, row
+            whole.add(failed, weight * lost)
+            losing.add(failed, weight)
+    total = sum((row.weight for row in rows), Fraction())
+    if not loss.offered:
+        return None
+    all_lost = Fraction(loss.lost)
+
+    def entry(part: str, amount: Fraction | int) -> Object:
+        groups = parts[part]
+        key, cause = next(iter(groups.items()))
+        group, (_, case) = facts.get(key), worst[part]
+        named: list[Object] = [
+            {"key": "failure_group", "op": "eq", "value": name} for name in groups
+        ]
+        return {
+            "key": key,
+            "label": cause_label(cause) if group is None else caption(group),
+            "address": cause_address(cause)
+            if group is None or len(group["members"]) == 1
+            else None,
+            "failed_count": 1 if group is None else len(group["members"]),
+            "share": _share(Fraction(amount), all_lost),
+            "alone": _share(Fraction(whole.alone.get(part, 0)), all_lost),
+            "cases": _share(Fraction(losing.whole[part]), total),
+            "worst": {"value": _lost_share(case), "ref": case.ref.view()},
+            "table_query": _jump(
+                study.snapshot,
+                selection,
+                list(rows),
+                named if len(named) == 1 else [{"any": named}],
+            ),
+        }
+
+    ranked = sorted(whole.whole.items(), key=lambda item: (-item[1], item[0]))
+    return {
+        "offered": Reading(Fraction(loss.offered) / total, unit).view(),
+        "lost": Reading(all_lost / total, unit).view(),
+        "lost_share": _share(all_lost, Fraction(loss.offered)),
+        "unanswered": _share(unanswered, total),
+        "no_failure": _share(no_failure, all_lost),
+        "unknown": _share(unknown, all_lost),
+        "path": _share(path, all_lost) if path_known else None,
+        "count": len(ranked),
+        "rows": [entry(*item) for item in ranked[:limit]],
+        "table_query": _jump(study.snapshot, selection, list(rows), []),
+    }
+
+
+def _lost_share(row: Observation) -> Object:
+    lost, offered = row.readings["loss"].value, row.readings["offered_rate"].value
+    assert lost is not None and offered is not None
+    return Reading(lost / offered if offered else None).view()
+
+
+# The study
+
+
+def _planned(
+    study: ScreenStudy, selection: Object, axis: str | None
+) -> tuple[dict[_Key, list[_Row]], dict[str, tuple[_Key, Any]], dict[_Key, Any]]:
+    """The rows of each variant, the variant and the point of each row, and names.
+
+    Without an axis a variant is all coordinates but the seed, named by its label.
+    """
+    from ._screen_study import variant_label
+
+    groups: dict[_Key, list[_Row]] = {}
+    keys, addresses = {}, {}
+    for name, _, coordinates, variant, _ in study.selected_rows(selection, axis):
+        plain = isinstance(variant, (str, bool, int, float, type(None)))
+        key = _typed(variant if plain else variant_label(variant))
+        shared = study.shared(coordinates, axis)
+        point = tuple((name, _typed(value)) for name, value in sorted(shared.items()))
+        groups.setdefault(key, []).append(_Row(name, coordinates))
+        keys[name] = key, point
+        addresses.setdefault(key, variant)
+    return groups, keys, addresses
+
+
+def _metrics(
+    study: ScreenStudy,
+    groups: Mapping[_Key, Sequence[_Row]],
+    keys: Mapping[str, tuple[_Key, Any]],
+    axis: str | None,
+    baseline: _Key | None,
+) -> list[Object]:
+    from ._view_summary import _value_texts, is_share, metric_view
+    from .study import _levels, _scalar_metrics
+    from .views import _horizon_text, _unit_text
+
+    report = study.report
+    if not report.get("metrics"):
+        return []
+    names = _scalar_metrics(report["metrics"], _levels(report.get("bw_levels", ())))
+    ready = {row.row: row for row in study.rows}
+    plan = [row for rows in groups.values() for row in rows]
+    readings = {
+        row.row: {
+            name: found.scalars[name]
+            if (found := ready.get(row.row)) is not None and name in found.scalars
+            else _absent(found, name)
+            for name in names
+        }
+        for row in plan
+    }
+    places = {place: name for name, place in keys.items()}
+    pairs = [
+        (places[baseline, point], name)
+        for name, (variant, point) in keys.items()
+        if baseline is not None and variant != baseline and (baseline, point) in places
+    ]
+    formal = (
+        axis == report.get("axis")
+        and baseline is not None
+        and baseline == _typed(report.get("baseline"))
+        and len(plan) == len(study.expected)
+    )
+    declared = {}
+    for name, claim in report.get("claims", {}).items() if formal else ():
+        aimed = claim["metric"], _typed(claim["variant"])
+        declared.setdefault(aimed, (name, claim["normalization"]))
+    found = compared_metrics(
+        plan,
+        keys,
+        pairs,
+        readings,
+        names,
+        baseline,
+        report.get("significance"),
+        declared,
+        formal=formal,
+    )
+    views = []
+    for metric in found:
+        view = {
+            **metric_view(metric),
+            "share": is_share(metric["metric"]),
+            "axis": axis,
+            "units": [_unit_text(unit) for unit in metric["units"]],
+            "horizons": [_horizon_text(horizon) for horizon in metric["horizons"]],
+        }
+        points = [point for item in view["variants"] for point in item["points"]]
+        known = [point for point in points if point["value"] is not None]
+        amounts = [_amount(point["value"]) for point in known]
+        texts = _value_texts(view["metric"], amounts)
+        for point, text in zip(known, texts, strict=True):
+            point["text"] = text
+        for point in points:
+            if not point["included"]:
+                point.setdefault("reason", view.get("reason", _NO_PAIR))
+        for item in view["variants"]:
+            effect = item.get("effect")
+            if effect is not None and effect["estimate"] is not None:
+                interval = effect["interval"]
+                effect.update(
+                    _effect_text(
+                        view["metric"],
+                        effect["normalization"],
+                        _amount(effect["estimate"]),
+                        None if interval is None else [_amount(a) for a in interval],
+                    )
+                )
+        views.append(view)
+    return views
+
+
+def _amount(value: Mapping[str, Any]) -> Fraction | float:
+    return Fraction(value["exact"]) if "exact" in value else value["approx"]
+
+
+def _effect_text(
+    metric: str,
+    normalization: str,
+    estimate: Fraction | float,
+    interval: Sequence[Fraction | float] | None = None,
+) -> Object:
+    """Write an effect as a factor, or as a difference in points of a share.
+
+    ``direction`` is the sign of an effect whose interval leaves out no effect.
+    """
+    from ._view_summary import _effect_texts, is_share
+
+    ratio = normalization != "difference"
+    points = not ratio and is_share(metric)
+    values = [estimate, *(interval or ())]
+    if points:
+        values = [100 * value for value in values]
+    center = int(ratio)
+    direction = None
+    if interval is not None:
+        above, below = min(values[1:]) > center, max(values[1:]) < center
+        direction = 1 if above else -1 if below else 0
+    shown, *ends = _effect_texts(values, center, direction)
+    unit = " pp" if points else ""
+    sign = "×" if ratio else "+" if shown[0] not in "-<>" and values[0] else ""
+    return {
+        "text": f"{sign}{shown}{unit}",
+        "interval_text": f"{' to '.join(ends)}{unit}" if ends else None,
+        "direction": direction,
+    }
+
+
+# Another run
+
+
+def _beside(metrics: Sequence[Object], others: Sequence[Object], pairs: Any) -> list:
+    """Each metric of another run beside this one, with the difference if it has one.
+
+    The medians compare only in one unit, with one horizon and at the same points.
+    The runs are not paired, so there is no interval.
+    """
+    from .metrics.catalog import metric as metric_facts
+    from .metrics.paired import paired_effect
+
+    found = {other["metric"]: other for other in others}
+    result = []
+    for metric in metrics:
+        name = metric["metric"]
+        if (other := found.get(name)) is None:
+            result.append(
+                {"metric": name, "reason": "The other run has no such metric"}
+            )
+            continue
+        cells = {_cell_key(cell["variant"]): cell for cell in other["variants"]}
+        shown = []
+        for cell in metric["variants"]:
+            match = cells.get(pairs.get(_cell_key(cell["variant"])))
+            if match is None:
+                reason = other.get("reason", "The other run has no such variant")
+                shown.append({"variant": cell["variant"], "reason": reason})
+                continue
+            entry = {
+                "variant": cell["variant"],
+                "other": match["variant"],
+                "median": match["median"],
+                "text": match["text"],
+            }
+            reason = _incomparable(metric, cell, other, match)
+            if reason is None:
+                normalization = metric_facts(name).normalization
+                effect, unusable = paired_effect(
+                    _amount(cell["median"]),
+                    _amount(match["median"]),
+                    normalization,
+                    design_label="this run",
+                    baseline_label="the other run",
+                )
+                if effect is None:
+                    reason = "; ".join(item.message for item in unusable)
+                else:
+                    before, after = _amount(match["median"]), _amount(cell["median"])
+                    change = (
+                        after - before
+                        if normalization == "difference"
+                        else after / before
+                    )
+                    entry["difference"] = {
+                        "normalization": normalization,
+                        "estimate": {"approx": float(change)},
+                        **_effect_text(name, normalization, change),
+                    }
+            if reason is not None:
+                entry["reason"] = reason
+            shown.append(entry)
+        result.append(
+            {
+                "metric": name,
+                "label": other["label"],
+                "units": other["units"],
+                "variants": shown,
+            }
+        )
+    return result
+
+
+def _cell_key(value: Mapping[str, Any]) -> tuple[str, Any]:
+    return value["type"], value["value"]
+
+
+def _incomparable(
+    metric: Object, cell: Object, other: Object, match: Object
+) -> str | None:
+    """Why the medians of two runs do not compare, if they do not."""
+    for item, name in ((cell, "This run"), (match, "The other run")):
+        if item["median"] is None or item["median"].get("status"):
+            return f"{name} has no finite median"
+    if metric["units"] != other["units"]:
+        units = " and ".join(
+            " or ".join(view["units"]) or "no unit" for view in (metric, other)
+        )
+        return f"Different units: {units}"
+    if metric["horizons"] != other["horizons"]:
+        horizons = " and ".join(
+            " or ".join(view["horizons"]) or "none" for view in (metric, other)
+        )
+        return f"Different horizons: {horizons}"
+    points, others = (
+        {
+            tuple(
+                (c["name"], c["type"], c["value"])
+                for c in point["coordinates"]
+                if c["name"] != view["axis"]
+            )
+            for point in item["points"]
+            if point["included"]
+        }
+        for view, item in ((metric, cell), (other, match))
+    )
+    if points != others:
+        return (
+            f"Different points: {len(points)} and {len(others)}, "
+            f"{len(points & others)} the same"
+        )
+    return None
+
+
+def _other_run(
+    other: ScreenStudy, metrics: Sequence[Object], variants: Any, steps: int
+) -> Object:
+    """What another run says about the variants of this one, matched by name.
+
+    A run with one variant stands beside every variant.
+    """
+    from ._screen_study import screen_title
+    from .views import _coordinate
+
+    axis = other.axis(None)
+    groups, keys, _ = _planned(other, {"coordinates": {}}, axis)
+    names = {_cell_key(_coordinate(value)) for _, value in groups}
+    pairs = {
+        key: key if key in names else next(iter(names)) if len(names) == 1 else None
+        for key in map(_cell_key, variants)
+    }
+    report = other.report
+    curves = _availability(
+        groups,
+        {name: point for name, (_, point) in keys.items()},
+        {row.row: row for row in other.rows},
+        tuple(report.get("bw_levels", ())),
+        steps,
+    )
+    beside = {_cell_key(_coordinate(one.pop("variant"))): one for one in curves or ()}
+    return {
+        "snapshot": other.snapshot,
+        "title": screen_title(report, report.get("placement"), other.expected),
+        "progress": other.progress,
+        "metrics": _beside(metrics, _metrics(other, groups, keys, axis, None), pairs),
+        "availability": [
+            {"variant": variant, **beside[found]}
+            for variant in variants
+            if (found := pairs[_cell_key(variant)]) in beside
+        ],
+    }
+
+
+def variants_view(
+    study: ScreenStudy,
+    *,
+    other: ScreenStudy | None = None,
+    snapshot: str | None = None,
+    axis: str | None = None,
+    baseline: Mapping[str, Any] | None = None,
+    coordinates: Mapping[str, Sequence[Any]] | None = None,
+    pair: Object | None = None,
+    steps: int = _STEPS,
+    sources: int = _SOURCES,
+) -> Object:
+    """Set the variants of a study side by side.
+
+    ``metrics`` has the numbers of ``netlab compare``: the median of each variant
+    over the points that all variants measured, each point or the reason why it is
+    left out, and the effect on the baseline. ``baseline`` is a typed coordinate as
+    the answer has it. An effect on another baseline than the plan's is post hoc.
+
+    ``availability`` has the share of the healthy delivery that at least each share
+    of the cases delivers, in up to about ``steps`` steps. ``sources`` divides the
+    lost traffic of each variant among the failed elements, and names the ``sources``
+    elements with the largest shares.
+
+    ``other`` is another run. Its medians stand beside those of the variants with the
+    same name, with a difference where unit, horizon and points are the same.
+    """
+    from ._screen_capacity import capacity_view
+    from ._screen_cost import cost_view
+    from ._screen_losses import losses_block
+    from ._screen_offers import apply_offers, bottleneck_view
+    from ._screen_study import (
+        StudyPoints,
+        _key,
+        screen_title,
+        variant_label,
+    )
+    from .views import _coordinate, decode_coordinate
+
+    study.verify(snapshot)
+    if type(steps) is not int or steps < 10:
+        raise ValueError("Choose at least 10 steps for a curve")
+    if type(sources) is not int or not 0 < sources <= _MOST_SOURCES:
+        raise ValueError(f"Choose from 1 to {_MOST_SOURCES} failed elements")
+    report = study.report
+    axis = study.axis(axis)
+    selection: Object = {"coordinates": dict(coordinates or {})}
+    groups, keys, addresses = _planned(study, selection, axis)
+    base: _Key | None = None
+    if axis is not None and baseline is not None:
+        base = _typed(decode_coordinate(baseline))
+        if base not in groups:
+            raise ValueError("The study has no such variant for a baseline")
+    elif axis == report.get("axis") and "baseline" in report:
+        planned = _typed(report["baseline"])
+        base = planned if planned in groups else None
+    if base is not None:
+        groups = {base: groups[base], **groups}
+    if "placement" in report:
+        selection["question"] = report["placement"]
+        if "failure_study" in report:
+            selection["study"] = report["failure_study"]
+    ready = {row.row: row for row in study.rows}
+    points = StudyPoints(
+        {
+            row.row: study.shared(row.coordinates, axis)
+            for rows in groups.values()
+            for row in rows
+        }
+    )
+
+    offered = {
+        _key(address): {"key": address, "baseline": key == base}
+        for key, address in addresses.items()
+    }
+    load_comparison = apply_offers(study, offered, selection, axis, ())
+    variants, divided = [], []
+    for key, rows in groups.items():
+        value, address = key[1], addresses[key]
+        records = [ready.get(row.row) for row in rows]
+        observed: dict[str, list[Observation]] = defaultdict(list)
+        for record in records:
+            for entry in () if record is None else record.observations:
+                if (
+                    not entry.ref.timed
+                    and entry.ref.question == selection.get("question")
+                    and entry.study == selection.get("study", entry.study)
+                ):
+                    observed[entry.weight_kind].append(entry)
+        narrowed = {**selection, "variants": [address]}
+        found = (
+            _sources(study, narrowed, next(iter(observed.values())), sources)
+            if len(observed) == 1
+            else None
+        )
+        if found is not None:
+            divided.append({"variant": _coordinate(value), **found})
+        variants.append(
+            {
+                "variant": _coordinate(value),
+                "label": variant_label(value),
+                "baseline": key == base,
+                "rows": [
+                    {
+                        "row": row.row,
+                        "status": None if record is None else record.status,
+                        "revision": None if record is None else record.revision,
+                        "issues": [] if record is None else record.issues,
+                        "warnings": [] if record is None else list(record.warnings),
+                    }
+                    for row, record in zip(rows, records, strict=True)
+                ],
+                "healthy_load": offered[_key(address)].get("healthy_load"),
+            }
+        )
+    curves = _availability(
+        groups,
+        {name: point for name, (_, point) in keys.items()},
+        ready,
+        tuple(report.get("bw_levels", ())),
+        steps,
+    )
+    for curve in curves or ():
+        curve["variant"] = _coordinate(curve["variant"])
+    prices = {
+        metric: cost_view(study, {**selection, "cost_metric": metric}, points)
+        for metric in ("capex", "power")
+    }
+    metrics = _metrics(study, groups, keys, axis, base)
+    return {
+        "snapshot": study.snapshot,
+        "title": screen_title(report, selection.get("question"), study.expected),
+        "source": study.source,
+        "progress": study.progress,
+        "axes": [
+            {**item, "values": [_coordinate(value) for value in item["values"]]}
+            for item in study.axes
+        ],
+        "axis": axis,
+        "point_label": points.label,
+        "point_count": points.total,
+        "question": selection.get("question"),
+        "variants": variants,
+        "metrics": metrics,
+        "bw_levels": list(report.get("bw_levels", ())),
+        "reliable_level": report.get("reliable_bw_level"),
+        "availability": curves,
+        "sources": divided,
+        "draw_losses": losses_block(study, selection, axis, points)
+        if "question" in selection
+        else None,
+        "load_comparison": load_comparison,
+        "bottleneck": bottleneck_view(study, {}, axis),
+        "extra_capacity": capacity_view(study, selection, axis, pair),
+        "cost": prices if prices["capex"]["status"] == "ready" else None,
+        "other": None
+        if other is None
+        else _other_run(other, metrics, [item["variant"] for item in variants], steps),
+    }

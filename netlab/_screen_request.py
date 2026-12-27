@@ -144,6 +144,9 @@ def _filter(value: Any, path: str) -> None:
     (_ANY_FILTER if either else _ONE_FILTER)(value, path)
 
 
+_COORDINATE = _object(dict(type=_TEXT, value=_ANY), {"type", "value"})
+_PAIR = _object(dict(before=_ANY, after=_ANY), {"before", "after"})
+
 _REQUESTS = {
     "study": _object(
         dict(
@@ -162,7 +165,7 @@ _REQUESTS = {
                     {"variant"},
                 )
             ),
-            pair=_optional(_object(dict(before=_ANY, after=_ANY), {"before", "after"})),
+            pair=_optional(_PAIR),
             page=_optional(
                 _object(
                     dict(
@@ -177,6 +180,18 @@ _REQUESTS = {
             snapshot=_optional(_TEXT),
         ),
         {"selection"},
+    ),
+    "variants": _object(
+        dict(
+            axis=_optional(_TEXT),
+            baseline=_optional(_COORDINATE),
+            coordinates=_optional(_map_of(_list())),
+            pair=_optional(_PAIR),
+            other=_optional(_TEXT),
+            steps=_WHOLE,
+            sources=_WHOLE,
+            snapshot=_optional(_TEXT),
+        )
     ),
     "table": _object(
         dict(

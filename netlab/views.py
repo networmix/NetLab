@@ -43,6 +43,7 @@ from ._screen_study import (
 )
 from ._screen_study import study_view as study_view
 from ._screen_table import table_view as table_view
+from ._screen_variants import variants_view as variants_view
 from ._view_attributes import geo_location
 from ._view_graph import (
     _FULL_TOPOLOGY_BUDGET,
@@ -2802,19 +2803,15 @@ _PairedReading = tuple[str, Any, _Unit, Quantity | None]
 def _metric_values(
     rows: Iterable[ModelJob], readings: Mapping, metrics: Sequence[str], levels: dict
 ) -> dict:
-    from .study import _scalar, _scalar_unit
+    from ._comparison import scalar_reading
+    from .study import _scalar_unit
 
-    return {
-        job.row: {
-            metric: (
-                _scalar(readings[job.row], metric, levels, job.row, job.coordinates),
-                _scalar_unit(readings[job.row], metric),
-                readings[job.row][metric.partition(".")[0]].get("horizon"),
-            )
-            for metric in metrics
-        }
-        for job in rows
-    }
+    def read(job: ModelJob, metric: str) -> tuple:
+        found = scalar_reading(readings[job.row], metric, levels)
+        unit = _scalar_unit(readings[job.row], metric)
+        return found.paired(job), unit, found.horizon
+
+    return {job.row: {metric: read(job, metric) for metric in metrics} for job in rows}
 
 
 def _pair_difference(

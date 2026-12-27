@@ -11,6 +11,13 @@ from json import dumps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from ._comparison import (
+    ScalarReading,
+    curve_facts,
+    pack_scalar,
+    scalar_facts,
+    unpack_scalar,
+)
 from ._screen_groups import FailureGroups, failure_kind_facts, object_key
 from ._time_failures import time_causes
 from .metrics.model import _case_paths, _published
@@ -131,6 +138,9 @@ class ScreenRow:
     bottlenecks: list[Object] = field(default_factory=list)
     capacity: Object | None = None
     draw_losses: list[Object] = field(default_factory=list)
+    scalars: Mapping[str, ScalarReading] = field(default_factory=dict)
+    availability: list[list[float]] | None = None
+    unread: str | None = None
 
 
 def screen_source_fact(run: Run) -> Object | None:
@@ -332,7 +342,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     """Take the readings of the screens from a run, with the address of each case."""
     from ._added_capacity import capacity_facts
     from ._bottleneck import healthy_bottleneck
-    from ._screen_claims import plan_readings
+    from ._screen_claims import measured_readings, plan_readings
     from ._screen_cost import summarize_cost
     from ._screen_losses import loss_facts
     from .views import issues_view
@@ -344,6 +354,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     failure_groups = FailureGroups(model)
     demands = {}
     bottlenecks = []
+    measured, unread = measured_readings(run, report or {})
     issues = issues_view(run.issues)
     for question in doc["questions"]:
         outcome = run.get(question["name"])
@@ -418,7 +429,7 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         if run.model is None
         else int(cast("FlagColumn", run.model.nodes.column("is_leaf")).values.sum()),
         screen_source_fact(run),
-        plan_readings(run, report or {}),
+        plan_readings(measured, report or {}),
         demands,
         failure_groups.groups,
         failure_kind_facts(run.model),
@@ -426,6 +437,9 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         bottlenecks,
         capacity_facts(run, report or {}),
         loss_facts(run, report or {}),
+        {} if measured is None else scalar_facts(measured, report or {}),
+        None if measured is None else curve_facts(measured),
+        unread,
     )
 
 
@@ -470,6 +484,9 @@ def pack_summary(row: ScreenRow) -> Object:
         bottlenecks=row.bottlenecks,
         capacity=row.capacity,
         draw_losses=row.draw_losses,
+        scalars={name: pack_scalar(item) for name, item in row.scalars.items()},
+        availability=row.availability,
+        unread=row.unread,
         observations=[
             dict(
                 ref=[
@@ -666,4 +683,9 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
         [] if group is not None else row["bottlenecks"],
         None if group is not None else row["capacity"],
         [] if group is not None else row["draw_losses"],
+        {}
+        if group is not None
+        else {name: unpack_scalar(item) for name, item in row["scalars"].items()},
+        None if group is not None else row["availability"],
+        row["unread"],
     )

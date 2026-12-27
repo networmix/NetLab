@@ -222,6 +222,10 @@ edits, each run is saved to a new directory, and time questions with
 - **Outline of the world**: `netlab.views.world_outline` gives the land and the states
   that NetLab draws under a network to a program that draws a map of its own. See
   [The network by site](docs/python.md#the-network-by-site).
+- **Variants side by side**: `netlab.views.variants_view` gives the medians and effects of
+  `compare`, the curve of the available bandwidth and the loss by failed elements for each
+  variant of a study, and can set a second run beside it, also one with other units. See
+  [Read Study, Tables and Case](docs/python.md#read-study-tables-and-case).
 - **What extra capacity buys**: `run`, `compare` and the Study screen give the added
   CAPEX of a variant, the scale and mean delivery that it adds, and the price of each
   unit. A variant without a price says why. See

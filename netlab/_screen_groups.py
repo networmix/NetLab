@@ -172,6 +172,23 @@ def member_length(members: Object) -> Fraction | None:
     return sum(map(Fraction, lengths), Fraction())
 
 
+def failed_part(cause: Object, group: Object | None) -> str:
+    """What a failure takes down, whichever rule of the model took it down.
+
+    A group belongs to one rule. An element can fail by itself in one rule and
+    together with others in another.
+    """
+    element = cause["element"]
+    if group is None or not (group["nodes"] or group["wires"]):
+        return object_key(element)
+    ends = (
+        [element.get(key) for key in ("from", "to")]
+        if isinstance(element, dict)
+        else []
+    )
+    return object_key([cause["effect"], ends, group["nodes"], group["wires"]])
+
+
 def size_note(
     sizes: Sequence[int],
     length: Fraction | None,
