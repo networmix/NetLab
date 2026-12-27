@@ -1,20 +1,222 @@
-// One case of a record, and a moment of it. Address: record, question, case, at (the moment), tab, node.
-import { element } from "../../frame/controls.js";
+// One failure of a record: before it, during convergence and after it. The map, the course of the loss over time and the
+// parts beside them all show the same time. Address: record, question, study, case or run (the failure), at (before,
+// after or an exact time of the run), event (a time of the event that before and after mean, in a run with several),
+// tab, node (its forwarding table), demand (its path, by name:number or by its name), failure_group (its elements are
+// marked), link, layer (the color of the map), loads (compute them).
+import { button, element, keepFocus, segmented } from "../../frame/controls.js";
 import { openRecord } from "../../frame/record.js";
-import { tabs, upLink, without } from "../../frame/tabs.js";
+import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
+import { createMap } from "../../map/map.js";
+import { wireKey } from "../../map/network.js";
+import { metric } from "../../metrics/metric.js";
+import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
+import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
 import { text } from "./text.js";
+import { createTimeline } from "./timeline.js";
 
-const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
+const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label })), own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "loads"];
 
-/** One level up: from a node to the case, and from the case to the results. */
-export const up = state => state.node ? { page: "case", state: without(state, "node") }
-  : { page: "results", state: without(state, "case", "at", "tab") };
+/** One level up: from a node or a link to all of them, and from the case to the results. */
+export const up = state => state.node || state.link ? { page: "case", state: without(state, "node", "link") }
+  : { page: "results", state: without(state, "case", "run", ...own) };
+
+const nameOf = causes => causes.map(one => one.ends ? text.between(...one.ends) : one.address).join(" + ");
+const place = ({ question, study, case: one, run }) => ({ question, study: study || null, case: one, run });
 
 export function mount(host, app) {
-  async function show(state, visit) {
-    host.replaceChildren(upLink(app, up(without(state, "node")), text.back),
-      element("h1", {}, state.case ? text.title(state.case) : text.none), tabs(app, "case", list, { label: text.parts }));
-    await visit(openRecord(app, host, state.record, visit));
+  let known = {}, map = null, timeline = null, layerOf = null, waiting = null, scene = null;
+
+  function clear() {
+    clearTimeout(waiting);
+    timeline?.destroy();
+    map?.destroy();
+    known = {};
+    map = timeline = scene = null;
   }
-  return { show, up };
+
+  // Times ------------------------------------------------------------------------------------------------------------
+  const instants = () => known.failure.time?.instants ?? [], isWord = at => at === "before" || at === "after";
+  /** The event of a run with several, for the times that are words. */
+  const event = () => known.failure.time?.part ? known.failure.time.instants[0].exact : null;
+
+  /** The time to look at when the address names none: after convergence, or the greatest loss when it heals. */
+  function usual() {
+    const { row, time: course, is_healthy: healthy } = known.failure;
+    if (healthy) return "before";
+    if (!course || row.after?.lost > 0) return row.after ? "after" : worst();
+    return row.during?.lost > 0 ? worst() : "after";
+  }
+  function worst() {
+    const { course, settled } = known.failure.time, share = part => part.offered ? Object.values(part.loss).reduce((a, b) => a + b, 0) / part.offered : 0;
+    const part = course.filter(one => settled === null || one.start < settled).sort((a, b) => share(b) - share(a))[0];
+    return part ? before(part.start) : instants()[0].exact;
+  }
+  /** The last instant at which something changed, up to a time. The network stays as it was then. */
+  const before = when => (instants().findLast(one => one.at <= when + 1e-9) ?? instants()[0]).exact;
+  const phaseOf = at => isWord(at) ? at : known.failure.time.settled !== null && exactNumber(at) >= known.failure.time.settled ? "after" : "during";
+  /** A time as a number of the axis, or null before the failure. */
+  function onAxis(at) {
+    const course = known.failure.time;
+    if (!course || at === "before") return null;
+    return at === "after" ? course.settled ?? course.end : exactNumber(at);
+  }
+  const choose = (at, options) => app.move({ at, event: isWord(at) ? event() : null }, options);
+  function step(by, now) {
+    const all = instants(), at = now === "after" ? before(known.failure.time.settled ?? known.failure.time.end) : now, i = all.findIndex(one => one.exact === at);
+    const next = all[Math.min(all.length - 1, Math.max(0, i + by))];
+    if (next && next.exact !== at) choose(next.exact, { replace: true });
+  }
+
+  function phases(now) {
+    const { time: course, units, is_healthy: healthy } = known.failure;
+    if (healthy) return "";
+    const phase = phaseOf(now), choices = [["before", text.when.before], ...course && (course.settled === null || course.settled > course.start) ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
+    const all = instants(), i = all.findIndex(one => one.exact === (now === "after" ? before(course?.settled ?? 0) : now));
+    const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: all[i + by] ? null : "" });
+    return element("div", { class: "when" }, segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)),
+      course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now), units.time)), walk(1, "›", text.later)) : "");
+  }
+
+  // The parts --------------------------------------------------------------------------------------------------------
+  function head() {
+    const { row, rank, failures, previous, next, is_healthy: healthy } = known.failure;
+    const go = (to, sign, label) => to ? element("a", { class: "go", href: app.href("case", { record: app.state.record, ...place(to), tab: app.state.tab, layer: app.state.layer }), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
+    const title = element("h1", {}, healthy ? text.healthy : text.title(nameOf(row.causes), row.causes.length));
+    const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
+    return [upLink(app, results(), text.back), mark, element("div", { class: "head" }, title,
+      rank === null ? "" : element("nav", { class: "walk", "aria-label": text.back }, go(previous, "‹", text.previous), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next)))];
+  }
+  /** The list that this failure belongs to. A run over time is listed with the case that it joins. */
+  const results = () => ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
+
+  function figures() {
+    const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, settled, fullest } = row;
+    if (whole) return element("div", { class: "figures" }, metric("loss_healthy", after ? percent(after.share) : "–"), full(fullest));
+    return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : text.unfinished),
+      course ? metric("loss_before", percent(during?.share ?? after?.share ?? 0)) : metric("loss_before", text.notTimed),
+      course ? metric("convergence", settled === null ? text.unfinished : time(settled, units.time)) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
+      // While traffic is still lost at the end, the volume only tells how long the simulation is.
+      course?.volume > 0 && !(after?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", full(fullest));
+  }
+  const full = one => one?.share != null ? metric("utilization", percent(one.share), { below: text.flow(one.from, one.to) }) : "";
+
+  /** The demand from a node to a destination, if the answer has one. */
+  const leaves = (from, to) => { const one = known.failure.time?.flows.rows.find(flow => flow.from.length === 1 && flow.to.length === 1 && flow.from[0] === from && flow.to[0] === to); return one ? leafKey(one.leaf) : null; };
+
+  function link(change) {
+    const next = { ...app.state, ...change };
+    if ("at" in change) next.event = null;
+    // A path that is asked for is shown, whatever color the map had.
+    if (change.demand) next.layer = null;
+    return app.href("case", next);
+  }
+
+  function panel(state, now) {
+    const { failure, moment } = known, tab = chosenTab(list, state), all = { moment, units: failure.units, course: failure.time, link, now, node: state.node, leaves };
+    const parts = {
+      loss: () => lossPanel({ ...all, chosen: state.demand }), demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel(all),
+      links: () => linksPanel({ ...all, chosen: state.link, compute: () => app.move({ loads: 1 }) }),
+    };
+    return parts[tab]();
+  }
+
+  function build() {
+    const { failure } = known;
+    timeline?.destroy();
+    timeline = failure.time?.course.length ? createTimeline({
+      course: failure.time, healthy: failure.healthy?.after?.share ?? 0, unit: failure.units.time,
+      onTime(when, last) {
+        // The marker follows the pointer. The network of that time is asked for when it rests.
+        const at = before(when);
+        clearTimeout(waiting);
+        timeline.show(when, known.update);
+        if (last) choose(at, { replace: true }); else waiting = setTimeout(() => choose(at, { replace: true }), 120);
+      },
+      onStep: by => step(by, known.now),
+      onPick(update) {
+        const i = instants().findIndex(one => one.exact === update.at);
+        app.move({ demand: leafKey(update.leaf), tab: "path", layer: null, at: (instants()[i - 1] ?? instants()[i]).exact, event: null });
+      },
+    }) : null;
+    scene = { top: element("div", {}), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }) };
+    host.replaceChildren(scene.top, element("div", { class: timeline ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? ""), element("div", { class: "map-room" }, map.node),
+      element("div", { class: "side" }, scene.parts, scene.panel)));
+  }
+
+  /** What the map draws: numbers that the answer does not have are left out. */
+  function drawn(moment, path) {
+    return { down: moment.down, nodes: moment.nodes, ...moment.loads ? { loads: moment.loads } : {}, ...path && moment.path ? { path: { steps: moment.path.steps, ends: [moment.path.from, moment.path.to] } } : {} };
+  }
+
+  function draw(state, now) {
+    const { failure, moment } = known, tab = chosenTab(list, state);
+    known.now = now;
+    known.update = failure.time?.last_updates.find(one => moment.path && leafKey(one.leaf) === leafKey(moment.path.leaf)) ?? null;
+    keepFocus(host, () => {
+      scene.top.replaceChildren(...head(), figures());
+      scene.phases.replaceChildren(phases(now));
+      scene.parts.replaceChildren(tabs(app, "case", list, { label: text.parts }));
+      scene.panel.replaceChildren(...panel(state, now));
+    });
+    timeline?.show(onAxis(now), known.update);
+    map.mark((failure.group?.wires ?? []).map(wireKey));
+    map.show(drawn(moment, tab === "path" || Boolean(state.demand)));
+    layerOf = state.layer ?? null;
+    map.layer(state.layer === "none" ? null : state.layer);
+    map.select(state.node ? { kind: "node", address: state.node } : state.link ? wireOf(state.link) : null);
+  }
+  function wireOf(name) {
+    const wire = known.network.wires.find(one => one.identity[0] === name);
+    return wire ? { kind: "wire", address: wire.identity } : null;
+  }
+
+  function selected(object) {
+    const address = object && (Array.isArray(object.address) && object.kind !== "wire" ? object.address[0] : object.address);
+    if (!object) app.move({ node: null, link: null });
+    else if (object.kind.startsWith("node")) app.move({ node: address, link: null, tab: "nodes" });
+    else if (object.kind.startsWith("wire")) app.move({ link: address[0], node: null, tab: "links" });
+  }
+
+  // The answers -------------------------------------------------------------------------------------------------------
+  const isIn = (at, course) => !course?.part || at === null || exactNumber(at) >= course.start && exactNumber(at) < course.end;
+
+  async function show(state, visit) {
+    const { record, question } = state, study = Number(state.study ?? 0), group = state.failure_group ?? null, one = state.run === undefined ? { case: Number(state.case) } : { run: Number(state.run) };
+    clearTimeout(waiting);
+    if (!record || !question || Number.isNaN(Object.values(one)[0])) {
+      clear();
+      host.replaceChildren(upLink(app, up(without(state, "node", "link")), text.back), element("p", { class: "empty" }, text.none));
+      if (record) await visit(openRecord(app, host, record, visit));
+      return;
+    }
+    if (record !== known.record) { clear(); host.replaceChildren(); }
+    if (!await visit(openRecord(app, host, record, visit))) return;
+    const { id } = await visit(app.files.find(record, visit)), ask = (view, more) => visit.request("/screens/record", { id, view, ...more });
+    const named = { question, study, ...one }, key = JSON.stringify([named, group]), chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
+    // The server reads the record again when the file has changed or another one was open.
+    if (known.id !== id) {
+      const network = await visit(ask("network"));
+      clear();
+      Object.assign(known, { id, record, network });
+      map = createMap(element("div", {}), { view: network, onSelect: selected, onLayer: ({ color }) => { const layer = color === null ? "none" : color ?? null; if (layer !== layerOf) app.move({ layer }, { replace: true }); } });
+    }
+    if (known.key !== key || !isIn(chosen, known.failure.time)) {
+      let failure;
+      try { failure = await visit(ask("failure", { ...named, ...chosen ? { at: chosen } : {}, ...group ? { failure_group: group } : {} })); } catch (error) {
+        // The case that was shown does not stay under the address of one that is refused.
+        if (error.name !== "AbortError") { clear(); host.replaceChildren(); }
+        throw error;
+      }
+      failure.time?.last_updates.forEach(update => { update.when = exactNumber(update.at); });
+      Object.assign(known, { key, failure });
+      build();
+    }
+    const now = state.at ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(list, state);
+    const leaf = routed ? state.demand ? readLeaf(state.demand, known.failure.time.flows.rows) : tab === "path" ? known.failure.time.last_updates[0]?.leaf ?? null : null : null;
+    known.moment = await visit(ask("failure_moment", {
+      ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...leaf ? { leaf } : {}, ...state.node && tab === "nodes" ? { node: state.node } : {},
+    }));
+    draw(state, now);
+  }
+  return { show, up: state => state.node || state.link || !known.failure ? up(state) : results() };
 }

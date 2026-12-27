@@ -1,0 +1,32 @@
+// How numbers of NetLab's answers are written on the pages of the results.
+const write = (value, digits) => Number(value).toLocaleString("en-US", { maximumSignificantDigits: digits });
+
+/** A share as a percentage. What is lost never reads as nothing, and what is left never as everything. */
+export function percent(share) {
+  if (share <= 0) return "0%";
+  if (share >= 1) return "100%";
+  return share < 0.001 ? "<0.1%" : share > 0.999 ? ">99.9%" : `${(share * 100).toFixed(1)}%`;
+}
+
+export const amount = (value, unit) => unit ? `${write(value, 4)} ${unit}` : write(value, 4);
+/** A time of a run. It keeps more digits, because close steps have to differ. */
+export const time = (value, unit) => unit ? `${write(value, 7)} ${unit}` : write(value, 7);
+
+/** A rate that lasts a time: Gb/s over ms gives Gb/s × ms, and over seconds simply Gb. */
+export function volume(value, rate, unit) {
+  if (rate?.endsWith("/s") && unit === "s") return amount(value, rate.slice(0, -2));
+  return amount(value, [rate, unit].filter(Boolean).join(" × "));
+}
+
+/** Round numbers from 0 to at least `end`, at most `most` steps apart. */
+export function ticks(end, most) {
+  if (!(end > 0)) return [0];
+  const raw = end / most, power = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(one => one * power).find(one => one >= raw * (1 - 1e-9));
+  return Array.from({ length: Math.ceil(end / step - 1e-9) + 1 }, (_, i) => Number((i * step).toPrecision(12)));
+}
+
+/** An exact time such as 1/3 as a number. */
+export function exactNumber(exact) {
+  const [top, under = "1"] = String(exact).split("/");
+  return Number(top) / Number(under);
+}

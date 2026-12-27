@@ -1,5 +1,9 @@
 # Results {results}
 The file menu opens a saved run or the plan of a study.
-- A result belongs to the version of the file that was run. After a change of the file the results say that they are old.
+- Questions lists what the model asks, each with its answer or the reason why there is none.
+- A failure list starts with the greatest loss after convergence. A row opens the failure on the map.
+- The bar is the loss after convergence. The dot is the greatest loss during convergence.
+- When no failure loses traffic, the list starts with the fullest link instead.
+- A question about loss over time joins the list of a placement question with the same failures and the same traffic.
 - Loss without failures is a part of every loss that is shown, and a failure can also lower it.
 - `Esc` goes one level up.

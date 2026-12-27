@@ -125,7 +125,7 @@ _FAILURE = {"question", "study", "case", "run", "at"}
 _RECORD_VIEWS: dict[str, AbstractSet[str]] = {
     "network": frozenset(),
     "failures": {"question", "study", "query", "limit"},
-    "failure": _FAILURE,
+    "failure": _FAILURE | {"failure_group"},
     "failure_moment": _FAILURE | {"event", "loads", "leaf", "node"},
 }
 

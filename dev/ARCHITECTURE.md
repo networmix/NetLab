@@ -383,7 +383,7 @@ through `app.move(change)`, or `app.open(page, state)` for another page, and dra
 that is dragged along an axis. `app.href` writes the address for a link. Files are named
 by their path in the project, because an id of the server lasts for one session.
 
-One case or one event of a run is `#/case?record=…&question=…&study=0&run=3&at=1/3`: `run` or, for a question without time, `case` is its place in the study, and `at` is an exact time of the run, `before` or `after`.
+One case or one event of a run is `#/case?record=…&question=…&study=0&run=3&at=1/3`: `run` or, for a question without time, `case` is its place in the study, and `at` is an exact time of the run, `before` or `after`. In a run with several events, `event` is the time of the one that `before` and `after` mean. `demand` is a demand by name or `name:number`, and `failure_group` the key of a group of failures.
 
 A person can go on to another address before the server has answered. The answer then
 belongs to a page that nobody asks for, and it must change neither the page nor the draft

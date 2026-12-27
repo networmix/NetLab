@@ -17,6 +17,7 @@ class Node {
   replaceChildren(...nodes) { this.children = nodes; }
   addEventListener(name, run) { this.listeners[name] = run; }
   matches() { return true; }
+  contains() { return false; }
   get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
 }
 globalThis.document = { createElement: tag => new Node(tag) };
@@ -26,7 +27,8 @@ function workspace() {
   const names = ["A.yaml", "B.yaml", "A.run.json", "B.run.json"], waiting = [], said = [];
   const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? "run" : "model" }));
   const project = rows => ({ files: inventory, inventory, examples: [], rows });
-  const request = (path, { id }) => new Promise(resolve => waiting.push(() =>
+  const record = { questions: [], lists: [], list: null, warnings: [], issues: [] };
+  const request = (path, { id }) => path === "/screens/record" ? Promise.resolve(record) : new Promise(resolve => waiting.push(() =>
     resolve(path === "/source" ? { text: `text of ${names[id]}`, revision: id } : project([{ name: names[id], status: "completed" }]))));
   const draft = createDraft(), files = createFiles({ request }, project([]));
   const app = { request, files, draft, state: {}, href: () => "#", move: (...all) => said.push(all), open: (...all) => said.push(all), say: one => said.push(one), refresh() {}, leaving: run => run(), help() {} };

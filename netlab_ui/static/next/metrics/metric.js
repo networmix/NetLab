@@ -11,6 +11,6 @@ export function metricName(id, { share, tag = "span" } = {}) {
 
 /** One figure: the name, the value with its unit, and what stands below it. */
 export function metric(id, value, { share, below } = {}) {
-  return element("div", { class: "metric", "data-metric": id }, element("div", { class: "metric-name" }, metricName(id, { share })),
+  return element("div", { class: "metric", role: "group", "aria-label": metricText(id, share).name, "data-metric": id }, element("div", { class: "metric-name" }, metricName(id, { share })),
     element("div", { class: "metric-value" }, value), below ? element("small", {}, below) : "");
 }

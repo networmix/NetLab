@@ -2349,6 +2349,7 @@ class RunExplorer:
         case: int | None = None,
         run: int | None = None,
         at: str | None = None,
+        failure_group: str | None = None,
     ) -> dict:
         """Return one failure of a list, with its neighbors and its course over time.
 
@@ -2357,10 +2358,12 @@ class RunExplorer:
         interval, the ``instants`` at which a rate, a route or an element changed,
         when each demand had its route again, and the FIB updates that ended losses
         with the steps before them. Of a run with several events it is the
-        convergence period that contains ``at``.
+        convergence period that contains ``at``. ``failure_group`` is the key of a
+        group of alike failures, as in a row of the table of demands. ``group`` then
+        names its nodes and wires.
         """
         return self._failure_reader().failure(
-            question, study, case=case, run=run, at=at
+            question, study, case=case, run=run, at=at, failure_group=failure_group
         )
 
     def failure_moment(

@@ -1,2 +1,88 @@
 /* The page of one case. */
-.case { padding: var(--space-6) var(--space-8); }
+.case { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4) var(--space-8); }
+.case .head { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); align-items: center; justify-content: space-between; }
+.case h1 { margin: 0; overflow-wrap: anywhere; }
+.walk { display: flex; gap: var(--space-2); align-items: center; font-variant-numeric: tabular-nums; }
+.go { display: grid; place-items: center; width: var(--control); height: var(--control); border: 1px solid var(--line); border-radius: var(--round); color: var(--ink); text-decoration: none; }
+span.go { opacity: .45; }
+.case .figures { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-12); margin-top: var(--space-2); }
+.when { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; justify-content: space-between; margin-bottom: var(--space-3); }
+
+.scene { display: grid; grid-template: "course side" auto "map side" minmax(280px, 1fr) / minmax(0, 1fr) minmax(360px, 32%); gap: var(--space-3) var(--space-6); min-height: 480px; }
+.course { grid-area: course; min-width: 0; }
+.map-room { grid-area: map; display: grid; min-width: 0; min-height: 0; }
+.side { grid-area: side; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.side-body { overflow: auto; padding-top: var(--space-3); }
+.parts { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.parts a { display: grid; place-items: center; min-height: var(--control); padding: 0 var(--space-3); border-bottom: 2px solid transparent; color: var(--muted); font-weight: 500; text-decoration: none; }
+.parts [aria-current] { border-color: var(--accent); color: var(--accent); }
+
+.timeline svg { display: block; max-width: 100%; }
+.timeline .axis { fill: var(--muted); font-size: var(--text-mark); }
+.timeline .grid { stroke: var(--line); }
+.timeline .healthy { stroke: var(--muted); stroke-dasharray: 4 3; }
+.timeline .reach { fill: transparent; cursor: ew-resize; touch-action: none; }
+.timeline .marker { pointer-events: none; }
+.timeline .marker line { stroke: var(--ink); }
+.timeline .marker path { fill: var(--ink); }
+.timeline .update { cursor: pointer; }
+.timeline .row { fill: transparent; }
+.timeline .update:is(:hover, :focus-visible) .row { fill: var(--hover); }
+.timeline .chosen .row { fill: var(--accent-light); }
+.timeline .tail { fill: var(--ink); font-size: var(--text-small); }
+.timeline .foot { display: flex; gap: var(--space-4); align-items: center; margin-top: var(--space-2); }
+.timeline .foot button { flex: none; white-space: nowrap; }
+.case .cause-down { fill: var(--lost); background: var(--lost); }
+.case .cause-loop { fill: var(--loop); background: var(--loop); }
+.case .cause-no_route { fill: var(--lost-path); background: var(--lost-path); }
+.case .cause-capacity { fill: var(--capacity); background: var(--capacity); }
+.case .cause-other { fill: var(--lost-more); background: var(--lost-more); }
+.case .detection { fill: var(--detection); background: var(--detection); }
+.case .session { fill: var(--session); background: var(--session); }
+.case .propagation { fill: var(--propagation); background: var(--propagation); }
+.case .computation { fill: var(--computation); background: var(--computation); }
+.case .deletion { fill: var(--deletion); background: var(--deletion); }
+.case .controller { fill: var(--controller); background: var(--controller); }
+.case .install { fill: var(--install); background: var(--install); }
+.case .key { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: 0; color: var(--muted); font-size: var(--text-small); }
+.case .key span { display: inline-flex; align-items: center; }
+.swatch { display: inline-block; flex: none; width: 12px; height: 12px; margin-right: var(--space-2); border-radius: var(--round-mark); }
+.swatch.healthy { height: 0; border-top: 1px dashed var(--muted); }
+
+.side h3 { margin: var(--space-4) 0 var(--space-2); }
+.side-body > h3:first-child { margin-top: 0; }
+.facts { width: 100%; border-collapse: collapse; margin-bottom: var(--space-4); }
+.facts th { color: var(--muted); font-weight: 500; text-align: start; }
+.facts :is(th, td) { padding: var(--space-1) var(--space-2) var(--space-1) 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
+.facts thead th { position: sticky; top: calc(-1 * var(--space-3)); background: var(--surface); }
+.facts .number { text-align: end; font-variant-numeric: tabular-nums; }
+.facts .opens { cursor: pointer; }
+.facts .opens:hover { background: var(--hover); }
+.facts .chosen { background: var(--accent-light); }
+.facts .changed { box-shadow: inset 2px 0 0 var(--install); }
+.facts .changed td:first-child { padding-left: var(--space-2); }
+.was { display: block; }
+.matrix-room { overflow: auto; }
+.matrix { border-spacing: 1px; font-size: var(--text-mark); }
+.matrix th { color: var(--muted); font-weight: 400; text-align: end; white-space: nowrap; padding-right: var(--space-1); }
+.matrix thead span { writing-mode: vertical-rl; transform: rotate(180deg); }
+.matrix td { padding: 0; }
+.cell { display: block; width: 100%; min-width: 16px; height: 16px; border-radius: var(--round-mark); background: var(--track); }
+.cell[aria-current] { outline: 2px solid var(--focus); }
+.late-1 { background: color-mix(in srgb, var(--lost) 20%, var(--surface)); }
+.late-2 { background: color-mix(in srgb, var(--lost) 40%, var(--surface)); }
+.late-3 { background: color-mix(in srgb, var(--lost) 60%, var(--surface)); }
+.late-4 { background: color-mix(in srgb, var(--lost) 80%, var(--surface)); }
+.late-5 { background: var(--lost); }
+.lasting { background: var(--lost-more); }
+
+@media (max-width: 1199px) {
+  .case { display: block; }
+  .case .figures { margin-bottom: var(--space-4); }
+  .scene { grid-template: "course" auto "map" 380px "side" auto / minmax(0, 1fr); }
+}
+@media (max-width: 599px) {
+  .case { padding: var(--space-3) var(--space-4); }
+  .case .figures { gap: var(--space-2) var(--space-6); }
+  .scene { grid-template-rows: auto 320px auto; }
+}

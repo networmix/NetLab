@@ -23,6 +23,7 @@ from ._failure_list import (
     name_key,
     order,
 )
+from ._screen_groups import FailureGroups, caption
 from ._view_moment import Moments
 from ._view_summary import _flow, _scale
 from .results import Quantity
@@ -428,6 +429,7 @@ class Failures:
         self._ordered: dict[tuple[str, int], dict] = {}
         self._courses: dict[tuple, Course] = {}
         self._loads: tuple[Case, dict] | None = None
+        self._groups: FailureGroups | None = None
 
     def _list(self, question: object, study: object) -> FailureList:
         for listed in self.lists:
@@ -681,6 +683,7 @@ class Failures:
         case: int | None = None,
         run: int | None = None,
         at: str | None = None,
+        failure_group: str | None = None,
     ) -> dict:
         """One failure with its place in the list and what happened over time.
 
@@ -706,6 +709,9 @@ class Failures:
             "is_healthy": one.healthy,
             "rank": rank,
             "failures": len(listed.rows),
+            "group": None
+            if failure_group is None
+            else self._group(listed, one, failure_group),
             **{
                 name: self._address(listed, listed.rows[place])
                 if place is not None and place < len(listed.rows)
@@ -732,6 +738,26 @@ class Failures:
                     ],
                 }
         return view
+
+    def _group(self, listed: FailureList, one: Failure, key: str) -> dict:
+        """The elements that fail like one of a failure, by the key of their group."""
+        if self._groups is None:
+            self._groups = FailureGroups(self.run.model)
+        groups = self._groups
+        expand = groups.expands(listed.name)
+        if key not in [groups.add(dict(cause), expand=expand) for cause in one.causes]:
+            raise ValueError("This failure group has no element of this failure")
+        group = groups.groups[key]
+        members = groups.complete(
+            key, group, listed.question, listed.name, group["members"]
+        )
+        return {
+            "key": key,
+            "label": caption({**group, "members": members}),
+            "members": len(members),
+            "nodes": group["nodes"],
+            "wires": group["wires"],
+        }
 
     @staticmethod
     def _address(listed: FailureList, one: Failure) -> dict:

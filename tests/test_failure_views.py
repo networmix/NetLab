@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run_jobs
+from netlab._screen_groups import FailureGroups
 from netlab.views import RunExplorer
 
 pytest.importorskip("netlab_sim")
@@ -177,6 +178,19 @@ def test_the_wires_are_named_as_in_the_network_view(small):
     assert {tuple(one["wire"]) for one in view["loads"]} == known
     for wire in small.network()["wires"]:
         assert wire["directions"][0]["identity"] == wire["identity"]
+
+
+def test_a_failure_group_names_the_elements_that_fail_alike(small):
+    case = small.failures()["list"]["rows"][0]["case"]
+    keys = FailureGroups(small._run.model)
+    (cause,) = small._run["static"].cases[case].causes
+    key = keys.add(cause, expand=False)
+    view = small.failure("static", case=case, failure_group=key)["group"]
+    known = {tuple(wire["identity"]) for wire in small.network()["wires"]}
+    assert view["members"] == len(view["wires"]) == 1
+    assert {tuple(wire) for wire in view["wires"]} <= known
+    with pytest.raises(ValueError, match="failure group"):
+        small.failure("static", case=case, failure_group="other")
 
 
 def test_loads_that_are_not_recorded_are_solved_on_request(tmp_path):

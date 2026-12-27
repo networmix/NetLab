@@ -1,19 +1,134 @@
-// The results of the project: its runs.
-import { element } from "../../frame/controls.js";
+// The results of a record: its questions with their answers, and the failures of one of them, the worst first.
+// Address: record, question and study (the list), find (words to look for), all (every row).
+import { element, input, keepFocus } from "../../frame/controls.js";
+import { svgElement as svg } from "../../../dom.js";
 import { openRecord } from "../../frame/record.js";
+import { metric, metricName } from "../../metrics/metric.js";
+import { amount, percent, ticks, time } from "../../metrics/values.js";
 import { text } from "./text.js";
 
-export function mount(host, app) {
-  const { files } = app;
+const first = 30, every = 1000;
+/** The name of what failed. */
+export const failureName = causes => causes.map(one => one.ends ? text.between(...one.ends) : one.address).join(" + ") || text.healthy;
 
-  async function show({ record }, visit) {
-    host.replaceChildren();
-    if (!await visit(openRecord(app, host, record, visit))) return;
-    const { rows } = files.project;
-    host.replaceChildren(rows.length ? element("table", { class: "rows" },
+export function mount(host, app) {
+  let asked = null, typing = null;
+
+  /** The runs of the project, when the address names no record. */
+  function runs() {
+    const { rows, inventory } = app.files.project, saved = name => inventory.some(one => one.kind === "run" && one.name === name);
+    return rows.length ? element("table", { class: "rows" },
       element("thead", {}, element("tr", {}, element("th", {}, text.run), element("th", {}, text.status))),
-      element("tbody", {}, ...rows.map(row => element("tr", {}, element("td", {}, row.name), element("td", {}, row.status)))))
-      : element("p", { class: "empty" }, text.none));
+      element("tbody", {}, ...rows.map(row => element("tr", {}, element("td", {}, saved(row.name) ? element("a", { href: app.href("results", { record: row.name }) }, row.name) : row.name), element("td", {}, row.status)))))
+      : element("p", { class: "empty" }, text.none);
+  }
+
+  const kindOf = list => text.kinds[list.kind] ? list.kind : "other";
+  const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
+  const settled = ({ most, same, unfinished }, unit) => most === null ? text.unknown : unfinished || same ? time(most, unit) : text.upTo(time(most, unit));
+
+  /** Why a question has no answer, or its answer in one line. A question with failures leads to their list. */
+  function answer(question, lists, chosen) {
+    if (question.status !== "answered") return [element("strong", {}, text.states[question.status] ?? question.status), ...question.messages.map(one => element("p", { class: "note" }, one))];
+    const own = lists.filter(one => one.question === question.name || one.time_question === question.name);
+    if (!own.length) return question.text.map(one => element("p", {}, one));
+    return own.map(list => {
+      const { after, during, convergence } = list.summary, joined = list.time_question === question.name;
+      const lost = one => one.most > 0 ? text.upTo(percent(one.most)) : percent(0), said = joined && list.question !== question.name ? during && text.moving(lost(during), settled(convergence, list.units.time))
+        : after && text.loss(lost(after), joined && during ? lost(during) : null);
+      return element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null }), "aria-current": isShown(list, chosen) ? "true" : null },
+        text.kinds[kindOf(list)](list.failures)), said ? ` ${said}` : "");
+    });
+  }
+
+  function questions(view) {
+    return element("table", { class: "rows questions", "aria-label": text.questions },
+      element("thead", {}, element("tr", {}, element("th", {}, text.question), element("th", {}, text.answer))),
+      element("tbody", {}, ...view.questions.map(one => element("tr", {}, element("th", { scope: "row" }, one.name), element("td", {}, ...answer(one, view.lists, view.list))))));
+  }
+
+  function figures(list, units) {
+    const { after, during, convergence, excused, fullest } = list.summary, base = list.healthy?.after?.share ?? 0;
+    const loss = (id, one) => metric(id, one.most > 0 ? text.upTo(percent(one.most)) : percent(0), { below: base > 0 ? text.change(one.higher, one.lower, one.known) : text.lossIn(one.losing, one.known) });
+    return element("div", { class: "figures" },
+      ...after ? [loss("loss_after", after)] : [], during ? loss("loss_before", during) : metric("loss_before", text.notTimed),
+      ...convergence ? [metric("convergence", settled(convergence, units.time), { below: convergence.unfinished ? text.unfinished(convergence.unfinished) : null })] : [],
+      ...base > 0 ? [metric("loss_healthy", percent(base))] : [],
+      ...fullest?.share != null ? [metric("utilization", text.upTo(percent(fullest.share)), { below: text.between(fullest.from, fullest.to) })] : [],
+      ...excused > 0 ? [metric("excused", text.upTo(amount(excused, units.rate)))] : []);
+  }
+
+  const opens = (list, row) => app.href("case", { record: app.state.record, question: list.question, study: list.study || null, ...list.time_only ? { run: row.case } : { case: row.case } });
+
+  /** The bar of a row: grey is lost without failures, red is added by the failure, dark red by rerouting. */
+  function bar(row, base, end) {
+    const after = row.after?.share ?? 0, during = row.during?.share ?? null, common = Math.min(base, after);
+    const red = during !== null && after > Math.max(during, base) ? Math.max(during, common) : after;
+    const at = value => `${value / end * 100}%`, part = (from, to, name) => to > from ? [svg("rect", { class: name, x: at(from), width: at(to - from), height: 16 })] : [];
+    return svg("svg", { class: "bar", "aria-hidden": "true" }, ...part(0, common, "common"), ...part(common, red, "after"), ...part(red, after, "more"),
+      ...during > after ? [svg("line", { class: "stem", x1: at(after), x2: at(during), y1: 8, y2: 8 })] : [], ...during > 0 ? [svg("circle", { class: "dot", cx: at(during), cy: 8, r: 4 })] : []);
+  }
+
+  function table(list, view) {
+    const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest);
+    const most = Math.max(base, ...rows.flatMap(row => [row.after?.share ?? 0, row.during?.share ?? 0])), marks = ticks(Math.max(most, 0.001), 5).filter(one => one <= 1), end = Math.max(marks.at(-1), most);
+    const share = one => one ? percent(one.share) : text.unknown;
+    const line = row => {
+      const link = element("a", { href: opens(list, row) }, failureName(row.causes));
+      const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link),
+        ...full ? [element("td", {}, row.fullest ? text.between(row.fullest.from, row.fullest.to) : ""), element("td", { class: "number strong" }, row.fullest?.share == null ? text.unknown : percent(row.fullest.share)),
+          element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
+          : [...timed ? [element("td", { class: "number" }, row.during ? share(row.during) : text.unmoved)] : [], element("td", { class: "number strong" }, share(row.after)), element("td", { class: "bars" }, bar(row, base, end))]);
+      node.addEventListener("click", event => { if (event.target !== link) link.click(); });
+      return node;
+    };
+    const scale = svg("svg", { class: "scale", "aria-hidden": "true" }, ...marks.map((one, i) => svg("text", { x: `${one / end * 100}%`, y: 12, "text-anchor": i ? i === marks.length - 1 ? "end" : "middle" : "start" }, `${Number((one * 100).toPrecision(3))}%`)));
+    const heads = full ? [element("th", {}, text.fullest), element("th", { class: "number" }, metricName("utilization")), element("th", { class: "bars" })]
+      : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], element("th", { class: "number" }, metricName("loss_after")), element("th", { class: "bars" }, scale)];
+    const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, base));
+    const left = list.found - rows.length;
+    return [
+      element("table", { class: "rows losses", "aria-label": text.failures }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...heads)), element("tbody", {}, ...rows.map(line))),
+      left ? element("p", { class: "note" }, `${text.rest(left, percent(list.rest ?? 0))} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "",
+      full ? "" : element("p", { class: "key" }, ...base > 0 ? [key("common", text.key.healthy)] : [], key("after", text.key.after), ...more ? [key("more", text.key.more)] : [], ...timed ? [key("dot", text.key.during)] : []),
+    ];
+  }
+
+  function search(list, view) {
+    if (view.failures <= first && !app.state.find) return "";
+    const box = input({ type: "search", value: app.state.find ?? "", placeholder: text.find, "aria-label": text.find });
+    box.addEventListener("input", () => {
+      clearTimeout(typing);
+      typing = setTimeout(() => app.move({ find: box.value.trim() || null }, { replace: true }), 250);
+    });
+    return element("div", { class: "find" }, box, app.state.find ? element("span", { class: "note", role: "status" }, list.found ? text.found(list.found) : text.nothing) : "");
+  }
+
+  function warnings(list) {
+    if (!list.length) return "";
+    return element("details", { class: "warnings" }, element("summary", {}, text.warnings(list.length)), element("ul", {}, ...list.map(one => element("li", {}, one))));
+  }
+
+  function draw(view) {
+    const { list } = view, chosen = view.lists.find(one => isShown(one, list));
+    // The rows of a question that only a run over time answers are its runs.
+    if (list) list.time_only = view.questions.find(one => one.name === list.question).type === "loss_over_time";
+    keepFocus(host, () => host.replaceChildren(warnings([...view.warnings, ...view.issues]), questions(view),
+      ...chosen ? [element("section", { class: "failures" }, element("h2", {}, text.kinds[kindOf(chosen)](chosen.failures)), figures(chosen, chosen.units),
+        ...chosen.failures ? [search(list, chosen), ...table(list, chosen)] : [element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.healthy)])] : []));
+  }
+
+  async function show(state, visit) {
+    const { record, question, study, find, all } = state;
+    clearTimeout(typing);
+    if (record !== asked) host.replaceChildren();
+    asked = record;
+    if (!await visit(openRecord(app, host, record, visit))) return;
+    const file = record ? await visit(app.files.find(record, visit)) : null;
+    if (file?.kind !== "run") { host.replaceChildren(runs()); return; }
+    draw(await visit.request("/screens/record", {
+      id: file.id, view: "failures", limit: all ? every : first, ...find ? { query: find } : {}, ...question ? { question, study: Number(study ?? 0) } : {},
+    }));
   }
   return { show };
 }
