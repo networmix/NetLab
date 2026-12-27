@@ -43,6 +43,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
   let sought = false;  // Whether the chosen object was asked for outside the drawing, which then has to bring it into sight.
   let seeking = false;  // Whether the next drawing has to do that.
+  let returning = false;  // Whether a drawing gives the focus back to the mark that had it.
   let measurements = null;
   let color = layers.color, hidden = new Set(layers.hidden), stacked = Boolean(layers.stacked);
   let land = null, width = 0, height = 0, page = 0, frame = 0, drag = null, last = { time: -1e9 };
@@ -150,9 +151,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     clamp();
   }
   /** Brings what was asked for outside the drawing into sight: inside the window, and a line longer than its ends are wide. */
-  function reveal() {
-    const drawn = sought ? drawnChoice() : null, ends = !drawn ? [] : drawn.a ? [drawn.a, drawn.b] : [drawn];
-    if (!ends.length || !ends.every(end => spots.has(end.key))) return;
+  function reveal(drawn = sought ? drawnChoice() : null) {
+    const ends = !drawn ? [] : drawn.a ? [drawn.a, drawn.b] : [drawn];
+    if (!width || !ends.length || !ends.every(end => spots.has(end.key))) return;
     if (flat()) {
       const ys = ends.map(end => spots.get(end.key).y), [low, high] = [Math.min(...ys) - 40, Math.max(...ys) + 40];
       if (low < viewport.scrollTop || high > viewport.scrollTop + height) viewport.scrollTop = (low + high - height) / 2;
@@ -424,7 +425,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     drawCrumbs();
     if (map) { root.style.height = ""; drawMap(paint, layer?.id); } else drawDiagram(paint, layer?.id);
     if (drag?.item) pull();
+    returning = true;
     if (focused) [...node.querySelectorAll("[data-key]")].find(one => one.dataset.key === focused)?.focus({ preventScroll: true });
+    returning = false;
     if (seeking) { seeking = false; reveal(); }
   }
   function redraw() { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); }
@@ -440,10 +443,12 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   function go(path) { chosen = null; show(path); onOpen(at); }
   const open = item => go(opened(index, item.path));
   function show(path) {
+    const left = at.length > path.length && node.querySelector(":focus-visible") ? tupleKey([at[path.length].kind, at[path.length].name]) : null;
     at = path;
     enter();
     if (width) fit();
     draw();
+    if (left) [...marks.querySelectorAll("[data-key]")].find(one => one.dataset.key === left)?.focus({ preventScroll: true });
   }
 
   const itemOf = target => now.items.find(item => item.key === target.closest?.("[data-key]")?.dataset.key);
@@ -518,6 +523,9 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     event.preventDefault();
     zoomBy(Math.exp(-event.deltaY * (event.ctrlKey ? 0.012 : 0.0022)), ...flatPoint(...where(event)));
   }, { passive: false });
+  // With the keyboard the focus can go to what lies outside the drawing. An SVG element that listens for the focus becomes
+  // a Tab stop, so its host listens.
+  viewport.addEventListener("focusin", event => { if (!returning && event.target.matches(":focus-visible")) reveal(itemOf(event.target) ?? lineAt(event.target)); });
   root.addEventListener("keydown", event => {
     const item = itemOf(event.target), drawn = item ?? lineAt(event.target);
     if (!drawn || event.key !== "Enter" && event.key !== " ") return;
