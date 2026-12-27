@@ -44,7 +44,7 @@ def _exact_value(node):
     )
 
 
-def test_exact_text_boundaries_use_the_shared_codec():
+def test_direct_exact_literals_and_fields_use_the_shared_codec():
     root = Path(__file__).resolve().parents[1]
     failures = []
     for package in ("netlab", "netlab_ui"):

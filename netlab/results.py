@@ -2090,11 +2090,13 @@ def _time_study(
         study.get("seed"),
         study.get("iterations"),
         runs,
-        None if worst_loss is None else Quantity(Fraction(worst_loss), volume),
-        None if weighted_loss is None else Quantity(Fraction(weighted_loss), volume),
+        None if worst_loss is None else Quantity(read_fraction(worst_loss), volume),
+        None
+        if weighted_loss is None
+        else Quantity(read_fraction(weighted_loss), volume),
         None
         if largest_convergence is None
-        else Quantity(Fraction(largest_convergence), time),
+        else Quantity(read_fraction(largest_convergence), time),
         name if all(run.study == name for run in runs) else None,
         task if all(run.task == task for run in runs) else None,
     )

@@ -754,7 +754,7 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
             f"Summary for {row.get('row')!r} is incomplete. "
             "Reread the .run.json record to regenerate the summary."
         )
-    fraction = cache(Fraction)
+    fraction = cache(read_fraction)
     wires = row["failure_wires"]
     groups = row["failure_groups"]
     if group is not None:

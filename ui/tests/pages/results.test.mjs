@@ -87,6 +87,17 @@ test("the marks of an axis are round, start at zero and cover its end", () => {
 
 test("an exact time is read as a number", () => assert.deepEqual(["12", "1/4", 3].map(exactNumber), [12, 0.25, 3]));
 
+test("exact times retain their addresses when the ratio is too long for two Numbers", () => {
+  const top = 10n ** 5900n, at = `${top}/${3n * top + 1n}`;
+  assert.equal(exactNumber(at), 1 / 3);
+  assert.equal(exactNumber(`-${at}`), -1 / 3);
+  assert.equal(exactNumber(`${top}/${top << 1074n}`), Number.MIN_VALUE);
+  assert.equal(exactNumber(`${top}/${top << 1075n}`), 0);
+  assert.equal(exactNumber(`${(top * (2n ** 53n - 1n)) << 971n}/${top}`), Number.MAX_VALUE);
+  assert.equal(exactNumber(`${top << 1024n}/${top}`), Infinity);
+  assert.equal(readAddress(writeAddress("case", { at })).state.at, at);
+});
+
 test("each demand name and expansion survives its own address", () => {
   for (const leaf of [["gold", 0], ["gold:0", 0], ["dc:pop|gold:0", 2]]) {
     const address = writeAddress("case", demandAddress(leaf));

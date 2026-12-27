@@ -662,7 +662,7 @@ def _check_time_answer(
                 raise _invalid(
                     question,
                     f"observation.document run.{field}",
-                    f"must match the effective model value {value}",
+                    f"must match the effective model value {fraction_text(value)}",
                 )
         for field, expected_unit in (
             ("rate_unit", units.rate),
@@ -1419,7 +1419,7 @@ def _check_answers(
                     raise _invalid(
                         question,
                         "forwarding.from",
-                        f"{producer!r} uses scale {forwarded_factor}, expected {factor}",
+                        f"{producer!r} uses scale {fraction_text(forwarded_factor)}, expected {fraction_text(factor)}",
                     )
             for path, kind in _ENVELOPE:
                 _required(question, path, kind)
@@ -1491,7 +1491,7 @@ def _check_answers(
                         raise _invalid(
                             question,
                             "observation.document result.scale",
-                            f"expected effective scale {factor}",
+                            f"expected effective scale {fraction_text(factor)}",
                         )
                 if "time_unit" in result and result["time_unit"] != units.time:
                     raise _invalid(
@@ -1534,7 +1534,7 @@ def _check_answers(
                 raise _invalid(
                     question,
                     "observation.document q",
-                    f"must match rate quantum {expected_q}",
+                    f"must match rate quantum {fraction_text(expected_q)}",
                 )
             prior[name] = answer
     return captures, complete, timed

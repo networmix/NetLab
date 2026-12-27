@@ -9,7 +9,7 @@ from fractions import Fraction
 from json import dumps
 from typing import TYPE_CHECKING, Any, Literal
 
-from netlab_model import model_number
+from netlab_model import display_number, model_number
 
 if TYPE_CHECKING:
     from netlab_model import Model
@@ -112,6 +112,15 @@ class LossRow:
     worst: Case | TimeWindow
     worst_lost: Quantity
 
+    def __repr__(self) -> str:
+        return (
+            f"LossRow(key={self.key!r}, lost={self.lost!r}, alone={self.alone!r}, "
+            f"offered={self.offered!r}, loss_weight={_weight_repr(self.loss_weight)}, "
+            f"alone_weight={_weight_repr(self.alone_weight)}, "
+            f"present_weight={_weight_repr(self.present_weight)}, "
+            f"worst={self.worst!r}, worst_lost={self.worst_lost!r})"
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class LossBreakdown:
@@ -142,6 +151,25 @@ class LossBreakdown:
     unknown: Quantity
     rows: tuple[LossRow, ...]
     attribution: Literal["whole_network"] | None = None
+
+    def __repr__(self) -> str:
+        return (
+            f"LossBreakdown(by={self.by!r}, basis={self.basis!r}, "
+            f"total_weight={_weight_repr(self.total_weight)}, "
+            f"unanswered={_weight_repr(self.unanswered)}, offered={self.offered!r}, "
+            f"lost={self.lost!r}, loss_weight={_weight_repr(self.loss_weight)}, "
+            f"no_failure={self.no_failure!r}, unknown={self.unknown!r}, "
+            f"rows={self.rows!r}, attribution={self.attribution!r})"
+        )
+
+
+def _weight_repr(weight: Fraction | int | None) -> str:
+    if weight is None:
+        return repr(weight)
+    try:
+        return repr(weight)
+    except ValueError:
+        return display_number(weight)
 
 
 def _identity(value: object) -> str:

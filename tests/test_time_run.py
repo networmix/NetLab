@@ -16,12 +16,13 @@ from pathlib import Path
 import netlab_model as nm
 import pytest
 import yaml
+from netlab_model import fraction_text
 
 import netlab
 from netlab import ModelJob, PublicationError, TimeSelection, read_run, run, run_jobs
 from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
-from netlab.results import Quantity, _read_time_settings, _time_settings
+from netlab.results import Quantity, _read_time_settings, _time_settings, _time_study
 from tests.record_samples import answer_text, reusable, with_wheel_identities
 
 
@@ -31,6 +32,24 @@ def two_nodes():
     # delivery at 3. No routing timers run beyond the events.
     fixture = Path(__file__).parent / "data/models/timed_outage.yaml"
     return yaml.safe_load(fixture.read_text())
+
+
+def test_time_study_reads_long_exact_metrics(two_nodes):
+    denominator = 10**6000 + 1
+    expected = Fraction(denominator - 1, denominator)
+    encoded = fraction_text(expected)
+    study = {"runs": [{"run": {"time_unit": "s", "rate_unit": "Gb/s"}, "context": {}}]}
+    found = _time_study(
+        {},
+        study,
+        nm.build_model(two_nodes),
+        None,
+        worst_loss=encoded,
+        weighted_loss=encoded,
+        largest_convergence=encoded,
+    )
+    assert found.worst_loss == found.weighted_loss == Quantity(expected, ("Gb/s", "s"))
+    assert found.largest_convergence == Quantity(expected, "s")
 
 
 @pytest.fixture

@@ -734,8 +734,8 @@ def _load_rows(
             zip(record["directions"], record["capacities"][state], strict=True)
         ):
             amount = amounts.get(str(position))
-            rate = Fraction(amount) if amount is not None else None
-            left = Fraction(capacity) if capacity is not None else None
+            rate = read_fraction(amount) if amount is not None else None
+            left = read_fraction(capacity) if capacity is not None else None
             if left == 0:
                 utilization = Reading(None, reason="closed-link")
             elif rate is None or left is None:
