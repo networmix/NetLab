@@ -447,6 +447,8 @@ and with `random_failures` over time.
 
 ### Fixed
 
+- **Study over time**: the variants show their greatest losses during and after
+  convergence, how many failures caused each loss, and ranked loss across the cases.
 - **Saved results in Files**: the file menu shows the source file and save time for
   saved results and their workspace output folders when the record names a source.
 - **Available bandwidth**: the Study axis makes room for all digits of nearby values.

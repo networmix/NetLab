@@ -567,6 +567,18 @@ def _base_rows(
                 if delivery.value is not None
                 else delivery
             )
+            if ref.timed:
+                base.update(
+                    (key, observation.readings[key])
+                    for key in ("loss_during", "loss_after", "loss_at_end")
+                    if key in observation.readings
+                )
+                if (stop := observation.time_stop) is not None:
+                    base["time_status"] = stop["reason"]
+                    base["time_coverage"] = " / ".join(
+                        str(Fraction(stop[key]["exact"])) + " " + stop[key]["unit"]
+                        for key in ("start", "end", "horizon")
+                    )
         if table == "demands" and not grouped_failures:
             groups = combination_groups(
                 observation, tuple(range(len(observation.causes)))

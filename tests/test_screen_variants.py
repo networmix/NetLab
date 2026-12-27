@@ -976,6 +976,54 @@ def _sent(value):
     )
 
 
+def test_study_selects_an_exact_value_on_a_second_axis(solved):
+    big = 2**60 + 1
+    study = _recalled(
+        solved,
+        [
+            {"design": design, "load": load}
+            for design in ("thin", "wide")
+            for load in (float(big), big)
+        ],
+        "design",
+    )
+    coordinate_values = {"load": {"type": "int", "value": str(big)}}
+    view = variants_view(
+        study,
+        other=study,
+        baseline=_coordinate("thin"),
+        coordinate_values=coordinate_values,
+    )
+    assert [one["label"] for one in view["variants"]] == ["thin", "wide"]
+    rows = [r["row"] for one in view["variants"] for r in one["rows"]]
+    assert set(rows) == set(study.expected[1::2])
+    for row in view["sources"]:
+        assert row["runs"] == {"used": 1, "planned": 1}
+        assert row["table_query"]["selection"]["coordinate_values"] == coordinate_values
+        assert {
+            r["row"] for r in table_view(study, **row["table_query"])["rows"]
+        } <= set(rows)
+    selection = {
+        "question": "placed",
+        "study": "f",
+        "coordinate_values": coordinate_values,
+    }
+    cases = study_view(study, selection=selection)
+    assert cases["variants"]
+    for row in cases["failure_kinds"]:
+        query = row["table_query"]
+        assert query["selection"]["coordinate_values"] == coordinate_values
+        assert {r["row"] for r in table_view(study, **query)["rows"]} <= set(rows)
+
+    swapped = variants_view(
+        study, axis="load", coordinate_values={"design": _coordinate("wide")}
+    )
+    assert len(swapped["variants"]) == 2
+    assert {r["row"] for one in swapped["variants"] for r in one["rows"]} == set(
+        study.expected[2:]
+    )
+
+
 @pytest.mark.parametrize(
     ("axis", "variants", "names"),
     [

@@ -162,3 +162,7 @@
   .run-events th.run-convergence { width: 24%; }
   .run-events .run-after { display: none; }
 }
+
+.run-compare:not(:empty) { margin-block-end: var(--space-3); }
+.run-compare .picker { min-width: 0; }
+.run-compare select { max-inline-size: 100%; }
