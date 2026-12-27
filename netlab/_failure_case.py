@@ -37,6 +37,7 @@ from ._failure_list import (
     name_key,
     order,
     parallel_pairs,
+    reading_view,
 )
 from ._losses import _identity, losses
 from ._place_names import PlaceNames
@@ -147,6 +148,27 @@ def _number(amount: Fraction | int) -> float:
     return float(amount)
 
 
+def _loss_at(run: TimeRun, at: Fraction) -> Loss | None:
+    rows = run.traffic or ()
+    place = bisect_right(rows, at, key=lambda row: row.start.amount) - 1
+    if place < 0 or at >= rows[place].end.amount:
+        return None
+    row = rows[place]
+    lost = sum((one.amount for one in row.loss.values()), Fraction(0))
+    return Loss(row.offered.amount, lost, row.excused.amount)
+
+
+def _held(run: TimeRun, end: Fraction) -> str | None:
+    """What a run without failures still has before a time: outages, works or both."""
+    found = {
+        "outages" if event["kind"] in _FAILURE_EVENTS else "works"
+        for event in run.events
+        if event["instant"].amount < end
+        and (event["kind"] in _FAILURE_EVENTS or "task" in event["element"])
+    }
+    return "_".join(sorted(found)) or None
+
+
 class Course:
     """A followed run, or its part around one event, kept while a person looks at it."""
 
@@ -205,13 +227,7 @@ class Course:
 
     def loss(self, at: Fraction) -> Loss | None:
         """What the whole network loses at one instant of the run, if it was recorded."""
-        rows = self.timed.traffic or ()
-        place = bisect_right(rows, at, key=lambda row: row.start.amount) - 1
-        if place < 0 or at >= rows[place].end.amount:
-            return None
-        row = rows[place]
-        lost = sum((one.amount for one in row.loss.values()), Fraction(0))
-        return Loss(row.offered.amount, lost, row.excused.amount)
+        return _loss_at(self.timed, at)
 
     def _cause_of(self, start: Fraction) -> Fraction:
         """The event of this part that began a loss at ``start``."""
@@ -724,13 +740,7 @@ class Reference:
         if self.calm is None:
             return self.kind
         assert self.course is not None
-        held = {
-            "outages" if event["kind"] in _FAILURE_EVENTS else "works"
-            for event in self.calm.timed.events
-            if event["instant"].amount < self.course.end
-            and (event["kind"] in _FAILURE_EVENTS or "task" in event["element"])
-        }
-        return "_".join(sorted(held)) or self.kind
+        return _held(self.calm.timed, self.course.end) or self.kind
 
     def loss(self, at: Fraction | None) -> Loss | None:
         if self.healthy is not None:
@@ -1146,25 +1156,42 @@ class Failures:
             "fullest": None if fullest is None else fullest.get(one.position),
         }
 
-    def _summary(self, listed: FailureList, named: dict) -> dict:
+    def _base(self, listed: FailureList, one: Failure, loss: Loss) -> Fraction:
+        """The share lost at the moment of this loss without the failure."""
         healthy = listed.healthy
-        base = Fraction(0)
-        if healthy is not None and healthy.after is not None:
-            base = healthy.after.share
+        if healthy is None:
+            return Fraction(0)
+        found = healthy.after
+        if loss.start is not None and one.timed is not None:
+            calm = self._in_question(healthy, one.timed.question, one.timed.study)
+            if calm is not None and calm.timed is not None:
+                found = _loss_at(calm.timed.run, loss.start)
+        return Fraction(0) if found is None else found.share
+
+    @staticmethod
+    def _held_without(healthy: Failure) -> str | None:
+        """The outages and works that a loss without failures comes from."""
+        if healthy.static is not None or healthy.timed is None:
+            return None
+        return _held(healthy.timed.run, healthy.timed.end)
+
+    def _summary(self, listed: FailureList, named: dict) -> dict:
         view: dict[str, Any] = {}
         for name in ("after", "during", "simulated"):
             shares = [
-                loss.share
+                (loss.share, self._base(listed, one, loss))
                 for one in listed.rows
                 if (loss := getattr(one, name)) is not None
             ]
             view[name] = (
                 {
-                    "most": _number(max(shares)),
+                    "most": _number(max(share for share, _ in shares)),
                     "known": len(shares),
-                    "losing": sum(share > 0 for share in shares),
-                    "higher": sum(share > base for share in shares),
-                    "lower": sum(share < base for share in shares),
+                    "losing": sum(share > 0 for share, _ in shares),
+                    # Each loss stands against the same moment without its failure.
+                    "base": _number(max(base for _, base in shares)),
+                    "higher": sum(share > base for share, base in shares),
+                    "lower": sum(share < base for share, base in shares),
                 }
                 if shares
                 else None
@@ -1548,7 +1575,8 @@ class Failures:
             "units": {"rate": listed.rate_unit, "time": listed.time_unit},
             "healthy": None
             if listed.healthy is None
-            else self._row(listed, listed.healthy, named),
+            else self._row(listed, listed.healthy, named)
+            | {"held": self._held_without(listed.healthy)},
             "rows": [self._row(listed, one, named) for one in found[:limit]],
             "found": len(found),
             "rest": _number(max(rest)) if rest else None,
@@ -1973,6 +2001,12 @@ class Failures:
             "duration": _number(course.end - course.start),
             "has_convergence": part.settled is None or part.settled > course.start,
             "complete": course.timed.complete,
+            "horizon": _number(course.timed.horizon.amount),
+            "readings": {
+                "after": reading_view(part.loss_after),
+                "during": reading_view(part.loss_during),
+                "volume": reading_view(part.volume),
+            },
             "volume": _number(volume) if part.recorded else None,
             "worst_at": worst_at,
             "course": [

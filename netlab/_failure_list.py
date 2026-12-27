@@ -170,9 +170,29 @@ class Followed:
         """The share lost at the end, after routes have stopped changing."""
         if self.unsettled is not None:
             return PartReading(None, self.unsettled)
+        assert self.settled is not None
+        if self.settled >= self.end:
+            # The next event came as soon as the routes were at rest.
+            return PartReading(None, ReadingGap("no_time"))
         if (loss := self.after) is None:
             return PartReading(None, ReadingGap("not_recorded"))
         return loss.reading
+
+    @property
+    def volume(self) -> PartReading:
+        """All that the network lost. A run that ended before convergence lost more."""
+        if not self.recorded:
+            return PartReading(None, ReadingGap("not_recorded"))
+        lost = sum(
+            ((end - start) * loss.lost for start, end, loss, _ in self.traffic),
+            Fraction(0),
+        )
+        return PartReading(lost, self.unsettled or self._cut)
+
+    @property
+    def _cut(self) -> ReadingGap | None:
+        """The end of a stopped run, if this part reaches to it."""
+        return self.run.gap if self.end == self.run.covered[1].amount else None
 
     def over_periods(self, shares: list[Fraction], recorded: bool) -> PartReading:
         """The greatest of the shares that the periods of convergence of the run lost."""
