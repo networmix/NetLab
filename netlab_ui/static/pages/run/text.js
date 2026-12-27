@@ -3,7 +3,7 @@ export const text = {
   back: "All runs", title: run => `Run ${run}`, drawn: (run, draw) => `Run ${run}, ${draw}`, draw: number => `draw ${number}`, mean: "mean demand", none: "Choose a timed run in Results.",
   loading: "Reading the run…", question: "Question", study: "Time study", unnamed: "Study",
   tabs: { events: "Events", work: "Maintenance" }, parts: "Run details",
-  share: "Lost traffic", intervalShare: "Lost traffic in the interval", timeWithLoss: "Time with loss", notRecorded: "Not recorded",
+  share: "Lost traffic", intervalShare: "Lost traffic in the interval", notRecorded: "Not recorded",
   schedule: "Network over time", chart: "Lost traffic over time",
   quiet: "Quiet time compressed", chooseTime: "Click the graph or use the arrow keys to select a time.",
   nodesAtTime: "Traffic to each node", node: "Node", delivered: "Delivered", offered: "Offered",
