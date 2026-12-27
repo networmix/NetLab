@@ -190,6 +190,7 @@ def _draft(
     row: int,
     *,
     build_timeout: int | None = 10,
+    upto: int | None = None,
 ) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
@@ -202,6 +203,7 @@ def _draft(
         inputs=inputs,
         steps=local_steps(netlab),
         build_timeout=build_timeout,
+        upto=upto,
     )
     declared = prepared["rows"]
     return model, {
@@ -268,7 +270,12 @@ def _render(operation: str, values: tuple) -> dict:
         options = dict(extra[-1]) if extra else {}
         row = options.pop("row", 0)
         model, rows = _draft(
-            job, inputs, text, row, build_timeout=options.pop("build_timeout")
+            job,
+            inputs,
+            text,
+            row,
+            build_timeout=options.pop("build_timeout"),
+            upto=options.pop("upto", None),
         )
         if operation == "validate":
             return {"study": _declares_study(text, job.model.name)}

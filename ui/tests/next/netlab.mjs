@@ -42,6 +42,12 @@ export async function check(text) {
 /** The fields of the model language, as the page gets them. */
 export const languageFields = () => ask({ fields: true });
 
+/** The network that the steps of a recipe make, as NetLab-TopoGen runs them, or { refused }. */
+export async function generated(text) {
+  const answer = await ask({ recipe: text });
+  return answer.refused ? answer : modelView(answer, new Draft(text));
+}
+
 /** What differs between the models of two texts, as netlab_model.changes tells it, or { refused }. */
 export const compare = (before, after) => ask([before, after]);
 /** Cable sequences from the public SDK for the accepted draft. */
