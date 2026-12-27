@@ -116,8 +116,9 @@ class LossBreakdown:
     """The loss of one study by participants, the greatest first.
 
     Rows overlap: a loss with two failed elements is in the rows of both. ``lost``
-    has it once. ``no_failure`` is the loss of cases in which nothing failed, and
-    ``unknown`` that of cases whose cause is not recorded. Neither has a row by
+    has it once. ``no_failure`` is loss with nothing failed in a static case,
+    or at a time when nothing was down and no failure participates in recovery.
+    ``unknown`` is loss whose cause is not recorded. Neither has a row by
     element or failure, and a filter by one of these leaves both out of ``lost``.
     ``loss_weight`` counts the cases with a loss.
 

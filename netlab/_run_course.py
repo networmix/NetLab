@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from .results import Quantity
 
 if TYPE_CHECKING:
+    from ._recovery import Recovery
     from .results import TimeRun
 
 
@@ -164,9 +165,9 @@ def _peaks(run: TimeRun, cuts: list[Fraction]) -> dict[int, DirectionPeak]:
 
 def routing_periods(
     run: TimeRun,
+    recovery: Recovery | None,
 ) -> tuple[tuple[Fraction, Fraction, Fraction, tuple[int, ...]], ...] | None:
     """Cuts and settling instants without reading traffic or loads."""
-    recovery = run.recovery
     if recovery is None:
         return None
     begin, finish = (bound.amount for bound in run.covered)
@@ -227,7 +228,7 @@ def routing_periods(
             cuts.append(at)
     cuts.append(finish)
 
-    event_groups: defaultdict[int, list[int]] = defaultdict(list)
+    event_groups: defaultdict[int, list[int]] = defaultdict(list[int])
     for index in triggers:
         event_groups[bisect_right(cuts, instants[index]) - 1].append(index)
     latest: dict[int, Fraction] = {}
@@ -242,7 +243,7 @@ def routing_periods(
 
 
 def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
-    windows = routing_periods(run)
+    windows = routing_periods(run, run.recovery)
     if windows is None:
         return None
     if not windows:

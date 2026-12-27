@@ -33,6 +33,8 @@ edits, each run is saved to a new directory, and time questions with
   A grouped value and the total in its source rows use the same runs. Links from
   Demands preserve the selected demand and failure group in Case.
   Totals state how their values are combined and which weights they use.
+  Missing results identify the location searched for each record and explain why
+  it could not be opened or is still being read.
 - **Model preview** uses checked project paths for drawing sources, regardless
   of the order in which the user grants access to the libraries.
 - **Maps**. Geographic views and their JSON use spherical Mercator. Routes
@@ -164,6 +166,11 @@ edits, each run is saved to a new directory, and time questions with
 - The local UI reads CSV, text or GML link lists into a draft. It identifies
   missing link capacities and node coordinates and reports invalid rows by line.
 
+- `netlab.cable_routes` suggests ways over laid cables between two places and
+  reports their shared cables and length evidence.
+- `read_study` checks saved study publications and keeps missing, foreign and
+  damaged rows with their reasons. `compare` can use the available pairs.
+
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.
 
@@ -256,6 +263,9 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Fixed
 
+- The new UI opens the file supplied to `netlab ui`. Input lists open for reading.
+
+- Pasting a link list detects CSV, text or GML when the form omits the format.
 - **Medians on the Study screen**: if a variant had no reading for a seed or a load,
   each median used the points of its own variant, so the variants were compared on
   different points. They now use the points that all variants have, as the text of a

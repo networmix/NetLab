@@ -2,6 +2,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
+from ._cable_routes import CableRoute, cable_routes
 from ._diff import diff
 from ._losses import LossBreakdown, LossRow, losses
 from ._preview import PreviewStep
@@ -15,6 +16,7 @@ from ._recovery import (
     RoutingChange,
 )
 from ._run_course import ConvergencePeriod, DirectionPeak, TrafficPeriod
+from ._study_records import StudyRecord, StudyRecords, read_study
 from .artifacts import _capture_installation
 from .jobs import JobEvent, ModelJob, run_jobs
 from .metrics.model import StaticStudy
@@ -71,6 +73,7 @@ except PackageNotFoundError:
 
 __all__ = [
     "Batch",
+    "CableRoute",
     "Case",
     "CaseCause",
     "CaseRef",
@@ -112,6 +115,8 @@ __all__ = [
     "StudyClaim",
     "StudyPlan",
     "StudyReadings",
+    "StudyRecord",
+    "StudyRecords",
     "StudyReport",
     "TableCapture",
     "TimeDelivery",
@@ -123,6 +128,7 @@ __all__ = [
     "Topology",
     "__version__",
     "builtin_steps",
+    "cable_routes",
     "check_row",
     "compare",
     "diff",
@@ -132,6 +138,7 @@ __all__ = [
     "read_header",
     "read_plan",
     "read_run",
+    "read_study",
     "readings",
     "run",
     "run_jobs",

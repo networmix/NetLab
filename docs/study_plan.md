@@ -87,6 +87,34 @@ report, its rows and the digests of its records. It does not read the original f
 open a single record, use `read_run` or `netlab inspect`, which need neither the
 originals nor the plan.
 
+### Open an incomplete study
+
+Use `read_study` with a saved plan, its directory or a list of publication paths.
+With a plan, it lists every row in plan order. A checked publication whose digest
+matches the plan is `ready` if the run completed. A missing file is `missing`.
+Foreign, damaged and refused publications have status `refused`. Each unavailable
+row carries a human-readable `reason` and a structured `issue` with its rule.
+
+```python
+from netlab import compare, read_study
+
+study = read_study("study/plan.json")
+for row in study.rows:
+    if row.reason:
+        print(row.row, row.reason)
+result = compare(study)
+```
+
+By default a saved plan looks for its publications in the same directory. To
+provide the files explicitly, pass `records=paths` or `records=paths_by_row`.
+Extra files that do not match a row appear in `study.unassigned`. Each `ready`
+row gives the path and checked revision. The comparison omits pairs that need an
+unavailable row, and shows its reason next to the missing readings. To make the
+declared claims, open the pinned plan with `read_plan` first, then pass that plan
+and the publication paths to `read_study`. Both a plain plan file and a list of
+records give descriptive comparisons. A list of records needs named rows with
+coordinates and an explicit `report`.
+
 ## Run a row again
 
 Rows of a plan that was read from a file can be inspected and compared, but not run. The

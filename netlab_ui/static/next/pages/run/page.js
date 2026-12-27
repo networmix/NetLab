@@ -69,12 +69,13 @@ function lossBreakdown(app, state, data) {
   const cell = item => element("td", { class: "run-number", title: item && exactText(item) }, volume(item));
   const groupName = text.breakdown[by];
   const failures = by === "element";
+  const allTraffic = participant === undefined ? "" : `${text.wholeSelection} · `;
   return element("section", { class: "run-breakdown" },
     element("h2", {}, text.participantLoss), select,
     state.participant === undefined ? "" : element("p", {}, `${groupName} · ${nameText(participant)}`, " ",
       element("a", { href: app.href("run", without(state, "participant", "offset")) }, text.wholeSelection)),
-    unknown?.approx > 0 ? element("p", { class: "note" }, `${text.unknown} ${volume(unknown)}`) : "",
-    noFailure?.approx > 0 ? element("p", { class: "note" }, `${text.noFailure} ${volume(noFailure)}`) : "",
+    unknown?.approx > 0 ? element("p", { class: "note" }, `${allTraffic}${text.unknown} ${volume(unknown)}`) : "",
+    noFailure?.approx > 0 ? element("p", { class: "note" }, `${allTraffic}${text.noFailure} ${volume(noFailure)}`) : "",
     rows.length ? grid(text.participantLoss, [groupName, text.lost, ...failures ? [text.alone] : [], text.worst], rows.map(row => {
       const key = serial(row.key), selected = key === state.participant;
       const [from, to] = row.worst;

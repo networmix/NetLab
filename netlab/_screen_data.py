@@ -19,7 +19,7 @@ from .metrics.time import _covered_loss
 from .results import Run, _cause_weights, _causes_known, _takes_nothing
 
 if TYPE_CHECKING:
-    from netlab_model import FlagColumn
+    from netlab_model import FlagColumn, Model
 
 Object = dict[str, Any]
 Unit = str | tuple[str, str] | None
@@ -275,7 +275,9 @@ def _static(
     )
 
 
-def _timed(ref: CaseRef, study: Object) -> Observation:
+def _timed(
+    ref: CaseRef, study: Object, model: Model, maintenance_plan: str | None
+) -> Observation:
     row = study["runs"][ref.index]
     run, case, context = row["run"], row["case"], row["context"]
     kind = "chance" if "chance" in case else "occurrences"
@@ -290,6 +292,25 @@ def _timed(ref: CaseRef, study: Object) -> Observation:
             f"{run['horizon']} {run['time_unit']}",
         )
     }
+    plans = tuple(plan["plan"] for plan in row.get("tasks", ()))
+    if maintenance_plan is None and len(plans) == 1:
+        (maintenance_plan,) = plans
+    if maintenance_plan in plans:
+        from ._time_work import task_work, work_concurrency
+
+        observed["max_concurrent"] = (
+            Reading(
+                Fraction(
+                    work_concurrency(
+                        task
+                        for task in task_work(row, model) or ()
+                        if task.plan == maintenance_plan
+                    )
+                )
+            )
+            if full
+            else Reading(None, reason="incomplete-horizon")
+        )
     causes = time_causes(row)
     groups = ((tuple(range(len(causes))), weight),) if weight else ()
     control = context.get("control", False)
@@ -319,7 +340,8 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     doc = _published(run)
     revision = doc["content_sha256"]
     observations = []
-    failure_groups = FailureGroups(run.model)
+    model = run.model
+    failure_groups = FailureGroups(model)
     demands = {}
     bottlenecks = []
     issues = issues_view(run.issues)
@@ -347,11 +369,13 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
             timed = "runs" in study
             for i in range(len(study["runs" if timed else "cases"])):
                 ref = CaseRef(revision, question["name"], index, i, timed)
-                entry = (
-                    _timed(ref, study)
-                    if timed
-                    else _static(answer, observation, ref, study)
-                )
+                if timed:
+                    assert model is not None
+                    entry = _timed(
+                        ref, study, model, (report or {}).get("maintenance_plan")
+                    )
+                else:
+                    entry = _static(answer, observation, ref, study)
                 if entry.causes:
                     expand = failure_groups.expands(entry.study)
                     sampled = (

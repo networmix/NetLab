@@ -47,7 +47,9 @@ from netlab import (
     ModelJob,
     TimeSelection,
     read_run,
+    readings,
     run_jobs,
+    write_plan,
 )
 from netlab.results import Quantity
 
@@ -161,6 +163,7 @@ def workspace(
     refusals: tuple[str, ...] = (),
     *,
     touch: bool = False,
+    address: str | None = None,
 ) -> Iterator[Page]:
     home = directory / "home"
     home.mkdir(parents=True, mode=0o700)
@@ -226,11 +229,17 @@ def workspace(
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.on("websocket", lambda _: errors.append("Unexpected WebSocket"))
                 page.on("console", console_seen)
-                page.goto(url, wait_until="domcontentloaded")
-                # The address keeps no key: a copied link opens in this session only.
-                expect(page).to_have_url(
-                    re.compile(rf"^{re.escape(origin)}/(#/study)?$")
-                )
+                if address is None:
+                    page.goto(url, wait_until="domcontentloaded")
+                    # The address keeps no key: a copied link opens in this session only.
+                    expect(page).to_have_url(
+                        re.compile(rf"^{re.escape(origin)}/(#/study)?$")
+                    )
+                else:
+                    context.add_init_script(
+                        f"localStorage.setItem('netlab-ui-token', {json.dumps(token)})"
+                    )
+                    page.goto(origin + address, wait_until="domcontentloaded")
                 yield page
             assert sorted(rejected) == sorted(refusals), f"Refused requests: {rejected}"
             assert not errors, "\n".join(errors)
@@ -2424,6 +2433,64 @@ def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
     print("PASS study, tables, case and the previous answer", flush=True)
 
 
+def check_tables_address(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "tables"
+    records = project / "records"
+    records.mkdir(parents=True)
+    source = project / "model.yaml"
+    source.write_text(MODEL, encoding="utf-8")
+    report = {
+        "metrics": ["delivered"],
+        "placement": "delivery",
+        "axis": "design",
+        "baseline": "design-00",
+    }
+    jobs = [
+        ModelJob(
+            name,
+            source,
+            records / f"{name}.run.json",
+            workers=1,
+            coordinates={"design": name},
+            **readings(report),
+        )
+        for name in (f"design-{i:02}" for i in range(20))
+    ]
+    batch = run_jobs(jobs, report=report, processes=2)
+    assert batch.study and all(batch[job.row].status == "completed" for job in jobs)
+    plan = project / "batch.plan.json"
+    write_plan(plan, batch.study)
+    shutil.copyfile(plan, records / plan.name)
+    address = "/next#/tables?record=records/batch.plan.json&table=runs"
+    for width in (1280, 390):
+        with workspace(
+            browser, entrypoint, root / f"tables-{width}", project, address=address
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 900})
+            runs = page.get_by_role("table", name="Runs", exact=True)
+            expect(page.get_by_text("20 of 20 source rows match")).to_be_visible(
+                timeout=JOB_WAIT
+            )
+            expect(runs.locator("tbody tr")).to_have_count(20)
+            expect(
+                runs.locator("tbody").get_by_role("link", name=jobs[0].row)
+            ).to_have_attribute(
+                "href", re.compile(r"record=records/design-00\.run\.json")
+            )
+            page.goto(page.url.split("#", 1)[0] + "#/tables?record=batch.plan.json")
+            page.get_by_text("Missing results (20)", exact=True).click()
+            expect(page.locator(".tables-missing li")).to_have_count(20)
+            expect(page.locator(".tables-missing li").first).to_have_text(
+                f"design-00 · Record not found at {project / 'design-00.run.json'}."
+            )
+    print(
+        "PASS direct Tables address and missing paths for twenty records at 1280 and 390 px",
+        flush=True,
+    )
+
+
 def check_later_runs(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -2678,6 +2745,7 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 
 SECTIONS = {
     "studies": check_studies,
+    "tables-address": check_tables_address,
     "later-runs": check_later_runs,
     "outages": check_outages,
     "run-map": check_run_map,

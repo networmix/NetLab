@@ -27,6 +27,7 @@ from ._time_failures import failure_spans
 from .results import Quantity, _facts
 
 if TYPE_CHECKING:
+    from ._recovery import Recovery
     from .results import TimeRun
 
 _Offset = Quantity | str | int | float | Fraction
@@ -69,7 +70,7 @@ def _window_key(start: Fraction, end: Fraction) -> tuple[str, str]:
 def _leaf_ends(run: TimeRun) -> dict[_Leaf, tuple[tuple[str, ...], tuple[str, ...]]]:
     from netlab_model import ask
 
-    model = run._model
+    model = run._owner_model
     pairs = ask(model, run._row["context"]["question"]).pairs
     demands, nodes = model.demands.addresses, model.nodes.addresses
     return {
@@ -208,6 +209,27 @@ class _Failures:
         ), unknown or None in found
 
 
+def _unknown_bgp(recovery: Recovery | None) -> dict[Fraction, int]:
+    """The starts and stops of unknown BGP waits that led to route changes."""
+    marks: dict[Fraction, int] = defaultdict(int)
+    if recovery is None:
+        return marks
+    pending = [change.step for change in recovery.changes if change.cause == "unknown"]
+    seen = set()
+    while pending:
+        index = pending.pop()
+        if index is None or index in seen:
+            continue
+        seen.add(index)
+        step = recovery.steps[index]
+        if step.kind == "bgp_decision" and step.cause == "unknown":
+            marks[step.start.amount] += 1
+            marks[step.end.amount] -= 1
+        pending.append(step.after)
+        pending.extend(step.joined)
+    return marks
+
+
 def time_losses(
     run: TimeRun,
     by: LossKey,
@@ -236,11 +258,13 @@ def time_losses(
     period_filter = None
     if "period" in kept:
         period_filter = _window_key(*_bounds(kept["period"], unit, "where: period"))
-    periods = routing_periods(run)
+    recovery = run.recovery
+    periods = routing_periods(run, recovery)
+    unknown_bgp = _unknown_bgp(recovery)
     if periods is None and (by == "period" or period_filter is not None):
         raise ValueError("Losses by period need a run recorded with recovery=True")
 
-    traffic = _Traffic(run._model, "time", by, kept)
+    traffic = _Traffic(run._owner_model, "time", by, kept)
     rows, totals = _Rows(), WeightedLoss()
     delivery = _delivery_changes(run, traffic, rows, by) if stop > first else {}
     leaves = len(run.leaves)
@@ -261,14 +285,24 @@ def time_losses(
     ):
         traffic.found.add("period")
     starts = {window[0]: window for window in windows}
-    boundaries = {first, stop, certain_again, *delivery, *failures.changes, *starts}
+    boundaries = {
+        first,
+        stop,
+        certain_again,
+        *delivery,
+        *failures.changes,
+        *starts,
+        *unknown_bgp,
+    }
     boundaries.update(window[1] for window in windows)
     no_failure = unknown = Fraction(0)
     causes_known = True
     prior_loss: bool | None = False
     lost_before: bool | None = False
+    undecided = 0
     start, settled, end, _ = windows[0]
     for instant, next_ in pairwise(sorted(at for at in boundaries if 0 <= at <= stop)):
+        undecided += unknown_bgp.get(instant, 0)
         new_period = instant in starts
         if new_period:
             start, settled, end, _ = starts[instant]
@@ -295,14 +329,13 @@ def time_losses(
             unknown_period=periods is None
             and uncertain_since <= instant < certain_again,
         )
+        unresolved = unresolved or undecided > 0
         found = {
             axis
             for axis, value in failed_with.items()
             if any(_identity(cause[axis]) == value for cause in causes)
         }
         traffic.found.update(found)
-        if len(found) != len(failed_with):
-            continue
         losing = rates.lost > threshold * rates.offered
         lost = rates.lost if losing else Fraction(0)
         if unresolved:
@@ -310,6 +343,8 @@ def time_losses(
             unknown += duration * lost
         elif not causes:
             no_failure += duration * lost
+        if len(found) != len(failed_with):
+            continue
         if reading is not None:
             reading(
                 instant,

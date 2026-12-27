@@ -7,6 +7,7 @@ from json import dumps
 import pytest
 
 import netlab
+from netlab._time_losses import time_losses
 from netlab.views import RunExplorer
 
 
@@ -74,6 +75,124 @@ def _run(tmp_path, doc, *, recovery=True):
 
 def _amounts(breakdown):
     return {row.key: (row.lost.amount, row.alone.amount) for row in breakdown.rows}
+
+
+def test_destination_restart_loss_belongs_to_the_repair_period(tmp_path):
+    doc = _document()
+    network = doc["network"]
+    network["nodes"] = {
+        node: {"detection_time": 2, "fib_update_time": 0} for node in ("A", "B")
+    }
+    network["links"] = {"ab": {"ends": ["A", "B"], "capacity": 10}}
+    doc["domains"]["net"]["spf_delay"] = 30
+    doc["demands"] = {"to_b": {"source": "A", "destination": "B", "rate": 4}}
+    doc["failures"] = {"B": {"nodes": "B", "effect": "down"}}
+    doc["questions"]["time"].update(
+        horizon=60, outages=[{"failures": "B", "start": 0, "end": 5}]
+    )
+    run = _run(tmp_path, doc)
+    repaired = run.convergence_periods[-1]
+    assert (repaired.start.amount, repaired.settled.amount) == (5, 35)
+    assert (repaired.lost_before.amount, repaired.lost_after.amount) == (120, 0)
+    loss = netlab.losses(run, by="failure")
+    assert loss.lost.amount == 120
+    assert loss.no_failure.amount == loss.unknown.amount == 0
+    assert _amounts(loss) == {"B": (120, 120)}
+
+
+def test_loss_while_a_bgp_decision_has_no_known_cause(tmp_path):
+    doc = _document()
+    doc["units"]["time"] = "ms"
+    doc["network"] = {
+        "nodes": {
+            node: {
+                "asn": 65100 if node == "O" else 65000,
+                "detection_time": detection,
+                "fib_update_time": 10 if node == "B" else 0,
+                "local_repair": False,
+                "switchover": False,
+            }
+            for node, detection in zip("ABCO", (20, 5, 0, 20), strict=True)
+        },
+        "links": {
+            wire: {
+                "ends": list(wire),
+                "metric": metric,
+                "capacity": 10**7,
+                "delay": delay,
+            }
+            for wire, metric, delay in (
+                ("AB", 2, 1),
+                ("AC", 1, 1),
+                ("BC", 3, 1),
+                ("AO", 1, 2),
+                ("BO", 1, 2),
+            )
+        },
+    }
+    doc["domains"]["net"].update(
+        forwarding={
+            "routing": "bgp",
+            "igp": "open_r",
+            "admission": "none",
+            "multipath": True,
+        },
+        decision_delay=10,
+        controller_period=100,
+        controller_delay=20,
+        meshes={
+            "te": {
+                "demands": "**",
+                "routing": "centralized_te",
+                "admission": "none",
+                "count": 1,
+            }
+        },
+    )
+    doc["demands"] = {
+        "in": {"source": "O", "destination": "A", "rate": 15120},
+        "out": {"source": "A", "destination": "O", "rate": 15120},
+    }
+    doc["failures"] = {"restart": {"nodes": "B"}, "cut": {"links": "AC"}}
+    doc["questions"]["time"].update(
+        horizon=100,
+        outages=[
+            {"failures": "restart", "start": 0, "end": 12},
+            {"failures": "cut", "start": 15, "end": 27},
+        ],
+    )
+    run = _run(tmp_path, doc)
+    loss = netlab.losses(run, by="failure", within=(12, 15))
+    assert (loss.lost.amount, loss.no_failure.amount, loss.unknown.amount) == (
+        22680,
+        0,
+        22680,
+    )
+    readings = []
+    selected = time_losses(
+        run,
+        "reason",
+        {"element": {"link": "AC"}},
+        Fraction(0),
+        (12, 27),
+        reading=lambda start, end, offered, reasons: readings.append(
+            (start, end, offered, reasons)
+        ),
+    )
+    assert readings == [
+        (15, 22, 30240, {"no_route": Fraction(7560)}),
+        (22, 24, 30240, {}),
+        (24, 27, 30240, {}),
+    ]
+    assert (
+        selected.lost.amount,
+        selected.no_failure.amount,
+        selected.unknown.amount,
+    ) == (
+        52920,
+        0,
+        75600,
+    )
 
 
 def test_run_screen_needs_a_measurement_for_a_part_of_a_lean_run(tmp_path):
