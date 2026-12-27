@@ -21,7 +21,7 @@ export function unused(view, what) {
   if (view.stated[what]) return false;
   if (what === "length") return view.cables.every(cable => cable.length === null);
   if (what === "rate") return !view.links.length && !view.demands.length;
-  return view.questions.length === 0 && view.links.every(link => link.delay === null) && Object.values(view.times).every(one => !one.stated.length);
+  return view.questions.every(one => one.type !== "loss_over_time") && view.links.every(link => link.delay === null) && Object.values(view.times).every(one => !one.stated.length);
 }
 /** What stands behind a field: the unit, or a choice of it for the first number that has one. */
 export const unitOf = (view, what) => unused(view, what) ? select(unitChoices[what].map(one => [one, one]), unitChoices[what][0]) : element("span", {}, view.units[what]);
