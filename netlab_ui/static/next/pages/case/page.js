@@ -21,6 +21,8 @@ export const up = state => state.node || state.link ? { page: "case", state: wit
   : { page: "results", state: without(state, "case", "run", ...own) };
 
 const nameOf = causes => causes.map(one => one.ends ? text.between(...one.ends) : one.address).join(" + ");
+/** What changes in a part of a run with several events, in the order of time. */
+const eventsOf = (course, unit) => course.events.map(one => [nameOf([one]), text.changes[one.event]].filter(Boolean).join(" ")).join(", ") || text.event(time(course.start, unit));
 const place = ({ question, study, case: one, run }) => ({ question, study: study || null, case: one, run });
 
 export function mount(host, app) {
@@ -36,6 +38,7 @@ export function mount(host, app) {
 
   // Times ------------------------------------------------------------------------------------------------------------
   const instants = () => known.failure.time?.instants ?? [], isWord = at => at === "before" || at === "after";
+  const several = () => Boolean(known.failure?.time?.part);
   /** The event of a run with several, for the times that are words. */
   const event = () => known.failure.time?.part ? known.failure.time.instants[0].exact : null;
 
@@ -81,13 +84,13 @@ export function mount(host, app) {
   function head() {
     const { row, rank, failures, previous, next, is_healthy: healthy } = known.failure;
     const go = (to, sign, label) => to ? element("a", { class: "go", href: app.href("case", { record: app.state.record, ...place(to), tab: app.state.tab, layer: app.state.layer }), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
-    const title = element("h1", {}, healthy ? text.healthy : text.title(nameOf(row.causes), row.causes.length));
+    const title = element("h1", {}, several() ? eventsOf(known.failure.time, known.failure.units.time) : healthy ? text.healthy : text.title(nameOf(row.causes), row.causes.length));
     const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
-    return [upLink(app, results(), text.back), mark, element("div", { class: "head" }, title,
-      rank === null ? "" : element("nav", { class: "walk", "aria-label": text.back }, go(previous, "‹", text.previous), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next)))];
+    return [upLink(app, results(), several() ? text.run : text.back), mark, element("div", { class: "head" }, title,
+      rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back }, go(previous, "‹", text.previous), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next)))];
   }
-  /** The list that this failure belongs to. A run over time is listed with the case that it joins. */
-  const results = () => ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
+  /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
+  const results = () => several() ? { page: "run", state: { record: app.state.record, question: known.failure.question, study: known.failure.study || null, run: known.failure.run } } : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
 
   function figures() {
     const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, settled, fullest } = row;

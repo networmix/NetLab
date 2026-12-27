@@ -164,6 +164,11 @@ class FailureList:
     def failures(self) -> Iterable[Failure]:
         return (*([] if self.healthy is None else [self.healthy]), *self.rows)
 
+    @property
+    def several_events(self) -> bool:
+        """Whether a row is a run with a history of events in place of one failure."""
+        return any(one.timed and not one.timed.one_state for one in self.rows)
+
     def at(self, position: int) -> Failure:
         found = next((one for one in self.failures if one.position == position), None)
         if found is None:

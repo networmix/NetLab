@@ -631,6 +631,7 @@ class Failures:
                     "kind": self._named(one)["kind"],
                     "failures": len(one.rows),
                     "time_question": one.time_question,
+                    "several_events": one.several_events,
                     "units": {"rate": one.rate_unit, "time": one.time_unit},
                     "healthy": None
                     if one.healthy is None
@@ -788,6 +789,7 @@ class Failures:
             "study": part.study,
             "run": part.position,
             "part": part.period is not None,
+            "events": self._events(part),
             "start": _number(course.start),
             "end": _number(course.end),
             "complete": course.timed.complete,
@@ -809,6 +811,24 @@ class Failures:
             "flows": course.flows(),
             "last_updates": course.last_updates(),
         }
+
+    def _events(self, part: Followed) -> list[dict]:
+        """The elements that change in the part of a run with several events."""
+        if part.period is None:
+            return []
+        found = []
+        for place in part.period.events:
+            event = part.run.events[place]
+            if "element" in event:
+                element = cause_view({**event, "effect": "down"}, self.topology)
+                found.append(
+                    {
+                        "at": instant(event["instant"].amount),
+                        "event": event["kind"],
+                        **{name: element[name] for name in ("kind", "address", "ends")},
+                    }
+                )
+        return found
 
     def _static(self, case: Case, recompute: bool) -> dict:
         view: dict[str, Any] = {

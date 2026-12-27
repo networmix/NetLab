@@ -2335,7 +2335,8 @@ class RunExplorer:
         ``during`` is the greatest loss at any moment before. ``query`` keeps the
         rows with all its words in the names of the failed elements, ``found`` counts
         them, and ``rest`` is the greatest loss of those past ``limit``. Without any
-        loss, the rows start with the fullest link instead.
+        loss, the rows start with the fullest link instead. With ``several_events``
+        the rows of a list are runs with a history of events.
         """
         return self._failure_reader().results(
             question=question, study=study, query=query, limit=limit

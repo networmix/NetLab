@@ -67,6 +67,7 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     view = small.failures()
     (listed,) = view["lists"]
     assert (listed["question"], listed["time_question"]) == ("static", "timed")
+    assert not listed["several_events"]
     assert (listed["kind"], listed["failures"]) == ("link", 4)
     assert _named(view) == [["A-B"], ["B-D"], ["A-C"], ["C-D"]]
     first, last = view["list"]["rows"][0], view["list"]["rows"][-1]
@@ -258,6 +259,10 @@ def test_a_time_chooses_the_event_of_a_run_with_several(tmp_path):
         0.25,
     )
     assert row["causes"][0]["ends"] == ["B", "D"]
+    assert [(one["at"], one["event"], one["address"]) for one in time["events"]] == [
+        ("10", "outage_start", "bd")
+    ]
+    assert explorer.failures()["lists"][0]["several_events"]
     assert seen(None)[0]["start"] == 10
     assert seen("30")[0]["start"] == 30
 

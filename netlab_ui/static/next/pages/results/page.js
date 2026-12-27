@@ -23,7 +23,7 @@ export function mount(host, app) {
       : element("p", { class: "empty" }, text.none);
   }
 
-  const kindOf = list => text.kinds[list.kind] ? list.kind : "other";
+  const kindOf = list => list.several_events ? "run" : text.kinds[list.kind] ? list.kind : "other";
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
   const settled = ({ most, same, unfinished }, unit) => most === null ? text.unknown : unfinished || same ? time(most, unit) : text.upTo(time(most, unit));
 
@@ -34,11 +34,27 @@ export function mount(host, app) {
     if (!own.length) return question.text.map(one => element("p", {}, one));
     return own.map(list => {
       const { after, during, convergence } = list.summary, joined = list.time_question === question.name;
-      const lost = one => one.most > 0 ? text.upTo(percent(one.most)) : percent(0), said = joined && list.question !== question.name ? during && text.moving(lost(during), settled(convergence, list.units.time))
+      const lost = one => one.most > 0 ? text.upTo(percent(one.most)) : percent(0), said = list.several_events ? during && text.runs.lost(lost({ most: Math.max(during.most ?? 0, after?.most ?? 0) })) : joined && list.question !== question.name ? during && text.moving(lost(during), settled(convergence, list.units.time))
         : after && text.loss(lost(after), joined && during ? lost(during) : null);
       return element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null }), "aria-current": isShown(list, chosen) ? "true" : null },
         text.kinds[kindOf(list)](list.failures)), said ? ` ${said}` : "");
     });
+  }
+
+  /** Runs with a history of events. The page of a run shows them. */
+  function histories(list, chosen) {
+    // The network can also lose the most after the last change.
+    const highest = one => Math.max(one.during?.share ?? 0, one.after?.share ?? 0);
+    const at = one => app.href("run", { record: app.state.record, question: list.question, study: list.study || null, run: one.case });
+    const marks = ticks(Math.max(0.001, ...list.rows.map(highest)), 5), end = marks.at(-1);
+    return [element("table", { class: "rows losses", "aria-label": text.kinds.run(chosen.failures) },
+      element("thead", {}, element("tr", {}, element("th", {}, text.failed.run), element("th", { class: "number" }, text.runs.highest), element("th", { class: "bars" }))),
+      element("tbody", {}, ...list.rows.map(one => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, text.runs.name(one.case))), element("td", { class: "number strong" }, one.during || one.after ? percent(highest(one)) : text.unknown),
+        element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "after", width: `${highest(one) / end * 100}%`, height: 16 }))))))), rest(list)];
+  }
+  function rest(list) {
+    const left = list.found - list.rows.length;
+    return left ? element("p", { class: "note" }, `${text.rest(left, percent(list.rest ?? 0))} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "";
   }
 
   function questions(view) {
@@ -86,10 +102,9 @@ export function mount(host, app) {
     const heads = full ? [element("th", {}, text.fullest), element("th", { class: "number" }, metricName("utilization")), element("th", { class: "bars" })]
       : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], element("th", { class: "number" }, metricName("loss_after")), element("th", { class: "bars" }, scale)];
     const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, base));
-    const left = list.found - rows.length;
     return [
       element("table", { class: "rows losses", "aria-label": text.failures }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...heads)), element("tbody", {}, ...rows.map(line))),
-      left ? element("p", { class: "note" }, `${text.rest(left, percent(list.rest ?? 0))} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "",
+      rest(list),
       full ? "" : element("p", { class: "key" }, ...base > 0 ? [key("common", text.key.healthy)] : [], key("after", text.key.after), ...more ? [key("more", text.key.more)] : [], ...timed ? [key("dot", text.key.during)] : []),
     ];
   }
@@ -114,8 +129,8 @@ export function mount(host, app) {
     // The rows of a question that only a run over time answers are its runs.
     if (list) list.time_only = view.questions.find(one => one.name === list.question).type === "loss_over_time";
     keepFocus(host, () => host.replaceChildren(warnings([...view.warnings, ...view.issues]), questions(view),
-      ...chosen ? [element("section", { class: "failures" }, element("h2", {}, text.kinds[kindOf(chosen)](chosen.failures)), figures(chosen, chosen.units),
-        ...chosen.failures ? [search(list, chosen), ...table(list, chosen)] : [element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.healthy)])] : []));
+      ...chosen ? [element("section", { class: "failures" }, element("h2", {}, text.kinds[kindOf(chosen)](chosen.failures)), ...chosen.several_events ? histories(list, chosen) : [figures(chosen, chosen.units),
+        ...chosen.failures ? [search(list, chosen), ...table(list, chosen)] : [element("a", { href: opens(list, list.healthy ?? { case: 0 }) }, text.healthy)]])] : []));
   }
 
   async function show(state, visit) {

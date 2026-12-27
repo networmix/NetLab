@@ -41,7 +41,7 @@ export function createTimeline({ course, healthy, unit, onTime, onPick, onStep }
       }
     });
     if (healthy > 0) root.append(svg("line", { class: "healthy", x1: left, x2: width - right, y1: y(healthy), y2: y(healthy) }));
-    const times = ticks(end - start, small ? 4 : 7).filter(one => start + one <= end);
+    const times = ticks(end - start, (small ? 4 : 7) - (start ? 2 : 0)).filter(one => start + one <= end);
     root.append(...times.map(one => svg("text", { class: "axis", x: x(start + one), y: floor + 16, "text-anchor": one ? "middle" : "start" }, time(start + one))),
       svg("text", { class: "axis", x: 0, y: floor + 16 }, unit));
     const reach = svg("rect", { class: "reach", x: left, y: 0, width: width - left - right, height: floor + 22, tabindex: "0", role: "slider", "aria-label": text.when.title, "aria-valuemin": start, "aria-valuemax": end });

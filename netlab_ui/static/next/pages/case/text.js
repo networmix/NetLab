@@ -3,7 +3,8 @@ const many = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ?
 
 export const text = {
   group: { title: "Failure group", clear: "Clear", members: n => many(n, "failure") },
-  back: "All failures", none: "No case is chosen", healthy: "No failure", parts: "Parts of the case",
+  back: "All failures", run: "Run", none: "No case is chosen", healthy: "No failure", parts: "Parts of the case",
+  event: time => `Events at ${time}`, changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers" },
   title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`,
   rank: (at, all) => `${at} of ${all}`, previous: "Previous failure", next: "Next failure",
   when: { title: "Time", before: "Before failure", during: "During convergence", after: "After convergence" },
