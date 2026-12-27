@@ -202,13 +202,26 @@ def _declares_study(text: bytes, name: str) -> bool:
     )
 
 
-def _read_topology_list(text: bytes) -> dict:
-    """Call the NetLab topology-list reader when it becomes public."""
-    raise WorkspaceError(
-        "Topology list parsing is unavailable.",
-        code="unavailable",
-        status=501,
-    )
+def _read_topology_list(text: bytes, format: str) -> dict:
+    from netlab_topogen import LinkImportError, read_links
+
+    try:
+        imported = read_links(text, format=format)
+    except LinkImportError as error:
+        raise WorkspaceError(
+            str(error),
+            issues=[
+                {
+                    "rule": "link_list",
+                    "message": str(error),
+                    "line": error.line,
+                }
+            ],
+        ) from error
+    return {
+        "document": imported.document,
+        "missing": [asdict(measurement) for measurement in imported.missing],
+    }
 
 
 def _render(operation: str, values: tuple) -> dict:
