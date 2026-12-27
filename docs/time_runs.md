@@ -215,18 +215,12 @@ failures start at time zero and last through the run. The question copies the de
 selection of the placement, with its wildcards, and offers these demands at constant
 rates.
 
-Without the third argument, one question follows every failure of the placement. It
-names the same failure policies, and if the placement draws its failures, it has the
-same `iterations` and `seed`. A failure that is drawn several times is simulated once:
+Without the third argument, as in `failure_over_time(model, "cut")`, one question follows
+every failure of the placement. It names the same failure policies, and if the placement
+draws its failures, it has the same `iterations` and `seed`. A failure that is drawn
+several times is simulated once.
 
-```python
-from netlab import failure_over_time
-
-proposal = failure_over_time(model, "cut")
-print(proposal.question, proposal.runs)
-```
-
-`runs` is the number of failures to simulate, and the time of the simulation grows with
+`runs` of the answer is the number of failures to simulate, and the time of the simulation grows with
 it. When the answers are in one record, `RunExplorer.failures` puts each run beside its
 static case, by what failed. `during` in a row, the loss before the new routes, needs the
 delivery, so run the model with `TimeSelection(delivery=True)`. If NetLab-Sim refuses one
@@ -253,8 +247,8 @@ routing, installation, controller and propagation are estimated to take, plus th
 for which forwarding must stay quiet. It is rounded up to a whole unit and is at least
 one second. With BGP the estimate allows a decision at each AS hop, and with Open/R it
 includes the timers for reporting a port and for withdrawing a route if the cut splits
-the network. A question with several failures runs for the longest estimate. A run that reaches its horizon before forwarding settles has the status
-`deadline_exceeded`.
+the network. A question with several failures runs for the longest estimate. A run that
+reaches its horizon before forwarding settles has the status `deadline_exceeded`.
 
 If a routing domain needs an `spf_delay` that the model does not state, the proposal has
 a change with `after=None`, and its entry in `times` has `required=True`. State the
