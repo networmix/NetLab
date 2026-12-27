@@ -13,6 +13,7 @@ export const text = {
   mapTooLarge: "Use the link table for this large network",
   placeNeedsMap: name => `Nodes of the whole network: the filter by ${name} needs the map`,
   linkInventory: "Network links",
+  workReadings: "Works in this period",
   whole: "The whole run", nth: (at, all, one) => at === null ? many(all, one) : `${at} of ${many(all, one)}`, event: "event", period: "convergence period", changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers", task_start: "starts", task_end: "ends" },
   from: { tables: "Tables", study: "Study", run: "Run" },
   title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`,

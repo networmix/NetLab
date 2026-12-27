@@ -216,6 +216,12 @@ def test_run_screen_uses_exact_loss_and_expands_a_selection_to_periods(tmp_path)
         "os,work,node S[2],,2880,0",
         "os,drain,node S[2],,720,0",
     ]
+    work = explorer.time_screen(by="operation")["breakdown"]["rows"][0]["key"]
+    participant = json.dumps(work)
+    shown = explorer.time_screen(by="operation", participant=participant)
+    assert [row["key"] for row in shown["breakdown"]["rows"]] == [work]
+    export = explorer.time_screen(by="operation", participant=participant, format="csv")
+    assert export["csv"].splitlines()[1:] == ["os,work,node S[2],,2880,0"]
     assert expected["events"]["convergence"]
     assert [row["start"]["exact"] for row in expected["events"]["rows"]] == sorted(
         (row["start"]["exact"] for row in expected["events"]["rows"]), key=Fraction

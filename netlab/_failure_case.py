@@ -38,12 +38,12 @@ from ._failure_list import (
     order,
     parallel_pairs,
 )
-from ._losses import _identity
+from ._losses import _identity, losses
 from ._place_names import PlaceNames
 from ._question_traffic import stated, traffic_share
 from ._recovery import _Walks
 from ._screen_groups import FailureGroups, caption
-from ._screen_time import operation_readings, phase_reader, timeline_facts
+from ._screen_time import operation_label, phase_reader, timeline_facts
 from ._time_losses import operation_events
 from ._view_moment import Moments
 from ._view_summary import (
@@ -1772,7 +1772,7 @@ class Failures:
             "whole_run": self._whole_run(part),
             "several_events": not part.one_state,
             "events": self._events(part),
-            "works": self._works(part, at),
+            **self._works(part, at, volume),
             "history": course.events(),
             "loss_recorded": part.recorded,
             "start": _number(course.start),
@@ -1876,18 +1876,16 @@ class Failures:
         return found
 
     @staticmethod
-    def _works(part: Followed, at: str | None) -> list[dict]:
-        """The works in the period, including events that left the network as it was."""
+    def _works(part: Followed, at: str | None, volume: Fraction) -> dict:
+        """Read works with events or attributed loss, and loss without known participants."""
         from .views import json_value
 
-        operations = operation_events(part.run)
-        if not operations:
-            return []
-        events = part.run._row["events"]
+        run = part.run
+        events = run._row["events"]
         start, end = part.start, part.end
         if part.period is None:
             if at in (None, "before", "after"):
-                return []
+                return {"works": [], "work_unknown": None}
             start = _exact(at)
             end = min(
                 (
@@ -1899,16 +1897,39 @@ class Failures:
             )
         in_period: dict[str, list[dict]] = defaultdict(list)
         keys = {}
-        for index, key in operations.items():
+        for index, key in operation_events(run).items():
             event = events[index]
             moment = read_fraction(event["instant"])
             if start <= moment < end:
                 name = _identity(key)
                 keys[name] = key
                 in_period[name].append({"at": instant(moment), "kind": event["kind"]})
-        readings = operation_readings(part.run, keys.values(), (start, end))
+        result = (
+            losses(run, by="operation", within=(start, end))
+            if (volume or keys) and start < end and "delivery" in run._row
+            else None
+        )
+        rows = {_identity(row.key): row for row in result.rows} if result else {}
+        keys.update({name: row.key for name, row in rows.items()})
+        zero = (
+            Quantity(Fraction(), (run.rate_unit, run.time_unit))
+            if result is not None and not result.unanswered
+            else None
+        )
         return json_value(
-            [{**row, "events": in_period[name]} for name, row in readings.items()]
+            {
+                "works": [
+                    {
+                        "key": key,
+                        "label": operation_label(key),
+                        "events": in_period.get(name, []),
+                        "lost": rows[name].lost if name in rows else zero,
+                        "alone": rows[name].alone if name in rows else zero,
+                    }
+                    for name, key in keys.items()
+                ],
+                "work_unknown": result.unknown if result else None,
+            }
         )
 
     def _static(self, one: Failure, recompute: bool, demands: _Reader) -> dict:

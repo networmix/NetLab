@@ -132,6 +132,12 @@ def test_operation_overlap_counts_full_loss_and_only_one_total(tmp_path):
             "Sole cause (Gb)": "8",
         }
     ]
+    event = explorer.failure("time", run=screen["run"], at="3")["time"]
+    assert [row["event"] for row in event["events"]] == ["outage_start"]
+    (ongoing,) = event["works"]
+    assert ongoing["key"] == key
+    assert ongoing["events"] == []
+    assert (ongoing["lost"]["exact"], ongoing["alone"]["exact"]) == ("16/1", "0/1")
 
 
 def test_loss_through_undrain_is_named_until_routes_return(tmp_path):
@@ -320,12 +326,15 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
     assert {
         row["key"]["link"]: (row["lost"]["exact"], row["alone"]["exact"])
         for row in selected["breakdown"]["rows"]
-    } == {"a": ("32/1", "16/1"), "b": ("16/1", "0/1")}
+    } == {"a": ("32/1", "16/1")}
     assert {
         row["key"]["link"]: row["volume"]["exact"]
         for row in selected["map_losses"]["element"]
     } == {"a": "32/1", "b": "16/1"}
     participant = dumps({"link": "a"})
+    export = explorer.time_screen(participant=participant, format="csv")
+    (row,) = DictReader(StringIO(export["csv"]))
+    assert (row["Lost volume (Gb)"], row["Sole cause (Gb)"]) == ("32", "16")
     numbers = explorer.time_screen(participant=participant)
     assert numbers["network"] is None and numbers["map_losses"] is None
     for key in ("lost", "chart", "events", "breakdown"):
@@ -444,8 +453,8 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     tmp_path,
 ):
     doc = _document(independent=True)
-    for node in doc["network"]["nodes"].values():
-        node["fib_update_time"] = 2
+    for index, node in enumerate(doc["network"]["nodes"].values()):
+        node.update(fib_update_time=2, asn=65000 + index)
     for node in ("Y", "T"):
         doc["network"]["nodes"][node]["fib_update_time"] = 0
     doc["questions"]["time"].update(
@@ -459,10 +468,17 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     assert whole["convergence_time"]["exact"] == "3/1"
     for by, selected in (
         ("element", {"link": "b"}),
+        ("as", doc["network"]["nodes"]["Y"]["asn"]),
         ("node", "Y"),
         ("pair", ["Y", "T"]),
     ):
-        scoped = explorer.time_screen(by=by, participant=dumps(selected))
+        participant = dumps(selected)
+        scoped = explorer.time_screen(by=by, participant=participant)
+        (shown,) = scoped["breakdown"]["rows"]
+        assert shown["key"] == selected
+        export = explorer.time_screen(by=by, participant=participant, format="csv")
+        (line,) = DictReader(StringIO(export["csv"]))
+        assert Fraction(line["Lost volume (Gb)"]) == Fraction(shown["lost"]["exact"])
         assert scoped["events"]["count"] == scoped["events"]["convergence_periods"] == 1
         (row,) = scoped["events"]["rows"]
         assert row["start"]["exact"] == "9/1"
@@ -479,6 +495,11 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     assert pairs["breakdown"]["participant_by"] == "element"
     assert pairs["lost"] == selected["lost"]
     assert {row["label"] for row in pairs["breakdown"]["rows"]} >= {"Y → T"}
+    scope = {"by": "node", "participant_by": "element", "participant": participant}
+    regrouped = explorer.time_screen(**scope)["breakdown"]["rows"]
+    csv = explorer.time_screen(**scope, format="csv")["csv"]
+    assert {row["key"] for row in regrouped} == {"Y", "T"}
+    assert {row["Node"] for row in DictReader(StringIO(csv))} == {"Y", "T"}
     assert netlab.losses(run, by="pair", where={"pair": ["Y", "T"]}).rows[0].key == (
         "Y",
         "T",
@@ -821,6 +842,8 @@ def test_lost_tail_without_operation_trace_is_unknown(tmp_path):
         16,
         0,
     )
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    assert explorer.failure("time", at="20")["time"]["work_unknown"]["exact"] == "16/1"
 
 
 def test_ambiguous_simultaneous_return_has_no_sole_participant(tmp_path):

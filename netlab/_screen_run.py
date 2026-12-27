@@ -503,6 +503,9 @@ def _breakdown(
         else None
     )
     rows = result.rows if result is not None else ()
+    if by in where:
+        selected = _identity(where[by])
+        rows = tuple(row for row in rows if _identity(row.key) == selected)
     bands = _failure_bands(run, start, end) if by == "element" else {}
     missing = bands.keys() - {_identity(row.key) for row in rows}
     if "element" in where:

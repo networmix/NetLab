@@ -17,7 +17,6 @@ export const text = {
   drag: "Drag over the graph or enter a time range.", causes: "Loss by cause",
   cause: { capacity: "Congestion", no_route: "No route", path: "No route", loop: "Micro-loop", down: "Blackhole", drop: "Drop" },
   groupLoss: "Lost volume by", exportLoss: "Download CSV",
-  workReadings: "Works in this period",
   lossMap: "Loss on the network",
   lostWhileDown: "Lost while down", mapLines: "Line width", mapNodes: "Circle size",
   noFailureRun: "No failure",

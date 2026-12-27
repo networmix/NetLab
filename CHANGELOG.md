@@ -346,9 +346,10 @@ and with `random_failures` over time.
   change before it saves them. Undo restores the text.
 - **Run** shows the lost traffic of a run over time above the times when each element was
   down, and divides it by failed element, work, node, AS or demand for the chosen interval.
-  Download the selected breakdown as CSV. Maintenance gives the lost volume and the share
-  for which each work was the sole cause. Case gives these readings for works with events
-  in the open period. Events can be sorted by their loss during and after convergence,
+  Download the rows of the current breakdown as CSV. Maintenance gives the lost volume
+  and the share for which each work was the sole cause. In Case, Loss gives these readings
+  for works with events or attributed loss in the open period. Events can be sorted
+  by their loss during and after convergence,
   their convergence time and their lost volume. A run with planned work shows the work
   on the same time axis, with the traffic of each node at a chosen moment. Maintenance has
   the stages and what the work waited for. Several runs are listed by the volume that they lost.
