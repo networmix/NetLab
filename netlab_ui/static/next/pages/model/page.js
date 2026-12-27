@@ -29,5 +29,5 @@ export function mount(host, app, { work: make = createWork } = {}) {
     display(null);
     work.show(state);
   }
-  return { show, up, actions: () => problem ? [] : work.actions(), status: () => problem ? [] : work.status() };
+  return { show, up, menu: () => problem ? [] : work.menu(), actions: () => problem ? [] : work.actions(), status: () => problem ? [] : work.status() };
 }
