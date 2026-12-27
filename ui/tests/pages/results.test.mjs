@@ -695,6 +695,8 @@ test("a loss of which a part is unknown is a lower bound, and no loss in a part 
   const none = kind => read(null, 0, { total: kind.startsWith("no_") ? 0 : 5, gaps: [{ kind, count: 5 }] });
   const words = await Promise.all(["stopped", "not_recorded", "no_traffic", "no_change"].map(async kind => (await figures({ during: none(kind) })).loss_before));
   assert.deepEqual(words, [["Not reached before the end of the run"], ["Not recorded"], ["No traffic offered"], ["No route changed"]]);
+  const both = read(null, 0, { gaps: [{ kind: "no_traffic", count: 4 }, { kind: "no_change", count: 1 }] });
+  assert.deepEqual((await figures({ during: both })).loss_before, ["–", "4 without traffic · 1 without a route change"]);
 });
 
 test("the failures that are not shown say what is known of them", async () => {
@@ -712,7 +714,7 @@ test("the lost volume of a run that ended early is a bound, and the list says th
   const { host } = await results({ questions: [question("late", { type: "loss_over_time" })], lists: [one], list: { ...one, rows: [], found: 3 }, course: { question: "late", study: 0, count: 3, schedule: false },
     course_runs: { rows: [row(3, 1.5, exact(1.5)), row(5, 0.375, cut(0.375)), row(2, 0, cut(null))], remaining: 0, lost: read(1.5, 1, { bound: "at_least", total: 3, gaps: [{ kind: "stopped", count: 2 }] }), curves: {} } });
   assert.deepEqual(classed(host, "losses")[0].children[1].children.map(node => node.children[1].textContent), ["1.5 Gb", "at least 0.375 Gbended at 150 ms of 300 ms", "–ended at 150 ms of 300 ms"]);
-  assert.match(classed(host, "note")[0].textContent, /^2 runs ended earlier\. .*order/);
+  assert.match(classed(host, "note")[0].textContent, /^2 runs ended earlier: .*order/);
 });
 
 test("All answers say a time as words", async () => {

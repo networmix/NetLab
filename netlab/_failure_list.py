@@ -697,12 +697,15 @@ def order(
     names: Mapping[int, str],
     share: Callable[[Failure], float] | None,
 ) -> None:
-    """Put the greatest loss first. Without any loss, the fullest link decides."""
+    """Put the greatest loss first. Without any loss, the fullest link decides.
+
+    A failure of unknown loss stands before those that lose nothing.
+    """
 
     def key(one: Failure) -> tuple:
         after, during = one.after, one.during
         return (
-            after is None,
+            1 if after is None else 0 if after.share > 0 else 2,
             0 if after is None else -after.share,
             0 if during is None else -during.share,
             0 if share is None else -share(one),

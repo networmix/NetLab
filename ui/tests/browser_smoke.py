@@ -4479,7 +4479,7 @@ def check_old_numbers(
             ".losses",
         ),
         (
-            f"study?{study}",
+            f"study?{study}&metrics=all",
             "**/api/v1/screens/variants",
             another_baseline,
             "table.compare td",

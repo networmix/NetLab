@@ -194,7 +194,7 @@ export function mount(host, app) {
   function rest(list, one) {
     const left = list.found - list.rows.length;
     const most = left && (numberOf(list.rest) === null ? unknown(list.rest, "after")[0] ?? lacking(list.rest) : numberOf(list.rest) ? lossText(list.rest) : text.noLoss);
-    return left ? element("p", { class: "note rest" }, `${text.rest(left, most, one)} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "";
+    return left ? element("p", { class: "note rest" }, `${text.rest(left, most[0].toLowerCase() + most.slice(1), one)} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "";
   }
 
   /** What has no answer, and the limits that an answer breaks. Nobody has to open anything to see them. */
@@ -344,7 +344,7 @@ export function mount(host, app) {
   const cell = (row, name, unit, { strong = false, sets = null, end = null } = {}) => {
     const reading = row.readings[name], part = sets && sets.timed > 0 && sets.timed < sets.total;
     // Some sets of causes of this case have no run, and one of them may lose more.
-    return element("td", { class: `number ${strong ? "strong" : ""}`, title: numberOf(reading) === null ? null : span(row[name], unit) }, part && numberOf(reading) === null && reading.gap.kind === "not_run" ? "–" : readingText(reading, lostShare),
+    return element("td", { class: `number ${strong ? "strong" : ""}${numberOf(reading) === null ? " why" : ""}`, title: numberOf(reading) === null ? null : span(row[name], unit) }, part && numberOf(reading) === null && reading.gap.kind === "not_run" ? "–" : readingText(reading, lostShare),
       part ? element("small", {}, text.part(sets.timed, sets.total)) : "",
       end && differs(row.readings.simulated, reading) ? element("small", { title: span(end, unit) }, text.atEnd(readingText(row.readings.simulated, lostShare))) : "");
   };
@@ -353,7 +353,7 @@ export function mount(host, app) {
     const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
     const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), apart = whyApart(second, other?.name);
     const said = second && new Map(second.rows.map(row => [row.case, row.their_after]));
-    const theirs = row => second ? [element("td", { class: "number other" }, !full && said.get(row.case) ? tip(element("span", {}, readingText(said.get(row.case), lostShare)), apart ?? "") : matched.get(row.case) ? reading(matched.get(row.case), ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")] : [];
+    const theirs = row => second ? [element("td", { class: `number other${!full && said.get(row.case) && numberOf(said.get(row.case)) === null ? " why" : ""}` }, !full && said.get(row.case) ? tip(element("span", {}, readingText(said.get(row.case), lostShare)), apart ?? "") : matched.get(row.case) ? reading(matched.get(row.case), ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")] : [];
     const theirName = second ? [element("th", { class: "number other" }, tip(element("span", {}, other.name), other.about))] : [];
     // No scale stands where nothing was recorded, because it would look like no loss.
     const bars = full || rows.some(row => [row.readings.after, row.readings.during].some(one => numberOf(one) !== null));

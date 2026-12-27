@@ -23,7 +23,7 @@ export const text = {
   failed: { run: "Run", link: "Failed link", node: "Failed node", place: "Failed place", cable: "Failed cable", other: "Failure", demand: "Draw", demand_and_failure: "Draw and failure" },
   draw: { name: n => `Draw ${n}`, both: (n, name) => `Draw ${n}: ${name}`, mean: "Mean demand", healthy: "No failure, mean demand", traffic: "Traffic, × mean" },
   runs: { name: n => `Run ${n}`, drawn: (n, draw) => `Run ${n}, ${draw}`, draw: n => `draw ${n}`, mean: "mean demand", highest: "Highest loss at one time", volume: "Lost volume", lost: value => `${value} lost at one time`,
-    measured: (measured, total) => `${measured} of ${total} runs recorded`, readings: "Readings", stopped: (end, horizon) => `ended at ${end} of ${horizon}`, partly: early => `${early}. What they lost until then is a part, so the order can be another.`, cases: "Cases", inTime: "Work done in time" },
+    measured: (measured, total) => `${measured} of ${total} runs recorded`, readings: "Readings", stopped: (end, horizon) => `ended at ${end} of ${horizon}`, partly: early => `${early}: they can have lost more, and the order can be another`, cases: "Cases", inTime: "Work done in time" },
   or: " or ", others: n => `${n} more`, healthy: "No failure", scale: (factor, fit) => `No failure, traffic ${fit === "at_least" ? "at least " : ""}${factor}`, upTo: value => `up to ${value}`, lossIn: (n, all, one) => `${n} of ${many(all, one)}`,
   atLeast: value => `at least ${value}`,
   one: { failure: "failure", draw: "draw" },
@@ -33,5 +33,5 @@ export const text = {
   key: { healthy: "without failures", mean: "at mean demand", after: "after convergence", added: "added by the failure", more: "added by rerouting", during: "during convergence" },
   times: value => `${Number(Number(value).toPrecision(3))}×`,
   fullest: "Fullest link", find: one => `Find a ${one}`, found: (n, one) => many(n, one), nothing: "Nothing found",
-  rest: (n, most, one) => `${many(n, `more ${one}`)}, ${most[0].toLowerCase()}${most.slice(1)}`, all: "Show all", between: (a, b) => `${a} – ${b}`,
+  rest: (n, most, one) => `${many(n, `more ${one}`)}, ${most}`, all: "Show all", between: (a, b) => `${a} – ${b}`,
 };

@@ -11,6 +11,7 @@ const short = {
   after: { stopped: n => `${n} not reached`, not_reached: n => `${n} not reached` },
   during: { stopped: n => `${many(n, "run")} ended earlier`, not_reached: n => `${many(n, "run")} ended earlier` },
 };
+const absent = { no_traffic: n => `${n} without traffic`, no_change: n => `${n} without a route change`, no_time: n => `${n} with no time before the next event` };
 const counted = { not_recorded: n => `${n} not recorded`, not_run: n => `${n} not simulated` };
 
 /** The reading as a number, or null where there is none. */
@@ -32,8 +33,10 @@ export function readingText(reading, write, { largest = value => value } = {}) {
 
 /** How many of the readings are unknown, for each reason. `phase` is what they measure: `after` or `during` convergence. */
 export function leftOut(reading, phase) {
-  const counts = new Map();
-  for (const { kind, count } of gapsOf(reading)) if (!nothing.has(kind)) {
+  const counts = new Map(), gaps = gapsOf(reading), unknown = gaps.filter(one => !nothing.has(one.kind));
+  // Where there was nothing to measure, for different reasons, the dash needs all of them.
+  if (!unknown.length) return numberOf(reading) === null && gaps.length > 1 ? gaps.map(one => absent[one.kind](one.count)) : [];
+  for (const { kind, count } of unknown) {
     const name = kind === "stopped" ? "not_reached" : kind;
     counts.set(name, (counts.get(name) ?? 0) + count);
   }

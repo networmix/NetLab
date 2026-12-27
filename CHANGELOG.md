@@ -339,7 +339,8 @@ and with `random_failures` over time.
   answers** has every answer as `netlab run` prints it. A question with drawn demand lists
   its draws. For a plan, the page lists the rows with their states. **Compare with** sets
   another run of the model, or a run of another model, beside the figures and the failures,
-  and says why two readings have no difference.
+  and says why two readings have no difference. If runs stopped early or did not record the
+  loss, a number says **at least**, and the page counts the failures that it leaves out.
 - **Case** shows a failure before, during and after convergence, with the paths of a
   demand and the forwarding table of a node at any recorded time. It says why traffic is
   lost, which limits the case breaks, how much the failure counts and which others lose as

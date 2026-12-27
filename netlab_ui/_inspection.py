@@ -129,9 +129,9 @@ def _compared_failures(before: Artifact, staging: Path, after: Artifact) -> dict
     found = compared_failures(*runs)
     for listed in found["lists"]:
         # A list has one column for the second record: its loss, or its fullest link.
+        shown = "case", "after", "their_after", "fullest"
         listed["rows"] = [
-            {name: row[name] for name in ("case", "after", "fullest") if name in row}
-            for row in listed["rows"]
+            {name: row[name] for name in shown if name in row} for row in listed["rows"]
         ]
     return {**found, "revisions": [run.content_sha256 for run in runs]}
 
