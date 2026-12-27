@@ -36,7 +36,7 @@ export const steps = [
     fields: [
       field("matrix", "Traffic matrix", "matrix", { standard: "default", ...shown, about: "The set of demands to size for." }), field("headroom", "Headroom", "number", { standard: 1.3, ...shown, about: "A corridor gets its load times this." }),
       field("quantum", "Round up to", "number", { unit: "rate", ...shown, about: "Every capacity becomes a multiple of this." }),
-      field("split_over_pops", "Traffic over the PoPs of a metro", "enum", { allowed: ["by_metric", "even"], ...shown, about: "By metric follows the shortest paths, and evenly gives every PoP its share." }),
+      field("split_over_pops", "Traffic over the PoPs of a metro", "enum", { allowed: ["ecmp", "even"], ...shown, about: "Routers with ECMP divide it over all shortest paths, and a controller can use every PoP." }),
       field("dc_to_pop_factor", "Data centre links, ratio to corridors", "number", { standard: 1.2, ...shown }), field("intra_metro_factor", "PoP to PoP links, ratio to corridors", "number", { standard: 0.8, ...shown }),
       field("keep_base", "Never below the starting capacity", "flag", { standard: true, ...shown })] },
   { name: "augment", label: "Raise chosen links", group: "Capacity", about: "Multiplies the capacity of the links that match a condition.", start: { links: [{ match: { "attrs.kind": "inter_metro_corridor" }, factor: 1.2 }] },
@@ -48,9 +48,9 @@ export const steps = [
   { name: "equipment", label: "Platforms and optics", group: "Site design", about: "Assigns equipment with its cost and power to routers and links.",
     fields: [
       field("platforms", "Router platforms", "roles", { ...shown, about: "The platform of each router role." }), field("optics", "Optics between sites", "pairs", { ...shown, about: "By the role of the router at this end and at the other end." }),
-      field("fabric_optics", "Optics inside a PoP", "inside", { about: "Takes the place of the optics that the design of the PoP brings." }), field("unused", "Roles that a design does not have", "enum", { allowed: ["refuse", "allow"], standard: "refuse", ...shown, about: "Allow lets one table serve several designs." })] },
+      field("fabric_optics", "Optics inside a PoP", "inside", { about: "Takes the place of the optics that the design of the PoP brings." }), field("unused_names", "Roles that a design does not have", "enum", { allowed: ["refuse", "allow"], standard: "refuse", ...shown, about: "Allow lets one table serve several designs." })] },
   { name: "ports", label: "Ports and line cards", group: "Site design", about: "Checks that every router has enough ports and places them on line cards.",
-    fields: [field("port_size", "Capacity of one port", "number", { unit: "rate", standard: 800, ...shown }), field("ports_per_card", "Ports on a card", "cards", { ...shown, about: "A failure of a card takes all its ports." }), field("unused", "Cards that a design does not have", "enum", { allowed: ["refuse", "allow"], standard: "refuse" })] },
+    fields: [field("port_size", "Capacity of one port", "number", { unit: "rate", standard: 800, ...shown }), field("ports_per_card", "Ports on a card", "cards", { ...shown, about: "A failure of a card takes all its ports." }), field("unused_names", "Cards that a design does not have", "enum", { allowed: ["refuse", "allow"], standard: "refuse" })] },
   { name: "add", label: "Other parts of the model", group: "Other", about: "Adds demands, failures, questions or other parts from a file.", note: "file", fields: [field("file", "File", "file", needed)] },
 ];
 export const designs = ["single_router", "clos_l16_s4", "dragonfly_a3_h2_g7", "dragonfly_custom_g4"];
