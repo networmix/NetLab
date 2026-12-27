@@ -3,7 +3,12 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from ._diff import diff
-from ._failure_over_time import QuestionTime, TimeQuestion, failure_over_time
+from ._failure_over_time import (
+    QuestionTime,
+    TimeQuestion,
+    check_failure_over_time,
+    failure_over_time,
+)
 from ._losses import LossBreakdown, LossRow, losses
 from ._preview import PreviewStep
 from .artifacts import _capture_installation
@@ -94,6 +99,7 @@ __all__ = [
     "Topology",
     "__version__",
     "builtin_steps",
+    "check_failure_over_time",
     "check_row",
     "compare",
     "diff",

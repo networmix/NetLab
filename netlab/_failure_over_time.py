@@ -37,6 +37,7 @@ class QuestionTime:
     value: int | float | None
     unit: str
     stated: bool
+    required: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +46,8 @@ class TimeQuestion:
 
     Each change uses `Change.kind` for the YAML section, `address` for the
     element address, the optional `field` for a field, and `after` for the
-    value. `times` includes the selected horizon.
+    value. A change with `after=None` is a field to fill in before saving.
+    Its timing fact has `required=True`. `times` includes the selected horizon.
     """
 
     question: str
@@ -165,9 +167,16 @@ def _times(
     assert time is not None
     values = []
 
-    def put(field: str, target: str, value: Number | None, stated: bool = True) -> None:
+    def put(
+        field: str,
+        target: str,
+        value: Number | None,
+        stated: bool = True,
+        *,
+        required: bool = False,
+    ) -> None:
         number = None if value is None else _plain_number(value)
-        values.append(QuestionTime(field, target, number, time.unit, stated))
+        values.append(QuestionTime(field, target, number, time.unit, stated, required))
 
     question_row = model.questions.row(request.question)
     put(
@@ -193,12 +202,13 @@ def _times(
         row = domain.row
         name = model.domains.addresses[row]
         for field in ("spf_delay", "decision_delay"):
-            if _stated(model.domains, row, field):
+            if field == "spf_delay" and name in proposed_spf:
+                put(field, name, None, False, required=True)
+            elif _stated(model.domains, row, field):
                 put(
                     field,
                     name,
                     cast("Number", model.domains.column(field).value_at(row)),
-                    field != "spf_delay" or name not in proposed_spf,
                 )
             elif field == "spf_delay" or request.bgp is not None:
                 put(field, name, None, False)
@@ -209,9 +219,14 @@ def _times(
         ):
             continue
         open_r = True
-        from netlab_sim.frontend import open_r_timers
+        try:
+            from netlab_sim.frontend import open_r_timers
 
-        for field, value in open_r_timers(request, row).items():
+            timers = open_r_timers(request, row)
+        except (ImportError, Refused):
+            # Report the written facts even if Sim cannot supply defaults.
+            timers = time.open_r_timers(model, row)
+        for field, value in timers.items():
             put(field, name, value, _stated(model.domains, row, field))
     if open_r or request.bgp is not None:
         network = request.network
@@ -312,9 +327,9 @@ def _open_r_window(request: Request, maxima: Mapping[str, Fraction]) -> Fraction
     # The local port reports the cut even if a peer expires its hold earlier.
     loss_notice = carrier + maxima["link_down_delay"]
     spf = maxima.get("spf_delay", Fraction(0))
-    decision = max(spf, maxima["debounce_max"]) if spf else spf
+    decision = max(spf, maxima.get("debounce_max", Fraction(0))) if spf else spf
     withdrawal = (
-        maxima["route_delete_delay"]
+        maxima.get("route_delete_delay", Fraction(0))
         if _components(nodes, after) > _components(nodes, intact)
         else 0
     )
@@ -369,8 +384,8 @@ def failure_over_time(
     The horizon is in the model's time unit. Its default allows time for
     propagation, routing, forwarding and any controller, with a one-second
     minimum. The actual run reports convergence. A missing required SPF delay
-    is proposed as an explicit zero that can be edited before running.
-    Unsupported requests raise `netlab_model.Refused`.
+    is marked for the caller to fill in. Use `check_failure_over_time` to check
+    a new question in NetLab-Sim before saving.
     """
     if horizon is not None and (
         type(horizon) not in (int, float, Fraction)
@@ -406,29 +421,6 @@ def failure_over_time(
         _refuse(
             "not-implemented", "A time question has no placement scale field", question
         )
-
-    try:
-        from netlab_sim.frontend import check_request
-    except ImportError as error:
-        raise Refused(
-            (
-                Refusal(
-                    "missing-sim", "Install NetLab-Sim with `pip install 'netlab[sim]'`"
-                ),
-            )
-        ) from error
-
-    def validate(request: Request) -> None:
-        if request.demands.drawn_scales or request.demands.profiles:
-            _refuse(
-                "not-implemented",
-                "A fixed static case needs constant, undrawn demand",
-                request.question,
-            )
-        controller = (
-            _make_controller(request) if request.controller is not None else None
-        )
-        check_request(request, controller=controller)
 
     document: dict = model_document(model)
     questions, failures = (
@@ -488,10 +480,15 @@ def failure_over_time(
         if forwarding.get("routing") == "bgp" and not forwarding.get("igp"):
             continue
         original_domain["spf_delay"] = 0
-        spf_changes.append(
-            Change("domains", name, "changed", field="spf_delay", after=0)
-        )
+        spf_changes.append(Change("domains", name, "changed", field="spf_delay"))
     prepared = ask(build_model(document), question_name)
+    assert prepared.time is not None
+    if prepared.demands.drawn_scales or prepared.demands.profiles:
+        _refuse(
+            "not-implemented",
+            "A fixed static case needs constant, undrawn demand",
+            question,
+        )
     if set(map(int, prepared.demands.rows)) != wanted:
         _refuse(
             "invalid-question",
@@ -519,11 +516,9 @@ def failure_over_time(
         if (
             set(map(int, old.demands.rows)) == wanted
             and _failure_key(old) == expected
-            and (horizon is None or old.time.horizon == written_horizon)
+            and (horizon is None or old.time.horizon == prepared.time.horizon)
         ):
-            try:
-                validate(old)
-            except Refused:
+            if old.demands.drawn_scales or old.demands.profiles:
                 continue
             times = _times(old)
             return TimeQuestion(
@@ -548,8 +543,6 @@ def failure_over_time(
         # An absent propagation reading contributes no estimate. Ask uses the
         # model's own delay checks when the selected routing protocol needs it.
         timed["horizon"] = _default_horizon(prepared, times)
-        prepared = ask(build_model(document), question_name)
-    validate(prepared)
     changes = (
         Change("failures", failure_name, "added", after=failure),
         Change("questions", question_name, "added", after=timed),
@@ -570,3 +563,46 @@ def failure_over_time(
             ),
         ),
     )
+
+
+def check_failure_over_time(model: Model, proposal: TimeQuestion) -> None:
+    """Check a new proposal in NetLab-Sim, including transient forwarding.
+
+    Pass the model used to make the proposal. A required SPF delay left
+    blank uses zero only during this check. Once the person fills it in,
+    prepare and check the proposal against the edited draft before saving.
+    Existing questions are ready to run and need no check here. A simulator
+    refusal is raised as `netlab_model.Refused`. The actual run reports
+    whether forwarding settled within the horizon.
+    """
+    if proposal.exists:
+        return
+    try:
+        from netlab_sim.frontend import check_request
+    except ImportError as error:
+        raise Refused(
+            (
+                Refusal(
+                    "missing-sim", "Install NetLab-Sim with `pip install 'netlab[sim]'`"
+                ),
+            )
+        ) from error
+
+    document: dict = model_document(model)
+    for edit in proposal.changes:
+        section = document.setdefault(edit.kind, {})
+        if edit.field is None:
+            if edit.address in section:
+                _refuse(
+                    "invalid-question",
+                    "Prepare new changes for the edited model",
+                    edit.address,
+                )
+            section[edit.address] = edit.after
+        else:
+            _entry(section, edit.kind, edit.address)[edit.field] = (
+                0 if edit.after is None else edit.after
+            )
+    request = ask(build_model(document), proposal.question)
+    controller = _make_controller(request) if request.controller is not None else None
+    check_request(request, controller=controller)

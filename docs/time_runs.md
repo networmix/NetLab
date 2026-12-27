@@ -40,12 +40,17 @@ including any wildcard. It offers those demands at constant rates.
 
 The proposal names the question and says whether it already exists. For a new
 question, it proposes a failure and a question. If a routing domain needs an
-unwritten `spf_delay`, the proposal includes an explicit zero that you can
-edit. Each change uses `kind` for the YAML section, `address` for the element,
-optional `field` for a field, and `after` for the value. In a grouped section,
-each group along the address contains another section of the same kind.
-NetLab-Sim checks the proposed question before the call returns the changes.
-Review them, save them in the model and run the named question as usual.
+unwritten `spf_delay`, fill in the blank field before saving. Its change has
+`after=None` and its timing fact has `required=True`. Each change uses `kind`
+for the YAML section, `address` for the element, optional `field` for a field,
+and `after` for the value. In a grouped section, each group along the address
+contains another section of the same kind.
+
+Call `netlab.check_failure_over_time(model, proposal)` to check a new proposal
+in NetLab-Sim before saving. A provisional check uses zero for a blank
+`spf_delay`. After filling in the delay in the draft, prepare and check the
+proposal again, then save the checked edits and run the named question. An
+existing matching question opens with its own timings and needs no check.
 
 The proposal lists the timing facts in the model's time unit, including
 router defaults and the selected horizon. Change timers in the model YAML.
