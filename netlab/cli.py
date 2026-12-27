@@ -1160,7 +1160,7 @@ def _parser() -> _Parser:
         "--jobs", type=int, default=1, help="Records to read at once (default: 1)"
     )
 
-    ui = command("ui", _cmd_ui, "Open the workspace in a browser")
+    ui = command("ui", _cmd_ui, "Open models and saved results in the local workspace")
     ui.add_argument(
         "project", type=Path, nargs="?", help="Project folder or a single file"
     )

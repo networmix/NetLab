@@ -48,8 +48,8 @@ install `'netlab[sim]'` instead, which adds the simulator NetLab-Sim.
 ipSpace's `networklab` also installs a command called `netlab`. If you use
 both, keep them in separate environments.
 
-To look at the example on this page without typing it in, run `netlab ui`, which
-opens the local workspace with the same three designs. The
+Run `netlab ui` to open the Shared duct study in your browser and compare its
+three designs. The
 [workspace guide](https://github.com/networmix/NetLab/blob/v0.12.0/ui/README.md#install-and-open)
 explains how to open a project of your own.
 

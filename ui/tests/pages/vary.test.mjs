@@ -1,0 +1,107 @@
+// Values that differ between runs. NetLab reads every text, so that a comparison made on the page also runs.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Draft } from "../../../netlab_ui/static/editing/draft.js";
+import { addOption, addSeeds, axesOf, choose, compareWith, fix, metricsFor, removeAxis, removeOption, renameAxis, renameOption, rowLike, vary } from "../../../netlab_ui/static/editing/vary.js";
+import { studied } from "./netlab.mjs";
+
+const plain = `# two nodes
+network:
+  nodes: {A: {}, B: {}}
+  links: {ab: {ends: [A, B], capacity: 10, delay: 1}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
+demands: {d: {source: A, destination: B, rate: 12}}
+failures: {cut: {links: ab, any: 1}, mix: {modes: [{weight: 1, failures: [{links: ab, any: 1}]}]}}
+questions: {lost: {type: placement, demands: d, failures: cut}}
+`;
+const capacity = ["network", "links", "ab", "capacity"], delay = ["network", "links", "ab", "delay"];
+const rows = async draft => { const said = await studied(draft.text); assert.equal(said.refused, undefined, `${said.refused}\n${draft.text}`); return said.rows; };
+
+test("a list of values gives a run for each", async () => {
+  const draft = new Draft(plain);
+  assert.equal(vary(draft, capacity, 10, { values: [8, 10, 16] }), "capacity");
+  assert.equal(draft.value(capacity), "$capacity");
+  assert.deepEqual(await rows(draft), [{ capacity: 8 }, { capacity: 10 }, { capacity: 16 }]);
+  compareWith(draft, "capacity", 8);
+  renameAxis(draft, axesOf(draft)[0], "wire");
+  assert.deepEqual([draft.value(capacity), draft.value(["study", "baseline"])], ["$wire", { wire: 8 }]);
+  assert.deepEqual((await rows(draft))[2], { wire: 16 });
+  fix(draft, "wire");
+  assert.equal(draft.text, `${plain.replace("capacity: 10", "capacity: 8")}`);
+});
+
+test("variants set several fields, and the first one is the baseline", async () => {
+  const draft = new Draft(plain), name = vary(draft, capacity, 10, { options: ["Now", "Later"] });
+  vary(draft, delay, 1, { axis: name });
+  const [axis] = axesOf(draft);
+  assert.deepEqual([axis.options, axis.vars.length], [["Now", "Later"], 2]);
+  assert.deepEqual(draft.value(["study", "baseline"]), { [name]: "Now" });
+  addOption(draft, axis, "Never", "Now");
+  renameOption(draft, axesOf(draft)[0], "Now", "Today");
+  assert.deepEqual(axesOf(draft)[0].options, ["Today", "Later", "Never"]);
+  assert.deepEqual(await rows(draft), [{ [name]: "Today" }, { [name]: "Later" }, { [name]: "Never" }]);
+  compareWith(draft, name, "Never");
+  removeOption(draft, axesOf(draft)[0], "Never");
+  assert.deepEqual(draft.value(["study", "baseline"]), { [name]: "Today" });
+  removeAxis(draft, name);
+  assert.equal(draft.text, plain);
+});
+
+test("variants and seeds are combined, and every part with a seed takes the list", async () => {
+  const draft = new Draft(plain);
+  assert.equal(addSeeds(new Draft(plain), [1, 2]), false, "nothing takes a seed");
+  draft.put(["questions", "random"], { type: "placement", demands: "d", failures: "mix", iterations: 10, seed: 1 });
+  assert.equal(addSeeds(draft, [1, 2, 3]), true);
+  vary(draft, capacity, 10, { options: ["a", "b"] });
+  assert.equal((await rows(draft)).length, 6);
+  assert.equal(draft.value(["questions", "random", "seed"]), "$seed");
+});
+
+test("the metrics bring the settings that NetLab needs, and take them away again", async () => {
+  const draft = new Draft(plain);
+  vary(draft, capacity, 10, { options: ["a", "b"] });
+  assert.deepEqual(metricsFor(draft), ["bac", "draw_losses", "cost_power", "latency_stretch", "delivered"]);
+  choose(draft, ["bac", "delivered"]);
+  await rows(draft);
+  assert.deepEqual(draft.value(["study", "bw_levels"]), [0.9, 0.95, 0.99, 0.999]);
+  assert.equal(draft.pair(["study", "placement"]), null, "one question fits, and NetLab finds it");
+  draft.put(["questions", "random"], { type: "placement", demands: "d", failures: ["cut", "mix"], iterations: 10, seed: 1 });
+  choose(draft, ["bac", "delivered", "cost_power"]);
+  await rows(draft);
+  assert.equal(draft.value(["study", "placement"]), "lost");
+  choose(draft, []);
+  await rows(draft);
+  assert.deepEqual(Object.keys(draft.value(["study"])), ["vars", "baseline"]);
+});
+
+test("a recipe says up to which step its variants are the same", async () => {
+  const start = plain.replace(/domains:[^]*/, "");
+  const draft = new Draft(`${start}recipe:\n  - augment: {links: [{match: {capacity: 10}, factor: 2}]}\n  - add:\n      ${plain.match(/domains:[^]*/)[0].trim().replaceAll("\n", "\n      ")}\n`);
+  vary(draft, ["demands", "d", "rate"], 12, { options: ["small", "large"] });
+  choose(draft, ["delivered"]);
+  assert.equal(draft.value(["study", "shared_through"]), "augment");
+  await rows(draft);
+  vary(draft, capacity, 10, { axis: axesOf(draft)[0].name });
+  assert.equal(draft.value(["study", "shared_through"]), "start");
+});
+
+test("the variant on the screen stays when the comparisons change", () => {
+  const rows = (...all) => all.map(coordinates => ({ coordinates })), old = { design: "b" };
+  assert.equal(rowLike(rows({ design: "a" }, { design: "b" }), old, 0), 1);
+  assert.equal(rowLike(rows({ design: "a", seed: 1 }, { design: "a", seed: 2 }, { design: "b", seed: 1 }), old, 1), 2, "another comparison came");
+  assert.equal(rowLike(rows({ design: "a" }, { design: "c" }), old, 1), 1, "the variant has another name");
+  assert.equal(rowLike(rows({ shape: "a" }, { shape: "b" }), old, 1), 1, "the comparison has another name");
+  assert.equal(rowLike(rows({ seed: 1 }), old, 1), 0, "the comparison is gone");
+  assert.equal(rowLike([], old, 1), 0);
+});
+
+test("one value for all runs is that of the baseline, also when it is a default of the file", async () => {
+  const start = plain.replace("capacity: 10", "capacity: $wire").replace("rate: 12", "rate: $load"), tail = "study: {vars: {load: [12, 14], design: {Large: {wire: 20}, Small: {}}}, metrics: [delivered], baseline: {";
+  const listed = new Draft(`${start}vars: {wire: 5}\n${tail}load: 14}}\n`), named = new Draft(`${start}vars: {wire: 5}\n${tail}design: Small}}\n`);
+  assert.equal((await rows(listed)).length, 4, "NetLab gives a variant without the variable the default");
+  fix(listed, "load");
+  fix(named, "wire");
+  assert.deepEqual([listed.value(["demands", "d", "rate"]), named.value(capacity)], [14, 5]);
+  assert.equal((await rows(listed)).length, 2);
+  assert.equal((await rows(named)).length, 2);
+});

@@ -75,6 +75,23 @@ def test_run_reader_keeps_one_worker_until_close(monkeypatch):
         reader.case({})
 
 
+def test_run_reader_refuses_an_oversized_request(monkeypatch):
+    subject = Path("study.run.json")
+    reader = inspection.RunReader(closing=Event())
+    monkeypatch.setattr(reader, "_subject", subject)
+    request = reader._request = Mock()
+    monkeypatch.setattr(inspection, "_MAX_COMMAND_BYTES", 32)
+    boundary = {"event": "x" * 20}
+    assert len(inspection._encode(boundary)) == 32
+    assert reader.case(boundary) is request.return_value
+    request.reset_mock()
+    with pytest.raises(WorkspaceError, match="exceeds its 32-byte limit") as error:
+        reader.case({"event": "x" * 21})
+    assert (error.value.code, error.value.status) == ("too_large", 413)
+    assert str(subject) in error.value.message
+    request.assert_not_called()
+
+
 @pytest.mark.parametrize(("selection", "seconds"), [({}, 15), ({"loads": True}, 90)])
 def test_retained_view_timeout_names_record_and_deadline(
     monkeypatch, selection, seconds

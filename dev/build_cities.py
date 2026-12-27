@@ -2,7 +2,7 @@
 
 Reads files of GeoNames (https://download.geonames.org/export/dump/, CC BY 4.0) and
 OurAirports (https://ourairports.com/data/, public domain) and writes
-``netlab_ui/static/next/map/cities.json``:
+``netlab_ui/static/map/cities.json``:
 
     python dev/build_cities.py GEONAMES_FOLDER airports.csv
 
@@ -17,7 +17,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-OUTPUT = Path(__file__).parents[1] / "netlab_ui/static/next/map/cities.json"
+OUTPUT = Path(__file__).parents[1] / "netlab_ui/static/map/cities.json"
 # A part of a city, or a place that is abandoned, historical or destroyed.
 LEFT_OUT = {"PPLX", "PPLH", "PPLQ", "PPLW"}
 City = tuple[str, str, float, float, int]

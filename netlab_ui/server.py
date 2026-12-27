@@ -20,7 +20,6 @@ from select import select
 from typing import Any, Protocol, cast
 
 from ._editor_reply import MAX_VIEW_BYTES, editor_json
-from ._imports import MAX_UPLOAD_BODY
 from ._inspection import MAX_STUDY_BYTES
 from .errors import WorkspaceError
 
@@ -47,8 +46,6 @@ _ASSET_TYPES = {
     ".txt": "text/plain; charset=utf-8",
     ".svg": "image/svg+xml",
 }
-# The address of each document. Everything else keeps its path below /static/.
-_DOCUMENTS = {"index.html": "/", "next/index.html": "/next"}
 _ID = r"[A-Za-z0-9_.~-]+"
 _JOB_PATH = re.compile(rf"/api/v1/jobs/({_ID})/(events|cancel)")
 _JSON_TYPE = re.compile(
@@ -57,11 +54,9 @@ _JSON_TYPE = re.compile(
 _POST_ROUTES = {
     "/api/v1/screens/study": "screen_study",
     "/api/v1/screens/variants": "screen_variants",
-    "/api/v1/screens/case": "screen_case",
     "/api/v1/screens/record": "screen_record",
     "/api/v1/screens/inputs": "screen_inputs",
     "/api/v1/screens/run": "screen_run",
-    "/api/v1/screens/prepare-case": "prepare_case",
     "/api/v1/screens/table": "screen_table",
     "/api/v1/files": "refresh_files",
     "/api/v1/results": "result_files",
@@ -69,37 +64,27 @@ _POST_ROUTES = {
     "/api/v1/inspection/cancel": "cancel_inspection",
     "/api/v1/source": "source",
     "/api/v1/input": "input_revision",
-    "/api/v1/preview": "preview",
     "/api/v1/preview/drawing": "preview_drawing",
     "/api/v1/preview/changes": "preview_changes",
     "/api/v1/preview/over-time": "preview_over_time",
     "/api/v1/preview/over-time/check": "check_over_time",
     "/api/v1/preview/row": "preview_row",
-    "/api/v1/preview/objects": "preview_objects",
-    "/api/v1/preview/facts": "preview_facts",
-    "/api/v1/preview/sites": "preview_sites",
     "/api/v1/preview/routes": "preview_cable_routes",
     "/api/v1/save": "save",
-    "/api/v1/upload": "upload",
     "/api/v1/import-list": "import_list",
     "/api/v1/jobs": "start",
 }
 _EDITOR_ROUTES = {
-    "/api/v1/preview",
     "/api/v1/preview/drawing",
     "/api/v1/preview/changes",
     "/api/v1/preview/over-time",
     "/api/v1/preview/over-time/check",
     "/api/v1/preview/row",
-    "/api/v1/preview/objects",
-    "/api/v1/preview/facts",
-    "/api/v1/preview/sites",
     "/api/v1/preview/routes",
     "/api/v1/save",
     "/api/v1/import-list",
 }
 _INSPECTIONS = {
-    "preview",
     "preview_drawing",
     "preview_cable_routes",
     "preview_over_time",
@@ -117,16 +102,12 @@ class Workspace(Protocol):
     def project_view(self) -> JsonObject: ...
     def screen_study(self, body: object) -> JsonObject: ...
     def screen_table(self, body: object) -> JsonObject: ...
-    def screen_case(
-        self, body: object, *, abandoned: Callable[[], bool]
-    ) -> JsonObject: ...
     def screen_record(
         self, body: object, *, abandoned: Callable[[], bool]
     ) -> JsonObject: ...
     def screen_run(
         self, body: object, *, abandoned: Callable[[], bool]
     ) -> JsonObject: ...
-    def prepare_case(self, body: object) -> JsonObject: ...
     def job_snapshot(
         self, job_id: str, /, *, after: int | None = None, timeout: float = 0
     ) -> JsonObject | None: ...
@@ -139,11 +120,12 @@ def _packaged(directory: Traversable, prefix: str = "") -> Iterator[tuple[str, b
         name = prefix + entry.name
         if entry.is_dir():
             yield from _packaged(entry, f"{name}/")
-        elif (
-            name in _DOCUMENTS
-            or name == "netlab.svg"
-            or PurePosixPath(name).suffix in {".js", ".css", ".json", ".txt"}
-        ):
+        elif name in {"index.html", "netlab.svg"} or PurePosixPath(name).suffix in {
+            ".js",
+            ".css",
+            ".json",
+            ".txt",
+        }:
             yield name, entry.read_bytes()
 
 
@@ -171,7 +153,7 @@ def load_assets() -> Assets:
         "/netlab/fields.json": (_ASSET_TYPES[".json"], language.encode("ascii")),
     }
     for name, content in _packaged(files("netlab_ui").joinpath("static")):
-        route = _DOCUMENTS.get(name, f"/static/{name}")
+        route = "/" if name == "index.html" else f"/static/{name}"
         assets[route] = (_ASSET_TYPES[PurePosixPath(name).suffix], content)
     if "/" not in assets:
         raise FileNotFoundError("NetLab UI index.html is missing from the installation")
@@ -400,7 +382,7 @@ class Handler(BaseHTTPRequestHandler):
             if asset is not None:
                 if self.command == "GET":
                     mime, body = asset
-                    if self.path in _DOCUMENTS.values():
+                    if self.path == "/":
                         nonce = secrets.token_urlsafe(24)
                         self._send(
                             200,
@@ -453,14 +435,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._method("POST")
                 return
             editor = self.path in _EDITOR_ROUTES
-            limit = (
-                MAX_UPLOAD_BODY
-                if action == "upload"
-                else _EDITOR_LIMIT
-                if editor
-                else _BODY_LIMIT
-            )
-            body = self._body(limit, editor=editor)
+            body = self._body(_EDITOR_LIMIT if editor else _BODY_LIMIT, editor=editor)
             if action in _INSPECTIONS:
                 inspections = self.headers.get_all("X-NetLab-Inspection", [])
                 if len(inspections) > 1:
@@ -485,18 +460,9 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, result)
             elif action == "screen_study":
                 self._json(200, workspace.screen_study(body), limit=MAX_STUDY_BYTES)
-            elif action in {"screen_case", "screen_record", "screen_run"}:
+            elif action in {"screen_record", "screen_run"}:
                 inspect = getattr(workspace, action)
                 self._json(200, inspect(body, abandoned=self._client_left))
-            elif action == "prepare_case":
-                try:
-                    workspace.prepare_case(body)
-                except WorkspaceError as error:
-                    if error.status == 400:
-                        raise
-                except OSError:
-                    pass
-                self._json(200, {})
             elif action is not None:
                 self._json(
                     200,

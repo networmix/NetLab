@@ -569,7 +569,7 @@ With `--json` the answer is in `data` of the [reply](#published-records-and-exit
 and CSV text in `data.csv`.
 
 The first request reads and checks each record in full and stores a summary of it in the
-[user's cache](../ui/README.md#open-your-files-and-resume-a-study). Later requests take
+[user's cache](../ui/README.md#reopen-a-saved-study). Later requests take
 the summary if neither the file nor the code of NetLab has changed. `--jobs N` reads up
 to `N` records at once when they have no summary yet, and each process needs memory for
 one open record. The default is 1. A case, and link loads that are not in the record,

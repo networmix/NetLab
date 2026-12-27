@@ -9,17 +9,11 @@ import pytest
 import yaml
 from netlab_model import build_model, read_document
 
+from netlab import topology
 from netlab._geography import EARTH_KM
-from netlab.views import (
-    cable_routes_view,
-    facts,
-    objects,
-    preview_sites,
-    preview_topology_view,
-    questions_view,
-)
-from netlab_ui import _inspection, server
-from netlab_ui._project_files import digest
+from netlab.views import cable_routes_view, questions_view, topology_view
+from netlab_ui import server
+from netlab_ui._drawing import drawing
 from netlab_ui.workspace import open_workspace
 
 _BYPASS = ["bypass", "plane/pod[1]/leaf[1]", "plane/pod[2]/leaf[1]"]
@@ -147,83 +141,50 @@ def _model(text, path):
     return build_model(read_document(text, name=str(path)))
 
 
-def test_draft_preview_and_pages_share_one_checked_binding(project, client):
-    """Condition 17: Preview, its pages and places follow the draft at its revision."""
+def test_draft_drawing_uses_one_checked_binding(project, client):
     path = project / "network.yaml"
     source = client.ok("/source", {"id": client.files()[path.name]})
     draft = {key: source[key] for key in ("id", "revision", "text")}
-    focus = {"kind": "wire", "id": _BYPASS}
-
     document = yaml.safe_load(draft["text"])
     document["network"]["links"]["bypass"].update(capacity=11, via="bypass-path")
     document["physical"]["bypass-path"] = {"ends": ["row[1]", "row[2]"]}
-    edited = {**draft, "text": "# draft\n" + yaml.safe_dump(document, sort_keys=False)}
+    edited = {
+        **draft,
+        "text": "# draft\n"
+        + yaml.safe_dump(document, sort_keys=False)
+        + "#" * (64 * 1024)
+        + "\n",
+    }
 
-    def check_preview(request, capacity):
-        reply = client.ok("/preview", {**request, "focus": focus})
+    def check_drawing(request, capacity):
+        reply = client.ok("/preview/drawing", request)
         model = _model(request["text"], path)
-        sdk = _sdk(preview_topology_view(model, focus=focus))
-        assert {key: reply[key] for key in sdk} == sdk
+        sdk = _sdk(topology_view(topology(model)))
+        assert reply["wires"] == sdk["wires"]
         assert (
             reply["questions"]
             == questions_view(model)
             == [{"name": "probe", "type": "placement"}]
         )
-        assert reply["navigation"]["focus"] == focus
-        (location,) = [item for item in reply["locations"] if item["ref"] == focus]
-        assert location["declaration"]["status"] == "exact"
-        (place,) = location["fields"]["capacity"]["places"]
+        (wire,) = [item for item in reply["wires"] if item["identity"] == _BYPASS]
+        (place,) = wire["fields"]["capacity"]["places"]
         assert place["source"] == str(path)
         assert place["key_path"] == ["network", "links", "bypass", "capacity"]
         text = request["text"].splitlines()[place["line"] - 1]
         assert text[place["column"] - 1 :] == capacity
-        return model, place["line"]
+        return place["line"]
 
-    _, saved_line = check_preview(draft, "10")
-    model, edited_line = check_preview(edited, "11")
-    assert edited_line == saved_line + 1
-
-    # Read each page once. The padded draft also exercises the editor body budget.
-    opened = [preview_sites(model)["sites"][0]["ref"]]
-    padded = {**edited, "text": edited["text"] + "#" * (64 * 1024) + "\n"}
-    options = {"through": {"kind": "physical", "id": "row[1]"}, "limit": 1}
-    assert client.ok("/preview/objects", {**padded, **options}) == _sdk(
-        objects(model, **options)
-    )
-    carrier = {"section": "carriers", "focus": focus}
-    assert client.ok("/preview/facts", {**edited, **carrier}) == _sdk(
-        facts(model, **carrier)
-    )
-    carried = {"section": "carried_wires", "focus": options["through"], "limit": 1}
-    assert client.ok("/preview/facts", {**edited, **carried}) == _sdk(
-        facts(model, **carried)
-    )
-    reply = client.ok("/preview/sites", {**padded, "opened": opened})
-    assert reply == _sdk(preview_sites(model, opened=opened)) and reply["insets"]
-    assert "no demand" in client.refused("/preview/sites", {**edited, "demand": "none"})
-    for route, body in (
-        ("/preview/objects", {**edited, "row_id": "row"}),
-        ("/preview/objects", {**edited, "down": True}),
-        ("/preview/facts", {**edited, "case_index": 0, "section": "carriers"}),
-        ("/preview/facts", edited),
-        ("/preview", {**edited, "scope": None}),
-    ):
-        client.refused(route, body)
-
+    assert check_drawing(edited, "11") == check_drawing(draft, "10") + 1
+    for extra in ({"row_id": "row"}, {"down": True}, {"scope": None}):
+        client.refused("/preview/drawing", {**edited, **extra})
     huge = {**edited, "text": "#" * (2 * 1024 * 1024 + 1)}
-    client.refused("/preview/objects", huge, 413, "too_large")
+    client.refused("/preview/drawing", huge, 413, "too_large")
 
-    # A changed file refuses the old revision on every draft route.
     original = path.read_bytes()
     try:
         path.write_bytes(original + b"\n")
-        for route, options in (
-            ("/preview", {}),
-            ("/preview/objects", {}),
-            ("/preview/facts", {"section": "carriers", "focus": focus}),
-            ("/preview/sites", {}),
-        ):
-            client.refused(route, {**edited, **options}, 409, "conflict")
+        client.refused("/preview/drawing", edited, 409, "conflict")
+        client.refused("/preview/row", edited, 409, "conflict")
     finally:
         path.write_bytes(original)
 
@@ -360,44 +321,21 @@ def test_binding_places_leaves_the_sdk_answer_unchanged(project):
     path = project / "network.yaml"
     data = path.read_bytes()
     model = _model(data.decode("utf-8"), path)
-    focus = {"kind": "wire", "id": _BYPASS}
-    before = _sdk(preview_topology_view(model, focus=focus))
-    checked = {"kind": "model", "source": "/checked/network.yaml"}
-    grant = {"source": {**checked, "sha256": f"sha256:{digest(data)}"}, "libraries": []}
-    bound = _inspection._preview_view(model, grant, {"focus": focus})
-    stale = {**grant, "source": {**checked, "sha256": "sha256:" + "0" * 64}}
-    unchecked = _inspection._preview_view(model, stale, {"focus": focus})
-    assert _sdk(preview_topology_view(model, focus=focus)) == before
+    before = _sdk(topology_view(topology(model)))
+    bound = drawing(model, {str(path): "/checked/network.yaml"})
+    unchecked = drawing(model, {"other.yaml": "/checked/other.yaml"})
+    assert _sdk(topology_view(topology(model))) == before
 
     def sources(view):
         return {
             place["source"]
-            for location in view["locations"]
-            for reading in (location["declaration"], *location["fields"].values())
-            for place in reading["places"]
-        }
-
-    assert sources(before) == {str(path)}
-    assert sources(bound) == {"/checked/network.yaml"}
-    assert sources(unchecked) == set()
-
-    def drawing_sources(view):
-        return {
-            place["source"]
             for kind in ("nodes", "wires", "physical")
-            for item in view["topology"][kind]
+            for item in view[kind]
             for reading in item["fields"].values()
             for part in (reading, reading.get("values_from", {"places": []}))
             for place in part["places"]
         }
 
-    assert drawing_sources(before) == {str(path)}
-    assert drawing_sources(bound) == {"/checked/network.yaml"}
-    assert drawing_sources(unchecked) == set()
-    assert {
-        key: _sdk(bound[key]) for key in before if key not in ("locations", "topology")
-    } == {
-        key: value
-        for key, value in before.items()
-        if key not in ("locations", "topology")
-    }
+    assert sources(before) == {str(path)}
+    assert sources(bound) == {"/checked/network.yaml"}
+    assert sources(unchecked) == set()

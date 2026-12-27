@@ -1,7 +1,6 @@
 """Study says what extra capacity buys, in the words of a real answer."""
 
 import json
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -116,69 +115,3 @@ def test_an_internal_error_is_not_a_wrong_selection(tmp_path, monkeypatch):
     message, code, _, status = reply["error"]
     assert (code, status) == ("failed", 500)
     assert "internal error TypeError" in message
-
-
-def test_the_block_stands_after_the_bottleneck_and_asks_for_the_chosen_pair(
-    tmp_path, client_modules
-):
-    node, modules = client_modules
-    jobs = []
-    for name, capacity, capex in (("now", 10, 100), ("x2", 20, 400), ("x3", 25, 500)):
-        document = yaml.safe_load(LINE)
-        document["network"]["links"]["ab"]["capacity"] = capacity
-        document["components"]["Box"]["capex"] = capex
-        source = tmp_path / f"{name}.yaml"
-        source.write_text(yaml.safe_dump(document))
-        jobs.append(
-            ModelJob(
-                name,
-                source,
-                tmp_path / f"{name}.run.json",
-                workers=1,
-                coordinates={"design": name},
-            )
-        )
-    run_jobs(tuple(jobs))
-    study = ScreenStudy.from_runs(
-        [read_run(job.output) for job in jobs],
-        report=REPORT,
-    )
-    first = {"selection": {"question": "placed"}}
-    later = {**first, "pair": {"before": "x2", "after": "x3"}}
-    steps = {
-        "screen": "study",
-        "state": first,
-        "nextState": later,
-        "answers": {
-            "first": study_view(study, **first),
-            "next": study_view(study, **later),
-        },
-        "parts": {
-            "heads": "h2",
-            "fields": ".capacity-fields",
-            "scales": ".capacity-scales",
-        },
-    }
-    done = subprocess.run(
-        [node, TESTS / "client_screen.mjs", modules],
-        input=json.dumps(steps),
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert done.returncode == 0, done.stderr
-    played = json.loads(done.stdout)
-    heads = played["before"]["heads"]
-    place = heads.index("Bottleneck")
-    assert heads[place + 1] == "What does the extra capacity buy?"
-    # 300 more for 10 Gb/s more, then 100 more for one step of the search.
-    (fields,) = played["before"]["fields"]
-    assert "Added CAPEXonly the equipment that the author priced300" in fields
-    assert "CAPEX per Gb/s of added limit30" in fields
-    (scales,) = played["before"]["scales"]
-    assert "1.0×A, out2.0×A, out" in scales
-    (fields,) = played["after"]["fields"]
-    assert "one grid step" in fields
-    (scales,) = played["after"]["scales"]
-    assert "2.0×A, out2.5×A, out" in scales
-    assert played["requests"][-1]["pair"] == later["pair"]

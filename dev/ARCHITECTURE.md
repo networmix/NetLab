@@ -351,11 +351,12 @@ model.
 
 ## Browser pages
 
-The server of the [local workspace](../ui/README.md) has two pages. `/` is the present
-workspace. `/next` is the one that will replace it, from `netlab_ui/static/next`. Both
-have the same key, requests, limits and content policy, and `transport.js` and `dom.js`
-belong to both. The browser reads the modules as they are, without a build. A number that
-is worth having without a screen comes from NetLab and is not computed there.
+The [local workspace](../ui/README.md) serves one HTML document at `/` and
+the browser loads its modules and styles directly from `netlab_ui/static`. The
+frame uses `transport.js` for authenticated loopback requests and `dom.js` to
+build elements. NetLab computes the values shown by the pages. For each
+distribution series it supplies the weight at each value and the exact
+cumulative share in the direction of the curve.
 
 ### The frame and its pages
 
@@ -392,9 +393,11 @@ nor the status line. So every `await` of a page goes through the visit that the 
 gives to `show`:
 
 ```js
-async function show({ record, case: one }, visit) {
-  if (!await visit(openRecord(app, host, record, visit))) return;
-  const answer = await visit.request("/screens/case", { record, case: one });
+async function show({ record, question, study, case: one }, visit) {
+  const { id } = await visit(app.files.find(record, visit));
+  const answer = await visit.request("/screens/record", {
+    id, view: "failure", question, study, case: one,
+  });
   host.replaceChildren(drawn(answer));
 }
 ```
@@ -483,7 +486,7 @@ object uses it, or its button says what else changes: `changeLabel` and `deleteL
 write such buttons. `names.js` finds the record that each name stands for, `rename.js` and `removal.js`
 use it, `levels.js` groups nodes, links and cables for drawing, and `changes.js`,
 `additions.js`, `copies.js` and `routes.js` have the single changes. The tests in
-`ui/tests/next` make each edit in every example and compare the models before and after it
+`ui/tests/pages` make each edit in every example and compare the models before and after it
 with `netlab_model.changes`.
 
 `pages/model/` puts these edits on the screen. The names, units and choices of the fields

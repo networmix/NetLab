@@ -32,7 +32,6 @@ def _execute(
     build_timeout: float,
     plan_path: Path,
     output_parent: tuple[int, int],
-    submitted_settings: dict[str, frozenset[str]] | None,
     study: ModelJob | None,
     rows_at_once: int,
 ) -> None:
@@ -62,19 +61,6 @@ def _execute(
                     timeout=study.timeout,
                 )
                 for row, job in zip(rows or (), jobs, strict=True)
-            )
-        elif report is not None and submitted_settings is not None:
-            settings = netlab.readings(report)
-            jobs = tuple(
-                replace(
-                    job,
-                    **{
-                        name: value
-                        for name, value in settings.items()
-                        if name not in submitted_settings[job.row]
-                    },
-                )
-                for job in jobs
             )
         publication = ProjectFiles(plan_path.parent)
         directory = publication
@@ -139,7 +125,6 @@ def run_batch(
     build_timeout: float,
     plan_path: Path,
     output_parent: tuple[int, int],
-    submitted_settings: dict[str, frozenset[str]] | None,
     cancel: Event,
     study: ModelJob | None = None,
     *,
@@ -161,7 +146,6 @@ def run_batch(
             build_timeout,
             plan_path,
             output_parent,
-            submitted_settings,
             study,
             rows_at_once,
         ),

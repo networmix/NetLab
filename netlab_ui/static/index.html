@@ -3,32 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>NetLab</title>
   <link rel="icon" type="image/svg+xml" href="/static/netlab.svg">
-  <link rel="stylesheet" href="/static/styles.css">
-  <link rel="stylesheet" href="/static/project.css">
-  <link rel="stylesheet" href="/static/editor.css">
-  <link rel="stylesheet" href="/static/screens.css">
-  <link rel="stylesheet" href="/static/case.css">
-  <script id="netlab-entry" nonce="__NETLAB_STYLE_NONCE__" type="module" src="/static/app.js"></script>
+  <link rel="stylesheet" href="/static/style/base.css">
+  <link rel="stylesheet" href="/static/style/frame.css">
+  <link rel="stylesheet" href="/static/map/map.css">
+  <script id="netlab-entry" nonce="__NETLAB_STYLE_NONCE__" type="module" src="/static/main.js"></script>
 </head>
-<body>
-  <a class="skip-link" href="#workspace-main">Skip to workspace</a>
-  <header class="workspace-header">
-    <div class="workspace-brand">
-      <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
-        <rect x="1" y="1" width="30" height="30" rx="8" fill="currentColor"/>
-        <path d="M8 22V10l16 12V10M8 16h16" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M8 10h.01M8 22h.01M24 10h.01M24 22h.01" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
-      </svg>
-      <span>NetLab</span>
-    </div>
-    <div id="workspace-project" class="workspace-project"></div>
-    <nav id="workspace-nav" class="workspace-nav" aria-label="Workspace"></nav>
-  </header>
-  <main id="workspace-main" class="workspace-main" tabindex="-1"></main>
-  <footer id="workspace-footer" class="workspace-footer">
-    <p id="workspace-status" class="workspace-status" role="status" hidden></p>
-  </footer>
-</body>
+<body></body>
 </html>

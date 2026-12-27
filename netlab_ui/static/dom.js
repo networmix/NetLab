@@ -26,23 +26,6 @@ export function exactText(quantity, showUnit = true) {
   return showUnit && units ? `${amount} ${units}` : amount;
 }
 
-export function issueDetails(issues) {
-  if (!issues?.length) return "";
-  return element("ul", { class: "issue-list" }, ...issues.map(issue => element("li", {},
-    element("p", {}, issue.message),
-    issue.rule ? element("small", { class: "value" }, issue.rule) : "",
-    ...(issue.places ?? []).map(place => {
-      const file = place.file ?? place.source;
-      const location = [file, place.line, place.column].filter(part => part != null).join(":");
-      const key = (place.key_path ?? []).map(step => {
-        if (typeof step !== "object" || step === null) return String(step);
-        if (Object.hasOwn(step, "position")) return `[${step.position}]`;
-        return String(step.value);
-      }).join(" / ");
-      return element("small", { class: "value issue-place" }, [location, key].filter(Boolean).join(" · "));
-    }),
-  )));
-}
 
 // A labelled list of [value, text] options.
 export function chooser(label, focus, options, chosen, onChoose) {

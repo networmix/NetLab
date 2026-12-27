@@ -35,12 +35,6 @@ SCREEN_SECONDS = 300
 _IDLE_READER_MEMORY = 1024**3
 _MAX_COMMAND_BYTES = 64 * 1024
 _TARGETS = 3
-_PREVIEW_PAGES = {
-    "preview_objects": "objects",
-    "preview_facts": "facts",
-    "preview_sites": "preview_sites",
-    "preview_cable_routes": "cable_routes_view",
-}
 
 
 def _encode(value: Any, *, ascii_only: bool = True) -> bytes:
@@ -63,47 +57,6 @@ def _source_names(model: Any, files: Sequence[str]) -> dict[str, str]:
     ):
         return {}
     return {source.name: file for source, file in zip(sources, files, strict=True)}
-
-
-def _preview_source_names(model: Any, provenance: dict) -> dict[str, str]:
-    if provenance["source"]["kind"] != "model":
-        return {}
-    checked = [provenance["source"], *provenance["libraries"]]
-    names = _source_names(model, [grant["source"] for grant in checked])
-    if names and any(
-        f"sha256:{digest(source.data)}" != grant["sha256"]
-        for source, grant in zip(model.sources, checked, strict=True)
-    ):
-        return {}
-    return names
-
-
-def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
-    from netlab_model import Refused, write_model
-
-    from netlab import warnings
-
-    from ._drawing import checked_places, name_sources
-
-    views = import_module("netlab.views")
-    reply = views.preview_topology_view(model, **options)
-    names = _preview_source_names(model, provenance)
-    for location in reply["locations"]:
-        for reading in (location["declaration"], *location["fields"].values()):
-            reading["places"] = checked_places(reading["places"], names)
-            if not reading["places"]:
-                reading["status"] = "unknown"
-    name_sources(reply["topology"], names)
-    try:
-        document_sha256 = (
-            f"sha256:{digest(write_model(model, compact=True).encode('utf-8'))}"
-        )
-    except Refused:
-        document_sha256 = None
-    reply["questions"] = views.questions_view(model)
-    reply["warnings"] = warnings(model)
-    reply["provenance"] = {**provenance, "document_sha256": document_sha256}
-    return reply
 
 
 def _read_run(path: Path) -> Any:
@@ -392,7 +345,7 @@ def _render(operation: str, values: tuple) -> dict:
         return _over_time(*values)
     if operation == "check_over_time":
         return _check_over_time(*values)
-    if operation in ("validate", "preview", "drawing", *_PREVIEW_PAGES):
+    if operation in {"validate", "drawing", "preview_cable_routes"}:
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}
         row = options.pop("row", 0)
@@ -415,15 +368,9 @@ def _render(operation: str, values: tuple) -> dict:
                 **rows,
                 "row": row if rows["rows"] is not None else 0,
             }
-        if operation == "preview":
-            declared = rows["rows"]
-            shown = None if declared is None else declared[row]["name"]
-            return {
-                **_preview_view(model, {**extra[0], "row": shown}, options),
-                **rows,
-            }
-        page = getattr(import_module("netlab.views"), _PREVIEW_PAGES[operation])
-        return page(model, **options)
+        from netlab.views import cable_routes_view
+
+        return cable_routes_view(model, **options)
 
     if operation == "plan":
         from netlab import read_plan

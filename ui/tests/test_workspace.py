@@ -706,16 +706,20 @@ def cases_of(workspace, question):
             "snapshot": study["snapshot"],
             "selection": study["selection"],
             "table": "cases",
+            "include_axes": True,
         }
     )
+    files = {item["name"]: item["id"] for item in workspace.project_view()["inventory"]}
     return {
         row["row"]: {
-            "snapshot": table["snapshot"],
-            "ref": row["case_ref"],
-            "map": False,
+            "id": files[table["case_records"][ref["record_revision"]]],
+            "view": "failure",
+            "question": ref["question"],
+            "study": ref["study_index"],
+            "case": ref["case_index"],
         }
         for row in table["rows"]
-        if not row["healthy"]
+        if not row["healthy"] and (ref := row["case_ref"])
     }
 
 
@@ -741,7 +745,6 @@ def test_batch_keeps_receiving_after_the_old_deadline(monkeypatch, tmp_path):
         30,
         tmp_path / "plan.json",
         (1, 2),
-        None,
         Event(),
         rows_at_once=6,
     ) as updates:
@@ -785,7 +788,6 @@ def test_batch_stop_reaches_a_live_controller_and_skips_an_exited_one(
         30,
         tmp_path / "plan.json",
         parent,
-        None,
         cancel,
     ) as updates:
         process = spawn.process
@@ -830,9 +832,7 @@ def test_the_previous_answer_stays_at_its_link_after_an_attempt(
         source = workspace.source({"id": entry["id"]})
         row = {key: source[key] for key in ("id", "revision")}
         row["questions"] = ["duct-cut"]
-        first = _finished(
-            workspace, workspace.start({"rows": [{**row, "name": "earlier"}]})
-        )
+        first = _finished(workspace, workspace.start({"model": row}))
         assert first["status"] == "completed", first
         (old,) = workspace.project_view()["rows"]
         artifact = Path(first["location"]) / "1.run.json"
@@ -846,8 +846,12 @@ def test_the_previous_answer_stays_at_its_link_after_an_attempt(
                 ),
             }
         )
+        prior_study = answered(
+            workspace, "study", {"selection": {"question": "duct-cut"}}
+        )
+        prior_table = {k: prior_study[k] for k in ("snapshot", "selection")}
         (prior,) = cases_of(workspace, "duct-cut").values()
-        assert workspace.screen_case(prior)["statement"]["lost"]["exact"] == "80/1"
+        assert workspace.screen_record(prior)["row"]["after"]["lost"] == 80
 
         run_batch = service.run_batch
 
@@ -880,36 +884,26 @@ def test_the_previous_answer_stays_at_its_link_after_an_attempt(
                 fault.setattr(service, "run_batch", fail_after_publication)
             finished = _finished(
                 workspace,
-                workspace.start(
-                    {
-                        "rows": [
-                            {
-                                **row,
-                                "revision": saved["revision"],
-                                "name": "new attempt",
-                            }
-                        ]
-                    }
-                ),
+                workspace.start({"model": {**row, "revision": saved["revision"]}}),
             )
         expected_status = outcome if outcome in ("completed", "cancelled") else "failed"
         assert finished["status"] == expected_status
         (attempt,) = finished["rows"]
-        assert attempt["name"] == "new attempt"
+        assert attempt["name"] == "shared"
         published = outcome in ("published-then-failed", "completed")
         rows = workspace.project_view()["rows"]
         assert [row["id"] for row in rows] == ([attempt["id"]] if published else [])
         if published:
             (case,) = cases_of(workspace, "duct-cut").values()
-            assert workspace.screen_case(case)["statement"]["lost"]["exact"] == "0/1"
+            assert workspace.screen_record(case)["row"]["after"]["lost"] == 0
         # The answer before the attempt stays at its own link.
         if outcome == "worker-failed":
             with pytest.raises(WorkspaceError) as error:
-                workspace.screen_case(prior)
+                workspace.screen_table(prior_table)
             assert (error.value.code, error.value.status) == ("conflict", 409)
             artifact.write_bytes(original)
         else:
-            assert workspace.screen_case(prior)["statement"]["lost"]["exact"] == "80/1"
+            assert workspace.screen_record(prior)["row"]["after"]["lost"] == 80
     finally:
         workspace.close()
 
@@ -941,144 +935,75 @@ def test_runs_of_one_name_show_their_files(tmp_path):
         workspace.close()
 
 
-def test_preview_draft_locations_and_checked_provenance(tmp_path):
+def test_draft_drawing_tracks_places_and_job_provenance(tmp_path):
     make_example("shared", tmp_path)
     path = tmp_path / "shared.yaml"
-    original_bytes = path.read_bytes()
-    workspace = open_workspace(tmp_path)
-    try:
+    original = path.read_bytes()
+    with closing(open_workspace(tmp_path)) as workspace:
         entry = next(
-            f for f in workspace.project_view()["files"] if f["name"] == path.name
+            item
+            for item in workspace.project_view()["files"]
+            if item["name"] == path.name
         )
         source = workspace.source({"id": entry["id"]})
         draft = {key: source[key] for key in ("id", "revision", "text")}
-        reference = {"kind": "wire", "id": ["b", "DC1", "PoP2"]}
 
-        base = workspace.preview(draft)
-        counts = {"physical": 10, "nodes": 4, "wires": 4, "demands": 1}
-        assert base["navigation"] == {
-            "mode": "full",
-            "focus": None,
-            "focus_details": {},
-            "counts": counts,
-            "omitted": dict.fromkeys(counts, 0),
-            "effects": None,
-            "attributes": {
-                "role": {"available": 0, "total": 4},
-                "tier": {"available": 0, "total": 4},
-                "geo_location": {"available": 0, "total": 10},
-                "rejected": [],
-            },
-            "delay_deferred": False,
+        def wire(view):
+            return next(
+                item
+                for item in view["wires"]
+                if item["identity"] == ["b", "DC1", "PoP2"]
+            )
+
+        base = wire(workspace.preview_drawing(draft))
+        assert base["carriers"] == [{"address": "south-route", "circuits": None}]
+        (place,) = base["fields"]["via"]["places"]
+        assert place == {
+            "source": str(path),
+            "line": 22,
+            "column": 70,
+            "key_path": ["network", "links", "b", "via"],
         }
-        assert base["questions"] == [
-            {"name": "duct-cut", "type": "placement"},
-            {"name": "single-link", "type": "placement"},
-        ]
-        location = next(loc for loc in base["locations"] if loc["ref"] == reference)
-        assert location["fields"]["via"] == {
-            "status": "exact",
-            "places": [
-                {
-                    "source": str(path),
-                    "line": 22,
-                    "column": 70,
-                    "key_path": ["network", "links", "b", "via"],
-                }
-            ],
-        }
-        assert location["declaration"]["status"] == "exact"
-        assert location["declaration"]["places"][0]["key_path"] == [
-            "network",
-            "links",
-            "b",
-        ]
-        wire = next(
-            w for w in base["topology"]["wires"] if w["identity"] == reference["id"]
+        edited = (
+            draft["text"]
+            .replace("south-via: south-route", "south-via: bypass")
+            .replace("link-capacity: 100", "link-capacity: 90")
         )
-        assert wire["carriers"] == [{"address": "south-route", "circuits": None}]
-        assert [d["capacity"]["exact"] for d in wire["directions"]] == [
-            "100/1",
-            "100/1",
+        request = {**draft, "text": edited}
+        accepted = wire(workspace.preview_drawing(request))
+        assert accepted["carriers"] == [{"address": "bypass", "circuits": None}]
+        assert [side["capacity"]["exact"] for side in accepted["directions"]] == [
+            "90/1",
+            "90/1",
         ]
-
-        edited = draft["text"].replace("south-via: south-route", "south-via: bypass")
-        rerouted = workspace.preview({**draft, "text": edited})
-        assert rerouted["navigation"] == base["navigation"]
-        wire = next(
-            w for w in rerouted["topology"]["wires"] if w["identity"] == reference["id"]
-        )
-        assert wire["carriers"] == [{"address": "bypass", "circuits": None}]
-        assert [d["capacity"]["exact"] for d in wire["directions"]] == [
-            "100/1",
-            "100/1",
-        ]
-
-        invalid = {**draft, "text": edited + "invalid: [}\n"}
         with pytest.raises(WorkspaceError) as error:
-            workspace.preview(invalid)
-        assert (error.value.code, error.value.status) == ("invalid", 400)
+            workspace.preview_drawing({**request, "text": edited + "invalid: [}\n"})
+        assert error.value.code == "invalid"
         assert any(
             place["source"] == str(path)
             and (place["line"], place["column"]) == (35, 11)
             for issue in error.value.issues
             for place in issue["places"]
         )
-        assert path.read_bytes() == original_bytes
+        assert path.read_bytes() == original
         assert workspace.project_view()["job"] is None
 
-        edited = edited.replace("link-capacity: 100", "link-capacity: 90")
-        request = {**draft, "text": edited}
-        accepted = workspace.preview(request)
-        wire = next(
-            w for w in accepted["topology"]["wires"] if w["identity"] == reference["id"]
-        )
-        assert wire["carriers"] == [{"address": "bypass", "circuits": None}]
-        assert [d["capacity"]["exact"] for d in wire["directions"]] == ["90/1", "90/1"]
-        provenance = accepted["provenance"]
-        draft_sha256 = f"sha256:{sha256(edited.encode('utf-8')).hexdigest()}"
-        assert provenance["source"] == {
-            "id": source["id"],
-            "kind": "model",
-            "source": str(path),
-            "revision": source["revision"],
-            "sha256": draft_sha256,
-        }
-        assert all(
-            provenance[group] == [] for group in ("inputs", "libraries", "results")
-        )
-        assert provenance["document_sha256"] != base["provenance"]["document_sha256"]
-
         saved = workspace.save(request)
-        assert saved["sha256"] == draft_sha256
-        assert saved["revision"] != source["revision"]
+        assert saved["sha256"] == f"sha256:{sha256(edited.encode()).hexdigest()}"
         with pytest.raises(WorkspaceError) as error:
-            workspace.preview(request)
-        assert (error.value.code, error.value.status) == ("conflict", 409)
-
+            workspace.preview_drawing(request)
+        assert error.value.code == "conflict"
         row = {key: saved[key] for key in ("id", "revision")}
-        job = workspace.start(
-            {"rows": [{**row, "name": "edited", "questions": ["duct-cut"]}]}
+        finished = _finished(
+            workspace, workspace.start({"model": {**row, "questions": ["duct-cut"]}})
         )
-        finished = _finished(workspace, job)
         assert finished["status"] == "completed", finished["reason"]
         record = netlab.read_run(Path(finished["location"]) / "1.run.json").provenance
         assert list(record["input_files"]) == [
-            {"kind": "model", "path": str(path), "sha256": draft_sha256}
+            {"kind": "model", "path": str(path), "sha256": saved["sha256"]}
         ]
-        assert record["model"]["sha256"] == provenance["document_sha256"]
-        assert record["model"]["view_digest"] != provenance["document_sha256"]
-
-        lower_offer = edited.replace("rate: 80", "rate: 70")
-        newer = workspace.preview({**row, "text": lower_offer})
-        assert newer["topology"] == accepted["topology"]
-        assert newer["navigation"] == accepted["navigation"]
-        assert newer["provenance"]["source"]["sha256"] != draft_sha256
-        prepared = build_model(read_document(lower_offer, name=str(path)))
+        prepared = build_model(read_document(edited, name=str(path)))
         assert view_digest(prepared) == record["model"]["view_digest"]
-        assert newer["provenance"]["document_sha256"] != record["model"]["sha256"]
-    finally:
-        workspace.close()
 
 
 def test_a_draft_is_drawn_before_and_after_it_has_a_file(tmp_path):
@@ -1399,67 +1324,38 @@ def test_preview_binds_library_places_to_checked_source(tmp_path):
         }
         source_key = {key: source[key] for key in ("id", "revision")}
         draft = {**source_key, "text": text}
-        result = workspace.preview({**draft, **grants})
-        location = next(
-            loc
-            for loc in result["locations"]
-            if loc["ref"]["id"] == ["b", "DC1", "PoP2"]
-        )
-        assert location["fields"]["via"]["places"][0]["source"] == str(path)
-        assert location["fields"]["capacity"] == {
-            "status": "shared",
-            "places": [
-                {
-                    "source": str(library),
-                    "line": 1,
-                    "column": 36,
-                    "key_path": ["blueprints", "duct-wire", "capacity"],
-                }
-            ],
-        }
-        reversed_grants = {role: selection[::-1] for role, selection in grants.items()}
-        reversed_result = workspace.preview({**draft, **reversed_grants})
-        assert result["topology"] == reversed_result["topology"]
-        assert _drawn_from(result["topology"]) == {str(path), str(library)}
-        for given in (grants, reversed_grants):
+        reflected = []
+        for given in (
+            grants,
+            {role: selection[::-1] for role, selection in grants.items()},
+        ):
             view = workspace.preview_drawing({**draft, **given})
             assert view["source"] == str(path)
             assert _drawn_from(view) == {str(path), str(library)}
-        assert result["locations"] == reversed_result["locations"]
-        for role, files in order.items():
-            expected = [
-                {
-                    **grant,
-                    "source": str(file),
-                    "sha256": f"sha256:{sha256(file.read_bytes()).hexdigest()}",
-                }
-                for grant, file in zip(grants[role], files, strict=True)
-            ]
-            assert result["provenance"][role] == expected
-            assert reversed_result["provenance"][role] == expected[::-1]
-        assert "netlab-input-" not in dumps(result)
+            wire = next(
+                item
+                for item in view["wires"]
+                if item["identity"] == ["b", "DC1", "PoP2"]
+            )
+            assert wire["fields"]["via"]["places"][0]["source"] == str(path)
+            assert wire["fields"]["capacity"]["places"][0]["source"] == str(library)
+            reflected.append(view)
+        assert reflected[0] == reflected[1]
+        assert "netlab-input-" not in dumps(reflected[0])
         with pytest.raises(WorkspaceError) as error:
-            workspace.preview({**draft, **grants, "results": [grants["libraries"][1]]})
+            workspace.preview_drawing(
+                {**draft, **grants, "results": [grants["libraries"][1]]}
+            )
         assert error.value.code == "invalid"
 
         finished = _finished(
             workspace,
             workspace.start(
-                {
-                    "rows": [
-                        {
-                            **source_key,
-                            **grants,
-                            "name": "checked",
-                            "questions": ["duct-cut"],
-                        }
-                    ]
-                }
+                {"model": {**source_key, **grants, "questions": ["duct-cut"]}}
             ),
         )
         assert finished["status"] == "completed"
         recorded = netlab.read_run(Path(finished["location"]) / "1.run.json").provenance
-        assert recorded["model"]["sha256"] == result["provenance"]["document_sha256"]
         assert [
             (fact["kind"], fact["path"], fact.get("input"))
             for fact in recorded["input_files"]
@@ -1496,75 +1392,38 @@ def test_preview_recipe_grants_and_worker_rechecks_used_bytes(tmp_path, monkeypa
         inspect = service.inspect
 
         def substitute_after_grant(operation, *args, **kwargs):
-            if operation == "preview":
+            if operation == "drawing":
                 geography.write_bytes(original.replace(b"length: 100", b"length: 120"))
             return inspect(operation, *args, **kwargs)
 
         with monkeypatch.context() as change:
             change.setattr(service, "inspect", substitute_after_grant)
             with pytest.raises(WorkspaceError) as error:
-                workspace.preview(request)
+                workspace.preview_drawing(request)
         assert (error.value.code, error.value.status) == ("invalid", 400)
         assert any(issue["rule"] == "input-changed" for issue in error.value.issues)
         geography.write_bytes(original)
 
-        accepted = workspace.preview(request)
-        evidence = accepted["provenance"]
-        assert evidence["source"]["kind"] == "recipe"
-        assert (
-            evidence["source"]["sha256"]
-            == f"sha256:{sha256(recipe.read_bytes()).hexdigest()}"
-        )
-        assert evidence["libraries"] == evidence["results"] == []
-        assert evidence["inputs"] == [
-            {
-                **grant,
-                "source": str(file),
-                "sha256": f"sha256:{sha256(file.read_bytes()).hexdigest()}",
-            }
-            for grant, file in zip(selected, files, strict=True)
-        ]
-        assert accepted["navigation"]["counts"] == {
-            "physical": 3,
-            "nodes": 2,
-            "wires": 1,
-            "demands": 1,
-        }
-        for location in accepted["locations"]:
-            for reading in (location["declaration"], *location["fields"].values()):
-                assert reading == {"status": "unknown", "places": []}
-
+        accepted = workspace.preview_drawing(request)
+        assert [node["address"] for node in accepted["nodes"]] == ["a", "b"]
         finished = _finished(
-            workspace,
-            workspace.start(
-                {
-                    "rows": [
-                        {
-                            **source_key,
-                            "inputs": selected,
-                            "name": "metro",
-                            "questions": ["latency"],
-                        }
-                    ]
-                }
-            ),
+            workspace, workspace.start({"study": {**source_key, "inputs": selected}})
         )
         assert finished["status"] == "completed"
         run = netlab.read_run(Path(finished["location"]) / "1.run.json")
         recorded = run.provenance
-        assert recorded["model"]["sha256"] == evidence["document_sha256"]
         assert list(recorded["input_files"]) == [
             {
                 "kind": "study",
                 "path": str(recipe),
-                "sha256": evidence["source"]["sha256"],
+                "sha256": f"sha256:{sha256(recipe.read_bytes()).hexdigest()}",
             },
         ]
         assert list(run.build["input_files"]) == [
             {
                 "kind": "step",
                 "path": str(geography),
-                "sha256": evidence["inputs"][1]["sha256"],
+                "sha256": f"sha256:{sha256(original).hexdigest()}",
                 "written_path": geography.name,
                 "step": 0,
                 "parameter": "file",
@@ -1574,7 +1433,7 @@ def test_preview_recipe_grants_and_worker_rechecks_used_bytes(tmp_path, monkeypa
         workspace.close()
 
 
-def test_timed_report_preserves_fractional_capture_and_delivery(tmp_path):
+def test_timed_model_preserves_fractional_capture_and_delivery(tmp_path):
     example = make_example("timed", tmp_path)
     (source,) = example.inputs
     two = source.read_text(encoding="utf-8")
@@ -1585,35 +1444,21 @@ def test_timed_report_preserves_fractional_capture_and_delivery(tmp_path):
     workspace = open_workspace(tmp_path)
     try:
         files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
-        rows = []
-        for name, file_name in (("two", source.name), ("one", "one.yaml")):
-            selected = workspace.source({"id": files[file_name]})
-            rows.append(
-                {
-                    "id": selected["id"],
-                    "revision": selected["revision"],
-                    "name": name,
-                    "questions": ["/timed"],
-                    "coordinates": {"repair": {"type": "str", "value": name}},
-                }
-            )
         capture = {
             "delivery": True,
             "tables_at": [{"type": "fraction", "value": "1/2"}],
         }
-        report = {
-            "metrics": ["time_metrics"],
-            "loss_over_time": "timed",
-            "axis": "repair",
-            "baseline": {"type": "str", "value": "two"},
-            "time_outputs": capture,
-        }
-        finished = _finished(
-            workspace, workspace.start({"rows": rows, "report": report})
-        )
-        assert finished["status"] == "completed", finished["reason"]
-        for index, loss in ((1, Fraction(4)), (2, Fraction(2))):
-            record = Path(finished["location"]) / f"{index}.run.json"
+        for file_name, loss in ((source.name, Fraction(4)), ("one.yaml", Fraction(2))):
+            selected = workspace.source({"id": files[file_name]})
+            request = {
+                "id": selected["id"],
+                "revision": selected["revision"],
+                "questions": ["/timed"],
+                "settings": {"time_outputs": capture},
+            }
+            finished = _finished(workspace, workspace.start({"model": request}))
+            assert finished["status"] == "completed", finished["reason"]
+            record = Path(finished["location"]) / "1.run.json"
             outcome = netlab.read_run(record)["timed"]
             timeline = netlab.views.timeline_view(outcome, 0, 0)
             assert Fraction(timeline["lost"]["exact"]) == loss
@@ -1638,9 +1483,9 @@ def test_auxiliary_revision_requires_explicit_selection_and_current_bytes(tmp_pa
         assert workspace.input_revision({"id": step["id"]}) == selected
         body = {key: source[key] for key in ("id", "text", "revision")}
         with pytest.raises(WorkspaceError):
-            workspace.preview({**body, "inputs": [step["id"]]})
+            workspace.preview_drawing({**body, "inputs": [step["id"]]})
         dependency.write_text("a,c\n", encoding="utf-8")
-        for action in (workspace.preview, workspace.save):
+        for action in (workspace.preview_drawing, workspace.save):
             with pytest.raises(WorkspaceError) as error:
                 action({**body, "inputs": [selected]})
             assert (error.value.code, error.value.status) == ("conflict", 409)
@@ -1656,18 +1501,15 @@ def test_auxiliary_revision_requires_explicit_selection_and_current_bytes(tmp_pa
         with pytest.raises(WorkspaceError) as error:
             workspace.start(
                 {
-                    "rows": [
-                        {
-                            "id": model["id"],
-                            "name": "a",
-                            "revision": source["revision"],
-                            "inputs": [selected],
-                        }
-                    ],
+                    "model": {
+                        "id": model["id"],
+                        "revision": source["revision"],
+                        "inputs": [selected],
+                    },
                 }
             )
         assert error.value.code == "conflict"
-        assert error.value.issues == []
+        assert error.value.issues[0]["rule"] == "input-changed"
         assert workspace.source({"id": model["id"]}) == source
         assert workspace.project_view()["job"] is None
     finally:
@@ -1718,7 +1560,7 @@ def test_editor_conflict_names_all_selected_dependency_roles(
         groups = roles.split()
         request = {**draft, **dict.fromkeys(groups, [selected])}
         assert [
-            node["address"] for node in workspace.preview(request)["topology"]["nodes"]
+            node["address"] for node in workspace.preview_drawing(request)["nodes"]
         ] == ["draft"]
         dependency.write_text("# Changed\n{}\n", encoding="utf-8")
         expected = [
@@ -1727,7 +1569,7 @@ def test_editor_conflict_names_all_selected_dependency_roles(
                 "message": f"The file 'parts/dependency.yaml' changed in {selection_message}",
             }
         ]
-        for operation in (workspace.preview, workspace.save):
+        for operation in (workspace.preview_drawing, workspace.save):
             with pytest.raises(WorkspaceError) as error:
                 operation(request)
             conflict = error.value
@@ -1743,7 +1585,7 @@ def test_editor_conflict_names_all_selected_dependency_roles(
                     "changed in the", "has different selected revisions in the", 1
                 ),
             }
-            for operation in (workspace.preview, workspace.save):
+            for operation in (workspace.preview_drawing, workspace.save):
                 with pytest.raises(WorkspaceError) as error:
                     operation({**request, groups[0]: [updated]})
                 assert (error.value.code, error.value.status) == ("conflict", 409)
@@ -1754,11 +1596,11 @@ def test_editor_conflict_names_all_selected_dependency_roles(
                 assert error.value.issues == [conflicting]
         fresh = {**draft, **dict.fromkeys(groups, [updated])}
         assert [
-            node["address"] for node in workspace.preview(fresh)["topology"]["nodes"]
+            node["address"] for node in workspace.preview_drawing(fresh)["nodes"]
         ] == ["draft"]
         assert model.read_text() == source["text"]
         model.write_text("# Changed\nnetwork: {}\n", encoding="utf-8")
-        for operation in (workspace.preview, workspace.save):
+        for operation in (workspace.preview_drawing, workspace.save):
             with pytest.raises(WorkspaceError) as error:
                 operation(fresh)
             assert (error.value.code, error.value.status) == ("conflict", 409)
@@ -1770,12 +1612,11 @@ def test_editor_conflict_names_all_selected_dependency_roles(
 @pytest.mark.parametrize(
     "invalid",
     [
-        {"timeout": 0},
         {"settings": {"outputs": {"loads": 1}}},
         {"settings": {"time_outputs": {"delivery": 1, "tables_at": []}}},
     ],
 )
-def test_bad_row_settings_do_not_stop_valid_row(tmp_path, invalid):
+def test_bad_model_settings_do_not_stop_the_next_launch(tmp_path, invalid):
     make_example("shared", tmp_path)
     workspace = open_workspace(tmp_path)
     try:
@@ -1786,21 +1627,22 @@ def test_bad_row_settings_do_not_stop_valid_row(tmp_path, invalid):
         )
         source = workspace.source({"id": entry["id"]})
         selection = {key: source[key] for key in ("id", "revision")}
-        valid = {**selection, "name": "valid", "questions": ["/duct-cut"]}
-        invalid_row = {**valid, "name": "invalid", **invalid}
-        finished = _finished(workspace, workspace.start({"rows": [valid, invalid_row]}))
-        assert finished["status"] == "completed", finished["reason"]
-        rows = workspace.project_view()["rows"]
-        assert [(row["name"], row["status"]) for row in rows] == [
-            ("valid", "completed"),
-            ("invalid", "refused"),
-        ]
+        model = {**selection, "questions": ["/duct-cut"]}
         request = {"selection": {"question": "duct-cut"}}
-        valid, refused = answered(workspace, "study", request)["variants"]
-        assert (valid["key"], valid["issues"]) == ("valid", [])
-        assert refused["key"] == "invalid" and refused["issues"]
-        case = cases_of(workspace, "duct-cut")["valid"]
-        assert workspace.screen_case(case)["statement"]["lost"]["exact"] == "80/1"
+        finished = _finished(
+            workspace, workspace.start({"model": {**model, **invalid}})
+        )
+        assert finished["status"] == "completed", finished["reason"]
+        (row,) = workspace.project_view()["rows"]
+        assert (row["name"], row["status"]) == ("shared", "refused")
+        (refused,) = answered(workspace, "study", request)["variants"]
+        assert refused["key"] == "shared" and refused["issues"]
+        finished = _finished(workspace, workspace.start({"model": model}))
+        assert finished["status"] == "completed", finished["reason"]
+        (valid,) = answered(workspace, "study", request)["variants"]
+        assert (valid["key"], valid["issues"]) == ("shared", [])
+        case = cases_of(workspace, "duct-cut")["shared"]
+        assert workspace.screen_record(case)["row"]["after"]["lost"] == 80
     finally:
         workspace.close()
 
@@ -1808,10 +1650,11 @@ def test_bad_row_settings_do_not_stop_valid_row(tmp_path, invalid):
 @pytest.mark.parametrize(
     "invalid",
     [
+        {"timeout": 0},
         {"timeout": None},
         {"timeout": 61},
         {"timeout": float("inf")},
-        {"build_timeout": 1},
+        {"build_timeout": 31},
         {"settings": {"unknown": True}},
         {"settings": {"outputs": {"unknown": 1}}},
         {
@@ -1824,7 +1667,7 @@ def test_bad_row_settings_do_not_stop_valid_row(tmp_path, invalid):
         },
     ],
 )
-def test_invalid_request_does_not_dispatch_mixed_batch(tmp_path, invalid):
+def test_invalid_request_does_not_dispatch_a_model(tmp_path, invalid):
     (tmp_path / "model.yaml").write_text("network: {}\n", encoding="utf-8")
     workspace = open_workspace(tmp_path)
     try:
@@ -1840,14 +1683,7 @@ def test_invalid_request_does_not_dispatch_mixed_batch(tmp_path, invalid):
         source = workspace.source({"id": entry["id"]})
         selection = {key: source[key] for key in ("id", "revision")}
         with pytest.raises(WorkspaceError) as error:
-            workspace.start(
-                {
-                    "rows": [
-                        {**selection, "name": "valid"},
-                        {**selection, "name": "invalid", **invalid},
-                    ],
-                }
-            )
+            workspace.start({"model": {**selection, **invalid}})
         if invalid == {"timeout": 61}:
             assert "at most 60 seconds" in error.value.message
         assert workspace.project_view()["job"] is None
@@ -1910,10 +1746,9 @@ def test_a_record_replaced_before_it_is_shown_gives_no_answer(tmp_path, monkeypa
         request = {
             "id": entry["id"],
             "revision": source["revision"],
-            "name": "shared",
             "questions": ["/duct-cut"],
         }
-        finished = _finished(workspace, workspace.start({"rows": [request]}))
+        finished = _finished(workspace, workspace.start({"model": request}))
         assert finished["status"] == "completed", finished["reason"]
         (row,) = workspace.project_view()["rows"]
         assert row["content_sha256"] != replacement_run.content_sha256
@@ -2073,10 +1908,10 @@ def test_fresh_demo_answers_and_reopens_from_its_plan(tmp_path, monkeypatch):
         assert [row["name"] for row in project["rows"]] == names
         cases = cases_of(workspace, "duct-cut")
         lost = {
-            name: workspace.screen_case(case)["statement"]["lost"]["exact"]
+            name: workspace.screen_record(case)["row"]["after"]["lost"]
             for name, case in cases.items()
         }
-        assert lost == {"shared": "80/1", "upgraded": "80/1", "rerouted": "0/1"}
+        assert lost == {"shared": 80, "upgraded": 80, "rerouted": 0}
         published = answered(workspace, "study", question)
     finally:
         workspace.close()
@@ -2137,11 +1972,9 @@ def test_the_study_shows_what_was_opened_last(tmp_path):
         row = {key: source[key] for key in ("id", "revision")}
         finished = _finished(
             workspace,
-            workspace.start(
-                {"rows": [{**row, "name": "new", "questions": ["duct-cut"]}]}
-            ),
+            workspace.start({"model": {**row, "questions": ["duct-cut"]}}),
         )
-        assert finished["status"] == "completed" and shown() == ["new"]
+        assert finished["status"] == "completed" and shown() == ["shared"]
         workspace.open_file({"id": files[old.name]})
         assert shown() == ["old"]
         folder = workspace.open_file(
@@ -2155,7 +1988,7 @@ def test_the_study_shows_what_was_opened_last(tmp_path):
         )
         (record,) = [item["id"] for item in folder["files"] if item["kind"] == "run"]
         workspace.open_file({"id": record})
-        assert shown() == ["new"]
+        assert shown() == ["shared"]
     finally:
         workspace.close()
 
@@ -2199,6 +2032,31 @@ def test_a_project_of_one_file_keeps_its_file(tmp_path):
 STUDY = (Path(__file__).parents[2] / "docs/examples/study/inline.yaml").read_text()
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("timeout", 61, "at most 60 seconds"),
+        ("timeout", "60", "finite numeric row deadline"),
+        ("build_timeout", 31, "at most 30 seconds"),
+        ("build_timeout", "30", "at most 30 seconds"),
+    ],
+)
+def test_study_rejects_an_invalid_deadline_before_dispatch(
+    tmp_path, field, value, message
+):
+    path = tmp_path / "study.yaml"
+    path.write_text(STUDY)
+    with closing(open_workspace(tmp_path)) as workspace:
+        (file,) = workspace.project_view()["files"]
+        source = workspace.source({"id": file["id"]})
+        selection = {name: source[name] for name in ("id", "revision")}
+        with pytest.raises(WorkspaceError, match=message) as error:
+            workspace.start({"study": {**selection, field: value}})
+        assert (error.value.status, error.value.code) == (400, "invalid")
+        assert workspace.project_view()["job"] is None
+        assert list(tmp_path.iterdir()) == [path]
+
+
 def test_study_file_previews_saves_and_runs_every_row(tmp_path):
     (tmp_path / "inline.yaml").write_text(STUDY)
     workspace = open_workspace(tmp_path)
@@ -2210,21 +2068,20 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
         assert workspace.input_revision({"id": file["id"]}) == selected
         assert workspace.input_revision({"id": file["id"], "study": True})["study"]
         draft = {**selected, "text": source["text"]}
-        first, last = workspace.preview(draft), workspace.preview({**draft, "row": 3})
+        first, last = (
+            workspace.preview_drawing(draft),
+            workspace.preview_drawing({**draft, "row": 3}),
+        )
         assert first["rows"] == last["rows"]
         assert first["rows"][3] == {
             "name": "inline-4",
             "label": "rate=15, design=Large",
             "coordinates": {"rate": 15, "design": "Large"},
         }
-        assert last["provenance"]["row"] == "inline-4"
-        documents = [item["provenance"]["document_sha256"] for item in (first, last)]
-        assert documents[0] != documents[1]
-        objects = workspace.preview_objects({**draft, "row": 3, "query": "a"})
-        refs = [item["ref"] for item in objects["items"]]
-        assert [ref["id"] for ref in refs if ref["kind"] == "node"] == ["A"]
+        assert (first["row"], last["row"]) == (0, 3)
+        assert [item["address"] for item in last["nodes"]] == ["A", "B"]
         with pytest.raises(WorkspaceError, match="no such row"):
-            workspace.preview({**draft, "row": 4})
+            workspace.preview_drawing({**draft, "row": 4})
 
         saved = workspace.save({**draft, "text": STUDY + "# Reviewed\n"})
         assert saved["study"]
@@ -2254,7 +2111,6 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
             row["name"] for row in first["rows"]
         ]
         record = netlab.read_run(Path(finished["location"]) / "4.run.json").provenance
-        assert record["model"]["sha256"] == documents[1]
         (evidence,) = record["input_files"]
         assert (evidence["kind"], evidence["sha256"]) == ("study", saved["sha256"])
     finally:

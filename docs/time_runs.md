@@ -14,7 +14,7 @@ The [outage example](../tests/data/models/timed_outage.yaml) sends 2 Gb/s over a
 that is down from 1 s to 3 s. Run it from the root of the repository:
 
 ```bash
-netlab run tests/data/models/timed_outage.yaml --question timed --output-dir build/time
+netlab run --loads tests/data/models/timed_outage.yaml --question timed --output-dir build/time
 ```
 
 ```text
@@ -264,10 +264,10 @@ limit of 16 MiB, the command says that the places are unknown. With `--loads`, e
 model that you run needs a `loss_over_time` question. With `--json` the places are in
 the `summary` of the question.
 
-`netlab ui RECORD` opens the same run on the Case screen. Its time axis shows when
-traffic was lost, and choosing an interval shows the network and its loads in that part
-of the window. A record without `--loads` has the lost volume and the events there, but
-not the loss over time.
+Open the record with `netlab ui RECORD`. In Results, open the time question and choose a
+run to see its loss and events. Select an interval in Run and open Case to see the
+network at a moment in that interval. The lost volume and events come with the standard
+time answer. Use `--loads` or set the corresponding outputs to see how traffic changes.
 
 The delivery has a row for each demand in each interval between two changes of the
 traffic. With many demands and changes, such as a full mesh whose rates change every
@@ -323,7 +323,7 @@ which together fill the covered window. A traffic of zero is a reading like any 
 `utilization` divides the traffic by the capacity that the failures leave. If that is
 zero, there is no utilization, and `reason` is `zero_capacity`. A full link does not by
 itself show that traffic was lost. The capacity here is the physical one, which a hard
-drain or a drop does not reduce. The Case screen shows such a direction as closed to
+drain or a drop does not reduce. Case shows such a direction as closed to
 traffic, as a placement does, with the physical capacity beside it.
 
 `loop_intervals` lists when traffic was lost to a forwarding loop, and a reading in such
@@ -447,20 +447,13 @@ limits 0 5400
 windows 5400 86400
 ```
 
-### Work on the Case screen
+### Follow work on the Run screen
 
-The Case screen draws the work under the lost traffic, on the same time axis. A plan has
-one line with the number of elements that are drained or down at once and what most of
-its tasks wait for. It opens into a line for each element, which names what waits, the
-limit that holds it and how much of the limit is used. For a gate it gives the loss, the
-utilization or the delay that the gate expected with the work. This is a forecast, and
-the run itself may lose nothing. If a gate was asked several times in a row, it has one
-label, and each wait shows its own forecast on hover.
-
-The axis draws a long stretch shorter, and hatches it, if the record shows no loss,
-failure, unhealthy or drained element and no work in it. A record without the delivery
-over time does not say when traffic was lost, so a hatched stretch can then contain
-losses.
+The [Run screen](../ui/README.md#follow-a-run-over-time) lists maintenance for the
+whole run. Read the work table for the affected elements, their status, their phases
+and what each task waited for. The loss graph above it selects an interval of traffic
+and events. For the gate's forecast of loss, utilization or delay, read the gate's
+recorded readings.
 
 ## Ask whether the work ends in time
 
@@ -544,12 +537,9 @@ under `campaigns` and `values`. If a campaign works on a target several times, i
 in `TimeRun.tasks` has the phases of every time, and `interrupted` has the instants at
 which a failure ended the work.
 
-The Case screen draws the campaign on the time axis. One line has its stages, with the
-unhealthy time above them. It opens to the affected targets, with their health and all
-the work of the campaign on them. Another line has the share of the targets with each
-value. The first three values have a colour each, and later ones share a grey. Work of a
-plan without phases is outlined, because the element stays in service. Work that a
-failure ended has a red edge. Point at a part to read its value and count.
+Use Run to relate the interval's events to traffic loss. To inspect the state of a
+target or count values of a changed field over time, read the campaign and value
+series with `timeline_view`.
 
 ## Repeat a drawn time question with several seeds
 

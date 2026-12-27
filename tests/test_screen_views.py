@@ -232,6 +232,25 @@ def test_the_healthy_scale_beside_another_question_says_it_pools_seeds(
             assert value == ("8/5" if note else "3/2")
 
 
+def test_a_scale_stands_once_when_the_question_has_only_the_healthy_case(tmp_path):
+    document = yaml.safe_load(STATIC)
+    document.pop("study")
+    document["questions"] = {
+        "most": {"type": "max_scale", "demands": "d", "resolution": 0.1},
+    }
+    source = tmp_path / "scale.yaml"
+    source.write_text(yaml.safe_dump(document))
+    job = ModelJob("scale", source, tmp_path / "scale.run.json", workers=1)
+    run_jobs((job,))
+    study = ScreenStudy.from_runs(
+        [read_run(job.output)], report={"metrics": ["alpha_star"], "max_scale": "most"}
+    )
+    answer = study_view(study, selection={"question": "most"})
+    (scale,) = answer["metrics"]
+    assert (scale["key"], scale["label"]) == ("alpha_star", "Scale α*")
+    assert scale["distribution"] == answer["distribution"]["metric"]
+
+
 @pytest.mark.parametrize("dimension", ["seed", "load"])
 def test_study_medians_compare_only_shared_points(tmp_path, dimension):
     # Only point 2 is shared. At the other points each design delivers a different share.
@@ -321,6 +340,9 @@ def test_source_and_exact_table_links_survive_summary_transport(checked):
     (series,) = answer["distribution"]["series"]
     assert series["points"][0]["value"]["exact"] == "0/1"
     assert series["points"][0]["curve_share"]["exact"] == "1/1"
+    assert all(
+        point.keys() == {"value", "weight", "curve_share"} for point in series["points"]
+    )
     assert series["past"]["share"]["exact"] == "1/1"
     failures = answer["failure_kinds"]
     assert [(entry["kinds"], entry["share"]["exact"]) for entry in failures] == [

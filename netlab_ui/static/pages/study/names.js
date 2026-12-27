@@ -1,0 +1,75 @@
+// The metrics of a comparison: their names, their order on the page and which of them wait behind "More metrics".
+import { element } from "../../frame/controls.js";
+import { metricName } from "../../metrics/metric.js";
+import { quantityText } from "../../quantity.js";
+import { text } from "./text.js";
+
+// [pattern of the reading in a report, group, id of its text, shown at first]
+const known = [
+  [/^bac\.area$/, "bandwidth", "bac_area", true], [/^bac\.bw_at_(\w+)$/, "bandwidth", "bw_at", true], [/^delivered$/, "bandwidth", null, true],
+  [/^draw_losses\.lost_volume_ratio$/, "loss", "lost_volume_ratio", true], [/^draw_losses\.loss_probability$/, "loss", "loss_probability", true],
+  [/^draw_losses\.violation_rate$/, "loss", "violation_rate", true], [/^draw_losses\./, "loss", null, false],
+  [/^alpha_star$/, "growth", "alpha_star", true],
+  [/^latency_stretch\.failure_p(99)$/, "latency", "stretch", true], [/^latency_stretch\./, "latency", null, false],
+  [/^cost_power\.cost_per_healthy_delivery$/, "price", "cost", true], [/^cost_power\.power_per_healthy_delivery$/, "price", "power", true],
+  [/^cost_power\.cost_per_reliable_delivery$/, "price", "cost_reliable", false], [/^cost_power\.power_per_reliable_delivery$/, "price", "power_reliable", false],
+  [/^(time_metrics|campaigns|maintenance|health|finish_by)\./, "time", null, true], [/./, "other", null, true],
+];
+const reliable = new Set(["cost_reliable", "power_reliable"]);
+
+/** What the page knows about a metric. The share is in its name, or the report has chosen it. */
+export function described({ metric }, { reliable_level: level }) {
+  const [pattern, group, id, first] = known.find(([one]) => one.test(metric)), found = pattern.exec(metric);
+  const share = reliable.has(id) ? level : id && found[1] ? Number(found[1].replace("_", ".")) / 100 : undefined;
+  return { group, id, first, share };
+}
+
+/** The name of a metric with its explanation. One without a text of its own has the name of `netlab compare`. */
+export function nameOf(metric, answer) {
+  const { id, share } = described(metric, answer);
+  return id ? metricName(id, { share }) : element("span", {}, metric.label[0].toUpperCase() + metric.units.reduce((label, unit) => label.replace(`, ${unit}`, ""), metric.label.slice(1)));
+}
+
+const signed = value => value < 0 ? "−" : value > 0 ? "+" : "";
+
+const multiple = /^alpha_star$|^latency_stretch\.\w+_p\d+$/;  // A multiple of the traffic, or of the shortest path.
+
+/** The median of a cell. `netlab compare` prints as many digits as tell near values apart, and here they are rounded. */
+export const medianOf = (metric, cell) => cell.median && cell.median.approx != null ? quantityText(cell.median, metric.share ? "percent" : multiple.test(metric.metric) ? "ratio" : "number") : cell.text;
+
+/** An effect as a factor, or as a difference: in percentage points for a share. */
+export function effectText({ normalization, estimate, text }, share) {
+  if (estimate?.approx == null) return text ?? "–";
+  if (normalization !== "difference") return `×${Number(estimate.approx.toPrecision(4))}`;
+  const value = share ? 100 * estimate.approx : estimate.approx, size = Math.abs(value), unit = share ? " pp" : "";
+  return size && size < 0.005 ? `<0.01${unit}` : `${signed(value)}${share ? size.toFixed(2) : Number(size.toPrecision(3))}${unit}`;
+}
+
+/** The place of the variant that a part of an answer names by its key. Two variants can have one label. */
+export const placeOf = (variants, key) => variants.findIndex(one => one.variant_key === key);
+
+export const same = (a, b) => a.type === b.type && a.value === b.value;
+/** A value of a study variable as a text of an address, and back. */
+export const written = ({ type, value }) => `${type}:${value}`;
+export function readKey(said) {
+  const at = said.indexOf(":"), type = said.slice(0, at), value = said.slice(at + 1);
+  return { type, value: type === "bool" ? value === "true" : type === "null" ? null : value };
+}
+
+const hues = 8;
+/** The color of a variant follows its place in the study. After the last color all are gray. */
+export const hue = at => `var(--variant-${at < hues ? at + 1 : "more"})`;
+
+/**
+ * Over how many of its planned runs a number stands, where that is not all of them. Every number that several runs give
+ * together is shown with this. The answer has the count as `runs` beside the number.
+ */
+export function over({ used, planned }, words = text.few) {
+  return used < planned ? element("small", { class: "few" }, ` ${words(used, planned)}`) : "";
+}
+
+/** The name of a failed element among `rows`. Parallel links have one label, so their addresses tell them apart. */
+export function elementName(row, rows) {
+  const alike = rows.filter(one => one.label === row.label).length > 1;
+  return [row.label, alike && row.address ? element("small", {}, ` ${row.address}`) : "", row.failed_count > 1 ? element("small", {}, ` ×${row.failed_count}`) : ""];
+}

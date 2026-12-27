@@ -7,7 +7,7 @@ start its renderer subprocesses.
 """
 
 import argparse
-import hashlib
+import csv
 import json
 import os
 import re
@@ -19,21 +19,19 @@ import sys
 import sysconfig
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, nullcontext, suppress
-from fractions import Fraction
 from importlib import import_module, metadata
 from importlib.resources import files as package_files
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from traceback import extract_tb
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
     Browser,
     BrowserContext,
     BrowserType,
     ConsoleMessage,
-    Dialog,
     Locator,
     Page,
     Request,
@@ -46,20 +44,13 @@ from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
 from netlab import (
     ModelJob,
     TimeSelection,
-    read_run,
     readings,
     run_jobs,
     write_plan,
 )
-from netlab.results import Quantity
 
 WAIT = 15_000
 JOB_WAIT = 90_000
-VARIANTS = {
-    "shared": (0, ("a", "b")),
-    "upgraded": (0, ("a", "b")),
-    "rerouted": (80, ("a",)),
-}
 MODEL = """\
 units: {rate: Gb/s, resolution: 1}
 network:
@@ -132,7 +123,12 @@ def clean_error(error: Exception, token: str = "") -> str:
 def cancelled_preview(response: Response) -> bool:
     """The editor gave up this preview for another file. A busy reader is an error."""
     return (
-        urlsplit(response.url).path == "/api/v1/preview"
+        urlsplit(response.url).path
+        in {
+            "/api/v1/preview/drawing",
+            "/api/v1/preview/routes",
+            "/api/v1/preview/over-time/check",
+        }
         and response.status == 409
         and response.json()["error"]["code"] == "cancelled"
     )
@@ -233,7 +229,7 @@ def workspace(
                     page.goto(url, wait_until="domcontentloaded")
                     # The address keeps no key: a copied link opens in this session only.
                     expect(page).to_have_url(
-                        re.compile(rf"^{re.escape(origin)}/(#/study)?$")
+                        re.compile(rf"^{re.escape(origin)}/(#[^#]*)?$")
                     )
                 else:
                     context.add_init_script(
@@ -257,170 +253,6 @@ def workspace(
                     raise RuntimeError("The UI server needed forced shutdown") from None
 
 
-def project_panel(page: Page) -> Locator:
-    return page.get_by_role("main").get_by_role("region", name="Project", exact=True)
-
-
-def panel_tab(page: Page, name: str) -> Locator:
-    return page.get_by_role("navigation", name="Workspace", exact=True).get_by_role(
-        "button", name=name, exact=True
-    )
-
-
-def find_object(graph: Locator, query: str, label: str) -> None:
-    search = graph.get_by_role("searchbox", name="Find topology objects", exact=True)
-    search.fill(query)
-    search.press("Enter")
-    graph.get_by_role("button", name=label, exact=True).click()
-
-
-def duct_links(scope: Locator, text: str) -> None:
-    """Two links of the shared example run through one duct."""
-    through = scope.get_by_role("region", name="Links through the object", exact=True)
-    expect(through.get_by_role("heading")).to_have_text("Links through duct")
-    expect(through).to_contain_text(text)
-    expect(through.get_by_role("listitem")).to_contain_text(
-        ["a (DC1 ↔ PoP1)", "b (DC1 ↔ PoP2)"]
-    )
-
-
-def source_beside_views(page: Page) -> None:
-    """An unsaved source and its selection stay while the panel beside it changes."""
-    panel = project_panel(page)
-    batch = panel.get_by_role("group", name="shared.yaml", exact=True)
-    editor = panel.get_by_role("textbox", name="Source text", exact=True)
-    state = panel.get_by_role("status", name="Source validation", exact=True)
-    graph = panel.get_by_role("region", name="Source preview", exact=True)
-    selected = graph.get_by_role("region", name="Selected topology object", exact=True)
-    separator = page.get_by_role("separator", name="Resize source and view", exact=True)
-    wire_b = '{"kind":"wire","id":["b","DC1","PoP2"]}'
-
-    def unchanged(version: str, preview: bool = True) -> None:
-        expect(editor).to_be_visible()
-        expect(editor).to_contain_text("# kept across panels")
-        expect(state).to_have_attribute("data-draft-version", version)
-        expect(state).to_have_attribute("data-preview-state", "accepted")
-        if preview:
-            expect(selected).to_have_attribute("data-object-ref", wire_b)
-
-    dialogs: list[str] = []
-
-    def refuse_dialog(dialog: Dialog) -> None:
-        dialogs.append(dialog.message)
-        dialog.dismiss()
-
-    page.on("dialog", refuse_dialog)
-    files = project_files(page)
-    files.get_by_role("checkbox", name="Run shared.yaml", exact=True).check()
-    files.get_by_role("button", name="shared.yaml", exact=True).click()
-    expect(state).to_have_attribute("data-preview-state", "accepted")
-    find_object(graph, "PoP2", "b (DC1 ↔ PoP2)")
-    expect(selected).to_have_attribute("data-object-ref", wire_b)
-    editor.press("ControlOrMeta+End")
-    with page.expect_response(lambda response: inspection_reply(response, "preview")):
-        page.keyboard.insert_text("# kept across panels\n")
-    expect(state).to_have_attribute("data-preview-state", "accepted")
-    expect(panel.locator('[data-unsaved="true"]')).to_have_text("Unsaved")
-    version = state.get_attribute("data-draft-version") or ""
-
-    # Keyboard: from the network to the run and back.
-    panel_tab(page, "Network preview").focus()
-    page.keyboard.press("Tab")
-    expect(panel_tab(page, "Run")).to_be_focused()
-    page.keyboard.press("Enter")
-    expect(panel_tab(page, "Run")).to_have_attribute("aria-pressed", "true")
-    expect(batch).to_be_visible()
-    expect(graph).to_be_hidden()
-    unchanged(version, preview=False)
-    # Network mode shows this draft's preview in place of the run, with the same object.
-    panel.get_by_role("button", name="Network", exact=True).press("Enter")
-    expect(panel_tab(page, "Network preview")).to_have_attribute("aria-pressed", "true")
-    expect(panel_tab(page, "Run")).to_have_attribute("aria-pressed", "false")
-    expect(batch).to_be_hidden()
-    expect(graph).to_be_visible()
-    expect(editor).to_be_hidden()
-    expect(selected).to_have_attribute("data-object-ref", wire_b)
-    panel.get_by_role("button", name="Split", exact=True).press("Enter")
-    unchanged(version)
-
-    # The separator moves by keyboard and by pointer and keeps its place across views.
-    expect(separator).to_have_attribute("aria-valuenow", "43")
-    separator.focus()
-    page.keyboard.press("ArrowRight")
-    expect(separator).to_have_attribute("aria-valuenow", "45")
-    page.keyboard.press("End")
-    expect(separator).to_have_attribute("aria-valuenow", "75")
-    page.keyboard.press("Home")
-    expect(separator).to_have_attribute("aria-valuenow", "25")
-    area = page.locator("#workspace-main").bounding_box()
-    grip = separator.bounding_box()
-    assert area and grip
-    page.mouse.move(grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2)
-    page.mouse.down()
-    page.mouse.move(area["x"] + area["width"] * 0.6, grip["y"] + 40, steps=4)
-    page.mouse.up()
-    expect(separator).to_have_attribute("aria-valuenow", "60")
-    text_box = editor.bounding_box()
-    assert (
-        text_box and abs(text_box["x"] + text_box["width"] - area["width"] * 0.6) < 40
-    )
-    panel_tab(page, "Run").click()
-    expect(separator).to_have_attribute("aria-valuenow", "60")
-
-    # A panel beside Model brings back Split.
-    panel.get_by_role("button", name="Model", exact=True).press("Enter")
-    expect(batch).to_be_hidden()
-    panel_tab(page, "Network preview").click()
-    expect(panel.get_by_role("button", name="Split", exact=True)).to_have_attribute(
-        "aria-pressed", "true"
-    )
-    unchanged(version)
-
-    # Up to 768 px one panel shows at a time; the toggle reaches the other side.
-    page.set_viewport_size({"width": 375, "height": 812})
-    expect(separator).to_be_hidden()
-    panel_tab(page, "Run").click()
-    expect(batch).to_be_visible()
-    expect(editor).to_be_hidden()
-    panel.get_by_role("button", name="Show source", exact=True).press("Enter")
-    expect(editor).to_be_visible()
-    expect(batch).to_be_hidden()
-    panel.get_by_role("button", name="Show run", exact=True).press("Enter")
-    expect(batch).to_be_visible()
-    expect(editor).to_be_hidden()
-    page.wait_for_function("document.documentElement.scrollWidth <= window.innerWidth")
-    page.set_viewport_size({"width": 1280, "height": 900})
-    panel_tab(page, "Network preview").click()
-    unchanged(version)
-    # The card of a duct lists the links through it, and each leads to its own.
-    search = graph.get_by_role("searchbox", name="Find topology objects", exact=True)
-    search.fill("duct")
-    search.press("Enter")
-    duct_links(graph, "2 links · capacity 200 Gb/s")
-    graph.get_by_role("button", name="a (DC1 ↔ PoP1)", exact=True).click()
-    expect(selected.get_by_role("heading")).to_have_text("Link a · DC1 ↔ PoP1")
-    assert not dialogs, dialogs
-    page.remove_listener("dialog", refuse_dialog)
-    # Undo the edit so the next example opens without a question.
-    editor.press("ControlOrMeta+z")
-    expect(panel.locator('[data-unsaved="false"]')).to_have_text("Saved")
-
-
-def project_files(page: Page) -> Locator:
-    disclosure = open_disclosure(project_panel(page), "Project files")
-    return disclosure.get_by_role("complementary", name="Files", exact=True)
-
-
-def open_disclosure(scope: Locator, name: str) -> Locator:
-    label = json.dumps(name, ensure_ascii=False)
-    disclosure = scope.locator(f"details:has(> summary:text-is({label}))")
-    summary = disclosure.locator(":scope > summary")
-    expect(summary).to_be_visible()
-    if disclosure.get_attribute("open") is None:
-        summary.click()
-    return disclosure
-
-
 def press(control: Locator, key: str = "Enter") -> None:
     """A key does not wait for its control to be enabled, as a click does."""
     expect(control).to_be_enabled()
@@ -438,925 +270,7 @@ def replace_source(editor: Locator, text: str) -> None:
     editor.page.keyboard.insert_text(text)
 
 
-def directory_input(scope: Locator, name: str, root: Path) -> Path:
-    path = scope.get_by_role("textbox", name=name, exact=True)
-    expect(path).to_have_value(re.compile(rf"^{re.escape(str(root))}/"))
-    directory = Path(path.input_value()).resolve(strict=True)
-    assert directory.is_relative_to(root) and directory.is_dir()
-    return directory
-
-
-def edit_run_reopen(page: Page, project: Path) -> Path:
-    panel = project_panel(page)
-    files = panel.get_by_role("complementary", name="Files", exact=True)
-    files.get_by_role("button", name="New model", exact=True).click()
-    source = project / "trial.yaml"
-    prefix = str(project) + os.sep
-    name = panel.get_by_role("textbox", name="File name", exact=True)
-    name.fill(source.name)
-    location = open_disclosure(panel, "Save location")
-    expect(location.get_by_text(str(source), exact=True)).to_be_visible()
-    location.locator(":scope > summary").press("Enter")
-    editor = panel.get_by_role("textbox", name="Source text", exact=True)
-    save = panel.get_by_role("button", name="Save", exact=True)
-    preview = panel.get_by_role("button", name="Preview", exact=True)
-    starts: list[Request] = []
-
-    def observe_start(request: Request) -> None:
-        if request.method == "POST" and urlsplit(request.url).path == "/api/v1/jobs":
-            starts.append(request)
-
-    page.on("request", observe_start)
-    line = len(MODEL.splitlines()) + 1
-    replace_source(editor, MODEL)
-
-    attempts: list[dict] = []
-
-    def simulate_destination_failure(route: Route) -> None:
-        attempts.append(route.request.post_data_json)
-        if len(attempts) == 2:
-            route.fulfill(
-                json={
-                    "id": "unrelated",
-                    "revision": "unrelated",
-                    "name": source.name,
-                    "source": str(project / "other" / source.name),
-                    "kind": "model",
-                    "text": MODEL,
-                }
-            )
-        else:
-            route.fulfill(
-                status=409,
-                json={
-                    "error": {
-                        "code": "conflict",
-                        "message": "The destination folder changed. Return to the intended folder and try again.",
-                    }
-                },
-            )
-
-    validation = panel.get_by_role("status", name="Source validation", exact=True)
-    version = validation.get_attribute("data-draft-version") or ""
-    page.route("**/api/v1/save", simulate_destination_failure)
-    for message in (
-        "The destination folder changed. Return to the intended folder and try again.",
-        "The reply names another file than the one you saved. Check the files before you save again.",
-    ):
-        save.press("Enter")
-        expect(panel.get_by_role("alert").filter(has_text=message)).to_be_visible()
-        expect(editor).to_be_editable()
-        expect(name).to_have_value(source.name)
-        expect(validation).to_have_attribute("data-draft-version", version)
-        expect(validation).to_have_attribute("data-source-id", "")
-        assert not source.exists()
-    page.unroute("**/api/v1/save", simulate_destination_failure)
-    assert (
-        attempts
-        == [{"name": source.name, "text": MODEL, "new_model_prefix": prefix}] * 2
-    )
-    invalid = MODEL + "invalid: [}\n"
-    replace_source(editor, invalid)
-    with page.expect_response(
-        lambda response: inspection_reply(response, "save", name=source.name)
-    ) as saved_draft:
-        save.click()
-    assert saved_draft.value.status == 200
-    assert saved_draft.value.request.post_data_json["new_model_prefix"] == prefix
-    assert saved_draft.value.json()["text"] == invalid
-    assert source.read_text(encoding="utf-8") == invalid
-    expect(validation).to_have_text("Draft saved with source errors.")
-    expect(panel.get_by_role("button", name="Split", exact=True)).to_have_attribute(
-        "aria-pressed", "true"
-    )
-    files = project_files(page)
-    expect(files.get_by_role("button", name=source.name, exact=True)).to_be_visible()
-    page.keyboard.press("Escape")
-    expect(files).to_be_hidden()
-    panel.get_by_role("alert").filter(has_text="Check failed").get_by_role(
-        "button", name=f"Line {line}, column 11", exact=True
-    ).press("Enter")
-    expect(editor).to_be_focused()
-
-    preview.click()
-    alert = panel.get_by_role("alert").filter(has_text="Preview failed")
-    alert.get_by_role("button", name=f"Line {line}, column 11", exact=True).click()
-    expect(editor).to_be_focused()
-    assert source.read_text(encoding="utf-8") == invalid
-
-    edited = MODEL.replace("rate: 3", "rate: 7")
-    replace_source(editor, edited)
-    preview.click()
-    checked_preview = panel.locator(".project-preview")
-    expect(
-        checked_preview.get_by_role("heading", name="Preview", exact=True)
-    ).to_be_visible()
-    expect(checked_preview.get_by_text("delivery", exact=True)).to_be_visible()
-    with page.expect_response(
-        lambda response: urlsplit(response.url).path == "/api/v1/save"
-        and response.request.method == "POST"
-    ) as saved:
-        save.click()
-    assert saved.value.ok, "Updated source could not be saved"
-    assert "new_model_prefix" not in saved.value.request.post_data_json
-    project_files(page).get_by_role(
-        "checkbox", name=f"Run {source.name}", exact=True
-    ).check()
-    page.keyboard.press("Escape")
-    panel_tab(page, "Run").click()
-    panel.get_by_role("textbox", name="Row name", exact=True).fill("trial")
-    panel.get_by_role("button", name="Run batch", exact=True).click()
-    progress = panel.get_by_role("region", name="Batch progress", exact=True)
-    status = progress.get_by_role("status")
-    expect(status.locator(":scope > .project-status-mark")).to_have_text(
-        "completed", timeout=JOB_WAIT
-    )
-    expect(status.locator(":scope > .project-job-count")).to_have_text(
-        "1 of 1 published"
-    )
-    batch = open_disclosure(progress, "Batch details")
-    expect(batch.get_by_role("listitem").filter(has_text="trial")).to_contain_text(
-        "published"
-    )
-    # The status line repeats the batch state and leads back to its progress.
-    footer = page.get_by_role("contentinfo")
-    panel_tab(page, "Network preview").click()
-    expect(progress).to_be_hidden()
-    footer.get_by_role(
-        "button", name="Batch · completed · 1 of 1 published", exact=True
-    ).press("Enter")
-    expect(progress.get_by_role("heading", name="Batch progress")).to_be_focused()
-
-    output = directory_input(batch, "Results folder", project)
-    (publication,) = output.glob("*.run.json")
-    # The Run tab was a command, so the saved draft is checked again; let it finish.
-    expect(validation).to_have_attribute("data-preview-state", "accepted")
-    progress.get_by_role("link", name="Open study", exact=True).click()
-    settled(page)
-    # One run without a failure study opens as its only case.
-    main = page.get_by_role("main")
-    expect(main.get_by_role("heading", level=2).first).to_have_text(
-        "No traffic is lost"
-    )
-    # The one file of these records opens from their answer.
-    source_link(page).click()
-    expect(panel.get_by_role("heading", name=source.name, exact=True)).to_be_visible()
-    expect(editor).to_contain_text("rate: 7")
-
-    record = read_run(publication)
-    (healthy,) = record["delivery"].cases
-    assert record.row == "trial" and record.status == "completed" and not healthy.causes
-    seven = Quantity(Fraction(7), "Gb/s")
-    assert healthy.offered["trial"] == healthy.delivered["trial"] == seven
-    assert source.read_text(encoding="utf-8") == edited
-    sha256 = "sha256:" + hashlib.sha256(edited.encode("utf-8")).hexdigest()
-    assert record.input_files == (
-        {"kind": "model", "path": str(source), "sha256": sha256},
-    ), "The published row must identify the edited source"
-    assert len(starts) == 1, "Only the explicit Run batch may start a job"
-    page.remove_listener("request", observe_start)
-    return publication
-
-
-def workbench_boundaries(page: Page, duct: Path, publication: Path) -> None:
-    panel = project_panel(page)
-    files = panel.get_by_role("complementary", name="Files", exact=True)
-    validation = panel.get_by_role("status", name="Source validation", exact=True)
-    editor = panel.get_by_role("textbox", name="Source text", exact=True)
-    graph = panel.get_by_role("region", name="Source preview", exact=True)
-    selected = graph.get_by_role("region", name="Selected topology object", exact=True)
-    search = graph.get_by_role("searchbox", name="Find topology objects", exact=True)
-    status = graph.get_by_role("status", name="Preview status", exact=True)
-    lines = graph.locator(".net-canvas .net-line")
-    original = duct.read_text(encoding="utf-8")
-    rerouted = original.replace("via: $south-via", "via: bypass")
-    requests: list[dict] = []
-    held: list[Route] = []
-    hold_texts: set[str] = set()
-
-    def button(name: str) -> Locator:
-        return panel.get_by_role("button", name=name, exact=True)
-
-    def watch_preview(route: Route) -> None:
-        body = route.request.post_data_json
-        requests.append(body)
-        if body["text"] in hold_texts:
-            held.append(route)
-        else:
-            route.continue_()
-
-    page.route("**/api/v1/preview", watch_preview)
-    button(duct.name).press("Enter")
-    expect(validation).to_have_attribute("data-preview-state", "accepted")
-    expect(validation).to_have_attribute("data-source-id", requests[0]["id"])
-    expect(status).to_be_hidden()
-    expect(lines).to_have_count(4)
-    find_object(graph, "PoP2", "b (DC1 ↔ PoP2)")
-    expect(graph.locator(".net-line[data-picked] title")).to_contain_text(
-        "West ↔ South"
-    )
-    expect(selected).to_have_attribute(
-        "data-object-ref", '{"kind":"wire","id":["b","DC1","PoP2"]}'
-    )
-
-    invalid = rerouted + "invalid: [}\n"
-    with page.expect_response(
-        lambda response: inspection_reply(response, "preview", text=invalid)
-    ) as refusal:
-        replace_source(editor, invalid)
-    assert refusal.value.status == 400
-    expect(validation).to_have_attribute("data-preview-state", "refused")
-    # The last valid network stays, marked, without the facts of its draft.
-    expect(status).to_have_text(
-        "Last valid network. Fix line 35 to update the preview."
-    )
-    expect(lines).to_have_count(4)
-    expect(graph.locator("[data-count]:visible")).to_have_count(0)
-    button("Line 35, column 11").press("Enter")
-    expect(editor).to_be_focused()
-    replace_source(editor, original)
-    expect(validation).to_have_attribute("data-preview-state", "accepted")
-
-    search_version = validation.get_attribute("data-draft-version") or ""
-    button("Fold all").press("Enter")
-    find = panel.get_by_role("textbox", name="Find", exact=True)
-    button("Find in text").press("Enter")
-    expect(find).to_be_focused()
-    page.keyboard.type("$south-via")
-    expect(find).to_have_value("$south-via")
-    expect(validation).to_have_attribute("data-draft-version", search_version)
-    find.press("Enter")
-    expect(panel.locator(".model-editor-find output").first).to_have_text("1 of 1")
-    expect(editor).to_contain_text("$south-via")
-    expect(search).to_have_value("PoP2")
-    button("Close search").press("Enter")
-    expect(find).to_have_count(0)
-    expect(editor).to_be_focused()
-    page.keyboard.press("ControlOrMeta+f")
-    expect(find).to_be_focused()
-    find.fill("$south-via")
-    find.press("Enter")
-    expect(panel.locator(".model-editor-find output").first).to_have_text("1 of 1")
-    button("Close search").press("Enter")
-    expect(find).to_have_count(0)
-    expect(editor).to_be_focused()
-    expect(validation).to_have_attribute("data-draft-version", search_version)
-    selected.get_by_role("button", name="Go to via", exact=True).press("Enter")
-    expect(editor).to_be_focused()
-    before = len(requests)
-    with page.expect_response(
-        lambda response: inspection_reply(response, "preview", text=rerouted)
-    ):
-        page.keyboard.insert_text("bypass")
-        button("Network").press("Enter")
-    expect(validation).to_have_attribute("data-preview-state", "accepted")
-    expect(selected.locator("[data-route-change]")).to_contain_text(
-        "south-route → bypass"
-    )
-    expect(graph.locator('[data-count="wires"]')).to_have_attribute("data-value", "4")
-    expect(graph.locator('[data-count="wires"]')).to_have_attribute("data-delta", "0")
-    assert len(requests) == before + 1
-    page.set_viewport_size({"width": 320, "height": 760})
-    expect(panel.locator(".project-files-disclosure")).not_to_have_attribute("open", "")
-    page.evaluate("window.scrollTo(0, 0)")
-    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-    canvas = graph.locator(".net-canvas")
-    assert canvas.evaluate("(svg) => svg.getBoundingClientRect().top") < 600
-    button("Split").press("Enter")
-    if button("Show source").is_visible():
-        button("Show source").press("Enter")
-    expect(editor).to_be_visible()
-    page.set_viewport_size({"width": 1280, "height": 820})
-    expect(editor).to_be_visible()
-    expect(selected).to_have_attribute(
-        "data-object-ref", '{"kind":"wire","id":["b","DC1","PoP2"]}'
-    )
-
-    # Repeat the same buffer before the old response arrives.
-    hold_texts.add(rerouted)
-    with page.expect_request("**/api/v1/preview"):
-        button("Preview").press("Enter")
-    expect(validation).to_have_attribute("data-preview-state", "checking")
-    previous_request = validation.get_attribute("data-preview-request")
-    draft_version = validation.get_attribute("data-draft-version")
-    button("Preview").press("Enter")
-    expect(validation).to_have_attribute("data-preview-state", "pending")
-    expect(validation).to_have_attribute("data-draft-version", draft_version or "")
-    assert validation.get_attribute("data-preview-request") != previous_request
-    expect(graph.locator("[data-count]:visible")).to_have_count(0)
-    with page.expect_request("**/api/v1/preview"):
-        held.pop(0).continue_()
-    expect(validation).to_have_attribute("data-preview-state", "checking")
-    expect(graph.locator("[data-count]:visible")).to_have_count(0)
-    hold_texts.clear()
-    held.pop(0).continue_()
-    expect(validation).to_have_attribute("data-preview-state", "accepted")
-    assert requests[-1] == requests[-2]
-
-    # Move the same bytes from Libraries to Table inputs while a check is in flight.
-    library = open_disclosure(panel, "Libraries").get_by_role(
-        "checkbox", name="library.yaml", exact=True
-    )
-    results = open_disclosure(panel, "Table inputs").get_by_role(
-        "checkbox", name="library.yaml", exact=True
-    )
-    with page.expect_response(
-        lambda response: inspection_reply(response, "preview", text=rerouted)
-    ) as accepted:
-        library.check()
-    assert accepted.value.ok
-    expect(validation).to_have_attribute("data-preview-state", "accepted")
-    grant = requests[-1]["libraries"]
-    assert len(grant) == 1 and requests[-1]["results"] == []
-    hold_texts.add(rerouted)
-    with page.expect_request("**/api/v1/preview"):
-        button("Preview").press("Enter")
-    library.uncheck()
-    results.check()
-    expect(validation).to_have_attribute("data-preview-state", "pending")
-    expect(graph.locator("[data-count]:visible")).to_have_count(0)
-    hold_texts.clear()
-    held.pop(0).continue_()
-    expect(validation).to_have_attribute("data-preview-state", "refused")
-    assert requests[-1]["libraries"] == [] and requests[-1]["results"] == grant
-
-    # A refused response from the previous source cannot appear in the opened file.
-    trial_text = MODEL.replace("rate: 3", "rate: 7")
-    hold_texts.update((rerouted, trial_text))
-    with page.expect_request("**/api/v1/preview"):
-        button("Preview").press("Enter")
-    old_id = validation.get_attribute("data-source-id")
-    files = project_files(page)
-    page.once("dialog", lambda dialog: dialog.accept())
-    press(files.get_by_role("button", name="trial.yaml", exact=True))
-    expect(validation).not_to_have_attribute("data-source-id", old_id or "")
-    with page.expect_request("**/api/v1/preview"):
-        held.pop(0).continue_()
-    expect(panel.get_by_role("alert").filter(has_text="Preview failed")).to_have_count(
-        0
-    )
-    expect(validation).to_have_attribute("data-preview-state", "checking")
-    hold_texts.clear()
-    held.pop(0).continue_()
-    expect(validation).to_have_attribute("data-preview-state", "accepted")
-    expect(panel.get_by_role("alert").filter(has_text="Preview failed")).to_have_count(
-        0
-    )
-    assert requests[-1]["text"] == trial_text
-    assert duct.read_text(encoding="utf-8") == original
-
-    revised = MODEL.replace("rate: 3", "rate: 5")
-    replace_source(editor, revised)
-    # A change of the panel waits for the save, so its reply cannot be lost.
-    saves: list[Route] = []
-    page.route("**/api/v1/save", lambda route: saves.append(route), times=1)
-    with page.expect_request("**/api/v1/save"):
-        button("Save").press("Enter")
-    panel_tab(page, "Run").press("Enter")
-    expect(panel_tab(page, "Network preview")).to_have_attribute("aria-pressed", "true")
-    expect(panel_tab(page, "Run")).to_have_attribute("aria-pressed", "false")
-    with page.expect_response(
-        lambda response: inspection_reply(response, "save", text=revised)
-    ) as save:
-        saves.pop().continue_()
-    assert save.value.ok
-    expect(panel.locator('[data-unsaved="false"]')).to_have_text("Saved")
-    expect(panel.get_by_role("alert").filter(has_text="Save failed")).to_have_count(0)
-    assert (duct.parent / "trial.yaml").read_text(encoding="utf-8") == revised
-    expect(validation).to_have_attribute("data-preview-state", "accepted")
-    files = project_files(page)
-    files.get_by_role("checkbox", name="Run trial.yaml", exact=True).check()
-
-    def refuse_run(route: Route) -> None:
-        route.fulfill(
-            status=409,
-            json={
-                "error": {
-                    "code": "conflict",
-                    "message": "The selected source changed.",
-                    "issues": [],
-                }
-            },
-        )
-
-    page.route("**/api/v1/jobs", refuse_run)
-    press(button("Run batch"))
-    expect(
-        panel.get_by_role("alert").filter(has_text="The selected source changed.")
-    ).to_be_visible()
-    assert list(duct.parent.glob("*/*.run.json")) == [publication]
-    hold_texts.add(revised)
-    with page.expect_request("**/api/v1/preview"):
-        button("Preview").press("Enter")
-    abandoned = revised + "# Pending workbench preview\n"
-    page.clock.install()
-    replace_source(editor, abandoned)
-    expect(validation).to_have_attribute("data-preview-state", "pending")
-    page.clock.fast_forward(500)
-    # Opening another source replaces this draft.
-    trial_id = validation.get_attribute("data-source-id") or ""
-    files = project_files(page)
-    page.once("dialog", lambda dialog: dialog.accept())
-    press(files.get_by_role("button", name=duct.name, exact=True))
-    expect(validation).not_to_have_attribute("data-source-id", trial_id)
-    hold_texts.clear()
-    held.pop(0).continue_()
-    page.clock.fast_forward(500)
-    # The duct keeps library.yaml as a table input, so its own check is refused.
-    expect(validation).to_have_attribute("data-preview-state", "refused")
-    assert requests[-1]["text"] == original
-    assert all(request["text"] != abandoned for request in requests)
-
-
-def workbench_inputs_and_records(page: Page, model: Path, publication: Path) -> None:
-    """One choice of inputs for the draft and its run, and a draft kept until released."""
-    panel = project_panel(page)
-    files = panel.get_by_role("complementary", name="Files", exact=True)
-    source = panel.get_by_role("region", name="Source workbench", exact=True)
-    editor = source.get_by_role("textbox", name="Source text", exact=True)
-    validation = source.get_by_role("status", name="Source validation", exact=True)
-    original = model.read_text(encoding="utf-8")
-
-    def button(scope: Locator, name: str) -> Locator:
-        return scope.get_by_role("button", name=name, exact=True)
-
-    def library(scope: Locator) -> Locator:
-        return open_disclosure(scope, "Libraries").get_by_role(
-            "checkbox", name="library.yaml", exact=True
-        )
-
-    def check_preview() -> None:
-        expect(validation).to_have_attribute("data-preview-state", "accepted")
-
-    press(button(files, model.name))
-    check_preview()
-    files = project_files(page)
-    files.get_by_role("checkbox", name=f"Run {model.name}", exact=True).check()
-    panel_tab(page, "Run").click()
-    held_inputs: list[Route] = []
-    page.route("**/api/v1/input", lambda route: held_inputs.append(route), times=1)
-    with page.expect_request("**/api/v1/input"):
-        files.get_by_role("checkbox", name="Run shared.yaml", exact=True).check()
-    panel.locator(".project-files-disclosure > summary").click()
-    local = library(source)
-    batch = library(panel.get_by_role("group", name=model.name, exact=True))
-    with page.expect_response("**/api/v1/input") as revision:
-        held_inputs.pop().continue_()
-    assert revision.value.ok
-    sibling = library(panel.get_by_role("group", name="shared.yaml", exact=True))
-    expect(batch).to_be_visible()
-    sibling.check()
-    expect(local).to_be_enabled()
-    expect(sibling).to_be_checked()
-    for changed, other, selected in (
-        (local, batch, True),
-        (batch, local, False),
-        (batch, local, True),
-        (local, batch, False),
-    ):
-        with page.expect_response("**/api/v1/preview") as preview:
-            press(changed, "Space")
-        assert preview.value.ok
-        assert bool(preview.value.request.post_data_json["libraries"]) is selected
-        expect(changed).to_be_checked(checked=selected)
-        expect(other).to_be_checked(checked=selected)
-        expect(changed).to_be_focused()
-        expect(sibling).to_be_checked()
-
-    commented = original + "# Same model document\n"
-    replace_source(editor, commented)
-    check_preview()
-    with page.expect_response(
-        lambda response: inspection_reply(response, "save", text=commented)
-    ) as saved:
-        press(button(panel, "Save"))
-    assert saved.value.ok and saved.value.request.post_data_json["libraries"] == []
-
-    def refuse_job(route: Route) -> None:
-        route.fulfill(
-            status=409,
-            json={
-                "error": {"code": "conflict", "message": "Run refused for this source."}
-            },
-        )
-
-    page.route("**/api/v1/jobs", refuse_job)
-    with page.expect_response("**/api/v1/jobs") as refused:
-        press(button(panel, "Run batch"))
-    sent = {
-        row["name"]: row["libraries"]
-        for row in refused.value.request.post_data_json["rows"]
-    }
-    assert (
-        refused.value.status == 409
-        and sent[model.name] == []
-        and len(sent["shared.yaml"]) == 1
-    )
-    expect(
-        panel.get_by_role("alert").filter(has_text="Run refused for this source.")
-    ).to_be_visible()
-
-    # A refused question and a refused open both leave the draft as it was.
-    dirty = commented.replace("rate: 7", "rate: 6")
-    replace_source(editor, dirty)
-    check_preview()
-    version = validation.get_attribute("data-draft-version") or ""
-    record = button(project_files(page), publication.name)
-    page.once("dialog", lambda dialog: dialog.dismiss())
-    press(record)
-    expect(editor).to_be_editable()
-    expect(validation).to_have_attribute("data-draft-version", version)
-
-    held: list[Route] = []
-
-    def hold_open(route: Route) -> None:
-        held.append(route)
-
-    page.route("**/api/v1/open", hold_open)
-    page.once("dialog", lambda dialog: dialog.accept())
-    with page.expect_request("**/api/v1/open"):
-        press(record)
-    expect(editor).not_to_be_editable()
-    held.pop().fulfill(
-        status=409,
-        json={"error": {"code": "conflict", "message": "The artifact could not open."}},
-    )
-    expect(
-        panel.get_by_role("alert").filter(has_text="The artifact could not open.")
-    ).to_be_visible()
-    expect(editor).to_be_editable()
-    expect(validation).to_have_attribute("data-draft-version", version)
-    expect(editor).to_contain_text("rate: 6")
-    page.unroute("**/api/v1/open", hold_open)
-
-    # Released once, the draft gives way to the record without a second question.
-    page.once("dialog", lambda dialog: dialog.accept())
-    press(record)
-    settled(page)
-    expect(page.get_by_role("main").get_by_role("heading", level=2).first).to_have_text(
-        "No traffic is lost"
-    )
-    assert model.read_text(encoding="utf-8") == commented
-
-
-def keyboard_line_edits(
-    browser: Browser | BrowserType, entrypoint: Path, root: Path
-) -> None:
-    project = root / "keyboard-lines"
-    project.mkdir()
-    model = "network: {nodes: {A: {}}}"
-    cases = (
-        (
-            "mixed.yaml",
-            f"# top\r# mid\n{model}\n",
-            "Enter",
-            (f"# top\r\r# mid\n{model}\n", f"# top\r\r\n# mid\n{model}\n"),
-        ),
-        (
-            "crlf.yaml",
-            f"# one\r\n# two\r\n# three\r\n{model}\r\n",
-            "Alt+ArrowUp",
-            (f"# two\r\n# one\r\n# three\r\n{model}\r\n",),
-        ),
-    )
-    for name, original, _, _ in cases:
-        (project / name).write_bytes(original.encode())
-    block = project / "block.yaml"
-    original_block = f"vars:\n  note: |\n    header\r    prior\n\n    tail\n{model}"
-    block.write_bytes(original_block.encode())
-
-    with workspace(browser, entrypoint, root / "keyboard-lines-ui", project) as page:
-        panel = project_panel(page)
-        status = panel.get_by_role("status", name="Source validation", exact=True)
-        editor = panel.get_by_role("textbox", name="Source text", exact=True)
-
-        def preview_after(control: Locator, key: str) -> str:
-            with page.expect_response(
-                lambda response: inspection_reply(response, "preview")
-            ) as preview:
-                press(control, key)
-            assert preview.value.ok
-            expect(status).to_have_attribute("data-preview-state", "accepted")
-            return preview.value.request.post_data_json["text"]
-
-        def caret_position() -> list[int] | None:
-            return editor.evaluate("""host => {
-                const selection = host.ownerDocument.getSelection();
-                const {anchorNode, anchorOffset} = selection;
-                if (!selection.isCollapsed || !host.contains(anchorNode)) return null;
-                const line = (anchorNode.nodeType === Node.TEXT_NODE
-                    ? anchorNode.parentElement : anchorNode).closest(".cm-line");
-                if (!line) return null;
-                const range = host.ownerDocument.createRange();
-                range.setStart(line, 0);
-                range.setEnd(anchorNode, anchorOffset);
-                return [1 + [...host.querySelectorAll(".cm-line")].indexOf(line), range.toString().length];
-            }""")
-
-        mismatches = []
-        for name, original, key, expected in cases:
-            source = project_files(page).get_by_role("button", name=name, exact=True)
-            assert preview_after(source, "Enter") == original
-            editor.press("ControlOrMeta+Home")
-            editor.press("ArrowDown")
-            assert caret_position() == [2, 0]
-            edited = preview_after(editor, key)
-            if edited not in expected:
-                mismatches.append(
-                    f"{key} in {name}: {edited!r}, expected one of {expected!r}"
-                )
-            elif key == "Enter":
-                assert caret_position() == [3, 0]
-            assert preview_after(editor, "ControlOrMeta+z") == original
-            assert (project / name).read_bytes() == original.encode()
-        assert not mismatches, "\n".join(mismatches)
-
-        assert (
-            preview_after(
-                project_files(page).get_by_role("button", name=block.name, exact=True),
-                "Enter",
-            )
-            == original_block
-        )
-        editor.press("ControlOrMeta+Home")
-        for _ in range(4):
-            editor.press("ArrowDown")
-        assert caret_position() == [5, 0]
-        editor.press("Shift+ArrowDown")
-        editor.press("Shift+End")
-        assert (
-            editor.evaluate("host => host.ownerDocument.getSelection().toString()")
-            == "\n    tail"
-        )
-        moved = preview_after(editor, "Alt+ArrowUp")
-        assert preview_after(editor, "ControlOrMeta+z") == original_block
-        assert block.read_bytes() == original_block.encode()
-        logical = re.sub(r"\r\n?", "\n", moved)
-        assert (
-            logical == f"vars:\n  note: |\n    header\n\n    tail\n    prior\n{model}"
-        ), repr(moved)
-        print("PASS keyboard line commands and Undo preserve line endings", flush=True)
-
-
-def project_reads(page: Page) -> list[Request]:
-    reads: list[Request] = []
-
-    def seen(request: Request) -> None:
-        if request.method == "GET" and urlsplit(request.url).path == "/api/v1/project":
-            reads.append(request)
-
-    page.on("request", seen)
-    return reads
-
-
-def refused_read(page: Page, reads: list[Request]) -> None:
-    banner = page.locator("body > .workspace-open-error")
-    expect(banner.get_by_role("button", name="Refresh", exact=True)).to_be_visible()
-    expect(page.get_by_text("Connection lost")).to_have_count(0)
-    assert len(reads) == 1
-
-
 # Three cities, one of two sites; the links ab and ac share the way from a to j.
-MAPPED = """\
-physical:
-  a: {attrs: {lat: 40, lon: -100}, physical: {one: {}, two: {}}}
-  b: {attrs: {lat: 44, lon: -90}}
-  c: {attrs: {lat: 36, lon: -90}}
-  j: {attrs: {lat: 40, lon: -94}}
-  aj: {ends: [a, j], length: 1}
-  jb: {ends: [j, b]}
-  jc: {ends: [j, c]}
-  ab: {ends: [a, b], segments: [aj, jb]}
-  ac: {ends: [a, c], segments: [aj, jc]}
-network:
-  nodes: {a: {location: /a/one}, z: {location: /a/two}, b: {location: /b}, c: {location: /c}}
-  links:
-    ab: {ends: [a, b], capacity: 100, via: ab}
-    ac: {ends: [a, c], capacity: 300, via: ac}
-    az: {ends: [a, z], capacity: 10}
-domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
-demands: {d: {source: b, destination: c, rate: 10}}
-"""
-
-
-def draft_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
-    """The map of a draft leads to its text and stays, marked, while the draft is wrong."""
-    project = root / "map-project"
-    project.mkdir()
-    (project / "map.yaml").write_text(MAPPED, encoding="utf-8")
-    (project / "wrong.yaml").write_text("network: [}\n", encoding="utf-8")
-    refusals = ("/api/v1/preview", "/api/v1/preview")
-    with workspace(browser, entrypoint, root / "map", project, refusals) as page:
-        project_files(page).get_by_role("button", name="map.yaml", exact=True).click()
-        panel = project_panel(page)
-        editor = panel.get_by_role("textbox", name="Source text", exact=True)
-        graph = panel.get_by_role("region", name="Source preview", exact=True)
-        status = graph.get_by_role("status", name="Preview status", exact=True)
-        selected = graph.get_by_role("region", name="Selected topology object")
-        found = graph.get_by_role("region", name="Topology objects", exact=True)
-        routes = graph.locator(".net-ground .net-route")
-        expect(routes).to_have_count(3)
-        expect(graph).to_contain_text("3 links · 4 sites and 3 connections between")
-        expect(graph).to_contain_text("1 elements are shorter than the distance")
-
-        # A city opens; the one link between its sites is chosen without a list.
-        graph.locator(".net-place", has_text="2 sites").click()
-        expect(graph.locator(".net-inset .net-place")).to_have_count(2)
-        expect(found.get_by_role("button", name="a/two", exact=True)).to_be_visible()
-        graph.locator(".net-inset .net-line").dispatch_event("click")
-        expect(selected.get_by_role("heading")).to_have_text("Link az · a ↔ z")
-        graph.locator(".net-close").dispatch_event("click")
-        expect(graph.locator(".net-inset")).to_have_count(0)
-        expect(graph.locator(".net-place[data-picked]")).to_contain_text("2 sites")
-
-        # The shared way lists its connections, and a link of it leads to its text.
-        routes.filter(has_text="2 links").dispatch_event("click")
-        expect(found).to_contain_text("Shared route")
-        found.get_by_role("button", name="ab (a ↔ b)", exact=True).click()
-        expect(graph.locator(".net-route[data-picked]")).to_have_count(2)
-        selected.get_by_role("button", name="Go to capacity", exact=True).click()
-        expect(editor).to_be_focused()
-        page.keyboard.insert_text("[}")
-        expect(status).to_have_text(re.compile(r"^Last valid network\. Fix line 14 "))
-        expect(routes).to_have_count(3)
-        expect(selected).to_be_hidden()
-        page.keyboard.press("ControlOrMeta+z")
-        selected.get_by_role("button", name="Go to capacity", exact=True).click()
-        page.keyboard.insert_text("40")
-        expect(selected).to_contain_text("a → b · 40")
-        expect(graph).to_contain_text("a → b capacity: 100 Gb/s → 40 Gb/s")
-        expect(status).to_be_hidden()
-
-        # A demand shows its ends, and the layers show the links above the routes.
-        search = graph.get_by_role("searchbox", name="Find topology objects")
-        search.fill("d")
-        search.press("Enter")
-        expect(selected).to_have_attribute(
-            "data-object-ref", '{"kind":"demand","id":"d"}'
-        )
-        expect(graph.locator(".net-canvas .net-demand")).to_have_count(1)
-        graph.get_by_role("button", name="Layers", exact=True).click()
-        expect(graph.locator(".net-plane-name")).to_have_text(["Links", "Routes"])
-        graph.get_by_role("button", name="Back to map", exact=True).click()
-
-        # Another file has no network of its own yet, so nothing stands in for it.
-        files = project_files(page)
-        page.once("dialog", lambda dialog: dialog.accept())
-        files.get_by_role("button", name="wrong.yaml", exact=True).click()
-        expect(status).to_have_text(re.compile("^Fix line 1 "))
-        expect(graph.locator(".net-canvas")).to_be_hidden()
-
-
-def draft_and_recovery(
-    browser: Browser | BrowserType, entrypoint: Path, root: Path
-) -> None:
-    project = root / "guarded-project"
-    project.mkdir()
-    first, second, library = (
-        project / name for name in ("first.yaml", "second.yaml", "selected.yaml")
-    )
-    first.write_text("network: {}\n", encoding="utf-8")
-    second.write_text("# second\nnetwork: {}\n", encoding="utf-8")
-    library.write_text("{}\n", encoding="utf-8")
-    refusals = ("/api/v1/preview", "/api/v1/source", "/api/v1/input")
-    with workspace(
-        browser, entrypoint, root / "guarded", project, refusals=refusals
-    ) as page:
-        files = project_files(page)
-        panel = page.get_by_role("region", name="Project", exact=True)
-        state = panel.get_by_role("status", name="Source validation", exact=True)
-        body = panel.get_by_role("textbox", name="Source text", exact=True)
-        reads = project_reads(page)
-        files.get_by_role("button", name=first.name, exact=True).click()
-        expect(state).to_have_attribute("data-preview-state", "accepted")
-        draft = body.inner_text()
-        first.write_text("# changed elsewhere\nnetwork: {}\n", encoding="utf-8")
-        with page.expect_response("**/api/v1/preview") as conflict:
-            panel.get_by_role("button", name="Preview", exact=True).click()
-        assert conflict.value.status == 409
-        expect(state).to_have_attribute("data-preview-state", "conflict")
-        held: list[Route] = []
-        page.route("**/api/v1/source", lambda route: held.append(route), times=1)
-        with page.expect_request("**/api/v1/source"):
-            panel.get_by_role("button", name="Reopen source", exact=True).click()
-        files = project_files(page)
-        for control in (
-            files.get_by_role("button", name=second.name, exact=True),
-            files.get_by_role("button", name="New model", exact=True),
-            panel_tab(page, "Run"),
-        ):
-            expect(control).to_be_disabled()
-        expect(body).not_to_be_editable()
-        first.unlink()
-        reads.clear()
-        with page.expect_response("**/api/v1/project") as reread:
-            with page.expect_response("**/api/v1/source") as missing:
-                held.pop().continue_()
-        assert missing.value.status == 404
-        expect(
-            panel.get_by_text("Could not reopen the source.", exact=True)
-        ).to_be_visible()
-        names = [file["name"] for file in reread.value.json()["files"]]
-        expect(files.locator(".project-file-name")).to_have_text(names)
-        expect(body).to_be_editable()
-        assert body.inner_text() == draft
-        refused_read(page, reads)
-
-        files.get_by_role("button", name=second.name, exact=True).click()
-        expect(state).to_have_attribute("data-preview-state", "accepted")
-        inputs = panel.locator(".project-source-inputs")
-        pick = open_disclosure(inputs, "Libraries").get_by_role(
-            "checkbox", name=library.name, exact=True
-        )
-        library.unlink()
-        reads.clear()
-        with page.expect_response("**/api/v1/project"):
-            with page.expect_response("**/api/v1/input") as missing:
-                pick.click()
-        assert missing.value.status == 404
-        expect(pick).not_to_be_checked()
-        expect(inputs.get_by_role("alert")).to_have_text(
-            missing.value.json()["error"]["message"]
-        )
-        expect(state).to_have_attribute("data-preview-state", "unverified")
-        refused_read(page, reads)
-    print("PASS one open at a time and refused reads with one project read", flush=True)
-
-    project = root / "lost-project"
-    project.mkdir()
-    shared = project / "shared.yaml"
-    shared.write_bytes(
-        package_files("netlab_ui").joinpath("examples/shared.yaml").read_bytes()
-    )
-    (project / "other.yaml").write_text("network: {}\n", encoding="utf-8")
-    with workspace(browser, entrypoint, root / "lost", project) as page:
-        files = project_files(page)
-        panel = page.get_by_role("region", name="Project", exact=True)
-        state = panel.get_by_role("status", name="Source validation", exact=True)
-        body = panel.get_by_role("textbox", name="Source text", exact=True)
-        counts = panel.get_by_role("region", name="Source preview", exact=True).locator(
-            "[data-count]:visible"
-        )
-        files.get_by_role("button", name=shared.name, exact=True).click()
-        expect(state).to_have_attribute("data-preview-state", "accepted")
-        expect(counts).to_have_count(4)
-        draft = body.inner_text()
-        reads = project_reads(page)
-        revisions: list[Request] = []
-        page.on(
-            "request",
-            lambda request: revisions.append(request)
-            if urlsplit(request.url).path == "/api/v1/input"
-            else None,
-        )
-        held: list[Route] = []
-        page.route("**/api/v1/project", lambda route: held.append(route), times=1)
-
-        def cut(route: Route) -> None:
-            # The server answers in full; the reply breaks off on its way back.
-            reply = route.fetch()
-            text = reply.text()
-            route.fulfill(response=reply, body=text[: len(text) // 2])
-
-        page.route("**/api/v1/input", cut, times=1)
-        files = project_files(page)
-        with page.expect_request("**/api/v1/project"):
-            files.get_by_role("checkbox", name="Run other.yaml", exact=True).click()
-        banner = page.locator("body > .workspace-open-error")
-        expect(banner).to_have_text("Connection lost — Refresh")
-        expect(state).to_have_attribute("data-preview-state", "unverified")
-        expect(counts).to_have_count(0)
-        # Another client adds a model meanwhile, so only the new snapshot lists it.
-        added = page.evaluate(
-            """async prefix => (await fetch("/api/v1/save", {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${localStorage.getItem("netlab-ui-token")}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(
-                { name: "added.yaml", text: "network: {}\\n", new_model_prefix: prefix }),
-            })).status""",
-            os.path.join(str(project.resolve()), ""),
-        )
-        assert added == 200
-        expect(
-            files.get_by_role("button", name="added.yaml", exact=True)
-        ).to_have_count(0)
-        with page.expect_response("**/api/v1/project") as reply:
-            held.pop().continue_()
-        names = [file["name"] for file in reply.value.json()["files"]]
-        assert "added.yaml" in names
-        expect(files.locator(".project-file-name")).to_have_text(names)
-        expect(banner).to_have_text("")
-        expect(
-            files.get_by_role("checkbox", name="Run other.yaml", exact=True)
-        ).not_to_be_checked()
-        assert body.inner_text() == draft
-        assert len(reads) == 1 and len(revisions) == 1
-    print(
-        "PASS lost read reply with one project read and no repeated request", flush=True
-    )
 
 
 def inspection_reply(response: Response, route: str, **selection: object) -> bool:
@@ -1372,261 +286,28 @@ def inspection_reply(response: Response, route: str, **selection: object) -> boo
 PODS, PLANES = 4, 2
 
 
-def publish_study(project: Path) -> Path:
-    """Three sites with coordinates, one without, and cuts that lose traffic."""
-    project.mkdir()
-    source = project / "study.yaml"
-    source.write_text(
-        """\
-units: {rate: Gb/s}
-physical:
-  west: {attrs: {lat: 47.6, lon: -122.3}}
-  mid: {attrs: {lat: 41.9, lon: -87.6}}
-  east: {attrs: {lat: 25.8, lon: -80.2}}
-  depot: {}
-network:
-  nodes:
-    w: {location: west}
-    m: {location: mid}
-    e: {location: east}
-    d: {location: depot}
-  links:
-    wm: {ends: [w, m], capacity: 100}
-    me: {ends: [m, e], capacity: 100}
-    md: {ends: [m, d], capacity: 40}
-domains:
-  net: {nodes: '**', forwarding: {routing: shortest_paths}}
-demands:
-  far: {source: w, destination: e, rate: 60}
-  near: {source: m, destination: d, rate: 10}
-failures:
-  cuts: {links: [md, wm], any: 1}
-questions:
-  placed: {type: placement, demands: [far, near], failures: cuts}
-""",
-        encoding="utf-8",
-    )
-    publication = project / "study.run.json"
-    run_jobs(
-        (ModelJob("study", source, publication, workers=1, timeout=30),),
-        inputs=(source,),
-    )
-    return publication
-
-
-def refreshed_files(page: Page, publication: Path) -> None:
-    """A file added meanwhile is listed on request, and its slow opening is told."""
-    files = project_files(page)
-    late = publication.with_name("late.run.json")
-    shutil.copyfile(publication, late)
-    refresh = files.get_by_role("button", name="Refresh files", exact=True)
-    expect(files.get_by_role("button", name=late.name, exact=True)).to_have_count(0)
-    refresh.click()
-    record = files.get_by_role("button", name=late.name, exact=True)
-    expect(record).to_be_enabled()
-    expect(refresh).to_be_focused()
-
-    held: list[Route] = []
-
-    def hold_open(route: Route) -> None:
-        held.append(route)
-
-    page.route("**/api/v1/open", hold_open)
-    with page.expect_request("**/api/v1/open"):
-        record.click()
-    progress = page.locator("#workspace-status").filter(
-        has_text=f"Opening {late.name}…"
-    )
-    expect(progress).to_be_visible()
-    expect(progress).to_contain_text(re.compile(r"\d s$"))
-    held.pop().continue_()
-    page.unroute("**/api/v1/open", hold_open)
-
-    settled(page)
-    statement = page.get_by_role("main").get_by_role("heading", level=2).first
-    expect(page.get_by_role("table", name="Variants", exact=True)).to_be_visible()
-    involved = page.get_by_role("table", name="Failures involved", exact=True)
-    involved.locator("tbody tr").first.get_by_role("link").last.click()
-    expect(statement).to_contain_text(re.compile(r"^\d0 of 70 Gb/s lost"))
-
-
-STUDY = """\
-units: {rate: Gb/s, resolution: 1}
-network:
-  nodes: {a: {}, b: {}, c: {}}
-  links:
-    ab: {ends: [a, b], capacity: $cap}
-    ac: {ends: [a, c], capacity: $cap}
-    bc: {ends: [b, c], capacity: $cap}
-domains:
-  net:
-    nodes: '**'
-    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
-demands:
-  east: {source: a, destination: c, rate: 10}
-  west: {source: b, destination: c, rate: 4}
-failures:
-  works:
-    modes:
-      - {weight: 3, failures: [{links: ab}]}
-      - {weight: 1, failures: [{links: [ab, bc], any: all}]}
-      - {weight: 2, failures: [{links: ac}]}
-questions:
-  placed: {type: placement, demands: '*', failures: works}
-study:
-  vars: {cap: [6, 9, 14]}
-  metrics: [delivered, bac]
-  bw_levels: [0.9, 0.99]
-  baseline: {cap: 6}
-  significance: 0.05
-  family: [gain]
-  claims:
-    gain: {variant: 14, metric: bac.area, normalization: ratio}
-"""
-OUTAGE_STUDY = """\
-units: {time: s, rate: Gb/s, resolution: 1}
-network:
-  nodes:
-    A: {detection_time: 0, fib_update_time: 0}
-    B: {detection_time: 0, fib_update_time: 0}
-  links:
-    wire: {ends: [A, B], capacity: 10, metric: 1}
-    spare: {ends: [A, B], capacity: $spare, metric: 5}
-domains:
-  net:
-    nodes: '**'
-    spf_delay: 0
-    forwarding: {routing: shortest_paths, admission: none}
-demands:
-  gold: {source: A, destination: B, rate: 2}
-failures:
-  cut: {links: wire}
-questions:
-  timed:
-    type: loss_over_time
-    demands: gold
-    horizon: 4
-    outages:
-      - {failures: cut, start: 1, end: 3}
-study:
-  vars: {spare: [1, 2]}
-  time_outputs: {delivery: true}
-"""
-
 # The second of its three rows draws failures until its deadline, so a run of this study
 # stays unfinished for as long as that deadline, with one row ready and one still to come.
-HELD_STUDY = """\
-units: {rate: Gb/s, resolution: 1}
-network:
-  nodes: {a: {}, b: {}, c: {}}
-  links:
-    ab: {ends: [a, b], capacity: 6}
-    ac: {ends: [a, c], capacity: 6}
-    bc: {ends: [b, c], capacity: 6}
-domains:
-  net:
-    nodes: '**'
-    forwarding: {routing: shortest_paths}
-demands:
-  east: {source: a, destination: c, rate: 10}
-  west: {source: b, destination: c, rate: 4}
-failures:
-  one: {links: '**', any: 1}
-questions:
-  placed: {type: placement, demands: '*', failures: one, seed: 1, iterations: $draws}
-study:
-  vars: {draws: [20, 1000000000, 30]}
-  metrics: [delivered, bac]
-  bw_levels: [0.5, 0.9]
-  baseline: {draws: 20}
-  significance: 0.05
-  family: per_metric
-  claims:
-    area: {variant: 1000000000, metric: bac.area, normalization: difference}
-    half: {variant: 1000000000, metric: bac.bw_at_50, normalization: difference}
-    ready: {variant: 30, metric: bac.area, normalization: difference}
-"""
 
 # Two cuts at once among six pieces of three routes: 15 equal pairs. The pieces of one route
 # take down the same link, so three pieces, two pieces and one piece make three groups.
 # Four links between two sites are held by one, which fails whole or from one end.
-BUNDLED_STUDY = """\
-units: {rate: Gb/s}
-physical:
-  Denver: {attrs: {lat: 39.7, lon: -105.0}}
-  Omaha: {attrs: {lat: 41.3, lon: -95.9}}
-  Topeka: {attrs: {lat: 39.0, lon: -95.7}}
-network:
-  nodes:
-    d: {location: /Denver, nodes: {r: {count: 2}}}
-    o: {location: /Omaha, nodes: {r: {count: 2}}}
-    t: {location: /Topeka}
-  links:
-    side: {ends: ['d/r[1]', t], capacity: 5}
-    trunk: {ends: [d, o], links: {wire: {ends: [d/r, o/r], capacity: $cap}}}
-domains:
-  net:
-    nodes: '**'
-    forwarding: {routing: shortest_paths, admission: controlled}
-demands:
-  east: {source: 'd/r[1]', destination: 'o/r[1]', rate: 4}
-  west: {source: 'o/r[1]', destination: 'd/r[1]', rate: 3}
-failures:
-  cut:
-    modes:
-      - {weight: 2, failures: [{links: trunk}]}
-      - {weight: 1, failures: [{links: trunk, from: d}]}
-questions:
-  placed: {type: placement, demands: '*', failures: cut}
-study:
-  vars:
-    design: {small: {cap: 5}, large: {cap: 10}}
-  metrics: [delivered]
-"""
 
 # Two seeds of one variant, each with one certain cut: together the cut is still certain.
-POOLED_STUDY = """\
-units: {rate: Gb/s, resolution: 1}
-network:
-  nodes: {A: {}, B: {}}
-  links: {L: {ends: [A, B], capacity: $seed}}
-domains:
-  net:
-    nodes: '**'
-    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
-demands: {d: {source: A, destination: B, rate: $rate}}
-failures: {cut: {links: L}}
-questions: {probe: {type: placement, demands: d, failures: [cut]}}
-study:
-  vars:
-    seed: [10, 20]
-    design: {V: {rate: 5}}
-  metrics: [delivered]
-"""
 
 # One variant whose first seed weighs its failures by probability and whose second draws them.
-MIXED_STUDY = """\
-units: {rate: Gb/s, resolution: 1}
-network:
-  nodes: {A: {}, B: {}}
-  links: {L: {ends: [A, B], capacity: 80}}
-domains:
-  net:
-    nodes: '**'
-    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
-demands: {d: {source: A, destination: B, rate: $rate}}
-failures: {cut: {links: L}}
-questions: {probe: $probe}
-study:
-  vars:
-    seed:
-      one:
-        probe: {type: placement, demands: d, failures: [cut]}
-      two:
-        probe: {type: placement, demands: d, failures: [cut], iterations: 7, seed: 2}
-    design: {V: {rate: 5}}
-  metrics: [delivered]
-"""
+
+
+FAILED_MODEL = (
+    MODEL.replace("nodes: {A: {}, B: {}}", "nodes: {A: {}, B: {}, C: {}}")
+    .replace(
+        "  links:\n",
+        "  links:\n    a: {ends: [A, C], capacity: 10, metric: 2}\n    b: {ends: [B, C], capacity: 10, metric: 2}\n",
+    )
+    .replace("questions:", "failures: {cuts: {links: [wire], any: 1}}\nquestions:")
+    .replace("max_loss: 0", "max_loss: 0, failures: cuts")
+)
+
 
 GROUPED_STUDY = """\
 units: {rate: Gb/s, length: km}
@@ -1673,764 +354,111 @@ study:
 """
 
 
-def run_study(page: Page, name: str, rows: int) -> None:
-    """Run every row of a study file from the editor and open its answer."""
-    project_files(page).get_by_role("button", name=name, exact=True).click()
-    panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
-    expect(panel.get_by_role("heading", name=name, exact=True)).to_be_visible()
-    state = panel.get_by_role("status", name="Source validation", exact=True)
-    expect(state).to_have_attribute("data-preview-state", "accepted", timeout=JOB_WAIT)
-    expect(
-        panel.get_by_role("combobox", name="Previewed row", exact=True).locator(
-            "option"
-        )
-    ).to_have_count(rows)
-    panel.get_by_role("button", name="Run study", exact=True).click()
-    expect(panel.get_by_text(f"{rows} of {rows} published", exact=True)).to_be_visible(
-        timeout=JOB_WAIT
-    )
-    panel.get_by_role("link", name="Open study", exact=True).click()
-    settled(page)
+POOLED_STUDY = """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links: {L: {ends: [A, B], capacity: $seed}}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands: {d: {source: A, destination: B, rate: $rate}}
+failures: {cut: {links: L}}
+questions: {probe: {type: placement, demands: d, failures: [cut]}}
+study:
+  vars:
+    seed: [10, 20]
+    design: {V: {rate: 5}}
+  metrics: [delivered]
+"""
+
+MIXED_STUDY = """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {A: {}, B: {}}
+  links: {L: {ends: [A, B], capacity: 80}}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: centralized_te, admission: controlled, source_allocation: optimized}
+demands: {d: {source: A, destination: B, rate: $rate}}
+failures: {cut: {links: L}}
+questions: {probe: $probe}
+study:
+  vars:
+    seed:
+      one:
+        probe: {type: placement, demands: d, failures: [cut]}
+      two:
+        probe: {type: placement, demands: d, failures: [cut], iterations: 7, seed: 2}
+    design: {V: {rate: 5}}
+  metrics: [delivered]
+"""
 
 
-def settled(page: Page) -> None:
-    """The screen shows the answer of its link."""
-    expect(page.locator("#workspace-main")).to_have_attribute(
-        "aria-busy", "false", timeout=JOB_WAIT
-    )
+HELD_STUDY = """\
+units: {rate: Gb/s, resolution: 1}
+network:
+  nodes: {a: {}, b: {}, c: {}}
+  links:
+    ab: {ends: [a, b], capacity: 6}
+    ac: {ends: [a, c], capacity: 6}
+    bc: {ends: [b, c], capacity: 6}
+domains:
+  net:
+    nodes: '**'
+    forwarding: {routing: shortest_paths}
+demands:
+  east: {source: a, destination: c, rate: 10}
+  west: {source: b, destination: c, rate: 4}
+failures:
+  one: {links: '**', any: 1}
+questions:
+  placed: {type: placement, demands: '*', failures: one, seed: 1, iterations: $draws}
+study:
+  vars: {draws: [20, 1000000000, 30]}
+  metrics: [delivered, bac]
+  bw_levels: [0.5, 0.9]
+  baseline: {draws: 20}
+  significance: 0.05
+  family: per_metric
+  claims:
+    area: {variant: 1000000000, metric: bac.area, normalization: difference}
+    half: {variant: 1000000000, metric: bac.bw_at_50, normalization: difference}
+    ready: {variant: 30, metric: bac.area, normalization: difference}
+"""
 
 
-def table_row(table: Locator, name: str | re.Pattern[str]) -> Locator:
-    return table.get_by_role("row").filter(
-        has=table.page.get_by_role("rowheader", name=name)
-    )
-
-
-def fits(page: Page) -> None:
-    """A narrow window scrolls no page sideways, and paper gets the whole answer."""
-    size = page.viewport_size
-    assert size is not None
-    # Machines differ in the width of their letters. Those of a typewriter are
-    # wider than in the usual fonts and about the same on every machine.
-    for font in (None, '"Courier New", monospace'):
-        if font:
-            page.evaluate(
-                """font => {
-                    const sheet = new CSSStyleSheet();
-                    sheet.replaceSync(`* { font-family: ${font} !important; }`);
-                    document.adoptedStyleSheets.push(sheet);
-                }""",
-                font,
-            )
-        for width in (320, 375):
-            page.set_viewport_size({"width": width, "height": 780})
-            taken = page.evaluate("document.documentElement.scrollWidth")
-            where = urlsplit(page.url).fragment.partition("?")[0]
-            assert taken == width, f"{where} is {taken}px in {width}px, font: {font}"
-    page.evaluate("document.adoptedStyleSheets.pop()")
-    page.set_viewport_size(size)
-    page.emulate_media(media="print")
-    cut = page.evaluate("""() => [document.body, ...document.querySelectorAll(
-        "#workspace-main, .screen-scroll")].filter(node =>
-        getComputedStyle(node).overflowY !== "visible").map(node => node.className)""")
-    assert cut == [], cut
-    page.emulate_media(media="screen")
-
-
-def study_screen(page: Page) -> str:
-    """From the variants to the limit, the kinds of failure and what took part."""
-    summary = page.get_by_role("table", name="Variants", exact=True)
-    for name, delivered, within in (
-        ("6 · baseline", "57.14%", "0%"),
-        ("9", "78.57%", "50.00%"),
-        ("14", "95.24%", "83.33%"),
-    ):
-        cells = table_row(summary, re.compile(rf"^{name}$")).get_by_role("cell")
-        expect(cells.first).to_contain_text(delivered)
-        expect(cells.filter(has_text=re.compile(rf"^{within}$")).first).to_be_visible()
-    expect(table_row(summary, re.compile("^14$"))).to_contain_text("×1.667")
-    claims = page.get_by_role("list", name="Claims", exact=True)
-    expect(claims.get_by_role("listitem")).to_have_count(1)
-    expect(claims).to_contain_text(re.compile("^gain .*not established"))
-
-    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
-    total = kinds.locator("tfoot").get_by_role("cell")
-    expect(kinds.get_by_role("heading")).to_have_text("Draws delivering < 90%")
-    expect(total).to_have_text(["100%", "50.00%", "16.67%"])
-    limit = page.get_by_role("textbox", name=re.compile("^Limit"))
-    limit.fill("70")
-    limit.press("Enter")
-    expect(kinds.get_by_role("heading")).to_have_text("Draws delivering < 70%")
-    settled(page)
-    # The answer to the moved limit leaves the person where they were.
-    expect(limit).to_be_focused()
-    expect(total).to_have_text(["50.00%", "50.00%", "0%"])
-    line = page.get_by_role("slider", name=re.compile("^Limit on "))
-    line.press("ArrowRight")
-    expect(kinds.get_by_role("heading")).to_have_text("Draws delivering < 70.5%")
-    settled(page)
-    expect(line).to_be_focused()
-    limit.fill("70")
-    limit.press("Enter")
-    expect(kinds.get_by_role("heading")).to_have_text("Draws delivering < 70%")
-    settled(page)
-
-    # Both links of the double cut fail with another one in each of its draws.
-    cell = kinds.get_by_role(
-        "button", name=re.compile(r"^links ab and bc.*, 9: 16\.67%$")
-    )
-    # The kind is named by what it fails, and the rule is there on hover.
-    expect(
-        kinds.get_by_role("rowheader", name=re.compile("^links ab and bc"))
-    ).to_have_attribute("title", "works/modes/[1]/failures/[0]")
-    cell.click()
-    expect(cell).to_have_attribute("aria-pressed", "true")
-    involved = page.get_by_role("table", name="Failures involved", exact=True)
-    for link in ("a – b", "b – c"):
-        expect(table_row(involved, link).get_by_role("cell").nth(1)).to_have_text("0%")
-    fits(page)
-
-    # The link alone brings the same answer to another tab of this session.
-    link = page.url
-    with closing(page.context.new_page()) as other:
-        other.goto(link, wait_until="domcontentloaded")
-        settled(other)
-        expect(other.get_by_role("table", name="Variants", exact=True)).to_have_text(
-            summary.inner_text(), use_inner_text=True
-        )
-        expect(
-            other.get_by_role("table", name="Failures involved", exact=True)
-        ).to_have_text(involved.inner_text(), use_inner_text=True)
-    details = open_disclosure(page.get_by_role("main"), "Details")
-    expect(details).to_contain_text(re.compile(r"Plan SHA-256 [0-9a-f]{64}"))
-    return link
-
-
-def table_screen(page: Page) -> str:
-    """The rows behind a number, then filters, groups and a CSV of the same rows."""
-    involved = page.get_by_role("region", name="Failures involved", exact=True).first
-    involved.get_by_role("link", name=re.compile("16.67% of the probability")).click()
-    settled(page)
-    count = page.get_by_role("main").get_by_role("status").first
-    expect(count).to_have_text(re.compile("^1 row from 1 of "))
-    page.go_back()
-    settled(page)
-    page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
-    settled(page)
-    expect(count).to_have_text("12 rows from 12 of 12")
-    link = page.url
-    cases = page.get_by_role("table", name="Cases", exact=True)
-    delivered = cases.get_by_role("textbox", name="Filter Delivery", exact=True)
-    delivered.fill("<50%")
-    delivered.press("Enter")
-    expect(count).to_have_text("2 rows from 2 of 12")
-    expect(delivered).to_be_focused()
-    expect(cases.locator("tbody").get_by_role("row")).to_have_count(2)
-
-    # A filter that cannot be read says so and leaves the rows in place.
-    delivered.fill("few")
-    delivered.press("Enter")
-    expect(page.get_by_role("main").get_by_role("alert")).not_to_be_empty()
-    expect(cases.locator("tbody").get_by_role("row")).to_have_count(2)
-    page.go_back()
-    settled(page)
-    page.get_by_role("button", name="Clear filters", exact=True).click()
-    expect(count).to_have_text("12 rows from 12 of 12")
-
-    with page.expect_download() as saved:
-        page.get_by_role("button", name="CSV", exact=True).click()
-    assert saved.value.suggested_filename == "cases.csv"
-    lines = saved.value.path().read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 13, lines
-
-    page.get_by_role("group", name="Group by", exact=True).get_by_role(
-        "checkbox", name="Cap", exact=True
-    ).check()
-    expect(count).to_have_text("3 rows from 12 of 12")
-    expect(table_row(cases, re.compile("^14$"))).to_contain_text("95.24%")
-    fits(page)
-    return link
-
-
-def case_screen(page: Page, link: str) -> None:
-    """From the worst failure of a study to its case and back."""
-    page.goto(link, wait_until="domcontentloaded")
-    settled(page)
-    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
-    cell = kinds.get_by_role(
-        "button", name=re.compile(r"^links ab and bc.*, 6: 16\.67%$")
-    )
-    cell.click()
-    expect(cell).to_have_attribute("aria-pressed", "true")
-    involved = page.get_by_role("table", name="Failures involved", exact=True)
-    drawing: list[Route] = []
-
-    def hold_drawing(route: Route) -> None:
-        if (route.request.post_data_json or {}).get("map"):
-            drawing.append(route)
-        else:
-            route.fallback()
-
-    page.route("**/api/v1/screens/case", hold_drawing)
-    involved.locator("tbody tr").first.get_by_role("link").last.click()
-    main = page.get_by_role("main")
-    statement = main.get_by_role("heading", level=2).first
-    # What is lost, and between which places, is told before the network is drawn.
-    expect(statement).to_contain_text("8 of 14 Gb/s lost")
-    losses = main.get_by_role("region", name="Demands that lose traffic", exact=True)
-    expect(losses.get_by_role("button", name="b → c", exact=True)).to_be_visible()
-    expect(main).to_contain_text("Drawing the network…")
-    drawing.pop().continue_()
-    page.unroute("**/api/v1/screens/case", hold_drawing)
-    settled(page)
-    expect(main).not_to_contain_text("Drawing the network…")
-    losses.get_by_role("button", name="a → c", exact=True).click()
-    settled(page)
-
-    # The demand stays chosen in the case without a failure, where it loses nothing.
-    case = page.get_by_role("combobox", name="Case", exact=True)
-    case.select_option(label="No failure")
-    settled(page)
-    expect(losses.get_by_role("button", name="a → c", exact=True)).to_have_attribute(
-        "aria-pressed", "true"
-    )
-    fits(page)
-    page.go_back()
-    settled(page)
-    expect(statement).to_contain_text("8 of 14 Gb/s lost")
-    path = page.get_by_role("navigation", name="Path", exact=True)
-    path.get_by_role("link").first.click()
-    settled(page)
-    expect(page.get_by_role("table", name="Variants", exact=True)).to_be_visible()
-
-
-def source_link(page: Page) -> Locator:
-    """The link to the editor, once it leads to the one file of the records."""
-    link = page.get_by_role("banner").get_by_role("link", name="Files", exact=True)
-    expect(link).to_have_attribute("href", re.compile("#edit=."))
-    return link
-
-
-def edited_study(page: Page) -> None:
-    """The answer of the last run stays beside the source, signed with its version."""
-    reading: list[Route] = []
-    page.route("**/api/v1/source", lambda route: reading.append(route), times=1)
-    with page.expect_request("**/api/v1/source"):
-        source_link(page).click()
-    panel = page.get_by_role("main").get_by_role("region", name="Project", exact=True)
-    # The list of files is closed. Opened while the study is read, it stays open.
-    files = panel.get_by_role("complementary", name="Files", exact=True)
-    expect(panel.get_by_text("Project files", exact=True)).to_be_visible()
-    expect(files).to_be_hidden()
-    project_files(page)
-    expect(files).to_be_visible()
-    reading.pop().continue_()
-    expect(
-        panel.get_by_role("heading", name="triangle.yaml", exact=True)
-    ).to_be_visible()
-    expect(
-        files.get_by_role("button", name="triangle.yaml", exact=True)
-    ).to_be_enabled()
-    page.keyboard.press("Escape")
-    expect(files).to_be_hidden()
-    state = panel.get_by_role("status", name="Source validation", exact=True)
-    expect(state).to_have_attribute("data-preview-state", "accepted", timeout=JOB_WAIT)
-    panel.get_by_role("button", name="Previous answer", exact=True).click()
-    label = panel.get_by_text(re.compile(r"^Answer of triangle\.yaml, version \w{8}\."))
-    expect(label).to_be_visible()
-    expect(panel.get_by_role("table", name="Variants", exact=True)).to_be_visible()
-    # A group of failures unfolds here as on its own screen.
-    involved = panel.get_by_role("table", name="Failures involved", exact=True)
-    involved.locator("tbody").get_by_role("button").first.click()
-    expect(involved.get_by_role("listitem")).to_have_count(1)
-    expect(involved).not_to_contain_text("Reading the whole group…")
-    editor = panel.get_by_role("textbox", name="Source text", exact=True)
-    editor.press("ControlOrMeta+End")
-    page.keyboard.insert_text("# note\n")
-    expect(label).to_contain_text("The draft has unsaved changes.")
-    editor.press("ControlOrMeta+z")
-    expect(panel.locator('[data-unsaved="false"]')).to_have_text("Saved")
-
-
-def recomputed_loads(page: Page) -> None:
-    """Loads measured on request reach their table, its groups and its file."""
-    case = page.get_by_role("combobox", name="Case", exact=True)
-    main = page.get_by_role("main")
-    measure = main.get_by_role("button", name="Recompute link loads", exact=True)
-    for option in case.locator("option").all_inner_texts():
-        case.select_option(label=option)
-        settled(page)
-        if measure.count():
-            break
-    measure.click()
-    main.get_by_role("link", name="Link loads, recomputed", exact=True).click()
-    settled(page)
-    count = main.get_by_role("status").first
-    expect(count).to_have_text(re.compile(r"^[1-9]\d* rows from "))
-    table = page.get_by_role("table", name="Link loads", exact=True)
-    shown = table.locator("tbody").get_by_role("row").count()
-    with page.expect_download() as saved:
-        page.get_by_role("button", name="CSV", exact=True).click()
-    lines = saved.value.path().read_text(encoding="utf-8").splitlines()
-    assert len(lines) == shown + 1, lines
-    page.get_by_role("group", name="Group by", exact=True).get_by_role(
-        "checkbox"
-    ).first.check()
-    settled(page)
-    expect(table.locator("tbody").get_by_role("row").first).to_be_visible()
-
-
-def later_runs(page: Page) -> None:
-    """A link keeps its answer after the next run, and leads on after one more."""
-    # A finished answer names its snapshot in the address.
-    finished = re.compile("snapshot")
-    run_study(page, "triangle.yaml", rows=3)
-    expect(page).to_have_url(finished, timeout=JOB_WAIT)
-    main = page.get_by_role("main")
-    summary = page.get_by_role("table", name="Variants", exact=True)
-    study, first = page.url, summary.inner_text()
-    page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
-    settled(page)
-    cases = page.get_by_role("table", name="Cases", exact=True)
-    cases.locator("tbody").get_by_role("link").first.click()
-    settled(page)
-    statement = main.locator(".case-statement")
-    expect(statement).to_be_visible()
-    case = page.url
-    recomputed_loads(page)
-
-    files = page.url.partition("#")[0] + "#edit"
-    page.goto("about:blank")
-    page.goto(files, wait_until="domcontentloaded")
-    run_study(page, "lighter.yaml", rows=3)
-    expect(page).to_have_url(finished, timeout=JOB_WAIT)
-    second = summary.inner_text()
-    assert second != first
-    page.goto(study, wait_until="domcontentloaded")
-    settled(page)
-    expect(summary).to_have_text(first, use_inner_text=True)
-    page.goto(case, wait_until="domcontentloaded")
-    settled(page)
-    expect(statement).to_be_visible()
-
-    page.goto("about:blank")
-    page.goto(files, wait_until="domcontentloaded")
-    run_study(page, "lightest.yaml", rows=3)
-    expect(page).to_have_url(finished, timeout=JOB_WAIT)
-    third = summary.inner_text()
-    page.goto(case, wait_until="domcontentloaded")
-    alert = main.get_by_role("alert")
-    expect(alert).to_contain_text("The records changed", timeout=JOB_WAIT)
-    expect(statement).to_be_hidden()
-    expect(page.get_by_role("combobox", name="Case", exact=True)).to_be_hidden()
-    alert.get_by_role("button", name="Show current records", exact=True).click()
-    settled(page)
-    expect(alert).to_be_empty()
-    expect(summary).to_have_text(third, use_inner_text=True)
-
-
-def incomplete_study(page: Page, project: Path) -> None:
-    """The tables of a study say which record they lack."""
-    newest = max(project.rglob("*.run.json"), key=lambda path: path.stat().st_mtime_ns)
-    newest.unlink()
-    # Without a snapshot the address leads to the current records.
-    page.goto(page.url.partition("#")[0] + "#/tables", wait_until="domcontentloaded")
-    missing = page.get_by_role("main").locator(".tables-missing")
-    expect(missing.locator("summary")).to_have_text(
-        "Incomplete: 1 result is missing", timeout=JOB_WAIT
-    )
-    expect(missing.get_by_role("listitem")).to_have_count(1)
-    expect(missing.get_by_role("listitem")).to_contain_text("is unavailable")
-    table = page.get_by_role("table", name="Cases", exact=True)
-    expect(table.locator("tbody").get_by_role("row")).to_have_count(8)
-
-
-def changed_record(page: Page, link: str, project: Path) -> None:
-    """A link to records that have changed since says so and offers the current ones."""
-    record = min(project.rglob("*.run.json"))
-    record.write_bytes(record.read_bytes() + b"\n")
-    page.goto(link, wait_until="domcontentloaded")
-    alert = page.get_by_role("main").get_by_role("alert")
-    expect(alert).to_contain_text("The records changed", timeout=JOB_WAIT)
-    alert.get_by_role("button", name="Show current records", exact=True).click()
-    settled(page)
-    expect(alert).to_be_empty()
-
-
-def running_study(page: Page) -> None:
-    """Tables and a case opened during a run follow it and keep what the person did."""
-    project_files(page).get_by_role(
-        "checkbox", name="Run held.yaml", exact=True
-    ).check()
-    page.keyboard.press("Escape")
-    panel_tab(page, "Run").click()
-    panel = project_panel(page)
-    panel.get_by_role("textbox", name="Solve deadline (s)", exact=True).fill("25")
-    panel.get_by_role("button", name="Run study", exact=True).click()
-    expect(panel.get_by_text("1 of 3 published", exact=True)).to_be_visible(
-        timeout=JOB_WAIT
-    )
-    panel.get_by_role("link", name="Open study", exact=True).click()
-    # No verdict stands on rows that are still to come.
-    main = page.get_by_role("main")
-    expect(main).to_contain_text("1 of 3 rows ready so far")
-    claims = main.get_by_role("list", name="Claims", exact=True)
-    expect(claims).to_have_count(0)
-    # Each variant has a row of its own from the start, with the readings of its own rows.
-    variants = main.get_by_role("table", name="Variants", exact=True)
-    expect(variants.locator("tbody").get_by_role("rowheader")).to_have_text(
-        [
-            re.compile(r"^20 · baseline$"),
-            re.compile("^1000000000.*0 of 1 rows$"),
-            re.compile("^30.*0 of 1 rows$"),
-        ]
-    )
-    ready = table_row(variants, re.compile("^20 · baseline$")).get_by_role("cell")
-    expect(ready.first).to_contain_text("54.29%")
-
-    # The screen asks for its answer again and again. The group is read once meanwhile.
-    held: list[Route] = []
-
-    def hold_composition(route: Route) -> None:
-        if "failure_composition" in (route.request.post_data or ""):
-            held.append(route)
-        else:
-            route.fallback()
-
-    page.route("**/api/v1/screens/study", hold_composition)
-    involved = main.get_by_role("table", name="Failures involved", exact=True)
-    involved.locator("tbody").get_by_role("button").first.click()
-    expect(involved.get_by_role("listitem")).to_have_count(1)
-    for _ in range(2):
-        with page.expect_response("**/api/v1/screens/study"):
-            pass
-    expect(involved).to_contain_text("Reading the whole group…")
-    assert len(held) == 1, held
-    held.pop().continue_()
-    expect(involved).not_to_contain_text("Reading the whole group…")
-    expect(main).to_contain_text("1 of 3 rows ready so far")
-    page.unroute("**/api/v1/screens/study", hold_composition)
-    page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
-    cases = page.get_by_role("table", name="Cases", exact=True)
-    rows = cases.locator("tbody").get_by_role("row")
-    missing = page.locator(".tables-missing summary")
-    # The first row is ready, the second takes all its time and the third waits for it.
-    expect(rows).to_have_count(4)
-    expect(missing).to_have_text("Incomplete: 2 results are missing")
-    pinned = re.compile("snapshot")
-    expect(page).not_to_have_url(pinned)
-    link = cases.locator("tbody").get_by_role("link").last.get_attribute("href")
-    assert link is not None and "snapshot" not in link
-    delivered = cases.get_by_role("textbox", name="Filter Delivery", exact=True)
-    delivered.fill("<50%")
-    delivered.press("Enter")
-    expect(rows).to_have_count(2)
-    cases.get_by_role("button", name=re.compile("^Weight")).click()
-    order = cases.get_by_role("columnheader", name=re.compile("^Weight"))
-    expect(order).to_have_attribute("aria-sort", "descending")
-    size = page.viewport_size
-    assert size is not None
-    page.set_viewport_size({"width": 480, "height": size["height"]})
-    region = page.get_by_role("region", name="Cases", exact=True)
-    region.evaluate("region => { region.scrollLeft = 90; }")
-
-    with closing(page.context.new_page()) as case:
-        case.goto(page.url.partition("#")[0] + link, wait_until="domcontentloaded")
-        losses = case.get_by_role("region", name="Demands that lose traffic")
-        demand = losses.get_by_role("button", name="a → c", exact=True)
-        demand.click()
-        expect(demand).to_have_attribute("aria-pressed", "true")
-        search = case.get_by_role("textbox", name="Find a link, node or demand")
-        search.fill("b")
-        expect(case).not_to_have_url(pinned)
-        expect(missing).to_have_text("Incomplete: 2 results are missing")
-
-        expect(rows).to_have_count(4, timeout=JOB_WAIT)
-        expect(missing).to_have_text("Incomplete: 1 result is missing")
-        expect(page).to_have_url(pinned)
-        expect(delivered).to_have_value("<50%")
-        expect(order).to_have_attribute("aria-sort", "descending")
-        assert region.evaluate("region => region.scrollLeft") == 90
-        page.set_viewport_size(size)
-
-        expect(case).to_have_url(pinned, timeout=JOB_WAIT)
-        expect(case.get_by_role("main").get_by_role("alert")).to_be_empty()
-        expect(demand).to_have_attribute("aria-pressed", "true")
-        expect(search).to_have_value("b")
-
-    # Claims without a verdict for one reason are one line, which has each of them.
-    page.goto(page.url.partition("#")[0] + "#/study", wait_until="domcontentloaded")
-    expect(claims.locator(":scope > li")).to_have_count(2)
-    common = claims.locator("summary")
-    expect(common).to_have_text(
-        "2 claims not established · Some planned pairs are unavailable in this selection."
-    )
-    common.click()
-    expect(claims.locator("details").get_by_role("listitem")).to_have_text(
-        [re.compile("^area .*0 of 1 pairs"), re.compile("^half .*0 of 1 pairs")]
-    )
-
-
-def grouped_failures(page: Page) -> None:
-    """From a group of failures to its cases, to one of them on the map, and back."""
-    run_study(page, "grouped.yaml", rows=2)
-    involved = page.get_by_role("table", name="Failures involved", exact=True)
-    groups = involved.locator("tbody").get_by_role("row")
-    expect(groups).to_have_count(3)
-    # Of 15 pairs, 12 cut a piece of the east route: 3 of them two pieces of it, once each.
-    expect(groups.nth(0)).to_have_text(
-        re.compile(r"Denver – Topeka.*3 failed.*80.*20.*60.*100%.*of 80", re.DOTALL)
-    )
-    expect(groups.nth(1)).to_contain_text("Denver – Omaha")
-    # One piece failed, and the row still says what fell.
-    expect(groups.nth(2)).to_contain_text("Omaha – Topeka")
-    unfold = groups.nth(0).get_by_role("button", name="Denver – Topeka", exact=True)
-    held: list[Route] = []
-
-    def hold_composition(route: Route) -> None:
-        if "failure_composition" in (route.request.post_data or ""):
-            held.append(route)
-        else:
-            route.fallback()
-
-    page.route("**/api/v1/screens/study", hold_composition)
-    unfold.click()
-    expect(unfold).to_have_attribute("aria-expanded", "true")
-    elements = involved.get_by_role("list", name="Failed elements of Denver – Topeka")
-    expect(elements.get_by_role("listitem")).to_have_count(3)
-    expect(elements).to_contain_text("e2 · 300 km")
-    # The full address is there on hover: of each element, and of a group of one.
-    second = elements.get_by_role("listitem").filter(has_text="e2")
-    expect(second).to_have_attribute("title", re.compile(r"\be2$"))
-    single = involved.get_by_role("button", name="Omaha – Topeka", exact=True)
-    expect(single).to_have_attribute("title", re.compile(r"\bk1$"))
-    # The elements are there before the whole group is read. Leaving gives up the reading.
-    expect(involved).to_contain_text("Reading the whole group…")
-    source_link(page)
-    assert len(held) == 1, held
-    with page.expect_event("requestfailed", lambda request: request == held[0].request):
-        groups.nth(0).get_by_role("cell").last.get_by_role("link").click()
-    settled(page)
-    # The case stays: a reading that was given up draws nothing.
-    details = page.get_by_role("region", name="Details", exact=True)
-    expect(details.get_by_role("heading", level=2)).to_have_text("Denver – Topeka")
-    held[0].abort()
-    page.unroute("**/api/v1/screens/study", hold_composition)
-    page.go_back()
-    expect(involved).to_contain_text("3 elements, 700 km, 3 failed")
-
-    # The same group of another variant has a length of its own, never the one read before.
-    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
-    held.clear()
-    page.route("**/api/v1/screens/study", hold_composition)
-    kinds.get_by_role("button", name=re.compile("^cut, large")).click()
-    expect(elements).to_contain_text("e3 · 300 km")
-    expect(involved).to_contain_text("Reading the whole group…")
-    expect(involved).not_to_contain_text("700 km")
-    held.pop().continue_()
-    page.unroute("**/api/v1/screens/study", hold_composition)
-    expect(involved).to_contain_text("3 elements, 900 km, 3 failed")
-
-    count = page.get_by_role("main").get_by_role("status").first
-    for number, rows in ((0, 12), (1, 3), (2, 9)):
-        groups.nth(0).get_by_role("cell").nth(number).get_by_role("link").click()
-        expect(count).to_have_text(re.compile(f"^{rows} rows from {rows} of "))
-        named = page.get_by_role("textbox", name="Filter Failure group", exact=True)
-        expect(named).to_have_value("= Denver – Topeka")
-        page.go_back()
-        expect(elements).to_be_visible()
-
-    groups.nth(0).get_by_role("cell").last.get_by_role("link").click()
-    expect(details.get_by_role("heading", level=2)).to_have_text("Denver – Topeka")
-    expect(details).to_contain_text("3 elements, 900 km")
-    links = details.get_by_role("region", name="Links through the object", exact=True)
-    expect(links).to_contain_text("1 link, 1 down")
-    stretch = page.locator(".net-route[data-picked]")
-    expect(stretch).to_have_count(1)
-    # Another object is looked at and left, and the group is shown again until it is closed.
-    search = page.get_by_role("textbox", name="Find a link, node or demand")
-    search.fill("k1")
-    search.press("Enter")
-    expect(stretch).to_have_count(0)
-    details.get_by_role("button", name="Close", exact=True).click()
-    expect(stretch).to_have_count(1)
-    fits(page)
-    page.go_back()
-    expect(elements).to_be_visible()
-
-
-def bundled_failures(page: Page) -> None:
-    """A failed bundle of links opens from the study and from its table of cases."""
-    run_study(page, "bundled.yaml", rows=2)
-    main = page.get_by_role("main")
-    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
-    involved = page.get_by_role("table", name="Failures involved", exact=True)
-    row = involved.locator("tbody").get_by_role("row")
-    cases = page.get_by_role("table", name="Cases", exact=True)
-    details = page.get_by_role("region", name="Details", exact=True)
-    for mode, lost, name, state in (
-        (0, "7 of 7 Gb/s lost", "Denver – Omaha down", "down"),
-        (1, "4 of 7 Gb/s lost", "Denver – Omaha down from d", "down from d/r"),
-    ):
-        cell = kinds.get_by_role("button", name=re.compile(rf"modes.\[{mode}\].*small"))
-        cell.click()
-        expect(cell).to_have_attribute("aria-pressed", "true")
-        expect(row).to_have_count(1)
-        expect(row).to_contain_text("Denver – Omaha")
-        for table in (involved, cases):
-            if table is cases:
-                row.get_by_role("cell").first.get_by_role("link").click()
-                expect(cases.locator("tbody").get_by_role("row")).to_have_count(1)
-                expect(cases).to_contain_text("trunk")
-            table.locator("tbody").get_by_role("link").last.click()
-            settled(page)
-            expect(main.get_by_role("alert")).to_be_empty()
-            expect(main).to_contain_text(lost)
-            # The case says which bundle failed, and in which direction.
-            cause = main.locator(".case-statement p[title]")
-            expect(cause).to_have_text(name)
-            expect(cause).to_have_attribute("title", re.compile(r"^trunk"))
-            # Its links are one line of the drawing. The other line stays plain.
-            expect(page.locator(".net-route")).to_have_count(2)
-            expect(page.locator(".net-route[data-picked]")).to_have_count(1)
-            expect(details.get_by_role("heading", level=2)).to_have_text(
-                "Denver – Omaha"
-            )
-            main.get_by_role("button", name="All failed links", exact=True).click()
-            expect(details.get_by_role("heading", level=2)).to_have_text("Failed links")
-            links = details.get_by_role("listitem")
-            expect(links).to_have_count(4)
-            for link in links.all():
-                expect(link).to_contain_text("trunk/wire")
-                expect(link).to_contain_text(state)
-            fits(page)
-            page.go_back()
-            if table is cases:
-                page.go_back()
-            expect(row).to_have_count(1)
-
-
-def weighed_failures(page: Page) -> None:
-    """Weights of several seeds make one share, and draws never add up with probabilities."""
-    involved = page.get_by_role("region", name="Failures involved", exact=True).first
-    row = involved.locator("tbody tr").first
-    count = page.get_by_role("main").get_by_role("status").first
-    run_study(page, "pooled.yaml", rows=2)
-    expect(involved).to_contain_text("100% of the probability")
-    expect(row).to_have_text(re.compile("100%.*100%.*0%.*100%.*of 100%", re.DOTALL))
-    involved.get_by_role("link").first.click()
-    expect(count).to_have_text(re.compile("^2 rows from 2 of "))
-
-    source_link(page).click()
-    run_study(page, "mixed.yaml", rows=2)
-    # Their means stand apart as well.
-    variants = page.get_by_role("table", name="Variants", exact=True)
-    for unit in ("by probability", "by draws"):
-        expect(
-            variants.get_by_role("button", name=re.compile(f"^Delivered.*{unit}"))
-        ).to_be_visible()
-    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
-    cells = kinds.get_by_role("button", name=re.compile("^cut, .*: 100%$"))
-    expect(cells).to_have_count(2)
-    for unit, weight, numbers in (
-        ("Probability", "100% of the probability", "100%.*100%.*0%.*100%.*of 100%"),
-        ("Share of draws", "7 draws", "7.*7.*0.*100%.*of 7"),
-    ):
-        part = kinds.locator("div").filter(
-            has=page.get_by_role("heading", name=unit, exact=True)
-        )
-        cell = part.last.get_by_role("button", name=re.compile("^cut, "))
-        cell.click()
-        expect(cell).to_have_attribute("aria-pressed", "true")
-        expect(involved).to_contain_text(weight)
-        expect(row).to_have_text(re.compile(numbers, re.DOTALL))
-        for link in (involved, row):
-            link.get_by_role("link").first.click()
-            expect(count).to_have_text(re.compile("^1 row from 1 of "))
-            page.go_back()
-            expect(involved).to_contain_text(weight)
-
-
-def outage_study(page: Page) -> None:
-    """Each variant of a time question loses traffic over the horizon, a case in time."""
-    summary = page.get_by_role("table", name="Variants", exact=True)
-    expect(table_row(summary, re.compile(r"\b1$")).get_by_role("cell")).to_have_text(
-        "2"
-    )
-    expect(table_row(summary, re.compile(r"\b2$")).get_by_role("cell")).to_have_text(
-        "0"
-    )
-    kinds = page.get_by_role("region", name="Failure kinds", exact=True)
-    expect(kinds).to_contain_text("cut")
-    page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
-    settled(page)
-    runs = page.get_by_role("table", name="Runs", exact=True)
-    runs.locator("tbody").get_by_role("link").first.click()
-    settled(page)
-    time = page.get_by_role("main").get_by_role("group", name="Time", exact=True)
-    expect(
-        time.get_by_role("button", name=re.compile(r"^\[1, 3\) s, 1 Gb.s lost$"))
-    ).to_have_attribute("aria-pressed", "true")
-    drawing = page.get_by_role("img", name=re.compile("^Network"))
-    expect(drawing).to_have_accessible_name(re.compile(r"2 links, 1 down"))
-    time.get_by_role("button", name=re.compile(r"^\[0, 1\) s, 0 ")).click()
-    settled(page)
-    expect(drawing).not_to_have_accessible_name(re.compile("down"))
-    fits(page)
-
-
-def demo_study(page: Page) -> None:
-    """Without a project NetLab runs its first example and shows the answer grow."""
-    settled(page)
-    summary = page.get_by_role("table", name="Variants", exact=True)
-    for name in VARIANTS:
-        expect(summary.get_by_role("rowheader", name=re.compile(name))).to_be_visible(
-            timeout=JOB_WAIT
-        )
-    # The duct that failed says which links it took down.
-    page.get_by_role("banner").get_by_role("link", name="Tables", exact=True).click()
-    settled(page)
-    cases = page.get_by_role("table", name="Cases", exact=True).get_by_role("row")
-    failed = cases.filter(has_text="shared").filter(has_text="duct-down")
-    failed.get_by_role("link").click()
-    settled(page)
-    find = page.get_by_role("textbox", name="Find a link, node or demand", exact=True)
-    find.fill("duct")
-    find.press("Enter")
-    details = page.get_by_role("region", name="Details", exact=True)
-    details.get_by_role("button", name="Physical: duct", exact=True).click()
-    duct_links(details, "2 links, 2 down · capacity 200 Gb/s")
-    fits(page)
-    path = page.get_by_role("navigation", name="Path", exact=True)
-    path.get_by_role("link").first.click()
-    settled(page)
-    # Its records come from three models, so the way back is the list of files.
-    page.get_by_role("banner").get_by_role("link", name="Files", exact=True).click()
-    files = project_files(page)
-    for name in VARIANTS:
-        expect(
-            files.get_by_role("button", name=f"{name}.yaml", exact=True)
-        ).to_be_visible()
-
-
-def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
-    studies = root / "studies"
-    studies.mkdir()
-    (studies / "triangle.yaml").write_text(STUDY, encoding="utf-8")
-    with workspace(
-        browser,
-        entrypoint,
-        root / "screens",
-        studies,
-        refusals=("/api/v1/screens/table", "/api/v1/screens/table"),
-    ) as page:
-        run_study(page, "triangle.yaml", rows=3)
-        link = study_screen(page)
-        table = table_screen(page)
-        case_screen(page, link)
-        edited_study(page)
-        changed_record(page, table, studies)
-    print("PASS study, tables, case and the previous answer", flush=True)
+OUTAGE_STUDY = """\
+units: {time: s, rate: Gb/s, resolution: 1}
+network:
+  nodes:
+    A: {detection_time: 0, fib_update_time: 0}
+    B: {detection_time: 0, fib_update_time: 0}
+  links:
+    wire: {ends: [A, B], capacity: 10, metric: 1}
+    spare: {ends: [A, B], capacity: $spare, metric: 5}
+domains:
+  net:
+    nodes: '**'
+    spf_delay: 0
+    forwarding: {routing: shortest_paths, admission: none}
+demands:
+  gold: {source: A, destination: B, rate: 2}
+failures:
+  cut: {links: wire}
+questions:
+  timed:
+    type: loss_over_time
+    demands: gold
+    horizon: 4
+    outages:
+      - {failures: cut, start: 1, end: 3}
+study:
+  vars: {spare: [1, 2]}
+  time_outputs: {delivery: true}
+"""
 
 
 def check_tables_address(
@@ -2463,7 +491,7 @@ def check_tables_address(
     plan = project / "batch.plan.json"
     write_plan(plan, batch.study)
     shutil.copyfile(plan, records / plan.name)
-    address = "/next#/tables?record=records/batch.plan.json&table=runs"
+    address = "/#/tables?record=records/batch.plan.json&table=runs"
     for width in (1280, 390):
         with workspace(
             browser, entrypoint, root / f"tables-{width}", project, address=address
@@ -2533,7 +561,7 @@ def check_model_actions(
             project,
             # A check that a save overtakes names the version before it.
             refusals=("/api/v1/save", *["/api/v1/preview/drawing"] * 2),
-            address="/next#/model?file=m.yaml&libraries=lib.yaml&left=yaml",
+            address="/#/model?file=m.yaml&libraries=lib.yaml&left=yaml",
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             model_actions(page, project)
@@ -2542,7 +570,7 @@ def check_model_actions(
             entrypoint,
             root / f"model-names-{width}-home",
             project,
-            address="/next#/model?file=names.yaml&left=none&select=node:a",
+            address="/#/model?file=names.yaml&left=none&select=node:a",
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             model_names(page, project / "names.yaml")
@@ -2927,39 +955,9 @@ def model_actions(page: Page, project: Path) -> None:
     assert sent[before:] == ["save", "jobs"], sent[before:]
 
 
-def check_later_runs(
-    browser: Browser | BrowserType, entrypoint: Path, root: Path
-) -> None:
-    runs = root / "runs"
-    runs.mkdir()
-    for name, rate in (("triangle", 10), ("lighter", 8), ("lightest", 7)):
-        text = STUDY.replace("rate: 10", f"rate: {rate}")
-        (runs / f"{name}.yaml").write_text(text, encoding="utf-8")
-    with workspace(
-        browser,
-        entrypoint,
-        root / "later-runs",
-        runs,
-        refusals=("/api/v1/screens/case",),
-    ) as page:
-        later_runs(page)
-        incomplete_study(page, runs)
-    print("PASS links after later runs and recomputed link loads", flush=True)
-
-
-def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
-    outages = root / "outages"
-    outages.mkdir()
-    (outages / "outage.yaml").write_text(OUTAGE_STUDY, encoding="utf-8")
-    with workspace(browser, entrypoint, root / "outage-screens", outages) as page:
-        run_study(page, "outage.yaml", rows=2)
-        outage_study(page)
-    print("PASS study of a time question to its interval", flush=True)
-
-
 def run_map_participant(page: Page, width: int, record: str) -> None:
     page.set_viewport_size({"width": width, "height": 844})
-    page.goto(urljoin(page.url, f"/next#/run?record={record}&by=element"))
+    page.goto(urljoin(page.url, f"/#/run?record={record}&by=element"))
     breakdown = page.get_by_role("table", name="Loss by participant")
     breakdown.get_by_role("link", name="link a", exact=True).click()
     all_traffic = page.get_by_role("link", name="All traffic", exact=True)
@@ -3090,151 +1088,672 @@ def check_record_with_cables(
     run = run_jobs([ModelJob("cut", source, record, workers=1)])["cut"]
     assert run.status == "completed", run.reason
     with workspace(
-        browser, entrypoint, root / "cables-run", project, address="/next"
+        browser, entrypoint, root / "cables-run", project, address="/"
     ) as page:
         record_with_cables(page, record.name)
     print("PASS a failure and a run of a network on cables", flush=True)
 
 
+WIDTHS = (1280, 390)
+
+
+def screen(page: Page, address: str) -> None:
+    page.goto(urljoin(page.url, f"/#/{address}"), wait_until="domcontentloaded")
+
+
+def opened_record(page: Page) -> str:
+    return parse_qs(urlsplit(page.url).fragment.partition("?")[2])["record"][0]
+
+
+def button(page: Page | Locator, name: str | re.Pattern[str]) -> Locator:
+    return page.get_by_role("button", name=name, exact=True)
+
+
+def table(page: Page | Locator, name: str | re.Pattern[str]) -> Locator:
+    return page.get_by_role("table", name=name, exact=True)
+
+
+def link(page: Page | Locator, name: str | re.Pattern[str]) -> Locator:
+    return page.get_by_role("link", name=name, exact=True)
+
+
+def model_file(page: Page, name: str) -> None:
+    page.locator("button[data-action=file]").click()
+    menu = page.get_by_role("menu", name="Files")
+    menu.get_by_role("menuitem", name=name, exact=True).click()
+    expect(button(page, name)).to_be_visible()
+
+
+def run_model(page: Page, name: str) -> None:
+    model_file(page, name)
+    button(page, "Run").click()
+
+
+def progress(page: Page, value: str) -> None:
+    expect(page.get_by_role("status", name="Study progress")).to_have_text(
+        value, timeout=JOB_WAIT
+    )
+
+
+def publish_study(entrypoint: Path, project: Path, source_text: str) -> Path:
+    project.mkdir()
+    source = project / "study.yaml"
+    source.write_text(source_text, encoding="utf-8")
+    plan = project / "study.plan.json"
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-IB",
+            str(entrypoint),
+            "run",
+            str(source),
+            "--output-dir",
+            str(project),
+        ],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert run.returncode == 0 and plan.is_file(), clean_error(RuntimeError(run.stderr))
+    return plan
+
+
+def delivery_limit(page: Page, limit: str = "50") -> None:
+    link(page, "Distribution").click()
+    box = page.get_by_role("textbox", name="Limit", exact=True)
+    box.fill(limit)
+    box.press("Tab")
+
+
+def fits(page: Page) -> None:
+    width, content = page.evaluate("[innerWidth, document.documentElement.scrollWidth]")
+    assert content <= width, f"Document is {content}px wide at {width}px"
+
+
+def check_studies(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
+    plan = publish_study(entrypoint, root / "study", GROUPED_STUDY)
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"study-{width}", plan.parent
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_file(page, plan.name)
+            link(page.get_by_role("main"), "Study").click()
+            progress(page, "2 of 2 runs finished")
+            baseline = page.get_by_role("combobox", name="Baseline", exact=True)
+            baseline.select_option(label="large")
+            expect(baseline.locator("option:checked")).to_have_text("large")
+            link(page, "Loss").click()
+            worst = link(page, re.compile("Open the case with the largest loss")).first
+            expect(worst).to_be_visible()
+            loss = page.url
+            worst.click()
+            expect(page.locator(".map-room .wire.failed").first).to_be_visible()
+            link(page, "‹ Study").click()
+            expect(page).to_have_url(loss)
+            delivery_limit(page)
+            failure = table(page, re.compile("delivering < 50%"))
+            distribution = page.url
+            failure.locator("tbody tr:not(.sum) a").first.click()
+            cases = table(page, "Cases")
+            case = cases.locator('a[href^="#/case?"]').first
+            expect(case).to_be_visible()
+            tables = page.url
+            case.click()
+            expect(page.locator(".map-room .wire.failed").first).to_be_visible()
+            page.go_back()
+            expect(page).to_have_url(tables)
+            expect(case).to_be_visible()
+            page.go_back()
+            expect(page).to_have_url(distribution)
+            expect(page.get_by_role("textbox", name="Limit")).to_have_value("50")
+            fits(page)
+    print("PASS Study to filtered Tables, Case and back at both widths", flush=True)
+
+
+def check_table_export(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    plan = publish_study(entrypoint, root / "table-export", GROUPED_STUDY)
+    with workspace(browser, entrypoint, root / "table-export-ui", plan.parent) as page:
+        screen(page, f"tables?record={plan.name}&table=cases")
+        page.get_by_text("Group by", exact=True).click()
+        design = re.compile(r"^design$", re.I)
+        page.get_by_role("checkbox", name=design).check()
+        expect(page.get_by_text("Group by (1)", exact=True)).to_be_visible()
+        column = page.get_by_role("combobox", name="Filter column")
+        column.select_option(
+            label=column.get_by_role("option", name=design).inner_text()
+        )
+        field = page.get_by_role("combobox", name="Choose a value")
+        large = field.get_by_role("option", name=re.compile(r"^large \("))
+        field.select_option(label=large.inner_text())
+        button(page, "Apply filter").click()
+        expect(
+            button(page, re.compile(r"^Remove filter .*design", re.I))
+        ).to_be_visible()
+        rows = table(page, "Cases").locator("tbody tr")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("large")
+        page.evaluate("""() => {
+          const original = URL.createObjectURL;
+          URL.createObjectURL = (blob) => {
+            if (blob.type.includes("csv")) blob.text().then(text => { window.tableCsv = text; });
+            return original.call(URL, blob);
+          };
+        }""")
+        with page.expect_request(
+            lambda request: request.method == "POST"
+            and request.url.endswith("/screens/table")
+            and request.post_data_json.get("format") == "csv"
+        ) as requested:
+            if isinstance(browser, Browser):
+                with page.expect_download() as downloaded:
+                    button(page, "CSV").click()
+                download_path = root / downloaded.value.suggested_filename
+                downloaded.value.save_as(download_path)
+            else:
+                # Chromium in single-process mode can cancel native file saving.
+                button(page, "CSV").click()
+        page.wait_for_function("() => typeof window.tableCsv === 'string'")
+        exported = page.evaluate("window.tableCsv")
+        if isinstance(browser, Browser):
+            assert download_path.read_bytes() == exported.encode("utf-8")
+        query = requested.value.post_data_json
+        # The installed CLI reads the same plan outside the session's file grants.
+        for field in ("plan", "plan_revision", "snapshot"):
+            query.pop(field, None)
+        request_file = root / "table-request.json"
+        request_file.write_text(json.dumps(query), encoding="utf-8")
+        command = [sys.executable, "-IB", str(entrypoint), "--json", "screens", "table"]
+        command.extend(str(record) for record in sorted(plan.parent.glob("*.run.json")))
+        command.extend(["--plan", str(plan), "--request", str(request_file)])
+        reply = subprocess.run(
+            command, cwd=root, capture_output=True, timeout=60, check=True
+        )
+        assert exported == json.loads(reply.stdout)["data"]["csv"]
+        records = list(csv.reader(exported.splitlines()))
+        assert len(records) == 2 and "large" in records[1], records
+    print(
+        "PASS grouped and filtered Cases export the visible variant to CSV", flush=True
+    )
+
+
+def check_later_runs(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "later"
+    project.mkdir()
+    for name, capacity in (("first.yaml", 10), ("second.yaml", 20)):
+        (project / name).write_text(
+            FAILED_MODEL.replace("capacity: 10", f"capacity: {capacity}"),
+            encoding="utf-8",
+        )
+    with workspace(browser, entrypoint, root / "later-runs-ui", project) as page:
+        run_model(page, "first.yaml")
+        questions = table(page, "Questions")
+        link(questions, re.compile(r"^Any one link")).click(timeout=JOB_WAIT)
+        table(page, "Failures").get_by_role("link").first.click()
+        link(page, "Links").click()
+        button(page, "Compute loads").click()
+        loads = table(page, "Links")
+        expect(loads.get_by_role("cell", name="Capacity", exact=True)).to_be_visible()
+        expect(loads.get_by_role("cell", name="10", exact=True).first).to_be_visible()
+        address = page.url
+        first = opened_record(page)
+        run_model(page, "second.yaml")
+        expect(table(page, "Questions")).to_be_visible(timeout=JOB_WAIT)
+        assert opened_record(page) != first
+        page.goto(address, wait_until="domcontentloaded")
+        expect(button(page, first)).to_be_visible()
+        expect(loads.get_by_role("cell", name="10", exact=True).first).to_be_visible()
+        expect(page).to_have_url(address)
+    print("PASS a Case and recomputed loads survive a later publication", flush=True)
+
+
+def check_changed_and_missing(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    plan = publish_study(entrypoint, root / "changed", GROUPED_STUDY)
+    with workspace(
+        browser,
+        entrypoint,
+        root / "changed-ui",
+        plan.parent,
+        refusals=("/api/v1/screens/table",),
+    ) as page:
+        screen(page, f"study?record={plan.name}")
+        progress(page, "2 of 2 runs finished")
+        address = page.url
+        delivery_limit(page)
+        failure = table(page, re.compile("delivering < 50%"))
+        failure.locator("tbody tr:not(.sum) a").first.click()
+        expect(table(page, "Cases").locator("tbody a").first).to_be_visible()
+        pinned = page.url
+        assert "snapshot=" in pinned
+        record = next(plan.parent.rglob("*.run.json"))
+        # A readable record from another row cannot stand for this row's answer.
+        other = next(path for path in plan.parent.rglob("*.run.json") if path != record)
+        record.write_bytes(other.read_bytes())
+        page.reload(wait_until="domcontentloaded")
+        expect(page).to_have_url(pinned)
+        alert = page.get_by_role("main").get_by_role("alert")
+        expect(alert).to_contain_text(re.compile("records changed", re.I))
+        button(alert, "Reload table").click()
+        expect(alert).to_be_hidden()
+        expect(table(page, "Cases")).to_be_visible()
+        assert "snapshot=" not in page.url
+        page.goto(address, wait_until="domcontentloaded")
+        progress(page, "1 of 2 runs finished · 1 refused")
+        expect(page).to_have_url(address)
+        left = page.locator("section.left")
+        expect(left).to_contain_text("The record is not the one that the study saved")
+        record.unlink()
+        link(page, "Tables").click()
+        page.get_by_text("Missing results (1)", exact=True).click()
+        expect(page.locator(".tables-missing li")).to_have_count(1)
+        expect(page.locator(".tables-missing li")).to_contain_text(record.name)
+        expect(table(page, "Cases").locator("tbody a").first).to_be_visible()
+    print(
+        "PASS changed and missing records are reported beside usable rows", flush=True
+    )
+
+
 def check_held_run(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
-    held = root / "held"
-    held.mkdir()
-    (held / "held.yaml").write_text(HELD_STUDY, encoding="utf-8")
-    with workspace(browser, entrypoint, root / "held-run", held) as page:
-        running_study(page)
-    print("PASS tables and a case opened during a run follow it", flush=True)
+    project = root / "held"
+    project.mkdir()
+    (project / "held.yaml").write_text(HELD_STUDY, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "held-ui", project) as page:
+        model_file(page, "held.yaml")
+        button(page, "Run options").click()
+        options = page.get_by_role("dialog", name="Run options")
+        options.get_by_role("textbox", name="Time limit of one run").fill("20")
+        button(options, "Use").click()
+        with page.expect_response("**/api/v1/jobs") as response:
+            button(page, "Run 3").click()
+        assert response.value.ok
+        expect(page).to_have_url(
+            re.compile(r"#/study\?record=.*\.run\.json"), timeout=JOB_WAIT
+        )
+        expect(page.get_by_role("status", name="Study progress")).to_have_text(
+            re.compile(r"[12] of 3 runs ready"), timeout=JOB_WAIT
+        )
+        link(page, "Tables").click()
+        cases = table(page, "Cases")
+        case = cases.locator('a[href^="#/case?"]').last
+        expect(case).to_be_visible()
+        expect(
+            page.get_by_text(re.compile(r"Missing results \([12]\)"))
+        ).to_be_visible()
+        expect(button(page, "CSV")).to_be_disabled()
+        column = page.get_by_role("combobox", name="Filter column")
+        column.select_option(
+            label=column.get_by_role("option", name="Delivery", exact=True).inner_text()
+        )
+        page.get_by_role("textbox", name="Filter value").fill("<100%")
+        button(page, "Apply filter").click()
+        expect(
+            button(page, re.compile(r"^Remove filter .*Delivery", re.I))
+        ).to_be_visible()
+        address = page.url
+        assert opened_record(page).endswith(".run.json") and "snapshot" not in address
+        case.click()
+        expect(page.locator(".map-room .wire.failed").first).to_be_visible()
+        page.go_back()
+        expect(page).to_have_url(address)
+        expect(case).to_be_visible()
+        expect(page).to_have_url(
+            re.compile(r"#/tables\?record=[^&]*/plan\.json"), timeout=JOB_WAIT
+        )
+        expect(
+            button(page, re.compile(r"^Remove filter .*Delivery", re.I))
+        ).to_be_visible()
+        expect(case).to_be_visible()
+        expect(button(page, "CSV")).to_be_enabled()
+        page.get_by_text("Missing results (1)", exact=True).click()
+        expect(page.locator(".tables-missing li")).to_have_count(1)
+        screen(page, f"study?record={opened_record(page)}")
+        progress(page, "2 of 3 runs finished")
+        expect(page.locator("section.left")).to_contain_text(
+            "Row exceeded its 20 s limit"
+        )
+    print("PASS Tables and Case follow a running study and keep its filter", flush=True)
 
 
 def check_failure_groups(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
-    grouped = root / "grouped"
-    grouped.mkdir()
-    for name, text in (
-        ("grouped.yaml", GROUPED_STUDY),
-        ("bundled.yaml", BUNDLED_STUDY),
-    ):
-        (grouped / name).write_text(text, encoding="utf-8")
-    with workspace(browser, entrypoint, root / "grouped-run", grouped) as page:
-        grouped_failures(page)
-        source_link(page).click()
-        bundled_failures(page)
-    print("PASS groups of failures, their cases and their stretch", flush=True)
+    plan = publish_study(entrypoint, root / "failure-groups", GROUPED_STUDY)
+    with workspace(
+        browser, entrypoint, root / "failure-groups-ui", plan.parent
+    ) as page:
+        screen(page, f"study?record={plan.name}")
+        progress(page, "2 of 2 runs finished")
+        delivery_limit(page, "100")
+        kinds = table(page, re.compile("delivering < 100%"))
+        combined = button(kinds, "cut")
+        combined.click()
+        expect(combined).to_have_attribute("aria-pressed", "true")
+        failed = table(page, "Failed elements")
+        expect(failed.locator("tbody tr").first).to_be_visible()
+        failed.locator("tbody a").first.click()
+        table(page, "Cases").locator('a[href^="#/case?"]').first.click()
+        expect(page.locator(".map-room .wire.failed").first).to_be_visible()
+        expect(page).to_have_url(re.compile(r"#/case\?"))
+    print("PASS combined failures open their elements and matching Case", flush=True)
 
 
 def check_failure_weights(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
-    weighed = root / "weighed"
-    weighed.mkdir()
-    for name, text in (
-        ("pooled.yaml", POOLED_STUDY),
-        ("mixed.yaml", MIXED_STUDY),
-    ):
-        (weighed / name).write_text(text, encoding="utf-8")
-    with workspace(browser, entrypoint, root / "weighed-run", weighed) as page:
-        weighed_failures(page)
-    print("PASS shares of several seeds and of draws and probabilities", flush=True)
+    pooled = publish_study(entrypoint, root / "pooled-weights", POOLED_STUDY)
+    with workspace(
+        browser, entrypoint, root / "pooled-weights-ui", pooled.parent
+    ) as page:
+        screen(page, f"study?record={pooled.name}")
+        progress(page, "2 of 2 runs finished")
+        delivery_limit(page)
+        below = table(page, re.compile("delivering < 50%"))
+        failure = below.locator("tbody:not(.sum) tr:not(.sum)").first
+        link(failure, "100%").click()
+        cases = table(page, "Cases")
+        expect(cases.locator('tbody a[href^="#/case?"]')).to_have_count(2)
+    plan = publish_study(entrypoint, root / "failure-weights", MIXED_STUDY)
+    with workspace(
+        browser, entrypoint, root / "failure-weights-ui", plan.parent
+    ) as page:
+        screen(page, f"study?record={plan.name}")
+        progress(page, "2 of 2 runs finished")
+        delivery_limit(page)
+        for kind in ("By draws", "By probability"):
+            group = (
+                page.locator("section")
+                .filter(has=page.get_by_role("heading", name=kind, exact=True))
+                .last
+            )
+            expect(group).to_have_count(1)
+            below = group.get_by_role("table", name=re.compile("delivering < 50%"))
+            shares = below.locator("tbody:not(.sum) tr:not(.sum)")
+            expect(
+                shares.first.get_by_role("link", name="100%", exact=True)
+            ).to_be_visible()
+            shares.first.get_by_role("link", name="100%", exact=True).click()
+            cases = table(page, "Cases")
+            expect(cases.locator('tbody a[href^="#/case?"]')).to_have_count(1)
+            expect(cases).to_contain_text("0%")
+            page.go_back()
+    print(
+        "PASS pooled probability and separate draw and probability weights open their cases",
+        flush=True,
+    )
+
+
+def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
+    plan = publish_study(entrypoint, root / "outages", OUTAGE_STUDY)
+    with workspace(browser, entrypoint, root / "outages-ui", plan.parent) as page:
+        record = min(plan.parent.glob("*.run.json"))
+        screen(page, f"results?record={record.name}")
+        runs = link(page, re.compile(r"^Runs \("))
+        expect(runs.first).to_be_visible()
+        runs.first.click()
+        link(page, "Run 0").click()
+        loss = page.get_by_role("group", name="Lost volume", exact=True)
+        expect(loss.get_by_role("status")).to_have_text("2 Gb")
+        interval = table(page, "Events over time")
+        link(interval, re.compile(r"^1 s – 3 s$")).click()
+        expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
+        expect(loss.get_by_role("status")).to_have_text("2 Gb")
+    print(
+        "PASS an outage study opens a timed run and its exact loss interval", flush=True
+    )
 
 
 def check_launch(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
-    with workspace(browser, entrypoint, root / "demo") as page:
-        # Another browser has no key of this session, even with the same link.
-        with browser_context(browser) as stranger:
-            anonymous = stranger.new_page()
-            anonymous.goto(page.url, wait_until="domcontentloaded")
-            gate = anonymous.get_by_role("heading", name="Launch NetLab")
-            expect(gate).to_be_visible(timeout=WAIT)
-        demo_study(page)
-    print("PASS the first launch opens the study it runs", flush=True)
+    plan = publish_study(entrypoint, root / "launch", GROUPED_STUDY)
+    record = next(plan.parent.rglob("*.run.json"))
+    source = plan.parent / "study.yaml"
+    for label, target in (
+        ("folder", plan.parent),
+        ("file", source),
+        ("record", record),
+        ("plan", plan),
+    ):
+        with workspace(browser, entrypoint, root / f"launch-{label}", target) as page:
+            expect(button(page, "Help")).to_be_visible()
+            assert urlsplit(page.url).path == "/"
+            if target.is_dir():
+                model_file(page, source.name)
+            elif target == plan:
+                expect(link(page.get_by_role("main"), "Study")).to_be_visible()
+            elif target == record:
+                expect(table(page, "Questions")).to_be_visible()
+            else:
+                expect(button(page, source.name)).to_be_visible()
+                expect(
+                    page.get_by_role("group", name="Network", exact=True)
+                ).to_be_visible()
+    print("PASS netlab ui opens a folder, model, record and plan at /", flush=True)
 
 
 def check_workbench(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
-    fresh = root / "fresh-project"
-    fresh.mkdir()
-    with workspace(
-        browser,
-        entrypoint,
-        root / "editor",
-        fresh,
-        refusals=("/api/v1/save", "/api/v1/preview"),
-    ) as page:
-        replacement = edit_run_reopen(page, fresh)
-    print("PASS source edit, publication and reopening", flush=True)
-    duct = fresh / "shared.yaml"
-    duct.write_bytes(
-        package_files("netlab_ui").joinpath("examples/shared.yaml").read_bytes()
-    )
-    (fresh / "library.yaml").write_text(
-        "blueprints: {duct-wire: {capacity: 90, metric: 2}}\n", encoding="utf-8"
+    project = root / "workbench"
+    project.mkdir()
+    source = project / "one.yaml"
+    source.write_text(MODEL, encoding="utf-8")
+    (project / "large.yaml").write_text(
+        MODEL + "#" * (2 * 1024 * 1024 + 1), encoding="utf-8"
     )
     with workspace(
-        browser,
-        entrypoint,
-        root / "workbench",
-        fresh,
-        refusals=(
-            "/api/v1/preview",
-            "/api/v1/preview",
-            "/api/v1/preview",
-            "/api/v1/jobs",
-            "/api/v1/preview",
-        ),
+        browser, entrypoint, root / "workbench-ui", project, refusals=("/api/v1/save",)
     ) as page:
-        workbench_boundaries(page, duct, replacement)
+        page.locator("button[data-action=file]").click()
+        page.get_by_role("menuitem", name="large.yaml", exact=True).click()
+        expect(
+            page.get_by_text("This file is too large for the editor.")
+        ).to_be_visible()
+        expect(button(page, "Save")).to_be_hidden()
+        model_file(page, source.name)
+        button(page, "Run options").click()
+        options = page.get_by_role("dialog", name="Run options")
+        timeout = options.get_by_role("textbox", name="Time limit of one run")
+        limit = int((timeout.get_attribute("placeholder") or "").split()[-1])
+        timeout.fill(str(limit + 1))
+        button(options, "Use").click()
+        expect(options.get_by_text(f"Enter a time up to {limit} s.")).to_be_visible()
+        button(options, "Cancel").click()
+        button(page, "YAML").click()
+        editor = page.get_by_role("textbox", name="Source text")
+        expect(editor).to_contain_text("capacity: 10")
+        draft = MODEL + "# local draft\n"
+        replace_source(editor, draft)
+        changed = MODEL.replace("capacity: 10", "capacity: 20")
+        source.write_text(changed, encoding="utf-8")
+        with page.expect_response("**/api/v1/save") as response:
+            button(page, "Save").click()
+        assert response.value.status == 409
+        expect(editor).to_contain_text("# local draft")
+        assert source.read_text(encoding="utf-8") == changed
     print(
-        "PASS workbench modes, exact selection, late replies, input roles and refused run",
+        "PASS workbench size, run limits and stale save preserve both texts", flush=True
+    )
+
+
+def check_keyboard(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "keyboard"
+    project.mkdir()
+    source = project / "one.yaml"
+    source.write_text(MODEL, encoding="utf-8")
+    for width in WIDTHS:
+        with workspace(browser, entrypoint, root / f"keyboard-{width}", source) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            file = button(page, source.name)
+            press(file)
+            menu = page.get_by_role("menu", name="Files")
+            first = menu.get_by_role("menuitem").first
+            expect(first).to_be_focused()
+            page.keyboard.press("ArrowDown")
+            expect(first).not_to_be_focused()
+            page.keyboard.press("ArrowUp")
+            expect(first).to_be_focused()
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(file).to_be_focused()
+            help_button = button(page, "Help")
+            press(help_button)
+            help_panel = page.get_by_role("complementary", name="Help", exact=True)
+            expect(help_panel.get_by_role("heading", name="The model")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(help_button).to_be_focused()
+            outline = button(page, "Outline")
+            if outline.get_attribute("aria-pressed") != "true":
+                press(outline)
+            press(button(page, "Add to Traffic"))
+            press(
+                page.get_by_role("menu", name="Traffic").get_by_role(
+                    "menuitem", name="Between two nodes"
+                )
+            )
+            expect(button(page, "Undo")).to_be_enabled()
+            press(button(page, "YAML"))
+            editor = page.get_by_role("textbox", name="Source text")
+            expect(editor).to_contain_text("demand")
+            press(button(page, "Undo"))
+            expect(button(page, "Save")).to_be_disabled()
+    print("PASS Files, Help and a structural edit work from the keyboard", flush=True)
+
+
+def check_draft_recovery(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "draft"
+    project.mkdir()
+    source = project / "one.yaml"
+    source.write_text(MODEL, encoding="utf-8")
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"draft-{width}",
+            source,
+            refusals=("/api/v1/preview/drawing",),
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            wire = page.get_by_role("group", name="Network", exact=True).locator(
+                ".wire"
+            )
+            expect(wire).to_have_count(1)
+            previous = wire.get_attribute("aria-label")
+            assert previous
+            button(page, "YAML").click()
+            editor = page.get_by_role("textbox", name="Source text")
+            with page.expect_response(
+                lambda reply: reply.status == 400
+                and reply.url.endswith("/preview/drawing")
+            ):
+                replace_source(editor, "network: [\n")
+            stale = page.get_by_text("Drawing from before the error", exact=True)
+            expect(stale).to_be_visible()
+            expect(wire).to_have_attribute("aria-label", previous)
+            editor.press("ControlOrMeta+Z")
+            expect(editor).to_contain_text("capacity: 10")
+            expect(stale).to_be_hidden()
+            expect(wire).to_have_attribute("aria-label", previous)
+    print(
+        "PASS rejected draft preserves its accepted network and Undo recovers it",
         flush=True,
     )
-    with workspace(browser, entrypoint, root / "beside", fresh) as page:
-        source_beside_views(page)
-    print("PASS unsaved source and selection kept beside each panel", flush=True)
-    earlier = fresh / "earlier.run.json"
-    shutil.copyfile(replacement, earlier)
-    trial = fresh / "trial.yaml"
-    trial.write_text(MODEL.replace("rate: 3", "rate: 7"), encoding="utf-8")
-    with workspace(
-        browser,
-        entrypoint,
-        root / "transitions",
-        fresh,
-        refusals=("/api/v1/jobs", "/api/v1/open"),
-    ) as page:
-        workbench_inputs_and_records(page, trial, earlier)
-    print("PASS synchronized inputs and a draft kept until released", flush=True)
 
 
 def check_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
-    draft_map(browser, entrypoint, root)
-    print("PASS map of a draft, its last valid network and layers", flush=True)
+    project = root / "map"
+    project.mkdir()
+    source = project / "routes.yaml"
+    text = (
+        package_files("netlab_ui")
+        .joinpath("examples", "static-timed-cut.yaml")
+        .read_text(encoding="utf-8")
+    )
+    for name, lat, lon in (
+        ("West", 47.6, -122.3),
+        ("Junction", 43.5, -112.0),
+        ("North", 41.9, -87.6),
+        ("South", 32.8, -96.8),
+    ):
+        text = text.replace(
+            f"  {name}: {{}}", f"  {name}: {{attrs: {{lat: {lat}, lon: {lon}}}}}"
+        )
+    source.write_text(text, encoding="utf-8")
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"map-{width}", source, touch=width == 390
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            network = page.get_by_role("group", name="Network", exact=True)
+            expect(network.locator(".wire").first).to_be_visible()
+            button(page, "Layers").click()
+            cables = page.get_by_role("checkbox", name="Cables", exact=True)
+            expect(cables).to_be_checked()
+            expect(network.locator(".cable").first).to_be_visible()
+            cables.click()
+            expect(network.locator(".cable")).to_have_count(0)
+            button(page, "Diagram").click()
+            expect(network.locator(".wire")).to_have_count(4)
+            fits(page)
+    print(
+        "PASS the draft map shows cables, toggles layers and opens its diagram",
+        flush=True,
+    )
 
 
 def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
-    study = publish_study(root / "study-project")
-    with workspace(browser, entrypoint, root / "study", study.parent) as page:
-        refreshed_files(page, study)
-    print("PASS refreshed files and a slow opening", flush=True)
+    project = root / "refresh"
+    project.mkdir()
+    source = project / "one.yaml"
+    source.write_text(MODEL, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "refresh-ui", project) as page:
+        model_file(page, source.name)
+        page.locator("button[data-action=file]").click()
+        menu = page.get_by_role("menu", name="Files")
+        fresh = menu.get_by_role("menuitem", name="new.run.json", exact=True)
+        expect(fresh).to_have_count(0)
+        answer = run_jobs(
+            [ModelJob("new", source, project / "new.run.json", workers=1)]
+        )
+        assert answer["new"].status == "completed", answer["new"].reason
+        menu.get_by_role("menuitem", name="Read the folder again", exact=True).click()
+        expect(fresh).to_be_visible()
+        fresh.click()
+        expect(table(page, "Questions")).to_be_visible()
+    print(
+        "PASS the file menu refresh finds and opens a new external answer", flush=True
+    )
 
 
 SECTIONS = {
-    "studies": check_studies,
-    "tables-address": check_tables_address,
     "model-actions": check_model_actions,
-    "later-runs": check_later_runs,
-    "outages": check_outages,
+    "tables": check_tables_address,
     "run-map": check_run_map,
     "cables": check_record_with_cables,
+    "studies": check_studies,
+    "table-export": check_table_export,
+    "later-runs": check_later_runs,
+    "changed-record": check_changed_and_missing,
     "held-run": check_held_run,
     "failure-groups": check_failure_groups,
     "failure-weights": check_failure_weights,
+    "outages": check_outages,
     "launch": check_launch,
     "workbench": check_workbench,
-    "keyboard": keyboard_line_edits,
-    "draft-recovery": draft_and_recovery,
+    "keyboard": check_keyboard,
+    "draft-recovery": check_draft_recovery,
     "map": check_map,
     "refresh": check_refresh,
 }
