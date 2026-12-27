@@ -67,6 +67,12 @@ def _preview_source_names(model: Any, provenance: dict) -> dict[str, str]:
     return names
 
 
+def _checked_places(places: list[dict], names: dict[str, str]) -> list[dict]:
+    if any(place["source"] not in names for place in places):
+        return []
+    return [{**place, "source": names[place["source"]]} for place in places]
+
+
 def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     from netlab_model import Refused, write_model
 
@@ -77,11 +83,23 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     names = _preview_source_names(model, provenance)
     for location in reply["locations"]:
         for reading in (location["declaration"], *location["fields"].values()):
-            if any(place["source"] not in names for place in reading["places"]):
-                reading.update(status="unknown", places=[])
-            else:
-                for place in reading["places"]:
-                    place["source"] = names[place["source"]]
+            reading["places"] = _checked_places(reading["places"], names)
+            if not reading["places"]:
+                reading["status"] = "unknown"
+    for kind in ("nodes", "wires", "physical"):
+        for item in reply["topology"][kind]:
+            for field, reading in item["fields"].items():
+                bound = {**reading, "places": _checked_places(reading["places"], names)}
+                if "values_from" in reading:
+                    definition = reading["values_from"]
+                    places = _checked_places(definition["places"], names)
+                    bound["values_from"] = {
+                        **definition,
+                        "places": sorted(
+                            places, key=lambda p: (p["source"], p["line"], p["column"])
+                        ),
+                    }
+                item["fields"][field] = bound
     try:
         document_sha256 = (
             f"sha256:{digest(write_model(model, compact=True).encode('utf-8'))}"

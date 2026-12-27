@@ -274,6 +274,24 @@ def test_binding_places_leaves_the_sdk_answer_unchanged(project):
     assert sources(before) == {str(path)}
     assert sources(bound) == {"/checked/clos.yaml"}
     assert sources(unchecked) == set()
-    assert {key: _sdk(bound[key]) for key in before if key != "locations"} == {
-        key: value for key, value in before.items() if key != "locations"
+
+    def drawing_sources(view):
+        return {
+            place["source"]
+            for kind in ("nodes", "wires", "physical")
+            for item in view["topology"][kind]
+            for reading in item["fields"].values()
+            for part in (reading, reading.get("values_from", {"places": []}))
+            for place in part["places"]
+        }
+
+    assert drawing_sources(before) == {str(path)}
+    assert drawing_sources(bound) == {"/checked/clos.yaml"}
+    assert drawing_sources(unchecked) == set()
+    assert {
+        key: _sdk(bound[key]) for key in before if key not in ("locations", "topology")
+    } == {
+        key: value
+        for key, value in before.items()
+        if key not in ("locations", "topology")
     }
