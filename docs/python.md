@@ -1215,3 +1215,19 @@ if __name__ == "__main__":
     delivery = healthy.delivered["d"]
     print(f"{delivery.amount} {delivery.unit}")  # 10 Gb/s
 ```
+
+
+### Read a topology for drawing
+
+Use `netlab.views.topology_view(model)` with a prepared model, a `Topology` or
+a static `Case`. The view gives resolved objects and relations, the effective
+and stated units, and source places for editable fields. Each field lists how
+many other objects share its source. A wire direction gives its rated capacity
+and propagation delay. The status `stated` identifies a value written on the
+wire, `default` a value obtained through a model rule, and `unknown` a missing
+reading. A node's geographic position gives its origin when known.
+
+Use `within=(west, south, east, north)` for a geographic slice, or `focus` with
+a topology object reference for a neighborhood. The view reports omitted
+object counts. An east boundary west of the west boundary crosses the
+antimeridian.
