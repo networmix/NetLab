@@ -205,7 +205,10 @@ export function mount(host, app) {
     const go = (href, sign, label) => href ? element("a", { class: "go", href, "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
     const walk = (label, before, said, after) => element("nav", { class: "walk", "aria-label": label }, go(...before), element("span", {}, said), go(...after));
     const said = names => course?.part ? inDraw(row, eventsOf(course, names)) : several() ? told(course) || text.runName(course.run) : scale ? resultsText.scale(quantityText(scale.factor, "ratio"), scale.fit) : healthy || !row.causes.length ? caseName(withNames(row, names)) : text.title(caseName(withNames(row, names)), row.cause_sets ? 1 : row.causes.length);
-    const title = element("h1", { title: tipOf(said(addresses), said(names)) }, said(names));
+    // The list of a study names what failed, a cable by its ends, and the page that it opens says the same.
+    const listed = app.state.case_walk && known.walk?.name && row.causes.length && !(healthy || scale || several() || course?.part || row.draw);
+    const shown = listed ? text.title(known.walk.name, row.cause_sets ? 1 : row.causes.length) : said(names);
+    const title = element("h1", { title: tipOf(said(addresses), shown) }, shown);
     const mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const above = back(app.state) ?? results(), one = app.state.case_walk ? "case" : caseWord(failure.kind), whole = course?.whole_run, part = crowded() ? text.period : text.event;
     const place_in = whole ? walk(text.whole, [whole.previous && toEvent(whole.previous), "‹", text.previous(part)], text.nth(whole.position === null ? null : whole.position + 1, whole.total, part), [whole.next && toEvent(whole.next), "›", text.next(part)])
@@ -281,8 +284,12 @@ export function mount(host, app) {
       stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded),
       differs(row) ? metric("loss_simulated", percent(simulated.share)) : "",
       course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time)) : "", placed, base > 0 ? metric(least, percent(base)) : "",
-      course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "");
+      course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", app.state.case_walk ? frequency(known.walk?.often) : "");
   }
+  /** How often the variant has this case, over all its runs, as the list of the study counts it. */
+  const frequency = often => often ? element("div", { class: "metric", role: "group", "aria-label": text.often.title },
+    element("div", { class: "metric-name" }, tip(element("span", { class: "metric-label" }, text.often.title), text.often.tip)),
+    element("output", { class: "metric-value" }, often.total ? text.often.of(often.times, often.total) : percent(often.share))) : "";
   /** Whether the simulation ended with another loss than the placement has. */
   const differs = ({ simulated, after }) => Boolean(simulated) && percent(simulated.share) !== (after && percent(after.share));
 

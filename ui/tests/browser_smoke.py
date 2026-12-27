@@ -2752,7 +2752,7 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
             first_screen(page, width)
             runs = page.get_by_label("Saved results", exact=True)
             expect(runs.locator("option")).to_have_text(
-                [re.compile(": as the model is now$"), re.compile("· completed$")]
+                [re.compile(": as the model is now$")] * 2
             )
             assert len(set(runs.locator("option").all_inner_texts())) == 2
             runs.select_option(first)

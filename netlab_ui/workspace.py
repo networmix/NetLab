@@ -1281,6 +1281,7 @@ class Workspace:
             path = path.relative_to(self._project.path)
         return changed, {
             "model": path.as_posix() if header.source else None,
+            "model_sha256": header.source_sha256,
             "changed": changed // 1_000_000,
             "status": header.status if entry.kind == "run" else None,
         }
@@ -3474,7 +3475,9 @@ class Workspace:
         named = isinstance(body, dict) and "id" in body
         needed = (_DRAFT if named else {"text"}) | required
         request = _body(body, needed, _AUXILIARY | options)
-        choices: dict[str, str | bool] = {name: _text(request[name]) for name in required}
+        choices: dict[str, str | bool] = {
+            name: _text(request[name]) for name in required
+        }
         data = _source_bytes(request["text"])
         row, upto = request.get("row", 0), request.get("upto")
         _index(row)

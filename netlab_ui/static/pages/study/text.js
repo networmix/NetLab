@@ -33,6 +33,7 @@ export const text = {
     occurrences: (count, total) => `${count} of ${total}`,
   },
   progress: "Study progress", finished: (ready, total) => `${ready} of ${total} runs finished`, runStatus: { refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered", missing: "without a checked record" }, reading: (ready, total) => `${ready} of ${total} runs ready`,
+  grown: "Traffic at its growth limit", grownTip: question => `The answer of ${question} for each variant and seed multiplies its traffic, so a network with more room carries more here and can lose more`,
   compareAxis: "Compare", allAxes: "All coordinates", noAxisRows: "No run has these coordinates.",
   baseline: "Baseline", noBaseline: "None", run: "Run", question: "Question", seed: "Seed", everySeed: "All", versus: "Compare with", noVersus: "No other run", versusTip: "Readings stand together when their questions, variants and coverage match.",
   lost: "This run is no longer in the project", wait: "Reading the cases", readingTab: "Reading…", readingOther: "Reading the other run",
@@ -51,7 +52,7 @@ export const text = {
     differ: (count, pairs) => pairs === 1 ? "Networks differ" : count === pairs
       ? `Networks differ in all ${pairs} pairs` : `Networks differ in ${count} of ${pairs} pairs`,
     summary: (own, rows, other, theirRows) => `Network differences for ${own} · ${rows} and ${other} · ${theirRows}`,
-    kinds: { nodes: "node", links: "link", link_members: "link member", domains: "domain", physical: "physical element", demands: "demand" },
+    kinds: { nodes: "node", links: "link", link_members: "link member", domains: "domain", physical: "physical element", demands: "demand", components: "component", results: "result" },
     changed: (field, count, kind) => `${field || "Properties"} of ${count} ${kind}${count === 1 ? "" : "s"}`,
     only: (count, kind, study) => `${count} ${kind}${count === 1 ? "" : "s"} only in ${study}`,
     also: (names, action, study, more) => `${names}${more > 0 ? ` and ${more} more` : ""} also ${action} in ${study}`,
@@ -86,7 +87,7 @@ export const text = {
       capex_per_added_limit: unit => unit ? `Added cost per added ${unit}` : "Added cost per added unit of rate" }, },
   equipment: { cost: "Cost", power: "Power", part: "Part", quantity: "Count", shown: "What to show",
     totalPower: "Total power", pricePerDelivery: "Price per delivered unit", powerPerDelivery: "Power per delivered unit",
-    parts: design => `Parts · ${design}`, at: point => `Parts at ${point}`, details: "Grouped costs", lines: "Costs by line in Tables",
-    unavailable: "This variant has no recorded equipment prices.", shared: "The grouped costs include a joint price for these components.",
+    parts: design => `Parts · ${design}`, at: point => `Parts at ${point}`, details: "Grouped costs", optics: (name, kind) => kind ? `Optics, ${kind} links: ${name}` : `Optics, ${name}`,
+    unavailable: "This variant has no recorded equipment prices.",
     partsTip: "The total of the run whose parts are shown, which can differ from the median of an even number of runs." },
 };

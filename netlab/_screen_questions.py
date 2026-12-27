@@ -156,6 +156,7 @@ def question_facts(
                         "scope": scope,
                     }
         scoped = len(study_names) > 1
+        scale = model.questions.value("scale", model.questions.row(name))
         questions[name] = {
             **comparison(outcome),
             "studies": study_names,
@@ -179,6 +180,8 @@ def question_facts(
             "availability_by_study": availability_by_study,
             "measured_subject": subject,
             "measured_limits": limits,
+            # The growth question whose answer multiplies the traffic of this one.
+            **({"scaled_by": scale} if isinstance(scale, str) else {}),
         }
     return questions, inventories
 
