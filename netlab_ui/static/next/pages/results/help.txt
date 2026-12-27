@@ -6,4 +6,6 @@ The file menu opens a saved run or the plan of a study.
 - When no failure loses traffic, the list starts with the fullest link instead.
 - A question about loss over time joins the list of a placement question with the same failures and the same traffic.
 - Loss without failures is a part of every loss that is shown, and a failure can also lower it.
+- Not recorded means that the run did not keep this loss, so nothing is said about it. It is not a loss of zero.
+- Path stretch is the length of the paths after convergence beside the shortest paths without failures, for 99% of the traffic. The page names the failure where it is greatest.
 - `Esc` goes one level up.

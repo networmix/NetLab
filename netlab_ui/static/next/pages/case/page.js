@@ -3,7 +3,7 @@
 // after or an exact time of the run), event (a time of the event that before and after mean, in a run with several),
 // tab, node (its forwarding table), demand (its path, by name:number or by its name), failure_group (its elements are
 // marked), link, layer (the color of the map), loads (compute them), find (words to look for in the tables), all (every
-// demand that loses traffic), from (the address of the page above, such as a table of a study).
+// demand that loses traffic), above (the address of the page above, such as a table of a study).
 import { button, element, input, keepFocus, segmented } from "../../frame/controls.js";
 import { readAddress } from "../../frame/address.js";
 import { openRecord } from "../../frame/record.js";
@@ -18,7 +18,7 @@ import { text } from "./text.js";
 import { createTimeline } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
-const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label })), own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "loads", "find", "all", "from"];
+const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label })), own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "loads", "find", "all", "above"];
 
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
@@ -33,10 +33,10 @@ export const up = state => state.node || state.link ? { page: "case", state: wit
   : { page: "results", state: without(state, "case", "run", ...own) };
 
 /** The page that opened this case, when its address says so: a table or a study with all that is chosen there. */
-const back = state => state.from ? readAddress(state.from) : null;
+const back = state => state.above ? readAddress(state.above) : null;
 
 /** What stays chosen on the way to the next failure. */
-const kept = ["from", "tab", "layer", "node", "link", "demand", "find", "all"];
+const kept = ["above", "tab", "layer", "node", "link", "demand", "find", "all"];
 const nameOf = causes => causes.map(one => one.ends ? text.between(...one.ends) : one.address).join(" + ");
 /** What changes in a part of a run with several events, in the order of time. */
 const eventsOf = (course, unit) => course.events.map(one => [nameOf([one]), text.changes[one.event]].filter(Boolean).join(" ")).join(", ") || text.event(time(course.start, unit));
@@ -282,5 +282,5 @@ export function mount(host, app) {
     }));
     draw(state, now);
   }
-  return { show, up: state => state.node || state.link || state.from || !known.failure ? up(state) : results() };
+  return { show, up: state => state.node || state.link || state.above || !known.failure ? up(state) : results() };
 }

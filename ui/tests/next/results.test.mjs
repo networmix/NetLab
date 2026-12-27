@@ -42,13 +42,18 @@ test("up leaves the link or the node first, and then the case", () => {
   assert.deepEqual(up(state), { page: "results", state: { record: "a.run.json", question: "loss" } });
 });
 
+test("a moment of a run keeps the interval that the run has chosen", () => {
+  const run = { record: "a.run.json", question: "timed", run: "0", from: "10", to: "20" };
+  assert.deepEqual(up({ ...run, at: "12", tab: "nodes" }), { page: "run", state: { ...run, at: "12" } });
+});
+
 test("a case that a table has opened leads back to that table as it was", () => {
-  const table = writeAddress("tables", { record: "s/plan.json", table: "cases", filter: "loss>0" }), state = { record: "a.run.json", question: "loss", case: "3", from: table };
+  const table = writeAddress("tables", { record: "s/plan.json", table: "cases", filter: "loss>0" }), state = { record: "a.run.json", question: "loss", case: "3", above: table };
   const address = writeAddress("case", state);
   assert.deepEqual(readAddress(address).state, state);
   assert.deepEqual(up(state), { page: "tables", state: { record: "s/plan.json", table: "cases", filter: "loss>0" } });
   assert.deepEqual(up({ ...state, node: "A" }), { page: "case", state });
-  assert.equal(up({ ...state, from: "https://example.org" }).page, "results");
+  assert.equal(up({ ...state, above: "https://example.org" }).page, "results");
 });
 
 test("a moment of a run leads back to the run at that time", () => {
