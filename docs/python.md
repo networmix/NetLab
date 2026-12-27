@@ -828,10 +828,10 @@ name in `name` when present, and a `capitalize` flag for the screen. A placement
 study's `label` has the same fields when the study has a heading. `broken` has the
 lines about limits that the answer breaks.
 
-`lists` names the lists of failures: those of links first, then nodes, places and
-cables. If two lists have the same kind of failure, `apart` says what their questions
-ask differently, such as the scale of the demand. Without `question`, `list` is the one
-that loses the most.
+`questions` and `lists`, the lists of failures, keep the order of the model file. If two
+lists have the same kind of failure, `apart` says what their questions ask differently,
+such as the scale of the demand. Without `question`, `list` is the first one that lost
+traffic. If none did, it is the first with failures.
 
 `failure()` opens one of the failures and `failure_moment()` shows the network at
 one time. A run over time joins the case of a placement if both questions offer the

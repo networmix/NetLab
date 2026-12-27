@@ -2426,10 +2426,11 @@ class RunExplorer:
         ``loss_over_time`` question. A run over time joins the case of a placement
         that takes the same elements down for the same traffic. If all runs of a
         question join a list, ``time_questions`` of the list names the question.
-        Links come first, then nodes, places, cables and all others. ``apart`` says what
+        Questions and lists keep the order of the model file. ``apart`` says what
         the question of a list asks differently from others about the same kind of
         failure, or gives its name if that is all.
-        ``list`` is that of ``question`` and ``study``, or the one that loses the most.
+        ``list`` is that of ``question`` and ``study``, or the first that lost
+        traffic. If none did, it is the first with failures.
         Its ``rows`` start with the greatest loss after convergence, ``after``.
         ``during`` is the greatest loss at any moment before. ``query`` keeps the
         rows with all its words in the names of the failed elements, ``found`` counts

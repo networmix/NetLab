@@ -63,7 +63,6 @@ if TYPE_CHECKING:
     from .topology import Topology
 
 # The kinds of failures in the order of the lists. All others come after them.
-_KIND_ORDER = {"link": 0, "node": 1, "place": 2, "cable": 3}
 # The fields of a question that change what a failure loses, and their names.
 _ASKED = {
     "at": "At",
@@ -524,6 +523,18 @@ class Course:
         ]
 
 
+def _loses(listed: FailureList) -> bool:
+    """Whether any case or run of a list lost traffic."""
+    for one in listed.failures:
+        if any(loss and loss.lost for loss in (one.after, one.during, one.simulated)):
+            return True
+        # A run without its loss over time still says how much it lost.
+        volume = None if one.timed is None else one.timed.run.lost
+        if volume is not None and volume.amount > 0:
+            return True
+    return False
+
+
 def record_source(run: Run) -> dict:
     """The file and the row of a study that a record answers."""
     files = run.input_files
@@ -940,6 +951,19 @@ class Failures:
 
         return model_document(self._model)
 
+    @cached_property
+    def _written(self) -> list[str]:
+        """The questions of the record in the order in which the file has them."""
+        if self.run.model is None:
+            return list(self.run)
+
+        def names(section: Mapping, above: str = "") -> Iterable[str]:
+            for name, written in section.items():
+                yield above + name
+                yield from names(written.get("questions", {}), f"{above}{name}/")
+
+        return [one for one in names(self._document["questions"]) if one in self.run]
+
     def _asked(self, listed: FailureList) -> dict[str, str | None]:
         """What shapes the loss of a list, in words: the fields of its question."""
         from .jobs import _plain
@@ -985,31 +1009,15 @@ class Failures:
     ) -> dict:
         """Every question of the record, and the failures of one list, worst first."""
         _check_page(query, limit)
-        lists = sorted(
-            self.lists, key=lambda one: _KIND_ORDER.get(self._named(one)["kind"], 4)
-        )
-        # The network without failures comes last.
-        lists.sort(key=lambda one: not one.rows)
-        summaries = {
-            (one.question, one.study): self._summary(one, self._named(one))
-            for one in lists
-        }
-
-        def loses(one: FailureList) -> tuple:
-            peak = summaries[one.question, one.study]["peak_share"] or 0
-            # A run without its loss over time still says how much it lost.
-            volume = any(
-                row.timed is not None
-                and row.timed.run.lost is not None
-                and row.timed.run.lost.amount > 0
-                for row in one.rows
-            )
-            return bool(one.rows), peak > 0 or volume, peak
-
-        # A record opens with what loses the most, and not with a question that lost
-        # nothing. The first list wins a tie.
+        order = {name: i for i, name in enumerate(self._written)}
+        lists = sorted(self.lists, key=lambda one: order[one.question])
+        # A record opens with the first list that lost traffic, not with a zero of
+        # another question. If nothing was lost, the first list of failures opens.
         listed = (
-            max(lists, key=loses, default=None)
+            next(
+                (one for one in lists if _loses(one)),
+                next((one for one in lists if one.rows), lists[0] if lists else None),
+            )
             if question is None
             else self._list(question, study)
         )
@@ -1020,7 +1028,7 @@ class Failures:
             "issues": [
                 issue.get("message") or issue["rule"] for issue in self.run.issues
             ],
-            "questions": [self._question(name) for name in self.run],
+            "questions": [self._question(name) for name in self._written],
             "lists": [
                 {
                     "question": one.question,
@@ -1035,7 +1043,7 @@ class Failures:
                     "healthy": None
                     if one.healthy is None
                     else self._row(one, one.healthy, self._named(one)),
-                    "summary": summaries[one.question, one.study],
+                    "summary": self._summary(one, self._named(one)),
                     "apart": apart[one.question, one.study],
                 }
                 for one in lists

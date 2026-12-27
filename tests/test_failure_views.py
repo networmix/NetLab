@@ -107,8 +107,8 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
         "lower": 0,
     }
     assert summary["convergence"]["most"] == 3
-    assert [one["name"] for one in view["questions"]] == ["growth", "static", "timed"]
-    assert "1.25" in " ".join(line["text"] for line in view["questions"][0]["text"])
+    assert [one["name"] for one in view["questions"]] == ["static", "timed", "growth"]
+    assert "1.25" in " ".join(line["text"] for line in view["questions"][2]["text"])
 
 
 def test_a_list_can_be_searched_and_cut(small):
@@ -1621,7 +1621,7 @@ def test_every_question_says_its_answer_in_words(small):
     assert said["growth"]["text"][0]["text"].startswith("scale 1.25")
 
 
-def test_lists_stand_by_kind_and_say_what_tells_them_apart(tmp_path):
+def test_lists_say_what_tells_two_of_one_kind_apart(tmp_path):
     model = yaml.safe_load(_MODEL)
     static = model["questions"]["static"]
     model["failures"] |= {
@@ -1637,9 +1637,8 @@ def test_lists_stand_by_kind_and_say_what_tells_them_apart(tmp_path):
         "part": static | {"failures": "some"},
     }
     view = _publish(tmp_path, model).failures()
-    assert (view["list"]["question"], view["list"]["kind"]) == ("doubled", "link")
     lists = {one["question"]: one for one in view["lists"]}
-    assert [one["kind"] for one in view["lists"]] == [*["link"] * 4, "node", None]
+    assert [one["kind"] for one in view["lists"]] == ["node", None, *["link"] * 4]
     # Only the name tells two questions about the same loss apart.
     assert lists["one"]["apart"][0] == {"label": None, "value": "one"}
     assert lists["a-nodes"]["apart"] == lists["b-healthy"]["apart"] == []
@@ -1658,24 +1657,33 @@ def test_lists_stand_by_kind_and_say_what_tells_them_apart(tmp_path):
     }
 
 
-def test_a_record_opens_with_what_loses_the_most(tmp_path):
+def test_a_record_opens_with_the_first_list_of_the_file_that_lost_traffic(tmp_path):
     model = yaml.safe_load(_MODEL)
     static = model["questions"]["static"]
     model["failures"]["any-node"] = {"nodes": "B", "any": 1}
     model["questions"] = {
-        "a-idle": static | {"scale": 0.001},
-        "by-link": static,
-        "by-node": static | {"failures": "any-node", "scale": 3},
+        "whole": {"type": "placement", "demands": "**"},
+        "work": {"questions": {"idle": static | {"scale": 0.001}}},
+        "small": static,
+        "large": static | {"failures": "any-node", "scale": 3},
+        "growth": model["questions"]["growth"],
+        "again": static | {"scale": 0.001},
     }
     view = _publish(tmp_path, model).failures()
-    peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
-    assert peaks["a-idle"] < peaks["by-link"] < peaks["by-node"]
+    names = ["whole", "work/idle", "small", "large", "growth", "again"]
+    assert [one["name"] for one in view["questions"]] == names
     assert [one["question"] for one in view["lists"]] == [
-        "a-idle",
-        "by-link",
-        "by-node",
+        one for one in names if one != "growth"
     ]
-    assert view["list"]["question"] == "by-node"
+    peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
+    assert peaks["work/idle"] == 0 < peaks["small"] < peaks["large"]
+    assert view["list"]["question"] == "small"
+
+    for name in ("small", "large"):
+        del model["questions"][name]
+    (tmp_path / "idle").mkdir()
+    view = _publish(tmp_path / "idle", model).failures()
+    assert view["list"]["question"] == "work/idle"
 
 
 def test_a_record_opens_with_a_run_that_kept_only_its_lost_volume(tmp_path):
