@@ -1209,6 +1209,15 @@ class Workspace:
                 self._screen_current = state
             if action == "study":
                 reply["plan"] = state.plan and {"sha256": state.plan}
+                if screen_plan is not None and not request.get("page"):
+                    reply["missing_publications"] = [
+                        Path(problem["args"]["path"])
+                        .relative_to(project.path)
+                        .as_posix()
+                        for name, problem in state.unavailable.items()
+                        if state.plan_receipts.get(name) is not None
+                        and problem["reason"] == "record-missing"
+                    ]
             if action == "table" and "missing" in reply:
                 for item in reply["missing"]:
                     if item["reason"] != "solver-refused":
