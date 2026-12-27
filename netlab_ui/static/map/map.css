@@ -55,6 +55,8 @@
 .drawing .mark text { fill: var(--surface); font-weight: 600; font-size: var(--text-small); }
 .mark.empty .dot { fill: var(--surface); stroke: var(--node); }
 .mark.bend { color: var(--cable); }
+/* A point of a road is a part of its cable and no empty place. */
+.mark.bend .dot { fill: currentColor; stroke: none; }
 .mark .as-none.dot { fill: var(--surface); stroke: var(--muted); stroke-dasharray: 3 2; }
 .mark .as-none.slice { color: var(--surface); }
 .drawing .mark.unnumbered text { fill: var(--ink); }
