@@ -577,7 +577,13 @@ def _build_document(
             for parameter, digest in trace["input_digests"].items()
         )
     written = write_model(model, compact=True)
+    standard = builtin_steps()
     evidence = {
+        **(
+            {"custom_steps": True}
+            if any(standard.get(name) != step for name, step in steps.items())
+            else {}
+        ),
         "start_digest": start_digest,
         "model_digest": _digest(written.encode("utf-8")),
         "prepared_model": (written, view_digest(model)),

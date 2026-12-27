@@ -467,11 +467,24 @@ def _table_inputs(
     return tuple(tables), snapshots, files
 
 
+def _price_model(job: ModelJob, model: Model, provenance: dict) -> None:
+    if job.price_equipment:
+        from netlab_model import model_cost
+
+        cost = model_cost(model)
+        provenance["equipment_totals"] = {
+            "capex": str(cost.capex),
+            "power": str(cost.power),
+        }
+
+
 def _run_job(
     job: ModelJob,
     *,
     checked: _CheckedModel | None = None,
     source_files: list[dict] | None = None,
+    previous: Path | None = None,
+    build_packages: Mapping | None = None,
 ) -> _JobRecord:
     from .inputs import _AccessError, _located
 
@@ -479,7 +492,7 @@ def _run_job(
     provenance: dict = {}
     names: dict[str, str] = {}
     try:
-        from netlab_model import model_cost, view_digest
+        from netlab_model import view_digest
 
         from .results import _normalize_static_outputs
 
@@ -543,6 +556,15 @@ def _run_job(
         provenance["tables"] = snapshots
         provenance["results_count"] = len(job.results)
         provenance["input_files"].extend(files)
+        if previous is not None and (not job.build_steps or build_packages is not None):
+            from ._reuse import earlier_answers
+
+            earlier = earlier_answers(
+                previous, model, _record(job, "completed"), provenance, build_packages
+            )
+            if earlier is not None:
+                _price_model(job, model, earlier["provenance"])
+                return earlier
         outputs = _normalize_static_outputs(job.outputs)
         run = _run_questions(
             model,
@@ -559,12 +581,7 @@ def _run_job(
                 "issues": _located_issues(run.issues, names),
                 "provenance": provenance,
             }
-        if job.price_equipment:
-            cost = model_cost(model)
-            provenance["equipment_totals"] = {
-                "capex": str(cost.capex),
-                "power": str(cost.power),
-            }
+        _price_model(job, model, provenance)
         questions = []
         limits = {}
         requested = list(run)
@@ -1274,6 +1291,10 @@ def _seal_job(
             reasons.append(prior)
         if job.build_steps:
             reasons.append("Prebuilt steps do not record the producer installation")
+        if record.get("build", {}).get("custom_steps"):
+            reasons.append(
+                "Custom recipe steps do not record the producer installation"
+            )
         if conflicts:
             reasons.append(
                 f"build and solve used different installed records: {', '.join(sorted(conflicts))}"
@@ -1332,18 +1353,29 @@ def _solve_and_seal(
     expected: dict | None,
     source_files: list[dict] | None,
     project_run: Callable[[Run], dict] | None = None,
+    previous: Path | None = None,
 ) -> _SealedJob | _InvalidPublication:
     from .pipeline import _MAPPING_SOURCE, _restore_places
 
     start = perf_counter()
     checked = None
+    given = (
+        {}
+        if previous is None
+        else {
+            "previous": previous,
+            "build_packages": (
+                None if info is None or info.get("custom_steps") else info["packages"]
+            ),
+        }
+    )
     if expected is not None and source_files is not None:
         name = str(job.model) if isinstance(job.model, Path) else _MAPPING_SOURCE
         model = _checked_model({"model": expected}, job.max_rows, name=name)
         checked = _CheckedModel(expected["document"], job.max_rows, model)
-        record = solve(job, checked=checked, source_files=source_files)
+        record = solve(job, checked=checked, source_files=source_files, **given)
     else:
-        record = solve(job)
+        record = solve(job, **given)
     record["duration"] = perf_counter() - start
     placed = [
         *record["issues"],
@@ -1366,9 +1398,18 @@ def _solve_and_seal(
         _with_prepared_model(record, expected)
     except PublicationError as error:
         return _InvalidPublication(str(error))
-    if project_run is None:
-        return _finish_worker_record(job, record, checked)
-    return _finish_worker_record(job, record, checked, project_run)
+    finished = (
+        _finish_worker_record(job, record, checked)
+        if project_run is None
+        else _finish_worker_record(job, record, checked, project_run)
+    )
+    if isinstance(finished, _InvalidPublication) and "answers_from" in record.get(
+        "provenance", {}
+    ):
+        return _solve_and_seal(
+            job, solve, info, places, expected, source_files, project_run
+        )
+    return finished
 
 
 def _publish(
@@ -1662,6 +1703,7 @@ def _execute_jobs(
     watch_starts: bool,
     poll_cancel: bool,
     project_run: Callable[[Run], dict] | None,
+    previous: Mapping[str, Path],
 ) -> None:
     from pebble import ProcessExpired
 
@@ -1744,7 +1786,13 @@ def _execute_jobs(
                         places,
                         expected,
                         source_files,
-                        *((project_run,) if project_run is not None else ()),
+                        *(
+                            (project_run, previous.get(job.row))
+                            if job.row in previous
+                            else (project_run,)
+                            if project_run is not None
+                            else ()
+                        ),
                     ),
                     job.timeout,
                 )
@@ -1986,6 +2034,7 @@ def _run_jobs(
     project_run: Callable[[Run], dict] | None,
     cancel: Event | None,
     targets: Mapping[str, _AtomicTarget],
+    previous: Mapping[str, Path],
 ) -> Batch:
     from .plan import _bind_study, _finish_study, _prepare_study, _require_model
     from .results import Batch, _PublishedRow
@@ -2073,6 +2122,7 @@ def _run_jobs(
                 watch_starts=on_event is not None,
                 project_run=project_run,
                 poll_cancel=cancel is not None,
+                previous=previous,
             )
     except _BatchCancelled:
         for job in jobs:
@@ -2111,8 +2161,14 @@ def run_jobs(
     output_parent: _OutputParent | None = None,
     input_max_bytes: int | None = None,
     overwrite: bool = False,
+    previous: Mapping[str, Path] | None = None,
 ) -> Batch:
     """Run independent rows in worker processes and publish each one when it is done.
+
+    ``previous`` maps row names to earlier run records. NetLab prepares the model
+    again and may reuse the checked answers if only component prices or power
+    changed and all the build and solve packages match. Ineligible records
+    cause an ordinary solve.
 
     A record is committed atomically. By default its path must be unused, also at
     the moment of the commit; ``overwrite=True`` replaces an existing file.
@@ -2139,6 +2195,19 @@ def run_jobs(
         raise ValueError("project_run must be callable or None")
     if cancel is not None and not isinstance(cancel, Event):
         raise ValueError("cancel must be a threading.Event or None")
+    if previous is not None and (
+        not isinstance(previous, Mapping)
+        or not all(
+            isinstance(row, str) and isinstance(path, Path)
+            for row, path in previous.items()
+        )
+    ):
+        raise ValueError("previous must map row names to paths of run records")
+    earlier = (
+        {}
+        if previous is None
+        else {row: path.absolute() for row, path in previous.items()}
+    )
     _validate_steps(steps)
     _validate_output_parent(output_parent)
     _validate_overwrite(overwrite)
@@ -2221,4 +2290,5 @@ def run_jobs(
         project_run=project_run,
         cancel=cancel,
         targets=targets,
+        previous=earlier,
     )

@@ -870,6 +870,12 @@ def _check_build(build: dict, *, study: bool, model_digest: str | None) -> None:
             require_bindings=bool(build.get("packages")),
             study=study,
         )
+    if "custom_steps" in build and (
+        status != "completed" or build["custom_steps"] is not True
+    ):
+        raise ValueError(
+            "build.custom_steps requires a completed build and must be true"
+        )
     timings = build.get("step_timings", [])
     if not isinstance(timings, list):
         raise ValueError("build.step_timings must be a list")
@@ -1510,6 +1516,14 @@ def _check_record(
             raise ValueError(
                 "provenance.metrics.time_metrics does not match the implementation"
             )
+    if "answers_from" in provenance and not (
+        completed
+        and isinstance(provenance["answers_from"], str)
+        and _RECORD_DIGEST(provenance["answers_from"])
+    ):
+        raise ValueError(
+            "provenance.answers_from must be the digest of a completed record"
+        )
     if "equipment_totals" in provenance:
         if record["settings"].get("price_equipment") is not True:
             raise ValueError(
@@ -1568,6 +1582,8 @@ def _reuse_key(record: dict, complete: bool, timed: bool) -> str | None:
     required = {"netlab", "netlab-model", "ngraph", "netgraph-core"}
     build = record.get("build")
     if build is not None:
+        if build.get("custom_steps"):
+            return None
         required.add("netlab-topogen")
         if not build.get("packages") or any(
             packages.get(name) != identity
