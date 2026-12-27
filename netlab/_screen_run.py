@@ -578,7 +578,7 @@ def _breakdown(
     project: Callable[[Fraction], Fraction],
     label: Callable[[object], str | None],
     *,
-    export: bool = False,
+    export: Literal["run", "interval"] | None = None,
 ) -> Object:
     table = model.tables()["nodes"]
     asns = {table.value("asn", index) for index in range(len(table))} - {None}
@@ -648,7 +648,39 @@ def _breakdown(
             if by == "operation"
             else ({"element": "Failure", "as": "AS", "node": "Node"}.get(by, "Demand"),)
         )
-        csv.writerow((*columns, f"Lost volume ({unit})", f"Sole cause ({unit})"))
+        csv.writerow(
+            (
+                *columns,
+                f"Lost volume ({unit})",
+                f"Sole cause ({unit})",
+                "Scope",
+                f"From ({run.time_unit})",
+                f"To ({run.time_unit})",
+                f"Horizon ({run.time_unit})",
+                "Run status",
+                "complete",
+                "reason",
+            )
+        )
+        gap = run.gap
+        scope_gap = gap if export == "run" else None
+        interval = (
+            export,
+            _csv_number(start),
+            _csv_number(end),
+            _csv_number(run.horizon.amount),
+            str(gap) if gap else "complete",
+        )
+
+        def loss_reading(amount: Quantity | None):
+            missing = scope_gap or (
+                ReadingGap("not_recorded") if amount is None else None
+            )
+            return combine_readings("sum", [PartReading(amount, missing)])
+
+        def loss_value(value: Quantity | Fraction | None) -> str | None:
+            return _csv_number(value.amount if isinstance(value, Quantity) else value)
+
         for key, lost, alone, _, _ in sources:
             if by == "operation" and isinstance(key, Mapping):
                 names = key.get(
@@ -665,14 +697,22 @@ def _breakdown(
                     label(key)
                     or (_element_text(key) if isinstance(key, Mapping) else str(key)),
                 )
+            lost_reading, alone_reading = loss_reading(lost), loss_reading(alone)
             csv.writerow(
                 (
                     *identity,
-                    _csv_number(lost.amount) if lost else None,
-                    _csv_number(alone.amount) if alone else None,
+                    loss_value(lost_reading.value),
+                    loss_value(alone_reading.value),
+                    *interval,
+                    str(lost_reading.complete and alone_reading.complete).lower(),
+                    lost_reading.reason or alone_reading.reason,
                 )
             )
-        return {"csv": file.getvalue(), "filename": f"run-{name}.csv"}
+        suffix = ("-interval" if export == "interval" else "") + (
+            "-stopped" if gap else ""
+        )
+        filename = f"run-{name}{suffix}"
+        return {"csv": file.getvalue(), "filename": f"{filename}.csv"}
 
     total = len(rows) + len(empty)
     selection = next(iter(where.items()), None)
@@ -1108,7 +1148,9 @@ def time_run_view(
             limit,
             project,
             label,
-            export=format == "csv",
+            export=("interval" if start is not None or end is not None else "run")
+            if format == "csv"
+            else None,
         )
         if traffic_saved or converged and by == "element" and left < right
         else None

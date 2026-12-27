@@ -921,7 +921,7 @@ def _screen(operation: str, values: tuple) -> dict:
         )
         if isinstance(view, str):
             return {
-                "table": csv_metadata["table"],
+                **csv_metadata,
                 "csv": view,
                 "csv_reasons": sorted({item["reason"] for item in missing}),
             }

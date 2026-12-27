@@ -1505,6 +1505,8 @@ def _csv(
     value_key: str | None,
     *,
     fixed_header: bool = False,
+    grouped: bool = False,
+    column_names: Mapping[str, str] | None = None,
 ) -> str:
     from .views import _unit_text
 
@@ -1528,9 +1530,12 @@ def _csv(
         heading = (
             column.label
             if column.pivot and column.pivot["key"] == "failure_group"
-            else column.key
+            else (column_names or {}).get(column.key, column.key)
         )
         extra = []
+        statistic = column.view(rows)["summary_label"] if grouped else None
+        if statistic is not None:
+            extra.append("statistic")
         if len(units) > 1:
             extra.append("unit")
         if any(
@@ -1540,21 +1545,21 @@ def _csv(
             extra.append("recording")
         if any(
             isinstance(reading := row.get(column.key), Reading)
-            and reading.omission_message() is not None
+            and _csv_reading_reason(reading) is not None
             for row in header_rows
         ):
-            extra.append("reason")
+            extra.extend(("complete", "reason"))
         if any(
             isinstance(reading := row.get(column.key), Reading) and reading.evidence
             for row in header_rows
         ):
             extra.append("evidence")
         headings.extend([heading + suffix, *(f"{heading} {label}" for label in extra)])
-        layout.append((column, extra))
+        layout.append((column, extra, statistic))
     writer.writerow(distinct_labels(dict(enumerate(headings))).values())
     for row in rows:
         values = []
-        for column, extra in layout:
+        for column, extra, statistic in layout:
             value = (
                 row.get("failure_group_label") or row.get(column.key)
                 if column.key == "failure_group"
@@ -1576,16 +1581,37 @@ def _csv(
                     if reading.value is not None
                     else None,
                     "recording": reading.recording_label(),
-                    "reason": reading.omission_message() if "reason" in extra else None,
+                    "complete": str(
+                        reading.value is not None
+                        and _csv_reading_reason(reading) is None
+                    ).lower()
+                    if "complete" in extra
+                    else None,
+                    "reason": _csv_reading_reason(reading)
+                    if "reason" in extra
+                    else None,
                     "evidence": reading.evidence,
                 }
             else:
                 fields = {}
+            fields["statistic"] = statistic
             if isinstance(value, (list, dict)):
                 value = _key(value)
             values.extend([value, *(fields.get(field) for field in extra)])
         writer.writerow(values)
     return file.getvalue()
+
+
+def _csv_reading_reason(reading: Reading) -> str | None:
+    if reading.reason == "closed-link":
+        from ._screen_data import _reading_message
+
+        return _reading_message(reading.reason)
+    if (reason := reading.omission_message()) is not None:
+        return reason
+    if reading.recording and reading.recording[0] < reading.recording[1]:
+        return reading.recording_label()
+    return None
 
 
 def _sort_value(value: object) -> tuple[bool, Any]:
@@ -1748,6 +1774,11 @@ def table_view(
             raise ValueError("Study summaries have fixed columns and groups")
         if format == "csv" and csv_metadata is not None:
             csv_metadata["table"] = table
+            if table == "equipment_summary":
+                metric = selection.get("cost_metric", "capex")
+                csv_metadata["filename_stem"] = (
+                    "equipment_power" if metric == "power" else "equipment_cost"
+                )
         return study_table(
             study,
             selection,
@@ -2132,7 +2163,9 @@ def table_view(
             csv_missing.extend(missing)
         if csv_metadata is not None:
             csv_metadata["table"] = table
-        return _csv(rows, columns, raw_rows, value)
+        return _csv(
+            rows, columns, raw_rows, value, grouped=bool(group_by or pivot is not None)
+        )
     tag = sha256(
         _key(
             [

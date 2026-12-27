@@ -808,6 +808,12 @@ def test_columns_separate_labels_from_reducers_on_pivot_and_csv(checked):
     }
     assert values["cable"]["exact"] == "10/1"
     assert "exact" not in values["No failure"]  # Zero probability in this study.
+    pivot_csv = table_view(
+        study, selection=selection, pivot="kind", value="lost", format="csv"
+    )
+    (exported,) = csv.DictReader(StringIO(pivot_csv))
+    for column in pivot["columns"]:
+        assert exported[f"{column['key']} statistic"] == column["summary_label"]
     csv_text = table_view(study, selection=selection, format="csv")
     heading, *rows = csv.reader(StringIO(csv_text))
     assert rows[1][heading.index("lost (Gb/s)")] == "10"
@@ -2325,10 +2331,17 @@ def test_study_cost_coalesces_optics_by_authored_kind(tmp_path):
     assert equipment["per_rate"][0]["total"]["unit"] == "cost per Gb/s"
     query = {**priced["table_query"], "table": "equipment_summary"}
     assert table_view(transported, **query)["rows"][0]["count"]["exact"] == "2/1"
-    exported = list(
-        csv.DictReader(StringIO(table_view(transported, **query, format="csv")))
-    )
-    assert [row["name"] for row in exported] == ["box", "optic"]
+    for metric, filename, heading, amounts in (
+        ("capex", "equipment_cost", "cost (model currency)", ["10", "12"]),
+        ("power", "equipment_power", "power (W)", ["4", "4"]),
+    ):
+        metadata = {}
+        request = {**query, "selection": {**query["selection"], "cost_metric": metric}}
+        data = table_view(transported, **request, format="csv", csv_metadata=metadata)
+        assert metadata["filename_stem"] == filename
+        exported = list(csv.DictReader(StringIO(data)))
+        assert [row["name"] for row in exported] == ["box", "optic"]
+        assert [row[heading] for row in exported] == amounts
 
 
 def test_equipment_prices_each_component_and_the_rows_are_the_total(tmp_path):
