@@ -411,7 +411,11 @@ class ProjectFiles:
                     pass
 
     def new_directory(self, prefix: str) -> ProjectFiles:
-        name = f"{prefix}-{token_hex(8)}"
+        return self.create_directory(f"{prefix}-{token_hex(8)}")
+
+    def create_directory(self, name: str) -> ProjectFiles:
+        if not simple_name(name):
+            raise _unavailable()
         with _walk(self._fd, ()) as folder:
             os.mkdir(name, 0o700, dir_fd=folder)
         return self.open_directory(name)

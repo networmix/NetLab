@@ -65,6 +65,10 @@ export function createFiles(transport, project) {
     /** The file at a path, or null. A folder that nobody has opened yet is opened on the way. */
     async find(path, visit) {
       if (known(path)) return known(path);
+      if (path.startsWith("results-") && path.endsWith(".run.json")) {
+        const { files } = await visit.request("/results", { path });
+        if (files.length) return files[0];
+      }
       if (path === "plan.json" || path.endsWith("/plan.json") || path.endsWith(".plan.json")) {
         const { files } = await visit.request("/results", {});
         const plan = files.find(file => file.kind === "plan" && file.name === path);

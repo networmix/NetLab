@@ -2199,6 +2199,7 @@ def test_published_studies_do_not_exhaust_the_file_registry(tmp_path, monkeypatc
     try:
         (source,) = workspace.project_view()["files"]
         selected = workspace.input_revision({"id": source["id"]})
+        previous = []
         for count in range(1, 4):
             job = _finished(workspace, workspace.start({"study": selected}))
             assert job["status"] == "completed", job
@@ -2213,6 +2214,12 @@ def test_published_studies_do_not_exhaust_the_file_registry(tmp_path, monkeypatc
             )
             opened = workspace.open_file({"id": run["id"]})
             assert any(row["record"] == path for row in opened["rows"])
+            previous.append((run, opened["record_revision"]))
+        for run, revision in previous:
+            (found,) = workspace.result_files({"path": run["name"]})["files"]
+            assert found == run
+            assert workspace.open_file({"id": run["id"]})["record_revision"] == revision
+        assert all(run["id"] not in workspace._entries for run, _ in previous)
     finally:
         workspace.close()
 
