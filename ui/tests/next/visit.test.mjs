@@ -67,12 +67,18 @@ for (const { id, section } of pages) {
     await settled();
     assert.deepEqual([JSON.stringify(host), app.draft.file, app.draft.text, files(app), said], [before, null, "", [], []]);
     waiting.shift()();
+    await settled();
     if (id === "run" || id === "tables") {
-      await settled();
       assert.equal(waiting.length, 1, `the ${id} page has asked for the checked reading of B`);
       waiting.shift()();
-    }
-    await shown;
+      await shown;
+    } else if (waiting.length) {  // The page has more to ask about B. The person goes on again before that comes.
+      const drawn = JSON.stringify(host), over = assert.rejects(shown, { name: "AbortError" });
+      second.end();
+      for (const answer of waiting.splice(0)) answer();
+      await over;
+      assert.equal(JSON.stringify(host), drawn);
+    } else await shown;
     if (id === "input") assert.equal(host.children.at(-1).textContent, "text of B.yaml");
     else assert.equal(section === "model" ? app.draft.text : files(app)[0], section === "model" ? "text of B.yaml" : `B.${end}`);
     assert.ok(!JSON.stringify(host).includes(`A.${end}`));

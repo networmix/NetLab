@@ -31,6 +31,8 @@
   --loop: light-dark(#6a51a3, #a992e0); --capacity: light-dark(#d98a00, #e8a63a); --way: light-dark(#00796b, #4fc2b2); --away: light-dark(#9fb0ad, #5f716e);
   --session: light-dark(#8c7ae0, #a497ea); --work: light-dark(#1f5d78, #6fb3d0); --automation: light-dark(#b06f00, #dfa04a);
   --detection: light-dark(#5b6b69, #93a5a2); --propagation: light-dark(#5aa9e6, #5aa9e6); --computation: light-dark(#1f5fae, #7fb0ee); --deletion: light-dark(#e3a008, #e3a008);
+  --variant-1: light-dark(#257de0, #338ced); --variant-2: light-dark(#f47230, #e76624); --variant-3: light-dark(#00b894, #00a888); --variant-4: light-dark(#f2a600, #d28e05);
+  --variant-5: light-dark(#ee7fac, #e24d8b); --variant-6: light-dark(#008a17, #0aac23); --variant-7: light-dark(#6a4ce2, #9887ef); --variant-8: light-dark(#ec4647, #eb6263); --variant-more: light-dark(#7d8b88, #8d9b98);
   --controller: light-dark(#c98bb9, #c98bb9); --install: light-dark(#00897b, #35b3a4);
   /* A sequence from little to much, the load of a link, and the autonomous systems of a map. */
   --step-1: light-dark(#a3bfe8, #31507f); --step-2: light-dark(#6b97d8, #4270b5); --step-3: light-dark(#3a6dbf, #6b97d8); --step-4: light-dark(#1c478f, #a3bfe8); --step-5: light-dark(#0d2857, #dbe7fa);

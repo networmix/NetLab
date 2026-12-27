@@ -1,0 +1,74 @@
+// What the page of a study makes of the answer: rounded numbers, and one line for all runs that are left out alike.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { stepAt } from "../../../netlab_ui/static/next/pages/study/curve.js";
+import { apart, least, leftOut } from "../../../netlab_ui/static/next/pages/study/compare.js";
+import { described, effectText, medianOf, readKey, written } from "../../../netlab_ui/static/next/pages/study/names.js";
+import { parts } from "../../../netlab_ui/static/next/pages/study/page.js";
+
+class Node {
+  constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, style: {} }); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  append(...nodes) { this.children.push(...nodes); }
+  addEventListener() {}
+  find(tag) { return this.children.flatMap(one => one instanceof Node ? [...one.tag === tag ? [one] : [], ...one.find(tag)] : []); }
+  get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
+}
+globalThis.document = { createElement: tag => new Node(tag), createElementNS: (_, tag) => new Node(tag) };
+
+const share = { metric: "bac.bw_at_99", share: true, units: [] };
+const point = (row, included, reason) => ({ row, coordinates: [], included, value: included ? { approx: 1 } : null, reason });
+const metric = (name, points, more = {}) => ({ metric: name, label: name, units: [], variants: [{ variant: { type: "str", value: "a" }, points }], ...more });
+
+test("near medians are rounded, and a small effect does not read as none", () => {
+  assert.equal(medianOf(share, { median: { exact: "7596400001/10000000000", approx: 0.7596400001 }, text: "75.96400001%" }), "75.96%");
+  assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { approx: 1.53 }, text: "1.53" }), "1.530×");
+  assert.equal(medianOf(share, { median: null, text: "none (0 of 5)" }), "none (0 of 5)");
+  const effect = (normalization, approx) => ({ normalization, estimate: { approx }, text: "exact" });
+  assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10].map(one => effectText(effect("difference", one), true)), ["+8.95 pp", "−8.95 pp", "0.00 pp", "<0.01 pp"]);
+  assert.equal(effectText(effect("log_ratio", 1.77812), false), "×1.778");
+  assert.equal(effectText({ normalization: "ratio", estimate: null, text: "none" }, false), "none");
+});
+
+test("a metric takes its share from its name or from the report", () => {
+  assert.equal(described(share, {}).share, 0.99);
+  assert.equal(described({ metric: "bac.bw_at_99_9" }, {}).share.toFixed(6), "0.999000");
+  assert.equal(described({ metric: "cost_power.cost_per_reliable_delivery" }, { reliable_level: 0.95 }).share, 0.95);
+  assert.deepEqual(described({ metric: "bac.area" }, {}), { group: "bandwidth", id: "bac_area", first: true, share: undefined });
+});
+
+test("a value of a variable comes back from the address with its type", () => {
+  for (const key of [{ type: "int", value: "1" }, { type: "str", value: "a:b" }]) assert.deepEqual(readKey(written(key)), key);
+});
+
+test("four variants have columns beside each other at 1280 pixels, and rows on a phone", () => {
+  assert.ok(least([1, 2, 3, 4]) <= 1280 - 64);
+  assert.ok(least([1, 2]) > 390);
+});
+
+test("a step holds up to its share of the cases", () => {
+  const steps = [[0.5, 1, 1, 1], [0.9, 0.4, 0.4, 0.4], [1, 0, 0, 0]];
+  assert.deepEqual([0, 0.5, 0.51, 0.9, 1].map(one => stepAt(steps, one)[2]), [1, 1, 0.4, 0.4, 0]);
+});
+
+test("runs that are left out for one reason take one line", () => {
+  const rows = ["r1", "r2", "r3"].map(row => ({ row, issues: [] })), answer = metrics => ({ variants: [{ rows }], metrics });
+  const lines = metrics => leftOut(answer(metrics)).find("tr").slice(1).map(one => one.children.map(cell => cell.textContent));
+  const why = "The question states no limit";
+  assert.deepEqual(lines([metric("one", ["r1", "r2", "r3"].map(row => point(row, false, why))), metric("two", [point("r1", true), point("r2", true), point("r3", false, "No answer")])]),
+    [["All", why, "One"], ["r3", "No answer", "Two"]]);
+  assert.equal(leftOut(answer([metric("one", [point("r1", true)])])), "");
+});
+
+test("the reasons for no difference are those of the metrics on the page", () => {
+  const metrics = [metric("shown", [point("r1", true)]), metric("hidden", [point("r1", false, "x")])];
+  const other = { metrics: [metric("shown", []), metric("hidden", [])].map((one, i) => ({ ...one, variants: [{ reason: `reason ${i}` }, { reason: `reason ${i}` }] })) };
+  assert.equal(apart({ metrics, other }).textContent, "No difference from the other run: reason 0");
+  assert.equal(apart({ metrics, other: null }), "");
+});
+
+test("a tab stands only where the answer has something for it", () => {
+  const none = { sources: [], draw_losses: null, bottleneck: null, extra_capacity: null, cost: null };
+  assert.deepEqual(parts(none).map(one => one.id), ["overview"]);
+  assert.deepEqual(parts({ ...none, draw_losses: {}, bottleneck: {}, cost: {} }).map(one => one.id), ["overview", "loss", "growth", "equipment"]);
+});

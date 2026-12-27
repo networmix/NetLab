@@ -1,20 +1,110 @@
-// A study: its variants side by side. Address: record, question, tab, variant, versus (the record beside it).
-import { element } from "../../frame/controls.js";
+// A study: its variants side by side. Address: record, tab, variant (the one that the curve and the losses show),
+// baseline (instead of the one of the plan), versus (the record beside it), metrics and failed ("all" of them), shows
+// (cost or power).
+import { button, element, keepFocus, segmented, select } from "../../frame/controls.js";
 import { openRecord } from "../../frame/record.js";
-import { tabs, upLink, without } from "../../frame/tabs.js";
+import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
+import { tip } from "../../frame/tips.js";
+import { apart, comparison, least, leftOut } from "./compare.js";
+import { curves } from "./curve.js";
+import { equipment } from "./equipment.js";
+import { added, limits } from "./growth.js";
+import { often, sources } from "./loss.js";
+import { dashed, swatch } from "./marks.js";
+import { readKey, same, written } from "./names.js";
 import { text } from "./text.js";
 
-const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
+const most = 1000;  // The failed elements that one answer can name.
+const pause = 700;  // Between two questions about a study that is still being read.
 
 /** One level up: from a variant to the study, and from the study to the results. */
 export const up = state => state.variant ? { page: "study", state: without(state, "variant") }
-  : { page: "results", state: without(state, "tab", "versus") };
+  : { page: "results", state: { record: state.record } };
+
+/** A tab stands only where the answer has something for it. */
+export const parts = answer => Object.entries(text.tabs).map(([id, label]) => ({ id, label })).filter(({ id }) =>
+  ({ overview: true, loss: answer.sources.length || answer.draw_losses, growth: answer.bottleneck || answer.extra_capacity, equipment: answer.cost })[id]);
 
 export function mount(host, app) {
+  let drawn = null, width = 0;  // What the page shows, so that it can be drawn again for another width.
+  const keyOf = ({ record, baseline, versus, failed }) => JSON.stringify([record, baseline, versus, failed]);
+  const asked = ({ baseline, failed }) => ({ ...baseline ? { baseline: readKey(baseline) } : {}, ...failed === "all" ? { sources: most } : {} });
+
   async function show(state, visit) {
-    host.replaceChildren(upLink(app, up(without(state, "variant")), text.back),
-      element("h1", {}, state.record ?? text.none), tabs(app, "study", list, { label: text.parts }));
-    await visit(openRecord(app, host, state.record, visit));
+    const title = [upLink(app, up(without(state, "variant")), text.back), element("h1", {}, state.record ?? text.none)];
+    const key = keyOf(state), kept = drawn?.key === key;
+    if (kept) draw({ ...drawn, state, title });  // Another tab of the same answer is there at once.
+    else if (drawn?.state.record !== state.record) { drawn = null; host.replaceChildren(...title); }
+    if (!await visit(openRecord(app, host, state.record, visit)) || !state.record) return;
+    const { files } = await visit.request("/results", {}), beside = files.find(one => one.name === state.versus);
+    if (state.versus && !beside) app.say(text.lost);
+    let answer = null;
+    // The other run can take long to read, so the page shows this one first.
+    while (!(kept && beside) && (!answer || answer.progress.running)) {
+      if (answer) await visit(new Promise(done => { setTimeout(done, pause); }));
+      answer = await visit.request("/screens/variants", asked(state));
+      draw({ key, state, title, files, answer, waiting: Boolean(beside) });
+    }
+    if (!beside) return;
+    try {
+      answer = await visit.request("/screens/variants", { ...asked(state), other: beside.id });
+    } finally {
+      if (!visit.signal.aborted) draw({ ...drawn, answer: answer ?? drawn.answer, waiting: false });
+    }
   }
+
+  function draw(next) {
+    drawn = next;
+    width = host.clientWidth;
+    keepFocus(host, () => host.replaceChildren(...drawnPage(next)));
+  }
+
+  function drawnPage({ state, title, files, answer, waiting }) {
+    const { variants, progress } = answer, chosen = variants.find(one => written(one.variant) === state.variant) ?? variants.find(one => one.baseline) ?? variants[0];
+    const list = parts(answer), tab = chosenTab(list, state), nav = tabs(app, "study", list, { label: text.parts });
+    nav.append(element("a", { href: app.href("tables", { record: state.record }) }, text.tables));
+    const said = progress.running ? text.reading : text.finished;
+    const view = { overview, loss, growth: () => [limits(answer), added(answer)], equipment: () => [equipment(answer, { shows: state.shows, choose: shows => app.move({ shows }) })] }[tab];
+    return [...title, element("div", { class: "tools" }, element("p", { role: "status", "aria-label": text.progress }, said(progress.ready, progress.total), waiting ? ` · ${text.readingOther}` : ""), ...pickers()),
+      answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "", nav, ...variants.length ? view() : []];
+
+    function pickers() {
+      const base = variants.find(one => one.baseline), baseline = select([...base ? [] : [["", text.noBaseline]], ...variants.map(one => [written(one.variant), one.label])], base ? written(base.variant) : "");
+      baseline.addEventListener("change", () => app.move({ baseline: baseline.value }));
+      const others = files.filter(one => one.name !== state.record), versus = select([["", text.noVersus], ...others.map(one => [one.name, one.name])], state.versus ?? "");
+      versus.addEventListener("change", () => app.move({ versus: versus.value || null }));
+      const picker = (name, control, about) => element("label", { class: "picker" }, tip(element("span", {}, name), about), control);
+      return [answer.axis == null || variants.length < 2 ? "" : picker(text.baseline, baseline), others.length ? picker(text.versus, versus, text.versusTip) : ""];
+    }
+
+    function overview() {
+      const box = getComputedStyle(host), room = width - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight);
+      const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.6)), beside = room - needed >= 360, table = beside ? needed : room;
+      const all = button(every ? text.fewer : text.more, () => app.move({ metrics: every ? null : "all" }), { class: "quiet", "data-action": "metrics" });
+      const compared = comparison(answer, { wide: least(variants) <= room, chosen, every, choose: one => app.move({ variant: written(one.variant) }) });
+      const parts = element("div", { class: "overview" }, element("div", {}, apart(answer), compared, all), curve(beside ? room - table - 32 : room));
+      if (beside) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
+      return [parts, leftOut(answer)];
+    }
+
+    function curve(room) {
+      const lines = (found, other) => (found ?? []).map(one => ({ ...one, other, at: variants.findIndex(each => same(each.variant, one.variant)) })).filter(one => one.at >= 0)
+        .map(one => ({ ...one, name: variants[one.at].label, chosen: variants[one.at] === chosen }));
+      const all = [...lines(answer.availability, false), ...lines(answer.other?.availability, true)];
+      if (!all.some(one => one.steps.length)) return "";
+      const off = Math.max(...all.map(one => one.error));
+      return element("section", { class: "availability" }, element("h2", {}, text.curve.title), element("p", { class: "legend" }, ...variants.map((one, i) => element("span", {}, swatch(i), one.label)), all.some(one => one.other) ? element("span", {}, dashed(), text.otherRun) : ""),
+        curves(all, answer.bw_levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(`${Number((100 * off).toPrecision(2))}%`)) : "");
+    }
+
+    function loss() {
+      const records = new Map(variants.flatMap(one => one.rows).map(row => [row.revision, row.record]));
+      const link = ref => records.get(ref.record_revision) ? app.href("case", { record: records.get(ref.record_revision), question: ref.question, study: ref.study_index || null, case: ref.case_index }) : null;
+      const choice = segmented(text.variant, variants.map(one => ({ id: written(one.variant), label: one.label })), written(chosen.variant), variant => app.move({ variant }));
+      return [variants.length > 1 ? element("div", { class: "bar-line" }, choice) : "", sources(answer, chosen, link, () => app.move({ failed: "all" })), often(answer)];
+    }
+  }
+
+  if (globalThis.ResizeObserver) new ResizeObserver(() => { if (drawn && !host.hidden && host.clientWidth !== width) draw(drawn); }).observe(host);
   return { show, up };
 }
