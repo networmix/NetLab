@@ -53,6 +53,7 @@ _JSON_TYPE = re.compile(
 )
 _POST_ROUTES = {
     "/api/v1/screens/study": "screen_study",
+    "/api/v1/screens/network-interest": "screen_network_interest",
     "/api/v1/screens/variants": "screen_variants",
     "/api/v1/screens/record": "screen_record",
     "/api/v1/screens/inputs": "screen_inputs",

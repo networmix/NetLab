@@ -7,7 +7,7 @@ export function createTransport(token) {
   const pendingOperations = [];
   let reading;
 
-  async function send(path, { body, signal, accept, inspection }) {
+  async function send(path, { body, signal, accept, inspection, keepalive }) {
     const url = new URL(`/api/v1${path}`, window.location.origin);
     if (!path.startsWith("/") || !url.pathname.startsWith("/api/v1/")) {
       throw new TypeError("Expected a workspace API path");
@@ -26,6 +26,7 @@ export function createTransport(token) {
         body,
         ...(writes ? { referrerPolicy: "same-origin" } : {}),
         signal,
+        keepalive,
       });
     } catch (error) {
       throw Object.assign(error, { unanswered: error.name !== "AbortError" });
@@ -50,8 +51,8 @@ export function createTransport(token) {
     return { name, content: await response.blob() };
   }
 
-  async function requestNow(path, body, signal, inspection) {
-    const response = await send(path, { body, signal, inspection, accept: "application/json" });
+  async function requestNow(path, body, signal, inspection, keepalive) {
+    const response = await send(path, { body, signal, inspection, keepalive, accept: "application/json" });
     if (!response.ok) throw await responseError(response);
     return response.json();
   }
@@ -97,7 +98,7 @@ export function createTransport(token) {
     }
   }
 
-  async function request(path, body, { signal, onDispatch } = {}) {
+  async function request(path, body, { signal, onDispatch, keepalive } = {}) {
     signal?.throwIfAborted();
     const preview = inspections.has(path);
     const id = signal && (preview || cancellablePaths.has(path)) && !body?.example ? crypto.randomUUID() : null;
@@ -105,7 +106,7 @@ export function createTransport(token) {
     // A text that is only written needs no reader, so it does not wait for a check.
     if (!readerSlotPaths.has(path) || path === "/save" && body.check === false) {
       onDispatch?.();
-      return requestNow(path, payload, signal);
+      return requestNow(path, payload, signal, undefined, keepalive);
     }
     return new Promise((resolve, reject) => {
       const operation = { path, payload, onDispatch, inspection: preview ? id : null };

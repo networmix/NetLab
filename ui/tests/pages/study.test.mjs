@@ -281,6 +281,20 @@ test("the network comparison names different seeds and joins matching row detail
   assert.equal(details.find("summary").length, 1);
 });
 
+test("a missing network is named at its row and is not counted as matching", () => {
+  const [line, details] = networkDifferences({
+    network_comparison: { pairs: 2, pending: 0, unavailable: 0, missing: 1 },
+    network_differences: [{
+      own: ["first-20"], other: ["second-20"], different_seeds: [],
+      network: { missing: { other: "Row exceeded its 0.0005 s limit" } }, selection: [],
+    }],
+  }, "First", "Second");
+  assert.equal(line.textContent, "Networks match in 1 of 2 pairs");
+  assert.match(details.textContent, /First · first-20 and Second · second-20/);
+  assert.match(details.textContent, /Second · Row exceeded its 0.0005 s limit/);
+});
+
+
 test("an incomparable median stays on its own plan and both offers are visible", () => {
   const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };
   const cell = { variant, median: { approx: 1 }, text: "1", points: [point("first", true)], runs };

@@ -42,6 +42,7 @@ from ._project_files import (
     file_kind,
     simple_name,
 )
+from ._screen_networks import ScreenNetworks
 from ._step_build import StepBuild
 from ._worker_limits import CENSUS_MEMORY, PROCESS_MEMORY
 from .errors import LINK_LOADS_SIZE_HINT, WorkspaceError
@@ -519,8 +520,9 @@ class Workspace:
         self._screen_beside: tuple | None = None
         self._screen_readers = ScreenReaders(_SCREEN_READERS)
         self._screen_models = TemporaryDirectory(prefix="netlab-screen-models-")
-        self._screen_network_worker = ThreadPoolExecutor(max_workers=1)
-        self._screen_network_results: dict[tuple[str, str], Future[dict]] = {}
+        self._screen_networks = ScreenNetworks(
+            lambda left, right, stop: self._screen_network(left, right, stop)
+        )
         self._screen_population_lock = Lock()
         self._screen_population_workers = ThreadPoolExecutor(
             max_workers=_SCREEN_READERS
@@ -618,6 +620,7 @@ class Workspace:
             self._screen_rows.clear()
             self._screen_reading_report = {}
             self._screen_current = self._screen_previous = None
+            self._screen_networks.reset()
             with self._progress:
                 self._job = None
             self._visible = [self._entry_view(entry) for entry in entries]
@@ -1313,27 +1316,26 @@ class Workspace:
             readers=self._screen_readers,
         )
 
-    def _screen_network(self, left: str, right: str) -> dict:
+    def _screen_network(self, left: str, right: str, stop: Event) -> dict:
         from netlab.views import screen_cache
 
         key = left + right
         found = screen_cache.read_part("network-v1", key, right)
         if found is not None:
             return found
-        try:
-            found = inspect(
-                "screen_network",
-                Path(self._screen_models.name),
-                left,
-                right,
-                closing=self._closing,
-                seconds=SCREEN_SECONDS,
-                memory=PROCESS_MEMORY,
-                readers=self._screen_readers,
-            )
-        except WorkspaceError as error:
-            return {"unavailable": error.message}
-        screen_cache.write_part("network-v1", key, right, found)
+        found = inspect(
+            "screen_network",
+            Path(self._screen_models.name),
+            left,
+            right,
+            closing=self._closing,
+            cancel=stop,
+            seconds=SCREEN_SECONDS,
+            memory=PROCESS_MEMORY,
+            readers=self._screen_readers,
+        )
+        if "unavailable" not in found:
+            screen_cache.write_part("network-v1", key, right, found)
         return found
 
     def _read_screen_row(self, entry: _ScreenRecord, report: dict) -> dict:
@@ -1507,7 +1509,7 @@ class Workspace:
     ) -> dict:
         from netlab.views import check_screen_request
 
-        plan_revision = other_revision = None
+        plan_revision = other_revision = network_visit = None
         if (
             action in {"study", "variants", "table"}
             and isinstance(body, dict)
@@ -1518,6 +1520,9 @@ class Workspace:
         if action == "variants" and isinstance(body, dict) and "other_revision" in body:
             body = body.copy()
             other_revision = _text(body.pop("other_revision"), limit=128)
+        if action == "variants" and isinstance(body, dict) and "network_visit" in body:
+            body = body.copy()
+            network_visit = _text(body.pop("network_visit"), limit=128)
         try:
             request = check_screen_request(action, body)
         except ValueError as error:
@@ -1530,6 +1535,7 @@ class Workspace:
                     plan_path,
                     plan_revision,
                     other_revision,
+                    network_visit,
                     job_id,
                     record,
                     abandoned,
@@ -1545,6 +1551,7 @@ class Workspace:
         plan_path: Relative | None,
         plan_revision: str | None,
         other_revision: str | None,
+        network_visit: str | None,
         job_id: str | None,
         record: tuple[Relative, str | None] | None,
         abandoned: Callable[[], bool] | None,
@@ -1660,12 +1667,7 @@ class Workspace:
                 beside, compared_revision = self._beside_screen(
                     project, other, state.report, other_revision
                 )
-                with self._changed:
-                    networks = {
-                        pair: result.result()
-                        for pair, result in self._screen_network_results.items()
-                        if result.done() and not result.cancelled()
-                    }
+                networks = self._screen_networks.known(network_visit)
                 request = {**request, "other": beside, "_network_results": networks}
             try:
                 reply = inspect(
@@ -1725,16 +1727,11 @@ class Workspace:
                     for artifact, _ in beside[-1].values():
                         self._check_artifact(project, artifact)
                     reply["other_revision"] = compared_revision
-                    for left, right in reply.pop("_network_pending", ()):
-                        if (
-                            (left, right) not in self._screen_network_results
-                            and not self._closing.is_set()
-                        ):
-                            self._screen_network_results[left, right] = (
-                                self._screen_network_worker.submit(
-                                    self._screen_network, left, right
-                                )
-                            )
+                    pending = reply.pop("_network_pending", ())
+                    if not self._closing.is_set():
+                        self._screen_networks.want(
+                            network_visit, ((left, right) for left, right in pending)
+                        )
                 for row in (row for one in reply["variants"] for row in one["rows"]):
                     found = state.artifacts.get(row["revision"])
                     row["record"] = found and "/".join(found[0].relative)
@@ -2614,6 +2611,15 @@ class Workspace:
             return session.reader.time_run(
                 request, cancel=lambda: stop.is_set() or bool(abandoned and abandoned())
             )
+
+    def screen_network_interest(self, body: object) -> dict:
+        request = _body(body, set(), {"leave"})
+        with self._changed:
+            if "leave" in request:
+                self._screen_networks.leave(_text(request["leave"], limit=128))
+                return {}
+            _check_cancelled(self._closing)
+            return {"visit": self._screen_networks.open()}
 
     def screen_variants(self, body: object) -> dict:
         return self._study_screen("variants", body)
@@ -3857,13 +3863,13 @@ class Workspace:
                 self._job.stop.set()
             self._progress.notify_all()
         self._steps.close()
+        self._screen_networks.close()
         self._screen_readers.close()
         if self._thread is not None:
             self._thread.join()
         if self._screen_reader is not None:
             self._screen_reader.join()
         self._screen_population_workers.shutdown(cancel_futures=True)
-        self._screen_network_worker.shutdown(cancel_futures=True)
         self._screen_models.cleanup()
         with self._reader:
             self._close_run_reader()

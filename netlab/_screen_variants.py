@@ -679,6 +679,7 @@ def _other_run(
         describe,
         different_samples,
         matching_question,
+        missing_reading,
         names,
         pair_readings,
         same_point,
@@ -878,18 +879,50 @@ def _other_run(
         (overlaid if shares_scale else separate).append(line)
     differences: dict[str, Object] = {}
     compared: dict[tuple[str, str], Object | None] = {}
-    network_status = {"pairs": 0, "pending": 0, "unavailable": 0}
-    if chosen is not None and question is not None:
-        right = {key: name for name, key in other_keys.items() if name in others}
+    network_status = {"pairs": 0, "pending": 0, "unavailable": 0, "missing": 0}
+
+    def add_difference(entry: Object, left: str, right: str) -> None:
+        grouped = differences.setdefault(
+            dumps(entry, sort_keys=True), {**entry, "own": [], "other": []}
+        )
+        grouped["own"].append(left)
+        grouped["other"].append(right)
+
+    if chosen is not None and question is not None and same_axis:
+        right = {key: name for name, key in other_keys.items()}
         for name, key in keys.items():
-            if name not in ready or key not in right or not same_axis:
+            if key not in right or _cell_key(_coordinate(key[0][1])) not in selected:
                 continue
-            before, after = ready[name], others[right[key]]
-            if not same_point(ready, question, name, others, chosen, after.row):
+            other_name = right[key]
+            before, after = ready.get(name), others.get(other_name)
+            if (
+                before is None
+                or after is None
+                or before.model_digest is None
+                or after.model_digest is None
+            ):
+                missing = {
+                    side: missing_reading(screen, row_name, row, "network model")
+                    for side, screen, row_name, row in (
+                        ("own", study, name, before),
+                        ("other", other, other_name, after),
+                    )
+                    if row is None or row.model_digest is None
+                }
+                network_status["pairs"] += 1
+                network_status["missing"] += 1
+                add_difference(
+                    {
+                        "network": {"missing": missing},
+                        "selection": [],
+                        "different_samples": False,
+                        "different_seeds": [],
+                    },
+                    name,
+                    other_name,
+                )
                 continue
-            if _cell_key(_coordinate(key[0][1])) not in selected:
-                continue
-            if before.model_digest is None or after.model_digest is None:
+            if not same_point(ready, question, name, others, chosen, other_name):
                 continue
             pair = before.model_digest, after.model_digest
             network_status["pairs"] += 1
@@ -920,15 +953,12 @@ def _other_run(
             }
             if (
                 entry["network"].get("total")
+                or "unavailable" in entry["network"]
                 or entry["selection"]
                 or entry["different_samples"]
                 or entry["different_seeds"]
             ):
-                grouped = differences.setdefault(
-                    dumps(entry, sort_keys=True), {**entry, "own": [], "other": []}
-                )
-                grouped["own"].append(before.row)
-                grouped["other"].append(after.row)
+                add_difference(entry, name, other_name)
     return {
         "snapshot": other.snapshot,
         "title": screen_title(report, chosen, other.expected),

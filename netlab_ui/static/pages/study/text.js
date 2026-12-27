@@ -18,6 +18,8 @@ export const text = {
   networkDifferences: {
     status: "Network comparison", pending: "Comparing networks…", same: "Networks match",
     unavailable: "Some networks could not be compared", details: "Differences by row",
+    missing: "No networks could be compared",
+    partial: (count, pairs) => `Networks match in ${count} of ${pairs} pairs`,
     differ: (count, pairs) => pairs === 1 ? "Networks differ" : count === pairs
       ? `Networks differ in all ${pairs} pairs` : `Networks differ in ${count} of ${pairs} pairs`,
     summary: (own, rows, other, theirRows) => `Network differences for ${own} · ${rows} and ${other} · ${theirRows}`,

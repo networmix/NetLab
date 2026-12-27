@@ -316,6 +316,83 @@ async function rendered(id, replies, state = {}) {
   return descendants(host);
 }
 
+
+test("Study polls the network line without replacing its details, numbers or pickers", async () => {
+  const host = new Node("section"), name = "A.plan.json", beside = "B.plan.json";
+  host.querySelector = selector => descendants(host).find(one => one.attributes?.class === selector.slice(1));
+  host.clientWidth = 850;
+  globalThis.getComputedStyle = () => ({ paddingLeft: "0", paddingRight: "0" });
+  const variant = { variant: { type: "str", value: "thin" }, label: "thin", rows: [] };
+  const entry = {
+    own: ["thin-10"], other: ["thin-10"], network: { total: 1, fields: [] },
+    selection: [], different_seeds: [], different_samples: false,
+  };
+  const first = {
+    variants: [variant], sources: [], metrics: [], questions: [], seeds: [],
+    run_status: { completed: 2 }, progress: { total: 2, running: false },
+  };
+  const reply = (pending, unavailable = 0) => ({
+    ...first, other_revision: "other",
+    other: {
+      variants: [variant], metrics: [], declared_metrics: [], questions: [], paired: [], matching: [],
+      network_comparison: { pairs: 2, pending, unavailable, missing: 0 },
+      network_differences: [entry, ...unavailable ? [{
+        ...entry, own: ["wide-10"], other: ["wide-10"], network: { unavailable: "Reading stopped" },
+      }] : []],
+    },
+  });
+  const polling = Promise.withResolvers(), last = Promise.withResolvers(), interests = [];
+  let checks = 0;
+  const request = async (path, body) => {
+    if (path === "/results") return { files: [{ name, id: "A" }, { name: beside, id: "B" }] };
+    if (path === "/screens/network-interest") {
+      interests.push(body);
+      return { visit: "visit" };
+    }
+    assert.equal(path, "/screens/variants");
+    if (!body.other) return first;
+    assert.equal(body.network_visit, "visit");
+    if (++checks === 1) return reply(1);
+    polling.resolve();
+    return last.promise;
+  };
+  const visit = Object.assign(createVisit(request), {
+    record: { id: "A", kind: "plan", revision: "own" }, pin() {},
+  });
+  const state = { record: name, versus: beside };
+  const app = {
+    state, href: writeAddress,
+    async request(path, body) {
+      assert.equal(path, "/screens/network-interest");
+      interests.push(body);
+      return { visit: "visit" };
+    },
+  };
+  const showing = mounts.get("study")(host, app).show(state, visit);
+  await settled();
+  const line = host.querySelector(".study-network-differences");
+  const [status, details] = line.children, [summary] = details.children;
+  assert.equal(status.textContent, "Comparing networks…");
+  details.setAttribute("open", "");
+  const table = host.querySelector(".overview");
+  const pickers = descendants(host).filter(node => node.tag === "select");
+  assert.ok(pickers.length > 1);
+  await Promise.race([polling.promise, showing.then(() => assert.fail("Study stopped before its comparison settled"))]);
+  last.resolve(reply(0, 1));
+  await showing;
+  assert.equal(host.querySelector(".study-network-differences"), line);
+  assert.equal(host.querySelector(".overview"), table);
+  const remaining = descendants(host).filter(node => node.tag === "select");
+  pickers.forEach((picker, index) => assert.equal(remaining[index], picker));
+  assert.equal(line.children[0], status);
+  assert.match(status.textContent, /Some networks could not be compared/);
+  assert.equal(line.children[1], details);
+  assert.equal(details.children[0], summary);
+  assert.equal(details.attributes.open, "");
+  assert.match(details.textContent, /wide-10.*Reading stopped/);
+  assert.deepEqual(interests, [{}, { leave: "visit" }]);
+});
+
 async function studyProgress(run_status, total) {
   const nodes = await rendered("study", {
     "/results": { files: [] },

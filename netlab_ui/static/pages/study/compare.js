@@ -191,6 +191,10 @@ export function networkDifferences(other, ownName, otherName) {
     const lines = (entry.network.fields ?? []).map(({ kind: section, status, field, count }) => status === "changed"
       ? words.changed(field, count, kind(section))
       : words.only(count, kind(section), status === "added" ? otherName : ownName));
+    if (entry.network.unavailable) lines.push(entry.network.unavailable);
+    for (const [side, reason] of Object.entries(entry.network.missing ?? {})) {
+      lines.push(`${names[side]} · ${reason}`);
+    }
     for (const item of entry.selection) {
       const action = item.count === 1 ? item.action : item.action === "fails" ? "fail" : "are selected";
       lines.push(words.also(item.addresses.join(", "), action, names[item.side], item.count - item.addresses.length));
@@ -201,9 +205,12 @@ export function networkDifferences(other, ownName, otherName) {
   }
   const changed = entries.filter(entry => entry.network.total || entry.selection.length);
   const count = changed.reduce((total, entry) => total + entry.own.length, 0);
-  const lines = [comparison.pending ? words.pending
-    : comparison.unavailable ? words.unavailable
-      : count ? words.differ(count, comparison.pairs) : words.same];
+  const checked = comparison.pairs - (comparison.missing ?? 0) - comparison.unavailable;
+  const lines = comparison.pending ? [words.pending]
+    : count ? [words.differ(count, comparison.pairs)]
+      : checked ? [checked === comparison.pairs ? words.same : words.partial(checked, comparison.pairs)]
+        : [comparison.unavailable ? words.unavailable : words.missing];
+  if (comparison.unavailable && !lines.includes(words.unavailable)) lines.push(words.unavailable);
   if (!comparison.pending && changed.length === 1) lines.push(...linesOf(changed[0]).slice(0, 3));
   for (const entry of entries) {
     if (entry.different_samples) lines.push(words.samples);
@@ -216,4 +223,19 @@ export function networkDifferences(other, ownName, otherName) {
         element("p", {}, words.summary(ownName, entry.own.join(", "), otherName, entry.other.join(", "))),
         element("ul", {}, ...linesOf(entry).map(line => element("li", {}, line)))))) : "",
   ];
+}
+
+/** Keep the live line and the disclosure in place while more pairs finish. */
+export function updateNetworkDifferences(root, other, ownName, otherName) {
+  const [line, details] = networkDifferences(other, ownName, otherName);
+  if (!line) { root.replaceChildren(); return; }
+  const [oldLine, oldDetails] = root.children;
+  if (!oldLine) { root.append(...details ? [line, details] : [line]); return; }
+  if (oldLine.textContent !== line.textContent) oldLine.textContent = line.textContent;
+  if (!oldDetails && details) root.append(details);
+  else if (oldDetails && !details) oldDetails.remove();
+  else if (details) {
+    const [, ...rows] = details.children;
+    oldDetails.replaceChildren(oldDetails.children[0], ...rows);
+  }
 }

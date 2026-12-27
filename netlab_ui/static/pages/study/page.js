@@ -8,7 +8,7 @@ import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { tableAddress } from "../tables/page.js";
-import { apart, comparison, least, leftOut, networkDifferences, pairedReadings, readingTable } from "./compare.js";
+import { apart, comparison, least, leftOut, pairedReadings, readingTable, updateNetworkDifferences } from "./compare.js";
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
 import { equipment } from "./equipment.js";
@@ -109,18 +109,48 @@ export function mount(host, app) {
     if (waited && followPlan(state, (await visit.request("/results", {})).files)) return;
     if (state.tab === "distribution" && drawn.answer.question) draw({ ...drawn, cases: await visit.request("/screens/study", { ...askedCases(state, drawn.answer), ...target }) });
     if (!beside) return;
+    const interest = "/screens/network-interest";
+    let networkVisit, gone = false;
+    function leave() {
+      gone = true;
+      if (networkVisit) {
+        app.request(interest, { leave: networkVisit }, { keepalive: true }).catch(() => {});
+        networkVisit = null;
+      }
+    }
+    visit.signal.addEventListener("abort", leave, { once: true });
+    globalThis.addEventListener?.("pagehide", leave, { once: true });
     try {
-      let revision = state.versus_revision;
-      do {
-        answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: revision, other_question: state.other_question, other_variant: state.other_variant });
+      ({ visit: networkVisit } = await visit.request(interest, {}));
+      let revision = state.versus_revision, shown = null;
+      while (!gone) {
+        answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: revision, other_question: state.other_question, other_variant: state.other_variant, network_visit: networkVisit });
+        if (gone) return;
         if (!revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
         revision = answer.other_revision;
         if (revision) visit.compared = { ...beside, revision };
-        draw({ ...drawn, key: keyOf(state), answer, waiting: false });
-        if (!answer.other?.network_comparison?.pending) break;
+        const { other, ...rest } = answer;
+        const { network_comparison, network_differences, ...readings } = other ?? {};
+        const current = JSON.stringify([rest, readings]);
+        if (current === shown) {
+          const previous = drawn.answer.other;
+          drawn = { ...drawn, answer };
+          const line = host.querySelector(".study-network-differences");
+          if (line && JSON.stringify([network_comparison, network_differences]) !==
+              JSON.stringify([previous?.network_comparison, previous?.network_differences])) {
+            updateNetworkDifferences(line, other, state.record, state.versus);
+          }
+        } else {
+          shown = current;
+          draw({ ...drawn, key: keyOf(state), answer, waiting: false });
+        }
+        if (!network_comparison?.pending) break;
         await visit(new Promise(done => { setTimeout(done, pause[0]); }));
-      } while (true);
+      }
     } finally {
+      leave();
+      visit.signal.removeEventListener("abort", leave);
+      globalThis.removeEventListener?.("pagehide", leave);
       if (!visit.signal.aborted && drawn?.waiting) draw({ ...drawn, key: keyOf(state), answer: answer ?? drawn.answer, waiting: false });
     }
   }
@@ -192,7 +222,9 @@ export function mount(host, app) {
         { chosen, overlaid: other?.availability, other: state.versus });
       const parts = element("div", { class: "overview" }, element("div", {}, controls, heading, ...body), plot);
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
-      return [...networkDifferences(other, state.record, state.versus), parts, other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
+      const differences = element("div", { class: "study-network-differences" });
+      if (other) updateNetworkDifferences(differences, other, state.record, state.versus);
+      return [other ? differences : "", parts, other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
         text.studyQuestion(state.record, question), text.studyQuestion(state.versus, other.question))] : [],
         leftOut(answer)];
     }
@@ -214,11 +246,12 @@ export function mount(host, app) {
       const otherMetrics = other.declared_metrics.map(metric => ({
         ...metric, variants: metric.variants.filter(cell => selected.some(one => same(one.variant, cell.variant))),
       }));
+      const rowReasons = new Set((other.network_differences ?? []).flatMap(entry => Object.values(entry.network.missing ?? {})));
       return element("section", { class: "other-study" },
         element("h2", {}, other.question ? text.studyQuestion(name, other.question) : name),
         controls,
         other.no_answers ? "" : !other.matching.length ? element("p", { class: "note" }, text.noMatchingQuestion) : unmatched ? element("p", { class: "note" }, text.differentQuestion) : "",
-        ...(other.reading_notes ?? []).map(note => element("p", { class: "note" }, note)),
+        ...(other.reading_notes ?? []).filter(note => !rowReasons.has(note)).map(note => element("p", { class: "note" }, note)),
         unmatchedVariants.length ? element("p", { class: "note" }, text.unmatchedVariants(unmatchedVariants.join(", "))) : "",
         !other.question ? "" : other.declared
           ? comparison({ ...other, other: null, metrics: otherMetrics, variants: selected },
