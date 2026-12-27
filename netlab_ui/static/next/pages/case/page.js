@@ -1,5 +1,6 @@
-// One failure of a record: before it, during convergence and after it. The map, the course of the loss over time and the
-// parts beside them all show the same time. Address: record, question, study, case or run (the failure), at (before,
+// One failure of a record, or the network without failures at the largest scale that fits, which a question about that
+// scale names without a case or a run. A failure is shown before it, during convergence and after it. The map, the course
+// of the loss over time and the parts beside them all show the same time. Address: record, question, study, case or run (the failure), at (before,
 // after or an exact time of the run), event (a time of the event that before and after mean, in a run with several),
 // tab, node (its forwarding table), demand (its path, by name:number or by its name), failure_group (its elements are
 // marked), link, layer (the color of the map), hide and stacked (what lies over the map, as on the page of a model),
@@ -13,14 +14,17 @@ import { createMap } from "../../map/map.js";
 import { wireKey } from "../../map/network.js";
 import { metric } from "../../metrics/metric.js";
 import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
-import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
+import { quantityText } from "../../../quantity.js";
+import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
 import { causeName } from "../results/page.js";
+import { text as resultsText } from "../results/text.js";
 import { simulate } from "./simulate.js";
 import { text } from "./text.js";
 import { createTimeline } from "./timeline.js";
 
 const few = 12, every = 1000;  // A table that is short needs no search.
-const list = Object.entries(text.tabs).map(([id, label]) => ({ id, label })), own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "hide", "stacked", "loads", "find", "all", "above"];
+const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
+const own = ["at", "event", "tab", "node", "demand", "failure_group", "link", "layer", "hide", "stacked", "loads", "find", "all", "above"];
 
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
@@ -55,6 +59,11 @@ export function drawn(moment, demand, path) {
   const way = flow ? { steps: [], ends: [...flow.from, ...flow.to] } : path && moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to] } : null;
   return { down: moment.down, ...moment.nodes ? { nodes: moment.nodes } : {}, ...moment.loads ? { loads: moment.loads } : {}, ...way ? { path: way } : {} };
 }
+
+/** The parts beside the map. At the largest scale nothing is lost, and what limits the scale comes first. */
+export const partsOf = failure => failure.scale ? scaleParts : usualParts;
+/** The links that limit the scale. */
+export const limiting = failure => (failure.scale?.bottleneck?.boundary?.corridors ?? []).flatMap(one => one.wires);
 
 export function mount(host, app) {
   let known = {}, map = null, timeline = null, looks = {}, waiting = null, typing = null, scene = null;
@@ -126,14 +135,14 @@ export function mount(host, app) {
   function head() {
     const { row, rank, failures, previous, next, is_healthy: healthy } = known.failure;
     const go = (to, sign, label) => to ? element("a", { class: "go", href: app.href("case", { record: app.state.record, ...place(to), ...Object.fromEntries(kept.map(name => [name, app.state[name]])) }), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
-    const title = element("h1", {}, known.failure.time?.part ? eventsOf(known.failure.time, known.failure.units.time) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : healthy ? text.healthy : text.title(nameOf(row.causes), row.causes.length));
+    const title = element("h1", {}, known.failure.time?.part ? eventsOf(known.failure.time, known.failure.units.time) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : known.failure.scale ? resultsText.scale(quantityText(known.failure.scale.factor, "ratio"), known.failure.scale.fit) : healthy ? text.healthy : text.title(nameOf(row.causes), row.causes.length));
     const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const above = back(app.state) ?? results();
-    return [upLink(app, above, text.from[above.page] ?? text.back), mark, element("div", { class: "head" }, title,
+    return [upLink(app, above, known.failure.scale && above.page === "results" ? text.scale.back : text.from[above.page] ?? text.back), mark, element("div", { class: "head" }, title,
       rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back }, go(previous, "‹", text.previous), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next)))];
   }
   /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
-  const results = () => several() || app.state.run !== undefined && app.state.at ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
+  const results = () => known.failure.scale ? { page: "results", state: { record: app.state.record } } : several() || app.state.run !== undefined && app.state.at ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
 
   function figures() {
     const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, settled, fullest, stretch, loss_recorded: recorded } = row;
@@ -180,12 +189,12 @@ export function mount(host, app) {
   }
 
   function panel(state, now) {
-    const { failure, moment, network } = known, tab = chosenTab(list, state), all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, leaves, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
-    const parts = {
-      loss: () => lossPanel({ ...all, chosen: state.demand }), demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel(all),
+    const { failure, moment, network } = known, tab = chosenTab(partsOf(failure), state), all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, leaves, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
+    const panels = {
+      limit: () => limitPanel({ ...all, scale: failure.scale, chosen: state.link }), loss: () => lossPanel({ ...all, chosen: state.demand }), demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel(all),
       links: () => linksPanel({ ...all, chosen: state.link, compute: () => app.move({ loads: 1 }) }),
     };
-    return parts[tab]();
+    return panels[tab]();
   }
 
   /** The box that filters the table below it. `found` is what the server or the page has found, and `total` counts without it. */
@@ -225,7 +234,7 @@ export function mount(host, app) {
 
   function draw(state, now) {
     waits(false);
-    const { failure, moment } = known, tab = chosenTab(list, state);
+    const { failure, moment } = known, list = partsOf(failure), tab = chosenTab(list, state);
     known.now = now;
     known.update = failure.time?.last_updates.find(one => moment.path && leafKey(one.leaf) === leafKey(moment.path.leaf)) ?? null;
     keepFocus(host, () => {
@@ -235,7 +244,7 @@ export function mount(host, app) {
       scene.panel.replaceChildren(...panel(state, now));
     });
     timeline?.show(onAxis(now), known.update);
-    map.mark((failure.group?.wires ?? []).map(wireKey));
+    map.mark([...failure.group?.wires ?? [], ...limiting(failure)].map(wireKey));
     map.show(drawn(moment, state.demand, tab === "path" || Boolean(state.demand)));
     looks = { layer: state.layer ?? null, hide: state.hide ?? null, stacked: state.stacked ?? null };
     map.overlays({ hidden: state.hide?.split(",") ?? [], stacked: state.stacked === "1" });
@@ -291,13 +300,13 @@ export function mount(host, app) {
         if (error.name !== "AbortError") { clear(); host.replaceChildren(upLink(app, up(state), text.back)); }
         throw error;
       }
-      // An address without a case or a run means the first failure of the question.
-      if (!Object.keys(one).length) { app.move(place(failure), { replace: true }); return; }
+      // An address without a case or a run means the largest scale of the question, or else its first failure.
+      if (!Object.keys(one).length && !failure.scale) { app.move(place(failure), { replace: true }); return; }
       failure.time?.last_updates.forEach(update => { update.when = exactNumber(update.at); });
       Object.assign(known, { key, failure });
       build();
     }
-    const now = state.at ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(list, state);
+    const now = state.at ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
     const leaf = routed ? state.demand ? readLeaf(state.demand, known.failure.time.flows?.rows ?? []) : tab === "path" ? known.failure.time.last_updates[0]?.leaf ?? null : null : null;
     try { known.moment = await visit(ask("failure_moment", {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && tab === "nodes" ? { node: state.node } : {},

@@ -1,6 +1,7 @@
 // The parts beside the map: where traffic is lost, the demands, the path of one, the nodes with their FIBs, the links.
 import { button, element } from "../../frame/controls.js";
 import { metricName } from "../../metrics/metric.js";
+import { quantityText } from "../../../quantity.js";
 import { amount, exactNumber, percent, time } from "../../metrics/values.js";
 import { causeLook, causeName, lookOf, swatch } from "./timeline.js";
 import { text } from "./text.js";
@@ -45,6 +46,23 @@ export function lossPanel({ moment, units, course, link, chosen, find }) {
       element("td", {}, element("a", { href: link({ tab, demand: leafKey(one.leaf) }), title: one.leaf[0] }, flowName(one))), ...whole ? [number("td", one.healthy === null ? "" : amount(one.healthy))] : [], number("td", amount(one.delivered)),
       number("td", amount(one.lost)), ...known ? [element("td", {}, list(Object.keys(one.loss).map(causeName)))] : []))) : "",
     demands.found > rows.length ? element("p", { class: "note" }, `${text.loss.more(demands.found - rows.length)} `, element("a", { href: link({ all: 1 }) }, text.all)) : "",
+  ];
+}
+
+const sentence = said => said[0].toUpperCase() + said.slice(1);
+/** What keeps the traffic from growing further, in the words of NetLab, and the links between places that it names. */
+export function limitPanel({ scale, link, chosen }) {
+  const { bottleneck } = scale, boundary = bottleneck?.boundary;
+  if (!bottleneck) return [note(sentence(scale.text))];
+  const row = one => {
+    const [wire] = one.wires, on = one.wires.some(([name]) => name === chosen), name = text.flow(one.from, one.to);
+    return opens(on, element("td", {}, wire ? element("a", { href: link({ link: on ? null : wire[0] }), title: list(one.wires.map(([id]) => id)) }, name) : name),
+      number("td", quantityText(one.load)), number("td", quantityText(one.capacity)));
+  };
+  return [
+    ...bottleneck.text.map(line => element("p", {}, sentence(line))),
+    ...boundary ? [element("h3", {}, metricName("boundary")), table(text.scale.links, heads(text.scale.between, number("th", `${text.links.load}, ${boundary.capacity.unit}`), number("th", text.links.capacity)), boundary.corridors.map(row)),
+      boundary.corridor_count > boundary.corridors.length ? note(text.scale.more(boundary.corridor_count - boundary.corridors.length)) : ""] : [],
   ];
 }
 

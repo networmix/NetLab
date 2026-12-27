@@ -23,6 +23,7 @@ from ._failure_list import (
     instant,
     kind_of,
     largest_scale,
+    largest_scales,
     messages,
     name_key,
     order,
@@ -623,6 +624,8 @@ class Failures:
     # The list ---------------------------------------------------------------------
 
     def _question(self, name: str) -> dict:
+        from .views import _exact as exact
+
         outcome = self.run[name]
         answered = outcome.status == "answered"
         return {
@@ -634,6 +637,11 @@ class Failures:
             "text": _ANSWERS[outcome.type](outcome)["text"]
             if answered and outcome.type in _ANSWERS
             else [],
+            # The page of a case shows these without failures, by question and study.
+            "scales": [
+                {"study": study, "factor": exact(case.scale), "fit": _fit(case)}
+                for study, case in largest_scales(name, outcome)
+            ],
         }
 
     def _row(self, one: Failure, named: dict) -> dict:

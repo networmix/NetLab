@@ -9,6 +9,13 @@ A case is the network with some elements down, or with none.
 - Simulate follows a failure that no run has: it shows what it adds to the model, and asks for an SPF delay if the model has none. When the simulator has checked the question, you can save the model and run it. Undo writes the old text again.
 - The arrows beside the title go to the next failure in the order of the list.
 
+# The largest traffic without failures {case_scale}
+A question about traffic growth has no single failure to show. Growth and Tables open the network without failures at the largest multiple of the traffic that is still delivered in full.
+- Limit says what keeps the traffic from growing further: the links between two parts of the network, their load and capacity, and what the next step would need. The map marks these links.
+- Not established means that NetLab found no boundary that explains the limit. The nearest one is shown then.
+- At least means that the search stopped before it found the largest multiple.
+- Links has the load of each link at this traffic.
+
 # Parts of a case {case_parts}
 - Loss: the links and nodes at which traffic is lost at this time, the reason, and the demands that lose it beside what they receive without failures.
 - Demands: when each demand had a working route again. What a full link drops does not count and is shown as Congestion only.

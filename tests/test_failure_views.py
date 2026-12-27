@@ -64,6 +64,18 @@ def _named(view):
     ]
 
 
+def test_the_list_of_questions_names_the_largest_scales_that_can_be_opened(small):
+    scales = {one["name"]: one["scales"] for one in small.failures()["questions"]}
+    assert (scales["static"], scales["timed"]) == ([], [])
+    (one,) = scales["growth"]
+    shown = small.failure("growth", one["study"])
+    assert shown["is_healthy"]
+    assert (one["factor"], one["fit"]) == (
+        shown["scale"]["factor"],
+        shown["scale"]["fit"],
+    )
+
+
 def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     view = small.failures()
     (listed,) = view["lists"]

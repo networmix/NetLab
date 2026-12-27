@@ -796,7 +796,8 @@ demand is known only over time. If a run kept no `loads`, a moment after its con
 has `placement_loads`: the `question` with the same failure and, if asked with
 `loads=True`, the `loads` of its placement.
 
-A `max_scale` question has no failures in this list. Without `case` and `run`,
+A `max_scale` question has no failures in this list. `scales` of the question names
+the largest scale of each `study` in which one fits. Without `case` and `run`,
 `failure()` opens its network without failures at the largest scale that fits:
 `is_healthy` is true, and `scale` has the `factor`, the `fit` and the `bottleneck`, whose
 corridors also name their wires and say where the traffic goes `from` and `to`.

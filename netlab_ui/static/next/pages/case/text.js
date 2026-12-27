@@ -24,6 +24,10 @@ export const text = {
   find: "Find", found: n => many(n, "row"), nothing: "Nothing found", all: "Show all",
   history: { title: n => `Events (${n})`, name: "Events", first: n => `First ${n}` },
   twin: (question, lost) => `${question}: ${lost} lost`,
+  scale: {
+    back: "Results", links: "Tightest links", between: "Between places", more: n => `+ ${many(n, "more pair")} of places`,
+  },
+  scaleTabs: { limit: "Limit", nodes: "Nodes", links: "Links" },
   tabs: { loss: "Loss", demands: "Demands", path: "Path", nodes: "Nodes", links: "Links" },
   causes: { down: "Blackhole", loop: "Micro-loop", no_route: "No route", capacity: "Congestion", drop: "Dropped", hard_drain: "Drained" },
   chart: { lost: "Lost traffic", unknown: "Lost traffic over time is not recorded", healthy: "without failures", last: "Last FIB update", demands: n => many(n, "demand"), fewer: "Show fewer", more: n => `+ ${n}` },

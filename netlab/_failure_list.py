@@ -253,6 +253,17 @@ def _static_lists(
     return found
 
 
+def largest_scales(question: str, outcome: Outcome) -> list[tuple[int, Case]]:
+    """Each study of a ``max_scale`` answer in which a scale fits, without failures."""
+    if (outcome.type, outcome.status) != ("max_scale", "answered"):
+        return []
+    return [
+        (index, one.case)
+        for index, (listed, _) in enumerate(_static_lists(question, outcome, None))
+        if (one := listed.healthy) and one.case and one.case.scale is not None
+    ]
+
+
 def largest_scale(run: Run, question: str, study: int) -> FailureList | None:
     """The network without failures at the largest scale that fits, as a list of its own.
 

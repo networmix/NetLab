@@ -4,8 +4,8 @@ import { test } from "node:test";
 
 import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/address.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/next/metrics/values.js";
-import { drawn, up } from "../../../netlab_ui/static/next/pages/case/page.js";
-import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
+import { drawn, limiting, partsOf, up } from "../../../netlab_ui/static/next/pages/case/page.js";
+import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
 import { createProposal, written } from "../../../netlab_ui/static/next/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/next/pages/case/simulate.js";
 import "./document.mjs";
@@ -105,6 +105,22 @@ test("the links of a case start with all that failed", () => {
   const said = shown(linksPanel({ ...parts, moment }));
   assert.match(said, /^\|Failed links \(2\)\|B – DbdU – Vuv/);
   assert.match(said, /A → B51050.0%/);
+});
+
+test("the page of the largest scale starts with the links that limit it, and says when none is found", () => {
+  const corridor = (from, to, wires, load) => ({ ends: [to, from], from, to, wires, load: { approx: load }, capacity: { approx: 60 } });
+  const boundary = { capacity: { approx: 100, unit: "Gb/s" }, corridor_count: 3, corridors: [corridor("Chicago", "Denver", [["c1", "chi", "den"], ["c2", "chi", "den"]], 58.75), corridor("Atlanta", "Denver", [["a1", "atl", "den"]], 0)] };
+  const scale = { text: "scale 1.27", bottleneck: { text: ["bottleneck: Denver, in, 3 corridors", "100 Gb/s of capacity, 100.001 needed at 1.28"], boundary } };
+  const said = shown(limitPanel({ ...parts, scale }));
+  assert.match(said, /^Bottleneck: Denver, in, 3 corridors\|100 Gb\/s of capacity, 100\.001 needed at 1\.28\|/);
+  assert.match(said, /Chicago → Denver58\.7560/);
+  assert.match(said, /\+ 1 more pair of places$/);
+  assert.deepEqual(limiting({ scale }).map(([id]) => id), ["c1", "c2", "a1"]);
+  // The search can stop at its own limit, and then nothing is known to hold the traffic.
+  const open = { text: "scale at least 4 (max_scale)", bottleneck: null };
+  assert.equal(shown(limitPanel({ ...parts, scale: open })), "Scale at least 4 (max_scale)");
+  assert.deepEqual(limiting({ scale: open }), []);
+  assert.deepEqual([{ scale }, { scale: null }].map(one => partsOf(one)[0].id), ["limit", "loss"]);
 });
 
 const file = `failures:
