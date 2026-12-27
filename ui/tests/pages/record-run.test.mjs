@@ -1,0 +1,42 @@
+// The header of a result offers another run of its model once the saved file is checked.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { createRecordRun } from "../../../netlab_ui/static/frame/record-run.js";
+
+const record = { source: { id: "net", read: {} } };
+const refused = code => Object.assign(new Error("The operation was cancelled."), { code });
+/** A header whose checks of the file give these answers in turn. */
+function header(answers, started = []) {
+  const place = new AbortController(), asked = [];
+  const request = async path => {
+    asked.push(path);
+    if (path === "/input") return { revision: "one" };
+    const answer = answers.shift();
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  const run = createRecordRun(request, async body => { started.push(body); }, () => {}, { pause: 0 });
+  return { place, asked, check: () => run.check(record, place.signal), action: () => run.action(record, place.signal, false, false) };
+}
+
+test("a check that gave way to another reading is asked again, and then the model can run", async () => {
+  const started = [], one = header([refused("cancelled"), refused("cancelled"), { study: false, questions: ["q"] }], started);
+  const checking = one.check();
+  assert.deepEqual([one.action().disabled, one.action().about], [true, "Checking the model"]);
+  await checking;
+  assert.equal(one.asked.filter(path => path === "/preview/file").length, 3);
+  assert.deepEqual([one.action().disabled, one.action().about], [false, null]);
+  await one.action().run();
+  assert.deepEqual(started, [{ model: { id: "net", revision: "one" } }]);
+});
+
+test("a check that is refused says why, and one of a page that was left is not asked again", async () => {
+  const broken = header([refused("timeout")]);
+  await broken.check();
+  assert.deepEqual([broken.action().disabled, broken.action().about], [true, "The operation was cancelled."]);
+  const left = header([refused("cancelled"), { study: false, questions: ["q"] }]), checking = left.check();
+  left.place.abort();
+  await checking;
+  assert.ok(left.asked.filter(path => path === "/preview/file").length <= 1);
+});
