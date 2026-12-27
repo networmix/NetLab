@@ -228,14 +228,43 @@ export function createWork(host, app) {
     source.commit(next);
   }
   /** Offers to undo the deletion while it is still the latest edit. */
-  function sayDeletion(name, from) {
-    const selected = state().select, mine = draft.opening;
-    clearDeletion = app.say(text.record.deleted(name), button(text.actions.undo, () => {
-      if (!onModel() || mine !== draft.opening) { clearDeletion?.(); clearDeletion = null; return; }
+  function sayDeletion(name, from, affected = []) {
+    const selected = state().select, mine = draft.opening, here = app.place;
+    const message = element("span", {}, text.record.deleted(name));
+    if (affected.length) {
+      message.append(" ", text.record.alsoChanged);
+      const most = 3;
+      affected.slice(0, most).forEach(({ name, rule, path, line }, i) => {
+        if (i) message.append(", ");
+        const place = () => {
+          const now = source.draft, pair = now.exact(path) ?? (path[0] === "study" ? now.exact(["study"]) : null);
+          const at = (pair?.key ?? pair?.value)?.range?.[0];
+          return at === undefined ? line : now.lineOf(at);
+        };
+        const link = element("a", { href: app.href("model", { ...state(), left: "yaml", line: place() }) },
+          name ?? text.record.rule(rule));
+        link.addEventListener("click", event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          desk.reveal(place());
+        });
+        message.append(link);
+      });
+      if (affected.length > most) message.append(` ${text.more(affected.length - most)}`);
+    }
+    const hide = app.say(message, button(text.actions.undo, () => {
+      if (!onModel() || mine !== draft.opening) { dismiss(); return; }
       const before = source.text;
       source.undo();
       if (source.text !== before && state().select === selected && from !== selected) app.move({ select: from }, { replace: true });
     }, { "aria-label": text.record.undoDeletion }));
+    function dismiss() {
+      here?.removeEventListener("abort", dismiss);
+      if (clearDeletion === dismiss) clearDeletion = null;
+      hide();
+    }
+    clearDeletion = dismiss;
+    here?.addEventListener("abort", dismiss, { once: true });
   }
   /** A change to the recipe can move the last step shared by the compared variants. */
   function settleRecipe(before, next) {
@@ -281,7 +310,7 @@ export function createWork(host, app) {
       const suggest = reportChanged(current, next);
       commit(next, apart);
       after?.();
-      if (deleted !== null) sayDeletion(deleted, from);
+      if (deleted !== null) sayDeletion(deleted, from, result?.affected);
       if (suggest && !metricsWanted) { readMetrics(); app.refresh(); }
       return result;
     },
@@ -354,7 +383,8 @@ export function createWork(host, app) {
       // The change is made for the network on the page, which may be that of an earlier text.
       if (check.waiting || metricsWanted) return text.wait;
       const current = source.draft, before = current.origin, mine = draft.opening, from = state().select, turn = given, next = new Draft(before);
-      let problem = change(next)?.problem;
+      const result = change(next);
+      let problem = result?.problem;
       if (!problem) {
         settleRecipe(current, next);
         const checking = app.place;
@@ -370,7 +400,7 @@ export function createWork(host, app) {
       forms.close(null);
       wanted = renamed && { from, path: renamed };
       commit(next, apart || renamed !== null);
-      if (deleted !== null && next.changes) sayDeletion(deleted, from);
+      if (deleted !== null && next.changes) sayDeletion(deleted, from, result?.affected);
       return null;
     },
     select(object) { app.move({ select: writeObject(object) }, { replace: true }); },

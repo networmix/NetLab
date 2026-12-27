@@ -214,17 +214,23 @@ export function createRecord(desk) {
 
   /** The menu of a record. What goes with a deleted record is known only when the page has the whole model. */
   function menu(path, value) {
-    const [section, name] = path, draft = read(), pair = draft.pair(path), counted = !["components", "blueprints", "vars", "rules", "units"].includes(section);
-    const found = counted && path.length > 1 && !desk.partial ? removal(draft, desk.view, [path]) : null;
-    const label = found ? deleteLabel(section, found) : words.remove, close = () => desk.select(null);
-    const drop = found ? () => desk.forms.remove(name, [path], close) : () => desk.edit(one => one.remove(path), { deleted: name, after: close });
+    const [section, name] = path, draft = read(), pair = draft.pair(path), view = desk.view;
+    const direct = ["components", "blueprints", "vars", "rules", "units"].includes(section);
+    const found = path.length > 1 && (direct || !desk.partial) ? removal(draft, view, [path], { direct }) : null;
+    const label = !found ? words.remove : direct ? words.referenced(found.references) : deleteLabel(section, found);
+    const close = () => desk.select(null);
+    const drop = () => {
+      if (!direct) return desk.forms.remove(name, draft, view, found, close);
+      if (draft !== read()) return desk.say(text.moved);
+      desk.edit(found.remove, { deleted: name, after: close });
+    };
     return actions(String(path.at(-1)), [
       ...pair ? [[words.yaml, () => desk.reveal(draft.lineOf(pair.key?.range[0] ?? pair.value.range[0]))]] : [],
       ...path.length > 1 && section !== "rules" ? [[words.duplicate, () => {
         const next = free(name, new Set(Object.keys(draft.section(section))));
         desk.edit(one => one.put([section, next], value), { after: () => desk.select({ kind: "record", address: `${section}/${next}` }) });
       }]] : [],
-      ...path.length > 1 && (found || !counted) ? [[label, drop]] : [],
+      ...found ? [[label, drop]] : [],
     ]);
   }
 

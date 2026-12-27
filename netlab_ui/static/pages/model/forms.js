@@ -4,7 +4,6 @@ import { button, dialog, element, field, form, input, select } from "../../frame
 import { changes } from "../../editing/changes.js";
 import { addCopy, copyOf, keepers, obstacle, patterns, separate, setInCopy, share } from "../../editing/copies.js";
 import { kilometres } from "../../editing/levels.js";
-import { removal } from "../../editing/removal.js";
 import { addCable, cableName, setRoute } from "../../editing/routes.js";
 import { number } from "../../editing/yaml.js";
 import { findPlaces } from "../../map/cities.js";
@@ -74,10 +73,9 @@ export function createForms(desk) {
   }
 
   /** Deletes the records and their references together. */
-  function remove(name, paths, after) {
-    const view = desk.view;
-    if (!desk.checked) { desk.app.say(text.wait); return; }
-    desk.edit(draft => { removal(draft, view, paths).remove(); }, { apart: true, after, deleted: name });
+  function remove(name, before, view, found, after) {
+    if (!desk.checked || before !== desk.source.draft || view !== desk.view) { desk.app.say(text.wait); return; }
+    desk.edit(found.remove, { apart: true, after, deleted: name });
   }
 
   /**
@@ -97,8 +95,13 @@ export function createForms(desk) {
       return desk.change(every() ? all : only, { renamed, apart: apart && (!every() || Boolean(deleting)), deleted: deleting?.name });
     });
     if (deleting) {
-      node.querySelector("button[type=submit]").className = "danger";
-      const reveal = () => references.replaceChildren(...referenceLines(before, every() ? deleting.all : deleting.only));
+      const button = node.querySelector("button[type=submit]");
+      button.className = "danger";
+      const reveal = () => {
+        const scope = every() ? deleting.all : deleting.only;
+        button.textContent = scope.label;
+        references.replaceChildren(...referenceLines(before, scope.lines));
+      };
       node.addEventListener("change", reveal);
       reveal();
     }

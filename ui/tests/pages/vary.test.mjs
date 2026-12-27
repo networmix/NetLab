@@ -117,6 +117,42 @@ study:
   assert.equal(varied.value(boundary), "start");
 });
 
+test("a boundary without metrics survives recipe edits, even without a baseline", () => {
+  const text = `recipe:
+  - ports: {ports_per_card: {}}
+  - equipment: {}
+study:
+  shared_through: {step: ports} # chosen by hand
+`;
+  for (const baseline of ["", "  vars: {rate: [10, 20]}\n  baseline: {rate: 10}\n"]) {
+    const draft = new Draft(text + baseline);
+    draft.remove(["recipe", 1]);
+    const edited = draft.text;
+    settle(draft);
+    assert.equal(draft.text, edited);
+  }
+  const invalid = new Draft(text);
+  invalid.remove(["recipe", 0]);
+  settle(invalid);
+  assert.equal(invalid.value(["study", "shared_through"]), "equipment");
+});
+
+test("a report can share a step that reads a value equal in all variants", () => {
+  const draft = new Draft(`recipe:
+  - ports: {port_size: $size}
+  - equipment: {}
+  - add: {demands: {flow: {rate: $rate}}}
+study:
+  vars: {design: {near: {rate: 10, size: 2}, far: {rate: 20, size: 2}}}
+  baseline: {design: near}
+  metrics: [delivered]
+  shared_through: ports   # chosen by hand
+`);
+  const original = draft.text;
+  settle(draft);
+  assert.equal(draft.text, original);
+});
+
 test("the variant on the screen stays when the comparisons change", () => {
   const rows = (...all) => all.map(coordinates => ({ coordinates })), old = { design: "b" };
   assert.equal(rowLike(rows({ design: "a" }, { design: "b" }), old, 0), 1);

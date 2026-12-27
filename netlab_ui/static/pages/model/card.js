@@ -85,10 +85,10 @@ export function createCard(desk) {
 
   /** The button that deletes records with everything that cannot be without them. */
   function remove(kind, name, paths, count, carried = []) {
-    const found = removal(read(), desk.view, paths);
+    const before = read(), view = desk.view, found = removal(before, view, paths);
     const keep = carried.filter(link => !found.links.includes(link.key)).length;
     const label = deleteLabel(kind, found, count, keep);
-    return button(label, () => forms.remove(name, paths), { class: "danger" });
+    return button(label, () => forms.remove(name, before, view, found), { class: "danger" });
   }
   const unique = paths => [...new Map(paths.map(path => [tupleKey(path), path])).values()];
 
@@ -111,10 +111,11 @@ export function createCard(desk) {
     const copy = paths[0][0] === "blueprints" && inCopy(item.nodes[0].id);
     if (!copy || !paths.every(path => path[1] === copy.template)) return lineButton(item.nodes[0]);
     if (copy.all.length < 2) return remove("nodes", item.name, paths, item.nodes.length);
-    const found = removal(read(), desk.view, paths), label = deleteLabel("nodes", found, found.nodes.length);
+    const before = read(), view = desk.view, found = removal(before, view, paths);
+    const label = deleteLabel("nodes", found, found.nodes.length);
     return button(label, current(() => {
-      if (!desk.checked) { desk.app.say(text.wait); return; }
-      const view = desk.view, before = read(), next = new Draft(before.text);
+      if (!desk.checked || before !== read() || view !== desk.view) { desk.app.say(text.wait); return; }
+      const next = new Draft(before.origin);
       const only = draft => {
         const apart = separate(draft, copy), inside = id => id.startsWith(`${copy.holder.id}/`);
         const move = one => one.path?.[0] === "blueprints" && one.path[1] === copy.template
@@ -125,14 +126,15 @@ export function createCard(desk) {
           links: view.links.map(one => inside(one.a) && inside(one.b) ? move(one) : one),
         }, paths.map(path => [...apart.inside, ...path.slice(2)]));
       };
-      const separated = copy.alone ? only(next).namedLines : [], offsets = [0];
+      const separated = copy.alone ? only(next) : null, offsets = [0];
       next.text.split("\n").forEach(line => offsets.push(offsets.at(-1) + line.length + 1));
-      const rows = [...new Set(separated.map(line => before.lineOf(next.changes.invertedDesc.mapPos(offsets[line - 1], 1))))];
+      const rows = [...new Set((separated?.namedLines ?? []).map(line => before.lineOf(next.changes.invertedDesc.mapPos(offsets[line - 1], 1))))];
       forms.ask(copy, {
-        title: text.copy.delete(drawingAddress(item.path, "node")), submit: text.record.remove,
-        all: draft => { removal(draft, view, paths).remove(); },
-        only: draft => { only(draft).remove(); },
-        apart: true, deleting: { name: item.name, all: found.namedLines, only: rows },
+        title: text.copy.delete(drawingAddress(item.path, "node")), submit: label,
+        all: found.remove,
+        only: draft => { separate(draft, copy); return separated.remove(draft); },
+        apart: true, deleting: { name: item.name, all: { label, lines: found.namedLines },
+          only: separated && { label: deleteLabel("nodes", separated, separated.nodes.length), lines: rows } },
       });
     }), { class: "danger" });
   }

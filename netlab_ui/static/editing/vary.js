@@ -2,7 +2,7 @@
 // named variants that set several. A field that varies has `$name` in place of its value.
 import { free } from "./draft.js";
 import { stepOf } from "./steps.js";
-import { written } from "./yaml.js";
+import { equal, written } from "./yaml.js";
 
 const isMap = value => value !== null && typeof value === "object" && !Array.isArray(value);
 /** The name of the variable that a value stands for, or null. */
@@ -61,7 +61,7 @@ export function vary(draft, path, value, { axis = null, options = [], values = n
   else draft.put(["study", "vars", holder], Object.fromEntries(options.map(one => [one, { [name]: value }])));
   draft.put(path, `$${name}`);
   if (!old && !draft.pair(["study", "baseline"])) draft.put(["study", "baseline"], { [holder]: options[0] });
-  settle(draft);
+  settle(draft, { varying: true });
   return holder;
 }
 
@@ -122,7 +122,7 @@ export function addSeeds(draft, seeds) {
 }
 
 /** Keeps the comparison coordinates and the shared prefix of the recipe current. */
-export function settle(draft) {
+export function settle(draft, { varying = false } = {}) {
   const study = draft.value(["study"]);
   if (!study) return;
   if (study.vars && !Object.keys(study.vars).length) draft.remove(["study", "vars"]);
@@ -130,10 +130,16 @@ export function settle(draft) {
   if (of?.list && !of.list.includes(base)) draft.remove(["study", "baseline"]);
   const metrics = study.metrics ?? [];
   const [axis] = Object.keys(draft.value(["study", "baseline"]) ?? {}), recipe = draft.value(["recipe"]);
-  if (!axis || !metrics.length || !Array.isArray(recipe) || !recipe.length) { draft.remove(["study", "shared_through"]); return; }
-  const stated = study.shared_through;
-  if (stated === "start") return;
-  const vars = axesOf(draft).find(one => one.name === axis)?.vars ?? [], names = recipe.map(one => stepOf(one).name);
+  const path = ["study", "shared_through"], stated = study.shared_through;
+  if (!Array.isArray(recipe) || !recipe.length || (metrics.length && !axis)) { draft.remove(path); return; }
+  if (stated === "start" || (!metrics.length && !draft.pair(path))) return;
+  const comparedAxis = metrics.length && axesOf(draft).find(one => one.name === axis);
+  const vars = comparedAxis ? comparedAxis.vars.filter(variable => {
+    if (stated === undefined || varying || comparedAxis.options?.some(option => !isMap(comparedAxis.values[option]))) return true;
+    const values = comparedAxis.list ?? comparedAxis.options.map(option => valueIn(draft, comparedAxis, option, variable));
+    return values.some(value => !equal(value, values[0]));
+  }) : [];
+  const names = recipe.map(one => stepOf(one).name);
   const first = Math.min(names.length, ...vars.flatMap(name => placesOf(draft, name)).map(path => path[0] === "recipe" ? path[1] : 0));
   const boundary = isMap(stated) && Object.keys(stated).length === 1 ? stated.step : stated;
   // Keep the boundary the author chose while its step is unique and still in the common prefix.
@@ -141,5 +147,5 @@ export function settle(draft) {
   if (at >= 0 && at < first && names.lastIndexOf(boundary) === at) return;
   let last = first - 1;
   while (last >= 0 && names.indexOf(names[last]) !== names.lastIndexOf(names[last])) last -= 1;
-  draft.put(["study", "shared_through"], last < 0 ? "start" : names[last]);
+  draft.put(path, last < 0 ? "start" : names[last]);
 }
