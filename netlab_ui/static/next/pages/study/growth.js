@@ -3,6 +3,7 @@ import { element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
 import { quantityText } from "../../../quantity.js";
+import { over } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.growth;
@@ -27,5 +28,5 @@ export function limits({ bottleneck, axis, variants }, link) {
 export function added({ extra_capacity: found }, choice) {
   if (!found) return "";
   return element("section", {}, element("h2", {}, words.added(found.after, found.before)), choice, element("dl", { class: "facts" }, ...found.fields.flatMap(one =>
-    [element("dt", {}, one.label), element("dd", {}, tip(element("span", {}, one.text ?? amount(one.value)), one.notes.join(" · ")))])));
+    [element("dt", {}, one.label), element("dd", {}, tip(element("span", {}, one.text ?? amount(one.value)), one.notes.join(" · ")), one.value ? over({ used: one.pairs.usable, planned: one.pairs.planned }, text.effect.few) : "")])));
 }

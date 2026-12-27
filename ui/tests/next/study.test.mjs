@@ -4,7 +4,7 @@ import test from "node:test";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/next/pages/study/cases.js";
 import { stepAt } from "../../../netlab_ui/static/next/pages/study/curve.js";
 import { apart, least, leftOut } from "../../../netlab_ui/static/next/pages/study/compare.js";
-import { described, effectText, medianOf, partOf, readKey, written } from "../../../netlab_ui/static/next/pages/study/names.js";
+import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/next/pages/study/names.js";
 import { parts } from "../../../netlab_ui/static/next/pages/study/page.js";
 import { often } from "../../../netlab_ui/static/next/pages/study/loss.js";
 import { fileOf, holds, isStudy, planOf } from "../../../netlab_ui/static/next/pages/study/running.js";
@@ -71,10 +71,9 @@ test("a record that cannot be used has a short reason", () => {
     ["The record is not the one that the study saved", "The record cannot be read", "r3 at length"]);
 });
 
-test("a variant says how many of its runs could be read", () => {
-  const rows = [{ revision: "a", status: "completed" }, { revision: null, status: "refused" }, { revision: null, status: null }];
-  assert.equal(partOf({ rows }), "1 of 3 runs");
-  assert.equal(partOf({ rows: rows.slice(0, 1) }), null);
+test("a number says over how many of the planned runs it stands", () => {
+  assert.equal(over({ used: 1, planned: 3 }).textContent, " 1 of 3 runs");
+  assert.equal(over({ used: 3, planned: 3 }), "");
 });
 
 test("a typed limit is exact, and the address keeps it", () => {
@@ -97,7 +96,7 @@ test("a distribution becomes steps from the best case to the worst", () => {
 
 test("the kinds of failure have rows for the variants where columns do not fit", () => {
   const share = approx => ({ exact: String(approx), approx, unit: null }), variant = ["a", "b", "c", "d"], variants = variant.map(label => ({ label, rows: [] }));
-  const series = variant.map(one => ({ variant: one, seed: null, weight_kind: "chance", points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.25), unmeasured_weight: share(one === "d" ? 0.5 : 0), table_query: one } }));
+  const series = variant.map(one => ({ variant: one, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.25), unmeasured_weight: share(one === "d" ? 0.5 : 0), table_query: one } }));
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
     failure_kinds: [{ variant: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }] };
   const drawn = width => distribution(found, variants, { width, move() {}, table: query => `#${query}` });
@@ -108,7 +107,7 @@ test("the kinds of failure have rows for the variants where columns do not fit",
 
 test("a kind of failure opens its elements, and says when there are more", () => {
   const share = approx => ({ exact: String(approx), approx, unit: null }), kinds = ["cut"], cell = variant => ({ variant, kinds, weight_kind: "chance", label: "cut", share: share(0.5), table_query: "cut" });
-  const variants = ["a", "b"].map(label => ({ label, rows: [] })), series = ["a", "b"].map(variant => ({ variant, seed: null, weight_kind: "chance", points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.5), unmeasured_weight: share(0), table_query: "all" } }));
+  const variants = ["a", "b"].map(label => ({ label, rows: [] })), series = ["a", "b"].map(variant => ({ variant, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.5), unmeasured_weight: share(0), table_query: "all" } }));
   const rows = Array.from({ length: 21 }, (_, i) => ({ label: i ? `A – ${i}` : "A – 1", address: `x${i}`, failed_count: 1, shares: { past: share(0.25), alone: share(0) }, past_share: share(1), table_query: `row ${i}` }));
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
     failure_kinds: ["a", "b"].map(cell), participants: { ...cell("b"), focus: { variant: "b", weight_kind: "chance", kinds }, rows } };
@@ -144,7 +143,7 @@ test("a study leads to its first record until its plan stands for the records", 
 });
 
 test("a limit that only some draws have says how many", () => {
-  const cell = (text, draws) => ({ text, note: null, value: { draws } }), rows = [{ label: "a", draws: 80, limits: { one: cell("55%", 40), two: cell("10%", 80) }, classes: [{ priority: null, cells: { losing: cell("71%", 80) } }] }];
+  const cell = (text, draws) => ({ text, note: null, value: { draws }, runs: { used: draws / 40, planned: 2 } }), rows = [{ label: "a", draws: 80, runs: { used: 2, planned: 2 }, limits: { one: cell("55%", 40), two: cell("10%", 80) }, classes: [{ priority: null, cells: { losing: cell("71%", 80) } }] }];
   const limits = [{ key: "one", text: "max_loss_ratio 10%" }, { key: "two", text: "max_loss_ratio 90%" }];
   const shown = often({ draw_losses: { priorities: [null], columns: [{ key: "losing", label: "Draws losing traffic" }], notes: [], limits, rows } });
   assert.deepEqual(shown.find("tbody")[0].find("td").map(one => one.textContent), ["71%", "55% 40 of 80 draws", "10%"]);

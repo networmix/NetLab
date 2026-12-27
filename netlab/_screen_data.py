@@ -83,6 +83,15 @@ class Reading:
         return _exact(self.value, self.unit)
 
 
+def runs_view(used: int, planned: int) -> Object:
+    """Over how many of its planned runs a number stands.
+
+    Every number of the screens that several runs give together has this as ``runs``,
+    counted where the number is computed. It can change while more runs are ready.
+    """
+    return {"used": used, "planned": planned}
+
+
 @dataclass(frozen=True, slots=True)
 class CaseRef:
     record_revision: str

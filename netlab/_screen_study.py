@@ -21,6 +21,7 @@ from ._screen_data import (
     Reading,
     ScreenRow,
     Unit,
+    runs_view,
     shared_source,
     source_view,
     summarize,
@@ -402,6 +403,17 @@ class ScreenStudy:
         )
         return replace(study, _records=records)
 
+    def planned_runs(
+        self, selection: Mapping[str, Any], axis: str | None
+    ) -> Counter[str]:
+        """How many runs the study plans for each variant, whether or not they are ready."""
+        return Counter(
+            _key(variant)
+            for _, _, _, variant, _ in self.selected_rows(
+                selection, axis, baseline=True
+            )
+        )
+
     def verify(self, snapshot: str | None) -> None:
         check_snapshot(snapshot, self.snapshot)
 
@@ -674,6 +686,19 @@ def _within(
         table_query=_jump(
             snapshot, selection, rows, [limit.filter(past=False) for limit in limits]
         ),
+    )
+
+
+def _measured_runs(rows: Iterable[Observation], metric: str) -> int:
+    """How many records have a case with a weight and this reading."""
+    return len(
+        {
+            row.ref.record_revision
+            for row in rows
+            if row.weight
+            and (reading := row.readings.get(metric)) is not None
+            and reading.value is not None
+        }
     )
 
 
@@ -1430,6 +1455,7 @@ def study_view(
         for key, entries in readings_by_point.items()
     }
     distribution = []
+    planned = study.planned_runs(selection, axis)
     for key, rows in cohorts.items() if distributed else ():
         variant, seed = metadata[key]
         narrowed = {
@@ -1445,6 +1471,11 @@ def study_view(
                 seed=seed,
                 **_series(
                     study.snapshot, narrowed, metric, active_limits, rows, key[-1]
+                ),
+                **(
+                    {"runs": runs_view(_measured_runs(rows, metric), planned[key[0]])}
+                    if seed is None
+                    else {}
                 ),
             )
         )

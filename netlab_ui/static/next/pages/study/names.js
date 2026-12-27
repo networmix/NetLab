@@ -57,10 +57,12 @@ const hues = 8;
 /** The color of a variant follows its place in the study. After the last color all are gray. */
 export const hue = at => `var(--variant-${at < hues ? at + 1 : "more"})`;
 
-/** How many runs of a variant could be read, where that is not all of them. */
-export function partOf({ rows }) {
-  const read = rows.filter(row => row.revision && row.status !== "refused").length;
-  return read < rows.length ? text.few(read, rows.length) : null;
+/**
+ * Over how many of its planned runs a number stands, where that is not all of them. Every number that several runs give
+ * together is shown with this. The answer has the count as `runs` beside the number.
+ */
+export function over({ used, planned }, words = text.few) {
+  return used < planned ? element("small", { class: "few" }, ` ${words(used, planned)}`) : "";
 }
 
 /** The name of a failed element among `rows`. Parallel links have one label, so their addresses tell them apart. */

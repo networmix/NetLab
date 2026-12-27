@@ -14,7 +14,7 @@ import { equipment } from "./equipment.js";
 import { added, limits } from "./growth.js";
 import { often, sources } from "./loss.js";
 import { dashed, swatch } from "./marks.js";
-import { readKey, same, written } from "./names.js";
+import { over, readKey, same, written } from "./names.js";
 import { fileOf, isStudy, planOf } from "./running.js";
 import { text } from "./text.js";
 
@@ -140,7 +140,8 @@ export function mount(host, app) {
       const all = [...lines(answer.availability, false), ...lines(answer.other?.availability, true)];
       if (!all.some(one => one.steps.length)) return "";
       const off = Math.max(...all.map(one => one.error));
-      return element("section", { class: "availability" }, element("h2", {}, text.curve.title), element("p", { class: "legend" }, ...variants.map((one, i) => element("span", {}, swatch(i), one.label)), all.some(one => one.other) ? element("span", {}, dashed(), text.otherRun) : ""),
+      return element("section", { class: "availability" }, element("h2", {}, text.curve.title), element("p", { class: "legend" }, ...lines(answer.availability, false).map(one => element("span", {}, swatch(one.at), one.name, over(one.runs))),
+          ...[...new Map((answer.other?.availability ?? []).map(one => [JSON.stringify(one.runs), one.runs])).values()].map(runs => element("span", {}, dashed(), text.otherRun, over(runs)))),
         curves(all, answer.bw_levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(`${Number((100 * off).toPrecision(2))}%`)) : "");
     }
 

@@ -1213,20 +1213,23 @@ and the text of such a claim says `At different offered loads` with the loads of
 first pair that differs.
 
 `variants_view(study)` sets the variants side by side with the numbers of
-[`compare`](studies.md#claims). Each of its `metrics` has the median of every variant over
-the points that all of them measured, the effect on the baseline, and each point with its
-value or the `reason` why it is left out. An effect has an interval only if the study
-declared it before the run. `availability` is the share of the healthy delivery that is
-left in at least a given share of the cases, as steps `[cases, low, median, high]` over
-the rows of a variant. A long curve is thinned to about `steps` steps. Its values are
-then within `error` of the exact ones, a greater jump keeps its place, and the values at
-the levels of the report are exact. `sources` divides the lost traffic among the failed
-elements as [`losses`](#divide-the-loss-among-failures-and-traffic) does, over all rows of a variant.
-`extra_capacity` says what the capacity of one variant adds to another and at what cost.
-`pair` names the two as `before` and `after`. Without `before` it is the baseline.
-`other` takes a second study: its medians stand beside those of the variants with the
-same name, with a difference where unit, horizon and points are the same and the reason
-where they are not.
+[`compare`](studies.md#claims). Each of its `metrics` has the median of every variant
+over the points that all of them measured, the effect on the baseline, and each point
+with its value or the `reason` why it is left out. An effect has an interval only if the
+study declared it before the run. Each number that the runs of a variant give together
+has `runs` with the number of runs `used` for it and of those `planned`, so a study that
+is still computed can say what its numbers stand on. `availability` is the share of the
+healthy delivery that is left in at least a given share of the cases, as steps `[cases,
+low, median, high]` over the rows of a variant. A long curve is thinned to about `steps`
+steps. Its values are then within `error` of the exact ones, a greater jump keeps its
+place, and the values at the levels of the report are exact. `sources` divides the lost
+traffic among the failed elements as
+[`losses`](#divide-the-loss-among-failures-and-traffic) does, over all rows of a
+variant. `extra_capacity` says what the capacity of one variant adds to another and at
+what cost. `pair` names the two as `before` and `after`. Without `before` it is the
+baseline. `other` takes a second study: its medians stand beside those of the variants
+with the same name, with a difference where unit, horizon and points are the same and
+the reason where they are not.
 
 `table_view` answers a table request and `case_screen_view` a case request, and an
 answer of Study has ready requests for both. The two functions take a `load` function

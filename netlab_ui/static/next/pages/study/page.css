@@ -3,6 +3,8 @@
 .study h1 { overflow-wrap: anywhere; }
 .study section { margin-top: var(--space-6); }
 .study h2 { margin-bottom: var(--space-2); }
+.study :is(h2 + .few, tbody th > .few) { display: block; }
+.study h2 + .few { margin-bottom: var(--space-3); }
 .study .tools { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); align-items: center; margin-bottom: var(--space-3); }
 .study .tools p { margin: 0; color: var(--muted); }
 .study .picker { display: flex; gap: var(--space-2); align-items: center; min-width: 0; }

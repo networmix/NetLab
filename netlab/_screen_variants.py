@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from ._comparison import ScalarReading, compared_metrics
 from ._losses import Participation, WeightedLoss
-from ._screen_data import Object, Observation, Reading, ScreenRow
+from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view
 from ._screen_groups import (
     caption,
     cause_address,
@@ -149,11 +149,17 @@ def _availability(
         return None
     shared = common_points(curves.values())
     result = []
-    for (_, variant), found in curves.items():
+    for key, found in curves.items():
+        variant = key[1]
         used = [curve for point, curve in found.items() if point in shared]
         steps, error = _thin(_band(used), limit, levels) if used else ([], 0.0)
         result.append(
-            {"variant": variant, "points": len(used), "steps": steps, "error": error}
+            {
+                "variant": variant,
+                "runs": runs_view(len(used), len(groups[key])),
+                "steps": steps,
+                "error": error,
+            }
         )
     return result
 
@@ -165,6 +171,7 @@ def _sources(
     study: ScreenStudy,
     selection: Object,
     rows: Sequence[Observation],
+    planned: int,
     limit: int,
 ) -> Object | None:
     """The loss of one variant by failed elements, over all its cases together.
@@ -176,6 +183,7 @@ def _sources(
     from ._screen_study import _group_facts, _jump, _share
 
     facts = _group_facts(study, list(rows))
+    used = set()
     whole, losing, loss = Participation(), Participation(), WeightedLoss()
     path = no_failure = unknown = unanswered = Fraction()
     path_known = True
@@ -193,6 +201,7 @@ def _sources(
             continue
         unit = reading.unit
         loss.add(row.weight, offered, lost)
+        used.add(row.ref.record_revision)
         if not lost:
             continue
         by_path = row.readings.get("path")
@@ -248,6 +257,7 @@ def _sources(
 
     ranked = sorted(whole.whole.items(), key=lambda item: (-item[1], item[0]))
     return {
+        "runs": runs_view(len(used), planned),
         "offered": Reading(Fraction(loss.offered) / total, unit).view(),
         "lost": Reading(all_lost / total, unit).view(),
         "lost_share": _share(all_lost, Fraction(loss.offered)),
@@ -364,6 +374,8 @@ def _metrics(
             if not point["included"]:
                 point.setdefault("reason", _NO_PAIR)
         for item in view["variants"]:
+            used = sum(point["included"] for point in item["points"])
+            item["runs"] = runs_view(used, item["planned"])
             effect = item.get("effect")
             if effect is not None and effect["estimate"] is not None:
                 interval = effect["interval"]
@@ -449,6 +461,7 @@ def _beside(metrics: Sequence[Object], others: Sequence[Object], pairs: Any) -> 
                 "other": match["variant"],
                 "median": match["median"],
                 "text": match["text"],
+                "runs": match["runs"],
             }
             reason = _incomparable(metric, cell, other, match)
             if reason is None:
@@ -682,7 +695,7 @@ def variants_view(
                     observed[entry.weight_kind].append(entry)
         narrowed = {**selection, "variants": [address]}
         found = (
-            _sources(study, narrowed, next(iter(observed.values())), sources)
+            _sources(study, narrowed, next(iter(observed.values())), len(rows), sources)
             if len(observed) == 1
             else None
         )

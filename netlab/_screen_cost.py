@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from ._screen_data import Object, Reading
+from ._screen_data import Object, Reading, runs_view
 from .metrics.distributions import common_points
 
 if TYPE_CHECKING:
@@ -177,6 +177,7 @@ def cost_view(study: ScreenStudy, selection: Object, points: StudyPoints) -> Obj
     if metric not in {"capex", "power"}:
         raise ValueError("Choose cost or power")
     runs = list(_cost_runs(study, selection, group_optics=True))
+    planned = study.planned_runs(selection, study.axis(selection.get("axis")))
     variants: dict[str, list[Object]] = defaultdict(list)
     for run in runs:
         if run["totals"][metric].value is not None:
@@ -198,6 +199,7 @@ def cost_view(study: ScreenStudy, selection: Object, points: StudyPoints) -> Obj
             dict(
                 variant=lower["variant"],
                 total=Reading((low.value + high.value) / 2, low.unit).view(),
+                runs=runs_view(len(group), planned[_key(lower["variant"])]),
                 bounds=[
                     {
                         "row": run["row"],

@@ -195,7 +195,7 @@ def test_the_loss_is_divided_as_losses_divides_it(solved):
 def test_a_curve_steps_where_the_delivery_does(solved):
     *_, study = solved
     thin, wide = variants_view(study)["availability"]
-    assert (thin["points"], thin["error"]) == (2, 0)
+    assert (thin["runs"], thin["error"]) == ({"used": 2, "planned": 2}, 0)
     # Of 10 are left 10, 6, 4 and 0, and of 8 are left 8, 6, 4 and 0.
     expected = [
         [0.5, 1, 1, 1],
@@ -355,3 +355,20 @@ def test_another_run_differs_only_where_its_numbers_compare(solved, tmp_path):
     change = here["approx"] - thin["median"]["approx"]
     assert thin["difference"]["estimate"]["approx"] == pytest.approx(change)
     assert change < 0 and wide["difference"]["estimate"]["approx"] == 0
+
+
+def test_each_number_counts_its_own_runs(tmp_path):
+    # Of the four runs the second one of "wide" is not ready. Metrics compare over
+    # shared points, and the offered and the lost traffic belong to one variant.
+    jobs, batch = linked_study(tmp_path / "study")
+    study = _screen(batch.study, [job for job in jobs if job.row != "wide-8"])
+    view = variants_view(study)
+    for found, used in (
+        (_metric(view, "delivered")["variants"], [1, 1]),
+        ([one["healthy_load"] for one in view["variants"]], [2, 1]),
+        (view["sources"], [2, 1]),
+        (view["availability"], [1, 1]),
+    ):
+        assert [one["runs"] for one in found] == [
+            {"used": count, "planned": 2} for count in used
+        ]

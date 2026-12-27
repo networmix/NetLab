@@ -3,6 +3,7 @@ import { element, segmented } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { quantityText } from "../../../quantity.js";
 import { swatch } from "./marks.js";
+import { over } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.equipment;
@@ -18,7 +19,7 @@ export function equipment({ cost, variants }, { shows, choose }) {
   return element("section", {}, element("div", { class: "bar-line" }, segmented(words.shown, Object.keys(kinds).filter(id => cost[kinds[id]].status === "ready").map(id => ({ id, label: words[id] })), kind, choose)),
     element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words[kind] },
       element("thead", {}, element("tr", {}, element("th", { scope: "col" }, words.part), ...columns.map(one => element("th", { scope: "col", class: "number" }, swatch(one.at), String(one.variant))))),
-      element("tbody", {}, row(words.median, one => amount(one.total), { class: "sum" }),
+      element("tbody", {}, row(words.median, one => [amount(one.total), over(one.runs)], { class: "sum" }),
         ...[...parts].map(([id, label]) => row(label, one => quantityText(one.run.parts.find(part => key(part.key) === id)?.value))),
         row(tip(element("span", { class: "metric-label" }, words.total), words.partsTip), one => [amount(one.run.total), element("small", {}, words.at(one.bounds[0].point))], { class: "sum" })))));
 }

@@ -5,7 +5,7 @@ import { metricName } from "../../metrics/metric.js";
 import { absent, quantityText, unitText } from "../../../quantity.js";
 import { curves } from "./curve.js";
 import { swatch } from "./marks.js";
-import { elementName, partOf } from "./names.js";
+import { elementName, over } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.cases;
@@ -63,7 +63,7 @@ export function distribution(found, variants, { width, move, table, every }) {
   const part = kind => {
     const series = pooled.filter(one => one.weight_kind === kind), lines = series.map(one => ({ at: at(one), name: variants[at(one)].label, steps: stepsOf(one, shown.curve) }));
     const missing = series.filter(one => one.unmeasured_share.approx).map(one => element("p", { class: "note" }, words.missing(variants[at(one)].label, quantityText(one.unmeasured_share, "percent"))));
-    return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "legend" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, partOf(variants[at(one)]) ? element("small", {}, ` ${partOf(variants[at(one)])}`) : ""))),
+    return element("section", {}, weights.length > 1 ? element("h2", {}, words.kinds[kind]) : "", element("p", { class: "legend" }, ...series.map(one => element("span", {}, swatch(at(one)), variants[at(one)].label, over(one.runs)))),
       lines.some(one => one.steps.length) ? curves(lines, [], width, { title: shown.label, number, tick, limit: limit?.approx }) : "", ...missing, shown.past.label ? beyond(kind, series) : "", found.participants?.focus?.weight_kind === kind ? inside(found.participants) : "");
   };
 
@@ -74,9 +74,10 @@ export function distribution(found, variants, { width, move, table, every }) {
   /** The elements that failed in the cases of one kind and one variant. */
   function inside({ focus, label, rows, message }) {
     const same = failures.filter(one => one.weight_kind === focus.weight_kind && JSON.stringify(one.kinds) === JSON.stringify(focus.kinds)), id = one => JSON.stringify(one.variant);
+    const own = pooled.find(one => one.weight_kind === focus.weight_kind && id(one) === id(focus));
     const choice = same.length > 1 ? element("div", { class: "bar-line" }, segmented(text.variant, same.map(one => ({ id: id(one), label: variants[at(one)].label })), id(focus), next => choose(same.find(one => id(one) === next)))) : "";
     const shares = [[words.failed, null], [shown.past.label, row => linked(row.shares.past, row.table_query)], [metricName("sole"), row => quantityText(row.shares.alone, "percent")], [tip(element("span", { class: "metric-label" }, words.own), words.ownTip), row => quantityText(row.past_share, "percent")]];
-    return element("section", { class: "inside" }, element("h2", {}, label ?? words.unknown), choice, rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.inside },
+    return element("section", { class: "inside" }, element("h2", {}, label ?? words.unknown), over(own.runs), choice, rows.length ? element("div", { class: "scroll" }, element("table", { class: "rows", "aria-label": words.inside },
       element("thead", {}, element("tr", {}, ...shares.map(([one, value]) => element("th", { scope: "col", class: value ? "number" : null }, one)))),
       element("tbody", {}, ...rows.slice(0, every ? rows.length : few).map(row => element("tr", {}, element("th", { scope: "row" }, ...elementName(row, rows)), ...shares.slice(1).map(([, value]) => element("td", { class: "number" }, value(row)))))))) : element("p", {}, message ?? words.nobody),
       !every && rows.length > few ? element("p", { class: "note" }, `${text.loss.first(few, rows.length)} `, button(text.loss.every, () => move({ objects: "all" }), { class: "quiet", "data-action": "objects" })) : "");
@@ -90,7 +91,7 @@ export function distribution(found, variants, { width, move, table, every }) {
       const own = rows.filter(row => String(row.variant) === String(one.variant)), cell = own.find(row => key(row) === id);
       return cell ? linked(cell.share, cell.table_query) : absent(one.past.share) || one.past.unmeasured_weight.approx || own.some(row => !row.kinds) ? words.unknown : "0%";
     };
-    const name = one => [swatch(at(one)), variants[at(one)].label];
+    const name = one => [swatch(at(one)), variants[at(one)].label, over(one.runs)];
     const lines = [...[...kinds].map(([id, label]) => ({ label: button(label, () => choose(rows.find(row => key(row) === id)), { class: "quiet", "aria-pressed": String(open(id)), "data-action": `kind-${id}` }), value: one => share(one, id) })), { label: words.all, class: "sum",
       value: one => absent(one.past.share) ? words.unknown : linked(one.past.share, one.past.table_query, one.past.unmeasured_weight.approx ? "≥ " : "") }];
     const table = element("table", { class: "rows", "aria-label": shown.past.label }, element("caption", {}, shown.past.label));

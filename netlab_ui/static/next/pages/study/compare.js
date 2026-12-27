@@ -3,7 +3,7 @@ import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { quantityText } from "../../../quantity.js";
 import { dots, swatch } from "./marks.js";
-import { described, effectText, medianOf, nameOf, same, written } from "./names.js";
+import { described, effectText, medianOf, nameOf, over, same, written } from "./names.js";
 import { text } from "./text.js";
 
 const first = 220, column = 148;  // The least widths in which the names and the values of a column can be read.
@@ -23,7 +23,7 @@ function effectOf(effect, { better, share }, baseline) {
     ...good != null ? [[words.result, good ? words.better : words.worse]] : direction === 0 ? [[words.result, words.unclear]] : [],
     [words.pairs, words.of(pairs.usable, pairs.planned)], ...effect.unusable.map(one => ["", one]),
   ].filter(([name]) => effect.interval_text || effect.post_hoc || !name.endsWith("interval"));
-  return tip(element("span", { class: `effect ${good == null ? "unclear" : good ? "better" : "worse"}` }, effectText(effect, share), pairs.usable < pairs.planned ? element("small", {}, words.few(pairs.usable, pairs.planned)) : ""), null, { lines });
+  return tip(element("span", { class: `effect ${good == null ? "unclear" : good ? "better" : "worse"}` }, effectText(effect, share), pairs.usable ? over({ used: pairs.usable, planned: pairs.planned }, words.few) : ""), null, { lines });
 }
 
 function besideOf(metric, other) {
@@ -31,7 +31,7 @@ function besideOf(metric, other) {
   if (!other.median) return tip(element("span", { class: "beside" }, text.vs("–")), other.reason);
   const change = other.difference?.text, lines = [[text.otherRun, other.text], change ? [text.difference, change] : null].filter(Boolean);
   const units = String(other.units) === String(metric.units) ? "" : ` ${other.units.join(", ")}`;
-  return tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : []), other.reason, { lines });
+  return tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
 }
 
 /** The parts of one cell: the median, the effect, the other run and the single runs. */
@@ -39,9 +39,8 @@ function cellOf(metric, cell, { baseline, other, range }) {
   const lines = cell.points.length > 1 ? [[text.median, cell.text]] : [];
   lines.push(...cell.points.map(point => [placeOf(point), point.included ? point.text : `${point.text ?? "–"} ${point.reason ?? ""}`]));
   const value = tip(element("strong", { class: "value" }, medianOf(metric, cell)), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
-  const used = cell.points.filter(point => point.included).length, partial = used < cell.planned ? element("span", { class: "few" }, text.few(used, cell.planned)) : "";
   const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
-  return { value, effect: effectOf(cell.effect, metric, baseline), beside: besideOf(metric, beside), partial, dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
+  return { value, effect: effectOf(cell.effect, metric, baseline), beside: besideOf(metric, beside), partial: cell.runs.used ? over(cell.runs) : "", dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
 
 /** A metric that no variant has does not take a row. The table of what is left out names it with the reason. */
@@ -55,7 +54,7 @@ function rangeOf(metric) {
 function offeredOf(load) {
   if (!load) return "–";
   const { low, high } = load.offered, shown = quantityText(low, "number", true);
-  return tip(element("span", {}, low.exact === high.exact ? shown : `${quantityText(low)} – ${quantityText(high, "number", true)}`), load.text);
+  return element("div", {}, tip(element("span", {}, low.exact === high.exact ? shown : `${quantityText(low)} – ${quantityText(high, "number", true)}`), load.text), over(load.runs));
 }
 
 /** The comparison of `answer`. `choose` gets the variant whose name was pressed. */
