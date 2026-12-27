@@ -416,6 +416,8 @@ export function mount(host, app) {
         { class: "quiet", "data-action": "metrics", "aria-expanded": String(expanded) });
     }
 
+    function selectDesign(one) { app.move({ variant: written(one.variant) }); }
+
     function overview() {
       if (currentQuestion?.panel === "growth") return growth();
       const room = roomOf(), current = answer.descriptive, other = answer.other;
@@ -423,7 +425,7 @@ export function mount(host, app) {
       const split = room - needed >= 360, table = split ? needed : room;
       const compared = comparison(answer, { wide: true, chosen, every,
         overview: !currentQuestion || currentQuestion.panel === "placement",
-        choose: one => app.move({ variant: written(one.variant) }) });
+        choose: selectDesign });
       const minimum = 118 + 112 * variants.length;
       compared.style.minInlineSize = `${minimum}px`;
       const comparisonRoom = element("div", { class: "scroll study-overview-table",
@@ -438,7 +440,7 @@ export function mount(host, app) {
         ...readingTable(current?.descriptions ?? []),
       ];
       const plot = curve(answer.availability, variants, answer.bw_levels, split ? room - table - 32 : room,
-        { chosen, overlaid: other?.availability, other: state.versus });
+        { chosen, choose: selectDesign, overlaid: other?.availability, other: state.versus });
       const parts = element("div", { class: "overview" }, element("div", {}, controls, heading, ...body), plot);
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       const differences = element("div", { class: "study-network-differences" });
@@ -477,11 +479,11 @@ export function mount(host, app) {
             { wide: least(selected) <= room, every, chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }) })
           : element("div", {}, element("p", { class: "note" }, other.declared_metrics.length ? text.netlabQuestionReadings : text.netlabReadings),
             ...readingTable(other.descriptions)),
-        curve(other.separate_availability, selected, other.bw_levels, room, { chosen: chosenOther, dashedOnly: true }),
+        curve(other.separate_availability, selected, other.bw_levels, room, { chosen: chosenOther, choose: one => app.move({ other_variant: written(one.variant) }), dashedOnly: true }),
       );
     }
 
-    function curve(found, variants, levels, room, { chosen, overlaid, other, dashedOnly = false }) {
+    function curve(found, variants, levels, room, { chosen, choose, overlaid, other, dashedOnly = false }) {
       const lines = (values, other) => (values ?? []).map(one => ({ ...one, other, at: variants.findIndex(each => same(each.variant, one.variant)) })).filter(one => one.at >= 0)
         .map(one => ({ ...one, name: variants[one.at].label, baseline: variants[one.at].baseline, chosen: variants[one.at] === chosen }));
       const own = lines(found, dashedOnly), beside = lines(overlaid, true);
@@ -489,7 +491,10 @@ export function mount(host, app) {
       if (!all.some(one => one.steps.length)) return "";
       const off = Math.max(...all.map(one => one.error));
       return element("section", { class: "availability" }, element("h2", {}, text.curve.title),
-        element("p", { class: "keys" }, ...own.map(one => element("span", {}, swatch(one.at), one.name, over(one.runs))),
+        element("p", { class: "keys" }, ...own.map(one => element("span", {}, swatch(one.at),
+          button(one.name, () => choose(variants[one.at]), {
+            class: "quiet", "aria-pressed": String(one.chosen), "data-action": `curve-${dashedOnly ? "other-" : ""}${written(one.variant)}`,
+          }), over(one.runs))),
           ...beside.map(one => element("span", {}, dashed(), `${other} · ${one.name}`, over(one.runs)))),
         curves(all, levels, Math.max(280, room)), off ? element("p", { class: "note" }, text.curve.off(`${Number((100 * off).toPrecision(2))}%`)) : "");
     }
