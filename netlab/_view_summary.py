@@ -958,10 +958,13 @@ def _controller_text(clock: Mapping[str, Any]) -> str:
 
 
 def _tunnel_text(tunnel: Mapping[str, Any]) -> str:
-    """Name a tunnel of a time event by its mesh, ends, path and weight."""
+    """Name a tunnel of a time event by its mesh, ends, path and LSPs."""
     path = ", ".join(link["link"] for link in tunnel["links"])
-    weight = "" if tunnel["weight"] == 1 else f", weight {tunnel['weight']}"
-    return f"{tunnel['mesh']} {tunnel['head']} to {tunnel['tail']} over {path}{weight}"
+    lsps = ("LSP " if len(tunnel["lsps"]) == 1 else "LSPs ") + ", ".join(
+        map(str, tunnel["lsps"])
+    )
+    ends = f"{tunnel['head']} to {tunnel['tail']}"
+    return f"{tunnel['mesh']} {ends} over {path} ({lsps})"
 
 
 def tunnel_texts(event: Mapping[str, Any]) -> dict:

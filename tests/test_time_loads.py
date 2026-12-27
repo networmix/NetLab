@@ -78,7 +78,7 @@ def test_live_and_recorded_loads_agree_without_netlab_sim(tmp_path, monkeypatch)
     reopened = read_run(tmp_path / "run.json")
     monkeypatch.undo()
 
-    assert record["schema"] == "netlab-run/7"
+    assert record["schema"] == "netlab-run/8"
     assert record["settings"]["time_outputs"]["loads"] is True
     assert "loads" not in record["provenance"]
     assert "size limit" not in record.get("reuse_refusal", "")
@@ -146,7 +146,7 @@ def test_stopped_run_reports_its_boundary(tmp_path, monkeypatch):
             ),
         )
         _, sealed, record = published(tmp_path / f"{budget}.json", ("A-C",))
-        assert record["schema"] == "netlab-run/7"
+        assert record["schema"] == "netlab-run/8"
         timed = cut_run(sealed)
         assert (timed.status, timed.covered[1].amount) == ("budget_exceeded", covered)
         outside = timed.loads.at(*AC, covered)
@@ -201,7 +201,7 @@ def test_unanswered_selection_stays_in_the_record(tmp_path):
     assert batch["late"].status == "timeout" and batch["broken"].status == "refused"
     for job in (typo, late, broken):
         record = json.loads(job.output.read_text())
-        assert record["schema"] == "netlab-run/7"
+        assert record["schema"] == "netlab-run/8"
         selection = job.time_outputs.loads
         assert record["settings"]["time_outputs"] == {
             "delivery": False,
@@ -279,7 +279,7 @@ def test_size_limit_replaces_loads_and_keeps_the_rest(
     limited(monkeypatch, limit)
     job, sealed, record = published(tmp_path / "limited.json", ("A-C",))
     live = run(nm.read_model(MODEL), workers=1, time_outputs=job.time_outputs)
-    assert record["schema"] == "netlab-run/7"
+    assert record["schema"] == "netlab-run/8"
     assert record["settings"]["time_outputs"]["loads"] == ["A-C"]
     assert record["reuse_key"] is None
     assert "load series exceeded their size limit" in record["reuse_refusal"]
@@ -360,7 +360,7 @@ def test_one_limited_question_does_not_affect_another(document, tmp_path, monkey
     document["failures"]["other"] = {"links": "A-C"}
     limited(monkeypatch, 700)
     job, sealed, record = published(tmp_path / "mixed.json", ("A-C",), model=document)
-    assert record["schema"] == "netlab-run/7"
+    assert record["schema"] == "netlab-run/8"
     assert record["settings"]["time_outputs"]["loads"] == ["A-C"]
     assert set(record["provenance"]["loads"]["questions"]) == {"whole"}
     assert "exceeded" not in record.get("reuse_refusal", "")
@@ -369,9 +369,9 @@ def test_one_limited_question_does_not_affect_another(document, tmp_path, monkey
         for item in record["questions"]
     }
     assert forms == {
-        "static": "netlab-answers/7",
-        "timed": "netlab-answers/7",
-        "whole": "netlab-answers/7",
+        "static": "netlab-answers/8",
+        "timed": "netlab-answers/8",
+        "whole": "netlab-answers/8",
     }
     reopened = read_run(job.output)
     assert cut_run(reopened).loads.at(*AC, 50).value == gbps(10)
@@ -408,8 +408,8 @@ def drop_link(record):
 
 CHANGES = {
     "wrong version": (
-        lambda r: r.update(schema="netlab-run/6"),
-        r"netlab-run/7 record, got 'netlab-run/6'. Rerun",
+        lambda r: r.update(schema="netlab-run/7"),
+        r"netlab-run/8 record, got 'netlab-run/7'. Rerun",
     ),
     "missing loss": (
         lambda r: series(r)["runs"][0]["loads"][0].pop("loss"),

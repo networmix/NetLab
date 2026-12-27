@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from .results import Run, StaticSelection, TimeSelection
 
-RUN_SCHEMA = "netlab-run/7"
+RUN_SCHEMA = "netlab-run/8"
 # The statuses run_jobs publishes; only a completed row has answers.
 STATUSES = ("completed", "timeout", "failed", "refused", "not_answered")
 # The readings a job may ask NetGraph to keep, as NetGraph's output flags.

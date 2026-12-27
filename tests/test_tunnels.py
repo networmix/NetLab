@@ -74,9 +74,10 @@ def test_reordering_controller_offers_keeps_the_loss_per_mesh(
 
     place = frontend.place_tunnels
 
-    def controller(request, topology, offers):
+    def controller(request, topology, offers, installed):
         assert tuple(offer.mesh for offer in offers) == ("gold", "bulk")
-        return place(request, topology, offers[::-1] if reverse_offers else offers)
+        given = offers[::-1] if reverse_offers else offers
+        return place(request, topology, given, installed)
 
     monkeypatch.setattr(frontend, "place_tunnels", controller)
     document = yaml.safe_load((MODELS / "mesh_offer_order.yaml").read_text())
@@ -164,9 +165,9 @@ def test_the_command_tells_who_lost_until_which_cycle_and_why(tmp_path, capsys):
         "x1: lost 800 Mb",
         "controller: period 30000 ms, first read 30000 ms (controller_phase: worst)",
         "0 ms: link P1-E1 broke "
-        "wan/bulk E1 to R over P1-E1, R-P1; "
-        "wan/gold E1 to R over P1-E1, R-P1, weight 2; "
-        "wan/gold R to E1 over R-P1, P1-E1",
+        "wan/bulk E1 to R over P1-E1, R-P1 (LSP 0); "
+        "wan/gold E1 to R over P1-E1, R-P1 (LSPs 0, 1); "
+        "wan/gold R to E1 over R-P1, P1-E1 (LSP 0)",
         "31050 ms: cycle 1 of wan, read at 30000 ms, removed 4 tunnels and added 3",
         "out P1-E1 from P1 to E1: 621000 Mb, down, priority 0",
         "out P1-E1 from P1 to E1: 800 Mb, down, priority 1",
@@ -245,13 +246,13 @@ def test_the_timeline_view_has_the_clock_and_the_tunnels():
         "wan/gold",
         "wan/gold",
     ]
-    assert down[0]["text"] == {"tunnel": "wan/bulk E1 to R over P1-E1, R-P1"}
+    assert down[0]["text"] == {"tunnel": "wan/bulk E1 to R over P1-E1, R-P1 (LSP 0)"}
     assert len(cycle["text"]["removed"]) == 4
-    assert cycle["text"]["added"][-1] == "wan/gold R to E1 over R-P2, P2-E1, weight 2"
+    assert cycle["text"]["added"][-1] == "wan/gold R to E1 over R-P2, P2-E1 (LSPs 0, 1)"
     assert (cycle["kind"], cycle["cycle"]) == ("tunnels_installed", 1)
     assert cycle["read"]["exact"] == "30000/1"
     gold = cycle["added"][-1]
-    assert (gold["head"], gold["tail"], gold["weight"]) == ("R", "E1", 2)
+    assert (gold["head"], gold["tail"], gold["lsps"]) == ("R", "E1", [0, 1])
     assert [link["link"] for link in gold["links"]] == ["R-P2", "P2-E1"]
     events, _ = timeline_facts(timed, phase_reader(result.model))
     *broken, installed = [
@@ -259,7 +260,7 @@ def test_the_timeline_view_has_the_clock_and_the_tunnels():
     ]
     assert (
         broken[0]["text"]
-        == "Tunnel breaks on link P1-E1. wan/bulk E1 to R over P1-E1, R-P1"
+        == "Tunnel breaks on link P1-E1. wan/bulk E1 to R over P1-E1, R-P1 (LSP 0)"
     )
     assert installed["instant"]["exact"] == cycle["instant"]["exact"] == "31050/1"
     assert installed["text"] == (

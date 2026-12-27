@@ -146,7 +146,7 @@ def _make_controller(
     from ngraph.frontend import place_tunnels
 
     def controller(call: ControllerRequest) -> Sequence[Tunnel]:
-        return place_tunnels(request, call.topology, call.offers)
+        return place_tunnels(request, call.topology, call.offers, call.tunnels)
 
     return controller
 

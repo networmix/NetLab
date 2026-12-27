@@ -251,7 +251,7 @@ If there is no reading, `status` gives the reason:
 | `unknown` | The source does not say, as with an answers document read on its own. |
 
 `ModelJob.time_outputs` takes the same selection. The record, in the format
-`netlab-run/7`, keeps it in `settings.time_outputs.loads` even if the question is
+`netlab-run/8`, keeps it in `settings.time_outputs.loads` even if the question is
 refused or its loads are too large. A record in another format has to be produced again.
 
 ## Maintenance gates
@@ -543,7 +543,7 @@ backbone_tunnels
          gold: lost 621000 Mb
          x1: lost 800 Mb
          controller: period 30000 ms, first read 30000 ms (controller_phase: worst)
-         0 ms: link P1-E1 broke wan/bulk E1 to R over P1-E1, R-P1; wan/gold E1 to R over P1-E1, R-P1, weight 2; wan/gold R to E1 over R-P1, P1-E1
+         0 ms: link P1-E1 broke wan/bulk E1 to R over P1-E1, R-P1 (LSP 0); wan/gold E1 to R over P1-E1, R-P1 (LSPs 0, 1); wan/gold R to E1 over R-P1, P1-E1 (LSP 0)
          31050 ms: cycle 1 of wan, read at 30000 ms, removed 4 tunnels and added 3
          out P1-E1 from P1 to E1: 621000 Mb, down, priority 0
          out P1-E1 from P1 to E1: 800 Mb, down, priority 1

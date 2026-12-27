@@ -52,6 +52,8 @@ def traffic(draw, names, kind):
     ordered = [(a, b) for a in names for b in names if a != b]
     pairs = draw.sample(ordered, draw.randint(1, 3))
     demands, meshes = {}, {}
+    if kind == "everything":
+        return everything(draw, ordered)
     several = kind != "one demand"
     for i, (a, b) in enumerate(pairs):
         for j in range(draw.randint(2, 4) if several else 1):
@@ -81,6 +83,35 @@ def traffic(draw, names, kind):
                 "rate": draw.randint(1, 8),
                 "priority": beside,
             }
+    return demands, meshes
+
+
+def everything(draw, ordered):
+    """Up to three meshes of up to three pairs each, and traffic of any priority."""
+    demands, meshes = {}, {}
+
+    def add(pair, priority):
+        name = f"d{len(demands)}"
+        demands[name] = {
+            "source": pair[0],
+            "destination": pair[1],
+            "rate": draw.randint(1, 4),
+            "priority": priority,
+        }
+        return name
+
+    for i in range(draw.randint(1, 3)):
+        priority = draw.randint(0, 3)
+        pairs = draw.sample(ordered, draw.randint(1, 3))
+        meshes[f"mesh{i}"] = {
+            "demands": [
+                add(pair, priority) for pair in pairs for _ in range(draw.randint(1, 3))
+            ],
+            "count": draw.choice((1, 2, 3, 5, {"up_to": 4})),
+            **MESH,
+        }
+    for _ in range(draw.randint(0, 3)):
+        add(draw.choice(ordered), draw.randint(0, 4))
     return demands, meshes
 
 
@@ -196,7 +227,6 @@ def compare(seed, kind, routing="shortest_paths", borders=False):
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="the engines share LSPs by different rules")
 @pytest.mark.parametrize(
     "kind",
     [
@@ -207,16 +237,18 @@ def compare(seed, kind, routing="shortest_paths", borders=False):
         "older traffic",
         "equal traffic",
         "younger traffic",
+        "everything",
     ],
 )
 def test_a_placement_is_where_a_run_settles(kind):
-    for seed in range(20):
+    # The offers of 120 do not settle on full links as one demand for each tunnel
+    # group. In 153 and 231 an older mesh loses units that only its load shows.
+    for seed in (*range(20), 120, 153, 231):
         for placed, timed in compare(seed, kind):
             assert placed == timed, seed
 
 
-@pytest.mark.xfail(strict=True, reason="the engines share LSPs by different rules")
-@pytest.mark.parametrize("kind", ["several demands", "older traffic"])
+@pytest.mark.parametrize("kind", ["several demands", "older traffic", "everything"])
 @pytest.mark.parametrize(
     ("routing", "borders"),
     [("open_r", False), ("bgp", False), ("bgp", True), ("bgp over open_r", True)],

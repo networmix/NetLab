@@ -1448,7 +1448,7 @@ def test_a_record_the_check_refuses_is_an_error_naming_it(tmp_path):
         ({**wire, "status": "Completed"}, "status is missing or invalid"),
         (
             {**wire, "schema": "netlab-run/0"},
-            "expected a netlab-run/7 record",
+            "expected a netlab-run/8 record",
         ),
         ({**wire, "settings": None}, "settings"),
         ({**wire, "provenance": None}, "provenance"),
@@ -3273,7 +3273,7 @@ def test_a_record_of_another_form_has_no_key_and_fails_the_check(tmp_path):
             del foreign["schema"]
         with pytest.raises(
             ValueError,
-            match="Record '5': expected a netlab-run/7 record",
+            match="Record '5': expected a netlab-run/8 record",
         ):
             _record_file(tmp_path / "foreign.json", foreign)
 
