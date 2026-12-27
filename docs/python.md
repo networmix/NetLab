@@ -580,6 +580,14 @@ A placement question has an entry in `studies` for each failure study. It states
 `verdict`, `loses_traffic`, `excuses_traffic` and `complete`, which is false if some
 cases have no answer, so that the worst case is known only among the others.
 
+If the run kept the plans of meshes, `short_plans` names the demands whose LSPs are
+planned with less than was asked for, up to five with the largest gap, and their
+`count`. This is not itself a loss. Ask for the plans with
+`outputs=StaticSelection(plan=True)`. `case.lsp_plans` then has an `LspPlan` for each
+demand, head and tail: `requested` and `planned`, for all demands on these LSPs, and
+`lsps` and `lsps_up`, the number of LSPs and how many are up. See [how a controller lays
+LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
+
 A maximum scale states `fit`: `largest`, `at_least`, `none` or `every_multiple`. Its
 `bottleneck` is `None` if no step of the search stopped the healthy network. Otherwise
 it has the `status` `established` or `not_established`, `scale`, `next_scale` and the

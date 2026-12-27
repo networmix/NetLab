@@ -72,10 +72,12 @@ def check(seed, kind):
         healthy = [still[""][name] for name in names]
         amounts = [sum(lsp.assigned for lsp in row) for row in healthy]
         count = len(healthy[0])
+        # An LSP that found no capacity is down from the start.
+        laid = [i for i, lsp in enumerate(healthy[0]) if lsp.status == "up"]
         for link, rows in still.items():
             # Nobody reacts. What was admitted fits, so only broken LSPs lose.
             up = [lsp.status == "up" for lsp in rows[names[0]]]
-            units = numbered(amounts, range(count), count)
+            units = numbered(amounts, laid, count)
             assert [[x.assigned for x in rows[name]] for name in names] == units
             assert [[x.delivered for x in rows[name]] for name in names] == [
                 [n if ok else 0 for n, ok in zip(row, up, strict=True)] for row in units
@@ -84,7 +86,7 @@ def check(seed, kind):
             left = [i for i in range(count) if up[i]]
             if not facts["local_repair" if near else "switchover"] or near and not left:
                 # A head whose LSPs all start with the broken link goes on using them.
-                left = range(count)
+                left = laid
             assert [[x.assigned for x in moved[link][name]] for name in names] == (
                 numbered(amounts, left, count)
             ), (seed, link, facts)

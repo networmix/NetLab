@@ -33,6 +33,12 @@ edits, each run is saved to a new directory, and time questions with
   the same ends all began with its first LSP, and the controller did not see traffic
   beside the meshes and placed LSPs on links that older traffic had filled. Records and
   answers name the LSPs of a tunnel in `lsps`, in place of `weight`.
+- **`centralized_te` meshes**: **BREAKING** a controller now lays the LSPs of all meshes
+  of a priority one at a time, on what the LSPs before them leave of each link. An LSP
+  whose share fits on no path is planned with less. Before, all LSPs of a demand had one
+  size, and meshes of one priority did not see each other. Loads, losses and verdicts of
+  models with such meshes change. See [how a controller lays
+  LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
 - **Links that lose traffic for each other**: if demands cross full links in opposite
   orders, a time question now settles at the rates of a placement question or is refused
   as well. In 0.11.0 the two could differ. A refusal names the priority, the links and,
@@ -44,9 +50,6 @@ edits, each run is saved to a new directory, and time questions with
 - **Tunnels in a temporary loop**: **BREAKING** Loss and downtime of time questions with a
   mesh could be too low, down to zero, or too high in 0.11.0 if traffic turned back while
   routers installed new tables. Run such questions again.
-- **LSP meshes under failures**: **BREAKING** `centralized_te` with a fixed number of
-  tunnels can put other links into each tunnel, so delivery after a failure can change,
-  and sometimes delivery without one. Run such questions again.
 - **Random failures in time**: **BREAKING** A `loss_over_time` question with
   `random_failures` can give other numbers for the same `seed`. Run both sides of a
   comparison again. If a rule stated random failures and no question stated
@@ -105,6 +108,10 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Added
 
+- **Plans below the demand**: if a run keeps the plans of meshes with
+  `StaticSelection(plan=True)`, its summary names the demand whose LSPs miss the most
+  bandwidth, and `case.lsp_plans` has all of them. See [the summary of a
+  run](docs/python.md#read-the-summary-of-a-run).
 - **Risk of a wrong forecast**: a placement with uncertain demand says in what share
   of the draws the network loses traffic, how much it loses, for each `priority` too if
   there are several, and how often each limit is broken. The same numbers are in

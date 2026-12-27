@@ -560,6 +560,24 @@ class _LiveStudy:
         return cast(_Data, project_study(self.study))
 
 
+@dataclass(frozen=True, slots=True)
+class LspPlan:
+    """What the LSPs of a mesh from one head to one tail are planned with.
+
+    `demand` is one of the demands on them. `requested` and `planned` are for all of
+    these together. A plan below the request is not itself a loss.
+    """
+
+    demand: str
+    expansion: int
+    sources: tuple[str, ...]
+    destination: str
+    requested: Quantity
+    planned: Quantity
+    lsps: int
+    lsps_up: int
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Case:
     """One static case, addressed by study name, plan state and case index."""
@@ -822,6 +840,50 @@ class Case:
             )
             ordinals[name] += 1
         return tuple(leaves)
+
+    @property
+    def lsp_plans(self) -> tuple[LspPlan, ...]:
+        """The plan of each mesh demand, if the run kept `plan`."""
+        self._check("lsp_plans", "placement")
+        if self._live is None:
+            rows = [
+                (row["demand"], row["expansion"], pair)
+                for row in self._case.get("rows", ())
+                if (plan := row["result"].get("plan")) is not None
+                for pair in plan["pairs"]
+            ]
+            return tuple(
+                LspPlan(
+                    demand,
+                    expansion,
+                    tuple(pair["head"].get("sources") or (pair["head"]["node"],)),
+                    pair["tail"],
+                    self._rate(pair["design_demand_units"]),
+                    self._rate(pair["bandwidth_units"]),
+                    pair["tunnel_count"],
+                    pair["tunnels_up"],
+                )
+                for demand, expansion, pair in rows
+            )
+        from netlab_model import TunnelPlan
+
+        nodes = self._live.request.model.nodes.addresses
+        kept = self._live.study.output("plan", self.index)
+        return tuple(
+            LspPlan(
+                self._live.demands[row.position],
+                row.expansion or 0,
+                tuple(nodes[i] for i in pair.head.sources or (pair.head.node,)),
+                nodes[pair.tail],
+                self._rate(pair.design_demand),
+                self._rate(pair.bandwidth),
+                pair.tunnel_count,
+                pair.tunnels_up,
+            )
+            for row in (kept if isinstance(kept, tuple) else ())
+            if isinstance(row.value, TunnelPlan)
+            for pair in row.value.pairs
+        )
 
     @property
     def pairs(self) -> tuple[Pair, ...]:

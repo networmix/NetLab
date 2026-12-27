@@ -595,6 +595,38 @@ def _lost(case: Case) -> Fraction:
     return _total(case.offered) - _total(case.delivered)
 
 
+def _short_plans(case: Case) -> dict:
+    """The mesh demands whose LSPs are planned with less than was asked for."""
+    if case.kind != "placement" or case.failure is not None:
+        return {"count": 0, "largest": [], "text": None}
+    short = [p for p in case.lsp_plans if p.planned.amount < p.requested.amount]
+    short.sort(key=lambda p: p.planned.amount - p.requested.amount)
+    text = None
+    if short:
+        plan = short[0]
+        planned, asked = _in_order([plan.planned.amount, plan.requested.amount], 6)
+        text = (
+            f"plan below demand: {plan.demand}, {', '.join(plan.sources)} to "
+            f"{plan.destination}, {planned} of {asked} {case.rate_unit}, "
+            f"{plan.lsps_up} of {plan.lsps} LSPs up"
+        )
+        if len(short) > 1:
+            text += f" (largest gap of {len(short)})"
+    return {
+        "count": len(short),
+        "largest": [
+            {
+                **_fields(plan, "demand", "destination", "lsps", "lsps_up"),
+                "sources": list(plan.sources),
+                "requested": _exact(plan.requested.amount, case.rate_unit),
+                "planned": _exact(plan.planned.amount, case.rate_unit),
+            }
+            for plan in short[:_ROWS]
+        ],
+        "text": text,
+    }
+
+
 def _placement(outcome: Outcome, report: Mapping) -> dict:
     offsets = {id(case): offset for offset, case in enumerate(outcome.cases)}
     studies, text = [], []
@@ -604,7 +636,9 @@ def _placement(outcome: Outcome, report: Mapping) -> dict:
         studies.append(view)
         label = _study_label(study.name, study.state).strip()
         view["draw_losses"], lines = _draw_losses(outcome, study, report)
-        text.extend(f"{label}: {item}" if several else item for item in (line, *lines))
+        view["short_plans"] = short = _short_plans(study.judged_cases[0])
+        lines = [line, *([short["text"]] if short["text"] else []), *lines]
+        text.extend(f"{label}: {item}" if several else item for item in lines)
     drawn = drawn_text(outcome.drawn_scales)
     if drawn is not None:
         text.append(f"uncertain demand: {drawn}")

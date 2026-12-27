@@ -10,7 +10,7 @@ import netlab_model as nm
 import pytest
 import yaml
 
-from netlab import TimeSelection, run
+from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run, run_jobs
 from netlab._screen_time import phase_reader, timeline_facts
 from netlab.cli import main
 from netlab.results import Quantity
@@ -74,10 +74,10 @@ def test_reordering_controller_offers_keeps_the_loss_per_mesh(
 
     place = frontend.place_tunnels
 
-    def controller(request, topology, offers, installed):
+    def controller(request, topology, offers):
         assert tuple(offer.mesh for offer in offers) == ("gold", "bulk")
         given = offers[::-1] if reverse_offers else offers
-        return place(request, topology, given, installed)
+        return place(request, topology, given)
 
     monkeypatch.setattr(frontend, "place_tunnels", controller)
     document = yaml.safe_load((MODELS / "mesh_offer_order.yaml").read_text())
@@ -472,3 +472,53 @@ def test_a_mesh_and_a_weight_vector_do_not_change_each_other():
     )
     alone = run(gap, names="gold", workers=1)["gold"].time_studies[0].runs[-1]
     assert alone.lost_by_demand["gold"].amount == 6 * 31050
+
+
+def test_the_summary_names_the_largest_gap_of_a_plan(tmp_path):
+    """Two heads ask for 14 and 8, and two paths of 10 have room for 20."""
+    document = {
+        "units": {"resolution": 1},
+        "network": {
+            "nodes": {name: {} for name in ("S1", "S2", "A", "M", "T")},
+            "links": {
+                "s1": {"ends": ["S1", "A"], "capacity": 100},
+                "s2": {"ends": ["S2", "A"], "capacity": 100},
+                "short": {"ends": ["A", "T"], "capacity": 10},
+                "long1": {"ends": ["A", "M"], "capacity": 10},
+                "long2": {"ends": ["M", "T"], "capacity": 10},
+            },
+        },
+        "demands": {
+            "one": {"source": "S1", "destination": "T", "rate": 14},
+            "two": {"source": "S2", "destination": "T", "rate": 8},
+        },
+        "domains": {
+            "net": {
+                "nodes": "**",
+                "forwarding": {"routing": "shortest_paths"},
+                "meshes": {
+                    "gold": {"demands": "**", "routing": "centralized_te", "count": 8}
+                },
+            }
+        },
+        "questions": {"fit": {"type": "placement", "demands": "**"}},
+    }
+    path = tmp_path / "gap.yaml"
+    path.write_text(yaml.safe_dump(document))
+    selection = StaticSelection(plan=True)
+    live = run(nm.read_model(path), names="fit", outputs=selection)
+    output = tmp_path / "gap.run.json"
+    run_jobs([ModelJob("gap", path, output, names="fit", outputs=selection)])
+    for result in (live, read_run(output)):
+        assert answer_text(result, "fit") == [
+            "healthy 20 of 22 Gb/s",
+            "plan below demand: one, S1 to T, 13 of 14 Gb/s, 7 of 8 LSPs up "
+            "(largest gap of 2)",
+        ]
+        (study,) = result["fit"].static_studies
+        assert [
+            (p.demand, p.sources, p.destination, p.requested.amount, p.planned.amount)
+            for p in study.judged_cases[0].lsp_plans
+        ] == [("one", ("S1",), "T", 14, 13), ("two", ("S2",), "T", 8, 7)]
+    plain = run(nm.read_model(path), names="fit")
+    assert answer_text(plain, "fit") == ["healthy 20 of 22 Gb/s"]
