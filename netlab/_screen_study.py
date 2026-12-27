@@ -133,6 +133,34 @@ def variant_label(variant: Any) -> str:
     return str(variant)
 
 
+def _spelled(value: Any) -> str:
+    """A variant with its types, for a name that another variant has as well."""
+    if isinstance(value, dict):
+        return " · ".join(
+            f"{key if key.isidentifier() else json.dumps(key, ensure_ascii=False)} "
+            f"{json.dumps(item, ensure_ascii=False)}"
+            for key, item in value.items()
+        )
+    kinds = {str: "text", bool: "true or false", type(None): "null", list: "row"}
+    return f"{variant_label(value)} ({kinds.get(type(value), 'number')})"
+
+
+def only_variant(selection: Mapping[str, Any], variant: Any) -> Object:
+    """A selection of one variant. Its key keeps the type that JSON loses in a browser."""
+    return {**selection, "variants": [], "variant_keys": [_key(variant)]}
+
+
+def variant_names(variants: Iterable[Any]) -> dict[str, str]:
+    """Name every variant by its key. Only names that coincide show their types."""
+    found = {_key(variant): variant for variant in variants}
+    labels = {key: variant_label(variant) for key, variant in found.items()}
+    counts = Counter(labels.values())
+    return {
+        key: label if counts[label] == 1 else _spelled(found[key])
+        for key, label in labels.items()
+    }
+
+
 class ScreenConflict(ValueError):
     """The request was made for records that the study no longer has."""
 
@@ -489,7 +517,16 @@ class ScreenStudy:
         return screen_variant(row.row, row.coordinates, axis)
 
     def is_baseline(self, variant: Any) -> bool:
-        return "baseline" in self.report and variant == self.report["baseline"]
+        # 1 and true are different variants, although Python calls them equal.
+        return "baseline" in self.report and _key(variant) == _key(
+            self.report["baseline"]
+        )
+
+    def variant_names(self, axis: str | None) -> dict[str, str]:
+        """The name of every planned variant by its key, whatever the page selects."""
+        return variant_names(
+            variant for _, _, _, variant, _ in self.selected_rows({}, axis)
+        )
 
     @staticmethod
     def shared(coordinates: Mapping[str, Any], axis: str | None) -> Object:
@@ -503,7 +540,10 @@ class ScreenStudy:
     def selected_rows(
         self, selection: Mapping[str, Any], axis: str | None, *, baseline: bool = False
     ):
-        variants = set(map(_key, selection.get("variants", ())))
+        variants = {
+            *map(_key, selection.get("variants", ())),
+            *selection.get("variant_keys", ()),
+        }
         seeds = set(map(_key, selection.get("seeds", ())))
         choices = {
             key: set(map(_key, values))
@@ -920,7 +960,7 @@ def _attribution(
         keys = None if kinds is None else list(kinds)
         return dict(
             variant=variant,
-            variant_label=variant_label(variant),
+            variant_key=_key(variant),
             kinds=keys,
             weight_kind=weight_kind,
             label="Cause not recorded"
@@ -1025,7 +1065,8 @@ class StudyPoints:
 
     def __init__(self, coordinates: Mapping[str, Object]):
         self.keys = {row: _key(point) for row, point in coordinates.items()}
-        self.labels = {row: variant_label(point) for row, point in coordinates.items()}
+        names = variant_names(coordinates.values())
+        self.labels = {row: names[key] for row, key in self.keys.items()}
         self.total = len(set(self.keys.values()))
         seeds = all(point.keys() == {"seed"} for point in coordinates.values())
         self.label = "seeds" if seeds else "points"
@@ -1235,7 +1276,7 @@ def failure_page(
         and (
             focus is None
             or (
-                focus["variant"] == variant
+                focus["variant_key"] == _key(variant)
                 and focus.get("weight_kind", entry.weight_kind) == entry.weight_kind
             )
         )
@@ -1310,8 +1351,10 @@ def study_view(
     study.verify(snapshot)
     axis = study.axis(axis if axis is not None else selection.get("axis"))
     if focus is not None:
-        if not isinstance(focus, dict) or "variant" not in focus:
+        if not isinstance(focus, dict) or not focus.keys() & {"variant", "variant_key"}:
             raise ValueError("Choose a variant for the failure selection")
+        if "variant_key" not in focus:
+            focus = {**focus, "variant_key": _key(focus["variant"])}
         if "weight_kind" in focus and focus["weight_kind"] not in (
             "chance",
             "occurrences",
@@ -1395,6 +1438,7 @@ def study_view(
     variants: dict[str, Object] = {}
     selected_rows = tuple(study.selected_rows(selection, axis, baseline=True))
     shared = {}
+    called = study.variant_names(axis)
     for name, row, coordinates, variant, _ in selected_rows:
         key = _key(variant)
         shared[name] = study.shared(coordinates, axis)
@@ -1402,7 +1446,7 @@ def study_view(
             key,
             dict(
                 key=variant,
-                label=variant_label(variant),
+                label=called[key],
                 baseline=study.is_baseline(variant),
                 coordinates={
                     key: value for key, value in coordinates.items() if key != "seed"
@@ -1460,8 +1504,7 @@ def study_view(
     for key, rows in cohorts.items() if distributed else ():
         variant, seed = metadata[key]
         narrowed = {
-            **selection,
-            "variants": [variant],
+            **only_variant(selection, variant),
             **({"seeds": [seed]} if seed is not None else {}),
         }
         if study.is_baseline(variant):
@@ -1469,7 +1512,7 @@ def study_view(
         distribution.append(
             dict(
                 variant=variant,
-                variant_label=variant_label(variant),
+                variant_key=_key(variant),
                 seed=seed,
                 **_series(
                     study.snapshot, narrowed, metric, active_limits, rows, key[-1]
@@ -1499,7 +1542,7 @@ def study_view(
         else {}
     )
     for key, variant in variants.items():
-        narrowed = {**selection, "variants": [variant["key"]]}
+        narrowed = only_variant(selection, variant["key"])
         if variant["baseline"]:
             narrowed = {**narrowed, "coordinates": {}}
         statuses = variant.pop("statuses")
@@ -1571,7 +1614,7 @@ def study_view(
         candidates = [
             cell
             for cell in groups
-            if (focus is None or cell["variant"] == focus["variant"])
+            if (focus is None or cell["variant_key"] == focus["variant_key"])
             and (
                 focus is None
                 or focus.get("weight_kind", cell["weight_kind"]) == cell["weight_kind"]
@@ -1588,7 +1631,7 @@ def study_view(
                 key=lambda row: Fraction(row["share"]["exact"]),
             )
         if cell is not None:
-            narrowed, group = attributed[_key(cell["variant"]), cell["weight_kind"]]
+            narrowed, group = attributed[cell["variant_key"], cell["weight_kind"]]
             group_facts = _group_facts(study, group)
             _, participants, _ = _attribution(
                 study.snapshot,
@@ -1597,7 +1640,10 @@ def study_view(
                 group,
                 active_limits,
                 metric,
-                {key: cell[key] for key in ("variant", "kinds", "weight_kind")},
+                {
+                    key: cell[key]
+                    for key in ("variant", "variant_key", "kinds", "weight_kind")
+                },
                 labels,
                 group_facts,
             )

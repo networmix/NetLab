@@ -95,10 +95,10 @@ test("a distribution becomes steps from the best case to the worst", () => {
 });
 
 test("the kinds of failure have rows for the variants where columns do not fit", () => {
-  const share = approx => ({ exact: String(approx), approx, unit: null }), variant = ["a", "b", "c", "d"], variants = variant.map(label => ({ label, rows: [] }));
-  const series = variant.map(one => ({ variant: one, variant_label: one, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.25), unmeasured_weight: share(one === "d" ? 0.5 : 0), table_query: one } }));
+  const share = approx => ({ exact: String(approx), approx, unit: null }), variant = ["a", "b", "c", "d"], variants = variant.map(label => ({ label, variant_key: label, rows: [] }));
+  const series = variant.map(one => ({ variant: one, variant_key: one, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.25), unmeasured_weight: share(one === "d" ? 0.5 : 0), table_query: one } }));
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
-    failure_kinds: [{ variant: "a", variant_label: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }] };
+    failure_kinds: [{ variant: "a", variant_key: "a", kinds: ["cut"], label: "cut", weight_kind: "chance", share: share(0.25), table_query: "cut a" }] };
   const drawn = width => distribution(found, variants, { width, move() {}, table: query => `#${query}` });
   assert.deepEqual(drawn(800).find("tr").map(one => one.textContent), ["Failedabcd", "cut25.00%0%0%Not recorded", "All25.00%25.00%25.00%≥ 25.00%"]);
   assert.deepEqual(drawn(358).find("tr").map(one => one.textContent), ["cut", "a25.00%", "b0%", "c0%", "dNot recorded", "All", "a25.00%", "b25.00%", "c25.00%", "d≥ 25.00%"]);
@@ -106,22 +106,34 @@ test("the kinds of failure have rows for the variants where columns do not fit",
 });
 
 test("a kind of failure opens its elements, and says when there are more", () => {
-  const share = approx => ({ exact: String(approx), approx, unit: null }), kinds = ["cut"], cell = variant => ({ variant, variant_label: variant, kinds, weight_kind: "chance", label: "cut", share: share(0.5), table_query: "cut" });
-  const variants = ["a", "b"].map(label => ({ label, rows: [] })), series = ["a", "b"].map(variant => ({ variant, variant_label: variant, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.5), unmeasured_weight: share(0), table_query: "all" } }));
+  const share = approx => ({ exact: String(approx), approx, unit: null }), kinds = ["cut"], cell = variant => ({ variant, variant_key: variant, kinds, weight_kind: "chance", label: "cut", share: share(0.5), table_query: "cut" });
+  const variants = ["a", "b"].map(label => ({ label, variant_key: label, rows: [] })), series = ["a", "b"].map(variant => ({ variant, variant_key: variant, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.5), unmeasured_weight: share(0), table_query: "all" } }));
   const rows = Array.from({ length: 21 }, (_, i) => ({ label: i ? `A – ${i}` : "A – 1", address: `x${i}`, failed_count: 1, shares: { past: share(0.25), alone: share(0) }, past_share: share(1), table_query: `row ${i}` }));
   const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }],
-    failure_kinds: ["a", "b"].map(cell), participants: { ...cell("b"), focus: { variant: "b", weight_kind: "chance", kinds }, rows } };
+    failure_kinds: ["a", "b"].map(cell), participants: { ...cell("b"), focus: { variant_key: "b", weight_kind: "chance", kinds }, rows } };
   const inside = every => distribution(found, variants, { width: 800, move() {}, table: query => query, every }).find("table").find(one => one.attributes["aria-label"] === "Failed elements").find("tr").slice(1);
   assert.deepEqual([inside(false).length, inside(true).length], [20, 21]);
   assert.deepEqual(inside(false).slice(0, 3).map(one => one.textContent), ["A – 1 x025.00%0%100%", "A – 1 x125.00%0%100%", "A – 225.00%0%100%"]);
   assert.deepEqual(asked({ kind: JSON.stringify(["b", "chance", kinds]) }, { question: "q" }).focus, found.participants.focus);
 });
 
+test("two variants with one label keep their own shares and links", () => {
+  const share = approx => ({ exact: String(approx), approx, unit: null }), keys = ["20", '"20"'], cell = (variant_key, part) => ({ variant: 20, variant_key, kinds: [], weight_kind: "chance", label: "No failure", share: share(part), table_query: `rows of ${variant_key}` });
+  const variants = keys.map(variant_key => ({ label: "20", variant_key, rows: [] })), series = keys.map(variant_key => ({ variant: 20, variant_key, seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.5), unmeasured_weight: share(0), table_query: "all" } }));
+  const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }], failure_kinds: [cell(keys[0], 0.25), cell(keys[1], 0.75)] };
+  const links = distribution(found, variants, { width: 800, move() {}, table: query => query }).find("a").slice(0, 2);
+  assert.deepEqual(links.map(one => [one.textContent, one.attributes.href]), [["25.00%", "rows of 20"], ["75.00%", 'rows of "20"']]);
+});
+
+test("a value of every type comes back from the address", () => {
+  for (const one of [{ type: "bool", value: true }, { type: "bool", value: false }, { type: "null", value: null }, { type: "str", value: "a:b" }]) assert.deepEqual(readKey(written(one)), one);
+});
+
 test("cases without a failure say that nothing failed, not that they keep the limit", () => {
-  const share = approx => ({ exact: String(approx), approx, unit: null }), cell = { variant: "a", variant_label: "a", kinds: [], weight_kind: "chance", label: "No failure", share: share(0.75), table_query: "none" };
-  const series = [{ variant: "a", variant_label: "a", seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.75), unmeasured_weight: share(0), table_query: "all" } }];
-  const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }], failure_kinds: [cell], participants: { label: "No failure", focus: { variant: "a", weight_kind: "chance", kinds: [] }, rows: [] } };
-  const said = distribution(found, [{ label: "a", rows: [] }], { width: 800, move() {}, table: query => query }).textContent;
+  const share = approx => ({ exact: String(approx), approx, unit: null }), cell = { variant: "a", variant_key: "a", kinds: [], weight_kind: "chance", label: "No failure", share: share(0.75), table_query: "none" };
+  const series = [{ variant: "a", variant_key: "a", seed: null, weight_kind: "chance", runs: { used: 1, planned: 1 }, points: [], measured_weight: share(1), unmeasured_share: share(0), past: { share: share(0.75), unmeasured_weight: share(0), table_query: "all" } }];
+  const found = { distribution: { metric: "loss", label: "Loss", display: "number", curve: "above", unit: null, limit: null, past: { label: "Cases losing traffic" }, series }, limits: [], metrics: [{ distribution: "loss", label: "Loss" }], failure_kinds: [cell], participants: { label: "No failure", focus: { variant_key: "a", weight_kind: "chance", kinds: [] }, rows: [] } };
+  const said = distribution(found, [{ label: "a", variant_key: "a", rows: [] }], { width: 800, move() {}, table: query => query }).textContent;
   assert.ok(said.endsWith("Nothing failed in these cases"), said);
 });
 

@@ -283,17 +283,18 @@ def _lost_share(row: Observation) -> Object:
 def _planned(
     study: ScreenStudy, selection: Object, axis: str | None
 ) -> tuple[dict[_Key, list[_Row]], dict[str, tuple[_Key, Any]], dict[_Key, Any]]:
-    """The rows of each variant, the variant and the point of each row, and names.
+    """The rows of each variant, the variant and the point of each row, and addresses.
 
-    Without an axis a variant is all coordinates but the seed, named by its label.
+    Without an axis a variant is all coordinates but the seed, and its typed text is
+    the key.
     """
-    from ._screen_study import variant_label
+    from ._screen_study import _key as text_key
 
     groups: dict[_Key, list[_Row]] = {}
     keys, addresses = {}, {}
     for name, _, coordinates, variant, _ in study.selected_rows(selection, axis):
         plain = isinstance(variant, (str, bool, int, float, type(None)))
-        key = _typed(variant if plain else variant_label(variant))
+        key = _typed(variant if plain else text_key(variant))
         shared = study.shared(coordinates, axis)
         point = tuple((name, _typed(value)) for name, value in sorted(shared.items()))
         groups.setdefault(key, []).append(_Row(name, coordinates))
@@ -545,7 +546,7 @@ def _incomparable(
 def _other_run(
     other: ScreenStudy, metrics: Sequence[Object], variants: Any, steps: int
 ) -> Object:
-    """What another run says about the variants of this one, matched by name.
+    """What another run says about the variants of this one, matched by value.
 
     A run with one variant stands beside every variant.
     """
@@ -634,8 +635,8 @@ def variants_view(
     from ._screen_study import (
         StudyPoints,
         _key,
+        only_variant,
         screen_title,
-        variant_label,
     )
     from .views import _coordinate, decode_coordinate
 
@@ -697,6 +698,7 @@ def variants_view(
         for key, address in addresses.items()
     }
     load_comparison = apply_offers(study, offered, selection, axis, ())
+    names = study.variant_names(axis)
     variants, divided = [], []
     for key, rows in groups.items():
         value, address = key[1], addresses[key]
@@ -710,7 +712,7 @@ def variants_view(
                     and entry.study == selection.get("study", entry.study)
                 ):
                     observed[entry.weight_kind].append(entry)
-        narrowed = {**selection, "variants": [address]}
+        narrowed = only_variant(selection, address)
         found = (
             _sources(study, narrowed, next(iter(observed.values())), len(rows), sources)
             if len(observed) == 1
@@ -721,7 +723,8 @@ def variants_view(
         variants.append(
             {
                 "variant": _coordinate(value),
-                "label": variant_label(value),
+                "variant_key": _key(address),
+                "label": names[_key(address)],
                 "baseline": key == base,
                 # A record that could not be read has no identity, and no revision here.
                 "rows": [

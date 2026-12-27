@@ -80,6 +80,8 @@ def _coalesce_optics(parts: list[Object]) -> list[Object]:
 def _cost_runs(
     study: ScreenStudy, selection: Object, *, group_optics: bool = False
 ) -> Iterator[Object]:
+    from ._screen_study import only_variant
+
     axis = study.axis(selection.get("axis"))
     rows = {
         row.row: (row, variant, seed)
@@ -150,7 +152,7 @@ def _cost_runs(
             table_query={
                 "table": "cost",
                 "snapshot": study.snapshot,
-                "selection": {**selection, "variants": [variant], "coordinates": {}}
+                "selection": {**only_variant(selection, variant), "coordinates": {}}
                 if group_optics and study.is_baseline(variant)
                 else selection,
                 "filters": [{"key": "row", "op": "eq", "value": row.row}],
@@ -171,7 +173,7 @@ def cost_rows(study: ScreenStudy, selection: Object) -> Iterator[Object]:
 
 
 def cost_view(study: ScreenStudy, selection: Object, points: StudyPoints) -> Object:
-    from ._screen_study import _key, variant_label
+    from ._screen_study import _key
 
     metric = selection.get("cost_metric", "capex")
     if metric not in {"capex", "power"}:
@@ -198,7 +200,7 @@ def cost_view(study: ScreenStudy, selection: Object, points: StudyPoints) -> Obj
         middle.append(
             dict(
                 variant=lower["variant"],
-                variant_label=variant_label(lower["variant"]),
+                variant_key=_key(lower["variant"]),
                 total=Reading((low.value + high.value) / 2, low.unit).view(),
                 runs=runs_view(len(group), planned[_key(lower["variant"])]),
                 bounds=[

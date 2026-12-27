@@ -213,11 +213,12 @@ def losses_block(
     points: StudyPoints,
 ) -> Object | None:
     """The shares of draws of each variant, or None if the question has no draws."""
-    from ._screen_study import _key, variant_label
+    from ._screen_study import _key
     from ._view_summary import level_text
 
     significance = study.report.get("significance")
     planned = study.planned_runs(selection, axis)
+    called = study.variant_names(axis)
     variants: dict[str, Any] = {}
     rows: dict[str, list[tuple[Object, ScreenRow, Object]]] = defaultdict(list)
     for _, row, coordinates, variant, _ in study.selected_rows(
@@ -240,7 +241,7 @@ def losses_block(
     ] = defaultdict(list)
     for key, entries in rows.items():
         found = [facts for _, _, facts in entries]
-        line: Object = {"variant": variants[key], "label": variant_label(variants[key])}
+        line: Object = {"variant": variants[key], "label": called[key]}
         lines.append(line)
         off_seed = [
             {name: value for name, value in other.items() if name != "seed"}

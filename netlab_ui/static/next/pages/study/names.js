@@ -45,12 +45,15 @@ export function effectText({ normalization, estimate, text }, share) {
   return size && size < 0.005 ? `<0.01${unit}` : `${signed(value)}${share ? size.toFixed(2) : Number(size.toPrecision(3))}${unit}`;
 }
 
+/** The place of the variant that a part of an answer names by its key. Two variants can have one label. */
+export const placeOf = (variants, key) => variants.findIndex(one => one.variant_key === key);
+
 export const same = (a, b) => a.type === b.type && a.value === b.value;
 /** A value of a study variable as a text of an address, and back. */
 export const written = ({ type, value }) => `${type}:${value}`;
 export function readKey(said) {
-  const at = said.indexOf(":");
-  return { type: said.slice(0, at), value: said.slice(at + 1) };
+  const at = said.indexOf(":"), type = said.slice(0, at), value = said.slice(at + 1);
+  return { type, value: type === "bool" ? value === "true" : type === "null" ? null : value };
 }
 
 const hues = 8;

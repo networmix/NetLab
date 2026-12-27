@@ -5,7 +5,7 @@ import { metricName } from "../../metrics/metric.js";
 import { absent, quantityText, unitText } from "../../../quantity.js";
 import { curves } from "./curve.js";
 import { swatch } from "./marks.js";
-import { elementName, over } from "./names.js";
+import { elementName, over, placeOf } from "./names.js";
 import { text } from "./text.js";
 
 const words = text.cases;
@@ -20,11 +20,11 @@ export function readLimit(said, display) {
   return whole === undefined ? null : `${BigInt(whole + rest)}/${10n ** BigInt(rest.length + (display === "percent" ? 2 : 0))}`;
 }
 
-const focusOf = ([variant, weight_kind, kinds]) => ({ variant, weight_kind, kinds });
+const focusOf = ([variant_key, weight_kind, kinds]) => ({ variant_key, weight_kind, kinds });
 
 /**
  * What the page asks for. The address keeps a limit as [operator, exact value, unit], or as "none", and a kind of failure
- * as [variant, kind of weight, its rules].
+ * as [key of the variant, kind of weight, its rules].
  */
 export const asked = ({ metric, limit, kind }, { question, study }) => ({
   ...kind ? { focus: focusOf(JSON.parse(kind)) } : {},
@@ -42,7 +42,7 @@ export function stepsOf({ points, measured_weight: total }, curve) {
 export function distribution(found, variants, { width, move, table, every }) {
   const { distribution: shown, limits, metrics, failure_kinds: failures } = found;
   if (!shown?.series.length) return element("p", {}, found.message ?? words.none);
-  const { display, unit } = shown, limit = limits[shown.limit], at = one => variants.findIndex(each => each.label === one.variant_label);
+  const { display, unit } = shown, limit = limits[shown.limit], at = one => placeOf(variants, one.variant_key);
   const number = value => quantityText({ approx: value }, display), tick = value => `${Number((display === "percent" ? 100 * value : value).toPrecision(6)).toLocaleString("en-US")}${{ percent: "%", ratio: "×" }[display] ?? ""}`;
   const name = unitText(unit) || (display === "percent" ? "%" : display === "ratio" ? "×" : "");
   const pooled = shown.series.filter(one => one.seed === null), weights = [...new Set(pooled.map(one => one.weight_kind))];
@@ -69,11 +69,11 @@ export function distribution(found, variants, { width, move, table, every }) {
 
   const linked = (share, query, more = "") => element("a", { href: table(query) }, more + quantityText(share, "percent"));
 
-  const choose = one => move({ kind: JSON.stringify([one.variant, one.weight_kind, one.kinds]), objects: null });
+  const choose = one => move({ kind: JSON.stringify([one.variant_key, one.weight_kind, one.kinds]), objects: null });
 
   /** The elements that failed in the cases of one kind and one variant. */
   function inside({ focus, label, rows, message }) {
-    const same = failures.filter(one => one.weight_kind === focus.weight_kind && JSON.stringify(one.kinds) === JSON.stringify(focus.kinds)), id = one => JSON.stringify(one.variant);
+    const same = failures.filter(one => one.weight_kind === focus.weight_kind && JSON.stringify(one.kinds) === JSON.stringify(focus.kinds)), id = one => one.variant_key;
     const own = pooled.find(one => one.weight_kind === focus.weight_kind && id(one) === id(focus));
     const choice = same.length > 1 ? element("div", { class: "bar-line" }, segmented(text.variant, same.map(one => ({ id: id(one), label: variants[at(one)].label })), id(focus), next => choose(same.find(one => id(one) === next)))) : "";
     const shares = [[words.failed, null], [shown.past.label, row => linked(row.shares.past, row.table_query)], [metricName("sole"), row => quantityText(row.shares.alone, "percent")], [tip(element("span", { class: "metric-label" }, words.own), words.ownTip), row => quantityText(row.past_share, "percent")]];
@@ -88,7 +88,7 @@ export function distribution(found, variants, { width, move, table, every }) {
     const open = id => found.participants?.focus?.weight_kind === kind && key(found.participants.focus) === id;
     // A kind that a variant does not list has none of its cases, unless a value or a cause of some is not recorded.
     const share = (one, id) => {
-      const own = rows.filter(row => row.variant_label === one.variant_label), cell = own.find(row => key(row) === id);
+      const own = rows.filter(row => row.variant_key === one.variant_key), cell = own.find(row => key(row) === id);
       return cell ? linked(cell.share, cell.table_query) : absent(one.past.share) || one.past.unmeasured_weight.approx || own.some(row => !row.kinds) ? words.unknown : "0%";
     };
     const name = one => [swatch(at(one)), variants[at(one)].label, over(one.runs)];

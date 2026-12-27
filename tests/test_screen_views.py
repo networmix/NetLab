@@ -622,8 +622,8 @@ def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
     fields = {column["key"]: column for column in page["available_columns"]}
     assert not fields.keys() & {"seed", "variant", "lost"}
     assert fields["coordinate:seed"]["choices"] == [
-        {"value": 11, "rows": 2},
-        {"value": "11", "rows": 2},
+        {"value": 11, "typed": "11", "label": "11 (number)", "rows": 2},
+        {"value": "11", "typed": '"11"', "label": "11 (text)", "rows": 2},
     ]
     assert fields["coordinate:loss"]["label"] == "loss (axis)"
     assert not fields["scale"]["available"]

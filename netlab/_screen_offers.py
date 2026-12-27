@@ -211,7 +211,7 @@ def bottleneck_view(
     study: ScreenStudy, selection: Mapping[str, Any], axis: str | None
 ) -> Object | None:
     """Put the rows that one boundary holds together, by scale question."""
-    from ._screen_study import variant_label
+    from ._screen_study import _key
     from ._view_summary import bottleneck_lines, boundary_name, held_rows_text
 
     groups: dict[tuple[str, str], Object] = {}
@@ -224,7 +224,7 @@ def bottleneck_view(
             entry = {
                 "row": name,
                 "variant": variant,
-                "variant_label": variant_label(variant),
+                "variant_key": _key(variant),
                 "coordinates": coordinates,
                 **found,
                 "text": bottleneck_lines(found),

@@ -158,7 +158,7 @@ export function mount(host, app) {
     }
 
     function growth() {
-      const rest = variants.filter(one => !one.baseline), after = rest.find(one => one.label === answer.extra_capacity?.after_label) ?? rest[0];
+      const rest = variants.filter(one => !one.baseline), after = rest.find(one => one.variant_key === answer.extra_capacity?.after_key) ?? rest[0];
       return [limits(answer, link), added(answer, choiceOf(rest, after))];
     }
 
