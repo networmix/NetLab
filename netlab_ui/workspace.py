@@ -3392,17 +3392,18 @@ class Workspace:
         """Draw a draft, or a new model that has no file yet, in a reader that stays."""
         return self._read_draft(body, "drawing", {"row", "upto"}, inspection)
 
-    def preview_metrics(self, body: object, *, inspection: object = None) -> dict:
-        """Find the report questions and failures that fit every variant of a draft."""
-        return self._read_draft(body, "study_metrics", set(), inspection)
+    def preview_variants(self, body: object, *, inspection: object = None) -> dict:
+        """Expand the variants of a draft without building any of them."""
+        return self._read_draft(body, "draft_variants", set(), inspection)
 
     def preview_row(self, body: object, *, inspection: object = None) -> dict:
         """Build one row of a draft while nobody asks for anything else.
 
         The whole model gives the warnings and installed fabric optics of the row.
+        The selected row can also give its metric choices to a partial drawing.
         """
         return self._read_draft(
-            body, "validate_row", {"row"}, inspection, background=True
+            body, "validate_row", {"row", "metric_choices"}, inspection, background=True
         )
 
     def preview_file(self, body: object, *, inspection: object = None) -> dict:
@@ -3474,10 +3475,15 @@ class Workspace:
         named = isinstance(body, dict) and "id" in body
         needed = (_DRAFT if named else {"text"}) | required
         request = _body(body, needed, _AUXILIARY | options)
-        choices = {name: _text(request[name]) for name in required}
+        choices: dict[str, str | bool] = {name: _text(request[name]) for name in required}
         data = _source_bytes(request["text"])
         row, upto = request.get("row", 0), request.get("upto")
         _index(row)
+        if "metric_choices" in request:
+            metric_choices = request["metric_choices"]
+            if type(metric_choices) is not bool:
+                raise WorkspaceError("The metric_choices field must be true or false.")
+            choices["metric_choices"] = metric_choices
         if upto is not None:
             _index(upto)
         with self._reading(inspection, background=background) as stop:

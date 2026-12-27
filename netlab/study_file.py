@@ -941,6 +941,25 @@ def recipe_input_names(source: bytes, *, name: str = "recipe.yaml") -> tuple[str
     return tuple(names)
 
 
+def _study_axes(
+    doc: Document, root: dict
+) -> tuple[dict, dict, dict[str, _Axis], dict[str, _Path]]:
+    study = dict(_mapping(doc, ("study",), root.get("study", {})))
+    defaults = _variables(doc, ("vars",), root.get("vars", {}))
+    axes, owners = _axes(doc, study.pop("vars", {}), defaults)
+    return study, defaults, axes, owners
+
+
+def _study_variants(
+    name: str, axes: dict[str, _Axis]
+) -> Iterator[tuple[int, str, dict[str, Coordinate], tuple]]:
+    for number, choices in enumerate(product(*axes.values()), 1):
+        coordinates = {
+            axis: choice[0] for axis, choice in zip(axes, choices, strict=True)
+        }
+        yield number, f"{name}-{number}" if axes else name, coordinates, choices
+
+
 def read_study_file(
     path: Path,
     *,
@@ -1009,9 +1028,12 @@ def read_study_file(
     partial = _recipe_upto is not None and _recipe_upto < len(full_recipe)
     recipe = full_recipe[:_recipe_upto]
     _check_recipe(doc, path.stem, recipe, definitions)
-    study = _mapping(doc, ("study",), root.pop("study", {}))
-    defaults = _variables(doc, ("vars",), root.pop("vars", {})) if not plain else {}
-    axes, owners = _axes(doc, study.pop("vars", {}), defaults)
+    if plain:
+        study, defaults, axes, owners = {}, {}, {}, {}
+    else:
+        study, defaults, axes, owners = _study_axes(doc, root)
+        root.pop("study", None)
+        root.pop("vars", None)
     settings, options = _settings(
         doc, {} if _without_report else study, axes, full_recipe
     )
@@ -1040,16 +1062,13 @@ def read_study_file(
     )
 
     def rows() -> Iterator[ModelJob]:
-        for number, choices in enumerate(product(*axes.values()), 1):
-            coordinates = {}
+        for number, row, coordinates, choices in _study_variants(path.stem, axes):
             sources: dict[str, _Path] = {key: ("vars", key) for key in defaults}
             values = dict(defaults)
-            for name, (value, assigned, here) in zip(axes, choices, strict=True):
-                coordinates[name] = value
+            for _, assigned, here in choices:
                 values.update(assigned)
                 for key in assigned:
                     sources[key] = here if isinstance(here[-1], Index) else (*here, key)
-            row = f"{path.stem}-{number}" if axes else path.stem
             try:
                 if plain:
                     start, entries, written_paths = path, [], {}

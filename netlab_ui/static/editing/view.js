@@ -33,7 +33,6 @@ export function modelView(answer, draft) {
     demands: answer.demands.map(one => ({ name: one.address, from: one.sources, to: one.destinations, rate: one.rate })),
     domains: answer.domains.map(({ address, ...one }) => ({ name: address, ...one })),
     questions: answer.questions, failures: answer.failures, modeShares: new Map(Object.entries(answer.mode_shares ?? {})), warnings: answer.warnings,
-    studyMetrics: answer.study_metrics ?? [],
     selections: answer.selections ?? {}, attributes: answer.attributes ?? {},
     fabric: answer.fabric_optics,
     times: Object.fromEntries(Object.entries(answer.times).map(([field, one]) => [field, ours(one)])),

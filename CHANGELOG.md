@@ -321,9 +321,13 @@ and with `random_failures` over time.
   the order of the file. The form for deleting from several copies shows the lines of
   demands and failures affected by the selected scope. Beside a selection stands the
   number of elements that it takes.
-  After a change NetLab builds the first 40 rows of a study and the one that you look at,
-  and marks those that it refuses. See [Make a model of your
-  own](ui/README.md#make-a-model-of-your-own).
+  The editor lists study variants before building them. While it checks a draft it
+  shows elapsed time and dims the previous drawing. Run can be queued during the check
+  and canceled by pressing again, editing, or a check error. NetLab builds the first 40
+  rows of a study and the one that you look at, and marks those that it refuses. Metrics
+  offers readings and bindings from the full check of the displayed variant. Apply them
+  individually or together. Study compares its default readings when no metrics are set.
+  See [Make a model of your own](ui/README.md#make-a-model-of-your-own).
 - **Map from Census data**: the step `geography_from_census` has all its settings on the
   Model page. **Build the map** shows the step that it has reached and can be stopped, and
   later checks use the map until its settings change. This build has up to 600 seconds and
