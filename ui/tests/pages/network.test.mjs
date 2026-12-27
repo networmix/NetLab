@@ -5,7 +5,7 @@ import { indexModel, level } from "../../../netlab_ui/static/editing/levels.js";
 import { coloring, colorsOf, loadStep, systems } from "../../../netlab_ui/static/map/layers.js";
 import { aside, length, pointAt, trimmed } from "../../../netlab_ui/static/map/lines.js";
 import { drawnOf, objectOf } from "../../../netlab_ui/static/map/objects.js";
-import { networkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
+import { networkOf, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
 import { drawing } from "./netlab.mjs";
 
@@ -141,4 +141,10 @@ network:
   assert.equal(cable(groups[2]).gap, false);
   const partial = { ...view, cables: view.cables.filter(cable => cable.id !== "cd") };
   assert.ok(!placedCables(partial).some(group => group.a.name === "A"));
+});
+
+test("the map of a record names the cities and leaves the points on a road without a name", () => {
+  const { places } = recordNetworkOf({ names: ["metro", "junction"], nodes: [], wires: [], cables: [], units: {}, map_group_chord: 0, places: [[0, [40, -74], [40, -74], "Two--Rivers, NY"], [1, [41, -75], [41, -75], null]] });
+  const { items } = level(indexModel({ places, nodes: [], links: [], cables: [], holders: [], mapGroupChord: 0 }), []);
+  assert.deepEqual(items.map(item => [item.name, item.way]).sort(), [["Two–Rivers, NY", false], ["junction", true]]);
 });

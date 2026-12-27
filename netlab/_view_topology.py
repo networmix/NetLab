@@ -92,7 +92,7 @@ def record_drawing(topology: Topology, attributes: Attributes) -> dict:
     points = attributes.map_points(topology)
     places = []
     cables = []
-    for item in topology.physical.values():
+    for row, item in enumerate(topology.physical.values()):
         address = name(item.address)
         if item.ends is not None or item.segments:
             cables.append(
@@ -103,11 +103,13 @@ def record_drawing(topology: Topology, attributes: Attributes) -> dict:
                 )
             )
         else:
+            title = model.physical.effective_at("attrs.name", row)
             places.append(
                 (
                     address,
                     own_point(attributes.places, item.address),
                     points.get(item.address),
+                    title[0] if title and isinstance(title[0], str) else None,
                 )
             )
     return {

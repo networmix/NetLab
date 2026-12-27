@@ -13,6 +13,7 @@ import netlab_ui.workspace as workspace_module
 from netlab import ModelJob, read_run, run_jobs, write_plan
 from netlab.study_file import read_study_file
 from netlab_ui._changes import model_changes
+from netlab_ui._drawing import drawing
 from netlab_ui._inspection import _render
 from netlab_ui._project_files import digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
@@ -104,6 +105,23 @@ def test_the_views_of_a_record(workspace):
     assert failure["source"].keys() == {"id", "row"}
     moment = {**named, "view": "failure_moment", "at": "after"}
     assert workspace.screen_record(moment)["down"]["wires"] == [["one", "A", "B"]]
+
+
+def test_the_map_of_a_record_has_the_names_of_its_cities(tmp_path):
+    places = {
+        "metro-1": {"attrs": {"lat": 40, "lon": -74, "name": "Two--Rivers, NY"}},
+        "junction-1": {"attrs": {"lat": 41, "lon": -75}},
+        "metro-2": {"attrs": {"lat": 42, "lon": -76, "name": 5}},
+    }
+    names = {"metro-1": "Two--Rivers, NY", "junction-1": None, "metro-2": None}
+    model = _MODEL | {"physical": places}
+    drawn = drawing(build_model(model))["physical"]
+    assert {item["address"]: item["name"] for item in drawn} == names
+    job = ModelJob("r", model, tmp_path / "r.run.json")
+    assert run_jobs((job,))["r"].status == "completed"
+    with closing(open_workspace(tmp_path)) as workspace:
+        view = workspace.screen_record({"id": _file(workspace), "view": "record_map"})
+    assert {view["names"][row[0]]: row[3] for row in view["places"]} == names
 
 
 @pytest.mark.parametrize(

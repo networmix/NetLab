@@ -2371,8 +2371,8 @@ class RunExplorer:
 
         ``names`` holds the addresses referenced by the rows. Nodes give the
         name, place, own point, AS number and leaf flag. Wires give the link name,
-        its two endpoints, capacity and delay. Places give their name, own point
-        and map point. Cables give their name, endpoints and ordered segments.
+        its two endpoints, capacity and delay. Places give their name, own point,
+        map point and the text in ``attrs.name``. Cables give their name, endpoints and ordered segments.
         """
         from ._view_topology import record_drawing
 

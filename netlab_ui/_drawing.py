@@ -135,7 +135,8 @@ def drawing(model: Model, names: Mapping[str, str] | None = None) -> dict:
     for item in view["physical"]:
         row = stones[item["address"]]
         item["kind"] = _value(model.physical, "attrs.kind", row)
-        item["name"] = _value(model.physical, "attrs.name", row)
+        name = _value(model.physical, "attrs.name", row)
+        item["name"] = name if isinstance(name, str) else None
         partly = network.wires_partly_over(item["address"]) if item["wires"] else ()
         item["partly"] = [list(wire) for wire in partly]
         item["rated_capacity"] = (

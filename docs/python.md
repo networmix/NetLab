@@ -772,7 +772,8 @@ Pass a reference from one of these pages as `focus`. That of a wire has the link
 both of its ends.
 
 `record_map()` reads the whole saved network for drawing. Its node, wire, place and
-cable rows refer to addresses in `names` by index. For a page of links, use
+cable rows refer to addresses in `names` by index. A place row ends with the text of
+its `attrs.name`, such as the full name of a city, or `None`. For a page of links, use
 `record_links(query="DC1", offset=0)`. It gives the link identities, endpoints,
 capacities and display names, with counts for the matching links and the whole
 network.

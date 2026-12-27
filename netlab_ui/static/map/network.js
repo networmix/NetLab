@@ -33,7 +33,7 @@ export function recordNetworkOf({ names, nodes, wires, places, cables, units, ma
     (leaf ? leaves : holders).push({ id: name(id), place: name(place) ?? null, ...point(coords), asn });
   }
   return {
-    places: places.map(([id, coords, mapPoint]) => ({ id: name(id), ...point(coords), mapPoint })),
+    places: places.map(([id, coords, mapPoint, label]) => ({ id: name(id), ...point(coords), mapPoint, label: label?.replaceAll("--", "–") ?? null })),
     cables: cables.map(([id, ends, segments]) => ({ id: name(id), ends: ends.map(name), segments: segments.map(name) })),
     nodes: leaves, holders,
     links: wires.map(([id, a, b, capacity, delay]) => {
