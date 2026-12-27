@@ -3437,6 +3437,173 @@ def check_workbench(
     )
 
 
+KEYBOARD_MODEL = """\
+units: {rate: Gb/s, time: s, resolution: 0.0009765625}
+physical:
+  Paris: {attrs.lat: 48.86, attrs.lon: 2.35}
+  Madrid: {attrs.lat: 40.42, attrs.lon: -3.70}
+  Berlin: {attrs.lat: 52.52, attrs.lon: 13.40}
+network:
+  nodes: {P: {location: Paris}, M: {location: Madrid}, B: {location: Berlin}}
+  links:
+    pm: {ends: [P, M], capacity: 10}
+    pb: {ends: [P, B], capacity: 10}
+    mb: {ends: [M, B], capacity: 4}
+rules:
+  - {nodes: '**', set: {detection_time: 1, fib_update_time: 1, local_repair: false}}
+domains:
+  net: {nodes: '**', spf_delay: 10, forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  west: {source: P, destination: M, rate: 6}
+  east: {source: P, destination: B, rate: 5}
+failures:
+  one: {links: pm}
+  any: {links: '**', any: 1}
+questions:
+  placed: {type: placement, demands: '**', failures: any}
+  timed: {type: loss_over_time, demands: '**', failures: one, horizon: 60}
+"""
+
+
+def tab_to(page: Page, control: Locator, key: str = "Tab") -> None:
+    """Walk to a control as a person does. The focus is somewhere at every step."""
+    for _ in range(150):
+        page.keyboard.press(key)
+        if control.evaluate("node => node === document.activeElement"):
+            return
+    raise AssertionError(f"{key} does not reach {control}")
+
+
+def expect_focus_kept(page: Page) -> None:
+    expect(page.locator(":focus")).to_have_count(1)
+
+
+def walk_model(page: Page) -> None:
+    drawing = page.locator("svg.drawing:visible")
+    line = drawing.get_by_role("button", name="Madrid – Paris", exact=True)
+    card = page.locator("aside.side")
+    page.keyboard.press("Tab")
+    expect(button(page, "Skip to the map")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(drawing.locator("[data-key]:focus")).to_have_count(1)
+    line.focus()
+    page.keyboard.press("Enter")
+    expect(card).to_be_focused()
+    capacity = card.get_by_role("textbox", name="Capacity")
+    tab_to(page, capacity)
+    capacity.fill("8")
+    page.keyboard.press("Control+s")
+    expect(button(page, "Save")).to_be_disabled()
+    expect(capacity).to_be_focused()
+    tab_to(page, button(card, "Close"), "Shift+Tab")
+    page.keyboard.press("Escape")
+    expect(card).to_be_hidden()
+    expect(line).to_be_focused()
+
+    links = page.locator("[data-address='list/links']")
+    press(links)
+    expect(card).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(links).to_be_focused()
+
+    place = drawing.get_by_role("button", name=re.compile("^Berlin, "))
+    press(place)
+    expect(card).to_be_focused()
+    expect(button(page, "Run")).to_be_enabled()
+    press(button(card, re.compile("^Delete place")))
+    press(page.get_by_role("dialog").locator("button.danger"))
+    expect(place).to_have_count(0)
+    expect_focus_kept(page)
+    press(button(page, "Undo"))
+    expect(place).to_be_visible()
+    press(button(page, "Undo"))
+    # Another press must not reach the next button.
+    expect(button(page, "Undo")).to_be_disabled()
+    expect_focus_kept(page)
+    page.keyboard.press("Enter")
+    expect(button(page, "Undo")).to_be_disabled()
+    press(button(page, "Redo"))
+    expect(button(page, "Save")).to_be_disabled()
+
+    finder = page.get_by_placeholder(re.compile("^Find a city"))
+    finder.focus()
+    page.keyboard.type("Denver")
+    expect(page.get_by_role("button", name=re.compile("^Denver.*Add"))).to_be_visible()
+    page.keyboard.press("Enter")
+    expect(page.locator("form.new-place :focus")).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(finder).to_be_focused()
+
+    layers = button(page, "Layers")
+    press(layers)
+    menu = page.get_by_role("menu", name="Layers")
+    page.keyboard.press("ArrowDown")
+    expect(menu.get_by_role("radio", name="Link capacity")).to_be_checked()
+    expect(menu).to_be_visible()
+    page.keyboard.press("Tab")
+    expect(menu).to_be_hidden()
+    zoom = button(page, "Zoom in")
+    expect(zoom).to_be_focused()
+    for _ in range(6):
+        page.keyboard.press("Enter")
+    tab_to(page, place, "Shift+Tab")
+    outside = "node => node.closest('.viewport').getBoundingClientRect()"
+    frame, mark = place.evaluate(outside), place.bounding_box()
+    assert mark is not None
+    assert frame["left"] < mark["x"] < frame["right"], (frame, mark)
+    assert frame["top"] < mark["y"] < frame["bottom"], (frame, mark)
+
+
+def walk_results(page: Page) -> None:
+    title = page.get_by_role("heading", level=1)
+    row = page.get_by_role("main").get_by_role("link", name="M – P", exact=True)
+    expect(row).to_be_visible(timeout=JOB_WAIT)
+    expect_focus_kept(page)
+    # Tab goes on from the end of the page to its beginning.
+    tab_to(page, page.get_by_text("All answers", exact=True))
+    tab_to(page, page.locator("button[data-action=file]"))
+    tab_to(page, row)
+    page.keyboard.press("Enter")
+    expect(title).to_have_text("M – P fails")
+    expect(title).to_be_focused()
+    mark = page.locator(".case svg.drawing:visible g.mark").first
+    tab_to(page, mark)
+    page.keyboard.press("Enter")
+    expect(page.locator(".case .side :focus")).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(mark).to_be_focused()
+    expect(title).to_have_text("M – P fails")
+    part = button(page, "After convergence")
+    press(part)
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowLeft")
+    expect(title).to_have_text("M – P fails")
+    tab_to(page, link(page, "Next failure"), "Shift+Tab")
+    page.keyboard.press("Enter")
+    expect(title).not_to_have_text("M – P fails")
+    # The last failure has no next one, and the focus goes to what is beside.
+    expect(link(page, "Previous failure")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(row).to_be_focused()
+
+    tab_to(page, link(page, "Tables"), "Shift+Tab")
+    page.keyboard.press("Enter")
+    expect(title).to_have_text("Tables")
+    expect(title).to_be_focused()
+    value = page.get_by_role("textbox", name="Filter value")
+    tab_to(page, value)
+    page.keyboard.type("1")
+    page.keyboard.press("Enter")
+    press(button(page, re.compile("^Remove filter")))
+    expect_focus_kept(page)
+    export = button(page, "CSV")
+    with page.expect_download():
+        press(export)
+    expect(export).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(link(page, "Tables")).to_be_focused()
+
+
 def check_keyboard(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -3498,6 +3665,36 @@ def check_keyboard(
             press(button(page, "Undo"))
             expect(button(page, "Save")).to_be_disabled()
     print("PASS Files, Help and a structural edit work from the keyboard", flush=True)
+
+    walked = root / "keyboard-walk"
+    walked.mkdir()
+    source = walked / "walk.yaml"
+    source.write_text(KEYBOARD_MODEL, encoding="utf-8")
+    with workspace(browser, entrypoint, root / "keyboard-walk-ui", source) as page:
+        expect(page.locator("svg.drawing:visible [data-key]").first).to_be_visible()
+        walk_model(page)
+        press(button(page, "Run"))
+        walk_results(page)
+        # The mouse opens the same card and moves no focus.
+        page.get_by_role("link", name="Model", exact=True).click()
+        page.locator("[data-address='failures/one']").click()
+        expect(page.locator("aside.side")).to_be_visible()
+        expect(page.locator("aside.side")).not_to_be_focused()
+        page.go_back()
+        title = page.get_by_role("heading", level=1)
+        page.get_by_role("main").get_by_role("link", name="M – P", exact=True).click()
+        expect(title).to_have_text("M – P fails")
+        # A card that the mouse has opened leads nowhere back, and a link pressed with it leaves the arrow keys alone.
+        tab_to(page, page.locator(".case svg.drawing:visible g.mark").first)
+        links = page.get_by_role("navigation", name="Parts of the case")
+        link(links, "Links").click()
+        page.keyboard.press("ArrowRight")
+        expect(title).not_to_have_text("M – P fails")
+        expect(link(links, "Links")).to_be_focused()
+        page.mouse.click(700, 100)
+        page.keyboard.press("ArrowLeft")
+        expect(title).to_have_text("M – P fails")
+    print("PASS the focus stays with a person who has no mouse", flush=True)
 
 
 def check_draft_recovery(
