@@ -853,7 +853,7 @@ def _check_requested_outputs(record: Run, report: StudyReport) -> None:
             missing.append("time output delivery")
         instants = {read_fraction(at) for at in found.tables_at} if found else set()
         missing.extend(
-            f"forwarding table at {fraction_text(at) if type(at) in (Fraction, int) else at}"
+            f"forwarding table at {fraction_text(at) if isinstance(at, (Fraction, int)) else at}"
             for at in time.tables_at
             if read_fraction(at) not in instants
         )
