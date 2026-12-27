@@ -5,6 +5,7 @@ import pickle
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from copy import deepcopy
 from csv import DictReader
 from dataclasses import replace
 from hashlib import sha256
@@ -27,8 +28,10 @@ from netlab import (
     run_jobs,
     write_plan,
 )
+from netlab import jobs as job_runner
 from netlab.cli import main
 from netlab.jobs import _publish, _run_job
+from netlab.plan import _remember_model
 from netlab.study_file import read_study_file
 from netlab_ui import _inspection, server
 from netlab_ui import workspace as workspace_module
@@ -38,6 +41,38 @@ from tests.test_screen_request import WRONG
 from tests.test_screen_views import MODEL, STATIC, publish_study
 from ui.tests.test_server import HOST, ORIGIN, TOKEN, post
 from ui.tests.test_workspace import _finished, wait_for_screen_rows
+
+
+def publish_plan_with_identical_solves(jobs, report, monkeypatch):
+    def publish_identical_solves(
+        ready, _processes, builds, _plan, preparation, *, publish, **_options
+    ):
+        assert not builds and preparation is not None
+        first = ready[0]
+        solved = _run_job(first)
+        assert solved["status"] == "completed", solved["issues"]
+        for job in ready:
+            assert job._inputs == first._inputs
+            assert (
+                replace(
+                    job,
+                    row=first.row,
+                    output=first.output,
+                    coordinates=first.coordinates,
+                )
+                == first
+            )
+            record = deepcopy(solved)
+            record["row"] = job.row
+            record["coordinates"] = dict(job.coordinates)
+            model = record["provenance"]["model"]
+            _remember_model(preparation, job, dict(model))
+            publish(job, record)
+
+    # Give each plan row its own receipt from the same model answers.
+    with monkeypatch.context() as prepare:
+        prepare.setattr(job_runner, "_execute_jobs", publish_identical_solves)
+        return run_jobs(jobs, report=report)
 
 
 def row_counts(variant):
@@ -834,7 +869,9 @@ def test_studies_with_different_reports_finish_in_alternating_tabs(
             for number in (1, 2)
         ]
         plan = folder / "study.plan.json"
-        write_plan(plan, run_jobs(jobs, report=report).study)
+        write_plan(
+            plan, publish_plan_with_identical_solves(jobs, report, monkeypatch).study
+        )
         plans.append(str(plan.relative_to(tmp_path)))
 
     release = Event()
@@ -1204,7 +1241,8 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
         )
         for name in (f"design-{i:02}" for i in range(20))
     ]
-    batch = run_jobs(jobs, report=report, processes=2)
+
+    batch = publish_plan_with_identical_solves(jobs, report, monkeypatch)
     assert all(batch[job.row].status == "completed" for job in jobs)
     plan = tmp_path / "batch.plan.json"
     write_plan(plan, batch.study)

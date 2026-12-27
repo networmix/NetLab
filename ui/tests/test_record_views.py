@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
@@ -13,6 +14,7 @@ from netlab_model import build_model, read_model, view_digest, write_model
 
 import netlab_ui.workspace as workspace_module
 from netlab import ModelJob, read_run, run_jobs, write_plan
+from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
 from netlab_ui._changes import model_changes
 from netlab_ui._drawing import drawing
@@ -598,7 +600,9 @@ def test_case_launch_names_changes_to_the_rest_of_a_study(tmp_path):
     path = tmp_path / "study.yaml"
     path.write_text(original)
     study = read_study_file(path, output_dir=tmp_path, inputs=(path,))
-    run_jobs(tuple(study.jobs), inputs=(path,))
+    for row in study.jobs:
+        job = replace(row, workers=1)
+        assert _publish(job, _run_job(job)).status == "completed"
     with closing(open_workspace(tmp_path)) as workspace:
         files = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
         source = workspace.source({"id": files[path.name]})

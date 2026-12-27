@@ -27,10 +27,8 @@ def cache_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(_screen_cache, "_cache_root", lambda: tmp_path / "cache")
 
 
-@pytest.fixture
-def project(tmp_path):
+def make_project(root):
     """Two runs in folders of their own, the second in other units, and one record."""
-    root = tmp_path / "project"
     root.mkdir()
     for name, options in (("first", {}), ("second", {"unit": "Mb/s", "scale": 1000})):
         jobs, batch = linked_study(root / name, rates=(10,), **options)
@@ -38,6 +36,19 @@ def project(tmp_path):
     (root / "alone").mkdir()
     copied = root / "alone" / "copy.run.json"
     copied.write_bytes(jobs[0].output.read_bytes())
+
+
+@pytest.fixture(scope="module")
+def prepared_project(tmp_path_factory):
+    root = tmp_path_factory.mktemp("study-project") / "project"
+    make_project(root)
+    return root
+
+
+@pytest.fixture
+def project(tmp_path, prepared_project):
+    root = tmp_path / "project"
+    copytree(prepared_project, root)
     workspace = open_workspace(root)
     try:
         yield root, workspace
@@ -407,21 +418,24 @@ def test_a_changed_record_of_the_other_run_is_read_again(project):
     assert wide["other"] == {"type": "str", "value": "wide"} and wide["reason"]
 
 
-def test_a_copied_project_reads_both_runs_from_the_copy(project, tmp_path):
-    root, _ = project
+def test_a_copied_project_reads_both_runs_from_the_copy(prepared_project, tmp_path):
+    root = prepared_project
     copy = tmp_path / "copy"
     copytree(root, copy)
-    # The plan names the places of the first project, which has other files by now.
-    for record in root.glob("*/*.run.json"):
-        record.write_bytes(b"{}")
+    originals = {record: record.read_bytes() for record in root.glob("*/*.run.json")}
     workspace = open_workspace(copy)
     try:
+        # Refuse the absolute paths in the copied plans.
+        for record in originals:
+            record.write_bytes(b"{}")
         files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
         workspace.open_file({"id": files["first/study.plan.json"]})
         reply = ready(workspace, {"other": files["second/study.plan.json"]})
         assert reply["progress"]["ready"] == reply["other"]["progress"]["ready"] == 2
         assert all("difference" in one for one in area(reply["other"]))
     finally:
+        for record, data in originals.items():
+            record.write_bytes(data)
         workspace.close()
 
 
