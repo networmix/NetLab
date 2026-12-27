@@ -146,6 +146,16 @@ class StudyPlan:
         """The ``content_sha256`` of each published record, by row name."""
         return self._study_plan_document["receipts"].copy()
 
+    def model_text(self, row: str | None = None) -> str | None:
+        """Return the exact authored study text, for a row or a single-source plan."""
+        sources = self._study_plan_document["source_texts"]
+        if row is None:
+            return sources[0]["text"] if len(sources) == 1 else None
+        job = self._jobs[self._positions[row]]
+        if job._study_text is None:
+            return None
+        return job._study_text.decode("utf-8")
+
     @property
     def publications(self) -> tuple[Path, ...]:
         """The paths of the records, in row order."""
@@ -736,7 +746,9 @@ def _prepare_study(
             binding.require(Path(cast(str, fact["path"])))
         try:
             submitted_record = _job_record(authored, job, binding.base)
-            submitted_job = _read_job(submitted_record, binding)
+            submitted_job = replace(
+                _read_job(submitted_record, binding), _study_text=authored._study_text
+            )
             _authorize(submitted_job, _file_facts(files), binding)
         except _AccessError:
             raise
@@ -830,6 +842,7 @@ def _finish_study(
     jobs = []
     originals = {}
     destinations = []
+    sources = {}
     for job, stored, submitted in zip(
         effective, preparation.rows.values(), preparation.submitted, strict=True
     ):
@@ -841,6 +854,17 @@ def _finish_study(
         assert binding is not None
         if row["job"] is not None:
             originals.update(_authorize(submitted, row["files"], binding))
+        if submitted._study is not None:
+            fact = submitted._study_fact()
+            key = fact["path"], fact["sha256"]
+            source = submitted._study_text
+            archived = sources.get(key)
+            if archived is None and source is not None and _digest(source) == key[1]:
+                sources[key] = (source, {**fact, "text": source.decode("utf-8")})
+            elif archived is None or archived[0] != source:
+                raise ValueError(
+                    f"{fact['path']}: missing or changed study source text"
+                )
         if published and submitted.recipe and job.build_steps:
             row["steps"] = {
                 "trace": _input(job.build_steps, "prepared build steps"),
@@ -861,6 +885,7 @@ def _finish_study(
             "report": preparation.report,
             "rows": rows,
             "receipts": _receipts(dict(receipts), names),
+            "source_texts": [entry for _, entry in sources.values()],
         },
         tuple(jobs),
         originals,
@@ -1042,22 +1067,37 @@ def _read_plan(
             raise ValueError(
                 "plan SHA-256 does not match the independently supplied digest"
             )
-        data = _object(
+        data = _mapping(
             json.loads(
                 raw.decode("utf-8"),
                 object_pairs_hook=_json_object,
                 parse_float=_json_float,
                 parse_constant=_json_float,
-            ),
-            ("schema", "report", "rows", "receipts"),
-        )
-        if data["schema"] != _SCHEMA:
-            raise ValueError(
-                f"Expected {_SCHEMA}, got {data['schema']!r}. Rerun the study to write a new plan."
             )
+        )
+        if data.get("schema") != _SCHEMA:
+            raise ValueError(
+                f"Expected {_SCHEMA}, got {data.get('schema')!r}. Rerun the study to write a new plan."
+            )
+        _object(data, ("schema", "report", "rows", "receipts", "source_texts"))
         jobs = []
         unavailable = []
         originals = {}
+        sources = {}
+        for raw_source in _array(data["source_texts"]):
+            fact = _object(raw_source, ("kind", "path", "sha256", "text"))
+            key = _text(fact["path"]), _text(fact["sha256"])
+            text = fact["text"]
+            source = text.encode("utf-8") if isinstance(text, str) else None
+            if (
+                fact["kind"] != "study"
+                or key in sources
+                or source is None
+                or _digest(source) != key[1]
+            ):
+                raise ValueError("invalid or duplicate study source text")
+            sources[key] = source
+        used_sources = set()
         source_cache: dict[tuple[Path, bool], bytes] = {}
         default_limit = _default_model_limit()
         for value in _array(data["rows"]):
@@ -1077,6 +1117,14 @@ def _read_plan(
             )
             job = _read_job(row["job"], binding)
             if job._study is not None:
+                fact = job._study_fact()
+                key = fact["path"], fact["sha256"]
+                if key not in sources or fact not in files:
+                    raise ValueError(
+                        f"{fact['path']}: the row lacks its archived study source"
+                    )
+                used_sources.add(key)
+                job = replace(job, _study_text=sources[key])
                 settings = job._study["settings"]
                 if not _same_typed(
                     {k: data["report"].get(k) for k in settings}, settings
@@ -1131,6 +1179,8 @@ def _read_plan(
             elif effective is not None and job.build_steps:
                 _check_build_steps(job.build_steps, model_digest=effective["sha256"])
             jobs.append(job)
+        if used_sources != sources.keys():
+            raise ValueError("the plan has study text that belongs to no row")
         _receipts(data["receipts"], tuple(job.row for job in jobs))
         report = _read_report(data["report"])
         _planned_report(

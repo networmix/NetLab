@@ -1249,6 +1249,58 @@ class Workspace:
             "truncated": truncated or len(results) > MAX_INVENTORY,
         }
 
+    def model_differences(self, body: object) -> dict:
+        """Name the written differences of the selected saved calculations."""
+        request = _body(body, {"ids"})
+        ids = request["ids"]
+        if not isinstance(ids, list) or len(ids) > MAX_INVENTORY:
+            raise WorkspaceError("Choose saved runs from the results list.")
+        with self._changed:
+            project = self._project
+            selected = {self._entry(key, "run", "plan"): _text(key) for key in ids}
+            available, _ = self._results()
+            reads = []
+            for entry, record in available:
+                if entry not in selected:
+                    continue
+                saved = self._saved_result(entry, record)
+                if saved is None or not saved[1]["model"]:
+                    continue
+                name = tuple(saved[1]["model"].split("/"))
+                if not all(map(simple_name, name)):
+                    continue
+                if self._single is not None and not any(
+                    item.relative == name for item in self._entry_ids
+                ):
+                    continue
+                with suppress(OSError, WorkspaceError):
+                    source = self._artifact(project, name)
+                    result = self._artifact(
+                        project, entry.relative, parent=entry.parent
+                    )
+                    reads.append(
+                        (
+                            selected[entry],
+                            entry.kind,
+                            result,
+                            source,
+                            saved[1]["model_sha256"],
+                        )
+                    )
+        if not reads:
+            return {"differences": {}}
+        found = inspect(
+            "model_differences",
+            tuple(reads),
+            closing=self._closing,
+            readers=self._screen_readers,
+            seconds=SCREEN_SECONDS,
+        )
+        with self._changed:
+            if project is not self._project:
+                raise _unknown("file")
+        return found
+
     def _saved_result(self, entry: _Entry, record: Relative) -> tuple[int, dict] | None:
         from netlab import RecordError, read_header
 
@@ -2654,7 +2706,7 @@ class Workspace:
 
     def screen_inputs(self, body: object) -> dict:
         """Check today's files against the inputs named by a run or study plan."""
-        request = _body(body, {"id"}, {"revision", "compare"})
+        request = _body(body, {"id"}, {"revision", "compare", "restore"})
         expected = (
             _text(request["revision"], limit=128) if "revision" in request else None
         )
@@ -2670,10 +2722,36 @@ class Workspace:
             entry = self._entry(request["id"], "run", "plan")
             artifact = self._artifact(project, entry.relative, parent=entry.parent)
             plan = self._screen_plan
+        if "restore" in request:
+            if (
+                request["restore"] is not True
+                or compare is not None
+                or expected is None
+            ):
+                raise WorkspaceError("Choose the revision whose model text to restore.")
+            version, original, source, facts = self._archived_model(
+                project, artifact, entry.kind, expected
+            )
+            if original is None:
+                raise WorkspaceError("The original model text is unavailable.")
+            with self._changed:
+                self._check_artifact(project, artifact)
+                header = self._record_header(project, artifact.path, source, facts)
+            changes = self._input_changes(project, artifact, facts)
+            return {
+                "revision": version,
+                "text": original,
+                "source": header,
+                "changed_inputs": [
+                    change
+                    for change in changes
+                    if header is None or change["name"] != header["name"]
+                ],
+            }
         if entry.kind == "plan":
             if compare is not None:
                 raise WorkspaceError(
-                    "The plan has input revisions without source text."
+                    "Use the archived model text to compare this study."
                 )
             if plan is None or plan["artifact"] != artifact:
                 answer = inspect(
@@ -2724,6 +2802,53 @@ class Workspace:
             **reply,
             "diff": _input_diff(embedded["text"], current.decode("utf-8"), "On disk"),
         }
+
+    def _archived_model(
+        self, project: ProjectFiles, artifact: Artifact, kind: str, expected: str
+    ) -> tuple[str, str | None, dict | None, list[dict]]:
+        if kind == "plan":
+            found = self._plan_source_text(artifact)
+            revision, facts = found["revision"], found["input_files"]
+            _check_record_revision(expected, revision)
+            return revision, found["text"], self._plan_source(facts), facts
+        with self._run_reader(project, artifact.relative, artifact.parent) as (
+            session,
+            stop,
+        ):
+            summary = session.summary
+            revision = summary["content_sha256"]
+            _check_record_revision(expected, revision)
+            source = summary["source"]
+            facts = ([source] if source else []) + summary["identity"]["inputs"]
+            found = session.reader.case({"view": "archived_model"}, cancel=stop.is_set)
+        original = found["text"]
+        if original is None and source is not None and source["kind"] == "study":
+            # A row reads the text from the plan that has its publication receipt.
+            with self._changed:
+                relative = (*artifact.relative[:-1], "plan.json")
+                try:
+                    plan = self._artifact(project, relative)
+                except WorkspaceError:
+                    return revision, None, source, facts
+            original = self._plan_source_text(plan, found["row"], revision)["text"]
+            if (
+                original is not None
+                and f"sha256:{digest(original.encode('utf-8'))}" != source["sha256"]
+            ):
+                original = None
+        return revision, original, source, facts
+
+    def _plan_source_text(
+        self, artifact: Artifact, row: str | None = None, receipt: str | None = None
+    ) -> dict:
+        return inspect(
+            "plan_source",
+            artifact,
+            row,
+            receipt,
+            closing=self._closing,
+            readers=self._screen_readers,
+        )
 
     def _record_input_source(
         self,

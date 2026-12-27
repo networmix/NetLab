@@ -24,6 +24,7 @@ from ._recovery import (
     RoutingChange,
 )
 from ._run_course import ConvergencePeriod, DirectionPeak, TrafficPeriod
+from ._source_changes import model_text_changes
 from ._view_summary import answer_readings
 from .artifacts import _capture_installation
 from .metrics.model import StaticStudy
@@ -166,6 +167,7 @@ __all__ = [
     "measure",
     "preview",
     "read_header",
+    "model_text_changes",
     "read_plan",
     "read_run",
     "read_study",

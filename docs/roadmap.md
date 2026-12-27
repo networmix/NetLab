@@ -71,14 +71,6 @@ These items are not scheduled. Each entry says what the item is and why it waits
   `units.resolution` does the same. The variants of one study have no such note beside
   their ratio or difference. Only the draws and the price of the added capacity say it.
 
-- **Keep the text of a study's file in its plan.** A plan and its records hold only the
-  digest of the study file and the effective model of each row. With the text the workspace
-  could offer two things that a run of one model already allows. A button "Use the model of
-  this run" would put the file back as it was, with Undo. The lists of saved runs would name
-  each run by what differs from the file as it is now, for example "mix: Links fail whole",
-  where today only the runs of the present file say so. It waits because it changes the
-  format of the plan. It also needs a limit for the size of the text.
-
 - **Resume a recipe after an edit.** Build the whole recipe the first time. Between edits, let NetLab
   keep the model, step records and declaration origins through the last unchanged step in memory.
   Resume [preview](../netlab/pipeline.py) with `netlab_topogen.run` (`NetLab-TopoGen:RECIPE-RUN`).
