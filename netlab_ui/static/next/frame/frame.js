@@ -20,6 +20,7 @@ export async function openFrame(root, { transport, files, pages }) {
   const header = element("header", { class: "top" }), host = element("main", { class: "pages" });
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))]);
+  let styled = null;  // The style of the page on the screen.
   const last = {};  // The address that a section showed last, so that its tab returns to it.
   const stage = createStage(request, staged);
   let followed = null, loading = false;
@@ -85,14 +86,18 @@ export async function openFrame(root, { transport, files, pages }) {
     notice.hidden = false;
   }
 
+  /** The style of a page counts only while the page is shown, because pages use the same names for different things. */
+  function counts(style, on) { if (style?.sheet) style.sheet.disabled = !on; }
+
   async function load(id) {
     const { mount } = await import(new URL(`${id}/page.js`, folder).href);
     const style = element("link", { rel: "stylesheet", href: new URL(`${id}/page.css`, folder).href });
     // A page measures its room when it draws, so its style comes first.
     await new Promise(done => { style.onload = style.onerror = done; document.head.append(style); });
+    counts(style, false);
     const node = element("section", { class: `page ${id}`, hidden: "" });
     host.append(node);
-    return { node, ...mount(node, app) };
+    return { node, style, ...mount(node, app) };
   }
 
   /** What the page shows has changed: another file is being read, has been read, or could not be. */
@@ -133,6 +138,11 @@ export async function openFrame(root, { transport, files, pages }) {
       const done = await stage.show(target, async visit => {
         const made = await visit(open.get(next.id));
         for (const node of host.children) node.hidden = node !== made.node;
+        if (styled !== made.style) {
+          counts(made.style, true);
+          counts(styled, false);
+          styled = made.style;
+        }
         // Without a file in the address there is nothing to read first, and the page may wait for a run.
         if (!said.state.record && !said.state.file) visit.opened();
         const refused = await visit(made.show(said.state, visit, { again }));

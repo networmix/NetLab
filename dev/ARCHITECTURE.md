@@ -365,7 +365,7 @@ is worth having without a screen comes from NetLab and is not computed there.
 | File | Content |
 | --- | --- |
 | `page.js` | exports `mount(host, app)` |
-| `page.css` | its style, with the sizes and colors of `style/base.css` |
+| `page.css` | its style, with the sizes and colors of `style/base.css`. It counts only while the page is shown |
 | `text.js` | its words: names, values and questions, one sentence at most |
 | `help.txt` | its topics of Help, one with the id of the page |
 

@@ -2545,9 +2545,34 @@ def check_model_actions(
             address="/next#/model?file=names.yaml&left=none&select=node:a",
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
+            page_styles(page)
             model_names(page, project / "names.yaml")
             model_history(page, project / "steps.yaml")
     print("PASS actions of the model page at 1280 and 390 px", flush=True)
+
+
+def page_styles(page: Page) -> None:
+    """Another page leaves the look of the model page as it was."""
+
+    def boxes() -> object:
+        names = [".bar", ".views", ".finder", ".drawing-host", ".side", ".side input"]
+        return page.evaluate(
+            "names => names.map(name => {"
+            " const { x, y, width, height } ="
+            " document.querySelector(`.model ${name}`).getBoundingClientRect();"
+            " return [name, x, y, width, height]; })",
+            names,
+        )
+
+    model = page.evaluate("location.hash")
+    expect(page.locator(".side input").first).to_be_visible()
+    before = boxes()
+    for other in ("results", "case", "study", "tables"):
+        page.evaluate(f"location.hash = '#/{other}'")
+        expect(page.locator(f"main .page.{other}, .page.{other}").first).to_be_visible()
+    page.evaluate("hash => { location.hash = hash; }", model)
+    expect(page.locator(".model .side input").first).to_be_visible()
+    assert boxes() == before
 
 
 def model_names(page: Page, file: Path) -> None:
