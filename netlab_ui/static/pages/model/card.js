@@ -1,5 +1,6 @@
 // The panel of what is selected on the drawing: a place, a node, a family, links or cables.
 import { tupleKey } from "../../identity.js";
+import { drawingAddress } from "../../map/path.js";
 import { button, choose, element, field, input, keepFocus, select } from "../../frame/controls.js";
 import { copyOf, separate } from "../../editing/copies.js";
 import { changes } from "../../editing/changes.js";
@@ -54,8 +55,8 @@ export function createCard(desk) {
   /** The record that a mark stands for, or null: a member of a family has none of its own, nor has what a step made. */
   function recordOf(item) {
     if (item.kind === "place") { const one = desk.view.places.find(({ id }) => id === item.placeId); return one?.own && !one.label ? one.path : null; }
-    if (/\]$/.test(item.path.at(-1))) return null;
-    const id = item.path.filter(step => step[0] !== ">").join("/"), paths = new Set(item.nodes.map(node => tupleKey(node.path)));
+    if (/\]$/.test(item.path.at(-1).name)) return null;
+    const id = drawingAddress(item.path, "node"), paths = new Set(item.nodes.map(node => tupleKey(node.path)));
     const path = desk.view.holders.find(one => one.id === id)?.path ?? (paths.size === 1 && !item.nodes.some(node => node.id.startsWith(`${id}/`)) ? item.nodes[0].path : null);
     return path && ["network", "blueprints"].includes(path[0]) && path.at(-2) === "nodes" ? path : null;
   }
@@ -89,7 +90,7 @@ export function createCard(desk) {
 
   function removeItem(item) {
     const own = item.kind === "place" ? desk.view.places.find(({ id }) => id === item.placeId) : null;
-    const holder = item.kind === "place" ? null : desk.view.holders.find(({ id }) => id === item.path.filter(step => step[0] !== ">").join("/"));
+    const holder = item.kind === "place" ? null : desk.view.holders.find(({ id }) => id === drawingAddress(item.path, "node"));
     if (item.kind === "place") {
       if (!own?.own) return lineButton(own);
       // The nodes of a place go with it only when their records describe no node of another place.

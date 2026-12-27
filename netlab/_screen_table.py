@@ -12,7 +12,6 @@ from hashlib import sha256
 from io import StringIO
 from statistics import median
 from typing import Any
-from urllib.parse import unquote
 
 from ._screen_data import (
     DISPLAY,
@@ -26,9 +25,11 @@ from ._screen_data import (
 )
 from ._screen_groups import (
     caption,
+    cause_address,
     cause_label,
     combination_groups,
     combinations,
+    distinct_labels,
 )
 from ._screen_study import (
     OPERATORS,
@@ -369,15 +370,17 @@ def _group_labels(rows: Sequence[Object], facts: Object) -> dict[str, str]:
         if counts[label] == 1 or key not in facts:
             continue
         members = facts[key]["members"]
-        links = {
-            element["link"]
-            for member in members.values()
-            if isinstance(element := member["cause"]["element"], dict)
-            and "link" in element
-        }
-        if len(links) == 1:
-            labels[key] = f"{label} · {unquote(next(iter(links)))}"
-    return labels
+        addresses = set()
+        for member in members.values():
+            cause = member["cause"]
+            element = cause["element"]
+            addresses.add(
+                element["link"]
+                if isinstance(element, dict) and "link" in element
+                else cause_address(cause)
+            )
+        labels[key] = f"{label} · {', '.join(sorted(addresses))}"
+    return distinct_labels(dict(sorted(labels.items())))
 
 
 def _label_group_filters(filters: Sequence[Object], names: Mapping[str, str]) -> None:
@@ -392,12 +395,16 @@ def _label_group_filters(filters: Sequence[Object], names: Mapping[str, str]) ->
                 item["text"] = _operator_text(item["op"], names[value])
             elif item["op"] == "contains":
                 exact = [
-                    label
-                    for label in names.values()
+                    key
+                    for key, label in names.items()
                     if label.casefold() == value.casefold()
                 ]
                 if len(exact) == 1:
-                    item.update(op="eq", value=exact[0])
+                    item.update(
+                        op="eq",
+                        value=exact[0],
+                        text=_operator_text("eq", names[exact[0]]),
+                    )
 
 
 def _names_group(expression: Mapping[str, Any], key: str, label: str) -> bool:
@@ -799,9 +806,7 @@ def _utilization_evidence(row: Object, multiple_runs: bool) -> str:
     case = f"Case {row['case']}"
     if multiple_runs:
         case = f"{row['row']} · {case}"
-    direction = (
-        f"{unquote(row['link'])} · {unquote(row['from'])} → {unquote(row['to'])}"
-    )
+    direction = f"{row['link']} · {row['from']} → {row['to']}"
     amount = (
         f"{_number(load.value)} of {_number(capacity.value)} {_unit_text(load.unit)}"
     )
@@ -1059,10 +1064,16 @@ def _aggregate(
     pivot_keys = {
         key: _key([metric.key, category]) for key, category in categories.items()
     }
+    pivot_labels = distinct_labels(
+        {
+            key: f"{metric.label} · {labels.get(key) or variant_label(category)}"
+            for key, category in categories.items()
+        }
+    )
     pivot_columns = [
         Column(
             pivot_keys[key],
-            f"{metric.label} · {labels.get(key) or variant_label(category)}",
+            pivot_labels[key],
             "metric",
             metric.aggregate,
             metric.display or DISPLAY.get(metric.key, "number"),
@@ -1154,7 +1165,7 @@ def _csv(
             extra.append("evidence")
         headings.extend([heading + suffix, *(f"{heading} {label}" for label in extra)])
         layout.append((column, extra))
-    writer.writerow(headings)
+    writer.writerow(distinct_labels(dict(enumerate(headings))).values())
     for row in rows:
         values = []
         for column, extra in layout:

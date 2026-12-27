@@ -39,28 +39,24 @@ def link_ends(model: Model) -> Ends:
     return ends
 
 
-def link_name(link: str) -> str:
-    """Shorten a generated link address, which repeats its ends in escaped form."""
-    return link.rsplit("/", 1)[-1] if "%" in link else link
-
-
 def _cause_name(cause: Mapping, ends: Ends) -> str:
-    """Name what failed. An escaped link address gives way to the link's ends."""
+    """Name what failed using its recorded address."""
     element = cause["element"]
     name = str(element_name(element)[1])
     if "link" in element:
         pairs = ends.get(name, ())
         pair = element.get("ends") or (pairs[0] if len(pairs) == 1 else None)
-        short = link_name(name)
         if "from" in element:
             sender, receiver = element["from"], element.get("to")
             if receiver is None and pair is not None:
                 receiver = pair[1] if pair[0] == sender else pair[0]
-            name = f"{short} · from {sender}"
-            if receiver is not None:
-                name = f"{short} · {sender} → {receiver}"
-        elif pair is not None and ("ends" in element or short != name):
-            name = f"{short} · {pair[0]} ↔ {pair[1]}"
+            name = (
+                f"{name} · from {sender}"
+                if receiver is None
+                else f"{name} · {sender} → {receiver}"
+            )
+        elif pair is not None and "ends" in element:
+            name = f"{name} · {pair[0]} ↔ {pair[1]}"
     effect = cause["effect"]
     return name if effect == "down" else f"{name} {effect.replace('_', ' ')}"
 

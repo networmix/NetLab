@@ -5,7 +5,6 @@ import { absent, nameText, quantityText, unitText } from "../../quantity.js";
 import { button, element, input } from "../../frame/controls.js";
 import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js";
 import { upLink } from "../../frame/tabs.js";
-import { demandAddress } from "../case/demand.js";
 import { holds, planOf } from "../study/running.js";
 import { text } from "./text.js";
 
@@ -254,7 +253,7 @@ export function mount(host, app) {
           const record = answer.case_records[ref.record_revision];
           const place = { record, revision: ref.record_revision, question: ref.question, study: ref.study_index };
           extra.href = ref.run_index === undefined
-            ? app.href("case", { ...place, ...shown, ...row.demand ? demandAddress([row.demand, 0]) : {}, failure_group: row.failure_group,
+            ? app.href("case", { ...place, ...shown, whole_demand: row.demand, failure_group: row.failure_group,
               above: app.href("tables", state) })
             : app.href("run", { ...place, run: ref.run_index });
         }

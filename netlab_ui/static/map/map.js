@@ -283,7 +283,7 @@ export function createMap(host, { view, layers = {}, onSelect = () => {}, onOpen
   function drawCrumbs() {
     crumbs.hidden = !at.length;
     if (!at.length) { crumbs.replaceChildren(); return; }
-    const steps = at.map((step, i) => [step.replace(/^>/, ""), at.slice(0, i + 1)]).filter(([name], i, all) => all[i + 1]?.[0] !== name);
+    const steps = at.map(({ name }, i) => [name, at.slice(0, i + 1)]);
     const inside = steps.flatMap(([name, path], i) => [element("span", { "aria-hidden": "true" }, "›"), i === steps.length - 1 ? element("strong", {}, name) : button(name, () => go(path), { class: "quiet" })]);
     keepFocus(crumbs, () => crumbs.replaceChildren(button(text.all, () => go([]), { class: "quiet" }), ...inside));
   }

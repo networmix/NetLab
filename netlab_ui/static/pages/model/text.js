@@ -4,6 +4,7 @@ const list = names => new Intl.ListFormat("en").format(names);
 
 export const text = {
   badSelectionAddress: "The selection in this Model address has an invalid format.",
+  badLevelAddress: "A Model address must give the kind and name of each level of the drawing.",
   tooLarge: "This file is too large for the editor.", list, more: n => `and ${n} more`, notListed: n => `${count(n, "object")} of a large model not listed.`,
   use: "Use", cancel: "Cancel", restore: "Restore", lost: names => `What you typed in ${names} was not taken.`, close: "Close", add: "Add", change: "Change", needNumber: "Enter a number above zero.", needName: "Enter a name.",
   taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", needZero: "Enter zero or a larger number.", needCount: "Enter a whole number above zero.", wait: "Wait until the network is checked.",

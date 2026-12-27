@@ -11,7 +11,7 @@ import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
 import { demandsPanel, limitPanel, linksPanel, lossPanel, nodesPanel } from "../../../netlab_ui/static/pages/case/panels.js";
 import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
-import { cableCard, groupOf, linkCard, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
+import { cableCard, linkCard, nodesAt, readNodeGroup, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
 import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
 import { caseName, caseWord, failureName } from "../../../netlab_ui/static/pages/results/page.js";
@@ -198,7 +198,7 @@ test("the page of the largest scale starts with the links that limit it, and say
   const scale = { text: "scale 1.27", bottleneck: { text: ["bottleneck: Denver, in, 3 corridors", "100 Gb/s of capacity, 100.001 needed at 1.28"], boundary } };
   const said = shown(limitPanel({ ...parts, moment: { demands: null }, scale }));
   assert.match(said, /^Bottleneck: Denver, in, 3 corridors\|100 Gb\/s of capacity, 100\.001 needed at 1\.28\|/);
-  assert.match(said, /Chicago → Denver58\.7560/);
+  assert.match(said, /Chicago → Denverc1c258\.7560/);
   assert.match(said, /\+ 1 more pair of places$/);
   assert.deepEqual(limiting({ scale }).map(([id]) => id), ["c1", "c2", "a1"]);
   // The search can stop at its own limit, and then nothing is known to hold the traffic.
@@ -241,8 +241,11 @@ test("the field of a case finds nodes, places, links and cables of the whole net
   assert.deepEqual([found(""), found("x")], [[], []]);
 });
 
-test("a place has its nodes, a group has those of its name, and several nodes have a name together", () => {
-  assert.deepEqual([groupOf(net, "Chicago"), groupOf(net, "Omaha"), groupOf(net, "pod/a")], [["chi1", "chi2"], [], ["pod/a[1]", "pod/a[2]"]]);
+test("a place has its resident nodes and a group address has its own list", () => {
+  const group = ["Chicago/u", "Chicago/v"];
+  assert.deepEqual(nodesAt(net, "Chicago"), ["chi1", "chi2"]);
+  assert.deepEqual(nodesAt(net, "Omaha"), []);
+  assert.deepEqual(readNodeGroup(JSON.stringify(group)), group);
   assert.deepEqual([["pod/a[1]", "pod/a[2]"], ["pod/a[1]", "pod/b[1]"], ["S[1]", "S[10]"], ["a", "b"]].map(sharedName), ["pod/a", "pod", "S", null]);
 });
 

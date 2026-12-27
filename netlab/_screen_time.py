@@ -9,7 +9,6 @@ from decimal import Context, Decimal
 from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast
-from urllib.parse import unquote
 
 from ._screen_data import Object
 from ._screen_study import _quantity
@@ -457,7 +456,7 @@ def _failures(run: TimeRun) -> tuple[Object | None, list[Object]]:
             Quantity(start, unit),
             covered if stop is None else Quantity(stop, unit),
         )
-        text = f"{name} {cause['effect']}, {unquote(cause['failure'])}"
+        text = f"{name} {cause['effect']}, {cause['failure']}"
         found.setdefault(name, []).append(_bar("failed", interval, text))
     rows = [_row(name, "failures", bars) for name, bars in found.items()]
     if not rows:

@@ -1,7 +1,7 @@
 // The field that finds a node, a place, a link, a cable or a demand of a case. The network is known to the page. The
 // demands are asked for, because a page only has those that lose traffic.
 import { button, element, input } from "../../frame/controls.js";
-import { groupOf, isCable, linkName, wireAddress } from "./objects.js";
+import { isCable, linkName, nodesAt, wireAddress } from "./objects.js";
 import { demandAddress } from "./demand.js";
 import { flowName } from "./panels.js";
 import { text } from "./text.js";
@@ -15,7 +15,7 @@ export function objectsWith(typed, network) {
   const hits = (list, names, make) => list.map(one => [one, names(one).filter(Boolean)]).filter(([, found]) => { const all = found.join(" ").toLowerCase(); return asked.every(word => all.includes(word)); })
     // A name that begins with what was typed comes first.
     .sort(([, a], [, b]) => b.some(name => name.toLowerCase().startsWith(start)) - a.some(name => name.toLowerCase().startsWith(start))).slice(0, few).map(([one]) => make(one));
-  const stones = network.physical, places = stones.filter(one => !isCable(one) && groupOf(network, one.address).length);
+  const stones = network.physical, places = stones.filter(one => !isCable(one) && nodesAt(network, one.address).length);
   return [
     ...hits(network.nodes.filter(one => one.is_leaf), one => [one.address, one.site], one => [one.address, text.finder.node, { tab: "nodes", node: one.address }]),
     ...hits(places, one => [one.address], one => [one.address, text.finder.place, { tab: "nodes", place: one.address }]),

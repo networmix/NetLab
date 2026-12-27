@@ -19,6 +19,7 @@ import { loadCities } from "../../map/cities.js";
 import { createMap } from "../../map/map.js";
 import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
 import { readWireKey, wireKey } from "../../map/network.js";
+import { readDrawingPath, writeDrawingPath } from "../../map/path.js";
 import { rowLike } from "../../editing/vary.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
 import { createCard } from "./card.js";
@@ -156,11 +157,11 @@ export function createWork(host, app) {
     close() { app.move({ select: null, ...back && !wide.matches ? { left: "outline" } : {} }, { replace: true }); back = false; },
     /** Draws the panel with a field that a person has just chosen by typing its name. */
     repaint() { typing = null; paint(); },
-    go(at) { app.move({ at: at.join("/"), select: null }); },
+    go(at) { app.move({ at: writeDrawingPath(at), select: null }); },
     /** Shows an object at the level where it stands by itself. */
     find(object) {
       const at = opened(map.index, placeOf(map.index, object));
-      app.move({ at: at.join("/"), select: writeObject(object) });
+      app.move({ at: writeDrawingPath(at), select: writeObject(object) });
       const spot = drawnOf(map.level, object)?.spot;
       if (spot && !at.length) map.look(spot);
     },
@@ -177,7 +178,7 @@ export function createWork(host, app) {
     onOpen: at => {
       clearTimeout(second);
       forms.close();
-      if (at.join("/") !== (state().at ?? "")) desk.go(at);
+      if (writeDrawingPath(at) !== (state().at ?? null)) desk.go(at);
     },
     onLayer: ({ color, hidden, stacked }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() || null, stacked: stacked ? "1" : null }, { replace: true }),
     edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
@@ -373,7 +374,7 @@ export function createWork(host, app) {
     map.diagram(now.view === "diagram");
     drawing.hidden = now.view === "settings";
     sheet.hidden = !drawing.hidden;
-    map.open(now.at ? now.at.split("/") : []);
+    map.open(readDrawingPath(now.at) ?? []);
     check.start();
     paint();
     if (beside === "yaml" && /^[1-9]\d*$/.test(now.line)) {
