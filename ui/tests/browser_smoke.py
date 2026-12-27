@@ -979,6 +979,61 @@ def model_names(page: Page, file: Path) -> None:
         old = new
 
 
+def check_show_whole_network(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "bad-recipe"
+    project.mkdir()
+    model = project / "steps.yaml"
+    model.write_text(
+        ACTIONS_STEPS.replace(
+            "destination: a, rate: 2", "destination: missing, rate: 2"
+        ),
+        encoding="utf-8",
+    )
+
+    def bad_later_step(path: str, status: int, body: str) -> bool:
+        return (
+            path == "/api/v1/preview/row"
+            and status == 400
+            and "demand 'beta' destination: 'missing' names no record" in body
+        )
+
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"bad-recipe-{width}",
+            project,
+            address="/#/model?file=steps.yaml&left=none&select=record:recipe/0",
+            allow_refusal=bad_later_step,
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            step = page.locator(".map-step")
+            expect(step).to_contain_text("After: Other parts of the model")
+            whole = button(step, "Show the whole network")
+            expect(whole).to_be_disabled()
+            expect(whole).to_have_attribute(
+                "title",
+                re.compile(r"Step 2.*demand 'beta' destination: 'missing'"),
+            )
+            expect(page).to_have_url(re.compile(r"select=record:recipe/0$"))
+            open_yaml(page)
+            editor = page.get_by_role("textbox", name="Source text")
+            replace_source(editor, ACTIONS_STEPS)
+            if width == 390:
+                link(page.locator("header"), "Model").click()
+            expect(whole).to_be_enabled()
+            whole.click()
+            expect(step).to_be_hidden()
+            expect(page.locator("footer.status")).to_contain_text("No errors")
+            print(
+                f"PASS whole network returns after fixing step 2 at {width} px",
+                flush=True,
+            )
+
+
 def model_history(page: Page, file: Path) -> None:
     """Undo first takes back what is not finished, so that no other record gets it."""
     address = "#/model?file=steps.yaml&left=none&select=record:recipe/1"
@@ -4092,6 +4147,7 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 SECTIONS = {
     "model-actions": check_model_actions,
     "model-words": check_model_words,
+    "show-whole-network": check_show_whole_network,
     "model-frame": check_model_frame,
     "census-choice": check_census_choice,
     "study-growth": check_study_growth,

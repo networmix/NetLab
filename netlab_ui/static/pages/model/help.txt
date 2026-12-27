@@ -28,7 +28,7 @@
 - A new model writes `admission: none`: traffic that does not fit is dropped at the full link. The answers without time and the simulation then follow the same rule.
 
 # Generating a network {steps}
-A large network is made in steps. Each step takes the network of the step before it. Select a step to see the network right after it. The map then has the name of the step, and × beside it shows the whole network again.
+A large network is made in steps. Each step takes the network of the step before it. Select a step to see the network right after it. The map then has the name of the step, and × beside it shows the whole network again. If a later step fails, × is disabled and its tooltip gives the reason.
 1. Map: metros and road corridors, from a map file or from Census data of the United States. Census data needs the packages of `netlab[geography]`, installed before NetLab starts. Put the three archives that the step names into the folder of the model and press Build the map. This takes longer than a check, and you can stop it. The map then serves every later change until you close NetLab, but another number of cities or another setting of the map needs a new build. A run builds the map for itself.
 2. Sites: PoPs in every metro and data centres in the metros that you choose.
 3. Site links: links inside metros and along the corridors, with a starting capacity.

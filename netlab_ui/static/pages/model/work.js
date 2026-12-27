@@ -138,8 +138,9 @@ export function createWork(host, app) {
   const state = () => onModel() ? app.state : modelState, json = () => (draft.file ?? "").endsWith(".json");
   const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
   const readOnly = () => json() || recording();
-  cut.append(stepName, button("×", () => { back = false; app.move({ select: null }, { replace: true }); },
-    { title: text.status.whole, "aria-label": text.status.whole }));
+  const showWhole = button("×", () => { back = false; app.move({ select: null }, { replace: true }); },
+    { title: text.status.whole, "aria-label": text.status.whole });
+  cut.append(stepName, showWhole);
 
   const source = createSource(textHost, (said, own) => {
     if (!ready) return;
@@ -297,7 +298,14 @@ export function createWork(host, app) {
       if (onModel()) app.move({ row: null }, { replace: true });
       else { row = 0; check.start(); }
     },
-    onRow(at, issue) { built.set(at, issue); if (onModel() && issue && !desk.partial) paint(); else app.refresh(); },
+    onRow(at, issue) {
+      built.set(at, issue);
+      if (onModel() && issue && !desk.partial) paint();
+      else {
+        if (onModel() && at === row) paintStepExit();
+        app.refresh();
+      }
+    },
     onAnswer({ answer, issues: said, read }, asked) {
       valid = !said;
       drawingKey = answer ? keyOf(asked) : null;
@@ -442,8 +450,21 @@ export function createWork(host, app) {
     (from ?? views.querySelector("button"))?.focus({ preventScroll: true });
   }
 
+  function paintStepExit() {
+    if (cut.hidden) return;
+    const issue = desk.checked ? built.get(row) : upto() === null ? refusals[0] : null;
+    const recipe = source.draft.value(["recipe"]);
+    const at = issue && Array.isArray(recipe) ? recipe.findIndex((_, i) => about(["recipe", i], issue)) : -1;
+    const step = at < 0 ? "" : `${text.record.step(at + 1)}, ${stepOf(recipe[at]).label}`;
+    showWhole.disabled = Boolean(issue);
+    const reason = issue ? text.status.wholeBlocked(issue.message, step) : "";
+    showWhole.title = reason || text.status.whole;
+    cut.title = reason;
+  }
+
   function paint() {
     paintBar();
+    paintStepExit();
     issues.hidden = !refusals.length;
     issues.classList.toggle("waits", unbuilt(refusals));
     keepFocus(issues, () => issues.replaceChildren(...unbuilt(refusals) ? census() : refusals.slice(0, 6).map(problem)));

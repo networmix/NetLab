@@ -27,6 +27,7 @@ export const text = {
   status: {
     nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", variant: name => `Error in ${name}`, built: (n, all) => `Checked ${n} of ${count(all, "run")}`, after: name => `After: ${name}`, whole: "Show the whole network", before: "Drawing from before the error", errors: n => count(n, "error"), line: n => `Line ${n}`,
     totals: { nodes: "Nodes", links: "Links", capacity: "Total capacity", traffic: "Total traffic" },
+    wholeBlocked: (message, step) => step ? `${step}. ${message}` : message,
     editTotals: "Edit totals", modelStatus: "Model status", moreTotals: n => `and ${n.toLocaleString("en-US")} more`,
     direction: (from, to, both = false) => `${from} ${both ? "↔" : "→"} ${to}`,
     capacity: direction => `Capacity ${direction}`,
