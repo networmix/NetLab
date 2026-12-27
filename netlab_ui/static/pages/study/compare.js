@@ -28,11 +28,15 @@ function effectOf(effect, { better, share }, baseline) {
 }
 
 function besideOf(metric, other) {
-  if (!other) return "";
-  if (!other.median) return tip(element("span", { class: "beside" }, text.vs("–")), other.reason);
-  const change = other.difference?.text, lines = [[text.otherRun, other.text], change ? [text.difference, change] : null].filter(Boolean);
-  const units = String(other.units) === String(metric.units) ? "" : ` ${other.units.join(", ")}`;
-  return tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
+  if (!other || other.shown === false) return "";
+  const offers = (other.offered ?? []).map(one => element("div", { class: "note" }, text.offers(one.row, quantityText(one.own, "number", true), one.other_row, quantityText(one.other, "number", true))));
+  const change = other.difference?.text;
+  const lines = [[text.otherRun, other.text], change ? [text.difference, change] : null].filter(Boolean);
+  const units = String(other.units) === String(metric.units) ? "" : ` ${other.units?.join(", ")}`;
+  const value = !other.comparable || !other.median
+    ? tip(element("span", { class: "beside" }, text.vs("–")), other.reason)
+    : tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
+  return offers.length ? element("div", {}, value, element("div", { class: "note" }, other.reason), ...offers) : value;
 }
 
 /** The parts of one cell: the median, the effect, the other run and the single runs. */
@@ -97,7 +101,7 @@ export function comparison(answer, { wide, chosen, every, choose }) {
 export function apart({ metrics, seeds, other }, { seed, versus }) {
   if (other && seed && !other.seeds.some(one => one.key === seed)) return element("p", { class: "note" }, text.noSeed(seeds.find(one => one.key === seed).value, versus));
   const shown = new Set(metrics.filter(has).map(one => one.metric));
-  const reasons = new Set((other?.metrics ?? []).filter(one => shown.has(one.metric)).flatMap(one => one.reason ? [one.reason] : one.variants.map(each => each.reason)).filter(Boolean));
+  const reasons = new Set((other?.metrics ?? []).filter(one => shown.has(one.metric)).flatMap(one => one.reason ? [one.reason] : one.variants.filter(each => each.shown !== false).map(each => each.reason)).filter(Boolean));
   return reasons.size ? element("p", { class: "note" }, `${text.apart}: ${[...reasons].join("; ")}`) : "";
 }
 
@@ -125,4 +129,113 @@ export function leftOut(answer) {
   return element("section", { class: "left" }, element("h2", {}, words.title), element("div", { class: "scroll" }, element("table", { class: "rows" },
     element("thead", {}, element("tr", {}, ...[words.run, words.reason, words.metrics].map(one => element("th", { scope: "col" }, one)))),
     element("tbody", {}, ...[...lines.values()].map(one => element("tr", {}, element("th", { scope: "row" }, one.runs.length === total ? words.all : one.runs.join(", ")), element("td", {}, reasonOf(one.reason)), element("td", {}, names(one.metrics))))))));
+}
+
+// The quantities of a question, with the run and coverage they refer to.
+const quantities = {
+  offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Demand multiplier",
+  lost_volume: "Lost volume", worst_loss: "Worst loss rate", time_with_loss: "Time with loss", convergence: "End of convergence",
+};
+const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };
+const measured = value => value == null ? text.cases.unknown : quantityText(value, "number", true);
+const subject = item => [
+  item.study, ...(item.state ?? []).map(([action, name, target]) => `${action} ${typeof target === "string" ? target : name}`), basis[item.basis],
+  item.case == null ? null : `case ${item.case}`,
+].filter(Boolean).join(" · ");
+
+export function readingTable(variants) {
+  return variants.map(variant =>
+    element("section", { class: "answer-variant" }, element("h3", {}, variant.label),
+      ...variant.rows.map(row => element("div", {},
+        element("h4", {}, row.row),
+        ...row.readings.length ? row.readings.map(reading =>
+          element("div", {},
+            element("p", { class: "note" }, subject(reading),
+              reading.note ? ` · ${reading.note}` : reading.complete ? "" : reading.covered
+                ? ` · Covered ${measured(reading.covered[0])} to ${measured(reading.covered[1])} of ${measured(reading.horizon)}`
+                : " · Answered cases only"),
+            element("dl", { class: "facts" }, ...Object.entries(reading.values).flatMap(([key, value]) => [
+              element("dt", {}, quantities[key]), element("dd", {}, measured(value)),
+            ])),
+          )) : [element("p", { class: "note" }, row.reason ?? text.cases.unknown)],
+      )),
+    ));
+}
+
+export function pairedReadings(paired, title, other) {
+  if (!paired?.length) return "";
+  return element("section", { class: "paired-answers" },
+    element("h2", {}, text.questionComparison),
+    ...paired.map(pair => element("table", { "aria-label": pair.variant },
+      element("caption", {}, pair.variant),
+      element("thead", {}, element("tr", {}, element("td", {}),
+        element("th", { scope: "col" }, title, element("small", {}, pair.row), element("small", {}, subject(pair.own))),
+        element("th", { scope: "col" }, other, element("small", {}, pair.other_row), element("small", {}, subject(pair.other))))),
+      element("tbody", {}, ...pair.keys.map(key => element("tr", {},
+        element("th", { scope: "row" }, quantities[key]),
+        element("td", {}, measured(pair.own.values[key])), element("td", {}, measured(pair.other.values[key])),
+      ))),
+    )),
+  );
+}
+
+/** Differences of the models used for these readings. */
+export function networkDifferences(other, ownName, otherName) {
+  const comparison = other?.network_comparison;
+  if (!comparison?.pairs) return [];
+  const words = text.networkDifferences, names = { own: ownName, other: otherName };
+  const kind = name => words.kinds[name] ?? name;
+  const seedNote = entry => words.seeds(...entry.different_seeds.map(seeds => seeds.join(", ") || "none"));
+  const entries = other.network_differences;
+  function linesOf(entry) {
+    const lines = (entry.network.fields ?? []).map(({ kind: section, status, field, count }) => status === "changed"
+      ? words.changed(field, count, kind(section))
+      : words.only(count, kind(section), status === "added" ? otherName : ownName));
+    if (entry.network.unavailable) lines.push(entry.network.unavailable);
+    for (const [side, reason] of Object.entries(entry.network.missing ?? {})) {
+      lines.push(`${names[side]} · ${reason}`);
+    }
+    for (const item of entry.selection) {
+      const action = item.count === 1 ? item.action : item.action === "fails" ? "fail" : "are selected";
+      lines.push(words.also(item.addresses.join(", "), action, names[item.side], item.count - item.addresses.length));
+    }
+    if (entry.different_samples) lines.push(words.samples);
+    if (entry.different_seeds.length) lines.push(seedNote(entry));
+    return lines;
+  }
+  const changed = entries.filter(entry => entry.network.total || entry.selection.length);
+  const count = changed.reduce((total, entry) => total + entry.own.length, 0);
+  const checked = comparison.pairs - (comparison.missing ?? 0) - comparison.unavailable;
+  const lines = comparison.pending ? [words.pending]
+    : count ? [words.differ(count, comparison.pairs)]
+      : checked ? [checked === comparison.pairs ? words.same : words.partial(checked, comparison.pairs)]
+        : [comparison.unavailable ? words.unavailable : words.missing];
+  if (comparison.unavailable && !lines.includes(words.unavailable)) lines.push(words.unavailable);
+  if (!comparison.pending && changed.length === 1) lines.push(...linesOf(changed[0]).slice(0, 3));
+  for (const entry of entries) {
+    if (entry.different_samples) lines.push(words.samples);
+    if (entry.different_seeds.length) lines.push(seedNote(entry));
+  }
+  return [
+    element("p", { class: "note", role: "status", "aria-label": words.status }, [...new Set(lines)].join(" · ")),
+    entries.length ? element("details", {}, element("summary", {}, words.details),
+      ...entries.map(entry => element("div", {},
+        element("p", {}, words.summary(ownName, entry.own.join(", "), otherName, entry.other.join(", "))),
+        element("ul", {}, ...linesOf(entry).map(line => element("li", {}, line)))))) : "",
+  ];
+}
+
+/** Keep the live line and the disclosure in place while more pairs finish. */
+export function updateNetworkDifferences(root, other, ownName, otherName) {
+  const [line, details] = networkDifferences(other, ownName, otherName);
+  if (!line) { root.replaceChildren(); return; }
+  const [oldLine, oldDetails] = root.children;
+  if (!oldLine) { root.append(...details ? [line, details] : [line]); return; }
+  if (oldLine.textContent !== line.textContent) oldLine.textContent = line.textContent;
+  if (!oldDetails && details) root.append(details);
+  else if (oldDetails && !details) oldDetails.remove();
+  else if (details) {
+    const [, ...rows] = details.children;
+    oldDetails.replaceChildren(oldDetails.children[0], ...rows);
+  }
 }

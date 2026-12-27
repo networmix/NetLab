@@ -1,15 +1,18 @@
 """What the page of a study asks of the workspace: the runs of a project, and two of them."""
 
+from queue import Queue
 from shutil import copytree
 from threading import Event
-from time import sleep
+from time import monotonic, sleep
 
 import pytest
 import yaml
 
 from netlab import ModelJob, _screen_cache, write_plan
 from netlab.jobs import _publish, _run_job
+from netlab_ui import _screen_networks
 from netlab_ui import workspace as workspace_module
+from netlab_ui._screen_networks import ScreenNetworks
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_variants import linked_study
 from tests.test_screen_views import STATIC
@@ -46,12 +49,43 @@ def ready(workspace, request):
     return reply
 
 
+def networks_ready(workspace, request):
+    deadline = monotonic() + 30
+    while True:
+        reply = workspace.screen_variants(request)
+        if not reply["other"]["network_comparison"]["pending"]:
+            return reply
+        assert monotonic() < deadline, "network comparison did not settle"
+        sleep(0.03)
+
+
 def area(other):
     (found,) = [one for one in other["metrics"] if one["metric"] == "bac.area"]
     return found["variants"]
 
 
-def test_two_runs_of_a_project_stand_side_by_side(project):
+def test_study_names_an_added_link_once():
+    from netlab_model import build_model, read_document
+
+    from netlab_ui._changes import model_changes
+
+    document = yaml.safe_load(STATIC)
+    document.pop("study")
+    before = build_model(read_document(yaml.safe_dump(document), name="before.yaml"))
+    document["network"]["links"]["extra"] = {"ends": ["A", "B"], "capacity": 4}
+    after = build_model(read_document(yaml.safe_dump(document), name="after.yaml"))
+    for left, right, word in ((before, after, "added"), (after, before, "removed")):
+        reported = model_changes(
+            left, right, count_fields=True, merge_link_members=True
+        )
+        assert [
+            row
+            for row in reported["fields"]
+            if row["kind"] in {"links", "link_members"}
+        ] == [{"kind": "links", "status": word, "field": "", "count": 1}]
+
+
+def test_two_runs_of_a_project_stand_side_by_side(project, monkeypatch):
     _, workspace = project
     listed = workspace.result_files({})
     files = {one["name"]: one["id"] for one in listed["files"]}
@@ -72,19 +106,237 @@ def test_two_runs_of_a_project_stand_side_by_side(project):
         "first/wide-10.run.json",
     ]
 
-    both = ready(workspace, {"other": files["second/study.plan.json"]})
+    request = {"other": files["second/study.plan.json"]}
+    release = Event()
+    calls = []
+    compare = workspace._screen_network
+
+    def held(left, right, stop):
+        calls.append((left, right))
+        assert release.wait(30)
+        return compare(left, right, stop)
+
+    monkeypatch.setattr(workspace, "_screen_network", held)
+    try:
+        both = ready(workspace, request)
+        assert both["other"]["network_comparison"] == {
+            "pairs": 2,
+            "pending": 2,
+            "unavailable": 0,
+            "missing": 0,
+        }
+        assert both["metrics"] == alone["metrics"]
+        assert [
+            one["difference"]["estimate"]["approx"] for one in area(both["other"])
+        ] == [0, 0]
+        assert (
+            workspace.screen_variants(request)["other"]["network_comparison"]["pending"]
+            == 2
+        )
+    finally:
+        release.set()
+    both = networks_ready(workspace, request)
     assert both["metrics"] == alone["metrics"]
     assert both["other"]["progress"] == {"ready": 2, "total": 2, "running": False}
     assert [one["difference"]["estimate"]["approx"] for one in area(both["other"])] == [
         0,
         0,
     ]
+    assert both["other"]["network_comparison"]["pending"] == 0
+    assert len(both["other"]["network_differences"]) == 1
+    for difference in both["other"]["network_differences"]:
+        assert difference["own"] == ["thin-10", "wide-10"]
+        assert {
+            "kind": "links",
+            "status": "changed",
+            "field": "capacity",
+            "count": 2,
+        } in difference["network"]["fields"]
+    assert len(calls) == 2 and len(set(calls)) == 2
+    workspace.open_file({"id": files["second/study.plan.json"]})
+    reversed_view = ready(workspace, {"other": files["first/study.plan.json"]})
+    assert reversed_view["other"]["network_comparison"]["pending"] == 0
+    assert len(calls) == 2
+    workspace.open_file({"id": files["first/study.plan.json"]})
 
-    # A record without a plan has one variant, and stands beside each of this run.
+    # A standalone record has readings, but its variant does not match the plan's axis.
     single = ready(workspace, {"other": files["alone/copy.run.json"]})["other"]
     assert single["progress"]["total"] == 1
     first, second = area(single)
     assert first["median"] == second["median"] is not None
+    assert all(
+        not one["comparable"] and "difference" not in one for one in (first, second)
+    )
+
+
+def test_failed_network_comparison_leaves_other_pairs_and_retries_on_reopen(
+    project, monkeypatch
+):
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    request = {"other": files["second/study.plan.json"]}
+    calls = []
+
+    def changes(left, right, stop):
+        calls.append((left, right))
+        if len(calls) == 1:
+            raise OSError("Temporary storage is full")
+        return {"total": 0, "fields": []}
+
+    monkeypatch.setattr(workspace, "_screen_network", changes)
+    first = workspace.screen_network_interest({})["visit"]
+    compared = ready(workspace, {**request, "network_visit": first})
+    assert compared["other"]
+    checked = networks_ready(workspace, {**request, "network_visit": first})["other"]
+    assert checked["network_comparison"] == {
+        "pairs": 2,
+        "pending": 0,
+        "unavailable": 1,
+        "missing": 0,
+    }
+    (failed,) = checked["network_differences"]
+    assert failed["own"] == failed["other"]
+    assert failed["own"] in (["thin-10"], ["wide-10"])
+    assert failed["network"]["unavailable"] == "Temporary storage is full"
+    assert len(calls) == 2
+
+    workspace.screen_network_interest({"leave": first})
+    second = workspace.screen_network_interest({})["visit"]
+    try:
+        retry = networks_ready(workspace, {**request, "network_visit": second})["other"]
+        assert retry["network_comparison"]["unavailable"] == 0
+        assert not retry["network_differences"]
+        assert len(calls) == 3 and calls[2] == calls[0]
+    finally:
+        workspace.screen_network_interest({"leave": second})
+
+
+def test_network_visit_stays_open_during_a_slow_read_and_renews_when_polled(
+    project, monkeypatch
+):
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    ready(workspace, {})
+
+    now = 0.0
+    monkeypatch.setattr(_screen_networks, "_IDLE", 1)
+    monkeypatch.setattr(_screen_networks, "monotonic", lambda: now)
+    read = workspace._read_screen_row
+
+    def slow_row(row, report):
+        nonlocal now
+        if row.artifact.relative == ("second", "thin-10.run.json"):
+            now = 2.0  # One row takes longer than the entire idle period.
+        return read(row, report)
+
+    monkeypatch.setattr(workspace, "_read_screen_row", slow_row)
+    visit = workspace.screen_network_interest({})["visit"]
+    request = {"other": files["second/study.plan.json"], "network_visit": visit}
+    assert workspace.screen_variants(request)["other"]["progress"]["ready"] == 2
+
+    # Each poll occurs within one idle period of the previous answer. By the
+    # second poll the first answer alone would no longer keep the visit open.
+    now = 2.75
+    assert workspace.screen_variants(request)["other_revision"]
+    now = 3.5
+    assert workspace.screen_variants(request)["other_revision"]
+
+    now = 4.75
+    with pytest.raises(WorkspaceError, match="The open comparison changed"):
+        workspace.screen_variants(request)
+
+
+def test_network_queue_keeps_only_wanted_pairs_and_prefers_the_new_view():
+    started = Queue()
+    release = Event()
+
+    def compare(left, right, stop):
+        started.put(((left, right), stop))
+        assert release.wait(5)
+        return {"total": 0}
+
+    worker = ScreenNetworks(compare)
+    first = worker.open()
+    worker.want(first, [("a", "1"), ("a", "2"), ("shared", "1")])
+    try:
+        pair, first_stop = started.get(timeout=5)
+        assert pair == ("a", "1")
+        older = worker.open()
+        worker.want(older, [("older", "1"), ("shared", "1")])
+        latest = worker.open()
+        worker.want(latest, [("b", "1"), ("shared", "1")])
+        assert not first_stop.is_set()
+        worker.leave(first)
+        assert first_stop.is_set()
+        release.set()
+        assert started.get(timeout=5)[0] == ("b", "1")
+        assert started.get(timeout=5)[0] == ("shared", "1")
+        assert started.get(timeout=5)[0] == ("older", "1")
+    finally:
+        release.set()
+        worker.close()
+    assert started.empty()
+
+
+def test_project_change_discards_the_in_flight_comparison_and_its_queue(
+    project, tmp_path, monkeypatch
+):
+    _, workspace = project
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    before = workspace.screen_network_interest({})["visit"]
+    begun = Queue()
+    release = Event()
+
+    def compare(left, right, stop):
+        begun.put(stop)
+        assert release.wait(15)
+        return {"total": 0}
+
+    monkeypatch.setattr(workspace, "_screen_network", compare)
+    try:
+        request = {"other": files["second/study.plan.json"], "network_visit": before}
+        reply = ready(workspace, request)
+        assert reply["other"]["network_comparison"]["pending"] == 2
+        stop = begun.get(timeout=5)
+        other = tmp_path / "next-project"
+        other.mkdir()
+        workspace._activate(other)
+        assert stop.is_set()
+        with pytest.raises(WorkspaceError, match="The open comparison changed"):
+            workspace._screen_networks.known(before)
+        after = workspace.screen_network_interest({})["visit"]
+        assert not workspace._screen_networks.known(after)
+    finally:
+        release.set()
+        workspace._screen_networks.close()
+    assert begun.empty()
+
+
+def test_network_matching_counts_a_pair_without_a_record(project, monkeypatch):
+    root, workspace = project
+    (root / "second" / "wide-10.run.json").unlink()
+
+    def matching(left, right, stop):
+        return {"total": 0, "fields": []}
+
+    monkeypatch.setattr(workspace, "_screen_network", matching)
+    files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}
+    workspace.open_file({"id": files["first/study.plan.json"]})
+    request = {"other": files["second/study.plan.json"]}
+    ready(workspace, request)
+    other = networks_ready(workspace, request)["other"]
+    assert other["network_comparison"] == {
+        "pairs": 2,
+        "pending": 0,
+        "unavailable": 0,
+        "missing": 1,
+    }
+    (missing,) = other["network_differences"]
+    assert missing["own"] == missing["other"] == ["wide-10"]
+    assert missing["network"]["missing"]["other"]
 
 
 def test_a_changed_record_of_the_other_run_is_read_again(project):
