@@ -30,7 +30,8 @@ _TEXT_LIMIT = 2 * 1024 * 1024
 _EDITOR_LIMIT = 2 * _TEXT_LIMIT + _BODY_LIMIT
 _TIMEOUT = 5.0
 _HEARTBEAT = 1.0
-_CONNECTIONS = 8
+# A browser opens six at once, and a page that was left can hold its own for seconds.
+_CONNECTIONS = 24
 _STREAMS = 2
 _CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; "

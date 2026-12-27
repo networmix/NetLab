@@ -608,7 +608,7 @@ def test_connection_capacity_recovers_after_close_and_start_failure(monkeypatch)
     listener._connections = set()
 
     peer = ("127.0.0.1", 1)
-    connections = [Mock(fail=False) for _ in range(8)]
+    connections = [Mock(fail=False) for _ in range(server._CONNECTIONS)]
     for connection in connections:
         listener.process_request(connection, peer)
     assert admitted == connections
