@@ -1162,6 +1162,25 @@ def test_a_drawing_has_the_warnings_of_its_model(tmp_path):
         workspace.close()
 
 
+def test_a_drawing_warns_of_a_cable_shorter_than_the_way_between_its_ends(tmp_path):
+    text = (
+        "physical:\n"
+        "  a: {attrs: {lat: 40, lon: -100}}\n"
+        "  b: {attrs: {lat: 40, lon: -94}}\n"
+        "  cable: {ends: [a, b], length: 1}\n"
+        "network: {nodes: {A: {location: /a}, B: {location: /b}}}\n"
+    )
+    workspace = open_workspace(tmp_path)
+    try:
+        view = workspace.preview_drawing({"text": text})
+        (warning,) = view["warnings"]
+        assert warning["message"].startswith("cable: length 1 km, but its ends are 51")
+        assert warning["place"]["source"] == view["source"]
+        assert warning["place"]["line"] == 4
+    finally:
+        workspace.close()
+
+
 def test_a_draft_lists_what_it_changes_in_its_file(tmp_path):
     saved = (
         "network: {nodes: {A: {}, B: {}}, links: {ab: {ends: [A, B], capacity: $c}}}\n"
