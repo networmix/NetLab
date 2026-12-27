@@ -1,7 +1,8 @@
 // Asks for the times that a question about loss during recovery needs, and writes them into the model.
 import { tupleKey } from "../../identity.js";
-import { button, dialog, element, form, input } from "../../frame/controls.js";
+import { button, changePreview, dialog, element, form, input } from "../../frame/controls.js";
 import { changes, common, domainAt, needDomain } from "../../editing/changes.js";
+import { changedLines, Draft } from "../../editing/draft.js";
 import { amount, unused } from "./parts.js";
 import { text } from "./text.js";
 
@@ -101,11 +102,21 @@ export function timesForm(draft, view) {
 /** Opens the form. Each of `failures` gets a question, if it has none yet. */
 export function askTimes(desk, failures) {
   const times = timesForm(desk.source.draft, desk.view), asked = desk.source.text;
-  const sheet = dialog(words.title, form("model", times.nodes, words.go, [button(text.cancel, () => sheet.close())], async () => {
+  const preview = element("div", { class: "times-preview" }), write = (target, values) => times.write(target, values, failures);
+  function showChanges() {
+    const values = times.values;
+    if (!values) { preview.replaceChildren(); return; }
+    const next = new Draft(asked);
+    write(next, values);
+    preview.replaceChildren(...changePreview(words.preview, changedLines(asked, next.file).filter(line => line.added)));
+  }
+  showChanges();
+  for (const control of times.controls) control.addEventListener("input", showChanges);
+  const sheet = dialog(words.title, form("model", [...times.nodes, preview], words.go, [button(text.cancel, () => sheet.close())], async () => {
     const { values, problem } = times;
     if (problem) return problem;
     if (desk.source.text !== asked) return text.moved;
-    const said = await desk.change(draft => times.write(draft, values, failures));
+    const said = await desk.change(draft => write(draft, values));
     if (said) return said;
     sheet.close();
     return null;

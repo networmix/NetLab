@@ -90,6 +90,14 @@ export function dialog(title, body, { onClose } = {}) {
   return node;
 }
 
+/** The lines to add or replace before a form changes a model. */
+export function changePreview(label, lines) {
+  return lines.length ? [element("h3", {}, label),
+    element("pre", { class: "yaml-changes", tabindex: 0, "aria-label": label }, ...lines.map(one =>
+      element("div", { class: one.added ? "new" : "old" }, element("span", { class: "line" }, `${one.added ? "+" : "−"} ${one.number}`), one.text)))
+  ] : [];
+}
+
 let closeMenu = null;
 /**
  * Opens a menu below a control, in place of an open one. Arrows walk through its buttons and choose among its radio
