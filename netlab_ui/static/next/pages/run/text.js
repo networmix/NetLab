@@ -15,6 +15,7 @@ export const text = {
   unknown: "Loss with unknown participants", noFailure: "Loss without a failed element",
   noParticipantLoss: "No loss attributed in this interval.",
   time: "Time", events: "Events", eventTable: "Events over time",
+  at: time => `Selected time ${time}`,
   during: "During convergence", after: "After convergence", lost: "Lost volume",
   periods: (events, periods, convergence) =>
     `${events} ${events === 1 ? "event" : "events"}, ${periods} ${convergence ? "convergence " : ""}${periods === 1 ? "period" : "periods"}`,

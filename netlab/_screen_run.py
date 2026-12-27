@@ -7,6 +7,7 @@ from fractions import Fraction
 from itertools import pairwise
 from json import JSONDecodeError, loads
 from math import ceil, floor
+from re import fullmatch
 from typing import cast
 
 from netlab_model import Model, Number
@@ -52,6 +53,31 @@ def _window(
     if not first <= begin < stop <= last:
         raise ValueError("Choose a nonempty interval in the time covered by the run")
     return begin, stop
+
+
+def _instant(
+    run: TimeRun, at: str, left: Fraction, right: Fraction, periods: Sequence[Object]
+) -> Object | None:
+    try:
+        if not fullmatch(r"[+-]?(?:[0-9]+(?:/[0-9]+|\.[0-9]*)?|\.[0-9]+)", at):
+            raise ValueError
+        moment = Fraction(at)
+    except (ValueError, ZeroDivisionError) as error:
+        raise ValueError("Enter an instant as a number or exact fraction") from error
+    begin, finish = (bound.amount for bound in run.covered)
+    if not begin <= moment <= finish:
+        raise ValueError("Choose an instant in the time covered by the run")
+    if left == right or not (left <= moment < right or moment == right == finish):
+        return None
+    period = bisect_right(periods, moment, key=lambda row: row["start"].amount) - 1
+    ending = periods[period]["end"].amount if period >= 0 else None
+    return {
+        "at": Quantity(moment, run.time_unit),
+        "position": (moment - left) / (right - left),
+        "period": period
+        if ending is not None and (moment < ending or moment == ending == finish)
+        else None,
+    }
 
 
 def _chart(
@@ -351,7 +377,8 @@ def time_run_view(
     revision: str | None = None,
     start: str | None = None,
     end: str | None = None,
-    offset: int = 0,
+    at: str | None = None,
+    offset: int | None = None,
     work_offset: int = 0,
     breakdown_offset: int = 0,
     by: LossKey = "element",
@@ -372,9 +399,9 @@ def time_run_view(
         or not 1 <= pixels <= 1200
     ):
         raise ValueError("Choose a bounded page and a bounded chart width")
-    offset, work_offset, breakdown_offset = map(
-        _offset, (offset, work_offset, breakdown_offset)
-    )
+    if offset is not None:
+        _offset(offset)
+    work_offset, breakdown_offset = map(_offset, (work_offset, breakdown_offset))
     if by not in _BREAKDOWNS:
         raise ValueError("Choose a loss breakdown available in this run")
     try:
@@ -421,6 +448,10 @@ def time_run_view(
     ]
     if window:
         left, right = window[0]["start"].amount, window[-1]["end"].amount
+    instant = None if at is None else _instant(chosen, at, left, right, window)
+    if offset is None:
+        period = instant["period"] if instant is not None else None
+        offset = 0 if period is None else period // limit * limit
     breakdown = None
     if measurement is not None and left < right:
         breakdown = _breakdown(
@@ -479,6 +510,7 @@ def time_run_view(
             "stable": chosen.convergence,
             "start": Quantity(left, chosen.time_unit),
             "end": Quantity(right, chosen.time_unit),
+            "instant": instant,
             "traffic_saved": measurement is not None,
             "chart": chart,
             "breakdown": breakdown,

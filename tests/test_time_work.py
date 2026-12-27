@@ -213,6 +213,26 @@ def test_run_screen_uses_exact_loss_and_expands_a_selection_to_periods(tmp_path)
     assert [row["start"]["exact"] for row in expected["events"]["rows"]] == sorted(
         (row["start"]["exact"] for row in expected["events"]["rows"]), key=Fraction
     )
+    focused = explorer.time_screen(at="1800", limit=1)
+    first, last = (
+        Fraction(value["exact"]) for value in (expected["start"], expected["end"])
+    )
+    assert focused["instant"]["at"]["exact"] == "1800/1"
+    assert Fraction(focused["instant"]["position"]["exact"]) == (1800 - first) / (
+        last - first
+    )
+    assert focused["instant"]["period"] == focused["events"]["offset"] > 0
+    assert "1800/1" in {
+        event["at"]["exact"] for event in focused["events"]["rows"][0]["events"]
+    }
+    assert focused["chart"] == expected["chart"]
+    assert explorer.time_screen(at="1800", offset=0, limit=1)["events"]["offset"] == 0
+    between = explorer.time_screen(at="3601/2", limit=1)
+    assert between["instant"]["at"]["exact"] == "3601/2"
+    assert between["instant"]["period"] == focused["instant"]["period"]
+    assert explorer.time_screen(at="1800", start="0", end="1")["instant"] is None
+    with pytest.raises(ValueError, match="time covered by the run"):
+        explorer.time_screen(at="-1")
     selected = explorer.time_screen(
         start="1801", end="1850", revision=expected["revision"]
     )

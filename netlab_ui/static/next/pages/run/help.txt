@@ -6,4 +6,4 @@ A run follows failures, repairs and planned work as they come one after another.
 - Select a row under Loss by participant to show its traffic in the chart and event totals. The greatest-loss period opens that same selection over a shorter interval.
 - Failures can participate in the same loss. Each gets the full volume for that time, and Sole cause counts loss with only that failed element involved.
 - Wider lines show more volume during their failures. Larger circles show more traffic lost by a node. A mark for several objects shows the largest volume among them. Select a mark to follow that participant.
-- Follow an event to see the case at that moment. Maintenance shows work phases and their waits.
+- Follow an event to see the case at that moment. Returning from the case marks the time on the graph and in the events table. Maintenance shows work phases and their waits.

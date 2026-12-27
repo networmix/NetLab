@@ -1523,6 +1523,7 @@ class Workspace:
                 "revision",
                 "start",
                 "end",
+                "at",
                 "limit",
                 "offset",
                 "work_offset",
@@ -1538,6 +1539,7 @@ class Workspace:
             "revision",
             "start",
             "end",
+            "at",
             "by",
             "network_revision",
         } & request.keys():

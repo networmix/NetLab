@@ -24,6 +24,9 @@
 .run-chart [data-cause=capacity] { color: var(--capacity); }
 .run-chart [data-cause=loop] { color: var(--loop); }
 .run-selection { fill: var(--focus-light); pointer-events: none; }
+.run-cursor { stroke: var(--focus); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+.run-at { color: var(--focus); font-weight: 600; }
+.run-events tr[aria-current=time] td { background: var(--focus-light); }
 .run-range { align-items: end; gap: var(--space-2) var(--space-3); }
 .run-range label { display: grid; gap: var(--space-1); max-inline-size: 12ch; }
 .run-range a { align-self: center; }

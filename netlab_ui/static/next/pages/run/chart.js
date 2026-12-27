@@ -1,10 +1,10 @@
-import { element, svgElement } from "../../../dom.js";
-import { quantityText, timeTexts } from "../../../quantity.js";
+import { element, exactText, svgElement } from "../../../dom.js";
+import { quantityText, timeText, timeTexts } from "../../../quantity.js";
 import { text } from "./text.js";
 
 const loss = quantity => quantityText(quantity, "number", true);
 
-export function lossChart({ chart, start, end }, zoom) {
+export function lossChart({ chart, start, end, instant }, zoom) {
   const { samples, peak, cuts, causes } = chart, width = samples.length, height = 100;
   const paths = Object.fromEntries(causes.map(({ cause }) => [cause, []]));
   if (peak.approx > 0) samples.forEach((sample, index) => {
@@ -16,12 +16,13 @@ export function lossChart({ chart, start, end }, zoom) {
     }
   });
   const drag = svgElement("rect", { y: 0, height, class: "run-selection" });
+  const at = instant && instant.position.approx * width;
   const plot = svgElement("svg", {
     viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none", role: "img",
-    "aria-label": text.causes, "aria-describedby": "run-chart-help",
+    "aria-label": text.causes, "aria-describedby": instant ? "run-chart-help run-chart-at" : "run-chart-help",
   }, ...Object.entries(paths).map(([cause, path]) => svgElement("path", {
     "data-cause": cause, d: path.join(" "),
-  })), drag);
+  })), drag, ...instant ? [svgElement("line", { x1: at, x2: at, y1: 0, y2: height, class: "run-cursor" })] : []);
   let origin = null;
   const position = event => {
     const box = plot.getBoundingClientRect();
@@ -48,7 +49,8 @@ export function lossChart({ chart, start, end }, zoom) {
   plot.addEventListener("lostpointercapture", clear);
   const [first, last] = timeTexts([start, end]);
   return element("figure", { class: "run-chart" },
-    element("figcaption", {}, element("h2", {}, text.causes), element("small", {}, `${text.peak} ${loss(peak)}`)),
+    element("figcaption", {}, element("h2", {}, text.causes), element("small", {}, `${text.peak} ${loss(peak)}`),
+      instant ? element("small", { id: "run-chart-at", class: "run-at", title: exactText(instant.at) }, text.at(timeText(instant.at))) : ""),
     plot, element("div", { class: "run-axis" }, element("span", {}, first), element("span", {}, last)),
     element("small", { id: "run-chart-help" }, text.drag),
     element("ul", { class: "run-legend" }, ...causes.map(({ cause, volume }) => element("li", {},

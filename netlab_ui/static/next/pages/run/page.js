@@ -20,35 +20,38 @@ export const up = state => state.from || state.to
   ? { page: "run", state: without(state, "from", "to", "offset", "breakdown_offset") }
   : { page: "results", state: { record: state.record } };
 
-function grid(label, headers, rows) {
+function grid(label, headers, rows, current = -1) {
   return element("div", { class: "run-scroll", tabindex: "0", "aria-label": label },
     element("table", { class: "rows", "aria-label": label }, element("thead", {}, element("tr", {},
       ...headers.map(label => element("th", { scope: "col" }, label)))),
-    element("tbody", {}, ...rows.map(cells => element("tr", {}, ...cells)))));
+    element("tbody", {}, ...rows.map((cells, index) => element("tr", { "aria-current": index === current ? "time" : null }, ...cells)))));
 }
 
 function pages(app, state, window, field) {
   const label = (name, offset) => offset == null ? "" : element("a", {
-    href: app.href("run", { ...state, [field]: offset || null }),
+    href: app.href("run", { ...state, [field]: offset }),
   }, name);
   return window.previous == null && window.next == null ? "" : element("nav", { class: "run-pages", "aria-label": text.pages },
     label(text.previous, window.previous), label(text.next, window.next));
 }
 
-function eventTable(app, address, state, events) {
+function eventTable(app, address, state, events, instant) {
+  const current = instant?.period == null ? -1 : instant.period - events.offset;
   const cell = item => element("td", { class: "run-number", title: item && exactText(item) }, volume(item));
-  const rows = events.rows.map(row => [
+  const rows = events.rows.map((row, index) => [
     element("td", {},
       element("a", { href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) },
-        span([row.start, row.end]))),
+        span([row.start, row.end])),
+      index === current ? element("div", { class: "run-at", title: exactText(instant.at) }, text.at(timeText(instant.at))) : ""),
     element("td", {}, ...row.events.map(event =>
-      element("div", {}, element("a", { href: app.href("case", { ...address, at: event.at.exact }) },
+      element("div", {}, element("a", { href: app.href("case", { ...address, at: event.at.exact }),
+        class: event.at.exact === instant?.at.exact ? "run-at" : null },
         `${timeText(event.at)} · ${event.label}`)))),
     ...(events.convergence ? [cell(row.during), cell(row.after)] : []), cell(row.lost),
   ]);
   return element("section", { class: "run-events" },
     element("h2", {}, text.periods(events.count, events.total, events.convergence)),
-    grid(text.eventTable, [text.time, text.events, ...(events.convergence ? [text.during, text.after] : []), text.lost], rows),
+    grid(text.eventTable, [text.time, text.events, ...(events.convergence ? [text.during, text.after] : []), text.lost], rows, current),
     pages(app, state, events, "offset"));
 }
 
@@ -161,7 +164,7 @@ export function mount(host, app) {
     const file = await visit(app.files.find(state.record, visit));
     const data = await visit.request("/screens/run", {
       id: file.id, question: state.question, study: query(state.study), run: query(state.run),
-      start: state.from, end: state.to, revision: state.revision, offset: query(state.offset), work_offset: query(state.work_offset),
+      start: state.from, end: state.to, at: state.at, revision: state.revision, offset: query(state.offset), work_offset: query(state.work_offset),
       by: state.by, participant: state.participant, breakdown_offset: query(state.breakdown_offset),
       network_revision: network?.record === state.record ? network.revision : "new",
     });
@@ -171,7 +174,7 @@ export function mount(host, app) {
     }
     const address = { record: state.record, question: data.question, study: data.study, run: data.run };
     const pinned = { ...state, ...address, revision: data.revision };
-    const change = changes => app.move({ ...address, from: null, to: null, offset: null, work_offset: null,
+    const change = changes => app.move({ ...address, from: null, to: null, at: null, offset: null, work_offset: null,
       participant: null, by: null, breakdown_offset: null, revision: null, ...changes });
     const zoom = (from, to) => app.move({ ...address, from: from || null, to: to || null, offset: null,
       breakdown_offset: null, revision: data.revision });
@@ -216,7 +219,7 @@ export function mount(host, app) {
         map ? element("aside", { class: "run-map", "aria-label": text.lossMap }, map.node) : "",
         element("div", { class: "run-details" }, data.breakdown ? lossBreakdown(app, pinned, data.breakdown) : "",
           work ? tabs(app, "run", sections, { label: text.parts }) : "",
-          shown ? maintenance(app, pinned, data.work) : eventTable(app, address, pinned, data.events))));
+          shown ? maintenance(app, pinned, data.work) : eventTable(app, address, pinned, data.events, data.instant))));
   }
   return { show, up };
 }
