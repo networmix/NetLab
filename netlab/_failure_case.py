@@ -39,6 +39,7 @@ from ._view_summary import (
     _scale_text,
     bottleneck_lines,
     boundary_name,
+    scale_quantity,
 )
 from ._view_work import member_text
 from .results import Quantity, _cause_weights
@@ -630,7 +631,7 @@ class Failures:
     # The list ---------------------------------------------------------------------
 
     def _question(self, name: str) -> dict:
-        from .views import _exact as exact
+        from ._bottleneck import case_scale_digits
 
         outcome = self.run[name]
         answered = outcome.status == "answered"
@@ -645,7 +646,11 @@ class Failures:
             else [],
             # The page of a case shows these without failures, by question and study.
             "scales": [
-                {"study": study, "factor": exact(scale), "fit": _fit(case)}
+                {
+                    "study": study,
+                    "factor": scale_quantity(scale, case_scale_digits(case)),
+                    "fit": _fit(case),
+                }
                 for study, case, scale in largest_scales(name, outcome)
             ],
         }
@@ -895,8 +900,11 @@ class Failures:
         """The largest scale that fits, and the links that hold it."""
         if listed.type != "max_scale":
             return None
-        from ._bottleneck import corridor_wires, healthy_bottleneck
-        from .views import _exact as exact
+        from ._bottleneck import (
+            case_scale_digits,
+            corridor_wires,
+            healthy_bottleneck,
+        )
 
         case = one.case
         assert case is not None and case.scale is not None
@@ -909,7 +917,7 @@ class Failures:
                 "corridors": corridor_wires(case, boundary, self.topology.wires),
             }
         return {
-            "factor": exact(case.scale),
+            "factor": scale_quantity(case.scale, case_scale_digits(case)),
             "fit": _fit(case),
             "text": _scale_text(case),
             "bottleneck": held

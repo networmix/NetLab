@@ -102,6 +102,28 @@ def _in_order(
         digits += 1
 
 
+def scale_digits(scale: Fraction, refused: Fraction | None) -> int:
+    """The digits that tell a scale that fits from the next probe, which does not.
+
+    If the search refused none, nothing above the scale is known to fit, so its text
+    is exact within 12 digits.
+    """
+    if refused is None:
+        exact = (n for n in range(4, 12) if Fraction(_rounded(scale, n)) == scale)
+        return next(exact, 12)
+    digits = 4
+    while _rounded(scale, digits) == _rounded(refused, digits):
+        digits += 1
+    return digits
+
+
+def scale_quantity(scale: Fraction, digits: int) -> dict:
+    """A scale with the text that every page and answer shows for it."""
+    from .views import _exact
+
+    return {**_exact(scale), "text": _rounded(scale, digits)}
+
+
 def _shares(
     values: Sequence[Fraction | float], places: int = 3, whole: int = 1
 ) -> list[str]:
@@ -721,7 +743,10 @@ def _scale_text(worst: Case | None) -> str:
         return f"no scale fits{limit}"
     assert worst.scale is not None
     least = "at least " if fit == "at_least" else ""
-    return f"scale {least}{_number(worst.scale)}{limit}"
+    from ._bottleneck import case_scale_digits
+
+    shown = scale_quantity(worst.scale, case_scale_digits(worst))["text"]
+    return f"scale {least}{shown}{limit}"
 
 
 def _scale_view(case: Case | None, offsets: Mapping[int, int]) -> dict:
@@ -777,7 +802,7 @@ def bottleneck_lines(view: Mapping) -> list[str]:
         return [
             f"bottleneck: {name}, {corridors} corridor{'s' if corridors != 1 else ''}",
             f"{capacity} {unit} of capacity, {needed} needed at "
-            f"{_number(amount(view['next_scale']))}",
+            f"{view['next_scale']['text']}",
         ]
     reason = view["reason"]
     crossing = []
@@ -787,12 +812,12 @@ def bottleneck_lines(view: Mapping) -> list[str]:
     lines = [
         "bottleneck not established" + (f": {_NO_BOUNDARY[reason]}" if reason else ""),
         f"nearest: {name}: {capacity} {unit} of "
-        f"capacity allow {_number(amount(boundary['limit']))}",
+        f"capacity allow {boundary['limit']['text']}",
     ]
     if crossed:
         needed, *load = crossed
         lines.append(
-            f"at {_number(amount(view['scale']))}: {needed} must cross"
+            f"at {view['scale']['text']}: {needed} must cross"
             + "".join(f", {text} cross" for text in load)
         )
     return lines

@@ -94,6 +94,8 @@ class Reading:
     recording: tuple[int, int] | None = None
     evidence: str | None = None
     omissions: tuple[tuple[str, int], ...] = ()
+    # A scale of a search is written with the digits that tell it from the next probe.
+    digits: int | None = None
 
     @property
     def inapplicable(self) -> bool:
@@ -137,6 +139,10 @@ class Reading:
         result: Object
         if self.value is not None:
             result = _exact(self.value, self.unit)
+            if self.digits is not None:
+                from ._view_summary import scale_quantity
+
+                result = scale_quantity(self.value, self.digits)
         else:
             reason = self.reason or "reading-unavailable"
             result = {
@@ -316,6 +322,17 @@ def _p99(
     return Reading(value, reason="path-costs-incomplete" if value is None else None)
 
 
+def _scale(case: Object) -> Reading:
+    from ._bottleneck import refused_scale
+    from ._view_summary import scale_digits
+
+    if case["scale"] is None:
+        return Reading(None, reason="no-feasible-scale")
+    scale = Fraction(case["scale"])
+    refused = refused_scale(case["history"], scale)
+    return Reading(scale, digits=scale_digits(scale, refused))
+
+
 def _static(
     answer: Object, observation: Object, ref: CaseRef, study: Object
 ) -> Observation:
@@ -350,10 +367,7 @@ def _static(
             "p99": _p99(case, observation.get("reference_cost"), delivered),
         }
     if "scale" in case:
-        reading["scale"] = Reading(
-            None if case["scale"] is None else Fraction(case["scale"]),
-            reason="no-feasible-scale" if case["scale"] is None else None,
-        )
+        reading["scale"] = _scale(case)
     loads = case.get("selected_loads", case.get("scopes", ()))
     # Each draw of an uncertain demand is a case, so the first is not the only whole one.
     whole = _takes_nothing(study, ref.index)
@@ -594,7 +608,11 @@ def pack_summary(row: ScreenRow) -> Object:
                         None if item.value is None else str(item.value),
                         item.unit,
                         item.reason,
-                        *([] if item.horizon is None else [item.horizon]),
+                        *(
+                            []
+                            if item.horizon is None and item.digits is None
+                            else [item.horizon, item.digits]
+                        ),
                     ]
                     for key, item in entry.readings.items()
                 },
@@ -728,9 +746,10 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
                         None if value is None else fraction(value),
                         tuple(unit) if isinstance(unit, list) else unit,
                         reason,
-                        *horizon,
+                        horizon=rest[0] if rest else None,
+                        digits=rest[1] if rest else None,
                     )
-                    for key, (value, unit, reason, *horizon) in item["readings"].items()
+                    for key, (value, unit, reason, *rest) in item["readings"].items()
                 },
                 item["healthy"],
                 tuple(item["causes"]) if group is None else (),

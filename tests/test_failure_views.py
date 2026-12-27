@@ -1,5 +1,6 @@
 """The list of failures, one failure over time and the network at one moment."""
 
+import json
 from fractions import Fraction
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 import yaml
 
 from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run_jobs
+from netlab._screen_data import pack_summary, summarize, unpack_summary
 from netlab._screen_groups import FailureGroups
 from netlab.views import RunExplorer
 
@@ -548,6 +550,33 @@ def test_failures_that_leave_the_same_network_are_one_case_with_their_weight(tmp
     assert (whole["same_loss"], whole["weight"]["amount"]) == (None, 0)
 
 
+def test_a_scale_that_fits_never_reads_as_the_next_one(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    # 1.2509 times 8 takes 10248 units of 1/1024, and the next step takes one more.
+    for link in ("ab", "bd"):
+        model["network"]["links"][link]["capacity"] = 10.0078125
+    model["questions"]["growth"]["resolution"] = 0.0001
+    explorer = _publish(tmp_path, model)
+    scale = explorer.failure("growth")["scale"]
+    held = scale["bottleneck"]
+    assert (held["scale"]["text"], held["next_scale"]["text"]) == ("1.2509", "1.251")
+    (question,) = [
+        one for one in explorer.failures()["questions"] if one["name"] == "growth"
+    ]
+    assert question["scales"][0]["factor"] == scale["factor"] == held["scale"]
+    assert question["text"][0].startswith("scale 1.2509 ")
+    # The server keeps what a table shows of a record as JSON.
+    packed = json.dumps(
+        pack_summary(summarize(read_run(tmp_path / "failures.run.json")))
+    )
+    (reading,) = [
+        entry.readings["scale"].view()
+        for entry in unpack_summary(json.loads(packed)).observations
+        if entry.healthy and "scale" in entry.readings
+    ]
+    assert reading == scale["factor"]
+
+
 def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["questions"]["none"] = {**model["questions"]["growth"], "resolution": 3}
@@ -569,6 +598,8 @@ def test_a_question_for_the_largest_scale_shows_its_network_without_failures(tmp
     assert full["directions"][0] == [10, 10]
     assert moment["demands"]["total"] == 0
     assert [(one["node"], one["delivered"]) for one in moment["nodes"]] == [("D", 10)]
+    # Every page writes the scale and the next probe with the same digits.
+    assert (scale["factor"]["text"], held["next_scale"]["text"]) == ("1.25", "1.5")
     assert explorer.failure("static")["scale"] is None
     with pytest.raises(ValueError, match="none: no scale fits"):
         explorer.failure("none")

@@ -29,6 +29,8 @@ const metric = (name, points, more = {}) => ({ metric: name, label: name, units:
 test("near medians are rounded, and a small effect does not read as none", () => {
   assert.equal(medianOf(share, { median: { exact: "7596400001/10000000000", approx: 0.7596400001 }, text: "75.96400001%" }), "75.96%");
   assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { approx: 1.53 }, text: "1.53" }), "1.530×");
+  // A scale that fits brings its text, so that it never reads as the next one.
+  assert.equal(medianOf({ metric: "alpha_star", units: [] }, { median: { exact: "10009/10000", approx: 1.0009, text: "1.0009" } }), "1.0009×");
   assert.equal(medianOf(share, { median: null, text: "none (0 of 5)" }), "none (0 of 5)");
   const effect = (normalization, approx) => ({ normalization, estimate: { approx }, text: "exact" });
   assert.deepEqual([0.0895, -0.0895, 0, 5.283e-10].map(one => effectText(effect("difference", one), true)), ["+8.95 pp", "−8.95 pp", "0.00 pp", "<0.01 pp"]);
@@ -129,12 +131,12 @@ test("two variants with one label keep their own shares and links", () => {
 });
 
 test("growth names the way of the traffic and the scale that does not fit, and opens the largest one", () => {
-  const ratio = (exact, approx) => ({ exact, approx, unit: null }), rate = (exact, approx) => ({ exact, approx, unit: "Gb/s" }), ref = { record_revision: "r", question: "growth", study_index: 0, case_index: 0 };
+  const ratio = (exact, approx) => ({ exact, approx, unit: null, text: String(approx) }), rate = (exact, approx) => ({ exact, approx, unit: "Gb/s" }), ref = { record_revision: "r", question: "growth", study_index: 0, case_index: 0 };
   const row = direction => ({ variant_key: "a", coordinates: {}, status: "established", text: [""], scale: ratio("127/100", 1.27), next_scale: ratio("32/25", 1.28), ref,
     boundary: { direction, limit: ratio("127/100", 1.27), capacity: rate("160/1", 160), needed_next: rate("160001/1000", 160.001), corridors: [{ ends: ["Denver", "Chicago"], load: rate("1/1", 1), capacity: rate("160/1", 160) }] } });
   const drawn = (one, link = found => `case of ${found.question}`) => limits({ axis: "design", variants: [{ label: "a", variant_key: "a" }], bottleneck: { boundaries: [{ name: "Denver", rows: [one] }], unnamed: [] } }, link);
   assert.ok(drawn(row("out")).textContent.includes("Denver → Chicago") && drawn(row("in")).textContent.includes("Chicago → Denver"));
-  assert.ok(drawn(row("in")).textContent.includes("160.001 Gb/s at 1.280×"));
+  assert.ok(drawn(row("in")).textContent.includes("160.001 Gb/s at 1.28×"));
   assert.deepEqual(drawn(row("in")).find("a").map(one => one.attributes.href), ["case of growth"]);
   assert.ok(!drawn({ ...row("in"), scale: null }).find("a").length && !drawn(row("in"), () => null).find("a").length);
 });

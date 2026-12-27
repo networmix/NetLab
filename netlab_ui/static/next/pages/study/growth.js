@@ -10,10 +10,10 @@ const words = text.growth;
 const times = value => quantityText(value, "ratio"), amount = value => quantityText(value, "number", true);
 
 /** What has to cross the boundary at the next scale, in as many digits as tell it from the capacity. */
-function lacks({ boundary, scale, next_scale: next }) {
+function lacks({ boundary, next_scale: next }) {
   if (!boundary) return "–";
-  const [, asked] = distinctTexts(boundary.capacity, boundary.needed_next), [, at] = distinctTexts(scale, next);
-  return words.asked(`${asked} ${unitText(boundary.needed_next.unit)}`, `${at}×`);
+  const [, asked] = distinctTexts(boundary.capacity, boundary.needed_next);
+  return words.asked(`${asked} ${unitText(boundary.needed_next.unit)}`, times(next));
 }
 
 /** `link` gives the address of the network at the largest scale that fits. */

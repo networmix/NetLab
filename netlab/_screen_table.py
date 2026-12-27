@@ -923,7 +923,15 @@ def _summary(
         else:
             value = median(values)
         output[column.key] = Reading(
-            value, unit, recording=recording, evidence=evidence, omissions=omissions
+            value,
+            unit,
+            recording=recording,
+            evidence=evidence,
+            omissions=omissions,
+            digits=max(
+                (row[column.key].digits or 0 for _, _, row in readings), default=0
+            )
+            or None,
         )
     return output
 

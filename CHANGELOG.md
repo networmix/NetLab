@@ -75,6 +75,8 @@ edits, each run is saved to a new directory, and time questions with
   [List failures](docs/python.md#list-failures-and-follow-one-over-time).
 - `RunExplorer.failure` and `failure_moment` also open the network without failures at the
   largest scale of a `max_scale` question, with its loads and the boundary that holds it.
+  A scale has a `text` with as many digits as tell it from the next step of the search,
+  which does not fit, and Case, Growth, Results and Tables show it.
   Results, Growth and Tables lead to this network, and its map marks the links of the
   boundary.
 - Case says why a failure without a simulation over time loses traffic, how much the
