@@ -2393,7 +2393,7 @@ def check_frame_switch(
         expect(notice).to_contain_text("The run has finished.")
         page.get_by_role("button", name="Save", exact=True).click()
         save = page.get_by_role("dialog", name="Save the model")
-        save.get_by_role("textbox", name="File name").fill("retained.yaml")
+        save.get_by_role("textbox", name="File name").fill("retained")
         save.get_by_role("button", name="Save", exact=True).click()
         expect(file).to_have_attribute("title", "retained.yaml")
         expect(page.locator("footer.status")).to_contain_text("Saved")
