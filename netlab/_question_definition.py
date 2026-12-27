@@ -10,12 +10,13 @@ from typing import TYPE_CHECKING, Any, cast
 from netlab_model import fraction_text, model_number
 
 from ._failure_laws import failure_spread
+from ._planned import demand_reference
 from .jobs import _plain
 
 if TYPE_CHECKING:
     from netlab_model import Model
 
-    from .results import Outcome
+    from .results import Case, Outcome
 
 Object = dict[str, Any]
 _FAILURE_KINDS = ("nodes", "links", "physical", "domains")
@@ -73,7 +74,7 @@ def definition(
     inventories: Object,
     *,
     dependencies: Mapping[str, tuple[str, ...]] | None = None,
-) -> Object:
+) -> Object | None:
     """Read resolved options and the membership of each selection.
 
     Policy references in FIELDS.json are questions' failures, forwarding.from,
@@ -85,7 +86,14 @@ def definition(
 
     if dependencies is None:
         dependencies = question_dependencies(model)
-    return _definition(model, outcome.name, inventories, dependencies, outcome)
+    flow_case = None
+    if outcome.type == "max_flow":
+        flow_case = next((case for case in outcome.cases if case.failure is None), None)
+        if flow_case is None:
+            return None
+    return _definition(
+        model, outcome.name, inventories, dependencies, outcome, flow_case
+    )
 
 
 def _definition(
@@ -94,6 +102,7 @@ def _definition(
     inventories: Object,
     dependencies: Mapping[str, tuple[str, ...]],
     outcome: Outcome | None = None,
+    flow_case: Case | None = None,
 ) -> Object:
     from netlab_model import State, failure_policy
 
@@ -378,9 +387,8 @@ def _definition(
                 ]
             )
     elif kind == "max_flow":
-        assert outcome is not None
         grouped: Object = {}
-        pairs = outcome.cases[0].pairs if outcome.cases else ()
+        pairs = () if flow_case is None else flow_case.pairs
         for end, groups in (
             ("source", [pair.sources for pair in pairs]),
             ("destination", [pair.destinations for pair in pairs]),
@@ -516,9 +524,8 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
         )
         if study is None:
             study = next(iter(outcome.static_studies), None)
-        if study is None or not study.judged_cases:
-            return None
-        case = study.judged_cases[0]
+        cases = () if study is None else study.judged_cases
+        case = demand_reference(cases)
         offers = [
             item
             for pool in _offers(outcome, case, authored=True).values()
@@ -533,8 +540,8 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
             key=str,
         )
         draws = (
-            demand_draws(outcome, study.judged_cases, authored=True)
-            if study.iterations
+            demand_draws(outcome, cases, authored=True)
+            if study is not None and study.iterations
             else None
         )
         total = sum((Fraction(item[2]) for item in offers), Fraction())

@@ -19,6 +19,7 @@ from ._failure_laws import (
     value_failure_difference,
     value_failure_rows,
 )
+from ._planned import _UnavailableDemand
 from ._view_summary import _amount, _total, delivery_view, drawn_text, limit_text
 from .jobs import _plain
 from .metrics.campaign import campaign_metrics
@@ -233,7 +234,12 @@ def _placement(item: Object, view: Object, cases, levels, costs, outcome) -> Non
         details["uncertain_demand"] = drawn_text(outcome.drawn_scales)
         complete = all(case.failure is None for case in cases if case.weight)
         details["complete"] = complete
-    digests = demand_draws(outcome, cases) if details["draws"] else ()
+    digests = ()
+    if details["draws"]:
+        try:
+            digests = demand_draws(outcome, cases)
+        except _UnavailableDemand as error:
+            item["demand_reason"] = f"Offered demand is unknown: {error}"
     if digests:
         item["demand_draws"] = digests, details["draws"]
     each = iter(digests)
@@ -251,7 +257,7 @@ def _placement(item: Object, view: Object, cases, levels, costs, outcome) -> Non
         data["causes"] = json.loads(_case_key(case))
         data["draw"] = None
         if drawn:
-            data |= {"draw": case.index, "demand": next(each)}
+            data |= {"draw": case.index, "demand": next(each, None)}
         if case.failure is None:
             values, losses = _delivery(case)
             data.update(values)
@@ -790,7 +796,11 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
             "demand_matrix" not in first
             or first["demand_matrix"] != second.get("demand_matrix")
         )
-        draws = demand_difference(a.get("demand_draws"), b.get("demand_draws"))
+        draws = (
+            a.get("demand_reason")
+            or b.get("demand_reason")
+            or demand_difference(a.get("demand_draws"), b.get("demand_draws"))
+        )
         metrics = _metrics(
             a["metrics"],
             b["metrics"],
@@ -804,6 +814,8 @@ def compare_answers(before: Object, after: Object) -> list[Object]:
             x, y = a["cases"].get(identity, {}), b["cases"].get(identity, {})
             causes = (x or y)["causes"]
             why = reason
+            if (x or y)["draw"] is not None:
+                why = why or a.get("demand_reason") or b.get("demand_reason")
             for field in ("demand", "causes") if x and y else ():
                 if x.get(field) != y.get(field):
                     what = "failures" if field == "causes" else field

@@ -8,12 +8,15 @@ from time import monotonic, sleep
 import pytest
 import yaml
 
-from netlab import ModelJob, _screen_cache, write_plan
+from netlab import ModelJob, _screen_cache, read_run, write_plan
+from netlab.artifacts import fingerprint
 from netlab.jobs import _publish, _run_job
+from netlab.views import screen_summary
 from netlab_ui import _screen_networks
 from netlab_ui import workspace as workspace_module
 from netlab_ui._screen_networks import ScreenNetworks
 from netlab_ui.workspace import WorkspaceError, open_workspace
+from tests.record_samples import answer_of, cases_of
 from tests.test_screen_variants import linked_study
 from tests.test_screen_views import STATIC
 
@@ -662,3 +665,84 @@ def test_a_record_of_its_own_stays_a_study_of_one(project):
         )
         assert cases["snapshot"] == answer["snapshot"]
     assert len(set(names.values())) == 2
+
+
+@pytest.mark.parametrize(
+    "population", ["enumerated", "sampled", "all_failed", "no_studies"]
+)
+def test_study_and_tables_keep_a_record_with_missing_case_rows(tmp_path, population):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    if population in {"sampled", "all_failed"}:
+        doc["failures"]["cable"]["probability"] = 1
+        doc["questions"]["placed"].update(iterations=3, seed=2)
+    job = ModelJob("record", doc, tmp_path / "failed.run.json", workers=1)
+    record = _run_job(job)
+    (question,) = record["questions"]
+    failure = "capacity sharing did not settle"
+    if population == "no_studies":
+        answer_of(record, "placed")["result"]["studies"] = []
+        question["failure_seeds"] = []
+    else:
+        cases = cases_of(record, "placed")
+        keep = {
+            "index",
+            "down",
+            "drop",
+            "circuits",
+            "causes",
+            "cause_weights",
+            "chance",
+            "occurrences",
+            "demand_factors",
+        }
+        for case in cases if population == "all_failed" else cases[:1]:
+            for field in case.keys() - keep:
+                del case[field]
+            case["failed"] = {
+                "kind": "loss_iteration",
+                "message": failure,
+                "in_source": True,
+            }
+    question["expected"]["answer_sha256"] = fingerprint(
+        question["observation"]["document"]
+    )
+    _publish(job, record)
+
+    run = read_run(job.output)
+    summary = screen_summary(run)
+    facts = summary["question_facts"]["placed"]
+    if population in {"all_failed", "no_studies"}:
+        assert facts["readings"] == []
+        assert facts["demand"] is None
+        reason = (
+            "The study has no cases"
+            if population == "no_studies"
+            else f"Case 0 failed: {failure}"
+        )
+        assert facts["demand_reason"] == reason
+    else:
+        assert run["placed"].cases[1].failure is None
+        assert [reading["case"] for reading in facts["readings"]] == [1]
+        assert facts["demand"]["total"]["exact"] == "10/1"
+
+    workspace = open_workspace(tmp_path)
+    try:
+        (entry,) = workspace.result_files({})["files"]
+        request = {"record": entry["id"]}
+        workspace.open_file({"id": entry["id"]})
+        answer = ready(workspace, request)
+        assert answer["progress"] == {"ready": 1, "total": 1, "running": False}
+        selection = {"question": "placed", "study": "cable"}
+        table = workspace.screen_table(
+            {**request, "table": "cases", "selection": selection}
+        )
+        assert table["progress"] == answer["progress"]
+        if population == "no_studies":
+            assert table["rows"] == []
+        else:
+            assert {row["case"] for row in table["rows"]} == {0, 1}
+            failed = next(row for row in table["rows"] if row["case"] == 0)
+            assert failed["failed"] == failure
+    finally:
+        workspace.close()
