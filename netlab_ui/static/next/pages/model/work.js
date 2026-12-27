@@ -31,6 +31,7 @@ import { createOutline } from "./outline.js";
 import { createRecord } from "./record.js";
 import { askOptions, chosen, missing, run, standard } from "./run.js";
 import { save, saveCopy } from "./save.js";
+import { paintSettings, settingsOf } from "./settings.js";
 import { createSource } from "./source.js";
 import { text } from "./text.js";
 
@@ -51,7 +52,7 @@ export function readObject(said) {
 export function createWork(host, app) {
   const { draft, files } = app, wide = matchMedia("(min-width: 840px)");  // From this width the outline has room beside the drawing.
   const listHost = element("nav", { class: "outline", "aria-label": text.outline.title }), textHost = element("section", { class: "text", "aria-label": text.bar.source, hidden: "" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
-  const drawing = element("div", { class: "drawing-host" }), side = element("aside", { class: "side", hidden: "" }), middle = element("section", { class: "middle" }, bar, issues, drawing);
+  const drawing = element("div", { class: "drawing-host" }), sheet = element("div", { class: "settings", hidden: "" }), side = element("aside", { class: "side", hidden: "" }), middle = element("section", { class: "middle" }, bar, issues, drawing, sheet);
   const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
@@ -80,7 +81,7 @@ export function createWork(host, app) {
     /** The address of the record that the panel shows. */
     get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
     problems(path) { const at = source.draft.home(path) ?? path; return refusals.filter(one => about(at, one)); },
-    get onMap() { return map.level.mappable && state().view !== "diagram"; },
+    get onMap() { return map.level.mappable && !["diagram", "settings"].includes(state().view); },
     edit(change) { source.apply(change); },
     write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
     whole() { whole = true; },
@@ -204,14 +205,15 @@ export function createWork(host, app) {
   }
 
   function paintBar() {
-    const { view } = desk, now = state(), diagram = now.view === "diagram", { rows } = view, inside = Boolean(now.at);
-    const choices = [["map", text.bar.map], ["diagram", text.bar.diagram]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), { "aria-pressed": String(id === "diagram" === diagram) }));
+    const { view } = desk, now = state(), diagram = now.view === "diagram", settings = now.view === "settings", { rows } = view, inside = Boolean(now.at);
+    const choices = [["map", text.bar.map], ["diagram", text.bar.diagram], ["settings", text.bar.settings]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), { "aria-pressed": String(id === (settings ? "settings" : diagram ? "diagram" : "map")) }));
     const variant = select(rows.map((one, i) => [String(i), Object.values(one.coordinates).join(", ") || one.name]), String(view.row));
     variant.setAttribute("aria-label", text.bar.variant);
     variant.addEventListener("change", () => app.move({ row: variant.value === "0" ? null : variant.value }));
     finder.adds(inside || diagram || !map.level.mappable && map.level.items.length > 0);
     finder.node.inert = !valid || readOnly();
-    paste.hidden = inside || readOnly();
+    paste.hidden = inside || settings || readOnly();
+    finder.node.hidden = settings;
     // The field stays where it is, because a person may be typing into it when an answer comes.
     keepFocus(views, () => views.replaceChildren(
       element("div", { class: "segmented", role: "group" }, ...[["outline", text.outline.title], ["yaml", text.bar.source]].map(([id, label]) => button(label, () => app.move({ left: left() === id ? "none" : id }, { replace: true }), { "aria-pressed": String(left() === id) }))),
@@ -246,6 +248,7 @@ export function createWork(host, app) {
     const close = button("×", () => desk.close(), { class: "close", title: text.close, "aria-label": text.close });
     paintSide(state().select, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
     if (left() === "outline") outline.paint();
+    if (!sheet.hidden && desk.schema && !source.draft.tree.errors.length) paintSettings(sheet, settingsOf(source.draft, desk.view, desk.schema), desk.open);
     if (leaves && side.hidden) focusOrigin(readObject(before));
     before = state().select;
     app.refresh();
@@ -278,6 +281,8 @@ export function createWork(host, app) {
     map.layer(now.color === "none" ? null : now.color);
     map.overlays({ hidden: now.hide?.split(",") ?? [], stacked: now.stacked === "1" });
     map.diagram(now.view === "diagram");
+    drawing.hidden = now.view === "settings";
+    sheet.hidden = !drawing.hidden;
     map.open(now.at ? now.at.split("/") : []);
     check.start();
     paint();
