@@ -3,6 +3,16 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from ._diff import diff
+from ._recovery import (
+    NextHop,
+    Recovery,
+    RecoveryPath,
+    RecoveryStep,
+    Route,
+    RouteTunnel,
+    RoutingChange,
+)
+from ._run_course import ConvergencePeriod, DirectionPeak, TrafficPeriod
 from .artifacts import _capture_installation
 from .jobs import JobEvent, ModelJob, run_jobs
 from .metrics.model import StaticStudy
@@ -11,7 +21,10 @@ from .plan import StudyPlan, read_plan, write_plan
 from .results import (
     Batch,
     Case,
+    CaseCause,
+    CaseRef,
     Delay,
+    Fullest,
     Issue,
     Leaf,
     LoadLoss,
@@ -22,6 +35,8 @@ from .results import (
     Pair,
     Place,
     Quantity,
+    Removed,
+    RemovedElements,
     Run,
     StaticSelection,
     TableCapture,
@@ -31,7 +46,7 @@ from .results import (
     TimeSelection,
     TimeStudy,
 )
-from .run_record import PublicationError, read_run
+from .run_record import PublicationError, RecordError, RunHeader, read_header, read_run
 from .simulation import run
 from .study import (
     StudyClaim,
@@ -54,7 +69,12 @@ except PackageNotFoundError:
 __all__ = [
     "Batch",
     "Case",
+    "CaseCause",
+    "CaseRef",
+    "ConvergencePeriod",
     "Delay",
+    "DirectionPeak",
+    "Fullest",
     "InputError",
     "Issue",
     "JobEvent",
@@ -64,12 +84,23 @@ __all__ = [
     "LoadPeriod",
     "LoadReading",
     "ModelJob",
+    "NextHop",
     "Outcome",
     "Pair",
     "Place",
     "PublicationError",
     "Quantity",
+    "RecordError",
+    "Recovery",
+    "RecoveryPath",
+    "RecoveryStep",
+    "Removed",
+    "RemovedElements",
+    "Route",
+    "RouteTunnel",
+    "RoutingChange",
     "Run",
+    "RunHeader",
     "StaticSelection",
     "StaticStudy",
     "StudyClaim",
@@ -82,6 +113,7 @@ __all__ = [
     "TimeRun",
     "TimeSelection",
     "TimeStudy",
+    "TrafficPeriod",
     "Topology",
     "__version__",
     "builtin_steps",
@@ -90,6 +122,7 @@ __all__ = [
     "diff",
     "measure",
     "preview",
+    "read_header",
     "read_plan",
     "read_run",
     "readings",

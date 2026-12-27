@@ -232,7 +232,12 @@ def test_record_worker_opens_and_constructs_explorer_once(monkeypatch, steps):
 def test_record_worker_restores_thresholds_after_a_failed_read(monkeypatch, steps):
     import netlab
 
-    steps.read_run.side_effect = ValueError("The record is damaged.")
+    issue = netlab.RecordError(
+        "The record has an old version.",
+        "record-version",
+        {"found": "netlab-run/7", "supported": "netlab-run/8"},
+    )
+    steps.read_run.side_effect = issue
     monkeypatch.setattr(netlab, "read_run", steps.read_run)
     monkeypatch.setattr(inspection, "enter_worker", lambda limit: None)
     receive, send = MagicMock(), MagicMock()
@@ -242,7 +247,7 @@ def test_record_worker_restores_thresholds_after_a_failed_read(monkeypatch, step
     assert steps.mock_calls == _relaxed_read(path)
     (reply,) = send.send_bytes.call_args_list
     assert json.loads(reply.args[0]) == {
-        "error": ["The record is damaged.", "invalid", [], 400]
+        "error": [str(issue), "record-version", [issue.issue], 400]
     }
     receive.recv_bytes.assert_not_called()
 

@@ -374,12 +374,23 @@ def _send_result(
                 "rule": refusal.rule,
                 "message": refusal.message,
                 "places": [asdict(place) for place in refusal.places],
+                **({"args": dict(refusal.args)} if refusal.args else {}),
             }
             for refusal in error.refusals
         ]
         failure = [str(error), "invalid", _issues(issues), 400]
     except (ValueError, KeyError, IndexError, OSError) as error:
-        failure = [str(error), "invalid", _issues(getattr(error, "issues", ())), 400]
+        from netlab import RecordError
+
+        if isinstance(error, RecordError):
+            failure = [str(error), error.issue["rule"], _issues((error.issue,)), 400]
+        else:
+            failure = [
+                str(error),
+                "invalid",
+                _issues(getattr(error, "issues", ())),
+                400,
+            ]
     except MemoryError:
         failure = [
             f"The local operation exceeded its {memory}-byte memory budget.",

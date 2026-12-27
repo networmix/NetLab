@@ -1448,7 +1448,12 @@ def _publish(
                 if problems:
                     raise PublicationError("; ".join(problems))
 
-    data = (json.dumps(record, allow_nan=False, separators=(",", ":")) + "\n").encode()
+    header_keys = ("schema", "row", "coordinates", "status", "source")
+    header = {key: record[key] for key in header_keys if key in record}
+    data_record = {**header, **record}
+    data = (
+        json.dumps(data_record, allow_nan=False, separators=(",", ":")) + "\n"
+    ).encode()
     bytes_digest = _digest(data)
     if target is None:
 
@@ -1598,7 +1603,11 @@ def _timed_out(
 ) -> _JobRecord:
     record = _record(job, "timeout", duration=duration if stage == "Row" else None)
     record["issues"] = [
-        {"rule": "timeout", "message": f"{stage} exceeded its {limit:g} s limit"}
+        {
+            "rule": "timeout",
+            "message": f"{stage} exceeded its {limit:g} s limit",
+            "args": {"step": stage, "seconds": limit},
+        }
     ]
     return record
 

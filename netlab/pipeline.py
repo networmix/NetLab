@@ -1186,6 +1186,7 @@ def preview(
                     issue: Issue = {
                         "rule": "timeout",
                         "message": f"Preview exceeded its {limit:g} s limit",
+                        "args": {"step": "Preview", "seconds": limit},
                     }
                     raise InputError((issue,)) from None
             if failed is None:
