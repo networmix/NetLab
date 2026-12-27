@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
@@ -292,12 +293,15 @@ def _inventory(part: Object) -> Object:
 
 def _component_rows(parts: Iterable[Object], metric: str) -> list[Object]:
     """Each component of the platforms, of the optics of one kind of link and so on."""
+    default_unit = "model currency" if metric == "capex" else "W"
     found: dict[tuple[str, str, str], Object] = {}
     for part in parts:
         kind, link_kind = part["item"][0], part.get("link_kind")
         for name, own in part["components"].items():
             key = kind, link_kind or "", name
             value = own[metric]
+            if value.unit is None:
+                value = replace(value, unit=default_unit)
             if (row := found.get(key)) is None:
                 found[key] = {
                     "name": name,

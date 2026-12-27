@@ -44,6 +44,19 @@ class ConvergencePeriod:
     lost_after: Quantity | None
     excused: Quantity | None
     peak: DirectionPeak | None
+    last_change: Quantity | None = None
+    """The last observed routing change, even if the run did not confirm settlement."""
+
+    @property
+    def convergence_duration(self) -> Fraction | None:
+        return convergence_duration(self.start, self.settled or self.last_change)
+
+
+def convergence_duration(
+    start: Quantity, last_change: Quantity | None
+) -> Fraction | None:
+    """The elapsed time to the last change that the recovery trace establishes."""
+    return None if last_change is None else last_change.amount - start.amount
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +297,7 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
                 lost_after,
                 excused,
                 peaks.get(index),
+                Quantity(settled, run.time_unit),
             )
         )
     return tuple(found)

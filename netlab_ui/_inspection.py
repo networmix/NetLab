@@ -599,7 +599,11 @@ def _render(operation: str, values: tuple) -> dict:
                     },
                 }
             return {
-                **drawing(model, names),
+                **drawing(
+                    model,
+                    names,
+                    compare_capacity=options.pop("compare_capacity", False),
+                ),
                 **rows,
                 "row": row if rows["rows"] is not None else 0,
             }

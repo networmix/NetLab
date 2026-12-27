@@ -128,6 +128,7 @@ def test_operation_overlap_counts_full_loss_and_only_one_total(tmp_path):
             "Action": "work",
             "Target": "node X",
             "Campaigns": "",
+            "Row": "participant",
             "Lost volume (Gb)": "24",
             "Sole cause (Gb)": "8",
             "Question": "time",

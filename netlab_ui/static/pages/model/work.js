@@ -76,7 +76,7 @@ function wireCapacities(wires, renamed) {
 }
 
 /** Compare the server's rated capacities by wire and sender, even when the drawing order changes. */
-function capacityChanges(before, after) {
+function capacityChanges(before, after, compared) {
   const rows = [], sameUnit = before.unit === after.unit;
   const unchanged = (old, next) => old.exact === next.exact && (sameUnit || next.exact === "0/1");
   const directionChange = (from, to, old, next, both = false) => {
@@ -86,7 +86,8 @@ function capacityChanges(before, after) {
     const values = `${equal ? old.exact.replace(/\/1$/, "") : a}${oldUnit} → ${equal ? next.exact.replace(/\/1$/, "") : b} ${after.unit}`;
     return { full: `${text.status.capacity(direction)} ${values}`, short: [direction, values] };
   };
-  let symmetric = !before.omitted && !after.omitted;
+  const partial = Boolean(before.omitted || after.omitted);
+  let symmetric = !partial, changed = 0;
   for (const key of new Set([...before.capacities.keys(), ...after.capacities.keys()])) {
     const previous = before.capacities.get(key), current = after.capacities.get(key);
     // Outside a bounded drawing, absence cannot distinguish an added wire from a hidden one.
@@ -98,6 +99,7 @@ function capacityChanges(before, after) {
     symmetric &&= same;
     const forward = !unchanged(old, next), back = !unchanged(oldBack, nextBack);
     if (!forward && !back) continue;
+    changed += 1;
     const [, from, to] = directions[0].identity;
     if (same) {
       const { full, short } = directionChange(from, to, old, next, true);
@@ -114,11 +116,15 @@ function capacityChanges(before, after) {
     }
   }
   const a = before.totals.capacity, b = after.totals.capacity;
-  if (rows.length && symmetric && a != null && b != null && (a !== b || !sameUnit)) {
-    return [["capacity", text.status.change(text.status.totals.capacity,
-      amountText(a) + (!sameUnit && a !== 0 ? ` ${before.unit}` : ""), `${amountText(b)} ${after.unit}`)]];
-  }
-  return rows;
+  const total = a != null && b != null && (a !== b || !sameUnit && b !== 0)
+    ? [["capacity", text.status.change(text.status.totals.capacity,
+      amountText(a) + (!sameUnit && a !== 0 ? ` ${before.unit}` : ""), `${amountText(b)} ${after.unit}`)]] : [];
+  if (symmetric && rows.length && total.length) return total;
+  if (!partial || !compared?.count && !rows.length && !total.length) return rows;
+  const cover = one => text.status.linksShown(one.wires.length, one.totals.links);
+  const earlier = cover(before), later = cover(after);
+  const coverage = earlier === later ? later : `${earlier} → ${later}`;
+  return [["capacity-sample", text.status.capacityChangeCount(compared?.count ?? changed, Boolean(compared), coverage)], ...total, ...rows];
 }
 
 /** What is selected, as the address has it: an object of the drawing, or a record of the text. A mark for several objects is known by the first of them. */
@@ -461,7 +467,14 @@ export function createWork(host, app) {
   let drawingKey = null;
   let reading = null, changes = [], roster = null, clock = null;
   let selection;  // What the address selected when the drawing last showed it.
-  const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()), opening: draft.opening });
+  const question = () => {
+    const text = source.text;
+    const names = wanted && wanted.before === reading?.text && wanted.after === text ? wanted.nodes : null;
+    const capacityComparison = reading?.snapshot
+      ? { before: reading.snapshot, ...names?.size ? { renamed: Object.fromEntries(names) } : {} }
+      : {};
+    return { text, id: draft.id, revision: draft.revision, row, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()), opening: draft.opening, capacityComparison };
+  };
   // The first save names the same draft. The proof still has to match its current ID.
   const queuedKey = () => keyOf({ ...question(), id: undefined });
   const shownRows = () => roster?.key === variantsKey(question()) ? roster.rows : [];
@@ -542,11 +555,12 @@ export function createWork(host, app) {
         held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
         const scope = JSON.stringify([asked.opening, asked.upto, held?.coordinates ?? null, asked.chosen]);
         const unit = desk.view.units.rate, { totals } = answer;
-        const current = { scope, text: asked.text, totals, unit, wires: answer.wires, capacities: wireCapacities(answer.wires), omitted: answer.omitted.wires };
+        const current = { scope, text: asked.text, totals, unit, wires: answer.wires, capacities: wireCapacities(answer.wires), omitted: answer.omitted.wires, snapshot: answer.capacity_snapshot };
         if (reading?.scope === scope) {
           const names = wanted && wanted.before === reading.text && wanted.after === asked.text ? wanted.nodes : null;
           const previous = names?.size ? { ...reading, capacities: wireCapacities(reading.wires, names) } : reading;
-          const capacity = capacityChanges(previous, current);
+          const compared = answer.capacity_changes?.before === reading.snapshot ? answer.capacity_changes : null;
+          const capacity = capacityChanges(previous, current, compared);
           if (reading.text !== asked.text) {
             changes = Object.entries(totals).flatMap(([name, value]) => {
               if (name === "capacity") return capacity;

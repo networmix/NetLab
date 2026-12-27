@@ -13,10 +13,11 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from netlab_model import fraction_text
 
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
+from ._run_course import convergence_duration, routing_periods
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
 from .metrics.model import _published as published
-from .results import _takes_nothing
+from .results import Quantity, _takes_nothing
 
 if TYPE_CHECKING:
     from ._run_course import ConvergencePeriod
@@ -98,9 +99,28 @@ class Followed:
         ]
         settled = run.convergence if period is None else period.settled
         self.settled = None if settled is None else settled.amount
-        if period is not None and self.settled == self.end:
-            # The next event or the end of the run came before routes were at rest.
-            self.settled = None
+
+    @cached_property
+    def convergence_duration(self) -> Fraction | None:
+        if self.period is not None:
+            return self.period.convergence_duration
+        begin = self.run.covered[0]
+        if self.run.convergence is not None:
+            return convergence_duration(begin, self.run.convergence)
+        periods = routing_periods(self.run, self.run.recovery)
+        return max(
+            (
+                duration
+                for start, change, _, _ in periods or ()
+                if (
+                    duration := convergence_duration(
+                        Quantity(start, begin.unit), Quantity(change, begin.unit)
+                    )
+                )
+                is not None
+            ),
+            default=None,
+        )
 
     @property
     def recorded(self) -> bool:
@@ -127,7 +147,7 @@ class Followed:
     @property
     def after(self) -> Loss | None:
         """The loss at the end, if routes have stopped changing by then, with its interval."""
-        if self.settled is None or not self.traffic:
+        if self.settled is None or self.settled >= self.end or not self.traffic:
             return None
         first, loss = len(self.traffic) - 1, self.traffic[-1][2]
         while first and self.traffic[first - 1][2] == loss:

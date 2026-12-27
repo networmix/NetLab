@@ -954,6 +954,9 @@ class Failures:
             "settled": None
             if timed is None or timed.settled is None
             else _number(timed.settled),
+            "convergence_duration": None
+            if timed is None or timed.convergence_duration is None
+            else _number(timed.convergence_duration),
             "fullest": None if fullest is None else fullest.get(one.position),
         }
 
@@ -997,9 +1000,15 @@ class Failures:
         ):
             view["after"]["unreached"] = unreached
         timed = [one.timed for one in listed.rows if one.timed is not None]
-        settled = [one.settled for one in timed]
-        known = [at for at in settled if at is not None]
-        cut = [one.end - one.start for one in timed if one.settled is None]
+        known = [
+            one.convergence_duration
+            for one in timed
+            if one.settled is not None and one.convergence_duration is not None
+        ]
+        cut = [one for one in timed if one.settled is None]
+        lower = max(
+            [*known, *(one.convergence_duration or 0 for one in cut)], default=0
+        )
         excused = [one.after.excused for one in listed.rows if one.after is not None]
         fullest = [one for one in (named["fullest"] or {}).values() if one is not None]
         # The rows of a list are answers to one question, which kept the same for all.
@@ -1029,9 +1038,9 @@ class Failures:
             },
             "convergence": {
                 "most": _number(max(known)) if known else None,
-                "same": len(set(settled)) == 1,
+                "same": not cut and len(set(known)) == 1,
                 "unfinished": len(cut),
-                "lower_bound": _number(max([*known, *cut])) if cut else None,
+                "lower_bound": _number(lower) if cut and lower else None,
             }
             if timed
             else None,
@@ -1198,7 +1207,7 @@ class Failures:
                 known, periods = _periods(run, traffic)
                 if not known or not traffic:
                     continue
-                _period_readings(periods, traffic, run)
+                _period_readings(periods, traffic, traffic, run, run.gap)
                 for phase in curves:
                     share = max(
                         (
@@ -1464,6 +1473,9 @@ class Failures:
                     "settled": None
                     if part.settled is None
                     else _number(part.settled - part.start),
+                    "convergence_duration": None
+                    if part.convergence_duration is None
+                    else _number(part.convergence_duration),
                     "causes": [
                         cause_view(cause, self.topology, self._parallel)
                         for cause in course.moments.at(course.start).causes

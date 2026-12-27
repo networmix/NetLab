@@ -101,7 +101,7 @@ function eventTable(app, state, events, instant, saved, clock, showVolume) {
       element("td", { class: "number" }, combinedText(row.peak_during_reading, amount => quantityText(amount, "percent"))),
       element("td", { class: "number run-after" }, combinedText(row.peak_after_reading, amount => quantityText(amount, "percent"))),
     ] : [],
-    ...events.convergence ? [cell(row.duration, milliseconds(row.duration), "number", text.readings[row.duration_status])] : [],
+    ...events.convergence ? [element("td", { class: "number" }, combinedText(row.duration_reading, milliseconds))] : [],
     ...saved ? [element("td", { class: "number" }, combinedText(row.lost_reading, showVolume))] : [],
   ]);
   const head = (order, label) => {

@@ -288,6 +288,7 @@ def _periods(
             {
                 "start": part.start,
                 "settled": part.settled,
+                "observed_duration": part.convergence_duration,
                 "unfinished": part.settled is None,
                 "end": part.end,
                 "events": events[index],
@@ -519,6 +520,8 @@ def _period_readings(
                 if stopped
                 and not outside
                 and (period["unfinished"] or phase == "after" and missing != "no_time")
+                else ReadingGap("not_reached")
+                if period["unfinished"] and phase == "during" and not missing
                 else ReadingGap(missing)
                 if missing
                 else None
@@ -526,11 +529,11 @@ def _period_readings(
             period[f"peak_{phase}_reading"] = combine_readings(
                 "largest", [PartReading(reading.get("peak_share"), phase_gap)]
             ).view()
-        period["duration"] = (
-            Quantity(middle - start, run.time_unit)
-            if settled is not None and start < middle
-            else None
+        duration = _convergence_part(
+            period, run.time_unit, gap if end == run.covered[1].amount else None
         )
+        period["duration"] = duration.value
+        period["duration_reading"] = combine_readings("largest", [duration]).view()
         period["duration_status"] = (
             None
             if period["duration"] is not None
@@ -545,14 +548,16 @@ def _period_readings(
 
 
 def _convergence_part(period: Object, unit: str, gap: ReadingGap | None) -> PartReading:
-    start, stop = period["start"], period["settled"] or period["end"]
-    if start.amount < stop.amount:
-        return PartReading(
-            Quantity(stop.amount - start.amount, unit),
-            (gap or ReadingGap("not_reached")) if period["unfinished"] else None,
-        )
     if period.get("during_outside"):
         return PartReading(None, ReadingGap("not_in_interval"))
+    elapsed = period["observed_duration"]
+    if elapsed:
+        return PartReading(
+            Quantity(elapsed, unit),
+            (gap or ReadingGap("not_reached")) if period["unfinished"] else None,
+        )
+    if period["unfinished"]:
+        return PartReading(None, gap or ReadingGap("not_reached"))
     return PartReading(
         None, ReadingGap("no_change" if period.get("no_change") else "no_time")
     )
@@ -606,6 +611,12 @@ def _breakdown(
         else None
     )
     rows = result.rows if result is not None else ()
+    unknown = (
+        result.unknown
+        if result is not None and by in {"element", "operation"}
+        else None
+    )
+    no_failure = result.no_failure if result is not None and by == "element" else None
     bands = _failure_bands(run, start, end) if by == "element" else {}
     missing = bands.keys() - {_identity(row.key) for row in rows}
     if "element" in where:
@@ -664,6 +675,7 @@ def _breakdown(
         csv.writerow(
             (
                 *columns,
+                "Row",
                 f"Lost volume ({unit})",
                 f"Sole cause ({unit})",
                 "Question",
@@ -702,6 +714,20 @@ def _breakdown(
         def loss_value(value: Quantity | Fraction | None) -> str | None:
             return _csv_number(value.amount if isinstance(value, Quantity) else value)
 
+        def append(identity, kind, lost, alone, complete, reason):
+            csv.writerow(
+                (
+                    *identity,
+                    kind,
+                    loss_value(lost),
+                    loss_value(alone),
+                    *interval,
+                    str(complete).lower(),
+                    reason,
+                )
+            )
+
+        written = False
         for key, lost, alone, _, _ in sources:
             if by == "operation" and isinstance(key, Mapping):
                 names = key.get(
@@ -719,15 +745,48 @@ def _breakdown(
                     or (_element_text(key) if isinstance(key, Mapping) else str(key)),
                 )
             lost_reading, alone_reading = loss_reading(lost), loss_reading(alone)
-            csv.writerow(
-                (
-                    *identity,
-                    loss_value(lost_reading.value),
-                    loss_value(alone_reading.value),
-                    *interval,
-                    str(lost_reading.complete and alone_reading.complete).lower(),
-                    lost_reading.reason or alone_reading.reason,
-                )
+            append(
+                identity,
+                "participant",
+                lost_reading.value,
+                alone_reading.value,
+                lost_reading.complete and alone_reading.complete,
+                lost_reading.reason or alone_reading.reason,
+            )
+            written = True
+        unnamed = ("",) * len(columns)
+        if unknown is not None and unknown.amount:
+            append(
+                unnamed,
+                "unknown_participants",
+                unknown,
+                None,
+                False,
+                "unknown participants"
+                if scope_gap is None
+                else f"unknown participants; {scope_gap}",
+            )
+            written = True
+        if no_failure is not None and no_failure.amount:
+            reading = loss_reading(no_failure)
+            append(
+                unnamed,
+                "no_failed_participant",
+                reading.value,
+                None,
+                reading.complete,
+                reading.reason,
+            )
+            written = True
+        if not written:
+            reading = loss_reading(zero)
+            append(
+                unnamed,
+                "interval",
+                reading.value,
+                None,
+                reading.complete,
+                reading.reason,
             )
         suffix = ("-interval" if scope == "interval" else "") + (
             "-stopped" if gap else ""
@@ -753,12 +812,8 @@ def _breakdown(
             if selection is not None
             else {}
         ),
-        "unknown": result.unknown
-        if result is not None and by in {"element", "operation"}
-        else None,
-        "no_failure": result.no_failure
-        if result is not None and by == "element"
-        else None,
+        "unknown": unknown,
+        "no_failure": no_failure,
         **(
             {"operation": result.operation if result is not None else None}
             if operated
@@ -1233,9 +1288,10 @@ def time_run_view(
         def rank(item: tuple[int, Object]) -> tuple[bool, Fraction | float]:
             _, row = item
             if event_order == "convergence":
-                return row["unfinished"], row["start"].amount - (
-                    row["settled"] or row["end"]
-                ).amount
+                reading = _convergence_part(row, chosen.time_unit, None)
+                return False, -reading.value.amount if isinstance(
+                    reading.value, Quantity
+                ) else float("inf")
             if event_order == "loss":
                 incomplete = requested_gap is not None and row["end"].amount == finish
                 return incomplete, -row["lost"].amount if row[
