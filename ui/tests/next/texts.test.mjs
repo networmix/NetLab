@@ -16,10 +16,10 @@ function said(group, path = []) {
   return Object.entries(group).flatMap(([key, value]) => typeof value === "string" ? [[[...path, key].join("."), value]]
     : typeof value === "function" ? [[[...path, key].join("."), String(value("x"))]] : said(value, [...path, key]));
 }
-const modules = await Promise.all(code.filter(name => /^(frame|pages\/\w+)\/text\.js$/.test(name)).map(async name => [name, (await import(new URL(name, root))).text]));
+const modules = await Promise.all(code.filter(name => /^(frame|map|pages\/\w+)\/text\.js$/.test(name)).map(async name => [name, (await import(new URL(name, root))).text]));
 
 test("a text on a page is one name, value or sentence", () => {
-  assert.equal(modules.length, 1 + pages.length);
+  assert.equal(modules.length, 2 + pages.length);
   const long = modules.flatMap(([name, text]) => said(text).filter(([key, value]) => /[.?!]\s+\S/.test(value) && !key.startsWith("start.")).map(([key]) => `${name}: ${key}`));
   assert.deepEqual(long, []);
 });
@@ -28,7 +28,7 @@ test("every text is used beside its module or in the pages that share it", () =>
   const unused = modules.flatMap(([name, text]) => {
     const folder = name.replace("text.js", ""), near = code.filter(one => one !== name && (one.startsWith(folder) || folder === "frame/")).map(read).join("\n");
     return Object.entries(text).flatMap(([key, value]) => {
-      const inner = typeof value === "object" && !new RegExp(`(text|words|shared)\\.${key}\\[|\\(text\\.${key}\\)|= text\\.${key};`).test(near) ? Object.keys(value).map(one => `${key}\\.${one}`) : [key];
+      const inner = typeof value === "object" && !Array.isArray(value) && !new RegExp(`(text|words|shared)\\.${key}\\[|\\(text\\.${key}\\)|= text\\.${key};`).test(near) ? Object.keys(value).map(one => `${key}\\.${one}`) : [key];
       return inner.filter(one => !new RegExp(`\\.${one}\\b`).test(near) && !(key === "help" && new RegExp(`words\\.${one.split(".").at(-1)}\\b`).test(near)));
     }).map(key => `${name}: ${key}`);
   });

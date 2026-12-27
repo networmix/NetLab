@@ -2,7 +2,8 @@
 
 Reads one JSON text per line and writes one JSON answer per line. The answer has the
 parts of a network that the modules read, with the key path of each declaration. For a
-pair of texts, the answer is what NetLab-Model finds changed between their models.
+pair of texts, the answer is what NetLab-Model finds changed between their models, and
+for ``{"draw": text}`` it is the view that a map draws.
 """
 
 import json
@@ -13,6 +14,7 @@ from dataclasses import fields
 from netlab_model import Refused, build_model, changes, read_document
 
 from netlab import cable_routes, topology
+from netlab.views import topology_view
 
 NODE_TIMES = ("detection_time", "fib_update_time", "local_repair", "switchover")
 DOMAIN_TIMES = ("spf_delay", "decision_delay", "controller_period", "controller_delay")
@@ -148,24 +150,29 @@ def changed(before, after):
     ]
 
 
+def routes(question):
+    model = built(question["text"])
+    found = cable_routes(model, question["source"], question["destination"])
+    return [route.cables for route in found]
+
+
+def answer(question):
+    if isinstance(question, str):
+        return network(built(question))
+    if isinstance(question, dict) and "source" in question:
+        return routes(question)
+    if isinstance(question, dict):
+        return topology_view(built(question["draw"]))
+    return changed(*question)
+
+
 def plain(value):
     return dict(value) if isinstance(value, Mapping) else str(value)
 
 
 for line in sys.stdin:
     try:
-        text = json.loads(line)
-        if isinstance(text, str):
-            said = network(built(text))
-        elif isinstance(text, dict):
-            said = [
-                route.cables
-                for route in cable_routes(
-                    built(text["text"]), text["source"], text["destination"]
-                )
-            ]
-        else:
-            said = changed(*text)
+        said = answer(json.loads(line))
     except Refused as error:
         said = {"refused": [one.message for one in error.refusals]}
     print(json.dumps(said, default=plain), flush=True)
