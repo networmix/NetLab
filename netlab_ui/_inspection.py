@@ -350,10 +350,17 @@ def _check_over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
 
     from netlab import check_failure_over_time
 
+    counted = Path(options["progress"])
+
+    def progress(checked: int, total: int) -> None:
+        written = counted.with_suffix(".new")
+        written.write_text(f"{checked} {total}", encoding="ascii")
+        written.replace(counted)
+
     model, found, about = _proposal(text, job, inputs, options)
     if about["missing"] is None:
         try:
-            check_failure_over_time(model, found)
+            check_failure_over_time(model, found, progress=progress)
         except Refused as error:
             if (missing := _missing_time(error)) is None:
                 raise
@@ -844,12 +851,18 @@ def _send_result(
             [str(path) for path in error.files],
         ]
     except Refused as error:
+        causes = getattr(error, "causes", ())
         issues = [
             {
                 "rule": refusal.rule,
                 "message": refusal.message,
                 "places": [asdict(place) for place in refusal.places],
                 **({"args": dict(refusal.args)} if refusal.args else {}),
+                **(
+                    {"causes": list(causes)}
+                    if causes and refusal.rule != "missing-fact"
+                    else {}
+                ),
             }
             for refusal in error.refusals
         ]

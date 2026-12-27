@@ -270,7 +270,11 @@ delay, then prepare and check the proposal again. Until then `check_failure_over
 checks a new question with a delay of zero and refuses an existing one.
 
 `check_failure_over_time(model, proposal)` lets NetLab-Sim check the question before you save
-the model. The [routing that NetLab-Sim
+the model. It simulates every failure without recording it, so `progress(checked, total)`
+can follow a question with many. The check ends at the first failure that NetLab-Sim
+refuses, because the question would have no answer. If the failure had begun by then, the
+message names what had failed, and `causes` of the exception and of the issue in a record
+has these elements. The [routing that NetLab-Sim
 supports](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/docs/reference.md#supported-routing)
 limits these questions like any other.
 

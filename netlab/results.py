@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         Model,
         QuestionLimit,
         Refusal,
+        Refused,
         Request,
         RequestNetwork,
         Results,
@@ -106,6 +107,7 @@ class Issue(TypedDict):
     names: NotRequired[list[str]]
     places: NotRequired[list[Place]]
     args: NotRequired[dict[str, str | int | float | None]]
+    causes: NotRequired[list[dict]]
     requested: NotRequired[object]
     applied: NotRequired[None]
 
@@ -270,6 +272,28 @@ def _issue(refusal: Refusal) -> Issue:
     if refusal.args:
         issue["args"] = dict(refusal.args)
     return issue
+
+
+def _refusal_issues(error: Refused) -> tuple[Issue, ...]:
+    """The issues of a refusal, with the failure of the run that NetLab-Sim refused.
+
+    A missing fact is told by its place alone, whichever run needs it first.
+    """
+    issues = tuple(map(_issue, error.refusals))
+    causes = [
+        {
+            **cause,
+            "element": {
+                kind: list(name) if isinstance(name, tuple) else name
+                for kind, name in cause["element"].items()
+            },
+        }
+        for cause in getattr(error, "causes", ())
+    ]
+    for issue in issues:
+        if causes and issue["rule"] != "missing-fact":
+            issue["causes"] = causes
+    return issues
 
 
 def _warning_records(
