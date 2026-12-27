@@ -10,7 +10,7 @@ import { objectsWith } from "../../../netlab_ui/static/next/pages/case/finder.js
 import { cableCard, groupOf, linkCard, sharedName } from "../../../netlab_ui/static/next/pages/case/objects.js";
 import { createProposal, written } from "../../../netlab_ui/static/next/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/next/pages/case/simulate.js";
-import { failureName } from "../../../netlab_ui/static/next/pages/results/page.js";
+import { caseName, caseWord, failureName } from "../../../netlab_ui/static/next/pages/results/page.js";
 import "./document.mjs";
 
 test("the time of a mark or of an address need not be one that the part of a run has", () => {
@@ -21,6 +21,16 @@ test("the time of a mark or of an address need not be one that the part of a run
   // The next event ended the loss at 3, after the last instant of this part.
   assert.deepEqual([to("3", -1), to("3", 1)], ["2", undefined]);
   assert.deepEqual([to("3/2", -1), to("3/2", 1), to("0", -1), to("0", 1)], ["4/3", "2", undefined, "1"]);
+});
+
+test("a case is named by its failure, its draw of the demand, or both", () => {
+  const cut = [{ address: "ab", ends: ["A", "B"], parallel: false }], row = (causes, number, both) => ({ causes, cause_sets: null, standing: null, draw: { number, with_failures: both, traffic: null } });
+  assert.deepEqual([row([], 7, false), row([], null, false), row(cut, 7, true), row([], 7, true), row([], null, true)].map(caseName),
+    ["Draw 7", "Mean demand", "Draw 7: A – B", "Draw 7: No failure", "No failure, mean demand"]);
+  // A replayed table and maintenance have no cause, but something is out of service.
+  assert.equal(caseName({ causes: [], cause_sets: null, draw: null, standing: "link p down" }), "Link p down");
+  assert.equal(caseName({ causes: [], cause_sets: null, draw: null, standing: null }), "No failure");
+  assert.deepEqual(["demand", "demand_and_failure", "link", null].map(caseWord), ["draw", "draw", "failure", "failure"]);
 });
 
 test("a small loss is not zero, and an almost full link is not full", () => {

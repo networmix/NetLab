@@ -39,7 +39,7 @@ function chosenDemand({ demands }, units) {
 /** Whether some texts together hold all the words that are looked for. */
 const has = (words, ...texts) => { const all = texts.join(" ").toLowerCase(); return words.every(one => all.includes(one)); };
 
-export function lossPanel({ moment, units, course, link, chosen, find }) {
+export function lossPanel({ moment, units, course, link, chosen, find, drawn }) {
   const { places, demands, reasons } = moment, name = one => one.node ?? text.flow(one.from, one.to);
   if (!demands) return [note(text.loss.notRecorded)];
   const own = chosenDemand(moment, units);
@@ -53,7 +53,7 @@ export function lossPanel({ moment, units, course, link, chosen, find }) {
       opens(false, element("td", {}, element("a", { href: link(one.node ? { tab: "nodes", node: one.node } : { tab: "links", link: one.link }) }, name(one))),
         element("td", {}, swatch(causeLook(one.cause)), causeName(one.cause)), number("td", amount(one.lost))))),
     element("h3", {}, text.loss.demands, units.rate ? `, ${units.rate}` : ""), find(demands.found, demands.total),
-    rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(chosen === leafKey(one.leaf) || chosen === one.leaf[0],
+    rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", drawn ? text.loss.mean : text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(chosen === leafKey(one.leaf) || chosen === one.leaf[0],
       element("td", {}, element("a", { href: link({ tab, demand: leafKey(one.leaf) }), title: one.leaf[0] }, flowName(one))), ...whole ? [number("td", one.healthy === null ? "" : amount(one.healthy))] : [], number("td", amount(one.delivered)),
       number("td", amount(one.lost)), ...known ? [element("td", {}, whyOf(one.loss))] : []))) : "",
     demands.found > rows.length ? element("p", { class: "note" }, `${text.loss.more(demands.found - rows.length)} `, element("a", { href: link({ all: 1 }) }, text.all)) : "",

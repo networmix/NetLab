@@ -505,6 +505,12 @@ def time_run_view(
             or str(event["kind"]).replace("_", " "),
         }
 
+    def drawn(one: TimeRun) -> Object:
+        """The draw of the demand of a run, which its place among the runs does not tell."""
+        if "demand_factors" not in one._row:
+            return {"draw": None}
+        return {"draw": {"number": one.occurrence}}
+
     ended = (
         [
             event_row(event)
@@ -532,8 +538,8 @@ def time_run_view(
                 for index, item in enumerate(studies)
                 if item.runs
             ],
-            "runs": [{"index": index, "number": runs[index].index} for index in ranked],
-            "number": chosen.index,
+            "runs": [{"index": index, **drawn(runs[index])} for index in ranked],
+            **drawn(chosen),
             "complete": chosen.complete,
             "covered": chosen.covered,
             "lost": volume

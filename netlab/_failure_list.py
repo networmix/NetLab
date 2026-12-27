@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
+from functools import cached_property
 from itertools import islice
 from json import dumps
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -57,14 +58,19 @@ def instant(value: Fraction) -> str:
     return str(value)
 
 
-def _removed(case: Mapping, drained: Mapping | None) -> str:
-    """What is out of service. Different causes can take the same elements."""
+def _removed(case: Mapping, drained: Mapping | None, one: Failure) -> str:
+    """What is out of service. Different causes can take the same elements.
+
+    A draw of the demand is a case of its own, whatever is out of service in it.
+    """
     held = {name: case.get(name, nothing) for name, nothing in _WHOLE.items()}
     held["drained"] = [
         [sorted(dumps(one, sort_keys=True) for one in names) for names in kind.values()]
         for kind in (drained or {}).values()
         if any(kind.values())
     ]
+    if one.demand_factors is not None:
+        held["draw"] = [one.draw, one.demand_factors]
     return dumps(held, sort_keys=True)
 
 
@@ -149,6 +155,33 @@ class Failure:
     """The path stretch that 99% of the delivered traffic stays within, if recorded."""
 
     @property
+    def demand_factors(self) -> Mapping | None:
+        """The share of its mean that each drawn demand offers. None if none is drawn."""
+        if self.case is not None:
+            return self.case._case.get("demand_factors")
+        return None if self.timed is None else self.timed.run._row.get("demand_factors")
+
+    @property
+    def draw(self) -> int | None:
+        """The number of the draw of the demand. None if the demand has its mean."""
+        if self.demand_factors is None:
+            return None
+        if self.case is not None:
+            trace = self.case._case.get("trace")
+            return None if trace is None else trace["draw"]
+        assert self.timed is not None
+        return self.timed.run.occurrence
+
+    @property
+    def offered(self) -> Fraction | None:
+        """The traffic that all demands offer at the start."""
+        if self.static is not None:
+            return self.static.offered
+        if self.timed is None or not self.timed.traffic:
+            return None
+        return self.timed.traffic[0][2].offered
+
+    @property
     def leaves(self) -> tuple[Leaf, ...]:
         """What each flow of the case offers and delivers."""
         assert self.case is not None
@@ -200,6 +233,14 @@ class FailureList:
         """Whether a row is a run with a history of events in place of one failure."""
         return any(one.timed and not one.timed.one_state for one in self.rows)
 
+    @cached_property
+    def varies(self) -> str:
+        """What tells the cases apart: ``failure``, ``demand`` or both."""
+        if all(one.demand_factors is None for one in self.rows):
+            return "failure"
+        failed = any(one.causes for one in self.rows)
+        return "demand_and_failure" if failed else "demand"
+
     def at(self, position: int) -> Failure:
         found = next((one for one in self.failures if one.position == position), None)
         if found is None:
@@ -237,7 +278,7 @@ def _static_lists(
                 delivered = sum(part["delivered_units"] for part in row["demands"])
                 one.stretch = path_stretch(row, references, delivered).value
             rows.append(one)
-            removed[_removed(row, study["drained"])] = one
+            removed[_removed(row, study["drained"], one)] = one
         healthy = rows.pop(0) if rows and rows[0].healthy else None
         listed = FailureList(
             question,
@@ -337,7 +378,7 @@ def _join(listed: FailureList, removed: dict, timed: FailureList) -> bool:
         if not one.timed.one_state:
             return False
         row = one.timed.run._row["case"]
-        if (twin := removed.get(_removed(row, row.get("drained")))) is None:
+        if (twin := removed.get(_removed(row, row.get("drained"), one))) is None:
             complete = False
             continue
         # Another question can ask about other traffic. Its loss is not that of the case.
@@ -347,6 +388,13 @@ def _join(listed: FailureList, removed: dict, timed: FailureList) -> bool:
         pairs.append((twin, one.timed))
     # Any two questions have the network without failures in common, and it joins nothing.
     if all(twin.healthy for twin, _ in pairs):
+        return False
+    # So do two that draw the same demand, one of them also failures.
+    if not complete and all(
+        twin.draw is not None and not twin.causes
+        for twin, _ in pairs
+        if not twin.healthy
+    ):
         return False
     for twin, followed in pairs:
         if twin.timed is None:

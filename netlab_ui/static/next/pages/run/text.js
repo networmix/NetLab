@@ -1,5 +1,5 @@
 export const text = {
-  back: "All runs", title: number => `Run ${number}`, none: "Choose a timed run in Results.",
+  back: "All runs", title: run => `Run ${run}`, drawn: (run, draw) => `Run ${run}, ${draw}`, draw: number => `draw ${number}`, mean: "mean demand", none: "Choose a timed run in Results.",
   loading: "Reading the run…", question: "Question", study: "Time study", unnamed: "Study",
   tabs: { events: "Events", work: "Maintenance" }, parts: "Run details",
   share: "Lost traffic", timeWithLoss: "Time with loss", notRecorded: "Not recorded",

@@ -81,6 +81,11 @@ edits, each run is saved to a new directory, and time questions with
   boundary.
 - Case says why a failure without a simulation over time loses traffic, how much the
   failure counts among all of its question, and which other failures lose as much.
+- A question with drawn demand lists its draws on Results and Case, and not failures. A
+  draw has its number, its traffic against the mean demand and, if the question also has
+  failures, what failed in it. `RunExplorer.failures` gives them as `draw`, and `failure`
+  as `demand_factors`. A replayed table and maintenance say what is out of service, and
+  Run names each run by its place in the list.
 - Case finds any node, place, link, cable or demand of the network. A place lists its
   nodes, a link its cables, and a cable the links that it carries.
   `RunExplorer.failure_demands` finds the demands.

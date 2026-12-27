@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -33,11 +34,14 @@ from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
 from ._view_moment import Moments
 from ._view_summary import (
+    _causes_text,
     _fit,
     _flow,
     _scale,
     _scale_text,
+    _state_names,
     _study_label,
+    _time_causes,
     bottleneck_lines,
     boundary_name,
     scale_quantity,
@@ -60,6 +64,9 @@ _EVENTS = 200
 _ROUTES = 500
 _UPDATES = 300
 _PATHS = 64
+_FACTORS = 100
+_DRAW = re.compile(r"\bdraw\s+(\d+)\b", re.IGNORECASE)
+_FACTOR_DIGITS = 3
 
 _Leaf = tuple[str, int]
 _Reader = Callable[[Iterable[tuple]], dict]
@@ -625,7 +632,9 @@ class Failures:
             self._ordered[key] = {
                 "causes": causes,
                 "fullest": fullest if any(fullest.values()) else None,
-                "kind": kind_of([causes[one.position] for one in listed.rows]),
+                "kind": kind_of([causes[one.position] for one in listed.rows])
+                if listed.varies == "failure"
+                else listed.varies,
             }
         return self._ordered[key]
 
@@ -659,7 +668,59 @@ class Failures:
             ],
         }
 
-    def _row(self, one: Failure, named: dict) -> dict:
+    def _draw(self, listed: FailureList, one: Failure) -> dict | None:
+        """The draw of the demand that a case is, and its traffic in means."""
+        if one.demand_factors is None:
+            return None
+        mean = None if listed.healthy is None else listed.healthy.offered
+        offered = one.offered
+        return {
+            "number": one.draw,
+            "with_failures": listed.varies != "demand",
+            "traffic": scale_quantity(offered / mean, _FACTOR_DIGITS)
+            if one.draw is not None and offered is not None and mean
+            else None,
+        }
+
+    @staticmethod
+    def _factors(one: Failure) -> dict | None:
+        """What each drawn demand offers in means, those furthest from it first."""
+        if one.draw is None or one.demand_factors is None:
+            return None
+        factors = [(name, Fraction(said)) for name, said in one.demand_factors.items()]
+        factors.sort(key=lambda row: -abs(row[1] - 1))
+        return {
+            "total": len(factors),
+            "rows": [
+                {"address": name, "factor": scale_quantity(factor, _FACTOR_DIGITS)}
+                for name, factor in factors[:_FACTORS]
+            ],
+        }
+
+    @staticmethod
+    def _standing(listed: FailureList, one: Failure) -> str | None:
+        """The maintenance or, as in a replayed table, what is down without a cause."""
+        if one.causes:
+            return None
+        if listed.state:
+            return _study_label(None, listed.state).strip()
+        if one.healthy:
+            return None
+        if one.case is not None:
+            names = _state_names(one.case)
+        elif one.timed is not None and one.timed.one_state:
+            names = _time_causes(one.timed.run)
+        else:
+            return None
+        return _causes_text(names[:3], len(names[3:])) if names else None
+
+    def _words(self, listed: FailureList, one: Failure, named: dict) -> str:
+        """The words that find a case in its list."""
+        draw = "" if one.draw is None else f"draw {one.draw} "
+        found = name_key(named["causes"][one.position]) or self._standing(listed, one)
+        return draw + (found or "no failure")
+
+    def _row(self, listed: FailureList, one: Failure, named: dict) -> dict:
         after, during = one.after, one.during
         timed = one.timed
         fullest = named["fullest"]
@@ -667,6 +728,8 @@ class Failures:
             "case": one.position,
             "causes": named["causes"][one.position],
             "cause_sets": self._sets(one),
+            "draw": self._draw(listed, one),
+            "standing": self._standing(listed, one),
             "after": None if after is None else after.view(),
             "during": None if during is None else during.view(),
             "peak_share": max(
@@ -732,6 +795,8 @@ class Failures:
                 "case": longest.position,
                 "causes": named["causes"][longest.position],
                 "cause_sets": self._sets(longest),
+                "draw": self._draw(listed, longest),
+                "standing": self._standing(listed, longest),
             },
             "convergence": {
                 "most": _number(max(known)) if known else None,
@@ -782,7 +847,7 @@ class Failures:
                     "units": {"rate": one.rate_unit, "time": one.time_unit},
                     "healthy": None
                     if one.healthy is None
-                    else self._row(one.healthy, self._named(one)),
+                    else self._row(one, one.healthy, self._named(one)),
                     "summary": self._summary(one, self._named(one)),
                 }
                 for one in self.lists
@@ -791,14 +856,16 @@ class Failures:
         }
         if listed is None:
             return view
-        named, words = self._named(listed), query.casefold().split()
+        named = self._named(listed)
+        # The number of a draw is whole, so that 1 does not also find 10.
+        numbers = {int(found) for found in _DRAW.findall(query)}
+        words = _DRAW.sub(" ", query).casefold().split()
         found = [
             one
             for one in listed.rows
-            if not words
-            or all(
-                word in name_key(named["causes"][one.position]).casefold()
-                for word in words
+            if (not numbers or {one.draw} == numbers)
+            and all(
+                word in self._words(listed, one, named).casefold() for word in words
             )
         ]
         rest = [
@@ -814,8 +881,8 @@ class Failures:
             "units": {"rate": listed.rate_unit, "time": listed.time_unit},
             "healthy": None
             if listed.healthy is None
-            else self._row(listed.healthy, named),
-            "rows": [self._row(one, named) for one in found[:limit]],
+            else self._row(listed, listed.healthy, named),
+            "rows": [self._row(listed, one, named) for one in found[:limit]],
             "found": len(found),
             "rest": _number(max(rest)) if rest else None,
         }
@@ -844,7 +911,7 @@ class Failures:
             "previous": None if not rank else rank - 1,
             "next": 0 if rank is None else rank + 1,
         }
-        row = self._row(one, named)
+        row = self._row(listed, one, named)
         view = {
             **self._address(listed, one),
             "list": {"question": listed.question, "study": listed.study},
@@ -853,16 +920,21 @@ class Failures:
             "stretch_share": STRETCH_SHARE,
             "source": self._source(),
             "ask": None
-            if one.healthy or one.case is None or one.timed is not None
+            # A question over time about one failure needs a demand that is not drawn.
+            if not one.causes
+            or one.case is None
+            or one.timed is not None
+            or one.demand_factors is not None
             else {"question": listed.question, "causes": self._one_set(one)},
             "row": {**row, "fullest": fullest_view(one.case, self.topology)},
             "healthy": None
             if listed.healthy is None
-            else self._row(listed.healthy, named),
+            else self._row(listed, listed.healthy, named),
             "is_healthy": one.healthy,
             "scale": self._scale_of(listed, one),
             "rank": rank,
             "failures": len(listed.rows),
+            "demand_factors": self._factors(one),
             "weight": self._weight(listed, one),
             "same_loss": self._same_loss(listed, one),
             "group": None
@@ -879,6 +951,12 @@ class Failures:
         course = self._course(one, at)
         view["has_before"] = listed.healthy is not None or (
             course is not None and course.before is not None
+        )
+        # Without an earlier state, a draw has only the network at the mean demand beside it.
+        view["before_mean_demand"] = (
+            one.draw is not None
+            and listed.healthy is not None
+            and (course is None or course.before is None)
         )
         if course is not None:
             view["time"] = self._time_view(course) | {

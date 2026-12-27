@@ -20,7 +20,7 @@ import { quantityText } from "../../../quantity.js";
 import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, pathPanel, readLeaf } from "./panels.js";
 import { createFinder } from "./finder.js";
 import { groupOf, isCable, sharedName } from "./objects.js";
-import { causeName, failureName } from "../results/page.js";
+import { caseName, caseWord, causeName, failureName } from "../results/page.js";
 import { text as resultsText } from "../results/text.js";
 import { simulate } from "./simulate.js";
 import { text } from "./text.js";
@@ -49,6 +49,8 @@ const back = state => state.above ? readAddress(state.above) : null;
 /** What stays chosen on the way to the next failure. */
 const kept = ["above", "tab", "layer", "hide", "stacked", "node", "link", "place", "cable", "demand", "find", "all"];
 const nameOf = causes => causes.map(causeName).join(" + ");
+/** The name of an event in a draw of the demand has the number of the draw. */
+const inDraw = ({ draw }, name) => draw && draw.number !== null ? resultsText.draw.both(draw.number, name) : name;
 /** What changes in a part of a run with several events, in the order of time. */
 const eventsOf = (course, unit) => course.events.map(one => [nameOf([one]), text.changes[one.event]].filter(Boolean).join(" ")).join(", ") || text.event(time(course.start, unit));
 /** What the address says about the failure, as numbers. */
@@ -128,12 +130,15 @@ export function mount(host, app) {
     if (next) choose(next.exact, { replace: true });
   }
 
+  /** Whether nothing fails and nothing converges in this draw of the demand. */
+  const stands = () => { const { row, time: course } = known.failure; return Boolean(row.draw) && !row.causes.length && !row.standing && !course?.has_convergence; };
+
   function phases(now) {
     const { time: course, units, is_healthy: healthy } = known.failure;
     if (healthy) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
+    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
     const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.settled_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now), units.time)), walk(1, "›", text.later)) : "");
@@ -147,16 +152,22 @@ export function mount(host, app) {
     const { row, rank, failures, previous, next, is_healthy: healthy } = known.failure;
     const to = one => app.href("case", { record: app.state.record, ...place(one), ...Object.fromEntries(kept.map(name => [name, app.state[name]])) });
     const go = (one, sign, label) => one ? element("a", { class: "go", href: to(one), "aria-label": label, title: label }, sign) : element("span", { class: "go" }, sign);
-    const title = element("h1", {}, known.failure.time?.part ? eventsOf(known.failure.time, known.failure.units.time) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : known.failure.scale ? resultsText.scale(quantityText(known.failure.scale.factor, "ratio"), known.failure.scale.fit) : healthy ? text.healthy : text.title(failureName(row), row.cause_sets ? 1 : row.causes.length));
+    const title = element("h1", {}, known.failure.time?.part ? inDraw(row, eventsOf(known.failure.time, known.failure.units.time)) : several() ? told(known.failure.time) || text.runName(known.failure.time.run) : known.failure.scale ? resultsText.scale(quantityText(known.failure.scale.factor, "ratio"), known.failure.scale.fit) : healthy || !row.causes.length ? caseName(row) : text.title(caseName(row), row.cause_sets ? 1 : row.causes.length));
     const { group } = known.failure, mark = group ? element("p", { class: "group" }, `${text.group.title}: `, element("strong", {}, group.label), ` · ${text.group.members(group.members)} `, element("a", { href: link({ failure_group: null }) }, text.group.clear)) : "";
     const above = back(app.state) ?? results();
-    const { weight, same_loss: same } = known.failure, counts = [
+    const { weight, same_loss: same, demand_factors: factors } = known.failure, one = caseWord(known.failure.kind), counts = [
+      ...factors?.total === 1 ? [text.factors.of(factors.rows[0].address, quantityText(factors.rows[0].factor, "ratio"))] : row.draw?.traffic ? [text.factors.traffic(quantityText(row.draw.traffic, "ratio"))] : [],
       ...weight ? [tip(element("span", {}, [weight.kind === "occurrences" ? text.weight.draws(weight.amount, weight.total) : text.weight.chance(percent(weight.share)), weight.study].filter(Boolean).join(" ")), text.weight.tip)] : [],
-      ...same?.next ? [element("a", { href: to(same.next) }, text.sameLoss(same.failures))] : [],
+      ...same?.next ? [element("a", { href: to(same.next) }, text.sameLoss(same.failures, one))] : [],
     ];
-    return [upLink(app, above, known.failure.scale && above.page === "results" ? text.scale.back : text.from[above.page] ?? text.back), mark, element("div", { class: "head" }, title,
-      rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back }, go(previous, "‹", text.previous), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next))), counts.length ? element("p", { class: "note counts" }, ...counts.flatMap((one, i) => i ? [" · ", one] : [one])) : ""];
+    return [upLink(app, above, known.failure.scale && above.page === "results" ? text.scale.back : text.from[above.page] ?? text.back[one]), mark, element("div", { class: "head" }, title,
+      rank === null || several() ? "" : element("nav", { class: "walk", "aria-label": text.back[one] }, go(previous, "‹", text.previous(one)), element("span", {}, text.rank(rank + 1, failures)), go(next, "›", text.next(one)))), counts.length ? element("p", { class: "note counts" }, ...counts.flatMap((one, i) => i ? [" · ", one] : [one])) : "", factors?.total > 1 ? drawnDemands(factors) : ""];
   }
+  /** What each drawn demand offers in this draw, against its mean. */
+  const drawnDemands = ({ total, rows }) => element("details", { class: "history" }, element("summary", {}, text.factors.title(total)),
+    element("table", { class: "facts", "aria-label": text.factors.title(total) }, element("thead", {}, element("tr", {}, element("th", {}, text.factors.demand), element("th", { class: "number" }, text.factors.factor))),
+      element("tbody", {}, ...rows.map(one => element("tr", {}, element("td", {}, one.address), element("td", { class: "number" }, quantityText(one.factor, "ratio")))))),
+    total > rows.length ? element("p", { class: "note" }, text.factors.first(rows.length)) : "");
   /** The list that this failure belongs to. A run over time is listed with the case that it joins, and an event of a run with several belongs to that run. */
   const results = () => known.failure.scale ? { page: "results", state: { record: app.state.record } } : several() || app.state.run !== undefined && app.state.at ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null } });
 
@@ -164,10 +175,11 @@ export function mount(host, app) {
     const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, settled, fullest, stretch, loss_recorded: recorded } = row;
     // The placement answers for the network after convergence, whatever time is shown.
     const placed = [full(fullest, course), stretch ? metric("case_stretch", text.times(stretch), { share: known.failure.stretch_share, below: course ? text.when.after : null }) : ""];
-    if (whole) return element("div", { class: "figures" }, metric("loss_healthy", after ? percent(after.share) : text.notRecorded), ...placed);
+    const least = row.draw ? "loss_mean_demand" : "loss_healthy";
+    if (whole) return element("div", { class: "figures" }, metric(least, after ? percent(after.share) : text.notRecorded), ...placed);
     return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
-      metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: known.follow = button(text.simulate.run, follow) } : {}),
-      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.duration, units.time)) }) : "", base > 0 ? metric("loss_healthy", percent(base)) : "",
+      stands() && !course ? "" : metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded, known.failure.ask ? { below: known.follow = button(text.simulate.run, follow) } : {}),
+      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time), { below: text.simulated(time(course.duration, units.time)) }) : "", base > 0 ? metric(least, percent(base)) : "",
       // While traffic is still lost at the end, the volume only tells how long the simulation is.
       course?.volume > 0 && !(after?.lost > 0) ? metric("lost_volume", volume(course.volume, units.rate, units.time)) : "", after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", ...placed);
   }
@@ -207,7 +219,7 @@ export function mount(host, app) {
   function panel(state, now) {
     const { failure, moment, network } = known, tab = chosenTab(partsOf(failure), state), enter = () => map.open(placeOf(map.index, { kind: "nodes", address: groupOf(network, state.place) })), all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, leaves, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
     const panels = {
-      limit: () => limitPanel({ ...all, scale: failure.scale, chosen: state.link }), loss: () => lossPanel({ ...all, chosen: state.demand }), demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, place: state.place, enter }),
+      limit: () => limitPanel({ ...all, scale: failure.scale, chosen: state.link }), loss: () => lossPanel({ ...all, chosen: state.demand, drawn: Boolean(failure.row.draw) }), demands: () => demandsPanel({ ...all, chosen: moment.path ? leafKey(moment.path.leaf) : null }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, place: state.place, enter }),
       links: () => linksPanel({ ...all, chosen: state.link, cable: state.cable, either: failure.row.cause_sets && failureName(failure.row), compute: () => app.move({ loads: 1 }) }),
     };
     return panels[tab]();
@@ -229,7 +241,7 @@ export function mount(host, app) {
     const { failure } = known;
     timeline?.destroy();
     timeline = failure.time?.course.length ? createTimeline({
-      course: failure.time, healthy: failure.healthy?.after?.share ?? 0, unit: failure.units.time,
+      course: failure.time, healthy: failure.healthy?.after?.share ?? 0, drawn: Boolean(failure.row.draw), unit: failure.units.time,
       onTime(when, last) {
         // The marker follows the pointer. The network of that time is asked for when it rests.
         const at = before(when);
@@ -304,7 +316,7 @@ export function mount(host, app) {
     clearTimeout(waiting);
     if (!record || !question || Object.values(one).some(Number.isNaN)) {
       clear();
-      host.replaceChildren(upLink(app, { page: "results", state: without(state, "case", "run", ...own) }, text.back), element("p", { class: "empty" }, text.none));
+      host.replaceChildren(upLink(app, { page: "results", state: without(state, "case", "run", ...own) }, text.scale.back), element("p", { class: "empty" }, text.none));
       if (record) await visit(openRecord(app, host, record, visit));
       return;
     }
@@ -328,7 +340,7 @@ export function mount(host, app) {
       let failure;
       try { failure = await visit(ask("failure", { ...named, ...chosen ? { at: chosen } : {}, ...group ? { failure_group: group } : {} })); } catch (error) {
         // The case that was shown does not stay under the address of one that is refused.
-        if (error.name !== "AbortError") { clear(); host.replaceChildren(upLink(app, up(state), text.back)); }
+        if (error.name !== "AbortError") { clear(); host.replaceChildren(upLink(app, up(state), text.scale.back)); }
         throw error;
       }
       // An address without a case or a run means the largest scale of the question, or else its first failure.
@@ -343,7 +355,7 @@ export function mount(host, app) {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && tab === "nodes" ? { node: state.node } : {},
     })); } catch (error) {
       // A page that has shown nothing yet leads back instead of standing empty.
-      if (error.name !== "AbortError" && !scene.top.childElementCount) { const above = back(state) ?? results(); clear(); host.replaceChildren(upLink(app, above, text.from[above.page] ?? text.back)); }
+      if (error.name !== "AbortError" && !scene.top.childElementCount) { const above = back(state) ?? results(); clear(); host.replaceChildren(upLink(app, above, text.from[above.page] ?? text.scale.back)); }
       throw error;
     }
     draw(state, now);

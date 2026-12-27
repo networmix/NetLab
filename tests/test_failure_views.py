@@ -886,3 +886,133 @@ def test_a_run_that_ended_early_has_no_network_after_convergence(tmp_path):
     last = view["time"]["instants"][-1]["exact"]
     moment = explorer.failure_moment("static", case=view["case"], at=last, loads=True)
     assert (moment["loads"], moment["placement_loads"]) == (None, None)
+
+
+_DRAWN = {"mean": 1, "distribution": "lognormal", "sigma": 0.3}
+
+
+def _drawn(folder, question):
+    model = yaml.safe_load(_MODEL)
+    model["demands"]["big"]["scale"] = _DRAWN
+    model["failures"] = {"mode": {"links": "bd", "probability": 0.5}}
+    model["questions"] = {"asked": question | {"iterations": 8, "seed": 3}}
+    selection = _ALL if question["type"] == "loss_over_time" else {}
+    return _publish(folder, model, **selection)
+
+
+@pytest.mark.parametrize("kind", ["placement", "loss_over_time"])
+def test_a_draw_of_the_demand_is_not_called_a_failure(tmp_path, kind):
+    question = {"type": kind, "demands": "big"}
+    if kind == "loss_over_time":
+        question["horizon"] = 20
+    explorer = _drawn(tmp_path, question)
+    view = explorer.failures()
+    listed, rows = view["lists"][0], view["list"]["rows"]
+    assert (listed["kind"], view["list"]["kind"]) == ("demand", "demand")
+    assert sorted(row["draw"]["number"] for row in rows) == list(range(8))
+    assert not any(row["causes"] or row["draw"]["with_failures"] for row in rows)
+    assert listed["healthy"]["draw"]["number"] is None
+    found = explorer.failures(query="Draw 5")["list"]["rows"]
+    assert [row["draw"]["number"] for row in found] == [5]
+
+    address = "run" if kind == "loss_over_time" else "case"
+    one = explorer.failure("asked", **{address: found[0]["case"]})
+    assert one["ask"] is None
+    assert one["before_mean_demand"]
+    (factor,) = one["demand_factors"]["rows"]
+    assert factor["address"] == "big"
+    # The one drawn record is all of the traffic.
+    assert factor["factor"]["text"] == one["row"]["draw"]["traffic"]["text"]
+    assert one["weight"]["total"] == 8
+    if kind == "loss_over_time":
+        # All draws have the same failure, or none, so its number does not name a run.
+        shown = explorer.time_screen(run=found[0]["case"])
+        assert shown["draw"] == {"number": 5}
+        assert {run["draw"]["number"] for run in shown["runs"]} == {None, *range(8)}
+
+
+def test_a_draw_of_demand_and_failures_says_both(tmp_path):
+    explorer = _drawn(
+        tmp_path, {"type": "placement", "demands": "big", "failures": "mode"}
+    )
+    view = explorer.failures()
+    rows = view["list"]["rows"]
+    assert view["list"]["kind"] == "demand_and_failure"
+    assert all(row["draw"]["with_failures"] for row in rows)
+    failed = [row for row in rows if row["causes"]]
+    assert 0 < len(failed) < len(rows)
+    for words, expected in (("B D draw", failed), ("no failure", None)):
+        found = explorer.failures(query=words)["list"]["rows"]
+        wanted = expected or [row for row in rows if not row["causes"]]
+        assert [one["case"] for one in found] == [one["case"] for one in wanted]
+    # A question over time about one failure needs a demand that is not drawn.
+    assert explorer.failure("asked", case=failed[0]["case"])["ask"] is None
+
+
+def test_a_draw_joins_only_the_run_with_the_same_demand(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["demands"]["big"]["scale"] = _DRAWN
+    timed = {"type": "loss_over_time", "demands": "big", "horizon": 20, "iterations": 4}
+    model["questions"] = {
+        "static": {"type": "placement", "demands": "big", "iterations": 4, "seed": 3},
+        "same": timed | {"seed": 3},
+        "other": timed | {"seed": 4},
+        "failing": timed | {"seed": 3, "failures": "one-link"},
+    }
+    # Without the traffic of the runs, only the draws tell the demands apart.
+    explorer = _publish(tmp_path, model, outputs=StaticSelection(loads=True))
+    joined = {
+        one["question"]: one["time_questions"] for one in explorer.failures()["lists"]
+    }
+    assert joined == {
+        "static": ["same"],
+        "other": ["other"],
+        "failing": ["failing"],
+    }
+    for row in explorer.failures(question="static")["list"]["rows"]:
+        run = explorer.failure("static", case=row["case"])["time"]["run"]
+        same = explorer.failure("same", run=run)
+        assert same["row"]["draw"]["number"] == row["draw"]["number"]
+
+
+_REPLAY = """
+units: {resolution: 1}
+network:
+  nodes: {s: {}, b: {}, t: {}}
+  links:
+    sb: {ends: [s, b], capacity: 10}
+    p: {ends: [b, t], capacity: 6}
+    qlink: {ends: [b, t], capacity: 4}
+domains:
+  amber:
+    nodes: [s, b]
+    links: [sb]
+    forwarding: {routing: shortest_paths}
+    meshes:
+      uncontrolled: {demands: full-traffic, count: 1, routing: centralized_te, admission: none}
+  blue: {nodes: [b, t], links: [p, qlink], transit: false, forwarding: {routing: shortest_paths}}
+demands:
+  traffic: {source: s, destination: t, rate: 8}
+  full-traffic: {source: s, destination: t, rate: 8}
+results:
+  cut:
+    model: {digest: 'sha256:bb7cef8995cea367ffd99c759d19ed48eeeb4ef7eb4333e0ff985fbae3d18c54'}
+    case: {down: [p]}
+    forwarding:
+      - {node: s, domain: amber, destination: t, next_hops: [{link: sb}]}
+      - {node: b, domain: amber, destination: t, hand_to: blue}
+      - {node: b, domain: blue, destination: t, next_hops: [{link: qlink}]}
+      - {node: t, domain: blue, destination: t, action: receive}
+questions:
+  controlled: {type: placement, demands: traffic, forwarding: {table: cut}}
+"""
+
+
+def test_a_replayed_table_says_what_is_out_of_service(tmp_path):
+    # A replayed table gives the state of its network and not what led to it.
+    explorer = _publish(tmp_path, yaml.safe_load(_REPLAY))
+    (row,) = explorer.failures()["list"]["rows"]
+    assert (row["causes"], row["draw"]) == ([], None)
+    assert row["standing"] == "link p down"
+    assert explorer.failure("controlled", case=row["case"])["ask"] is None
+    assert explorer.failures(query="link p")["list"]["found"] == 1

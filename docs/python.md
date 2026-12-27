@@ -807,6 +807,14 @@ among all of its study, and `same_loss` counts the other failures that lose as m
 names the `next`. `cause_sets` of a row is given if several failures leave the same
 network: each set has the places of the `causes` that failed together.
 
+If a question draws its demand, its cases are draws. `kind` of the list is then `demand`,
+or `demand_and_failure` if some draws also have failures. `draw` of a row has the
+`number`, which is `None` for the mean demand, and the `traffic` against the mean.
+`demand_factors` in `failure()` has the factor of each drawn demand, those furthest from
+the mean first. `failures(query="draw 7")` finds one draw. A run over time joins only the
+placement case with the same draw. `standing` names the maintenance of a case, or what a
+replayed table has out of service, because neither has `causes`.
+
 A `max_scale` question has no failures in this list. `scales` of the question names
 the largest scale of each `study` in which one fits, with the `name` of its failures and
 maintenance. Without `case` and `run`,
