@@ -8,7 +8,7 @@ const words = text.run;
 /** Why the model cannot run now, or null. */
 export const missing = ({ valid, questions }) => !valid ? words.mend : questions.length ? null : words.ask;
 
-/** What a run computes and keeps when nobody has chosen: all questions, and only what they need. */
+/** What a run computes and keeps when nobody has chosen: all questions, with the delivery and the recovery of those over time. */
 export const standard = { questions: null, solve: null, build: null, loads: false, delivery: true, recovery: true, timeLoads: false };
 
 /** The chosen questions that the model still has, or null for all of them. */

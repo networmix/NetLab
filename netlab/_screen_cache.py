@@ -190,6 +190,51 @@ def cache_link_loads(run: Run, file_sha256: str, receipt: str) -> dict:
     return result
 
 
+def has_model(digest: str, staging: Path) -> bool:
+    """Whether a checked model can be used without opening its publication."""
+    return (staging / digest).is_file() or read_part(
+        "model", digest, digest
+    ) is not None
+
+
+def remember_model(run: Run, staging: Path) -> None:
+    """Keep the model of a checked record for later comparison."""
+    record = run._record or {}
+    provenance = record.get("provenance", {}).get("model")
+    if not provenance:
+        return
+    digest = provenance["sha256"]
+    if has_model(digest, staging):
+        return
+    model = {
+        "provenance": {"model": provenance},
+        "max_rows": record["settings"].get("max_rows"),
+    }
+    draft = staging / token_hex(16)
+    try:
+        with draft.open("xb") as file:
+            file.write(_encode(model))
+        draft.replace(staging / digest)
+    finally:
+        draft.unlink(missing_ok=True)
+    write_part("model", digest, digest, model)
+
+
+def comparison_model(digest: str, staging: Path):
+    """Build the checked model alone, without rereading the answer."""
+    from .run_record import _checked_model
+
+    path = staging / digest
+    model = (
+        json.loads(path.read_bytes())
+        if path.is_file()
+        else read_part("model", digest, digest)
+    )
+    if model is None or model["provenance"]["model"]["sha256"] != digest:
+        raise ValueError("The checked model is unavailable")
+    return _checked_model(model["provenance"], model["max_rows"])
+
+
 def prune_summaries() -> None:
     """Remove the entries that nobody has read for 30 days."""
     cutoff = time.time() - _MAX_AGE

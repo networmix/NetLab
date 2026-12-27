@@ -78,10 +78,12 @@ class Draws:
     causes: tuple[tuple[str, ...], ...]
 
 
-def demand_draws(outcome: Outcome, cases: Sequence[Case]) -> Demand:
+def demand_draws(
+    outcome: Outcome, cases: Sequence[Case], *, authored: bool = False
+) -> Demand:
     """The digest of each draw's demand. Equal digests mean equal demand."""
     healthy = cases[0]
-    offers = _offers(outcome, healthy)
+    offers = _offers(outcome, healthy, authored=authored)
     parts: dict[tuple, str] = {}
 
     def part(keys: tuple[tuple[str, ...], ...]) -> str:
@@ -213,7 +215,9 @@ def demand_difference(
     return None if count == other else f"{count} and {other} draws of demand"
 
 
-def _offers(outcome: Outcome, case: Case) -> dict[tuple[str, ...], list]:
+def _offers(
+    outcome: Outcome, case: Case, *, authored: bool = False
+) -> dict[tuple[str, ...], list]:
     """The demands of a study, by the uncertain scales that multiply them.
 
     Each has its ends, its priority and its exact rate at the mean scale, before
@@ -233,7 +237,7 @@ def _offers(outcome: Outcome, case: Case) -> dict[tuple[str, ...], list]:
     found = defaultdict(list)
     for name, row in zip(names, map(int, table.rows(names)), strict=True):
         rate = planned(row)
-        if case.kind != "replay":  # A replay offers its table as recorded.
+        if not authored and case.kind != "replay":
             rate *= outcome._applied_scale
         priority = table.value("priority", row)
         drawn_by = tuple(address for address, drawn in scales if name in drawn)

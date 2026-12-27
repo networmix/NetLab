@@ -1459,9 +1459,18 @@ traffic among the failed elements as
 [`losses`](#divide-the-loss-among-failures-and-traffic) does, over all rows of a
 variant. `extra_capacity` says what the capacity of one variant adds to another and at
 what cost. `pair` names the two as `before` and `after`. Without `before` it is the
-baseline. `other` takes a second study: its medians stand beside those of the variants
-with the same name, with a difference where unit, horizon and points are the same and
-the reason where they are not.
+baseline. `other` takes a second study. Variants match by axis and typed coordinates.
+`other_question` and `other_variant` select what to show from the second study.
+A difference requires the same effective question and the same measured points, units,
+horizon and offered demand. If the demand differs, the response gives each study's
+offered amount and the reason it omits the difference. With no declared metrics,
+each question shows descriptive readings from the published answers.
+
+`netlab.answer_readings(outcome)` gives the quantities used for the descriptive
+summary of a question. Each entry has a `study`, `state`, `basis` and `case` that
+identify the measurement, a `complete` flag and a `values` map of exact quantities.
+A timed entry also gives its `covered` interval and `horizon`. An unavailable
+quantity is `None`. A question without an answer gives an empty list.
 
 The losses, `availability` and `sources` are of one question. `questions` lists those
 that the study can show, and `question` with its `failures` chooses one of them. Without

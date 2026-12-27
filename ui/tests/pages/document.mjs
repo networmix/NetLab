@@ -11,7 +11,11 @@ export class Node {
   replaceChildren(...nodes) { this.children = nodes; }
   addEventListener(name, run) { this.listeners[name] = run; }
   matches() { return true; }
+  set textContent(text) { this.replaceChildren(text); }
   get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
 }
 globalThis.window ??= new EventTarget();
-globalThis.document = { createElement: tag => new Node(tag), createElementNS: (_, tag) => new Node(tag) };
+globalThis.document = {
+  createElement: tag => new Node(tag),
+  createElementNS: (_, tag) => new Node(tag),
+};

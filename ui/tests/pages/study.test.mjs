@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { asked, distribution, readLimit, stepsOf } from "../../../netlab_ui/static/pages/study/cases.js";
 import { stepAt } from "../../../netlab_ui/static/pages/study/curve.js";
-import { apart, least, leftOut } from "../../../netlab_ui/static/pages/study/compare.js";
+import { apart, comparison, least, leftOut, networkDifferences, pairedReadings } from "../../../netlab_ui/static/pages/study/compare.js";
 import { added, limits } from "../../../netlab_ui/static/pages/study/growth.js";
 import { described, effectText, medianOf, over, readKey, written } from "../../../netlab_ui/static/pages/study/names.js";
 import { parts, tableOf } from "../../../netlab_ui/static/pages/study/page.js";
@@ -249,4 +249,67 @@ test("Growth names the added-capacity variant against its baseline", () => {
   const variants = [{ variant_key: "new", label: "Added capacity" }, { variant_key: "old", label: "Original" }];
   const extra_capacity = { before_key: "old", after_key: "new", fields: [] };
   assert.equal(added({ extra_capacity, variants }, "").find("h2")[0].textContent, "Added capacity against Original");
+});
+
+test("side-by-side readings keep each number under its own case and plan", () => {
+  const reading = (index, amount) => ({ basis: "worst", case: index, values: { delivered: { exact: String(amount), approx: amount, unit: "kb/s" } } });
+  const result = pairedReadings([{
+    variant: "100", row: "thin-100", other_row: "wide-100",
+    own: reading(3, 237), other: reading(49, 144), keys: ["delivered"],
+  }], "First plan", "Second plan");
+  const [first, second] = result.find("thead")[0].find("th");
+  assert.match(first.textContent, /First plan.*thin-100.*case 3$/);
+  assert.match(second.textContent, /Second plan.*wide-100.*case 49$/);
+  const values = result.find("tbody")[0].find("td");
+  assert.deepEqual(values.map(one => one.textContent), ["237 kb/s", "144 kb/s"]);
+});
+
+test("the network comparison names different seeds and joins matching row details", () => {
+  const other = { network_comparison: { pairs: 2, pending: 2, unavailable: 0 }, network_differences: [] };
+  assert.equal(networkDifferences(other, "First", "Second")[0].textContent, "Comparing networks…");
+  other.network_comparison.pending = 0;
+  other.network_differences.push({
+    own: ["a", "b"], other: ["c", "d"], different_seeds: [[1], [2]],
+    network: { total: 1, fields: [{ kind: "links", status: "changed", field: "capacity", count: 1 }] },
+    selection: [{ addresses: ["w1", "w2", "w3"], count: 5, action: "fails", side: "other" }],
+  });
+  const [line, details] = networkDifferences(other, "First", "Second");
+  assert.match(line.textContent, /^Networks differ in all 2 pairs · capacity of 1 link/);
+  assert.match(line.textContent, /Draws use seeds 1 and 2/);
+  assert.equal(details.attributes.open, undefined);
+  assert.match(details.textContent, /w1, w2, w3 and 2 more also fail in Second/);
+  assert.equal(details.find("summary").length, 1);
+});
+
+test("a missing network is named at its row and is not counted as matching", () => {
+  const [line, details] = networkDifferences({
+    network_comparison: { pairs: 2, pending: 0, unavailable: 0, missing: 1 },
+    network_differences: [{
+      own: ["first-20"], other: ["second-20"], different_seeds: [],
+      network: { missing: { other: "Row exceeded its 0.0005 s limit" } }, selection: [],
+    }],
+  }, "First", "Second");
+  assert.equal(line.textContent, "Networks match in 1 of 2 pairs");
+  assert.match(details.textContent, /First · first-20 and Second · second-20/);
+  assert.match(details.textContent, /Second · Row exceeded its 0.0005 s limit/);
+});
+
+
+test("an incomparable median stays on its own plan and both offers are visible", () => {
+  const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };
+  const cell = { variant, median: { approx: 1 }, text: "1", points: [point("first", true)], runs };
+  const offered = (row, value) => ({ row, exact: String(value), approx: value, unit: "Gb/s" });
+  const result = comparison({
+    variants: [{ variant, label: "a", baseline: false }],
+    metrics: [{ metric: "delivered", label: "Delivered", units: ["Gb/s"], variants: [cell] }],
+    other: { metrics: [{ metric: "delivered", units: ["Gb/s"], variants: [{
+      variant, median: { approx: 999 }, comparable: false, text: "999", runs,
+      reason: "The runs offer different demand",
+      offered: [{ row: "first", other_row: "second", own: offered("first", 10), other: offered("second", 8) }],
+    }] }] },
+  }, { wide: true, every: true, choose() {} });
+  assert.match(result.textContent, /vs –/);
+  assert.match(result.textContent, /The runs offer different demand/);
+  assert.match(result.textContent, /10 Gb\/s.*8 Gb\/s/);
+  assert.doesNotMatch(result.textContent, /999/);
 });

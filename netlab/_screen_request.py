@@ -210,6 +210,9 @@ _REQUESTS = {
                 _object(dict(before=_COORDINATE, after=_COORDINATE), {"after"})
             ),
             other=_optional(_TEXT),
+            answer_question=_optional(_TEXT),
+            other_question=_optional(_TEXT),
+            other_variant=_optional(_TEXT),
             steps=_WHOLE,
             sources=_WHOLE,
             snapshot=_optional(_TEXT),
