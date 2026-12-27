@@ -1873,6 +1873,73 @@ def check_launch(browser: Browser | BrowserType, entrypoint: Path, root: Path) -
     print("PASS netlab ui opens a folder, model, record and plan at /", flush=True)
 
 
+def check_single_results(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    plan = publish_study(entrypoint, root / "single-study", GROUPED_STUDY)
+    with workspace(browser, entrypoint, root / "single-study-ui", plan) as page:
+        link(page.get_by_role("main"), "Study").click()
+        progress(page, "2 of 2 runs finished")
+        link(page, "Loss").click()
+        study = page.url
+        link(page, re.compile("Open the case with the largest loss")).first.click()
+        expect(page.locator(".map-room .wire.failed").first).to_be_visible()
+        link(page, "‹ Study").click()
+        expect(page).to_have_url(study)
+        delivery_limit(page)
+        failure = table(page, re.compile("delivering < 50%"))
+        failure.locator("tbody tr:not(.sum) a").first.click()
+        cases = table(page, "Cases")
+        cases.locator('a[href^="#/case?"]').first.click()
+        expect(page.locator(".map-room .wire.failed").first).to_be_visible()
+        cold = "/#" + urlsplit(page.url).fragment
+        page.go_back()
+        expect(cases).to_be_visible()
+    with workspace(
+        browser, entrypoint, root / "single-study-cold", plan, address=cold
+    ) as page:
+        expect(page.locator(".map-room .wire.failed").first).to_be_visible()
+        link(page, "‹ Tables").click()
+        expect(table(page, "Cases")).to_be_visible()
+
+    timed = publish_study(entrypoint, root / "single-timed", OUTAGE_STUDY)
+    record = min(timed.parent.glob("*.run.json"))
+    with workspace(browser, entrypoint, root / "single-timed-ui", record) as page:
+        expect(table(page, "Questions")).to_be_visible()
+        link(page, "Model").click()
+        expect(button(page, "study.yaml")).to_be_visible()
+        expect(page.get_by_role("group", name="Network", exact=True)).to_be_visible()
+        model_address = "/#" + urlsplit(page.url).fragment
+        link(page, "Results").click()
+        link(page, re.compile(r"^Runs \(")).first.click()
+        link(page, "Run 0").click()
+        events = table(page, "Events over time")
+        expect(events).to_be_visible()
+        link(events, re.compile(r"^1 s – 3 s$")).click()
+        expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
+        expect(page.get_by_role("group", name="Lost volume")).to_contain_text("2 Gb")
+        link(events, re.compile(r"^1 s ·")).click()
+        expect(page).to_have_url(re.compile(r"#/case\?.*at=1/1"))
+        expect(page.locator(".map-room .wire").first).to_be_visible()
+        page.go_back()
+        expect(events).to_be_visible()
+        expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
+        page.go_back()
+        expect(events).to_be_visible()
+        page.go_back()
+        expect(table(page, "Questions")).to_be_visible()
+        link(page.get_by_role("main"), "Tables").click()
+        expect(page).to_have_url(re.compile(r"#/tables\?"))
+    with workspace(
+        browser, entrypoint, root / "single-model-cold", record, address=model_address
+    ) as page:
+        expect(page.get_by_role("group", name="Network", exact=True)).to_be_visible()
+        expect(button(page, "study.yaml")).to_be_visible()
+    print(
+        "PASS links and cold addresses of a directly opened plan or record", flush=True
+    )
+
+
 def check_workbench(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -2111,6 +2178,7 @@ SECTIONS = {
     "failure-weights": check_failure_weights,
     "outages": check_outages,
     "launch": check_launch,
+    "single-results": check_single_results,
     "workbench": check_workbench,
     "keyboard": check_keyboard,
     "draft-recovery": check_draft_recovery,

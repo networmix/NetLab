@@ -93,6 +93,23 @@ test("a saved plan opens from Results without listing all the files of its folde
   assert.deepEqual(calls, [["/results", {}], ["/open", { id: plan.id }]]);
 });
 
+test("a run published by the workspace opens from a single-record project", async () => {
+  const launch = { name: "original.run.json", id: "original", kind: "run" };
+  const name = "results-0123456789abcdef/1.run.json";
+  const run = { name, id: name, kind: "run" };
+  const project = { files: [launch], inventory: [launch], launch_file: launch };
+  const calls = [];
+  const request = async (path, body) => {
+    calls.push([path, body]);
+    if (path === "/results") return { files: [run] };
+    if (path === "/related") return null;
+    return { ...project, record_revision: "published" };
+  };
+  const files = createFiles({ request }, project);
+  assert.deepEqual(await files.openRecord(name, createVisit(request)), { ...run, revision: "published" });
+  assert.deepEqual(calls, [["/results", { path: name }], ["/open", { id: name }]]);
+});
+
 test("tables: an old query cannot replace the table of the current plan", async () => {
   const { app, waiting, said, open, visit } = workspace("plan"), { mount } = await import(page("tables")), host = new Node("section");
   const tables = mount(host, app), { actions } = tables, show = open(tables.show), first = visit(), second = visit();

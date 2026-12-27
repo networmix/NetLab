@@ -59,6 +59,7 @@ _POST_ROUTES = {
     "/api/v1/screens/run": "screen_run",
     "/api/v1/screens/table": "screen_table",
     "/api/v1/files": "refresh_files",
+    "/api/v1/related": "resolve_related",
     "/api/v1/results": "result_files",
     "/api/v1/open": "open_file",
     "/api/v1/inspection/cancel": "cancel_inspection",

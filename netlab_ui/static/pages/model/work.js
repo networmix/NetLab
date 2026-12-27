@@ -64,7 +64,9 @@ export function createWork(host, app) {
   host.append(page);
 
   let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, moved = null, outdated = null, saving = null, given = 0, options = standard;  // `wanted` is the object of the card under its new name, once it is drawn.
-  const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
+  const state = () => app.state, json = () => (draft.file ?? "").endsWith(".json");
+  const recording = () => Boolean(draft.file && files.project.record_model === draft.file);
+  const readOnly = () => json() || recording();
 
   const source = createSource(textHost, (said, own) => {
     if (!ready) return;
@@ -361,7 +363,7 @@ export function createWork(host, app) {
       // The same file was read again, and its records can stand elsewhere.
       if (ready && shownFile === file) sayLost(giveBack());
       ready = false;
-      source.open(draft.text, readOnly() ? "json" : "yaml");
+      source.open(draft.text, json() ? "json" : "yaml", recording());
       ready = true;
       desk.view = modelView(emptyAnswer(), new Draft(""));
       map.replace(emptyAnswer(), { whole: true });
@@ -441,7 +443,7 @@ export function createWork(host, app) {
       return [
         { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo") && !unfinished(), run: source.undo },
         { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
-        { id: "save", label: text.actions.save, disabled: !(draft.changed || typed()) || !kept.ready, waits: halfway() ? text.held.field : null, run: onSave },
+        { id: "save", label: text.actions.save, disabled: recording() || !(draft.changed || typed()) || !kept.ready, waits: halfway() ? text.held.field : null, run: onSave },
         {
           id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true,
           about: problem ?? (some ? text.run.some(some.length, answer.questions.length) : text.run.tip), disabled: app.running || problem !== null, waits, run: onRun,

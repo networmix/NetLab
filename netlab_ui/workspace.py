@@ -498,6 +498,8 @@ class Workspace:
         self._folder: Relative = ()
         self._single: _Entry | None = None
         self._declared: set[_Entry] = set()
+        self._related: dict[Relative, tuple[Artifact, Artifact]] = {}
+        self._record_model: str | None = None
         self._declared_dirty = False
         self._entries: dict[str, _Entry] = {}
         self._entry_ids: dict[_Entry, str] = {}
@@ -602,6 +604,8 @@ class Workspace:
             self._entries.clear()
             self._entry_ids.clear()
             self._declared.clear()
+            self._related.clear()
+            self._record_model = None
             self._declared_dirty = False
             self._rows.clear()
             self._result_folders.clear()
@@ -736,6 +740,7 @@ class Workspace:
                     if self._single is not None
                     else {}
                 ),
+                **({"record_model": self._record_model} if self._record_model else {}),
                 "can_create_model": new_model_prefix is not None,
                 "new_model_prefix": new_model_prefix,
                 "limits": {
@@ -988,6 +993,8 @@ class Workspace:
                                 self._remember_opened_run(
                                     path, parent, session.summary, session.revision
                                 )
+                                if self._single == _Entry(path, "run"):
+                                    self._grant_record_model(artifact, session.summary)
             except WorkspaceError as error:
                 if key is not None and (opening or error.status != 400):
                     self._close_run_reader(key)
@@ -1072,6 +1079,94 @@ class Workspace:
             return {"id": path, "name": path, "kind": entry.kind}
         return self._entry_view(entry, path)
 
+    def resolve_related(self, body: object) -> dict | None:
+        """Resolve a file named by a single-file launch without listing its folder."""
+        from netlab.views import screen_report
+
+        name = _text(_body(body, {"name"})["name"])
+        path = tuple(name.split("/"))
+        with self._changed:
+            single, project = self._single, self._project
+            if single is None or single.kind not in {"plan", "run"}:
+                return None
+            if not all(map(simple_name, path)):
+                return None
+            origin = self._artifact(project, single.relative)
+            plan = self._screen_plan
+        if single.kind == "run":
+            if file_kind(path[-1]) != "model":
+                return None
+            with self._run_reader(project, origin.relative, origin.parent) as (
+                session,
+                _,
+            ):
+                with self._changed:
+                    self._check_artifact(project, origin, run=True)
+                    self._grant_record_model(origin, session.summary)
+            with self._changed:
+                self._check_artifact(project, origin, run=True)
+                return self.project_view() if self._record_model == name else None
+
+        if len(path) != 1 or file_kind(name) != "run":
+            return None
+        if plan is None or plan["artifact"] != origin:
+            plan = inspect(
+                "plan", origin, closing=self._closing, readers=self._screen_readers
+            )["screen"]
+        matching = [
+            (row, receipt)
+            for row, location, receipt, _ in plan["records"]
+            if Path(location).name == name and receipt is not None
+        ]
+        if len(matching) != 1:
+            return None
+        ((row, receipt),) = matching
+        with self._changed:
+            self._check_artifact(project, origin)
+            try:
+                artifact = project.artifact(path)
+            except (OSError, WorkspaceError):
+                return None
+            if self._related.get(path) == (origin, artifact):
+                self._entry_view(_Entry(path, "run"))
+                return self.project_view()
+            entry = _ScreenRecord(row, artifact, receipt)
+            summary = self._screen_rows.get(entry)
+        if summary is None:
+            summary = self._read_screen_row(entry, screen_report(plan["report"]))
+        if summary["revision"] != receipt:
+            return None
+        with self._changed:
+            self._check_artifact(project, origin)
+            self._check_artifact(project, artifact, run=True)
+            self._entry_view(_Entry(path, "run"))
+            self._related[path] = (origin, artifact)
+            return self.project_view()
+
+    def _grant_record_model(self, origin: Artifact, summary: dict) -> None:
+        self._record_model = None
+        fact = summary.get("source")
+        if fact is None or fact["sha256"] is None:
+            return
+        project = self._project
+        path = Path(fact["path"])
+        if path.is_absolute():
+            if not path.is_relative_to(project.path):
+                return
+            path = path.relative_to(project.path)
+        if not path.parts or file_kind(path.name) != "model":
+            return
+        try:
+            artifact = project.artifact(path.parts)
+            if self._related.get(path.parts) != (origin, artifact):
+                if f"sha256:{artifact.read()}" != fact["sha256"]:
+                    return
+                self._entry_view(_Entry(path.parts, "model"))
+                self._related[path.parts] = (origin, artifact)
+        except (OSError, WorkspaceError):
+            return
+        self._record_model = path.as_posix()
+
     def open_file(self, body: object) -> dict:
         if isinstance(body, dict) and "example" in body:
             request = _body(body, {"example"})
@@ -1134,7 +1229,10 @@ class Workspace:
             key not in self._rows
             and len(self._rows.keys() - published) >= MAX_OPENED_ROWS
         ):
-            raise WorkspaceError("Too many open run records.")
+            if self._single is None or self._single.kind != "plan":
+                raise WorkspaceError("Too many open run records.")
+            oldest = next(row for row in self._rows if row not in published)
+            del self._rows[oldest]
         opened = key not in published
         self._rows[key] = _Row(
             path,
@@ -1212,10 +1310,12 @@ class Workspace:
 
     def _read_screen_row(self, entry: _ScreenRecord, report: dict) -> dict:
         """The summary of one record, or a refused row with the reason."""
+        file_sha256 = None
         try:
             row = self._screen_summary(
                 entry.artifact, entry.file_sha256, entry.receipt, report
             )
+            file_sha256 = row.get("_file_sha256")
             if row["revision"] != entry.receipt:
                 raise WorkspaceError(
                     "The record does not match the plan receipt.",
@@ -1231,15 +1331,19 @@ class Workspace:
             for issue in getattr(error, "issues", ()):
                 if isinstance(issue, dict):
                     args.update(issue.get("args", {}))
+                    file_sha256 = issue.get("_file_sha256", file_sha256)
+            rule, message = getattr(error, "code", "record"), str(error)
+            facts = ("refused", entry.name, entry.receipt, file_sha256, rule, message)
             row = dict(
                 row=entry.name,
                 revision=None,
+                _refused_revision=digest(repr(facts).encode()),
                 identity=None,
                 status="refused",
                 issues=[
                     dict(
-                        rule=getattr(error, "code", "record"),
-                        message=str(error),
+                        rule=rule,
+                        message=message,
                         places=[],
                         args=args,
                     )
@@ -1252,15 +1356,12 @@ class Workspace:
             )
         return row
 
-    def _refused_row(self, entry: _ScreenRecord, coordinates: dict, row: dict) -> dict:
+    @staticmethod
+    def _refused_row(coordinates: dict, row: dict) -> dict:
         """A record that cannot be used, at its place in the plan."""
-        artifact = entry.artifact
-        facts = repr((artifact.stamp, entry.name, entry.receipt)).encode()
-        return {
-            **row,
-            "coordinates": coordinates,
-            "revision": self._revision(artifact.relative, digest(facts)),
-        }
+        refused = {**row, "coordinates": coordinates}
+        refused["revision"] = refused.pop("_refused_revision")
+        return refused
 
     def _planned_records(
         self, project: ProjectFiles, folder: Relative, planned: Iterable[tuple]
@@ -1280,7 +1381,7 @@ class Workspace:
                 )
                 continue
             try:
-                artifact = self._artifact(project, relative)
+                artifact = self._artifact(project, relative, related=False)
             except (WorkspaceError, OSError) as error:
                 unavailable[name] = _record_lookup_problem(project, relative, error)
                 continue
@@ -1338,12 +1439,10 @@ class Workspace:
                     lambda one: self._read_screen_row(one, reading), entries
                 )
                 rows = [
-                    self._refused_row(one, coordinates, row)
+                    self._refused_row(coordinates, row)
                     if row["revision"] is None
                     else row
-                    for (one, coordinates), row in zip(
-                        entries.items(), read, strict=True
-                    )
+                    for coordinates, row in zip(entries.values(), read, strict=True)
                 ]
             receipts = {name: receipt for name, _, receipt, _ in planned}
             expected = tuple(receipts)
@@ -1464,17 +1563,21 @@ class Workspace:
                     state = previous
                 else:
                     state = collect(project)
-                if request.get("snapshot") not in (None, state.snapshot):
-                    raise WorkspaceError("Records changed", code="conflict", status=409)
                 reader = self._screen_reader
-                if (
-                    not export
-                    or state is previous
-                    or request.get("snapshot") is not None
-                    or reader is None
-                    or not reader.is_alive()
+                reading = reader is not None and reader.is_alive()
+                pinned = request.get("snapshot")
+                if pinned not in (None, state.snapshot):
+                    # An address copied from a finished publication can arrive before
+                    # its summaries have been read in this session.
+                    if not (reading and state.running and (plan_path or record)):
+                        raise WorkspaceError(
+                            "Records changed", code="conflict", status=409
+                        )
+                elif not (
+                    export and state is not previous and pinned is None and reading
                 ):
                     break
+                assert reader is not None
             while reader.is_alive():
                 _check_cancelled(abandoned=abandoned)
                 reader.join(_CASE_WAIT_POLL if abandoned else None)
@@ -1841,7 +1944,7 @@ class Workspace:
                     message=issue["message"],
                     args=issue["args"],
                 )
-                summaries[entry.name] = self._refused_row(entry, coordinates, row)
+                summaries[entry.name] = self._refused_row(coordinates, row)
             else:
                 summaries[entry.name] = row
                 artifacts[row["revision"]] = (
@@ -1890,6 +1993,8 @@ class Workspace:
             return None
         try:
             if project.kind(relative) == entry.kind:
+                if self._single is not None:
+                    self._artifact(project, relative)
                 return self._entry_ids[entry]
         except (WorkspaceError, OSError):
             pass
@@ -1950,8 +2055,7 @@ class Workspace:
             pass
         return {"id": None, "name": name}
 
-    @staticmethod
-    def _record_notice_view(project: ProjectFiles, notice: dict) -> dict:
+    def _record_notice_view(self, project: ProjectFiles, notice: dict) -> dict:
         """Only offer links to models and recipes in the open project."""
 
         def model_path(location: str | None) -> str | None:
@@ -1963,6 +2067,10 @@ class Workspace:
                     return None
                 path = path.relative_to(project.path)
             if not path.parts or ".." in path.parts:
+                return None
+            if self._single is not None:
+                if self._study_source_id(project, path.as_posix()) is not None:
+                    return path.as_posix()
                 return None
             try:
                 if project.kind(path.parts) in {"model", "recipe"}:
@@ -2319,7 +2427,7 @@ class Workspace:
                 current = None
                 if readable:
                     with suppress(OSError, WorkspaceError):
-                        current = project.artifact(relative)
+                        current = self._artifact(project, relative)
                 entries.append(("/".join(relative) or path.name, recorded, current))
         artifacts = tuple(
             (current, _COMPARE_INPUT_BYTES if embedded and model in recorded else 0)
@@ -3021,6 +3129,8 @@ class Workspace:
         self._require_idle(writing=True)
         if self._project is not project:
             raise _unknown("file")
+        if entry.relative in self._related:
+            raise WorkspaceError("Open the project folder to save the model.")
         if entry in self._declared:
             raise WorkspaceError(
                 "Declared inputs are read-only in a single-file project."
@@ -3607,10 +3717,20 @@ class Workspace:
                 name: receipt for name, _, receipt, _ in result["screen"]["records"]
             }
 
-    def _artifact(self, project: ProjectFiles, path: Relative) -> Artifact:
+    def _artifact(
+        self, project: ProjectFiles, path: Relative, *, related: bool = True
+    ) -> Artifact:
         artifact = None
         try:
             artifact = project.artifact(path)
+            if related and (grant := self._related.get(path)) is not None:
+                origin, checked = grant
+                if artifact != checked or project.artifact(origin.relative) != origin:
+                    raise WorkspaceError(
+                        "The records changed after this link was made.",
+                        code="record_changed",
+                        status=409,
+                    )
             return artifact
         except WorkspaceError as error:
             updated = error.for_file(project.path.joinpath(*path))

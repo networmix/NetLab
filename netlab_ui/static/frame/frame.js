@@ -266,10 +266,13 @@ export async function openFrame(root, { transport, files, pages }) {
 
   function sections(section) {
     const names = [...new Set(pages.map(one => one.section))];
-    return element("nav", { class: "tabs" }, ...names.map(name => element("a", {
-      href: last[name] ?? writeAddress(pages.find(one => one.section === name).id, name === "model" || !draft.file ? {} : { file: draft.file }),
-      "aria-current": name === section ? "page" : null,
-    }, text.sections[name])));
+    return element("nav", { class: "tabs" }, ...names.map(name => {
+      const file = name === "model" ? files.project.record_model : draft.file;
+      return element("a", {
+        href: last[name] ?? writeAddress(pages.find(one => one.section === name).id, file ? { file } : {}),
+        "aria-current": name === section ? "page" : null,
+      }, text.sections[name]);
+    }));
   }
 
   function themeMenu(event) {

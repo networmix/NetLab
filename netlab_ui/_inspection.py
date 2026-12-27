@@ -607,7 +607,13 @@ def _screen(operation: str, values: tuple) -> dict:
                     raise ScreenConflict("Records changed")
                 return cached
             with screen_cache.record_allocations():
-                run, file_sha256 = checked(artifact, file_sha256, receipt)
+                try:
+                    run, file_sha256 = checked(artifact, file_sha256, receipt)
+                except WorkspaceError as error:
+                    if receipt is not None:
+                        # The workspace needs the checked file's identity even on refusal.
+                        error.issues.append({"_file_sha256": file_sha256})
+                    raise
                 packed = {
                     **screen_summary(run, report=report),
                     "_file_sha256": file_sha256,

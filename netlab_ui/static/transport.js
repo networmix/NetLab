@@ -2,7 +2,7 @@
 
 export function createTransport(token) {
   const inspections = new Set(["/preview/drawing", "/preview/over-time", "/preview/over-time/check", "/preview/file"]);
-  const readerSlotPaths = new Set([...inspections, "/open", "/source", "/save"]);
+  const readerSlotPaths = new Set([...inspections, "/open", "/related", "/source", "/save"]);
   const cancellablePaths = new Set(["/open", "/source"]);
   const pendingOperations = [];
   let reading;

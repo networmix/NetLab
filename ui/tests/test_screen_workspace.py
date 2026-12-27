@@ -3,6 +3,7 @@
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from csv import DictReader
 from dataclasses import replace
 from hashlib import sha256
@@ -927,8 +928,9 @@ def test_the_workspace_names_the_wrong_field_as_the_command_does(tmp_path):
         workspace.close()
 
 
-def test_source_keeps_provenance_without_an_editable_file(tmp_path):
+def test_source_keeps_provenance_when_the_file_is_missing(tmp_path):
     source, record, run = publish_study(tmp_path)
+    source.unlink()
     workspace = open_workspace(record)
     try:
         assert ready(workspace)["source"] == {
@@ -1188,3 +1190,123 @@ def test_cli_and_workspace_use_same_plan_snapshot_and_check_receipts(tmp_path, c
         main([*options, str(impostor.output), str(alternative.output)])
     assert conflict.value.code == 2
     assert "does not match the plan receipt" in capsys.readouterr().err
+
+
+def test_single_plan_resolves_only_checked_publications(three_records):
+    _, paths, _ = three_records
+    root = paths["a"].parent
+    target = root / "study.plan.json"
+    copyfile(paths["a"], root / "unlisted.run.json")
+    copyfile(paths["a"], paths["c"])
+    with closing(open_workspace(target)) as workspace:
+        origin = workspace.project_view()
+        assert [file["name"] for file in origin["inventory"]] == [target.name]
+        assert workspace.resolve_related({"name": "unlisted.run.json"}) is None
+        assert workspace.resolve_related({"name": paths["c"].name}) is None
+        related = workspace.resolve_related({"name": paths["a"].name})
+        assert related is not None
+        files = {file["name"]: file["id"] for file in related["inventory"]}
+        assert set(files) == {target.name, paths["a"].name}
+        opened = workspace.open_file({"id": files[paths["a"].name]})
+        assert opened["record_revision"] == read_run(paths["a"]).content_sha256
+        copyfile(paths["b"], paths["a"])
+        with pytest.raises(WorkspaceError, match="records changed"):
+            workspace.open_file({"id": files[paths["a"].name]})
+
+
+def test_single_plan_with_a_foreign_record_keeps_its_snapshot(three_records):
+    _, paths, _ = three_records
+    plan = paths["a"].with_name("study.plan.json")
+    copyfile(paths["b"], paths["c"])
+
+    def runs(workspace, **address):
+        (file,) = workspace.project_view()["inventory"]
+        opened = workspace.open_file({"id": file["id"]})
+        request = {
+            "plan": file["id"],
+            "plan_revision": opened["record_revision"],
+            "table": "runs",
+            "selection": {},
+            **address,
+        }
+        result = workspace.screen_table(request)
+        if result["progress"]["running"]:
+            workspace._screen_reader.join(timeout=30)
+            result = workspace.screen_table(request)
+        return result
+
+    with closing(open_workspace(plan)) as workspace:
+        table = runs(workspace)
+        assert [(row["row"], row["reason"]) for row in table["missing"]] == [
+            ("c", "record-foreign")
+        ]
+        assert {row["row"] for row in table["rows"]} == {"a", "b"}
+
+    with closing(open_workspace(plan)) as workspace:
+        assert runs(workspace, snapshot=table["snapshot"]) == table
+
+    with paths["c"].open("ab") as record:
+        record.write(b"\n")
+    with closing(open_workspace(plan)) as workspace:
+        changed = runs(workspace)
+        assert changed["missing"] == table["missing"]
+        assert changed["snapshot"] != table["snapshot"]
+        with pytest.raises(WorkspaceError, match="Records changed") as error:
+            runs(workspace, snapshot=table["snapshot"])
+        assert (error.value.status, error.value.code) == (409, "conflict")
+
+
+def test_single_plan_cannot_read_records_outside_its_folder(three_records):
+    _, paths, _ = three_records
+    root = paths["a"].parent
+    folder = root / "opened"
+    folder.mkdir()
+    plan = folder / "study.plan.json"
+    (folder / paths["c"].name).symlink_to(paths["c"])
+    locations = (f"../{paths['a'].name}", str(paths["b"]), paths["c"].name)
+    document = loads((root / plan.name).read_bytes())
+    for row, output in zip(document["rows"], locations, strict=True):
+        row["job"].update(base=str(folder), output=output)
+    plan.write_text(dumps(document))
+
+    with closing(open_workspace(plan)) as workspace:
+        table = workspace.screen_table({"table": "runs", "selection": {}})
+        assert table["progress"] == {"ready": 0, "total": 3, "running": False}
+        assert not table["rows"]
+        assert {
+            (row["row"], row["reason"], row["args"]["path"]) for row in table["missing"]
+        } == {
+            (name, "record-missing", str(folder / path.name))
+            for name, path in paths.items()
+        }
+        for location in (*locations, paths["a"].name, paths["b"].name):
+            assert workspace.resolve_related({"name": location}) is None
+        assert [file["name"] for file in workspace.project_view()["inventory"]] == [
+            plan.name
+        ]
+
+
+def test_single_record_resolves_its_unchanged_model(tmp_path):
+    source, record, _ = publish_study(tmp_path)
+    copyfile(source, tmp_path / "another.yaml")
+    with closing(open_workspace(record)) as workspace:
+        # A cold address can go directly to the model.
+        assert workspace.resolve_related({"name": "another.yaml"}) is None
+        related = workspace.resolve_related({"name": source.name})
+        assert related is not None
+        assert related["record_model"] == source.name
+        files = {file["name"]: file["id"] for file in related["inventory"]}
+        assert set(files) == {source.name, record.name}
+        model = workspace.source({"id": files[source.name]})
+        assert model["text"] == source.read_text()
+        with pytest.raises(WorkspaceError, match="Open the project folder"):
+            workspace.save(
+                {
+                    "id": files[source.name],
+                    "revision": model["revision"],
+                    "text": model["text"] + "# edit\n",
+                    "check": False,
+                }
+            )
+        source.write_text("network: {}\n")
+        assert workspace.resolve_related({"name": source.name}) is None

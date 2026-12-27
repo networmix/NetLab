@@ -27,7 +27,10 @@ export function createSource(host, onChange, onStep) {
       return read;
     },
     /** Opens another file, which starts without steps to undo. */
-    open(text, format) { editor.setDocument({ text, format, file: { id: null, source: null, revision: null } }); },
+    open(text, format, readOnly = false) {
+      editor.setDocument({ text, format, file: { id: null, source: null, revision: null } });
+      editor.setView({ mode: "source", visible: true, readOnly });
+    },
     /** Makes a change of a Draft and brings its last line into view. */
     apply(change) {
       const draft = new Draft(this.text), result = change(draft);

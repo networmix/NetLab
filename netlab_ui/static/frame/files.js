@@ -33,7 +33,7 @@ export function createFiles(transport, project) {
     /** The checked record or plan at this path, with the revision of the answer. */
     async openRecord(path, visit, { expected, again } = {}) {
       try {
-        const found = await visit(this.find(path, visit));
+        const found = await visit(this.find(path, visit, { again }));
         if (!found || !["run", "plan"].includes(found.kind)) return null;
         if (again || found.id !== record?.id || expected && expected !== record.revision) {
           const answer = await visit(open({ id: found.id }, visit));
@@ -63,11 +63,19 @@ export function createFiles(transport, project) {
       return true;
     },
     /** The file at a path, or null. A folder that nobody has opened yet is opened on the way. */
-    async find(path, visit) {
-      if (known(path)) return known(path);
+    async find(path, visit, { again } = {}) {
+      const file = known(path), launch = project.launch_file;
+      const related = ["plan", "run"].includes(launch?.kind) && path !== launch.name;
+      if (file && !(again && related)) return file;
       if (path.startsWith("results-") && path.endsWith(".run.json")) {
         const { files } = await visit.request("/results", { path });
         if (files.length) return files[0];
+      }
+      if (related) {
+        const opened = await visit.request("/related", { name: path });
+        if (!opened) return null;
+        project = opened;
+        return known(path) ?? null;
       }
       if (path === "plan.json" || path.endsWith("/plan.json") || path.endsWith(".plan.json")) {
         const { files } = await visit.request("/results", {});
