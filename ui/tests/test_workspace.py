@@ -27,6 +27,63 @@ from netlab_ui.examples import make_example
 from netlab_ui.workspace import WorkspaceError, open_workspace
 
 
+def test_workspaces_serialize_saves_of_the_same_revision(tmp_path, monkeypatch):
+    path = tmp_path / "model.yaml"
+    path.write_text("network: {}\n", encoding="utf-8")
+    path.chmod(0o640)
+    confirmed, draft = open_workspace(path), open_workspace(path)
+    first_replacing, second_saving, second_replacing = Event(), Event(), Event()
+    allow_first = Event()
+    replace_file = _project_files.os.replace
+    save_file = ProjectFiles.save
+    valid_text = "network: {}\n# confirmed\n"
+    invalid_text = "network: [\n"
+
+    def save(project, relative, data, revision, **kwargs):
+        if data == invalid_text.encode():
+            second_saving.set()
+        return save_file(project, relative, data, revision, **kwargs)
+
+    def replace(src, dst, **kwargs):
+        if dst == path.name and not first_replacing.is_set():
+            first_replacing.set()
+            assert allow_first.wait(10)
+        elif dst == path.name:
+            second_replacing.set()
+        return replace_file(src, dst, **kwargs)
+
+    def request(workspace, text):
+        (entry,) = workspace.project_view()["files"]
+        source = workspace.source({"id": entry["id"]})
+        return {"id": source["id"], "revision": source["revision"], "text": text}
+
+    try:
+        first = request(confirmed, valid_text)
+        second = request(draft, invalid_text)
+        monkeypatch.setattr(ProjectFiles, "save", save)
+        monkeypatch.setattr(_project_files.os, "replace", replace)
+        with ThreadPoolExecutor(2) as writers:
+            accepted = writers.submit(confirmed.save, first)
+            try:
+                assert first_replacing.wait(10)
+                stale = writers.submit(draft.save, second)
+                assert second_saving.wait(10)
+                simultaneous = second_replacing.wait(0.5)
+            finally:
+                allow_first.set()
+            assert accepted.result(timeout=10)["text"] == valid_text
+            with pytest.raises(WorkspaceError) as error:
+                stale.result(timeout=10)
+            assert (error.value.code, error.value.status) == ("conflict", 409)
+            assert not simultaneous
+        assert path.read_text(encoding="utf-8") == valid_text
+        assert path.stat().st_mode & 0o777 == 0o640
+        assert list(tmp_path.iterdir()) == [path]
+    finally:
+        confirmed.close()
+        draft.close()
+
+
 def test_folder_listing_reports_its_entry_limit(tmp_path, monkeypatch):
     folder = tmp_path / "models"
     folder.mkdir()

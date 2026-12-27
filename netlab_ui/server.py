@@ -17,8 +17,9 @@ from pathlib import PurePosixPath
 from select import select
 from typing import Any, Protocol, cast
 
+from ._editor_reply import MAX_VIEW_BYTES, editor_json
 from ._imports import MAX_UPLOAD_BODY
-from ._inspection import MAX_STUDY_BYTES, MAX_VIEW_BYTES
+from ._inspection import MAX_STUDY_BYTES
 from .errors import WorkspaceError
 
 _HEAD_LIMIT = 64 * 1024
@@ -272,8 +273,9 @@ class Handler(BaseHTTPRequestHandler):
         *,
         allow: str | None = None,
         limit: int | None = None,
+        editor: bool = False,
     ) -> None:
-        payload = _json_bytes(obj)
+        payload = editor_json(obj) if editor else _json_bytes(obj)
         limit = MAX_VIEW_BYTES if limit is None else limit
         if len(payload) > limit:
             self._error(
@@ -435,7 +437,11 @@ class Handler(BaseHTTPRequestHandler):
                     pass
                 self._json(200, {})
             elif action is not None:
-                self._json(200, getattr(workspace, action)(body))
+                self._json(
+                    200,
+                    getattr(workspace, action)(body),
+                    editor=action in {"save", "source"},
+                )
             elif job is not None:
                 if body:
                     raise WorkspaceError("Cancellation requires an empty JSON object")

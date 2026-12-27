@@ -20,6 +20,7 @@ from secrets import token_bytes, token_urlsafe
 from threading import BoundedSemaphore, Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
+from ._editor_reply import require_editor_reply
 from ._inspection import SCREEN_MEMORY, SCREEN_SECONDS, inspect
 from ._job_runner import run_batch
 from ._project_files import (
@@ -472,14 +473,15 @@ class Workspace:
             if previous is not None:
                 previous.close()
 
-    def _entry_view(self, entry: _Entry, label: str | None = None) -> dict:
+    def _entry_view(
+        self, entry: _Entry, label: str | None = None, *, key: str | None = None
+    ) -> dict:
         if entry not in self._entry_ids:
             if len(self._entries) >= MAX_FILES:
                 raise WorkspaceError(
                     "Too many files have been opened in this workspace."
                 )
-            key = token_urlsafe()
-            self._entry_ids[entry] = key
+            self._entry_ids[entry] = token_urlsafe() if key is None else key
         key = self._entry_ids[entry]
         self._entries.pop(key, None)
         self._entries[key] = entry
@@ -1510,19 +1512,12 @@ class Workspace:
             return row.name
         return f"{row.name} · {'/'.join(row.path)}"
 
-    def _source_view(
-        self, key: str, entry: _Entry, content: bytes, sha256: str
-    ) -> dict:
-        try:
-            text = content.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise WorkspaceError("The source is not valid UTF-8.") from error
+    def _source_header(self, key: str, entry: _Entry, sha256: str) -> dict:
         return {
             "id": key,
             "name": entry.relative[-1],
             "source": str(self._project.path.joinpath(*entry.relative)),
             "kind": entry.kind,
-            "text": text,
             "revision": self._revision(entry.relative, sha256),
             "sha256": f"sha256:{sha256}",
         }
@@ -1535,18 +1530,16 @@ class Workspace:
                 entry = self._entry(request["id"], "model", "recipe")
                 project = self._project
                 artifact = self._artifact(project, entry.relative)
-            result = inspect("source", artifact, closing=self._closing, cancel=stop)
+                # The worker needs the HTTP envelope size. Both digests have fixed widths.
+                header = self._source_header(request["id"], entry, "0" * 64)
+            result = inspect(
+                "source", artifact, header, closing=self._closing, cancel=stop
+            )
             with self._changed:
                 self._check_artifact(project, artifact)
-                sha256 = result["sha256"]
                 return {
                     **result,
-                    "id": request["id"],
-                    "name": entry.relative[-1],
-                    "source": str(artifact.path),
-                    "kind": entry.kind,
-                    "revision": self._revision(entry.relative, sha256),
-                    "sha256": f"sha256:{sha256}",
+                    **self._source_header(request["id"], entry, result["sha256"]),
                 }
 
     def _revision(self, path: Relative, sha256: str) -> str:
@@ -1797,6 +1790,8 @@ class Workspace:
         data: bytes,
         revision: str | None,
         parent: tuple[int, int],
+        *,
+        key: str | None = None,
     ) -> dict:
         self._require_idle()
         if self._project is not project:
@@ -1821,7 +1816,7 @@ class Workspace:
         finally:
             current.close()
         project.save(entry.relative, data, revision, parent=parent)
-        item = self._entry_view(entry)
+        item = self._entry_view(entry, key=key)
         if revision is None and self._folder == entry.relative[:-1]:
             self._visible.append(item)
             self._visible.sort(
@@ -1867,7 +1862,8 @@ class Workspace:
             else {"id", "text", "revision"},
             _AUXILIARY if not creating else frozenset(),
         )
-        data = _source_bytes(request["text"])
+        text = request["text"]
+        data = _source_bytes(text)
         with self._changed:
             self._require_idle()
             project = self._project
@@ -1911,11 +1907,19 @@ class Workspace:
                 )
                 study = False
             with self._changed:
-                item = self._write_project_file(project, entry, data, revision, parent)
-                view = self._source_view(item["id"], entry, data, digest(data))
+                key = self._entry_ids.get(entry) or token_urlsafe()
+                view = {**self._source_header(key, entry, digest(data)), "text": text}
+                # A reopened file can classify a broken study differently. Allow
+                # space for either boolean encoding in the source reply.
+                require_editor_reply({**view, "study": False})
+                view["study"] = study
                 if validation is not None:
                     view["validation"] = validation
-                return {**view, "study": study}
+                    require_editor_reply(view)
+                self._write_project_file(
+                    project, entry, data, revision, parent, key=key
+                )
+                return view
         finally:
             self._release_reader()
 
