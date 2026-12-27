@@ -24,6 +24,7 @@ import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
 import { createOutline } from "./outline.js";
 import { createRecord } from "./record.js";
+import { missing, run } from "./run.js";
 import { save } from "./save.js";
 import { createSource } from "./source.js";
 import { text } from "./text.js";
@@ -120,7 +121,7 @@ export function createWork(host, app) {
   loadFields().then(found => { desk.schema = found; desk.repaint(); }, error => app.say(error.message));
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
-  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row, files: files.project.files }), {
+  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row, files: files.beside(draft.file) }), {
     onWait: () => app.refresh(),
     onAnswer({ answer, issues: said }) {
       valid = !said;
@@ -220,12 +221,19 @@ export function createWork(host, app) {
     paint();
   }
 
+  const present = () => ({ valid, questions: desk.view.questions, study: desk.view.study });
+  const checked = async () => { await check.settled(); return present(); };
+
   return {
     show,
     actions: () => [
       { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo"), run: source.undo },
       { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
       { id: "save", label: text.actions.save, disabled: !draft.changed, run: visit => save(app, visit) },
+      {
+        id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true, about: missing(present()) ?? text.run.tip,
+        disabled: app.running || !check.waiting && missing(present()) !== null, run: visit => run(app, checked, visit),
+      },
     ],
     status() {
       const { nodes, links } = desk.view, said = valid ? nodes.length ? [text.status.nodes(nodes.length), text.status.links(links.length)] : [] : [text.status.errors(refusals.length)];
