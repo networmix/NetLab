@@ -28,7 +28,7 @@ test("every text is used beside its module or in the pages that share it", () =>
   const unused = modules.flatMap(([name, text]) => {
     const folder = name.replace("text.js", ""), near = code.filter(one => one !== name && (one.startsWith(folder) || folder === "frame/")).map(read).join("\n");
     return Object.entries(text).flatMap(([key, value]) => {
-      const inner = typeof value === "object" && !Array.isArray(value) && !new RegExp(`(text|words|shared)\\.${key}\\[|\\(text\\.${key}\\)|= text\\.${key};`).test(near) ? Object.keys(value).map(one => `${key}\\.${one}`) : [key];
+      const inner = typeof value === "object" && !Array.isArray(value) && !new RegExp(`(text|words|shared)\\.${key}\\[|\\(text\\.${key}\\)|= text\\.${key}[,;]`).test(near) ? Object.keys(value).map(one => `${key}\\.${one}`) : [key];
       return inner.filter(one => !new RegExp(`\\.${one}\\b`).test(near) && !(key === "help" && new RegExp(`words\\.${one.split(".").at(-1)}\\b`).test(near)));
     }).map(key => `${name}: ${key}`);
   });

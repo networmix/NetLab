@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import suppress
+from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -29,7 +30,8 @@ _TEXT_LIMIT = 2 * 1024 * 1024
 _EDITOR_LIMIT = 2 * _TEXT_LIMIT + _BODY_LIMIT
 _TIMEOUT = 5.0
 _HEARTBEAT = 1.0
-_CONNECTIONS = 8
+# A browser opens six at once, and a page that was left can hold its own for seconds.
+_CONNECTIONS = 24
 _STREAMS = 2
 _CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; "
@@ -64,6 +66,8 @@ _POST_ROUTES = {
     "/api/v1/source": "source",
     "/api/v1/input": "input_revision",
     "/api/v1/preview": "preview",
+    "/api/v1/preview/drawing": "preview_drawing",
+    "/api/v1/preview/changes": "preview_changes",
     "/api/v1/preview/objects": "preview_objects",
     "/api/v1/preview/facts": "preview_facts",
     "/api/v1/preview/sites": "preview_sites",
@@ -74,6 +78,8 @@ _POST_ROUTES = {
 }
 _EDITOR_ROUTES = {
     "/api/v1/preview",
+    "/api/v1/preview/drawing",
+    "/api/v1/preview/changes",
     "/api/v1/preview/objects",
     "/api/v1/preview/facts",
     "/api/v1/preview/sites",
@@ -120,13 +126,17 @@ def _packaged(directory: Traversable, prefix: str = "") -> Iterator[tuple[str, b
 
 def load_assets() -> Assets:
     """Load the packaged application assets once at startup."""
+    from netlab_model import fields
+
     from netlab.views import world_outline
 
+    language = json.dumps([asdict(one) for one in fields()], separators=(",", ":"))
     outline = json.dumps(world_outline(), separators=(",", ":")).encode("ascii")
     quantities = files("netlab").joinpath("quantity.json").read_bytes()
     assets = {
         "/netlab/quantity.json": (_ASSET_TYPES[".json"], quantities),
         "/netlab/world.json": (_ASSET_TYPES[".json"], outline),
+        "/netlab/fields.json": (_ASSET_TYPES[".json"], language.encode("ascii")),
     }
     for name, content in _packaged(files("netlab_ui").joinpath("static")):
         route = _DOCUMENTS.get(name, f"/static/{name}")
@@ -419,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
                 else _BODY_LIMIT
             )
             body = self._body(limit, editor=editor)
-            if action == "preview":
+            if action in {"preview", "preview_drawing"}:
                 inspections = self.headers.get_all("X-NetLab-Inspection", [])
                 if len(inspections) > 1:
                     raise WorkspaceError("Expected a single inspection ID")
@@ -428,6 +438,7 @@ class Handler(BaseHTTPRequestHandler):
                     getattr(workspace, action)(
                         body, inspection=inspections[0] if inspections else None
                     ),
+                    limit=MAX_STUDY_BYTES if action == "preview_drawing" else None,
                 )
             elif action == "screen_table":
                 result = workspace.screen_table(body)

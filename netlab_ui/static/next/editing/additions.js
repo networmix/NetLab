@@ -85,9 +85,8 @@ export function addRule(draft) {
  */
 export function addStep(draft, view, { spec, steps, files = [], sites = {}, own = null }) {
   const recipe = draft.value(["recipe"]) ?? [], values = structuredClone(spec.start ?? {});
-  for (const field of spec.fields.filter(one => one.is === "file" && one.needed)) {
-    const fits = files.filter(file => file.name !== own && field.accept.some(end => file.name.endsWith(end))
-      && (!field.like || file.name.includes(field.like)));
+  for (const field of spec.fields.filter(one => one.types.includes("file") && one.needed)) {
+    const fits = files.filter(file => file.name !== own && /\.(json|ya?ml)$/.test(file.name));
     if (fits.length === 1) values[field.name] = fits[0].name;
   }
   if (values.seed !== undefined) values.seed = seedOf(draft);

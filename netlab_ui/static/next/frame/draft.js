@@ -11,6 +11,8 @@ export function createDraft() {
     get id() { return state.id; },
     get text() { return state.text; },
     get revision() { return state.revision; },
+    /** The text of the file, as it was read or saved last. */
+    get saved() { return state.saved; },
     get changed() { return state.text !== state.saved; },
     /** Calls back after every change. */
     on(listener, signal) { change.addEventListener("change", listener, { signal }); },

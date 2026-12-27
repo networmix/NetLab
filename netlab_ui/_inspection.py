@@ -7,7 +7,7 @@ import json
 import os
 import pickle
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from functools import partial
 from importlib import import_module
@@ -46,31 +46,33 @@ def _encode(value: Any, *, ascii_only: bool = True) -> bytes:
     ).encode("utf-8", "backslashreplace")
 
 
+def _source_names(model: Any, files: Sequence[str]) -> dict[str, str]:
+    """Name the file that each source of a model was copied from: itself, then its libraries.
+
+    A model that a recipe or a row of a study made has no such file.
+    """
+    sources = model.sources
+    if len(sources) != len(files) or len({one.name for one in sources}) != len(files):
+        return {}
+    if any(
+        source.library != (index > 0) or source.part or source.data is None
+        for index, source in enumerate(sources)
+    ):
+        return {}
+    return {source.name: file for source, file in zip(sources, files, strict=True)}
+
+
 def _preview_source_names(model: Any, provenance: dict) -> dict[str, str]:
     if provenance["source"]["kind"] != "model":
         return {}
     checked = [provenance["source"], *provenance["libraries"]]
-    sources = model.sources
-    if len(sources) != len(checked):
+    names = _source_names(model, [grant["source"] for grant in checked])
+    if names and any(
+        f"sha256:{digest(source.data)}" != grant["sha256"]
+        for source, grant in zip(model.sources, checked, strict=True)
+    ):
         return {}
-    names = {}
-    for index, (source, grant) in enumerate(zip(sources, checked, strict=True)):
-        if (
-            source.library != (index > 0)
-            or source.part
-            or source.data is None
-            or source.name in names
-            or f"sha256:{digest(source.data)}" != grant["sha256"]
-        ):
-            return {}
-        names[source.name] = grant["source"]
     return names
-
-
-def _checked_places(places: list[dict], names: dict[str, str]) -> list[dict]:
-    if any(place["source"] not in names for place in places):
-        return []
-    return [{**place, "source": names[place["source"]]} for place in places]
 
 
 def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
@@ -78,28 +80,17 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
 
     from netlab import warnings
 
+    from ._drawing import checked_places, name_sources
+
     views = import_module("netlab.views")
     reply = views.preview_topology_view(model, **options)
     names = _preview_source_names(model, provenance)
     for location in reply["locations"]:
         for reading in (location["declaration"], *location["fields"].values()):
-            reading["places"] = _checked_places(reading["places"], names)
+            reading["places"] = checked_places(reading["places"], names)
             if not reading["places"]:
                 reading["status"] = "unknown"
-    for kind in ("nodes", "wires", "physical"):
-        for item in reply["topology"][kind]:
-            for field, reading in item["fields"].items():
-                bound = {**reading, "places": _checked_places(reading["places"], names)}
-                if "values_from" in reading:
-                    definition = reading["values_from"]
-                    places = _checked_places(definition["places"], names)
-                    bound["values_from"] = {
-                        **definition,
-                        "places": sorted(
-                            places, key=lambda p: (p["source"], p["line"], p["column"])
-                        ),
-                    }
-                item["fields"][field] = bound
+    name_sources(reply["topology"], names)
     try:
         document_sha256 = (
             f"sha256:{digest(write_model(model, compact=True).encode('utf-8'))}"
@@ -176,7 +167,7 @@ def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
     }
 
 
-def study_rows(job: Any, inputs: dict, text: bytes | None = None) -> tuple:
+def study_rows(job: Any, inputs: Any, text: bytes | None = None) -> tuple:
     """Expand a file that declares its own rows, with the caller's auxiliary files."""
     netlab = import_module("netlab")
     from netlab.views import prepare_study_input
@@ -187,7 +178,13 @@ def study_rows(job: Any, inputs: dict, text: bytes | None = None) -> tuple:
 
 
 def _draft(
-    job: Any, inputs: dict, text: bytes | None, row: int, *, build_timeout: int = 10
+    job: Any,
+    inputs: Any,
+    text: bytes | None,
+    row: int,
+    *,
+    build_timeout: int | None = 10,
+    upto: int | None = None,
 ) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
@@ -200,10 +197,14 @@ def _draft(
         inputs=inputs,
         steps=local_steps(netlab),
         build_timeout=build_timeout,
+        upto=upto,
     )
     declared = prepared["rows"]
     return model, {
-        "rows": [{"name": row["name"], "label": row["label"]} for row in declared]
+        "rows": [
+            {key: row[key] for key in ("name", "label", "coordinates")}
+            for row in declared
+        ]
         if declared is not None
         else None
     }
@@ -221,6 +222,23 @@ def _declares_study(text: bytes, name: str) -> bool:
     return isinstance(root, dict) and (
         "study" in root or ("recipe" in root and file_kind(name) != "recipe")
     )
+
+
+def _changes(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
+    """Compare one row of a draft with the row of the same coordinates in its file."""
+    from ._changes import model_changes
+
+    seconds, row = options["build_timeout"], options.get("row", 0)
+    after, rows = _draft(job, inputs, text, row, build_timeout=seconds)
+    saved = options["before"].encode()
+    _, prepared = study_rows(job, inputs, saved)
+    ours, theirs = rows["rows"], prepared["rows"]
+    own = {} if ours is None else ours[row]["coordinates"]
+    known = [{}] if theirs is None else [one["coordinates"] for one in theirs]
+    if own not in known:
+        return {"total": None, "changes": []}
+    before, _ = _draft(job, inputs, saved, known.index(own), build_timeout=seconds)
+    return model_changes(before, after)
 
 
 def _read_topology_list(text: bytes, format: str) -> dict:
@@ -259,15 +277,27 @@ def _render(operation: str, values: tuple) -> dict:
             else None,
             "report": prepared["report"],
         }
-    if operation in ("validate", "preview", *_PREVIEW_PAGES):
+    if operation == "changes":
+        return _changes(*values)
+    if operation in ("validate", "preview", "drawing", *_PREVIEW_PAGES):
         text, job, inputs, *extra = values
         options = dict(extra[-1]) if extra else {}
         row = options.pop("row", 0)
         model, rows = _draft(
-            job, inputs, text, row, build_timeout=options.pop("build_timeout")
+            job,
+            inputs,
+            text,
+            row,
+            build_timeout=options.pop("build_timeout"),
+            upto=options.pop("upto", None),
         )
         if operation == "validate":
             return {"study": _declares_study(text, job.model.name)}
+        if operation == "drawing":
+            from ._drawing import drawing
+
+            files = [str(path) for path in (job.model, *job.libraries)]
+            return {**drawing(model, _source_names(model, files)), **rows, "row": row}
         if operation == "preview":
             declared = rows["rows"]
             shown = None if declared is None else declared[row]["name"]
@@ -497,6 +527,8 @@ def _artifact_error(
 def _inspection_limit(operation: str, values: tuple) -> int | None:
     if operation in {"screen_summary", "screen_composition"}:
         return None
+    if operation == "drawing":
+        return MAX_STUDY_BYTES
     if operation == "screen_view":
         action, request, *_ = values
         if action == "study":

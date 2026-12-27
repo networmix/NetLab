@@ -4,11 +4,13 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/next/frame/files.js";
-import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
+import { createVisit, patient } from "../../../netlab_ui/static/next/frame/visit.js";
 import { pages } from "../../../netlab_ui/static/next/pages/index.js";
-import { Node } from "./document.mjs";
 
 const page = id => new URL(`../../../netlab_ui/static/next/pages/${id}/page.js`, import.meta.url);
+// The library of the editor looks at the document as soon as it is read, and has to find none.
+const mounts = new Map(await Promise.all(pages.map(async ({ id }) => [id, (await import(page(id))).mount])));
+const { Node } = await import("./document.mjs");
 
 /** A project of two models and two records whose answers come when the test lets them. */
 function workspace(results = "run", readTable = table) {
@@ -30,13 +32,15 @@ const table = label => ({
   columns: [], available_columns: [], rows: [], group_by: [], sort: [], filters: [],
   selection: {}, choices: [], available: 0, matched: 0, progress: { running: false },
 });
+/** The editor of the model page needs a browser. The page itself opens the file. */
+const work = (host, app) => ({ show() { host.replaceChildren(app.draft.text); }, actions: () => [], status: () => [] });
 const settled = () => new Promise(done => setTimeout(done, 5));
 
 for (const { id, section } of pages) {
   test(`${id}: the answer about A comes after the person has asked for B`, async () => {
     const results = id === "tables" ? "plan" : "run";
-    const { app, waiting, said, visit } = workspace(results), { mount } = await import(page(id)), host = new Node("section");
-    const { show } = mount(host, app), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : `${results}.json`;
+    const { app, waiting, said, visit } = workspace(results), mount = mounts.get(id), host = new Node("section");
+    const { show } = mount(host, app, { work }), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : `${results}.json`;
     const first = visit(), second = visit();
     const gone = assert.rejects(first(show({ [key]: `A.${end}` }, first)), { name: "AbortError" });
     await settled();
@@ -133,4 +137,25 @@ test("whatever a page waits for goes through its visit", () => {
     const text = readFileSync(page(id), "utf8");
     assert.deepEqual(text.match(/^.*(?:\bawait (?!visit[(.])|\.then\().*$/gm) ?? [], [], id);
   }
+});
+
+test("a busy server is asked again, until the visit is over", async () => {
+  const busy = () => Object.assign(new Error("Busy"), { code: "busy" });
+  let calls = 0;
+  const late = patient(async () => { calls += 1; if (calls < 3) throw busy(); return "answer"; }, { pause: 0 });
+  assert.deepEqual([await late("/a", {}), calls], ["answer", 3]);
+  const never = patient(async () => { calls += 1; throw busy(); }, { tries: 4, pause: 0 });
+  calls = 0;
+  await assert.rejects(never("/a", {}), /Busy/);
+  assert.equal(calls, 5);
+  const refused = patient(async () => { calls += 1; throw new Error("No"); }, { pause: 0 });
+  calls = 0;
+  await assert.rejects(refused("/a", {}), /No/);
+  assert.equal(calls, 1);
+  const visit = createVisit(never);
+  calls = 0;
+  const asked = visit.request("/a", {});
+  visit.end();
+  await assert.rejects(asked, { name: "AbortError" });
+  assert.ok(calls <= 1, String(calls));
 });

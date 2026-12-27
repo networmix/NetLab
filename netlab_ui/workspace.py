@@ -6,7 +6,7 @@ from collections import deque
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hmac import digest as keyed_digest
@@ -1708,7 +1708,11 @@ class Workspace:
                 raise _unknown("project")
             artifacts = [self._artifact(project, path) for path in paths]
         revisions = inspect(
-            "revisions", tuple(artifacts), closing=self._closing, cancel=cancel
+            "revisions",
+            tuple(artifacts),
+            closing=self._closing,
+            cancel=cancel,
+            readers=self._screen_readers,
         )["sha256"]
         with self._changed:
             for (path, version), item, found in zip(
@@ -1844,6 +1848,66 @@ class Workspace:
     def preview(self, body: object, *, inspection: object = None) -> dict:
         return self._inspect_draft(
             body, "preview", frozenset({"focus", "row"}), inspection=inspection
+        )
+
+    def preview_drawing(self, body: object, *, inspection: object = None) -> dict:
+        """Draw a draft, or a new model that has no file yet, in a reader that stays."""
+        from netlab import ModelJob
+
+        named = isinstance(body, dict) and "id" in body
+        request = _body(
+            body, _DRAFT if named else {"text"}, _AUXILIARY | {"row", "upto"}
+        )
+        data = _source_bytes(request["text"])
+        row, upto = request.get("row", 0), request.get("upto")
+        _index(row)
+        if upto is not None:
+            _index(upto)
+        with self._reading(inspection) as stop:
+            with self._changed:
+                project, folder = self._project, self._folder
+            inputs: dict[Path, str] | tuple[Path, ...]
+            if named:
+                entry = self._entry(request["id"], "model", "recipe")
+                job, inputs, _ = self._editor_job(request, entry, project, cancel=stop)
+            else:
+                steps, libraries, results = self._auxiliary(request)
+                primary = project.path.joinpath(*folder, "model.yaml")
+                granted = self._input_paths(
+                    [*steps, *libraries, *results], project=project, cancel=stop
+                )
+                inputs = (primary, *granted)
+                job = ModelJob(
+                    "preview",
+                    primary,
+                    primary,
+                    libraries=tuple(
+                        project.path.joinpath(*item.relative) for item, _ in libraries
+                    ),
+                    results=tuple(
+                        project.path.joinpath(*item.relative) for item, _ in results
+                    ),
+                )
+            # The reader itself has a deadline, so the build needs no process of its own.
+            return inspect(
+                "drawing",
+                data,
+                job,
+                inputs,
+                {"row": row, "build_timeout": None, "upto": upto},
+                source=job.output,
+                closing=self._closing,
+                cancel=stop,
+                seconds=self._draft_seconds + 5,
+                readers=self._screen_readers,
+            )
+
+    def preview_changes(self, body: object) -> dict:
+        """List what a draft changes in the model of its file, whose text is `before`."""
+        if isinstance(body, dict):
+            _source_bytes(body.get("before"))
+        return self._inspect_draft(
+            body, "changes", frozenset({"row"}), frozenset({"before"})
         )
 
     def preview_objects(self, body: object) -> dict:
@@ -2457,8 +2521,12 @@ class Workspace:
             row.update(stage=stage, state=state, status=status)
             if published is not None:
                 self._rows[row["id"]] = published
+                # A project without room for another file still has the results.
+                with suppress(WorkspaceError):
+                    self._entry_view(_Entry(published.path, "run"))
                 row["record"] = {
                     "name": published.path[-1],
+                    "path": "/".join(published.path),
                     "content_sha256": published.content_sha256,
                 }
             job.revision += 1

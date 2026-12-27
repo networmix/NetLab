@@ -4,7 +4,7 @@ const step = one => one !== null && typeof one === "object" ? String(one.positio
 const written = (item, field = "address") => item.fields[field]?.places[0] ?? null;
 const record = item => {
   const place = written(item);
-  return { path: place ? place.key_path.map(step) : null, line: place?.line ?? null, others: item.fields.address?.other_objects ?? 0 };
+  return { path: place ? place.key_path.map(step) : null, source: place?.source ?? null, line: place?.line ?? null, others: item.fields.address?.other_objects ?? 0 };
 };
 /** The point that an object states itself. A node in a place takes the point of the place, and `levels.js` finds it there. */
 const point = ({ geo_location: at }) => at && at.inherited_from === null
@@ -22,9 +22,10 @@ export const wireKey = identity => identity.join("|");
 /** Reads a view. Objects that it left out for their number are counted in `omitted`. */
 export function networkOf(view) {
   const cable = item => item.ends !== null || item.segments.length > 0;
-  const places = view.physical.filter(item => !cable(item)).map(item => ({ id: item.address, ...record(item), ...point(item), label: item.label ?? null }));
+  const places = view.physical.filter(item => !cable(item)).map(item => ({ id: item.address, ...record(item), ...point(item), label: item.name ?? null, kind: item.kind ?? null }));
   const cables = view.physical.filter(cable).map(item => ({
-    id: item.address, ...record(item), ends: item.ends ?? [], segments: item.segments, length: amount(item.length),
+    id: item.address, ...record(item), ends: item.ends ?? [], segments: item.segments,
+    length: amount(item.length), kind: item.kind ?? null,
   }));
   const named = item => ({
     id: item.address, ...record(item), ...point(item), place: item.site, asn: item.asn, role: item.role, family: item.family,

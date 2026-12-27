@@ -1,0 +1,205 @@
+// The panel of a part of the model that is no object of the drawing: a demand, a question, a failure, a rule. Its
+// fields are those that NetLab-Model describes. The usual ones are on the screen, and the others one search away.
+import { button, choose, element, focusOn, input } from "../../frame/controls.js";
+import { tip } from "../../frame/tips.js";
+import { changes } from "../../editing/changes.js";
+import { free } from "../../editing/draft.js";
+import { removal } from "../../editing/removal.js";
+import { renameRecord } from "../../editing/rename.js";
+import { kindOf } from "../../editing/schema.js";
+import { designs, fieldsFor, sitesOf, stepOf } from "../../editing/steps.js";
+import { deleteLabel } from "../../editing/text.js";
+import { studyFields } from "./compare.js";
+import { mix, whatFails } from "./failures.js";
+import { clean, unitChoices, unused } from "./parts.js";
+import { choice, control, raw } from "./values.js";
+import { text } from "./text.js";
+
+const words = text.record, isMap = value => value !== null && typeof value === "object" && !Array.isArray(value);
+/** The path of a record from its address: "demands/all-pairs", "rules/0", "recipe/2", "compare/design", "metrics" or "units". */
+export const pathOf = address => {
+  const [section, ...name] = address.split("/");
+  if (section === "metrics") return ["study"];
+  if (section === "compare") return ["study", "vars", name.join("/")];
+  return name.length ? [section, ["rules", "recipe"].includes(section) ? Number(name.join("/")) : name.join("/")] : [section];
+};
+
+export function createRecord(desk) {
+  const asked = new Map(), read = () => desk.source.draft;  // The fields that a person has just asked for, by the path of their record.
+  const wanted = path => { const key = path.join("/"); if (!asked.has(key)) asked.set(key, new Set()); return asked.get(key); };
+
+  /** What a field can name, by the name of the field. */
+  function namesFor(spec) {
+    const { view } = desk, draft = read(), section = one => Object.keys(draft.section(one)), nodes = () => view.nodes.map(one => one.id);
+    const all = {
+      location: () => view.places.map(one => one.id), nodes, source: nodes, destination: nodes, links: () => [...new Set(view.links.map(one => one.id))],
+      physical: () => [...view.places, ...view.cables].map(one => one.id), demands: () => [...new Set(view.demands.map(one => one.name.split("/")[0]))], domains: () => view.domains.map(one => one.name),
+      failures: () => section("failures"), ...Object.fromEntries(["placement", "max_scale", "loss_over_time"].map(type => [type, () => view.questions.filter(one => one.type === type).map(one => one.name)])),
+      ...Object.fromEntries(["failure_study", "max_scale_study", "time_study"].map(one => [one, () => section("failures")])), shared_through: () => ["start", ...(draft.value(["recipe"]) ?? []).map(one => stepOf(one).name)],
+      campaign: () => section("campaigns"), maintenance_plan: () => section("maintenance"), health_policy: () => section("health"), component: () => section("components"), blueprint: () => section("blueprints"), campaigns: () => section("campaigns"), maintenance: () => section("maintenance"),
+      scale: () => view.questions.filter(one => one.type === "max_scale").map(one => one.name),
+    }[spec.name];
+    const { metros, dcs, ...rest } = sitesOf(view), [type] = spec.types;
+    const made = { file: () => desk.files().map(one => one.name), metros: () => view.places.filter(one => metros.includes(one.id)).map(one => [one.id, one.label ?? one.id]), power: () => dcs, matrix: () => [...new Set(["default", ...view.demands.map(one => one.name.split("/")[0])])], design: () => [...designs, ...section("blueprints")], cards: () => section("components") }[type];
+    if (rest[type]) return { rows: rest[type], choices: section("components") };
+    return (made ?? all)?.() ?? [];
+  }
+
+  function put(path, value) {
+    desk.edit(draft => {
+      if (path[0] === "domains" && path.slice(2).join() === "forwarding,routing" && value !== undefined) changes.routing(draft, { view: desk.view, name: path[1], routing: value });
+      else if (value === undefined) draft.clear(path); else draft.put(path, value);
+    });
+  }
+
+  function unitFor(spec, path) {
+    if (path[0] === "units" || !spec.unit) return "";
+    const { view } = desk, options = unitChoices[spec.unit];
+    if (spec.types[0] === "per_mega") return element("span", {}, words.perMega(view.units.rate));
+    if (options && unused(view, spec.unit)) {
+      const node = choice(view.units[spec.unit], unit => desk.edit(draft => changes.measure(draft, spec.unit, unit)), options.map(one => [one, one]));
+      node.setAttribute("aria-label", words.unit);
+      return node;
+    }
+    if (options) return element("span", {}, view.units[spec.unit]);
+    return ["W", "percent"].includes(spec.unit) ? element("span", {}, words.units[spec.unit]) : "";
+  }
+
+  /** The name of a field, its control, and what else can be done with it. */
+  function row(spec, path, value, set = next => put(path, next)) {
+    const one = (now, change) => control(spec, now, change, namesFor(spec)), node = desk.compare.varied(value, (now, change) => one(now, next => { if (next === undefined) desk.repaint(); else change(next); })) ?? one(value, set), unit = unitFor(spec, path), problems = desk.problems(path);
+    const name = tip(element("span", { class: "name" }, spec.label), spec.about ?? "", { lines: spec.standard == null ? [] : [[words.default, String(spec.standard)]] });
+    const more = value === undefined ? "" : button("⋯", event => choose(event.currentTarget, spec.label, [
+      ...spec.needed ? [] : [[words.reset, () => set(undefined)]], [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).key.range[0]))], ...desk.compare.items(path, value, spec.label, spec.types),
+    ]), { class: "more", "aria-label": words.more(spec.label), "aria-haspopup": "menu" });
+    return element("div", { class: `prop${problems.length ? " bad" : ""}`, "data-field": path.join("/") }, name, element("div", { class: "with-unit" }, node, unit), more,
+      ...problems.map(one => element("p", { class: "problem" }, one.message)));
+  }
+
+  /** The button that finds a field that is not on the screen. */
+  function adder(specs, path) {
+    const holder = element("div", { class: "adder" }), open = button(words.add, () => {
+      const box = input({ placeholder: words.find, "aria-label": words.find }), list = element("div", { class: "menu-list" });
+      const fill = () => {
+        const query = box.value.trim().toLowerCase(), found = specs.filter(one => `${one.label} ${one.name}`.toLowerCase().includes(query));
+        list.replaceChildren(...found.length ? found.map(one => button(one.label, () => { wanted(path).add(one.name); desk.repaint(); focusField([...path, one.name]); })) : [element("p", { class: "note" }, text.find.nothing)]);
+      };
+      box.addEventListener("input", fill);
+      box.addEventListener("keydown", event => {
+        if (event.key === "Enter") { event.preventDefault(); list.querySelector("button")?.click(); }
+        if (event.key === "Escape") { event.stopPropagation(); holder.replaceChildren(open); focusOn(open); }
+      });
+      holder.replaceChildren(box, list);
+      fill();
+      box.focus();
+    }, { class: "quiet" });
+    holder.append(open);
+    return specs.length ? holder : "";
+  }
+
+  function focusField(path) {
+    const node = desk.side.querySelector(`[data-field="${CSS.escape(path.join("/"))}"]`), box = node?.querySelector("input, select, textarea, summary, button");
+    box?.focus();
+    node?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** The fields of a record, with the records inside it as groups that open. */
+  function fields(specs, path, value, { hide = [] } = {}) {
+    const has = isMap(value) ? value : {}, known = new Set(specs.map(one => one.name)), open = wanted(path);
+    const usable = specs.filter(one => !hide.includes(one.name)), shown = usable.filter(one => has[one.name] !== undefined || one.common || open.has(one.name));
+    return [
+      ...shown.map(one => {
+        const at = [...path, one.name], now = has[one.name], { inside } = desk.schema;
+        const inner = one.inner ?? inside(one);
+        if (!one.types.includes("record") || !inner.length || now !== undefined && !isMap(now) || now === undefined && one.types.length > 1) return row(one, at, now);
+        return element("details", { class: "group", open: now !== undefined || open.has(one.name) ? "" : null, "data-field": at.join("/") }, element("summary", {}, one.label), ...fields(inner, at, now));
+      }),
+      // What the description does not know, such as a dotted path to an attribute.
+      ...Object.keys(has).filter(name => !known.has(name) && !hide.includes(name)).map(name => row({ name, label: name.replace(/^attrs\./, ""), types: ["any"], allowed: [] }, [...path, name], has[name])),
+      adder(usable.filter(one => !shown.includes(one)), path),
+    ];
+  }
+
+  function title(path, taken) {
+    const [section, name] = path, node = input({ value: name, class: "title", "aria-label": text.place.name }), say = said => { node.setCustomValidity(said); node.reportValidity(); };
+    node.addEventListener("input", () => node.setCustomValidity(""));
+    node.addEventListener("change", () => {
+      const next = clean(node.value);
+      if (next === name) { node.value = name; return; }
+      if (!next || taken.includes(next)) { say(next ? text.taken(next) : text.needName); return; }
+      let lines = [];
+      desk.edit(draft => { lines = renameRecord(draft, path, next); });
+      if (lines.length) say(text.mixed(name, text.list(lines.map(String)))); else desk.select({ kind: "record", address: `${section}/${next}` });
+    });
+    return node;
+  }
+
+  /** The panel of a step. The drawing shows the network right after it. */
+  function step(path) {
+    const [, at] = path, recipe = read().value(["recipe"]), entry = Array.isArray(recipe) ? recipe[at] : null;
+    if (!entry) return null;
+    const spec = stepOf(entry), inner = [...path, spec.name], value = entry[spec.name] ?? {};
+    const move = to => { desk.edit(draft => draft.shift(["recipe"], at, to)); desk.select({ kind: "record", address: `recipe/${to}` }); };
+    return [element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
+      ...spec.fields.length && isMap(value) ? fields(fieldsFor(spec, value), inner, value) : [raw(value, next => put(inner, next ?? {}))],
+      element("div", { class: "buttons" },
+        button(words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))),
+        button(words.earlier, () => move(at - 1), { disabled: at === 0 ? "" : null }), button(words.later, () => move(at + 1), { disabled: at === recipe.length - 1 ? "" : null }),
+        button(words.remove, () => { desk.edit(draft => draft.remove(path)); desk.select(null); }, { class: "danger" }))];
+  }
+
+  /** The field at a path of the file, in the panel of a comparison. */
+  function fieldAt(path) {
+    const home = read().homes.find(one => one.every((step, i) => step === path[i])), at = home ? path.slice(home.length) : path, [section] = at;
+    const { fieldsOf, inside } = desk.schema, named = section === "recipe" ? text.record.step(at[1] + 1) : at[section === "network" ? 2 : 1];
+    const from = section === "recipe" ? 3 : section === "network" ? 3 : 2, record = read().value(at.slice(0, from));
+    let specs = section === "recipe" ? fieldsFor(stepOf(read().value(at.slice(0, 2))), record) : kindOf(section === "network" ? at[1] : section) ? fieldsOf(kindOf(section === "network" ? at[1] : section), record) : [], spec = null;
+    for (const step of at.slice(from)) { spec = specs.find(one => one.name === step) ?? null; specs = spec ? spec.inner ?? inside(spec) : []; }
+    const plain = { name: String(at.at(-1)), types: ["any"], allowed: [], ...spec };
+    return { at, spec: { ...plain, label: `${named}: ${spec?.label ?? text.words(plain.name)}` } };
+  }
+  const variedRow = Object.assign(path => { const { at, spec } = fieldAt(path); return row(spec, at, read().value(at)); }, { label: path => fieldAt(path).spec.label });
+
+  /** The panel of the metrics: what is measured, and the settings that this needs. */
+  function metrics() {
+    const now = read().value(["study"]) ?? {};
+    return [tip(element("h3", {}, text.outline.metrics), text.outline.tips.metrics), desk.compare.metrics(), ...now.metrics ? fields(studyFields, ["study"], now, { hide: ["vars", "metrics", "baseline"] }) : []];
+  }
+
+  function buttons(path, value) {
+    const [section, name] = path, draft = read(), pair = draft.pair(path), counted = !["components", "blueprints", "vars", "rules", "units"].includes(section);
+    const drop = () => {
+      const found = counted ? removal(draft, desk.view, [path]) : null;
+      return button(found ? deleteLabel(section, found) : words.remove, () => { desk.edit(one => { if (counted) removal(one, desk.view, [path]).remove(); else one.remove(path); }); desk.select(null); }, { class: "danger", disabled: counted && desk.partial ? "" : null });
+    };
+    return element("div", { class: "buttons" },
+      pair ? button(words.yaml, () => desk.reveal(draft.lineOf(pair.key?.range[0] ?? pair.value.range[0]))) : "",
+      path.length > 1 && section !== "rules" ? button(words.duplicate, () => {
+        const next = free(name, new Set(Object.keys(draft.section(section))));
+        desk.edit(one => one.put([section, next], value));
+        desk.select({ kind: "record", address: `${section}/${next}` });
+      }) : "",
+      path.length > 1 ? drop() : "");
+  }
+
+  return {
+    focusField,
+    /** The panel of the record at an address, or null if the text has none. */
+    panel(address) {
+      const path = pathOf(address), [section] = path, kind = kindOf(section), draft = read();
+      if (section === "recipe") return desk.schema ? step(path) : null;
+      if (section === "study") return !desk.schema ? null : path.length > 1 ? desk.compare.panel(path[2], variedRow) : metrics();
+      const value = draft.value(path) ?? (draft.pair(path) || section === "units" ? {} : null);
+      if (value === null || !desk.schema) return null;
+      const said = section === "questions" ? words.asks[value.type] ?? text.outline[section] : text.outline[section];
+      const about = section === "questions" ? words.askTips[value.type] : text.outline.tips[section];
+      const named = path.length > 1 && section !== "rules", head = named ? title(path, Object.keys(draft.section(section))) : element("h3", {}, section === "rules" ? words.rule(path[1] + 1) : said);
+      const change = next => put(path, next), all = () => desk.schema.fieldsOf(kind, value);
+      const inner = section === "vars" ? [row({ name: path[1], label: words.value, types: ["any"], allowed: [] }, path, value)]
+        : section === "failures" && Array.isArray(value.modes) ? mix(path, value, { put, desk, names: namesFor })
+        : section === "failures" && isMap(value) ? [...whatFails(value, change, { names: namesFor }), ...fields(all().map(one => ({ ...one, common: false })), path, value, { hide: ["nodes", "links", "physical", "domains", "match", "any"] })]
+        : kind && isMap(value) && section !== "blueprints" ? fields(all(), path, value) : [raw(value, change)];
+      return [named ? tip(element("small", { class: "kind" }, said), about ?? "") : "", head, ...inner, buttons(path, value)];
+    },
+  };
+}

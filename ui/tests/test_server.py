@@ -19,6 +19,7 @@ from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from netlab_model import fields
 
 from netlab.cli import main
 from netlab_ui import _launch, server
@@ -59,6 +60,10 @@ class Workspace:
 
     def preview(self, body, *, inspection):
         self.calls.append(("preview", body, inspection))
+        return {}
+
+    def preview_drawing(self, body, *, inspection):
+        self.calls.append(("preview_drawing", body, inspection))
         return {}
 
     def start(self, body):
@@ -308,10 +313,23 @@ def test_quantity_module_reads_only_the_shared_display_units(service):
 
 def test_outline_of_the_world_and_packaged_data_are_json(service):
     service.assets = server.load_assets()
-    for path in ("/netlab/world.json", "/static/next/map/cities.json"):
+    for path in (
+        "/netlab/world.json",
+        "/netlab/fields.json",
+        "/static/next/map/cities.json",
+    ):
         status, headers, body = request(service, "GET", path)
         assert (status, headers["Content-Type"]) == (200, "application/json")
         assert json.loads(body)
+
+
+def test_the_fields_of_a_model_are_those_of_the_installed_language(service):
+    service.assets = server.load_assets()
+    _, _, body = request(service, "GET", "/netlab/fields.json")
+    found = {one["path"]: one for one in json.loads(body)}
+    assert set(found) == {one.path for one in fields()}
+    assert found["demand.rate"]["unit"] == "rate"
+    assert "shortest_paths" in found["domain.forwarding.routing"]["allowed"]
 
 
 @pytest.mark.parametrize(
@@ -570,7 +588,7 @@ def test_connection_capacity_recovers_after_close_and_start_failure(monkeypatch)
     listener._connections = set()
 
     peer = ("127.0.0.1", 1)
-    connections = [Mock(fail=False) for _ in range(8)]
+    connections = [Mock(fail=False) for _ in range(server._CONNECTIONS)]
     for connection in connections:
         listener.process_request(connection, peer)
     assert admitted == connections
@@ -631,8 +649,9 @@ def test_an_operation_is_cancelled_by_its_own_name(service):
     assert service.workspace.calls == [("cancel_inspection", stop)]
 
 
-def test_preview_operation_header_does_not_change_draft(service):
-    path = "/api/v1/preview"
+@pytest.mark.parametrize("action", ["preview", "preview_drawing"])
+def test_preview_operation_header_does_not_change_draft(service, action):
+    path = f"/api/v1/{action.replace('_', '/')}"
     draft = {"id": "model", "text": "draft", "revision": "revision"}
     payload = json.dumps(draft).encode()
     headers = (
@@ -645,8 +664,8 @@ def test_preview_operation_header_does_not_change_draft(service):
     assert request(service, "POST", path, headers + inspection, payload)[0] == 200
     assert request(service, "POST", path, headers + inspection * 2, payload)[0] == 400
     assert service.workspace.calls == [
-        ("preview", draft, None),
-        ("preview", draft, "checking"),
+        (action, draft, None),
+        (action, draft, "checking"),
     ]
 
 

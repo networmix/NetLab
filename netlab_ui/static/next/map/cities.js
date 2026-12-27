@@ -13,16 +13,17 @@ export const readCities = data => ({
 const plain = said => said.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/-/g, " ").trim();
 
 /**
- * The cities whose name begins with what a person typed, and the airport with this code. A code in capitals is an
- * airport first. Otherwise cities come first: "los" is more often Los Angeles than Lagos.
+ * The cities whose name is what a person typed, then those whose name begins with it, and the airport with this code.
+ * A code in capitals is an airport first. Otherwise cities come first: "los" is more often Los Angeles than Lagos.
  */
 export function findPlaces({ cities, airports }, typed, most = 6) {
   const query = plain(typed);
   if (!query) return [];
-  const towns = [], ports = airports.filter(one => one.code === query);
+  const whole = [], begun = [], ports = airports.filter(one => one.code === query);
   for (const city of cities) {
-    if (towns.length === most) break;
-    if (plain(city.name).startsWith(query)) towns.push(city);
+    const name = plain(city.name);
+    if (name === query) whole.push(city); else if (begun.length < most && name.startsWith(query)) begun.push(city);
   }
+  const towns = [...whole, ...begun].slice(0, most);
   return /^[A-Z]{3}$/.test(typed.trim()) ? [...ports, ...towns] : [...towns, ...ports];
 }

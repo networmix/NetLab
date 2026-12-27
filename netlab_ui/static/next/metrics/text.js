@@ -4,10 +4,10 @@ const percent = share => `${Number((share * 100).toFixed(6))}%`;
 const levels = { bw_at: 0.99, cost_reliable: 0.99, power_reliable: 0.99, stretch: 0.99, case_stretch: 0.99 };
 
 const list = {
-  loss_probability: () => ["Loss probability", "The share of random cases in which some traffic is lost.",
-    "Cases that deliver less than was offered are divided by all cases, including those in which nothing failed."],
-  lost_volume_ratio: () => ["Lost traffic", "The share of offered traffic that is not delivered, over all random cases.",
-    "The traffic lost in all cases is divided by the traffic offered in all cases."],
+  loss_probability: () => ["Loss probability", "How likely it is that failures lead to lost traffic.",
+    "The weights of the cases that lose traffic are added up and divided by the weight of all cases, also of the one in which nothing failed. The weight of a case is its probability, or the number of times it was drawn."],
+  lost_volume_ratio: () => ["Lost traffic", "The share of offered traffic that is not delivered, over all cases.",
+    "The lost traffic and the offered traffic of each case are multiplied by its weight and added up, and one sum is divided by the other. The weight is the probability of the case, or the number of times it was drawn."],
   case_loss: () => ["Lost traffic in one case", "The share of offered traffic that is not delivered in this case.",
     "Offered traffic minus delivered traffic, divided by offered traffic."],
   loss_healthy: () => ["Lost traffic without failures", "The share of offered traffic that is lost when nothing has failed.",
@@ -70,8 +70,8 @@ const list = {
     `Cost per delivered traffic is divided by the bandwidth at ${share}.`],
   power_reliable: share => [`Power per traffic available in ${share} of cases`, `The equipment power for each unit of traffic that at least ${share} of cases still deliver.`,
     `Power per delivered traffic is divided by the bandwidth at ${share}.`],
-  violation_rate: () => ["Cases over the limit", "The share of random cases that break a limit set in the model.",
-    "Cases that break at least one limit are divided by all cases."],
+  violation_rate: () => ["Cases over the limit", "How likely it is that failures break a limit set in the model.",
+    "The weights of the cases that break at least one limit are added up and divided by the weight of all cases. The weight of a case is its probability, or the number of times it was drawn."],
   unhealthy: () => ["Time with a fault", "How long at least one group of nodes or links broke its health policy.",
     "The periods with a fault are added up, overlapping ones count once, and the runs are averaged."],
   drained: () => ["Time out of service", "How long automation kept at least one faulty node or link out of service.",

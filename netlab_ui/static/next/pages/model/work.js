@@ -1,0 +1,294 @@
+// The open model while a person changes it: its network on a map or as a diagram, its text beside it, and the panel of
+// what is selected. All of them change the same text, and the drawing follows it as soon as NetLab has read it. What
+// NetLab says about a text goes to the page only while that text is still there, whatever address is open.
+//
+// The parts of the page get `desk`: { app, source, map, forms, view, cities, onMap } to read, and
+//   edit(change)         makes a change of the text at once
+//   change(change, then) makes it after NetLab has accepted the new text, or returns why not; selects `then`
+//   write(text)          puts another model in place of this one
+//   whole()              shows all of the network with the next change, as after a search has moved the map
+//   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
+import { button, element, keepFocus, select } from "../../frame/controls.js";
+import { Draft } from "../../editing/draft.js";
+import { levelOf, opened } from "../../editing/levels.js";
+import { emptyAnswer, modelView } from "../../editing/view.js";
+import { loadCities } from "../../map/cities.js";
+import { createMap } from "../../map/map.js";
+import { drawnOf } from "../../map/objects.js";
+import { wireKey } from "../../map/network.js";
+import { axesOf, rowLike, runsOf } from "../../editing/vary.js";
+import { kindOf, loadFields } from "../../editing/schema.js";
+import { createCard } from "./card.js";
+import { showChanges } from "./changes.js";
+import { createCheck } from "./check.js";
+import { createCompare } from "./compare.js";
+import { createFinder } from "./finder.js";
+import { createForms } from "./forms.js";
+import { pasteList } from "./list.js";
+import { createOutline } from "./outline.js";
+import { createRecord } from "./record.js";
+import { askOptions, chosen, missing, run, standard } from "./run.js";
+import { save, saveCopy } from "./save.js";
+import { createSource } from "./source.js";
+import { text } from "./text.js";
+
+/** What is selected, as the address has it: an object of the drawing, or a record of the text. A mark for several objects is known by the first of them. */
+export function writeObject(object) {
+  if (!object) return null;
+  const { kind, address } = object, one = kind === "nodes" || kind === "wires" ? address[0] : address;
+  return `${kind}:${Array.isArray(one) ? wireKey(one) : one}`;
+}
+export function readObject(said) {
+  const [, kind, one] = /^(nodes?|wires?|physical|record):(.+)$/s.exec(said ?? "") ?? [];
+  if (!kind) return null;
+  const address = kind.startsWith("wire") ? one.split("|") : one;
+  return { kind, address: /^(nodes|wires)$/.test(kind) ? [address] : address };
+}
+
+/** Fills a host with the drawing, the text and the panels of the open draft. */
+export function createWork(host, app) {
+  const { draft, files } = app, wide = matchMedia("(min-width: 840px)");  // From this width the outline has room beside the drawing.
+  const listHost = element("nav", { class: "outline", "aria-label": text.outline.title }), textHost = element("section", { class: "text", "aria-label": text.bar.source, hidden: "" }), bar = element("div", { class: "bar" }), views = element("div", { class: "views" }), issues = element("div", { class: "issues", role: "alert", hidden: "" });
+  const drawing = element("div", { class: "drawing-host" }), side = element("aside", { class: "side", hidden: "" }), middle = element("section", { class: "middle" }, bar, issues, drawing);
+  const page = element("div", { class: "work" }, listHost, textHost, middle, side);
+  host.append(page);
+
+  let shownFile = "", valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, options = standard;  // `wanted` is what a change selects once it is drawn.
+  const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
+
+  const source = createSource(textHost, said => {
+    if (!ready) return;
+    draft.edit(said);
+    forms.close();
+    check.start(150);
+    app.refresh();
+  });
+  /** A chosen step shows the network right after it: the number of steps that are made then, or null for all. */
+  function upto() {
+    const at = /^record:recipe\/(\d+)$/.exec(state().select ?? "")?.[1];
+    return at !== undefined && Array.isArray(source.draft.value(["recipe"])) ? Number(at) + 1 : null;
+  }
+  /** Tells whether an issue of NetLab is about the part of the text at a path. */
+  const about = (path, { places }) => places?.some(({ key_path: keys }) => keys?.length && path.every((step, i) => String(keys[i]?.position ?? keys[i]?.value ?? keys[i]) === String(step)));
+  const desk = {
+    app, source, side, schema: null, partial: false, cities: null, view: modelView(emptyAnswer(), new Draft("")),
+    /** The files that a step can read. */
+    files: () => files.beside(draft.file).filter(one => one.id !== draft.id && ["model", "input"].includes(one.kind)),
+    get editable() { return !readOnly(); },
+    /** The address of the record that the panel shows. */
+    get shown() { const object = readObject(state().select); return object?.kind === "record" ? object.address : null; },
+    problems(path) { const at = source.draft.home(path) ?? path; return refusals.filter(one => about(at, one)); },
+    get onMap() { return map.level.mappable && state().view !== "diagram"; },
+    edit(change) { source.apply(change); },
+    write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
+    whole() { whole = true; },
+    async change(change, then = null) {
+      const before = source.text, next = new Draft(before), problem = change(next)?.problem ?? await check.refusal(next.file);
+      if (problem) return problem;
+      if (source.text !== before) return text.moved;
+      forms.close();
+      wanted = then;
+      source.apply(change);
+      return null;
+    },
+    select(object) { app.move({ select: writeObject(object) }, { replace: true }); },
+    /** Opens the panel of a record, with the focus in one of its fields. */
+    open(address, field = null) {
+      forms.close();
+      focus = field && [...address.split("/"), field];
+      back = left() === "outline" || back;
+      app.move({ select: `record:${address}`, ...wide.matches ? {} : { left: null } }, { replace: true });
+    },
+    /** Draws a variant of a comparison, with the other comparisons as they are. */
+    showVariant(axis, option) {
+      const { rows } = desk.view, wanted = { ...rows[row]?.coordinates, [axis]: option }, at = rows.findIndex(({ coordinates }) => Object.entries(wanted).every(([name, value]) => coordinates[name] === value));
+      if (at >= 0) app.move({ row: at ? String(at) : null }, { replace: true });
+    },
+    /** Closes the panel. On a narrow page this leads back to the outline that it was opened from. */
+    close() { app.move({ select: null, ...back && !wide.matches ? { left: "outline" } : {} }, { replace: true }); back = false; },
+    repaint() { drawnFor = null; paint(); },
+    go(at) { app.move({ at: at.join("/"), select: null }); },
+    /** Shows an object at the level where it stands by itself. */
+    find(object) {
+      const path = object.kind === "node" ? map.index.byName.get(object.address).trail : object.address.split("/").map(step => `>${step}`), at = opened(map.index, levelOf(path));
+      app.move({ at: at.join("/"), select: writeObject(object) });
+      const spot = drawnOf(map.level, object)?.spot;
+      if (spot && !at.length) map.look(spot);
+    },
+    reveal(line, column) { app.move({ left: "yaml" }, { replace: true }); source.reveal(line, column); },
+  };
+  const map = desk.map = createMap(drawing, {
+    view: emptyAnswer(),
+    // The panel could cover the mark before the second click that opens it.
+    onSelect: (object, drawn) => {
+      forms.close();
+      clearTimeout(second);
+      if (drawn?.inner && side.hidden) second = setTimeout(() => desk.select(object), 300); else desk.select(object);
+    },
+    onOpen: at => {
+      clearTimeout(second);
+      forms.close();
+      if (at.join("/") !== (state().at ?? "")) desk.go(at);
+    },
+    onLayer: ({ color, hidden }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() }, { replace: true }),
+    edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.close(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
+  });
+  desk.compare = createCompare(desk);
+  const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk), record = createRecord(desk), outline = createOutline(listHost, desk);
+  const paste = button(text.paste.title, () => pasteList(desk));
+  bar.append(views, finder.node, paste);
+  loadFields().then(found => { desk.schema = found; desk.repaint(); }, error => app.say(error.message));
+  loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
+
+  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file) }), {
+    onWait: () => app.refresh(),
+    onAnswer({ answer, issues: said }) {
+      valid = !said;
+      refusals = said ?? [];
+      if (answer) {
+        const first = whole || !desk.view.nodes.length && !desk.view.places.length;
+        whole = false;
+        const next = held && held.row === row ? rowLike(answer.rows ?? [], held.coordinates, row) : answer.row ?? 0;
+        desk.view = modelView(answer, source.draft);
+        held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
+        // The page draws the variant that a person chose, also when it has another number now.
+        if (next !== row) queueMicrotask(() => app.move({ row: next ? String(next) : null }, { replace: true }));
+        desk.partial = upto() !== null;
+        map.replace(answer, { whole: first });
+        if (wanted) { const next = wanted; wanted = null; desk.select(next); }
+      }
+      map.lock(!valid || readOnly());
+      paint();
+    },
+  });
+
+  /** What stands beside the drawing: "outline", "yaml" or "none". */
+  const left = () => state().left ?? (wide.matches ? "outline" : "none");
+
+  // A person who types in the panel keeps the field until the value is taken or left.
+  side.addEventListener("input", event => { typing = event.target; });
+  side.addEventListener("change", () => { typing = null; }, true);
+  side.addEventListener("focusout", () => { typing = null; if (late) queueMicrotask(paint); });
+
+  /** What a person can open in the panel: [its name there, its node]. */
+  const groups = () => [...side.querySelectorAll("details")].map(node => [node.closest("[data-field]")?.dataset.field ?? node.querySelector("summary").textContent, node]);
+
+  /** The ways to begin, while there is no model yet. */
+  const starting = () => [element("h3", {}, text.start.title), element("div", { class: "start" },
+    files.project.files.some(one => ["model", "folder"].includes(one.kind)) ? button(text.start.open, () => app.choose()) : "",
+    button(text.paste.title, () => pasteList(desk)), button(text.start.steps, event => outline.addStep(event.currentTarget), { title: text.outline.tips.recipe }),
+    button(text.start.draw, () => finder.focus(), { title: text.start.drawTip }), button(text.start.help, () => app.help("model"), { class: "quiet" }))];
+
+  function paintSide(key, make) {
+    late = Boolean(typing?.isConnected) && key === drawnFor;
+    if (late) return;
+    const top = side.scrollTop, open = key === drawnFor ? new Map(groups().map(([name, node]) => [name, node.open])) : new Map();
+    drawnFor = key;
+    typing = null;
+    keepFocus(side, () => {
+      side.replaceChildren(...make());
+      for (const [name, node] of groups()) if (open.has(name)) node.open = open.get(name);
+    });
+    side.scrollTop = top;
+    if (focus) { record.focusField(focus); focus = null; }
+  }
+
+  function paintBar() {
+    const { view } = desk, now = state(), diagram = now.view === "diagram", { rows } = view, inside = Boolean(now.at);
+    const choices = [["map", text.bar.map], ["diagram", text.bar.diagram]].map(([id, label]) => button(label, () => app.move({ view: id === "map" ? null : id }), { "aria-pressed": String(id === "diagram" === diagram) }));
+    const variant = select(rows.map((one, i) => [String(i), Object.values(one.coordinates).join(", ") || one.name]), String(view.row));
+    variant.setAttribute("aria-label", text.bar.variant);
+    variant.addEventListener("change", () => app.move({ row: variant.value === "0" ? null : variant.value }));
+    finder.adds(inside || diagram || !map.level.mappable && map.level.items.length > 0);
+    finder.node.inert = !valid || readOnly();
+    paste.hidden = inside || readOnly();
+    // The field stays where it is, because a person may be typing into it when an answer comes.
+    keepFocus(views, () => views.replaceChildren(
+      element("div", { class: "segmented", role: "group" }, ...[["outline", text.outline.title], ["yaml", text.bar.source]].map(([id, label]) => button(label, () => app.move({ left: left() === id ? "none" : id }, { replace: true }), { "aria-pressed": String(left() === id) }))),
+      inside || !(map.level.mappable || !map.level.items.length) ? "" : element("div", { class: "segmented", role: "group" }, ...choices),
+      rows.length > 1 ? variant : ""));
+  }
+
+  function paint() {
+    paintBar();
+    issues.hidden = !refusals.length;
+    issues.replaceChildren(...refusals.slice(0, 6).map(({ message, places }) => {
+      const place = places?.find(one => one.line > 0);
+      return element("p", {}, element("span", {}, message), place ? button(text.status.line(place.line), () => desk.reveal(place.line, place.column ?? 1)) : "");
+    }));
+    const chosen = readOnly() ? null : readObject(state().select), panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
+    const object = valid && chosen?.kind !== "record" ? chosen : null, drawn = object && drawnOf(map.level, object);
+    map.select(drawn ? object : null);
+    const over = drawn?.links?.flatMap(link => link.over) ?? [], held = drawn?.cables ? desk.view.links.filter(link => drawn.cables.some(cable => link.over.includes(cable.id))).map(link => link.key) : [];
+    map.mark([...over, ...held]);
+    const start = !drawn && !panel && valid && !readOnly() && !source.text.trim();
+    side.hidden = !drawn && !panel && !start;
+    paste.hidden ||= start;  // The start has this button too.
+    const close = button("×", () => desk.close(), { class: "close", title: text.close, "aria-label": text.close });
+    paintSide(state().select, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
+    if (left() === "outline") outline.paint();
+    app.refresh();
+  }
+
+  /** Draws the page for a state of its address. The draft has the file of that state. */
+  function show(now) {
+    const file = draft.file ?? "";
+    // A new model that was just saved has a name now, and the same text and steps.
+    if (!ready || source.text !== draft.text || shownFile && shownFile !== file) {
+      ready = false;
+      source.open(draft.text, readOnly() ? "json" : "yaml");
+      ready = true;
+      desk.view = modelView(emptyAnswer(), new Draft(""));
+      map.replace(emptyAnswer(), { whole: true });
+      valid = true;
+      refusals = [];
+      held = null;
+      options = standard;
+      forms.close();
+    }
+    shownFile = file;
+    row = /^\d+$/.test(now.row ?? "") ? Number(now.row) : 0;
+    const beside = left();
+    listHost.hidden = beside !== "outline";
+    textHost.hidden = beside !== "yaml";
+    if (beside === "yaml") source.seen();
+    page.classList.toggle("with-outline", beside === "outline");
+    page.classList.toggle("with-text", beside === "yaml");
+    map.layer(now.color === "none" ? null : now.color);
+    map.diagram(now.view === "diagram");
+    map.open(now.at ? now.at.split("/") : []);
+    check.start();
+    paint();
+  }
+
+  // The network after a chosen step has no questions yet, and the steps after it can still fail.
+  const present = () => ({ valid, questions: desk.partial ? Object.entries(source.draft.section("questions")).map(([name, one]) => ({ name, type: one?.type })) : desk.view.questions, study: desk.view.study });
+  const checked = async () => {
+    await check.settled();
+    return !valid || !desk.partial ? present() : { ...present(), valid: await check.refusal(source.text) === null };
+  };
+
+  return {
+    show,
+    menu: () => draft.file && !readOnly() ? [{ label: text.save.copy, run: visit => saveCopy(app, visit) }] : [],
+    actions: () => [
+      { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo"), run: source.undo },
+      { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
+      { id: "save", label: text.actions.save, disabled: !draft.changed, run: visit => save(app, visit) },
+      {
+        id: "run", label: desk.view.rows.length > 1 ? text.run.many(desk.view.rows.length) : text.run.one, primary: true,
+        about: missing(present()) ?? (chosen(present(), options) && !desk.view.study ? text.run.some(chosen(present(), options).length, present().questions.length) : text.run.tip),
+        disabled: app.running || !check.waiting && missing(present()) !== null, run: visit => run(app, checked, options, visit),
+      },
+      { id: "options", icon: "⋯", label: text.run.options, disabled: missing(present()) !== null, run: () => askOptions(app, present(), options, next => { options = next; app.refresh(); }) },
+    ],
+    status() {
+      const { nodes, links } = desk.view, more = desk.view.omitted, counts = nodes.length ? [text.status.nodes(nodes.length + more.nodes), text.status.links(links.length + more.wires)] : [], after = desk.partial ? [text.status.after(Number(upto() ?? 0))] : [];
+      // The drawing and its numbers are those of the last text that NetLab accepted.
+      const said = valid ? [...counts, ...counts.length ? after : []] : [text.status.errors(refusals.length), ...counts.length ? [text.status.before] : []];
+      const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
+      return [...[...said, ...check.waiting ? [text.status.check] : []].map(one => element("span", { class: valid ? null : "problem" }, one)),
+        draft.id && draft.changed && valid ? button(text.changes.title, () => showChanges(app, desk.view.row, label).catch(error => app.say(error.message)), { class: "quiet", title: text.changes.tip }) : ""];
+    },
+  };
+}

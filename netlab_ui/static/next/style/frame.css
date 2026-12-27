@@ -10,7 +10,8 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .tabs a { display: grid; place-items: center; min-height: var(--control); border-bottom: 3px solid transparent; color: var(--muted); padding: var(--space-1) var(--space-4) 0; font-weight: 500; text-decoration: none; }
 .tabs a:focus-visible { outline-offset: -2px; }
 .tabs [aria-current] { color: var(--accent); border-color: var(--accent); }
-.right { justify-self: end; display: flex; gap: var(--space-2); align-items: center; }
+.right { justify-self: end; }
+.right, .actions { display: flex; gap: var(--space-2); align-items: center; }
 
 .pages { grid-row: 3; min-height: 0; }
 .page { height: 100%; overflow: auto; background: var(--surface); }
@@ -22,6 +23,8 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .parts [aria-current] { color: var(--accent); border-color: var(--accent); }
 
 .status { grid-row: 4; display: flex; gap: var(--space-4); align-items: center; min-height: 32px; padding: var(--space-1) var(--space-6); border-top: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.status .progress { margin-left: auto; }
+.status button { min-height: var(--control-small); }
 .notice { position: fixed; z-index: 20; bottom: 46px; left: 50%; transform: translateX(-50%); display: flex; gap: var(--space-3); align-items: center; width: max-content; max-width: min(640px, 100vw - 32px); padding: var(--space-2) var(--space-4); background: var(--warn-light); border: 1px solid var(--warn-line); border-radius: var(--round-panel); box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .notice .close { margin-left: auto; }
 
@@ -65,4 +68,14 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
   .top { grid-template: 1fr auto / auto minmax(0, 1fr) auto; row-gap: 0; padding: 0 var(--space-4); }
   .tabs { grid-area: 2 / 1 / auto / -1; height: auto; }
   .status { padding-inline: var(--space-4); }
+}
+/* On a phone the name of the file needs the room of the logo, and of the buttons that belong to every page. */
+@media (max-width: 599px) {
+  .top { grid-template-columns: minmax(0, 1fr) auto; }
+  .logo { display: none; }
+  .file { padding-inline: 0; }
+  .tabs { grid-area: 2 / 1; }
+  .right { display: contents; }
+  .actions { gap: var(--space-1); }
+  .common { grid-area: 2 / 2; justify-self: end; }
 }

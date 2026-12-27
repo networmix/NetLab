@@ -72,3 +72,10 @@ test("a code in capitals is an airport first", () => {
   assert.equal(airport.city, "San Francisco");
   assert.ok(Math.abs(airport.lat - 37.6) < 0.1);
 });
+
+test("a city with the whole name comes before a larger one whose name goes on", () => {
+  const data = readCities({ cities: [["Santa Bárbara d'Oeste", "BR", -22.8, -47.4, 183000], ["Santa Barbara", "California", 34.4, -119.7, 92000]], airports: [] });
+  assert.deepEqual(findPlaces(data, "santa barbara").map(one => one.area), ["California", "BR"]);
+  assert.deepEqual(findPlaces(data, "santa b").map(one => one.area), ["BR", "California"]);
+  assert.deepEqual(findPlaces(data, "santa barbara", 1).map(one => one.area), ["California"]);
+});
