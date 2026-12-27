@@ -3,6 +3,7 @@ export const box = { width: 118, height: 36 };
 const most = 60;
 export const diagramUsesGrid = ({ items, out }) => items.length > most || out.length > 40;
 
+/** The boxes never lie on each other, because they would hide the lines between them: the diagram becomes higher until they fit. */
 export function arrange(items, bundles, out, width, height) {
   const size = name => Math.max(74, Math.min(190, name.length * 7.6 + 30));
   if (diagramUsesGrid({ items, out })) {
@@ -40,26 +41,36 @@ export function arrange(items, bundles, out, width, height) {
     const span = Math.min(to - from, (high - low) * most_);
     return (from + to) / 2 + ((value - low) / (high - low) - 0.5) * span;
   };
-  const spots = items.map((item, i) => ({ width: size(item.label ?? item.name), height: box.height,
-    x: fit(points[i][0], x0, x1, side + 60, width - side - 60, 95), y: fit(points[i][1], y0, y1, top, height - top, 75) }));
-  for (let round = 0; round < 200; round += 1) {
-    let moved = false;
-    for (let i = 0; i < n; i += 1) for (let k = 0; k < i; k += 1) {
-      const a = spots[i], b = spots[k];
-      const ox = (a.width + b.width) / 2 + 14 - Math.abs(a.x - b.x), oy = box.height + 16 - Math.abs(a.y - b.y);
-      if (ox <= 0 || oy <= 0) continue;
-      moved = true;
-      if (oy < ox) { const s = (a.y >= b.y ? 1 : -1) * oy / 2; a.y += s; b.y -= s; }
-      else { const s = (a.x >= b.x ? 1 : -1) * ox / 2; a.x += s; b.x -= s; }
-    }
-    for (const spot of spots) {
-      spot.x = Math.min(width - spot.width / 2 - 12, Math.max(spot.width / 2 + 12, spot.x));
-      spot.y = Math.min(height - 34, Math.max(34, spot.y));
-    }
-    if (!moved) break;
+  for (let high = height; ; high = Math.round(high * 1.25)) {
+    const spots = spread(high);
+    if (high > height * 20 || !crowded(spots)) return { grid: false, height: high, spots: new Map(items.map((item, i) => [item.key, spots[i]])) };
   }
-  return { grid: false, height, spots: new Map(items.map((item, i) => [item.key, spots[i]])) };
+
+  function spread(height) {
+    const spots = items.map((item, i) => ({ width: size(item.label ?? item.name), height: box.height,
+      x: fit(points[i][0], x0, x1, side + 60, width - side - 60, 95), y: fit(points[i][1], y0, y1, top, height - top, 75) }));
+    for (let round = 0; round < 200; round += 1) {
+      let moved = false;
+      for (let i = 0; i < n; i += 1) for (let k = 0; k < i; k += 1) {
+        const a = spots[i], b = spots[k];
+        const ox = (a.width + b.width) / 2 + 14 - Math.abs(a.x - b.x), oy = box.height + 16 - Math.abs(a.y - b.y);
+        if (ox <= 0 || oy <= 0) continue;
+        moved = true;
+        if (oy < ox) { const s = (a.y >= b.y ? 1 : -1) * oy / 2; a.y += s; b.y -= s; }
+        else { const s = (a.x >= b.x ? 1 : -1) * ox / 2; a.x += s; b.x -= s; }
+      }
+      for (const spot of spots) {
+        spot.x = Math.min(width - spot.width / 2 - 12, Math.max(spot.width / 2 + 12, spot.x));
+        spot.y = Math.min(height - 34, Math.max(34, spot.y));
+      }
+      if (!moved) break;
+    }
+    return spots;
+  }
 }
+
+/** Tells whether two boxes leave no room for a line between them. */
+const crowded = spots => spots.some((a, i) => spots.slice(0, i).some(b => (a.width + b.width) / 2 + 7 > Math.abs(a.x - b.x) && box.height + 8 > Math.abs(a.y - b.y)));
 
 /** Links that leave stand at the edge of the diagram, next to the node that they start from. */
 export function edgeStubs(out, spots, width, height) {

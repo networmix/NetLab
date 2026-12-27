@@ -2072,6 +2072,73 @@ def check_map(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> N
     )
 
 
+def check_near_links(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """A failed link between near nodes is seen, selected, and found from the list."""
+    project = root / "near-links"
+    project.mkdir()
+    tail = """\
+domains: {all: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}}
+demands: {load: {source: a, destination: b, rate: 1}}
+failures: {cut: {links: near}}
+questions: {placed: {type: placement, demands: load, failures: cut}}
+"""
+    places = {"a": (40.71, -74.01), "b": (40.74, -74.17), "c": (47.61, -122.33)}
+    for name, nodes in (
+        (
+            "map",
+            {key: f"attrs: {{lat: {y}, lon: {x}}}" for key, (y, x) in places.items()},
+        ),
+        ("diagram", dict.fromkeys("abcdefgh", "")),
+    ):
+        lines = ["network:", "  nodes:"]
+        lines += [f"    {node}: {{{facts}}}" for node, facts in nodes.items()]
+        lines += ["  links:", "    near: {ends: [a, b], capacity: 10}"]
+        lines += [
+            f"    {node}: {{ends: [{node}, {end}], capacity: 10}}"
+            for node in list(nodes)[2:]
+            for end in ("a" if ord(node) % 2 else "b",)
+        ]
+        source = project / f"{name}.yaml"
+        source.write_text("\n".join(lines) + "\n" + tail, encoding="utf-8")
+        output = project / f"{name}.run.json"
+        result = run_jobs((ModelJob(name, source, output, workers=1),))
+        assert result[name].status == "completed", result[name].reason
+    apart = """drawing => {
+        const boxes = [...drawing.querySelectorAll('.box > rect:first-of-type, .dot')]
+            .map(one => one.getBoundingClientRect());
+        return boxes.every((a, i) => boxes.slice(0, i).every(b =>
+            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+    }"""
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"near-links-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            address = page.url.split("#", 1)[0]
+            for name in ("map", "diagram"):
+                page.goto(
+                    f"{address}#/case?record={name}.run.json&question=placed&case=1&tab=links"
+                )
+                case = page.locator("section.page.case:not([hidden])")
+                drawing = case.locator("svg.drawing")
+                cross = drawing.locator(".broken")
+                expect(cross).to_have_count(1)
+                # A click fails when something else lies over the cross.
+                cross.click()
+                expect(drawing.locator(".wire.chosen.failed")).to_have_count(1)
+                expect(case.get_by_text("Failed", exact=True).last).to_be_visible()
+                cross.click()
+                expect(drawing.locator(".chosen")).to_have_count(0)
+                case.get_by_role("link", name="a – b", exact=True).click()
+                expect(drawing.locator(".wire.chosen.failed")).to_have_count(1)
+                expect(cross).to_be_in_viewport()
+                assert drawing.evaluate(apart), f"{name}: nodes cover each other"
+                fits(page)
+    print("PASS a failed link between near nodes is seen and selected", flush=True)
+
+
 def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
     project = root / "refresh"
     project.mkdir()
@@ -2115,6 +2182,7 @@ SECTIONS = {
     "keyboard": check_keyboard,
     "draft-recovery": check_draft_recovery,
     "map": check_map,
+    "near-links": check_near_links,
     "refresh": check_refresh,
 }
 

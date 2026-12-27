@@ -74,6 +74,10 @@ edits, each run is saved to a new directory, and time questions with
   place points on the map and for straight cable length.
 - The map of a model lists nodes without coordinates beside it and says how many
   links it cannot draw. It never puts such a node at an estimated point.
+- The cross of a failed link stands above its nodes and can be selected there. A
+  diagram becomes higher, and scrolls, where its nodes would cover each other.
+  What you select beside a drawing is brought into sight: a map moves, and comes
+  closer to a link between near nodes.
 - A model file over 2 MiB opens at once with its size, is checked as it is and can
   be run. Before, one with an error did not open, and after a visit to another
   page an empty editor stood under its name. When another program changes the

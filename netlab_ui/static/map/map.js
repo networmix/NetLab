@@ -6,7 +6,7 @@ import { button, element, keepFocus, openMenu } from "../frame/controls.js";
 import { svgElement as svg } from "../dom.js";
 import { placeLabels, planes, shortName } from "../network-layout.js";
 import { indexModel, level, opened } from "../editing/levels.js";
-import { arcOf, loadLand, onMap, outline, partsOf, project, sideOf, unproject } from "./geo.js";
+import { arcOf, cameraFor, loadLand, onMap, outline, partsOf, project, sideOf, unproject } from "./geo.js";
 import { arrange, diagramUsesGrid, edgeStubs } from "./layout.js";
 import { coloring, colorsOf, overlaysOf } from "./layers.js";
 import { aside, length, pathOf, pointAt, trimmed } from "./lines.js";
@@ -32,11 +32,13 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const legend = element("div", { class: "legend", role: "group", "aria-label": text.layers.color });
   const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
   const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit);
-  const fallback = element("div", { class: "map-unavailable", hidden: true });
-  const canvas = element("div", { class: "canvas" }, root, crumbs, tray, tools, credit, fallback), node = element("div", { class: "network" }, legend, canvas);
+  const viewport = element("div", { class: "viewport" }, root), fallback = element("div", { class: "map-unavailable", hidden: true });
+  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, tools, credit, fallback), node = element("div", { class: "network" }, legend, canvas);
   host.append(node);
 
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
+  let sought = false;  // Whether the chosen object was asked for outside the drawing, which then has to bring it into sight.
+  let seeking = false;  // Whether the next drawing has to do that.
   let measurements = null;
   let color = layers.color, hidden = new Set(layers.hidden), stacked = Boolean(layers.stacked);
   let land = null, width = 0, height = 0, page = 0, frame = 0, drag = null, last = { time: -1e9 };
@@ -100,6 +102,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   }
   function zoomBy(factor, x = width / 2, y = height / 2) {
     moved = true;
+    sought = false;
     const before = [(x - width / 2) / camera.scale + camera.x, (y - height / 2) / camera.scale + camera.y];
     camera.scale *= factor;
     clamp();
@@ -120,6 +123,23 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     }
     clamp();
   }
+  /** Brings what was asked for outside the drawing into sight: inside the window, and a line longer than its ends are wide. */
+  function reveal() {
+    const drawn = sought ? drawnChoice() : null, ends = !drawn ? [] : drawn.a ? [drawn.a, drawn.b] : [drawn];
+    if (!ends.length || !ends.every(end => spots.has(end.key))) return;
+    if (flat()) {
+      const ys = ends.map(end => spots.get(end.key).y), [low, high] = [Math.min(...ys) - 40, Math.max(...ys) + 40];
+      if (low < viewport.scrollTop || high > viewport.scrollTop + height) viewport.scrollTop = (low + high - height) / 2;
+      return;
+    }
+    const points = drawn.a ? partsOf(arcOf(drawn.a.spot, drawn.b.spot), side).flat() : [project(drawn.spot)].map(([x, y]) => [onMap(x, side), y]);
+    const next = cameraFor(camera, points, width, height);
+    if (next === camera) return;
+    moved = true;
+    camera = next;
+    clamp();
+    draw();
+  }
 
   // Marks and lines --------------------------------------------------------------------------------------------
   const pickable = (attributes, said, ...children) => svg("g", { tabindex: "0", role: "button", "aria-label": said.replaceAll("\n", ", "), ...attributes }, svg("title", {}, said), ...children);
@@ -133,6 +153,22 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   }
   const isChosen = drawn => drawnChoice() === drawn;
   const cross = ({ x, y }) => svg("path", { class: "cross", d: `M${x - 7} ${y - 7}l14 14m0 -14l-14 14` });
+  /** How far a line goes under the mark at its end. */
+  const room = (item, turn) => {
+    const { width: w, height: h, reach } = spots.get(item.key), [c, s] = [Math.abs(Math.cos(turn)), Math.abs(Math.sin(turn))];
+    return w ? Math.min(c > 1e-6 ? w / 2 / c : Infinity, s > 1e-6 ? h / 2 / s : Infinity) : reach;
+  };
+  /** The middle of what the marks at its ends leave of a line, or of the whole line if they leave nothing. */
+  function middleOf(parts, a, b) {
+    const whole = length(parts), start = room(a, pointAt(parts, 0).turn), end = room(b, pointAt(parts, whole).turn);
+    return pointAt(parts, start + end < whole ? (whole + start - end) / 2 : whole / 2);
+  }
+  /** The crosses of failed links and cables. They stand above the marks, which cover the lines of near places. */
+  const crosses = groups => groups.flatMap(({ drawn, said, parts }) => {
+    if (!said.failed) return [];
+    const at = middleOf(parts, drawn.a, drawn.b);
+    return [svg("g", { class: "broken", "data-key": drawn.key, "aria-hidden": "true" }, svg("title", {}, said.said), svg("circle", { cx: at.x, cy: at.y, r: 10 }), cross(at))];
+  });
 
   /** A dot in the colors of its nodes, which share it like a pie. */
   function dot(reach, paints) {
@@ -148,23 +184,22 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   }
 
   function wire(bundle, paint) {
-    const said = look.bundle(bundle), parts = lineOf(bundle.a, bundle.b), d = pathOf(parts), middle = pointAt(parts, length(parts) / 2), on = isChosen(bundle);
+    const said = look.bundle(bundle), parts = lineOf(bundle.a, bundle.b), d = pathOf(parts), middle = middleOf(parts, bundle.a, bundle.b), on = isChosen(bundle);
     const count = said.some ?? (!state && bundle.links.length > 1 && (now.bundles.length <= 40 || on) ? bundle.links.length.toLocaleString("en-US") : null);
     const painted = said.failed ? null : paint?.bundle(bundle);
     const measured = measurements?.bundle(bundle.links);
-    return pickable({ class: classes("wire", painted?.look, painted?.pale && "pale", on && "chosen", said.failed && "failed", bundle.links.some(link => marked.has(link.key)) && "used"), "data-key": bundle.key }, measured ? `${said.said}\n${measured.label}` : said.said,
+    return { drawn: bundle, said, parts, line: pickable({ class: classes("wire", painted?.look, painted?.pale && "pale", on && "chosen", said.failed && "failed", bundle.links.some(link => marked.has(link.key)) && "used"), "data-key": bundle.key }, measured ? `${said.said}\n${measured.label}` : said.said,
       svg("path", { class: "reach", d }), svg("path", { class: "line", d }),
       ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : [],
-      ...count ? [svg("g", { class: "many", transform: `translate(${middle.x} ${middle.y})` }, svg("rect", { x: -count.length * 4 - 6, y: -9, width: count.length * 8 + 12, height: 18, rx: 4 }), svg("text", { y: 4 }, count))] : [],
-      ...said.failed ? [cross(middle)] : []);
+      ...count ? [svg("g", { class: "many", transform: `translate(${middle.x} ${middle.y})` }, svg("rect", { x: -count.length * 4 - 6, y: -9, width: count.length * 8 + 12, height: 18, rx: 4 }), svg("text", { y: 4 }, count))] : []) };
   }
 
   /** A cable lies beside the links, so that both can be seen and picked. */
   function cable(group) {
     const said = look.cable(group), thin = now.cables.length > 40, offset = thin ? 3.5 : 7;
     const beside = said.gap ? -offset : isStacked() ? 0 : offset, parts = aside(lineOf(group.a, group.b, stack().routes), beside);
-    return pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", said.either && "either", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, said.said,
-      svg("path", { class: "line", d: pathOf(parts) }), ...said.failed ? [cross(pointAt(parts, length(parts) / 2))] : []);
+    return { drawn: group, said, parts, line: pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", said.either && "either", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, said.said,
+      svg("path", { class: "line", d: pathOf(parts) })) };
   }
   const drawnCables = () => showsCables() ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];
 
@@ -176,10 +211,6 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       const { x, y, width: w, height: h, reach } = spots.get(item.key);
       return w ? svg("rect", { class: "way-end", x: x - w / 2 - 4, y: y - h / 2 - 4, width: w + 8, height: h + 8, rx: 9 }) : svg("circle", { class: "way-end", cx: x, cy: y, r: reach + 5 });
     });
-    const room = (item, turn) => {
-      const { width: w, height: h, reach } = spots.get(item.key), [c, s] = [Math.abs(Math.cos(turn)), Math.abs(Math.sin(turn))];
-      return w ? Math.min(c > 1e-6 ? w / 2 / c : Infinity, s > 1e-6 ? h / 2 / s : Infinity) : reach;
-    };
     return [...ends, ...look.path.steps.flatMap(({ from, to, kind }) => {
       const [a, b] = [home.get(from), home.get(to)];
       if (!seen(a) || !seen(b) || a === b) return [];
@@ -217,11 +248,12 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     });
     const names = placeLabels(placed.filter(item => !item.way).map(item => ({ ...spots.get(item.key), label: `${shortName(item.name, 22)}    ` })), width, height)
       .map(({ box: [left, , right], base, label }) => svg("text", { class: "name", x: (left + right) / 2, y: base }, label.trim()));
-    const wires = now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint));
+    const wires = now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint)), cables = drawnCables(), lines = all => all.map(one => one.line);
     const feet = apart ? placed.filter(item => item.nodes.length).map(item => [spots.get(item.key), onPlane(lower, toScreen(item.spot))]) : [];
-    marks.replaceChildren(...apart ? [...drawnCables(), ...feet.flatMap(([top, [x, y]]) => [svg("line", { class: "upright", x1: top.x, y1: top.y, x2: x, y2: y }), svg("circle", { class: "foot", cx: x, cy: y, r: 3 })]),
-      svg("rect", { class: "plane", width, height, transform: `matrix(${upper.matrix.join(" ")})` }), ...wires] : [...wires, ...drawnCables()],
-      ...drawn.filter((_, i) => placed[i].way), ...ways(id), ...names, ...drawn.filter((_, i) => !placed[i].way));
+    marks.replaceChildren(...apart ? [...lines(cables), ...feet.flatMap(([top, [x, y]]) => [svg("line", { class: "upright", x1: top.x, y1: top.y, x2: x, y2: y }), svg("circle", { class: "foot", cx: x, cy: y, r: 3 })]),
+      svg("rect", { class: "plane", width, height, transform: `matrix(${upper.matrix.join(" ")})` }), ...lines(wires)] : [...lines(wires), ...lines(cables)],
+      ...drawn.filter((_, i) => placed[i].way), ...ways(id), ...names, ...drawn.filter((_, i) => !placed[i].way && !(sought && isChosen(placed[i]))),
+      ...drawn.filter((_, i) => !placed[i].way && sought && isChosen(placed[i])), ...crosses([...wires, ...cables]));
     // A generated map can have many places without nodes, and the outline lists them.
     const away = now.items.filter(item => !item.spot), off = away.filter(item => item.nodes.length), bare = away.length - off.length;
     tray.hidden = !away.length;
@@ -245,7 +277,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       return svg("g", { class: `stub ${stub.side}` }, svg("line", { x1: stub.from.x, y1: stub.from.y, x2: stub.x + dx, y2: stub.y + dy }),
         svg("text", { x: stub.x, y: stub.y - (beside ? 8 : 6) }, svg("tspan", { class: "far" }, stub.name === stub.far.id ? "" : shortName(stub.name, 18)), svg("tspan", { x: stub.x, dy: beside ? 22 : 14 }, shortName(stub.far.id, 18))));
     });
-    marks.replaceChildren(...stubs, ...near.map(one => wire(one, paint)), ...plan.grid ? [] : drawnCables(), ...ways(id), ...items.map(({ item, label }) => {
+    const lines = [...near.map(one => wire(one, paint)), ...plan.grid ? [] : drawnCables()];
+    marks.replaceChildren(...stubs, ...lines.map(one => one.line), ...ways(id), ...items.map(({ item, label }) => {
       const { x, y, width: w, height: h } = spots.get(item.key), said = look.item(item), paints = said.failed ? null : paint?.item(item), [only] = paints?.length === 1 ? paints : [];
       const measured = measurements?.item(item.nodes);
       return pickable({ class: classes("box", item.kind, only && only.look !== "as-none" && !only.pale && `painted ${only.look}`, isChosen(item) && "chosen", said.failed && "failed"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
@@ -253,7 +286,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
         ...measured ? [svg("circle", { class: "measure-node", cx: w / 2 - 10, cy: -h / 2 + 7, r: 3 + 7 * Math.sqrt(measured.share) })] : [],
         ...id !== "path" && said.missing > 0 ? [svg("rect", { class: "missing", x: -w / 2 + 1, y: h / 2 - 5, width: Math.max(3, (w - 2) * said.missing), height: 4 })] : [],
         svg("text", { y: 4 }, label), ...said.some ? [svg("text", { class: "some", y: h / 2 + 16 }, said.some)] : []);
-    }));
+    }), ...crosses(lines));
   }
 
   // Beside the drawing -------------------------------------------------------------------------------------------
@@ -301,7 +334,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     const sign = (label, mark, run) => button(mark, run, { title: label, "aria-label": label });
     keepFocus(tools, () => tools.replaceChildren(
       ...colorsOf(network, state).length || overlaysOf(network).length ? [button(text.layers.title, layersMenu, { class: "layers-button", "aria-haspopup": "menu" })] : [],
-      ...map ? [sign(text.zoomIn, "+", () => zoomBy(1.6)), sign(text.zoomOut, "−", () => zoomBy(1 / 1.6)), sign(text.fit, "⤢", () => { fit(); draw(); })] : []));
+      ...map ? [sign(text.zoomIn, "+", () => zoomBy(1.6)), sign(text.zoomOut, "−", () => zoomBy(1 / 1.6)), sign(text.fit, "⤢", () => { sought = false; fit(); draw(); })] : []));
   }
 
   function drawCrumbs() {
@@ -341,6 +374,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     if (map) { root.style.height = ""; drawMap(paint, layer?.id); } else drawDiagram(paint, layer?.id);
     if (drag?.item) pull();
     if (focused) [...node.querySelectorAll("[data-key]")].find(one => one.dataset.key === focused)?.focus({ preventScroll: true });
+    if (seeking) { seeking = false; reveal(); }
   }
   function redraw() { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); }
   const paintState = drawingFallback ? redraw : draw;
@@ -348,6 +382,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   // What a person does -------------------------------------------------------------------------------------------
   function pick(drawn) {
     chosen = isChosen(drawn) ? null : objectOf(drawn);
+    sought = false;
     draw();
     onSelect(chosen, chosen ? drawn : null);
   }
@@ -406,6 +441,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     camera.x = drag.camera.x - (to[0] - from[0]) / camera.scale;
     camera.y = drag.camera.y - (to[1] - from[1]) / camera.scale;
     moved = true;
+    sought = false;
     root.classList.add("moving");
     clamp();
     redraw();
@@ -439,8 +475,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   });
 
   const observer = new ResizeObserver(() => {
-    const change = canvas.clientWidth - width, beside = width && change && page === innerWidth;
-    [width, height, page] = [canvas.clientWidth, canvas.clientHeight, innerWidth];
+    const change = viewport.clientWidth - width, beside = width && change && page === innerWidth;
+    [width, height, page] = [viewport.clientWidth, viewport.clientHeight, innerWidth];
     if (!network || !width) return;
     // A panel that opens beside the map covers a part of it. What a person moved to stays, unless the chosen mark would be hidden.
     if (beside && moved && !flat()) {
@@ -448,9 +484,10 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       const spot = now.items.find(isChosen)?.spot, x = spot ? toScreen(spot)[0] : 0;
       if (x > width - 40) camera.x += (x - width + 80) / camera.scale;
     } else if (!moved) fit(); else clamp();
+    seeking = sought;
     draw();
   });
-  observer.observe(canvas);
+  observer.observe(viewport);
   loadLand().then(found => { land = found; draw(); }, () => {});  // Without the outline the network is still there.
 
   /** Shows another version of the network, as after an edit. The view stays unless `whole` asks for all of it.
@@ -469,8 +506,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     node,
     /** Shows a state on top of the network, or the network alone for null. `state.js` describes it. */
     show(next) { state = next; look = readState(state, network); paintState(); },
-    /** Marks an object, or nothing for null. */
-    select(object) { if (!same(object, chosen)) { chosen = object; paintState(); } },
+    /** Marks an object, or nothing for null, and brings it into sight unless `find` is false. */
+    select(object, { find = true } = {}) { if (!same(object, chosen)) { chosen = object; sought = seeking = find && Boolean(object); paintState(); } },
     /** Marks links and cables that belong to what is selected, by the keys of `network.js`. */
     mark(keys) { marked = new Set(keys); paintState(); },
     /** Overlays a measured share and its label on a bundle or group of nodes. */

@@ -193,6 +193,7 @@ export function createWork(host, app) {
 
   let built = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
   let drawingKey = null;
+  let selection;  // What the address selected when the drawing last showed it.
   const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()), opening: draft.opening });
   const ways = createWays(app.request, () => ({ ...question(), row: desk.view.row }));
   /** The routes over cables between two places. `known` gives those that need no waiting. */
@@ -335,7 +336,9 @@ export function createWork(host, app) {
     keepFocus(issues, () => issues.replaceChildren(...unbuilt(refusals) ? census() : refusals.slice(0, 6).map(problem)));
     const chosen = readOnly() ? null : readObject(state().select), panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
     const object = valid && chosen?.kind !== "record" ? chosen : null, drawn = object && drawnOf(map.level, object);
-    map.select(drawn ? object : null);
+    // A selection that comes back after an error in the text does not move the drawing.
+    map.select(drawn ? object : null, { find: state().select !== selection });
+    if (valid) selection = state().select;
     const over = drawn?.links ? desk.view.cables.filter(cable => linksOver(desk.view, cable.id).some(({ link }) => drawn.links.includes(link))).map(cable => cable.id) : [], held = drawn?.cables?.flatMap(cable => linksOver(desk.view, cable.id).map(({ link }) => link.key)) ?? [];
     map.mark([...over, ...held]);
     const start = !drawn && !panel && valid && !readOnly() && !source.text.trim();

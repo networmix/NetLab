@@ -1,15 +1,16 @@
 /* The map and the diagram of a network. */
 .network { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-2); min-width: 0; min-height: 0; height: 100%; }
-.network .canvas { position: relative; grid-row: 2; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--surface); }
-.network .canvas.map { overflow: hidden; }
+.network .canvas { position: relative; grid-row: 2; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--round-panel); background: var(--surface); }
+.network .viewport { height: 100%; overflow: auto; }
+.network .map .viewport { overflow: hidden; }
 .network .canvas.pale .drawing { opacity: .4; }
 .drawing { display: block; width: 100%; height: 100%; user-select: none; }
-.map > .drawing { background: var(--track); touch-action: none; }
+.map .drawing { background: var(--track); touch-action: none; }
 .drawing.moving { cursor: grabbing; }
 .drawing-blocked :is(.drawing, .legend, .tray, .credit) { display: none; }
-.drawing-blocked .canvas { min-height: 5rem; border: 0; background: transparent; }
+.drawing-blocked .canvas { min-height: 5rem; overflow: auto; border: 0; background: transparent; }
+.drawing-blocked .viewport { position: absolute; inset: 0; visibility: hidden; }
 .drawing-blocked .tools { position: static; justify-content: flex-end; }
-.drawing-blocked .canvas.map { overflow: auto; }
 .drawing text { font-size: var(--text-body); text-anchor: middle; fill: var(--ink); pointer-events: none; }
 .drawing [tabindex] { cursor: pointer; outline: none; }
 .drawing .reach { fill: none; stroke: transparent; stroke-width: 14; }
@@ -37,6 +38,8 @@
 .wire:is(:hover, :focus-visible, .chosen) { color: var(--focus); }
 .wire:is(:hover, :focus-visible, .chosen) .line { stroke-width: 4; opacity: 1; }
 .cross { fill: none; stroke: var(--danger); stroke-width: 3; }
+.broken { cursor: pointer; }
+.broken circle { fill: transparent; }
 
 .cable .line { fill: none; stroke: var(--cable-light); stroke-width: 5; stroke-linecap: round; opacity: .55; }
 .cable.thin .line { stroke-width: 2.5; }
