@@ -99,11 +99,11 @@ def test_every_view_gives_the_share_that_broke_the_bound(tmp_path, capsys):
     (broken,) = fit.violations
     assert (broken["case"], broken["value"]) == (1, 1)
 
-    assert fit.cases[0].capacities["m", "a", None].amount == 41
-    assert fit.cases[1].capacities["m", "a", None].amount == 20
+    assert fit.cases[0].open_capacities["m", "a", None].amount == 41
+    assert fit.cases[1].open_capacities["m", "a", None].amount == 20
     live = run(build_model(_model()), workers=1, outputs=_LOADS)["fit"]
-    assert [case.capacities for case in live.cases] == [
-        case.capacities for case in fit.cases
+    assert [case.open_capacities for case in live.cases] == [
+        case.open_capacities for case in fit.cases
     ]
 
     scope = {"kind": "domain", "address": "net"}
