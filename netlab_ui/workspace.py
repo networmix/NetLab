@@ -20,7 +20,6 @@ from secrets import token_bytes, token_urlsafe
 from threading import BoundedSemaphore, Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
-from ._editor_reply import require_editor_reply
 from ._inspection import SCREEN_MEMORY, SCREEN_SECONDS, inspect
 from ._job_runner import run_batch
 from ._project_files import (
@@ -1854,6 +1853,8 @@ class Workspace:
     def save(self, body: object) -> dict:
         from netlab import ModelJob
 
+        from ._editor_reply import require_editor_reply
+
         creating = isinstance(body, dict) and "name" in body
         request = _body(
             body,
@@ -1908,14 +1909,17 @@ class Workspace:
                 study = False
             with self._changed:
                 key = self._entry_ids.get(entry) or token_urlsafe()
-                view = {**self._source_header(key, entry, digest(data)), "text": text}
                 # A reopened file can classify a broken study differently. Allow
                 # space for either boolean encoding in the source reply.
-                require_editor_reply({**view, "study": False})
-                view["study"] = study
+                view = {
+                    **self._source_header(key, entry, digest(data)),
+                    "text": text,
+                    "study": False,
+                }
                 if validation is not None:
                     view["validation"] = validation
-                    require_editor_reply(view)
+                require_editor_reply(view)
+                view["study"] = study
                 self._write_project_file(
                     project, entry, data, revision, parent, key=key
                 )
