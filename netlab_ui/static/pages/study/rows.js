@@ -6,6 +6,7 @@ import { readTupleKey, tupleKey } from "../../identity.js";
 import { percent } from "../../metrics/values.js";
 import { absent, unitText } from "../../quantity.js";
 import { number, over } from "./names.js";
+import { axisSelection } from "./selection.js";
 import { text } from "./text.js";
 
 const pageSize = 50;
@@ -27,7 +28,7 @@ export function rowsQuery(state, answer, chosen) {
   const panel = state.tab, direct = panel === "demands" && state.demand;
   const variant = direct && state.demand_variant ? state.demand_variant : chosen?.variant_key;
   const selection = {
-    question: answer.question, study: answer.study ?? null,
+    question: answer.question, study: answer.study ?? null, ...axisSelection(state),
     ...variant ? { variant_keys: [variant] } : {},
     ...state.seed ? { seed_keys: [state.seed] } : {},
   };

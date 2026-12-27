@@ -72,12 +72,16 @@ def _amount(reading: Object) -> Fraction | float:
 def _eligible(
     coordinates: Mapping[str, Any], selection: Object, *, axis: str | None
 ) -> bool:
-    from ._screen_study import _key
+    from ._screen_study import _coordinate_selection, _in_coordinates, _key
 
     seeds = selection.get("seeds", ())
-    return (not seeds or _key(coordinates.get("seed")) in map(_key, seeds)) and all(
-        name == axis or _key(coordinates.get(name)) in map(_key, values)
-        for name, values in selection.get("coordinates", {}).items()
+    return (
+        (not seeds or _key(coordinates.get("seed")) in map(_key, seeds))
+        and _in_coordinates(coordinates, _coordinate_selection(selection))
+        and all(
+            name == axis or _key(coordinates.get(name)) in map(_key, values)
+            for name, values in selection.get("coordinates", {}).items()
+        )
     )
 
 

@@ -59,6 +59,22 @@ def _key(value: object) -> str:
     )
 
 
+def _coordinate_selection(selection: Mapping[str, Any]) -> dict[str, str]:
+    """The exact, typed value that the screen selects for each secondary axis."""
+    values = selection.get("coordinate_values")
+    if not values:
+        return {}
+    from .views import decode_coordinates
+
+    return {name: _key(value) for name, value in decode_coordinates(values).items()}
+
+
+def _in_coordinates(row: Mapping[str, Any], selection: Mapping[str, str]) -> bool:
+    return all(
+        name in row and _key(row[name]) == value for name, value in selection.items()
+    )
+
+
 def _quantity(value: Fraction | int, unit: Unit = None) -> Object:
     from netlab_model import read_fraction
 
@@ -568,6 +584,7 @@ class ScreenStudy:
             key: set(map(_key, values))
             for key, values in selection.get("coordinates", {}).items()
         }
+        coordinates_asked = _coordinate_selection(selection)
         ready = {row.row: row for row in self.rows}
         planned = self.report.get("coordinates", {})
         for name in self.expected:
@@ -579,6 +596,8 @@ class ScreenStudy:
             if variants and _key(variant) not in variants and not is_baseline:
                 continue
             if seeds and _key(seed) not in seeds:
+                continue
+            if not _in_coordinates(coordinates, coordinates_asked):
                 continue
             if not is_baseline and any(
                 _key(coordinates.get(key)) not in values

@@ -20,6 +20,7 @@ import { dashed, swatch } from "./marks.js";
 import { drawing, growthRow, growthRows, mapTarget, readMap } from "./maps.js";
 import { over, readKey, same, written } from "./names.js";
 import { behind, fileOf, holds, isStudy, planOf } from "./running.js";
+import { axisAddress, axisSelection } from "./selection.js";
 import { designOf, isRowsTab, listOf, rowsPanel, rowsQuery } from "./rows.js";
 import { text } from "./text.js";
 import { timedComparison } from "./timed.js";
@@ -42,8 +43,11 @@ export const up = state => state.demand ? { page: "study", state: listOf(state) 
   : { page: "results", state: { record: state.record } };
 
 /** What Tables shows for the same choice of the question and the seed. */
-export const tableOf = ({ question, failures, seed }) => question || seed
-  ? { selection: JSON.stringify({ ...question ? { question, study: failures ?? null } : {}, ...seed ? { seed_keys: [seed] } : {} }) } : {};
+export function tableOf(state) {
+  const { question, failures, seed } = state;
+  const selection = { ...axisSelection(state), ...question ? { question, study: failures ?? null } : {}, ...seed ? { seed_keys: [seed] } : {} };
+  return Object.keys(selection).length ? { selection: JSON.stringify(selection) } : {};
+}
 
 /** While records are read, keep the tab named by the address available. */
 export function parts(answer, requested) {
@@ -62,9 +66,9 @@ export function parts(answer, requested) {
 export function mount(host, app) {
   let drawn = null, followed = null, width = 0, mapped = null, typing = null;
   const after = ({ tab, variant }) => tab === "growth" && variant && variant !== "all" ? variant : null;
-  const keyOf = state => JSON.stringify([state.record, state.revision, questionKey({ question: state.question, study: state.failures }), state.seed, state.baseline, state.versus, state.versus_revision, state.answer_question, state.unanswered, state.other_question, state.other_variant, state.failed, after(state),
+  const keyOf = state => JSON.stringify([state.record, state.revision, state.axis, state.axis_values, questionKey({ question: state.question, study: state.failures }), state.seed, state.baseline, state.versus, state.versus_revision, state.answer_question, state.unanswered, state.other_question, state.other_variant, state.failed, after(state),
     ...isRowsTab(state.tab) ? [state.tab, state.variant, ...Object.keys(resetRows).map(name => state[name])] : []]);
-  const asked = state => ({ ...state.question ? questionAddress({ question: state.question, study: state.failures ?? null }) : {}, ...state.seed ? { seed_keys: [state.seed] } : {}, ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
+  const asked = state => ({ ...axisSelection(state), ...state.question ? questionAddress({ question: state.question, study: state.failures ?? null }) : {}, ...state.seed ? { seed_keys: [state.seed] } : {}, ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
 
   const follow = record => { followed = record; app.move({ record, file: null }, { replace: true }); };
 
@@ -321,6 +325,7 @@ export function mount(host, app) {
   function drawnPage({ state, title, files, answer, waiting, cases, rows, rowError, saveRows, saveCsv, map, runNames, savedNames }) {
     const { variants, progress, run_status: runStatus } = answer;
     const chosen = designOf(variants, state.variant, readKey, same);
+    const axes = (answer.axes ?? []).filter(one => one.key !== "seed" && one.values.length > 1);
     const list = parts(answer, state.tab), tab = chosenTab(list, state);
     const primary = new Set(["overview", "cases", "demands", "equipment"]);
     const main = list.filter(one => primary.has(one.id));
@@ -332,7 +337,7 @@ export function mount(host, app) {
     const nav = element("nav", { class: "parts", "aria-label": text.parts, "data-running": String(progress.running), "data-completed": runStatus.completed ?? 0 }, ...sectionLinks(main));
     const moreTabs = () => element("nav", { class: "parts study-detail-links", "aria-label": text.otherPages },
       ...sectionLinks(secondary), element("a", { href: app.href("tables", {
-        record: state.record, ...tableOf({ question: answer.question, failures: answer.study, seed: state.seed }),
+        record: state.record, ...tableOf({ ...state, question: answer.question, failures: answer.study }),
       }) }, text.tables));
     const runs = variants.flatMap(one => one.rows);
     const counts = Object.entries(text.runStatus).flatMap(([status, label]) => runStatus[status] ? [`${runStatus[status]} ${label}`] : []);
@@ -351,9 +356,9 @@ export function mount(host, app) {
     const content = reading ? [element("p", { class: "note", role: "status" }, text.readingTab)]
       : unanswered && tab !== "equipment" && (tab !== "overview" || !variants.length)
         ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
-      : variants.length ? view() : [];
+      : variants.length ? view() : state.axis_values ? [element("p", { class: "note", role: "status" }, text.noAxisRows)] : [];
     return [element("div", { class: "study-navigation" }, questionTabs(), nav,
-        isRowsTab(tab) ? designPicker() : tab === "overview" ? runPicker() : "", growthOverviewOpen ? "" : seedPicker(), comparePicker()),
+        axisPickers(), isRowsTab(tab) ? designPicker() : tab === "overview" ? runPicker() : "", growthOverviewOpen ? "" : seedPicker(), comparePicker()),
       progress.running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" ? ` · ${text.readingOther}` : "") : "",
       !unanswered && answer.load_comparison && answer.load_comparison.status !== "same_total" ? element("p", { class: "warning", role: "note" }, `${text.offered}: ${answer.load_comparison.text}`) : "",
@@ -400,6 +405,29 @@ export function mount(host, app) {
         move: change => app.move(change), save: saveRows,
         href: next => app.href("study", next),
       }))];
+    }
+
+    function axisPickers() {
+      if (axes.length < 2) return "";
+      const { coordinate_values } = axisSelection(state);
+      const values = new Map(Object.entries(coordinate_values ?? {}).map(([name, value]) => [name, written(value)]));
+      const reset = { ...resetRows, variant: null, baseline: null, seed: null, kind: null, growth_run: null };
+      const compare = select([...answer.axis ? [] : [["", text.allAxes]], ...axes.map(one => [one.key, one.label])], answer.axis ?? "");
+      compare.addEventListener("change", () => {
+        values.delete(compare.value);
+        app.move({ ...reset, axis: compare.value || null, axis_values: axisAddress(values) });
+      });
+      const label = (name, control) => element("label", { class: "picker" }, element("span", {}, name), control);
+      return element("div", { class: "study-runs study-axes" }, label(text.compareAxis, compare),
+        ...axes.filter(one => one.key !== answer.axis).map(one => {
+          const choice = select([["", text.everySeed], ...one.values.map(value => [written(value), String(value.value)])], values.get(one.key) ?? "");
+          choice.addEventListener("change", () => {
+            if (choice.value) values.set(one.key, choice.value);
+            else values.delete(one.key);
+            app.move({ ...reset, axis_values: axisAddress(values) });
+          });
+          return label(one.label, choice);
+        }));
     }
 
     function designPicker() {
@@ -486,7 +514,8 @@ export function mount(host, app) {
       const room = roomOf(), current = answer.descriptive, other = answer.other;
       const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.56));
       const split = !unanswered && answer.availability?.some(one => one.steps.length) && room - needed >= 360, table = split ? needed : room;
-      const compared = comparison(answer, { wide: true, chosen, every, overview: true, equipmentOnly: unanswered, choose: selectDesign });
+      const axisLabel = axes.length > 1 ? axes.find(one => one.key === answer.axis)?.label : undefined;
+      const compared = comparison(answer, { wide: true, chosen, every, overview: true, equipmentOnly: unanswered, choose: selectDesign, axisLabel });
       const minimum = 118 + 112 * variants.length;
       if (compared) compared.style.minInlineSize = `${minimum}px`;
       const comparisonRoom = compared ? element("div", { class: "scroll study-overview-table",

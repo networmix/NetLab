@@ -1451,6 +1451,7 @@ def variants_view(
     axis: str | None = None,
     baseline: Mapping[str, Any] | None = None,
     coordinates: Mapping[str, Sequence[Any]] | None = None,
+    coordinate_values: Object | None = None,
     seed_keys: Sequence[str] = (),
     question: str | None = None,
     failures: str | None = None,
@@ -1522,6 +1523,8 @@ def variants_view(
         "coordinates": dict(coordinates or {}),
         "seed_keys": list(seed_keys),
     }
+    if coordinate_values:
+        rows_asked["coordinate_values"] = dict(coordinate_values)
     selection = dict(rows_asked)
     groups, keys, addresses = _planned(study, selection, axis)
     if seed_keys and not groups:
