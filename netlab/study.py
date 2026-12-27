@@ -1610,11 +1610,10 @@ def _inventory_files(
         entry = entries[row.row]
         if entry.status != "ready":
             omitted[row.row] = _FileReadings(
-                None,
-                row.coordinates,
-                None,
-                {},
-                {
+                model_digest=None,
+                trace=None,
+                units={},
+                values={
                     name: {"status": "not established", "reason": entry.reason}
                     for name in report["metrics"]
                 },
