@@ -125,7 +125,13 @@ def _case_reference(value: Any, path: str) -> None:
 # Answers repeat a threshold and a filter with their labels, and both can be sent back.
 _LIMIT = _object(
     dict(
-        metric=_TEXT, op=_OPERATORS, exact=_TEXT, unit=_UNIT, label=_TEXT, approx=_ANY
+        metric=_TEXT,
+        op=_OPERATORS,
+        exact=_TEXT,
+        unit=_UNIT,
+        label=_TEXT,
+        approx=_ANY,
+        input=_TEXT,
     ),
     {"metric", "op", "exact"},
 )
