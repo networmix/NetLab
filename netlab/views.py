@@ -1386,7 +1386,7 @@ def topology_view(
 
 
 def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
-    """Project a prepared model, with full counts and written places for visible objects.
+    """Project a prepared model with a topology drawing and preview navigation.
 
     A neighborhood shows a bounded selection around the focus. Its relations
     can be incomplete and its wire delays are deferred. Wire states and the
@@ -1397,20 +1397,42 @@ def preview_topology_view(model: Model, *, focus: dict | None = None) -> dict:
     affect multiple objects. ``sites`` of a location are the sites of its
     object on the map.
     """
+    return _preview_view(model, focus, drawing=True)
+
+
+def _preview_screen_view(model: Model, *, focus: dict | None = None) -> dict:
+    """Project the existing editor screen and its authorized location readings."""
+    return _preview_view(model, focus, drawing=False)
+
+
+def _preview_view(model: Model, focus: dict | None, *, drawing: bool) -> dict:
+    from ._view_topology import describe_drawing
     from .topology import topology
 
     graph = Graph(topology(model))
-    view = _frame_view(
-        graph, graph.base, _preview_frame(graph, graph.focus(focus)), None, None
-    )
+    selected = graph.focus(focus)
     sites = graph.sites if focus is None else None
-    return _bounded(
-        {
+    site_view = sites and {**sites.plain_view(), "map": sites.map_view()}
+
+    def project(frame: Frame) -> dict:
+        view = _frame_view(graph, graph.base, frame, None, None)
+        if drawing:
+            describe_drawing(view["topology"], graph.base, graph.attributes)
+        return {
             **view,
-            "sites": sites and {**sites.plain_view(), "map": sites.map_view()},
+            "sites": site_view,
             "locations": _preview_locations(model, view["topology"], graph.sites),
         }
-    )
+
+    frame = _preview_frame(graph, selected)
+    response = project(frame)
+    if (
+        drawing
+        and frame.visible is None
+        and _encoded_size(response, _FRAME_BYTES) is None
+    ):
+        response = project(graph.frame(selected, full=False, state=None))
+    return _bounded(response)
 
 
 def preview_sites(
@@ -1737,7 +1759,7 @@ def _topology_view(
                 group=group_json(cast("Groups", groups).key.get(address)),
                 role=attributes.role.get(address),
                 tier=json_value(attributes.tier.get(address)),
-                geo_location=geo_location(attributes.nodes, address),
+                geo_location=geo_location(attributes.nodes, address, node=True),
             )
         nodes.append(entry)
     wires = []

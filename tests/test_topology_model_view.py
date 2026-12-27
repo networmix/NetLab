@@ -2,7 +2,7 @@
 
 from netlab_model import build_model, read_document
 
-from netlab.views import topology_view
+from netlab.views import preview_topology_view, topology_view
 
 
 def test_topology_shows_units_sources_and_directional_values():
@@ -39,6 +39,16 @@ units:
     assert view["wires"][1]["directions"][0]["delay_status"] == "unknown"
     path = view["wires"][0]["fields"]["delay"]["places"][0]["key_path"]
     assert path == ["network", "links", "link", "delay"]
+    preview = preview_topology_view(model)["topology"]
+    assert preview["units"] == view["units"]
+    assert preview["omitted"] == view["omitted"]
+    assert preview["physical"] == view["physical"]
+    for prepared, explicit in zip(preview["wires"], view["wires"], strict=True):
+        assert prepared["fields"] == explicit["fields"]
+        for shown, recorded in zip(
+            prepared["directions"], explicit["directions"], strict=True
+        ):
+            assert {name: shown[name] for name in recorded} == recorded
 
 
 def test_topology_separates_named_values_from_uses_and_tracks_copied_attrs():
@@ -81,3 +91,23 @@ network:
         origin = evidence["values_from"]
         assert origin["places"][0]["key_path"] == ["vars", "speed"]
         assert origin["other_objects"] == 2
+
+
+def test_topology_shows_resolved_domain_members_and_omissions():
+    model = build_model(
+        {
+            "network": {
+                "nodes": {
+                    "A": {"asn": 64512, "attrs": {"lat": 10, "lon": 10}},
+                    "B": {"attrs": {"lat": 30, "lon": 30}},
+                }
+            },
+            "domains": {"edge": {"nodes": "**"}},
+        }
+    )
+    full = topology_view(model)
+    assert full["domains"] == [{"address": "edge", "nodes": ["A", "B"], "omitted": 0}]
+    assert preview_topology_view(model)["topology"]["domains"] == full["domains"]
+    assert [node["asn"] for node in full["nodes"]] == [64512, None]
+    bounded = topology_view(model, within=(0, 0, 20, 20))
+    assert bounded["domains"] == [{"address": "edge", "nodes": ["A"], "omitted": 1}]

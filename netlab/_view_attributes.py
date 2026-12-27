@@ -163,9 +163,14 @@ class Attributes:
         }
 
 
-def geo_location(locations: Mapping[str, Location | None], address: str) -> Any:
+def geo_location(
+    locations: Mapping[str, Location | None], address: str, *, node: bool = False
+) -> Any:
     location = locations.get(address)
     if location is None:
         return None
     latitude, longitude, source = location
-    return {"latitude": latitude, "longitude": longitude, "inherited_from": source}
+    result = {"latitude": latitude, "longitude": longitude, "inherited_from": source}
+    if node:
+        result["source"] = "own" if source is None else "place"
+    return result

@@ -8,7 +8,7 @@ from itertools import islice
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
-from netlab_model import Index
+from netlab_model import Index, State
 
 from ._view_attributes import Attributes, geo_location
 from ._view_graph import Frame, Graph
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
     from .topology import Topology
 
-_LIMITS = {"node": 3000, "wire": 9000, "physical": 9000, "demand": 9000}
+_LIMITS = {"node": 3000, "wire": 9000, "physical": 9000, "demand": 9000, "domain": 3000}
 
 
 def _scope(
@@ -176,8 +176,6 @@ def _marks(table: Table, name: str) -> dict[int, tuple[int, ...]]:
 def drawing(
     topology: Topology, within: Sequence[float] | None, focus: dict | None
 ) -> dict:
-    from netlab_model import State
-
     from .views import _topology_view
 
     wires = cast("_WireTable", topology.wires)
@@ -215,6 +213,13 @@ def drawing(
         all_delays=True,
         without_delays=no_delays,
     )
+    return describe_drawing(view, topology, attributes)
+
+
+def describe_drawing(view: dict, topology: Topology, attributes: Attributes) -> dict:
+    """Attach the same model readings to a drawing or to a preview frame."""
+    wires = cast("_WireTable", topology.wires)
+    model = wires.model
     view["omitted"] = {
         kind: len(table) - len(view[kind])
         for kind, table in (
@@ -233,6 +238,19 @@ def drawing(
     }
     nodes, links = model.nodes, model.links
     node_rows = {name: row for row, name in enumerate(nodes.addresses)}
+    shown_nodes = {node_rows[item["address"]] for item in view["nodes"]}
+    domains = model.domains
+    members = domains.relation("contains_nodes")
+    view["domains"] = []
+    for row, name in enumerate(islice(domains.addresses, _LIMITS["domain"])):
+        selected = members.targets_at(row)
+        visible = nodes.address(
+            [member for member in map(int, selected) if member in shown_nodes]
+        )
+        view["domains"].append(
+            {"address": name, "nodes": visible, "omitted": len(selected) - len(visible)}
+        )
+    view["omitted"]["domains"] = len(domains) - len(view["domains"])
     wire_rows = dict(zip(wires, map(int, wires._network.link_rows), strict=True))
     delay_columns = wires._delay
     delay_marks = (
@@ -317,7 +335,8 @@ def drawing(
     node_family_ids = nodes.coordinates.family.tolist()
     link_families = tuple(family.pattern for family in links.families)
     link_family_ids = links.coordinates.family.tolist()
-    asn = nodes.get_column("asn")
+    effective_asn = nodes.get_effective("asn")
+    asn = effective_asn.value if effective_asn else nodes.get_column("asn")
     physical_rows = {name: row for row, name in enumerate(physical.addresses)}
     for item in view["physical"]:
         address = item["address"]
@@ -326,22 +345,19 @@ def drawing(
     for item in view["nodes"]:
         name = item["address"]
         row = node_rows[name]
-        location = geo_location(attributes.nodes, name)
-        if location is not None:
-            location["source"] = (
-                "place" if location["inherited_from"] is not None else "own"
-            )
         item.update(
             label=name,
-            asn=None if asn is None else asn.value_at(row),
+            asn=asn.value_at(row)
+            if asn is not None and asn.state[row] == State.STATED
+            else None,
             role=attributes.role.get(name),
             family=node_families[node_family_ids[row]],
-            geo_location=location,
+            geo_location=geo_location(attributes.nodes, name, node=True),
             fields=_provenance(facts["node"], row),
         )
 
     capacities = links.column("capacity").state.tolist()
-    delay_states = delays.state.tolist()
+    delay_states = links.column("delay").state.tolist()
     for item in view["wires"]:
         key = tuple(item["identity"])
         row = wire_rows[key]
@@ -354,9 +370,10 @@ def drawing(
             side["capacity_status"] = (
                 "stated" if capacities[row] == State.STATED else "default"
             )
-            side["delay_status"] = (
-                "unknown"
-                if side["delay"] is None
-                else ("stated" if delay_states[row] == State.STATED else "default")
-            )
+            if side.get("delay_status") != "deferred":
+                side["delay_status"] = (
+                    "unknown"
+                    if side["delay"] is None
+                    else ("stated" if delay_states[row] == State.STATED else "default")
+                )
     return view

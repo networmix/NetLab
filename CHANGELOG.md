@@ -112,7 +112,8 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Added
 
-- Draw a model, topology or case through `topology_view`, with effective units and source places.
+- Draw a model, topology or case through `topology_view`, with domain membership,
+  effective units and source places.
 
 - **Names that match nothing**: with `unused: allow`, the steps `equipment` and `ports`
   leave out names that a row does not have. The run record lists them in `unused_names`

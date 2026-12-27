@@ -68,7 +68,7 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
     from netlab_model import Refused, write_model
 
     views = import_module("netlab.views")
-    reply = views.preview_topology_view(model, **options)
+    reply = views._preview_screen_view(model, **options)
     names = _preview_source_names(model, provenance)
     for location in reply["locations"]:
         for reading in (location["declaration"], *location["fields"].values()):
