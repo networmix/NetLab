@@ -110,6 +110,25 @@ test("a run published by the workspace opens from a single-record project", asyn
   assert.deepEqual(calls, [["/results", { path: name }], ["/open", { id: name }]]);
 });
 
+test("study names the saved file and revision in its request", async () => {
+  for (const [kind, target] of [
+    ["plan", { plan: "saved", plan_revision: "checked" }],
+    ["run", { record: "saved", record_revision: "checked" }],
+  ]) {
+    const calls = [], stop = new Error("request captured");
+    const visit = createVisit(async (path, body) => {
+      if (path === "/results") return { files: [] };
+      if (path === "/screens/record") return { notice: null };
+      calls.push([path, body]);
+      throw stop;
+    });
+    visit.record = { kind, id: "saved", revision: "checked" };
+    const { show } = mounts.get("study")(new Node("section"), { href: () => "#" });
+    await assert.rejects(show({ record: `example.${kind}.json` }, visit), stop);
+    assert.deepEqual(calls, [["/screens/variants", target]]);
+  }
+});
+
 test("tables: an old query cannot replace the table of the current plan", async () => {
   const { app, waiting, said, open, visit } = workspace("plan"), { mount } = await import(page("tables")), host = new Node("section");
   const tables = mount(host, app), { actions } = tables, show = open(tables.show), first = visit(), second = visit();
@@ -341,7 +360,7 @@ test("Study polls the network line without replacing its details, numbers or pic
       }] : []],
     },
   });
-  const polling = Promise.withResolvers(), last = Promise.withResolvers(), interests = [];
+  const secondRead = Promise.withResolvers(), polling = Promise.withResolvers(), last = Promise.withResolvers(), interests = [];
   let checks = 0;
   const request = async (path, body) => {
     if (path === "/results") return { files: [{ name, id: "A" }, { name: beside, id: "B" }] };
@@ -352,7 +371,11 @@ test("Study polls the network line without replacing its details, numbers or pic
     assert.equal(path, "/screens/variants");
     if (!body.other) return first;
     assert.equal(body.network_visit, "visit");
-    if (++checks === 1) return reply(1);
+    if (++checks === 1) return { ...reply(0), other_running: true };
+    if (checks === 2) {
+      secondRead.resolve();
+      return reply(1);
+    }
     polling.resolve();
     return last.promise;
   };
@@ -369,6 +392,7 @@ test("Study polls the network line without replacing its details, numbers or pic
     },
   };
   const showing = mounts.get("study")(host, app).show(state, visit);
+  await Promise.race([secondRead.promise, showing.then(() => assert.fail("Study stopped before the other rows were read"))]);
   await settled();
   const line = host.querySelector(".study-network-differences");
   const [status, details] = line.children, [summary] = details.children;

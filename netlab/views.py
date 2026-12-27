@@ -29,6 +29,9 @@ from ._screen_study import (
     ScreenConflict as ScreenConflict,
 )
 from ._screen_study import (
+    ScreenReading as ScreenReading,
+)
+from ._screen_study import (
     ScreenRecordConflict as ScreenRecordConflict,
 )
 from ._screen_study import (
@@ -46,6 +49,8 @@ from ._screen_study import (
 from ._screen_study import study_view as study_view
 from ._screen_table import table_view as table_view
 from ._screen_variants import variants_view as variants_view
+from ._selections import attribute_value_counts as attribute_value_counts
+from ._selections import selection_counts as selection_counts
 from ._view_attributes import geo_location
 from ._view_graph import (
     _FULL_TOPOLOGY_BUDGET,

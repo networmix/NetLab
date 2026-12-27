@@ -120,7 +120,7 @@ A study runs one model with different values and compares the answers by metrics
 ARPANET model from above and ask how much of its traffic survives a random failure of a
 link, at 150 kb/s and at 306 kb/s:
 
-1. Open the question and enter 100 as **Iterations** and 1 as **Seed**. Each run then draws
+1. Open the question and enter 100 as **Random cases** and 1 as **Random seed**. Each run then draws
    100 failures instead of listing every link once.
 2. Under **Metrics**, choose **Not set** and then **Availability of bandwidth**. Without a
    metric a study has answers but no comparison.

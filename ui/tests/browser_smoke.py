@@ -234,24 +234,26 @@ def workspace(
                 def response_seen(response: Response) -> None:
                     path = urlsplit(response.url).path
                     status = response.status
-                    if 400 <= status < 500 and path in refusals:
-                        rejected.append(path)
-                    elif (
-                        status >= 400
-                        and (path, status) != ("/favicon.ico", 404)
-                        and not cancelled_preview(response)
+                    if (
+                        status < 400
+                        or (path, status) == ("/favicon.ico", 404)
+                        or cancelled_preview(response)
                     ):
-                        detail = ""
-                        if 400 <= status < 500:
-                            try:
-                                body = response.text()
-                            except Exception as error:
-                                detail = f"\nCould not read the response body: {error}"
-                            else:
-                                if allow_refusal and allow_refusal(path, status, body):
-                                    return
-                                detail = f"\n{body[:2400]}"
-                        errors.append(f"HTTP {status} for {path}{detail}")
+                        return
+                    detail = ""
+                    if status < 500:
+                        try:
+                            body = response.text()
+                        except Exception as error:
+                            detail = f"\nCould not read the response body: {error}"
+                        else:
+                            if allow_refusal and allow_refusal(path, status, body):
+                                return
+                            detail = f"\n{body[:2400]}"
+                        if path in refusals:
+                            rejected.append(path)
+                            return
+                    errors.append(f"HTTP {status} for {path}{detail}")
 
                 def console_seen(message: ConsoleMessage) -> None:
                     # Check Chromium's HTTP diagnostics through response_seen.
@@ -645,6 +647,142 @@ def check_model_actions(
     print("PASS actions of the model page at 1280 and 390 px", flush=True)
 
 
+WORDS_MODEL = """study: {vars: {design: {thin: {width: 1}, wide: {width: 2}}}}
+vars: {width: 1}
+units: {rate: Gb/s}
+physical:
+  W: {attrs: {kind: metro, lat: 40, lon: -100}}
+  E: {attrs: {kind: metro, lat: 40, lon: -90}}
+  way: {ends: [W, E], length: 900, attrs.kind: fibre}
+network:
+  nodes:
+    a: {location: W, attrs.role: leaf}
+    b: {location: W, attrs.role: leaf}
+    c: {location: E, attrs.role: core}
+  links: {ab: {ends: [a, b], capacity: 10}, bc: {ends: [b, c], capacity: $width}}
+domains: {net: {nodes: "**", forwarding: {routing: shortest_paths, admission: none}}}
+demands: {all: {source: "**", destination: c, rate: 1200, mode: pairwise}}
+failures:
+  duct: {physical: "**", match: {attrs.kind: fibre}, any: 1}
+  long: {physical: "**", match: {attrs.kind: fibre}, any: 1, weight_by: length}
+  few: {nodes: [a, c], match: {attrs.role: leaf}, any: 1}
+questions: {lost: {type: placement, demands: all, failures: duct}}
+components: {Big: {capex: 650000, power: 900, attrs.capex: 7}}
+"""
+
+
+def check_model_words(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """The outline, the cards and the settings say in words what is chosen."""
+    for width in (1280, 390):
+        project = root / f"model-words-{width}"
+        project.mkdir()
+        (project / "m.yaml").write_text(WORDS_MODEL, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"model-words-{width}-home",
+            project,
+            address="/#/model?file=m.yaml&left=outline",
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            model_words(page, width)
+    print("PASS words of the model page at 1280 and 390 px", flush=True)
+
+
+def model_words(page: Page, width: int) -> None:
+    def part(address: str) -> Locator:
+        return page.locator(f'.outline .part[data-address="{address}"] small')
+
+    def show(address: str) -> None:
+        # On a phone the panel takes the place of the outline.
+        page.evaluate(
+            "address => { location.hash ="
+            " `#/model?file=m.yaml&left=outline&select=record:${address}`; }",
+            address,
+        )
+
+    side = page.locator(".model .side")
+    expect(part("failures/duct")).to_have_text("1 × cables and places: fibre")
+    expect(part("failures/long")).to_have_text(
+        "1 × cables and places: fibre, by length"
+    )
+    expect(part("domains/net")).to_have_text("Shortest paths, no admission")
+    expect(part("demands/all")).to_have_text("1,200")
+    expect(part("components/Big")).to_have_text("650,000")
+    expect(part("compare/design")).to_have_text("2 variants")
+    expect(page.locator(".outline [data-section=compare] .head small")).to_have_text(
+        "2 runs"
+    )
+    show("demands/all")
+    source = side.locator('[data-field="demands/all/source"]')
+    expect(source.locator(".found-count")).to_have_text("3 nodes")
+    name, box = source.locator(".name").bounding_box(), source.locator("input")
+    field = box.bounding_box()
+    assert name and field
+    beside = name["x"] + name["width"] <= field["x"]
+    above = name["y"] + name["height"] <= field["y"]
+    assert (beside, above) == ((True, False) if width > 840 else (False, True))
+    show("questions/lost")
+    expect(side.get_by_text("Random cases", exact=True)).to_be_visible()
+    expect(side.locator('[data-field="questions/lost/scale"] input')).to_have_attribute(
+        "placeholder", "1"
+    )
+    expect(
+        side.locator('[data-field="questions/lost/demands"] .found-count')
+    ).to_have_text("1 demand")
+    # Names and a condition stand together, and a change of one keeps the other.
+    show("failures/few")
+    which, few = (
+        side.get_by_label("Which of them", exact=True),
+        side.get_by_label("Names", exact=True),
+    )
+    expect(few).to_have_value("a, c")
+    assert few.bounding_box()["width"] > 100
+    expect(side.locator(".found-count")).to_have_text("1 node")
+    expect(side.locator(".chip")).to_have_text(["leaf", "core"])
+    side.locator(".chip", has_text="core").click()
+    expect(side.locator(".found-count")).to_have_text("2 nodes")
+    which.select_option(label="Names")
+    expect(side.locator(".chip")).to_have_count(0)
+    expect(few).to_have_value("a, c")
+    # Beside names an attribute only opens its values, and the text waits for a click.
+    which.select_option(label="By role")
+    expect(side.locator(".chip")).to_have_text(["leaf", "core"])
+    expect(side.locator(".chip[aria-pressed=true]")).to_have_count(0)
+    expect(side.locator(".note")).to_have_text("Choose a value to add a condition.")
+    expect(part("failures/few")).to_have_text("1 × nodes: a, c")
+    expect(side.locator(".found-count")).to_have_text("2 nodes")
+    side.locator(".chip", has_text="core").click()
+    expect(side.locator(".note")).to_have_count(0)
+    expect(part("failures/few")).to_have_text("1 × nodes: a, c; core")
+    expect(side.locator(".found-count")).to_have_text("1 node")
+    # A failure is chosen by the kind of its elements, and the text gets the condition.
+    show("failures/duct")
+    chips = side.get_by_role("group", name="By kind", exact=True)
+    expect(side.locator(".found-count")).to_have_text("1 cable or place")
+    expect(chips.get_by_role("button", pressed=True)).to_have_text("fibre1")
+    # The first click after the choice of an attribute replaces its value, but only there.
+    chips.get_by_role("button", name="metro").click()
+    expect(side.locator(".found-count")).to_have_text("3 cables and places")
+    expect(part("failures/duct")).to_have_text(re.compile("metro.*fibre|fibre.*metro"))
+    side.get_by_role("button", name="Actions", exact=True).click()
+    expect(page.get_by_role("menuitem")).to_have_text(
+        ["Show in YAML", "Duplicate", "Delete failure, 1 question"]
+    )
+    page.keyboard.press("Escape")
+    side.get_by_role("button", name="Close", exact=True).click()
+    page.get_by_role("button", name="Settings", exact=True).click()
+    settings = page.locator(".model .settings")
+    expect(settings).to_contain_text("1 × cables and places: ")
+    expect(settings.locator("table th[scope=col]")).to_have_text(
+        ["Cost", "Power, typical W", "Power, maximum W", "Capex (attribute)"]
+    )
+    expect(settings.locator("table tbody tr")).to_have_text("Big650,000900–7")
+    expect(settings).not_to_contain_text(re.compile(r"[{}\[\]]|attrs\."))
+
+
 def page_styles(page: Page) -> None:
     """Another page leaves the look of the model page as it was."""
 
@@ -750,7 +888,8 @@ def model_history(page: Page, file: Path) -> None:
     value.fill(unfinished)
     value.press("Tab")
     expect(marked).to_have_count(1)
-    page.get_by_role("button", name="Earlier", exact=True).click()
+    page.get_by_role("button", name="Actions", exact=True).click()
+    page.get_by_role("menuitem", name="Earlier", exact=True).click()
     expect(page).to_have_url(re.compile("recipe/0$"))
     expect(value).to_have_value(unfinished)
     undo.click()
@@ -1811,6 +1950,11 @@ def check_changed_and_missing(
         root / "changed-ui",
         plan.parent,
         refusals=("/api/v1/screens/table",),
+        allow_refusal=lambda path, status, body: (
+            path == "/api/v1/screens/table"
+            and status == 409
+            and json.loads(body)["error"]["code"] == "record-reading"
+        ),
     ) as page:
         screen(page, f"study?record={plan.name}")
         progress(page, "2 of 2 runs finished")
@@ -3224,6 +3368,7 @@ def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 
 SECTIONS = {
     "model-actions": check_model_actions,
+    "model-words": check_model_words,
     "census-choice": check_census_choice,
     "study-growth": check_study_growth,
     "results": check_results,
