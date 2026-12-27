@@ -226,7 +226,8 @@ def _static_lists(
             one = Failure(position, row["causes"], whole, next(cases))
             one.static = _static_loss(row, outcome.q)
             if references is not None and one.static is not None:
-                one.stretch = path_stretch(row, references).value
+                delivered = sum(part["delivered_units"] for part in row["demands"])
+                one.stretch = path_stretch(row, references, delivered).value
             rows.append(one)
             removed[_removed(row, study["drained"])] = one
         healthy = rows.pop(0) if rows and rows[0].healthy else None
