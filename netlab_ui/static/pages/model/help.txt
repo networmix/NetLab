@@ -66,7 +66,7 @@ A comparison runs the same file with different values.
 - `+` beside Compare adds random seeds. Something in the model has to be drawn at random, for example the failures of a question with Iterations. Every place that takes a seed uses the same list.
 - The star marks the baseline. Results show the difference from it.
 - NetLab runs every combination: 4 variants with 5 seeds are 20 runs.
-- NetLab builds every variant after a change and marks the ones with errors.
+- After a change NetLab builds the first 40 runs, and the one that you look at if it comes later, and marks the ones with errors. All runs are built when you press Run.
 Before you run, choose what to measure under Metrics. Without a metric, Study has nothing to compare. Each metric needs its question: Traffic growth limit needs the question of that name, and Cost and power needs equipment with prices.
 
 # Rules and blueprints {rules}

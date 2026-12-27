@@ -8,9 +8,10 @@ answers three kinds of questions that 0.11.0 could not: how often a network lose
 traffic when the demand forecast is wrong, what happens while work, automation and
 staged releases change the network, and what differs between two saved runs.
 
-Update with `python -m pip install -U 'netlab[sim]'`. Some models need edits, records
-and plans of 0.11.0 do not open, and each run is saved to a new directory. Time
-questions with `random_failures` can draw other failures for the same `seed`.
+Update with `python -m pip install -U 'netlab[sim]'`. Some models need edits, and records,
+plans and saved models of 0.11.0 do not open. Without `--output-dir` each run is saved to a
+new directory. The same file can give other numbers, above all with `centralized_te` meshes
+and with `random_failures` over time.
 
 ### Changed
 
@@ -24,15 +25,25 @@ questions with `random_failures` can draw other failures for the same `seed`.
   and traffic by gravity or random hose need, in place of `netlab-topogen[geography]`.
 - **Saved records and plans**: **BREAKING** Records, plans and answers of 0.11.0 do not
   open. Only the new formats do: `netlab-run/8`, `netlab-plan/4` and
-  `netlab-answers/8`. Run the models and studies again.
+  `netlab-answers/8`. Run the models and studies again. A program that reads the answers
+  itself finds the renamed and added fields under **Answers files** in the [changes of
+  NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **Saved models**: **BREAKING** `netlab_model.load_model` does not open a model that
+  `save_model` of 0.4.1 wrote. Build it from its source and save it again. YAML that
+  `netlab build --save-model` wrote is a source like any other.
 - **Where results go**: **BREAKING** Without `--output-dir`, `netlab run` and
   `netlab build` save to a new directory such as `results/fabric-1` and print its
   name. Before, they wrote to the current directory and replaced earlier files. A
-  given `--output-dir` must not hold a record or plan with the same name.
+  given `--output-dir` is used as before, but must not hold a record or plan with the same
+  name. `build --save-model PATH` writes the model to `PATH`, as before.
 - **Model files**: **BREAKING** Maintenance plans with `drain`, `limits` or a single
   name in `gate`, `mitigation_time`, and a map in `max_loss` or `max_delay` are
   refused. The [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md)
   give the new form of each.
+- **Heads of tunnels**: **BREAKING** a time question can require `switchover` on the nodes at
+  which tunnels begin. 0.11.0 answered without it, and 0.12.0 refuses with `write switchover
+  for this tunnel head`. Write `switchover: false` if the head does not move traffic to
+  another tunnel by itself.
 - **Traffic recipes**: **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
@@ -40,11 +51,14 @@ questions with `random_failures` can draw other failures for the same `seed`.
 
 #### Answers that can differ from 0.11.0
 
-- **`centralized_te` meshes**: **BREAKING** A controller now lays the LSPs of all meshes
-  of a priority one at a time, on what the LSPs before them leave of each link. An LSP
-  whose share fits on no path is planned with less. Before, all LSPs of a demand had one
-  size, and meshes of one priority did not see each other. Loads, losses and verdicts of
-  models with such meshes change. See [how a controller lays
+- **`centralized_te` meshes**: **BREAKING** The same file can give other loads, losses and
+  verdicts, also without a failure. A controller now lays the LSPs of all pairs of a head
+  and a tail in one priority in rounds, one LSP at a time, on what the LSPs before it leave
+  of each link. Before, the pairs did not see each other. Two pairs with 8 Gb/s each and a
+  common link of 10 Gb/s both chose that link and delivered 5 + 5 Gb/s. Now one part of the
+  LSPs takes the detour, and 8 + 8 Gb/s arrive. An LSP whose share fits on no path is planned
+  with less, `count: {up_to: N}` is chosen for each pair, and the next priority gets what the
+  plans of the older ones leave, not what their traffic leaves. See [how a controller lays
   LSPs](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/language.md#how-a-controller-lays-lsps).
 - **Meshes in placements**: what a demand loses after a failure can change by a unit of
   `resolution` for each LSP, also with `admission: controlled`, and so can a verdict. See
@@ -126,15 +140,22 @@ questions with `random_failures` can draw other failures for the same `seed`.
 - **Browser**: the workspace needs a browser that can import JSON modules, which
   Chrome does from version 123, Firefox from 138 and Safari from 17.2.
 - **Limits of a calculation**: a study can have more than 32 rows, and the deadline of 180
-  seconds for all of them is gone. `--solve-seconds` and `--build-seconds` raise the
-  deadlines of a row, and `--rows-at-once` runs up to six rows together, each with a memory
-  budget of 3 GiB. **Run options** selects the questions to run.
+  seconds for all of them is gone. A row still has 60 seconds to solve and 30 to build.
+  `--solve-seconds` raises the first up to 3600 and `--build-seconds` the second up to 600.
+  Rows run one at a time, or up to six together with `--rows-at-once`, each with a memory
+  budget of 3 GiB.
+- **Run options** selects the questions of a single model. The file of a study says itself
+  which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.
 - **Models over 2 MiB** are checked and can be run without opening their text.
 - **Maps** use spherical Mercator, also in the JSON of the geographic views, in place of an
   equal-area projection. Routes follow great-circle arcs, and the scale bar holds for the
   latitude at the center of the map. The map of a model lists nodes without coordinates
   beside it and never puts them at an estimated point.
+- **Names of cities**: the map and the tables of a record call a city by the `attrs.name` of
+  its place and a node by its city, such as `Atlanta, GA: pop[1]`, with the address in the
+  tooltip. A search finds a node by either. A node keeps its address if two cities share a
+  name or the record does not say where it stands.
 - **Names of generated links**: a link that a recipe made is shown by its two ends, or by
   its full address if parallel links would otherwise look the same. Selections and filters
   keep the full address.
@@ -160,15 +181,28 @@ questions with `random_failures` can draw other failures for the same `seed`.
   selects as `demands`. Write `Delay(key=0, demands="gold", limit=limit)` for
   `Delay("gold", limit)`. Text and screens name the selection as the model writes it,
   such as `priority <= 1`.
+- **Python of NetLab-Model**: **BREAKING** `Tunnel`, `TopologyEdge`, `RoutingDomain`, `Cases`,
+  `TimeRequest`, `TimedTask`, `case_capacities` and the limits of a `Request` have other
+  fields or arguments. A program that uses them directly finds each under **Changed** in the
+  [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **Tables of `netlab screens`**: **BREAKING** a CSV has a column such as `p99 reason` after a
+  metric that is missing in some rows, so read columns by name and not by position. The JSON
+  of a table and of an export has `runs` with the number of records `used` and `planned`.
+- **Variants in a request**: **BREAKING** a selection that `netlab.views` or `netlab screens
+  study` returns names variants in `variant_keys` and leaves `variants` empty. A key keeps the
+  type of the value: `"\"20\""` is a text and `"20"` a number. Send a returned `table_query`
+  back as it is. A selection of your own can still use `variants`, but only `variant_keys`
+  tells such values apart.
 - **Points of a distribution**: **BREAKING** Points in `distribution.series` from
   `netlab.views` and `netlab screens study` no longer have `at_or_above` and `above`. Use
   `curve_share` for the cumulative share in the direction that `distribution.curve` names,
   and `weight` for the weight at the value of the point.
-- **Removed**: **BREAKING** `StudyPlan.source_paths` is gone. Keep the paths
-  of your inputs and pass them as `inputs` to `preview` or `run_jobs`. In place of
-  `netlab.metrics.paired.normalize_pair`, call `paired_effect` of the same module with
-  the same arguments. It returns the effect and the reasons why there is none, and
-  keeps exact fractions: the ratio of 3 to 2 is `Fraction(3, 2)`, not `1.5`.
+- **Removed**: **BREAKING** `StudyPlan.source_paths` is gone. `StudyPlan.input_files` has the
+  path and the SHA-256 of each input that the study used. It does not permit reading them,
+  so pass the files as `inputs` to `preview` or `run_jobs` as before. In place of
+  `netlab.metrics.paired.normalize_pair`, call `effect, reasons = paired_effect(...)` of the
+  same module with the same arguments. The effect is exact, such as `Fraction(3, 2)`, and
+  `float(effect)` gives the earlier `1.5`. If there is no effect, `reasons` says why.
 
 ### Added
 
@@ -258,8 +292,8 @@ questions with `random_failures` can draw other failures for the same `seed`.
 - **Model**: draw a network on a map or as a diagram, paste a list of links in CSV, text or
   GML, or generate one in steps. Every part of a model can be edited from its outline, the
   drawing, one page with all settings or the text, and each change keeps the comments and
-  the order of the file. All variants of a study are built after a change, and the ones that
-  NetLab refuses are marked. See [Make a model of your
+  the order of the file. After a change NetLab builds the first 40 rows of a study and the one
+  that you look at, and marks those that it refuses. See [Make a model of your
   own](ui/README.md#make-a-model-of-your-own).
 - **Map from Census data**: the step `geography_from_census` has all its settings on the
   Model page. **Build the map** shows the step that it has reached and can be stopped, and
