@@ -397,11 +397,12 @@ def losses(
     ``capacity``, ``down``, ``drop``, ``hard_drain``, ``loop`` and ``no_route``.
     The rule for failures and operations reads loss across the network just
     before each convergence period, before applying ``where``.
-    If that instant was loss-free, only participants that entered the
-    convergence count until routes settle. After settling, all participants
-    in force count. An earlier loss-free drain that diverted traffic onto the
-    path of a later failure can therefore count toward settled loss while
-    being absent from the convergence breakdown. Unresolved attribution
+    If that instant was loss-free, only participants whose event or batch
+    changed the network in that period count until routes settle. After
+    settling, all participants in force count. An earlier loss-free drain
+    that diverted traffic onto the path of a later failure can therefore
+    count toward settled loss while being absent from the convergence
+    breakdown. Unresolved attribution
     counts toward ``unknown``. A run without recovery cannot group by period.
     """
     from netlab_model import model_number

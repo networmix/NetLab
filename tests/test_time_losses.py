@@ -667,6 +667,26 @@ def test_masked_work_end_does_not_join_running_failure_convergence(tmp_path):
     assert netlab.losses(run, by="operation", within=(25, 29)).rows == ()
 
 
+def test_masked_repair_does_not_join_running_failure_convergence(tmp_path):
+    doc = _maintenance_document(phase=[])
+    doc.pop("maintenance")
+    doc["failures"].update(Q={"nodes": "Q"}, Q2={"nodes": "Q"})
+    question = doc["questions"]["time"]
+    question.pop("maintenance")
+    question.update(
+        horizon=60,
+        outages=[
+            {"failures": "Q", "start": 5, "end": 26},
+            {"failures": "Q2", "start": 10, "end": 50},
+            {"failures": "a", "start": 25, "end": 40},
+        ],
+    )
+    run = _run(tmp_path, doc)
+    result = netlab.losses(run, by="failure", within=(25, 29))
+    assert result.lost.amount == 32
+    assert _amounts(result) == {"a": (32, 32)}
+
+
 @pytest.mark.parametrize("first", ["work", "outage", "same_batch"])
 def test_overlapping_work_keeps_its_phase_in_force(tmp_path, first):
     doc = _limited_spare()

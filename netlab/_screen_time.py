@@ -483,7 +483,8 @@ def _failures(run: TimeRun) -> tuple[Object | None, list[Object]]:
     """Sum up when each element was failed. A later line has every one of them."""
     covered, unit = run.covered[1], run.time_unit
     found: dict[str, list[Object]] = {}
-    for cause, start, stop in failure_spans(run._row):
+    for span in failure_spans(run._row):
+        cause, start, stop = span.cause, span.start, span.stop
         if cause is None:
             continue
         name = _element_text(cause["element"])

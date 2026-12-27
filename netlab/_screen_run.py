@@ -240,7 +240,8 @@ def _failure_bands(
     run: TimeRun, start: Fraction, end: Fraction
 ) -> dict[str, tuple[object, list[tuple[Fraction, Fraction]]]]:
     bands: dict[str, tuple[object, list[tuple[Fraction, Fraction]]]] = {}
-    for cause, began, stopped in failure_spans(run._row):
+    for span in failure_spans(run._row):
+        cause, began, stopped = span.cause, span.start, span.stop
         if cause is not None and began < end and (stopped is None or stopped > start):
             element = cause["element"]
             _, spans = bands.setdefault(_identity(element), (element, []))

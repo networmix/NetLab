@@ -209,20 +209,22 @@ class _Failures(_Participants):
         super().__init__()
         spans = failure_spans(run._row)
         self.values: dict[str, Mapping[str, object] | None] = {}
-        starts_at_zero = {_identity(cause) for cause, start, _ in spans if start == 0}
+        starts_at_zero = {_identity(span.cause) for span in spans if span.start == 0}
         for cause in run._row["case"]["causes"]:
             key = _identity(cause)
             if key not in starts_at_zero:
                 self.values[key] = cause
                 self.active[key] = 1
-        for cause, start, stop in spans:
-            key = _identity(cause)
-            self.values[key] = cause
-            self.changes[start].append((key, 1))
-            self.entries[start].add(key)
-            if stop is not None:
-                self.changes[stop].append((key, -1))
-                self.entries[stop].add(key)
+        for span in spans:
+            key = _identity(span.cause)
+            self.values[key] = span.cause
+            self.changes[span.start].append((key, 1))
+            if span.start_changed:
+                self.entries[span.start].add(key)
+            if span.stop is not None:
+                self.changes[span.stop].append((key, -1))
+                if span.stop_changed:
+                    self.entries[span.stop].add(key)
 
     def down_elements(self) -> tuple[object, ...]:
         """Physical outages, even during a period attributed to other events."""

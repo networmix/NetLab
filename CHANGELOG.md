@@ -91,6 +91,13 @@ and with `random_failures` over time.
   after routes settle, even if its start was masked by another cause. If
   convergence began without loss, an operation takes part in that convergence
   when its event or batch changes the network.
+- **Loss during failures.** If convergence began without loss, the failure
+  breakdown now counts only failures or repairs whose event or batch changed
+  the network in that period. For example, the end of one of two overlapping
+  outages on the same router no longer shares loss from an unrelated link
+  failure while the other outage still holds the router down. The link can
+  receive the full loss in its `alone` column. Failures still in force can
+  share loss after routes settle.
 - **Probabilities of failures**: **BREAKING** `build_failure_policies` could write a
   weight that the model reads as a slightly different number. It now keeps the exact
   one. Build such policies again. Their draws can differ for the same `seed`.
