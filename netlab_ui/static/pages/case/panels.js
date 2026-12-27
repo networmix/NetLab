@@ -55,7 +55,7 @@ export function limitsPanel({ limits, link, chosen, findLate }) {
   };
   const late = rows.filter(one => one.late?.total), pairs = Map.groupBy(new Map(late.flatMap(one => one.late.rows).map(one => [tupleKey(one.leaf), one])).values(), pairKey);
   return [
-    table(words.title, heads(words.limit, words.result, words.value), rows.map(one => element("tr", { class: one.broken ? "broken" : null }, element("td", {}, tip(element("span", {}, one.text), exactText(one.limit))), element("td", {}, one.broken ? words.broken : words.kept), element("td", {}, ...[said(one)].flat())))),
+    table(words.title, heads(words.limit, words.result, words.value), rows.map(one => element("tr", { class: one.broken ? "broken" : null }, element("td", {}, tip(element("span", {}, one.text), exactText(one.limit))), element("td", { class: "limit-value" }, one.broken ? words.broken : words.kept), element("td", {}, ...[said(one)].flat())))),
     ...late.flatMap(({ text: limit, late: { rows: found, total } }) => [element("h3", {}, words.late(limit)), table(words.late(limit), heads(text.loss.demand, number("th", `${words.offered}, ${found[0].offered.unit ?? ""}`), number("th", words.missing)), found.map(one =>
       opens(sameDemand(chosen, one.leaf), element("td", {}, element("a", { href: link(demandAddress(one.leaf)), title: one.leaf[0] }, ...namedDemand(one, pairs, flowName(one)))), number("td", amount(one.offered.approx)), number("td", amount(one.late.approx))))),
       total > found.length ? note(text.loss.more(total - found.length)) : ""]),
