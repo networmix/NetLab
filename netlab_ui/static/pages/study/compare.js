@@ -21,6 +21,7 @@ export const least = variants => first + column * variants.length;
 const placeOf = point => point.coordinates.map(one => `${one.name} ${one.value}`).join(", ");
 
 const factor = value => `×${value.toFixed(2)}`;
+const limitsText = limits => (limits ?? []).map(one => one.text).join(" · ");
 
 function effectOf(effect, { better, share }, baseline, compact, ratio) {
   if (!effect) return "";
@@ -55,10 +56,13 @@ function besideOf(metric, other) {
 /** The parts of one cell: the median, the effect, the other run and the single runs. */
 function cellOf(metric, cell, { baseline, other, range, overview }) {
   const lines = cell.median?.exact ? [[text.median, exactText(cell.median)]] : [];
-  lines.push(...cell.points.map(point => [placeOf(point), point.included ? point.text : `${point.text ?? "–"} ${point.reason ?? ""}`]));
+  lines.push(...cell.points.map(point => [placeOf(point), [point.text ?? "–", limitsText(point.limits), !point.included && point.reason].filter(Boolean).join(" · ")]));
   const value = tip(element("strong", { class: "value" }, medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
   const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
-  return { value, effect: effectOf(cell.effect, metric, baseline, overview, cell.baseline_ratio), beside: besideOf(metric, beside), partial: cell.runs.used ? over(cell.runs) : "", dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
+  const limit = !metric.limits?.length && limitsText(cell.limits);
+  const effect = cell.comparison_reason ? tip(element("span", { class: "effect unclear" }, "–"), cell.comparison_reason)
+    : effectOf(cell.effect, metric, baseline, overview, cell.baseline_ratio);
+  return { value, limit: limit ? element("small", { class: "metric-limit" }, limit) : "", effect, beside: besideOf(metric, beside), partial: cell.runs.used ? over(cell.runs) : "", dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
 
 /** A metric that no variant has does not take a row. The table of what is left out names it with the reason. */
@@ -90,12 +94,12 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   };
   const metricRow = metric => {
     let name = nameOf(metric, answer);
-    if (overview && metric.metric === "draw_losses.violation_rate") {
-      const limits = metric.limits ?? [];
-      name = element("span", { class: "metric-label" }, text.overLimit,
-        limits.length ? element("small", {}, limits.map(one => one.text).join(" · ")) : "");
+    if (metric.metric === "draw_losses.violation_rate") {
+      const limits = limitsText(metric.limits);
+      name = element("span", { class: "metric-label" }, overview ? text.overLimit : name,
+        limits ? element("small", {}, limits) : "");
     } else if (overview && metric.metric === "cost_power.cost_per_healthy_delivery") name = element("span", {}, text.pricePerRate);
-    return { key: metric.metric, question: metric.metric.startsWith("cost_power.") ? null : metric.question,
+    return { key: metric.metric, question: metric.question,
       name: element("span", {}, name, units(metric)), cells: cellsOf(metric) };
   };
   const totalRow = (key, name, totals) => ({
@@ -155,7 +159,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
           variants.map(one => element("td", { class: mark(one) }, offeredOf(one.healthy_load)))))] : [],
       ...groups.map(([label, list]) => element("tbody", {}, label ? element("tr", { class: "group" }, element("th", { scope: "rowgroup", colspan: span }, label)) : "",
         ...list.map(({ key, name, cells }) => element("tr", { "data-metric": key }, element("th", { scope: "row" }, name),
-          ...cells.map(one => element("td", { class: mark(one.of) }, element("div", {}, one.value, " ", one.effect), one.beside, one.partial, one.dots)))))));
+          ...cells.map(one => element("td", { class: mark(one.of) }, element("div", {}, one.value, " ", one.effect), one.limit ?? "", one.beside, one.partial, one.dots)))))));
     return table;
   }
   if (shared) table.append(element("tbody", {}, element("tr", {}, element("th", { scope: "row" }, offeredName()),
@@ -166,7 +170,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
         const cell = cells.find(value => value.i === i);
         if (!cell) return [];
         return [element("div", { "data-metric": key }, element("dt", {}, name),
-          element("dd", {}, element("div", {}, cell.value, " ", cell.effect), cell.beside, cell.partial, cell.dots))];
+          element("dd", {}, element("div", {}, cell.value, " ", cell.effect), cell.limit ?? "", cell.beside, cell.partial, cell.dots))];
       });
       return element("div", { class: "compact-group" },
         label ? element("h3", {}, label) : "", element("dl", { class: "compact-metrics" }, ...readings));

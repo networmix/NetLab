@@ -147,6 +147,9 @@ def _cost_runs(
                     if observed.healthy
                     and observed.ref.question == question
                     and (
+                        "study" not in selection or observed.study == selection["study"]
+                    )
+                    and (
                         "state" not in selection or observed.state == selection["state"]
                     )
                     and (reading := observed.readings.get("delivered_rate")) is not None

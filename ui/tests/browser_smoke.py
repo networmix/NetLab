@@ -2553,6 +2553,130 @@ def mixed_study() -> str:
     return Path(__file__).with_name("study-mixed.yaml").read_text(encoding="utf-8")
 
 
+def different_limits_study() -> str:
+    return (
+        mixed_study()
+        .replace("max_loss_ratio: 0.3", "max_loss_ratio: $lim")
+        .replace("cap: 3, price: 5}", "cap: 3, price: 5, lim: 0.95}")
+        .replace("cap: 8, price: 30}", "cap: 8, price: 30, lim: 0.95}")
+        .replace("cap: 2, price: 10}", "cap: 2, price: 10, lim: 0.15}")
+    )
+
+
+def check_study_metric_limits(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    plan = publish_study(
+        entrypoint, root / "study-metric-limits", different_limits_study()
+    )
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"study-metric-limits-{width}",
+            plan.parent,
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            screen(page, f"study?record={plan.name}&question=west&failures=mix&seed=12")
+            progress(page, "9 of 9 runs finished")
+            row = page.locator('[data-metric="draw_losses.violation_rate"]')
+            for index, (limit, value) in enumerate(
+                ((95, "21.1%"), (95, "21.1%"), (15, "100%"))
+            ):
+                cell = row.locator("td").nth(index)
+                expect(cell).to_contain_text(f"limit {limit}%")
+                expect(cell).to_contain_text(value)
+            expect(row.locator(".effect").first).to_have_text("×1.00")
+            oak = row.locator("td").nth(2)
+            expect(oak).not_to_contain_text("×4.75")
+            effect = oak.locator(".effect")
+            if width == 390:
+                scroller = page.locator(".study-overview-table")
+                scroller.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+                expect(oak.get_by_text("limit 15%", exact=True)).to_be_in_viewport()
+                effect.tap()
+            else:
+                effect.hover()
+            expect(
+                page.get_by_role("tooltip"), f"Oak comparison at {width}px"
+            ).to_contain_text("different limits")
+    print(
+        "PASS distinct violation limits stay with their designs and block the ratio",
+        flush=True,
+    )
+
+
+def check_study_price_scope(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    plan = publish_study(
+        entrypoint, root / "study-price-scope", different_limits_study()
+    )
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"study-price-scope-{width}", plan.parent
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            screen(page, f"study?record={plan.name}&question=west&failures=mix&seed=12")
+            progress(page, "9 of 9 runs finished")
+            rates = page.locator('[data-metric^="cost_power."]')
+            expect(rates.filter(has_text="33").first).to_be_visible()
+            link(page, "Equipment").click()
+            total = page.locator(".equipment-totals tfoot td").nth(1)
+            expect(total).to_have_attribute("title", re.compile(r"33 cost per Gb/s"))
+            link(page, "east").click()
+            expect(link(page, "east")).to_have_attribute("aria-current", "true")
+            expect(total).to_have_text("330")
+            expect(total).to_have_attribute("title", "330")
+            page.get_by_role("button", name="Power", exact=True).click()
+            expect(total).to_have_attribute("title", "39 W")
+            link(page, "Overview").click()
+            expect(page.get_by_text("Total cost", exact=True)).to_be_visible()
+            expect(page.get_by_text("Total power", exact=True)).to_be_visible()
+            expect(rates).to_have_count(0)
+    print(
+        "PASS Overview and Equipment keep absolute prices and show only the open question's rates",
+        flush=True,
+    )
+
+
+def check_study_equipment_scroll(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    source = different_limits_study().replace(
+        "    seed: [11, 12, 13]",
+        "      Aspen: {cap: 4, price: 10, lim: 0.15}\n"
+        "      Maple: {cap: 5, price: 20, lim: 0.15}\n"
+        "      Willow: {cap: 6, price: 30, lim: 0.15}\n"
+        "    seed: [12]",
+    )
+    plan = publish_study(entrypoint, root / "study-equipment-scroll", source)
+    with workspace(
+        browser, entrypoint, root / "study-equipment-scroll-ui", plan.parent
+    ) as page:
+        page.set_viewport_size({"width": 390, "height": 844})
+        screen(
+            page,
+            f"study?record={plan.name}&tab=equipment&question=west&failures=mix&seed=12",
+        )
+        progress(page, "6 of 6 runs finished")
+        fits(page)
+        scroller = page.locator(".study-equipment .scroll")
+        part = scroller.locator("tbody th").first
+        before = part.evaluate("el => el.getBoundingClientRect().left")
+        scroller.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+        assert scroller.evaluate("el => el.scrollLeft") > 0
+        after = part.evaluate("el => el.getBoundingClientRect().left")
+        assert abs(after - before) <= 1, (
+            f"Part label moved from {before}px to {after}px"
+        )
+    print(
+        "PASS Equipment part names stay visible while designs scroll at 390 px",
+        flush=True,
+    )
+
+
 def check_study_question_scope(
     browser: Browser | BrowserType, entrypoint: Path, root: Path
 ) -> None:
@@ -4420,6 +4544,9 @@ SECTIONS = {
     "study-tables-question": check_study_tables_question,
     "study-live-link": check_study_live_link,
     "study-seed-picker": check_study_seed_picker,
+    "study-metric-limits": check_study_metric_limits,
+    "study-price-scope": check_study_price_scope,
+    "study-equipment-scroll": check_study_equipment_scroll,
     "failure-groups": check_failure_groups,
     "failure-weights": check_failure_weights,
     "outages": check_outages,

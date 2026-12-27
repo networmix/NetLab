@@ -97,7 +97,7 @@
 .compare .worse { color: var(--danger); font-weight: 600; }
 .compare .beside, .compare .few, .compare .effect small { display: block; font-weight: 400; }
 .compare.columns thead th:first-child { width: 41%; }
-.compare .metric-label small { display: block; color: var(--muted); }
+.compare :is(.metric-label small, .metric-limit) { display: block; color: var(--muted); }
 .compare.stacked th { width: 28%; }
 .compare.stacked :is(th, td) { padding-inline: var(--space-2); }
 .compare .compact-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12ch), 1fr)); gap: var(--space-2) var(--space-3); margin: 0; }
@@ -162,6 +162,12 @@
   .study .study-toolbar input[type=search] { width: min(14rem, 70%); }
   .study .equipment-totals { width: max-content; min-width: 100%; }
   .study .equipment-totals :is(th, td) { white-space: nowrap; }
+  .study .equipment-totals th:first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
   .study .equipment-scale { display: none; }
   .study .screen-bar-scale { inline-size: 14px; margin-inline-start: var(--space-1); }
   .study .study-rows td:has(.screen-bar-scale) { white-space: normal; }

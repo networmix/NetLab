@@ -53,7 +53,7 @@ export function parts(answer, requested) {
 export function mount(host, app) {
   let drawn = null, followed = null, width = 0, mapped = null, typing = null;
   const after = ({ tab, variant }) => tab === "growth" && variant && variant !== "all" ? variant : null;
-  const keyOf = state => JSON.stringify([state.record, state.revision, state.question, state.failures, state.seed, state.baseline, state.versus, state.versus_revision, state.answer_question, state.other_question, state.other_variant, state.failed, after(state),
+  const keyOf = state => JSON.stringify([state.record, state.revision, state.question, state.failures, state.seed, state.baseline, state.versus, state.versus_revision, state.answer_question, state.unanswered, state.other_question, state.other_variant, state.failed, after(state),
     ...isRowsTab(state.tab) ? [state.tab, state.variant, ...Object.keys(resetRows).map(name => state[name])] : []]);
   const asked = state => ({ ...state.question ? { question: state.question, failures: state.failures ?? null } : {}, ...state.seed ? { seed_keys: [state.seed] } : {}, ...state.baseline ? { baseline: readKey(state.baseline) } : {}, ...state.failed === "all" ? { sources: most } : {}, ...after(state) ? { pair: { after: readKey(after(state)) } } : {} });
 
@@ -112,8 +112,9 @@ export function mount(host, app) {
     // A record without a plan is a study of its own, whatever else was opened before.
     const { id, kind, revision } = visit.record;
     const target = kind === "plan" ? { plan: id, plan_revision: revision } : { record: id, record_revision: revision };
+    const answerQuestion = state.unanswered ?? state.answer_question;
     const query = { ...asked(state), ...target, use_study_question: true, cost_normalization: "total",
-      ...state.answer_question ? { answer_question: state.answer_question } : {} };
+      ...answerQuestion ? { answer_question: answerQuestion } : {} };
     const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
     async function read(endpoint, body) {

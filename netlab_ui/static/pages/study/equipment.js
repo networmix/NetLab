@@ -20,7 +20,6 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
   const columns = found.variants.map(one => ({
     ...one,
     run: found.runs.find(run => run.row === one.bounds[0]?.row),
-    rate: found.per_rate?.find(each => each.variant_key === one.variant_key)?.total,
   }));
   const inventory = new Map();
   for (const column of columns) for (const item of column.run?.inventory ?? []) {
@@ -51,8 +50,9 @@ export function equipment({ cost, progress, variants }, { shows, choose, downloa
   const total = column => {
     const own = column.run?.total;
     const source = own?.exact ? exactText(own) : "";
-    const perRate = column.rate?.exact ? exactText(column.rate) : "";
-    const basis = column.bounds.length > 1 ? words.at(column.run?.point) : "";
+    const rate = column.run?.per_rate;
+    const perRate = rate?.exact ? [exactText(rate), rate.question, rate.study].filter(Boolean).join(" · ") : "";
+    const basis = column.bounds.length > 1 || perRate && column.runs.used > 1 ? words.at(column.run?.point) : "";
     return element("td", { class: "number", title: [source, perRate, basis].filter(Boolean).join(" · ") },
       own?.approx == null ? "–" : number(own.approx, 12), over(column.runs));
   };

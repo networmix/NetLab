@@ -33,6 +33,7 @@ _Curve = Sequence[Sequence[float]]
 _STEPS = 1000
 _SOURCES = 20
 _NO_PAIR = "Another variant has no value at this point"
+_DIFFERENT_LIMITS = "The shares were counted against different limits."
 _MOST_SOURCES = 1000
 
 
@@ -401,38 +402,43 @@ def _metrics(
         kind = metric_kind(name)
         question = report.get(kind)
         facts = (
-            []
+            {}
             if question is None
-            else [
-                ready[row.row].question_facts.get(question, {})
+            else {
+                row.row: ready[row.row].question_facts.get(question, {})
                 for row in plan
                 if row.row in ready and readings[row.row][name].value is not None
-            ]
+            }
         )
         studies = list(
             dict.fromkeys(
                 subject["study"]
-                for fact in facts
+                for fact in facts.values()
                 if (subject := fact.get("measured_subject")) is not None
             )
         )
         if not studies and _STUDY[kind] in report:
             studies = [report[_STUDY[kind]]]
-        limits = (
+        limits_by_row = (
             {
-                dumps(limit, sort_keys=True): limit
-                for fact in facts
-                for limit in fact.get("measured_limits") or ()
+                row: {
+                    dumps(limit, sort_keys=True): limit
+                    for limit in fact.get("measured_limits") or ()
+                }
+                for row, fact in facts.items()
             }
             if name == "draw_losses.violation_rate"
             else {}
         )
+        scopes = {frozenset(limits) for limits in limits_by_row.values()}
         view = {
             **metric_view(metric),
             "question": question,
             "question_type": kind,
             "studies": studies,
-            "limits": list(limits.values()),
+            "limits": list(next(iter(limits_by_row.values())).values())
+            if len(scopes) == 1
+            else [],
             "share": is_share(metric["metric"]),
             "axis": axis,
             "units": [_unit_text(unit) for unit in metric["units"]],
@@ -447,6 +453,8 @@ def _metrics(
         if view["metric"] == "alpha_star":
             _write_scales(view["variants"], known, ready.values())
         for point in points:
+            if point["row"] in limits_by_row:
+                point["limits"] = list(limits_by_row[point["row"]].values())
             if not point["included"]:
                 point.setdefault("reason", _NO_PAIR)
         by_row = {
@@ -456,10 +464,29 @@ def _metrics(
             used = sum(point["included"] for point in item["points"])
             item["runs"] = runs_view(used, item["planned"])
             effect = item.get("effect")
+            pairs_of_variant = by_variant[_typed(original["variant"])]
+            if limits_by_row:
+                item["limits"] = list(
+                    {
+                        key: limit
+                        for point in item["points"]
+                        if point["included"] or not used
+                        for key, limit in limits_by_row.get(point["row"], {}).items()
+                    }.values()
+                )
+                if effect is not None and any(
+                    before in limits_by_row
+                    and after in limits_by_row
+                    and limits_by_row[before].keys() != limits_by_row[after].keys()
+                    for before, after in pairs_of_variant
+                ):
+                    item.pop("effect")
+                    item["comparison_reason"] = _DIFFERENT_LIMITS
+                    continue
             if effect is not None and effect["normalization"] == "difference":
                 ratio = _effect(
                     view["metric"],
-                    by_variant[_typed(original["variant"])],
+                    pairs_of_variant,
                     by_row,
                     "ratio",
                     None,
@@ -918,6 +945,10 @@ def _other_run(
             second = others[their_points[point]].question_facts.get(their_question)
             if first is None or second is None:
                 continue
+            if metric == "draw_losses.violation_rate" and (
+                first.get("measured_limits") != second.get("measured_limits")
+            ):
+                return _DIFFERENT_LIMITS, []
             changed_samples |= different_samples(first, second)
             reason = demand_difference(first, second)
             if reason:
@@ -1486,9 +1517,18 @@ def variants_view(
         for metric in ("capex", "power")
     }
     if cost_normalization == "total":
+        open_question = question or answer_question or selection.get("question")
+        rate_question = report.get("placement", selection.get("question"))
+        rate_study = report.get("failure_study", selection.get("study"))
         for metric, price in prices.items():
             _price_ratios(price, keys, base)
-            price["per_rate"] = cost_view(
+            if use_study_question and (
+                open_question is None
+                or open_question != rate_question
+                or selection.get("study") != rate_study
+            ):
+                continue
+            normalized = cost_view(
                 study,
                 {
                     **selection,
@@ -1496,8 +1536,18 @@ def variants_view(
                     "cost_normalization": "healthy_delivery",
                 },
                 points,
-                totals_only=True,
-            )["variants"]
+                totals_only=not use_study_question,
+            )
+            price["per_rate"] = normalized["variants"]
+            if use_study_question:
+                by_row = {run["row"]: run["total"] for run in normalized["runs"]}
+                for run in price["runs"]:
+                    if (rate := by_row.get(run["row"])) is not None:
+                        run["per_rate"] = {
+                            **rate,
+                            "question": rate_question,
+                            "study": rate_study,
+                        }
     metrics = _metrics(study, groups, keys, axis, base)
     overview_questions = question_names(ready)
     declared = bool(report.get("metrics"))
@@ -1534,17 +1584,14 @@ def variants_view(
                 )
             )
 
-        declared = any(
-            own(metric) and not metric["metric"].startswith("cost_power.")
-            for metric in metrics
-        )
+        declared = any(own(metric) for metric in metrics)
         metrics = [
             metric
             for metric in metrics
             if own(metric)
-            or metric["metric"].startswith("cost_power.")
             or kind != "max_scale"
             and metric["question_type"] != kind
+            and not metric["metric"].startswith("cost_power.")
         ]
     scope = selection if use_study_question else None
     levels = report.get("bw_levels", ())
