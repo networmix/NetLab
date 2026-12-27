@@ -2332,6 +2332,16 @@ class RunExplorer:
             "too_large": too_large,
         }
 
+    def recorded_study(self) -> dict | None:
+        """Return the definition and settings retained for this recorded study."""
+        assert self._run._record is not None
+        study = self._run._record.get("study")
+        return (
+            None
+            if study is None
+            else {key: study[key] for key in ("settings", "definition") if key in study}
+        )
+
     def record_status(self) -> dict:
         """Return the record notice without opening its topology."""
         from ._screen_data import record_notice

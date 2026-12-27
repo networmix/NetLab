@@ -8,6 +8,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from itertools import product
 from json import dumps
+from math import prod
 from pathlib import Path
 from typing import Any, Never, cast
 
@@ -937,6 +938,19 @@ def read_study_file(
 
     source_settings = _report_record(cast(StudyReport, settings))
     sha = _digest(data)
+    definition = {
+        "rows": prod(map(len, axes.values())),
+        "axes": [
+            [
+                name,
+                _expansion(
+                    [(value, assignments) for value, assignments, _ in axis], []
+                ),
+            ]
+            for name, axis in axes.items()
+        ],
+        "vars": {name: _expansion(value, []) for name, value in defaults.items()},
+    }
 
     def rows() -> Iterator[ModelJob]:
         for number, choices in enumerate(product(*axes.values()), 1):
@@ -991,6 +1005,7 @@ def read_study_file(
                     "path": str(path),
                     "sha256": sha,
                     "settings": deepcopy(source_settings),
+                    "definition": definition,
                     "coordinates": dict(coordinates),
                     "expansion": _expansion(start, entries),
                 },

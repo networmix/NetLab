@@ -252,7 +252,7 @@ def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
     """The model of a draft and the question that follows one failure of it over time."""
     from netlab import failure_over_time
 
-    _, prepared = study_rows(job, inputs, text)
+    jobs, prepared = study_rows(job, inputs, text)
     declared, row = prepared["rows"], 0
     if declared is not None:
         names = [one["name"] for one in declared]
@@ -262,7 +262,7 @@ def _proposal(text: bytes, job: Any, inputs: Any, options: dict) -> tuple:
     limits = {name: options[name] for name in ("build_timeout", "built")}
     model, _ = _draft(job, inputs, text, row, **limits)
     found = failure_over_time(model, options["question"], options["causes"])
-    return model, found, declared is not None
+    return model, found, None if jobs is None else jobs[row]._study
 
 
 def _place(section: str, address: str, field: str | None) -> list[str]:
@@ -272,13 +272,36 @@ def _place(section: str, address: str, field: str | None) -> list[str]:
     return [section, *inner, name, *(field.split(".") if field else ())]
 
 
+def _recorded_changes(model: Any, study: dict | None, options: dict) -> dict:
+    from netlab_model import build_model, read_document
+
+    from ._changes import model_changes, study_changes
+
+    compared = (
+        {"_study_changes": study_changes(options["recorded_study"], study)}
+        if "recorded_study" in options
+        else {}
+    )
+    if "recorded_model" not in options:
+        return compared
+    before = build_model(
+        read_document(options["recorded_model"], name="<recorded model>")
+    )
+    return {
+        **compared,
+        "_effective_changes": model_changes(
+            before, model, omit_additions=frozenset({"questions", "failures"})
+        ),
+    }
+
+
 def _check_over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
     """Let the simulator refuse the question that a draft would get."""
     from netlab import check_failure_over_time
 
-    model, found, _ = _proposal(text, job, inputs, options)
+    model, found, study = _proposal(text, job, inputs, options)
     check_failure_over_time(model, found)
-    return {"question": found.question}
+    return {"question": found.question, **_recorded_changes(model, study, options)}
 
 
 def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
@@ -287,7 +310,7 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
 
     from ._changes import _plain
 
-    _, found, study = _proposal(text, job, inputs, options)
+    model, found, study = _proposal(text, job, inputs, options)
     parts = (one.path.split(".", 1) + [one.label] for one in fields())
     known = {part[1]: (part[0], part[-1]) for part in parts if len(part) == 3}
     # Most nodes have the same times, so each value is told once with what has it.
@@ -296,7 +319,8 @@ def _over_time(text: bytes, job: Any, inputs: Any, options: dict) -> dict:
         key = one.field, one.value, one.unit, one.stated, one.required
         times.setdefault(key, []).append(one.target)
     return {
-        "study": study,
+        **_recorded_changes(model, study, options),
+        "study": study is not None,
         "question": found.question,
         "exists": found.exists,
         "changes": [

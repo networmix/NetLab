@@ -612,6 +612,10 @@ def check_failure_over_time(model: Model, proposal: TimeQuestion) -> None:
     a required SPF delay is blank. A refusal is raised as
     `netlab_model.Refused`. The actual run reports whether forwarding settled
     within the horizon.
+
+    The check uses the effective model supplied by the caller. Comparing it with
+    a published answer requires that record's input revisions and the source
+    bytes and input revisions chosen for the proposed run.
     """
     from netlab_model import Refusal, Refused, ask, build_model, model_document
 

@@ -6,7 +6,7 @@ from collections import deque
 from collections.abc import Callable, Iterable
 from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from difflib import unified_diff
@@ -90,6 +90,27 @@ def _check_record_revision(
             code=code,
             status=409,
         )
+
+
+def _input_diff(recorded: str, current: str, basis: str) -> str:
+    return "".join(
+        line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+        for line in unified_diff(
+            recorded.splitlines(keepends=True),
+            current.splitlines(keepends=True),
+            fromfile="Recorded",
+            tofile=basis,
+        )
+    )
+
+
+def _recorded_input_versions(facts: Iterable[dict]) -> dict[Path, set[str]]:
+    versions: dict[Path, set[str]] = {}
+    for fact in facts:
+        if fact["sha256"] is not None:
+            path = Path(normpath(fact["path"]))
+            versions.setdefault(path, set()).add(fact["sha256"])
+    return versions
 
 
 def _record_lookup_problem(
@@ -851,13 +872,19 @@ class Workspace:
         case_check: Callable[[], object] | None = None,
         abandoned: Callable[[], bool] | None = None,
         remember_open: bool = False,
+        held: Event | None = None,
     ):
         """Give the reader of one record, checked before and after its use."""
         from ._inspection import RunReader
 
-        with self._reading(
-            cancellation, wait_for_case=case_check is not None, abandoned=abandoned
-        ) as stop:
+        reader = (
+            self._reading(
+                cancellation, wait_for_case=case_check is not None, abandoned=abandoned
+            )
+            if held is None
+            else nullcontext(held)
+        )
+        with reader as stop:
             with self._changed:
                 if case_check is not None:
                     case_check()
@@ -1789,6 +1816,61 @@ class Workspace:
         return None
 
     @staticmethod
+    def _launch_input_path(project: ProjectFiles, record: Path, location: str) -> Path:
+        written = Path(location)
+        if written.is_absolute():
+            return Path(normpath(written))
+        candidates = dict.fromkeys(
+            Path(normpath(folder / written)) for folder in (project.path, record.parent)
+        )
+        found = []
+        for path in candidates:
+            if not path.is_relative_to(project.path) or path == project.path:
+                continue
+            try:
+                if project.kind(path.relative_to(project.path).parts) != "folder":
+                    found.append(path)
+            except (WorkspaceError, OSError):
+                pass
+        if len(found) > 1:
+            names = ", ".join(
+                path.relative_to(project.path).as_posix() for path in found
+            )
+            raise WorkspaceError(
+                f"The recorded input {location!r} matches more than one file: {names}.",
+                code="ambiguous_input",
+            )
+        return found[0] if found else Path(normpath(project.path / written))
+
+    def _launch_source(
+        self, project: ProjectFiles, record: Path, location: str
+    ) -> dict:
+        name = Path(location).name
+        try:
+            path = self._launch_input_path(project, record, location)
+            if not path.is_relative_to(project.path):
+                return {
+                    "id": None,
+                    "problem": f"The record points to another folder for {name}.",
+                }
+            relative = path.relative_to(project.path).parts
+            if relative:
+                kind = project.kind(relative)
+                if kind in {"model", "recipe"}:
+                    entry = _Entry(relative, kind)
+                    if self._single is None or entry in self._entry_ids:
+                        return {
+                            "id": self._entry_view(entry)["id"],
+                            "name": "/".join(relative),
+                        }
+        except WorkspaceError as error:
+            if error.code == "ambiguous_input":
+                return {"id": None, "problem": str(error)}
+        except OSError:
+            pass
+        return {"id": None, "name": name}
+
+    @staticmethod
     def _record_notice_view(project: ProjectFiles, notice: dict) -> dict:
         """Only offer links to models and recipes in the open project."""
 
@@ -1866,8 +1948,10 @@ class Workspace:
             path = reply["source"].pop("path")
             with self._changed:
                 check_current()
-                reply["source"]["id"] = (
-                    None if path is None else self._study_source_id(project, path)
+                reply["source"].update(
+                    {"id": None}
+                    if path is None
+                    else self._launch_source(project, artifact.path, path)
                 )
         if view in {"record_status", "failures"} and reply["notice"] is not None:
             with self._changed:
@@ -1911,28 +1995,9 @@ class Workspace:
                 "revision": plan["sha256"],
                 "changes": self._input_changes(project, artifact, plan["input_files"]),
             }
-        with self._run_reader(project, entry.relative, artifact.parent) as (
-            session,
-            stop,
-        ):
-            summary = session.summary
-            revision = summary["content_sha256"]
-            _check_record_revision(expected, revision)
-            identity = summary["identity"]
-            source = summary["source"]
-            facts = ([source] if source else []) + identity["inputs"]
-            model = identity["model"]
-            embedded = None
-            if model is not None and any(fact["sha256"] == model for fact in facts):
-                embedded = session.reader.case(
-                    {
-                        "view": "recorded_input_text",
-                        "sha256": model,
-                        "limit": _COMPARE_INPUT_BYTES,
-                        "metadata": compare is None,
-                    },
-                    cancel=stop.is_set,
-                )
+        revision, facts, model, embedded, _ = self._record_input_source(
+            project, artifact, expected, with_text=compare is not None
+        )
 
         def versions() -> dict:
             return {
@@ -1964,18 +2029,177 @@ class Workspace:
         assert embedded is not None and embedded["text"] is not None
         return {
             **reply,
-            "diff": "".join(
-                line
-                if line.endswith("\n")
-                else line + "\n\\ No newline at end of file\n"
-                for line in unified_diff(
-                    embedded["text"].splitlines(keepends=True),
-                    current.decode("utf-8").splitlines(keepends=True),
-                    fromfile="Recorded",
-                    tofile="On disk",
-                )
-            ),
+            "diff": _input_diff(embedded["text"], current.decode("utf-8"), "On disk"),
         }
+
+    def _record_input_source(
+        self,
+        project: ProjectFiles,
+        artifact: Artifact,
+        expected: str | None,
+        *,
+        with_text: bool,
+        held: Event | None = None,
+        effective: bool = False,
+    ) -> tuple[str, list[dict], str | None, dict | None, dict | None]:
+        with self._run_reader(
+            project, artifact.relative, artifact.parent, held=held
+        ) as (
+            session,
+            stop,
+        ):
+            summary = session.summary
+            revision = summary["content_sha256"]
+            _check_record_revision(expected, revision)
+            identity = summary["identity"]
+            source = summary["source"]
+            facts = ([source] if source else []) + identity["inputs"]
+            model = identity["model"]
+            embedded = None
+            if model is not None and (
+                effective or any(fact["sha256"] == model for fact in facts)
+            ):
+                embedded = session.reader.case(
+                    {
+                        "view": "recorded_input_text",
+                        "sha256": model,
+                        "limit": MAX_SOURCE if effective else _COMPARE_INPUT_BYTES,
+                        "metadata": not with_text,
+                    },
+                    cancel=stop.is_set,
+                )
+            study = (
+                session.reader.case({"view": "recorded_study"}, cancel=stop.is_set)
+                if effective and source is not None and source["kind"] == "study"
+                else None
+            )
+        return revision, facts, model, embedded, study
+
+    def _draft_input_changes(
+        self,
+        project: ProjectFiles,
+        primary: Path,
+        data: bytes,
+        inputs: dict[Path, str],
+        facts: list[dict],
+        effective: dict | None,
+        embedded: dict | None,
+        study: dict | None,
+    ) -> list[dict]:
+        """Compare a checked draft's source bytes and pinned inputs to its answer."""
+        recorded: dict[Path, set[str]] = {}
+        for path, versions in _recorded_input_versions(facts).items():
+            recorded.setdefault(project.path / path, set()).update(versions)
+
+        primary_digest = digest(data)
+        current = inputs | {primary: primary_digest}
+        changes = []
+        for path in dict.fromkeys((*recorded, *current)):
+            previous = recorded.get(path, set())
+            version = f"sha256:{current[path]}" if path in current else None
+            fields = effective if path == primary else None
+            batch = study if path == primary and previous != {version} else None
+            if batch is None and (
+                (fields is not None and not fields["total"])
+                or (fields is None and previous == {version})
+            ):
+                continue
+            name = (
+                path.relative_to(project.path).as_posix()
+                if path.is_relative_to(project.path)
+                else path.name
+            )
+            basis = (
+                "Draft"
+                if path == primary and primary_digest != inputs[primary]
+                else "On disk"
+            )
+            if version is None:
+                basis = "For this run"
+            change = {
+                "name": name,
+                "recorded": sorted(previous),
+                "current": version,
+                "basis": basis,
+            }
+            if batch is not None:
+                change["study"] = batch
+            if fields is not None and fields["total"]:
+                change["fields"] = fields
+            elif fields is None and path == primary:
+                if embedded is not None and embedded["too_large"]:
+                    change["comparison_too_large"] = True
+                else:
+                    change["comparison_unavailable"] = True
+            changes.append(change)
+        return changes
+
+    def _record_auxiliary(
+        self, project: ProjectFiles, primary: Path, facts: Iterable[dict], request: dict
+    ) -> tuple[
+        list[tuple[_Entry, str | None]],
+        list[tuple[_Entry, str | None]],
+        list[tuple[_Entry, str | None]],
+    ]:
+        """Recover the ordered input selections of an answer in this project."""
+        selected: dict[str, list[tuple[_Entry, str | None]]] = {
+            role: [] for role in _AUXILIARY_ROLES
+        }
+        missing = []
+        with self._changed:
+            for fact in facts:
+                path = Path(normpath(project.path / fact["path"]))
+                role = {"library": "libraries", "results": "results"}.get(
+                    fact["kind"], "inputs"
+                )
+                if path == primary and role == "inputs":
+                    continue
+                if not path.is_relative_to(project.path):
+                    missing.append(path.name)
+                    continue
+                relative = path.relative_to(project.path).parts
+                names = {"model", "recipe", "input"} if role == "inputs" else {"model"}
+                kind = file_kind(path.name)
+                if kind not in names:
+                    missing.append("/".join(relative))
+                    continue
+                assert kind is not None
+                entry = _Entry(relative, kind)
+                if self._single is not None and (
+                    role != "inputs" or entry not in self._entry_ids
+                ):
+                    missing.append("/".join(relative))
+                    continue
+                try:
+                    available = project.kind(relative) == kind
+                except (WorkspaceError, OSError):
+                    available = False
+                if not available:
+                    missing.append("/".join(relative))
+                    continue
+                self._entry_view(entry)
+                choice = (entry, None)
+                if role == "results" or choice not in selected[role]:
+                    selected[role].append(choice)
+            supplied = self._auxiliary(request) if _AUXILIARY & request.keys() else None
+        if missing:
+            names = ", ".join(dict.fromkeys(missing))
+            raise WorkspaceError(
+                f"Connect the recorded inputs to this project before continuing: {names}.",
+                code="missing_input",
+            )
+        if supplied is not None:
+            for role, pinned in zip(_AUXILIARY_ROLES, supplied, strict=True):
+                if role not in request:
+                    continue
+                if [entry for entry, _ in pinned] != [
+                    entry for entry, _ in selected[role]
+                ]:
+                    raise WorkspaceError(
+                        f"The selected {role} differ from those of the recorded calculation."
+                    )
+                selected[role] = pinned
+        return selected["inputs"], selected["libraries"], selected["results"]
 
     def _input_changes(
         self,
@@ -1987,11 +2211,7 @@ class Workspace:
         embedded: dict | None = None,
     ) -> list[dict]:
         """Bind the recorded paths to readable inputs of this project."""
-        groups: dict[Path, set[str]] = {}
-        for fact in facts:
-            if fact["sha256"] is not None:
-                path = Path(normpath(fact["path"]))
-                groups.setdefault(path, set()).add(fact["sha256"])
+        groups = _recorded_input_versions(facts)
         entries = []
         with self._changed:
             self._check_artifact(project, record)
@@ -2241,7 +2461,7 @@ class Workspace:
 
     def _selected_revisions(
         self, values: object, *kinds: str
-    ) -> list[tuple[_Entry, str]]:
+    ) -> list[tuple[_Entry, str | None]]:
         selections = []
         for value in _items(values, MAX_INPUTS):
             item = _body(value, {"id", "revision"})
@@ -2250,7 +2470,7 @@ class Workspace:
             )
         return selections
 
-    def _auxiliary(self, request: dict) -> tuple[list[tuple[_Entry, str]], ...]:
+    def _auxiliary(self, request: dict) -> tuple[list[tuple[_Entry, str | None]], ...]:
         if self._single is not None and (
             request.get("libraries") or request.get("results")
         ):
@@ -2258,7 +2478,9 @@ class Workspace:
                 "Open the project folder to choose libraries and external results."
             )
         return (
-            self._selected_revisions(request.get("inputs", []), "model", "input"),
+            self._selected_revisions(
+                request.get("inputs", []), "model", "input", "recipe"
+            ),
             self._selected_revisions(request.get("libraries", []), "model"),
             self._selected_revisions(request.get("results", []), "model"),
         )
@@ -2325,13 +2547,14 @@ class Workspace:
         project: ProjectFiles,
         *,
         cancel: Event | None = None,
+        recorded: tuple[list[tuple[_Entry, str | None]], ...] | None = None,
     ):
         from netlab import ModelJob
 
         with self._changed:
             if project is not self._project:
                 raise _unknown("project")
-            auxiliary = self._auxiliary(request)
+            auxiliary = self._auxiliary(request) if recorded is None else recorded
         steps, libraries, results = auxiliary
         primary = project.path.joinpath(*entry.relative)
         job = ModelJob(
@@ -2370,7 +2593,7 @@ class Workspace:
         """Read a draft with its selected inputs, for the preview and for its pages."""
         request = _body(body, _DRAFT | required, _AUXILIARY | options)
         data = _source_bytes(request["text"])
-        choices = _options(request, required | options)
+        choices = _options(request, (required | options) - {"record"})
         if "row" in choices:
             _index(choices["row"])
         values: tuple = ({**choices, **self._draft_limits()},)
@@ -2378,7 +2601,55 @@ class Workspace:
             with self._changed:
                 project = self._project
                 entry = self._entry(request["id"], "model", "recipe")
-            job, inputs, _ = self._editor_job(request, entry, project, cancel=stop)
+                primary = project.path.joinpath(*entry.relative)
+                reference = request.get("record")
+                artifact = None
+                if reference is not None:
+                    record = self._entry(reference["id"], "run")
+                    artifact = self._artifact(project, record.relative)
+            recorded = None
+            facts = None
+            embedded = None
+            if artifact is not None and reference is not None:
+                sources = self._record_input_source(
+                    project,
+                    artifact,
+                    reference["revision"],
+                    with_text=True,
+                    held=stop,
+                    effective=True,
+                )
+                facts = [
+                    {
+                        **fact,
+                        "path": str(
+                            self._launch_input_path(
+                                project, artifact.path, fact["path"]
+                            )
+                        ),
+                    }
+                    for fact in sources[1]
+                ]
+                if facts and facts[0]["kind"] in {"model", "study", "recipe"}:
+                    origin = Path(facts[0]["path"])
+                    if not origin.is_relative_to(project.path):
+                        raise WorkspaceError(
+                            f"The record points to another folder for {origin.name}.",
+                            code="missing_input",
+                        )
+                    if origin != primary:
+                        raise WorkspaceError(
+                            f"The record points to {origin.relative_to(project.path)}.",
+                            code="wrong_input",
+                        )
+                recorded = self._record_auxiliary(project, primary, facts, request)
+                embedded = sources[3]
+                values[0]["recorded_study"] = sources[4]
+                if embedded is not None and embedded["text"] is not None:
+                    values[0]["recorded_model"] = embedded["text"]
+            job, inputs, auxiliary = self._editor_job(
+                request, entry, project, cancel=stop, recorded=recorded
+            )
             with self._changed:
                 _check_cancelled(stop)
                 if (
@@ -2393,7 +2664,7 @@ class Workspace:
                 job,
                 inputs,
                 *values,
-                source=project.path.joinpath(*entry.relative),
+                source=primary,
                 closing=self._closing,
                 cancel=stop,
                 seconds=self._draft_seconds + 5 if seconds is None else seconds,
@@ -2406,6 +2677,33 @@ class Workspace:
                     or self._entries.get(request["id"]) != entry
                 ):
                     raise _unknown("file")
+                if artifact is not None and facts is not None:
+                    self._check_artifact(project, artifact, run=True)
+                    result["input_changes"] = self._draft_input_changes(
+                        project,
+                        primary,
+                        data,
+                        inputs,
+                        facts,
+                        result.pop("_effective_changes", None),
+                        embedded,
+                        result.pop("_study_changes", None),
+                    )
+                    result["read"] = {
+                        role: [
+                            {
+                                "id": self._entry_ids[item],
+                                "revision": self._revision(
+                                    item.relative,
+                                    inputs[project.path.joinpath(*item.relative)],
+                                ),
+                            }
+                            for item, _ in selection
+                        ]
+                        for role, selection in zip(
+                            _AUXILIARY_ROLES, auxiliary, strict=True
+                        )
+                    }
             return result
 
     def preview_drawing(self, body: object, *, inspection: object = None) -> dict:
@@ -2587,10 +2885,13 @@ class Workspace:
             _text(body.get("question"))
             _text(body.get("name"))
             _items(body.get("causes"), MAX_CAUSES)
+            if "record" in body:
+                reference = _body(body["record"], {"id", "revision"})
+                _text(reference["revision"], limit=128)
         return self._inspect_draft(
             body,
             operation,
-            frozenset(),
+            frozenset({"record"}),
             frozenset({"question", "causes", "name"}),
             inspection=inspection,
             **limits,

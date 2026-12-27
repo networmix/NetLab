@@ -2,9 +2,9 @@
 // the question is and what it needs. Nothing is written before the person has seen it.
 import { button, dialog, element, field, form, input } from "../../frame/controls.js";
 import { addedLines } from "../../editing/draft.js";
-import { inputsOf } from "../model/inputs.js";
 import { amount } from "../model/parts.js";
 import { time } from "../../metrics/values.js";
+import { launchInputVersions } from "../../frame/record.js";
 import { createSeen } from "../../frame/seen.js";
 import { createProposal, readings } from "./proposal.js";
 import { text } from "./text.js";
@@ -31,8 +31,8 @@ function preview({ answer, next }, unsaved) {
 
 /** Opens the model of the record. Resolves to false when the person keeps another draft or there is no such file. */
 async function openModel(app, source, visit) {
-  const { draft, files } = app, file = files.project.inventory.find(one => one.id === source.id);
-  if (!file) { app.say(words.noFile); return false; }
+  const { draft, files } = app, file = files.project.inventory.find(one => one.id === source.id) ?? (source.id && source.name ? source : null);
+  if (!file) { app.say(source.problem ?? (source.name ? words.connect(source.name) : words.noFile)); return false; }
   if (draft.changed && draft.file === file.name) return true;
   if (draft.changed) { app.say(words.other(draft.file ?? words.untitled), button(words.model, () => app.open("model", draft.file ? { file: draft.file } : {}))); return false; }
   // The file may have changed since it was read.
@@ -72,8 +72,10 @@ export async function simulate(app, { ask, source, still }, title, visit) {
   const { draft } = app, { id, file, text: before, saved: disk } = draft, unsaved = before !== disk;
   let body, first;
   try {
-    body = { id, revision: draft.revision, text: before, ...await visit(inputsOf(app, before, id, visit)), name: source.row, ...ask };
-    first = await visit.request("/preview/over-time", body);
+    const request = { id, revision: draft.revision, text: before, name: source.row, ...ask };
+    const record = { id: visit.record.id, revision: visit.record.revision };
+    first = await visit.request("/preview/over-time", { ...request, record });
+    body = { ...request, ...first.read };
   } catch (error) {
     if (error.name === "AbortError") throw error;
     app.say(error.message, button(words.model, () => app.open("model", { file })));
@@ -86,7 +88,7 @@ export async function simulate(app, { ask, source, still }, title, visit) {
   const proposal = createProposal({ body, first, disk, request: app.request, place: () => over.signal, holds: () => ({ ...model(draft), still: still(), values: boxes.map(box => box.value) }), onChange, onReady: () => sheet.querySelector("form").update() });
   const fill = () => proposal.fill(boxes.map(box => amount(box.value)));
   const again = () => { sheet.close(); return simulate(app, { ask, source, still }, title, visit).catch(error => { if (error.name !== "AbortError") app.say(error.message); }); };
-  const sheet = dialog(title, form("simulate", [...first.required.map((one, i) => field(words.required(one.label, one.target), boxes[i], words.unknown, element("span", {}, one.unit))), shown, status],
+  const sheet = dialog(title, form("simulate", [launchInputVersions(first.input_changes), ...first.required.map((one, i) => field(words.required(one.label, one.target), boxes[i], words.unknown, element("span", {}, one.unit))), shown, status],
     words.run, [button(words.cancel, leave)], async () => {
       sending = true;
       const refused = await proposal.act(mine => agree(app, mine, { row: source.row, done: () => sheet.close() }))();
