@@ -1156,6 +1156,8 @@ def record_with_cables(page: Page, record: str) -> None:
         page.goto(f"{address}#/case?record={record}&question=duct-cut&case=1")
         expect(page.get_by_role("heading", name="duct fails")).to_be_visible()
         expect(page.locator(".map-room .wire.failed")).to_have_count(2)
+        parts = page.get_by_role("navigation", name="Parts of the case")
+        link(parts, "Loss").click()
         # The record of a placement has no paths, and the map marks the ends.
         demand.click()
         expect(page).to_have_url(re.compile("demand=sync"))
@@ -2290,6 +2292,8 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
                 expect(drawing.locator(".chosen")).to_have_count(0)
                 case.get_by_role("link", name="a – b", exact=True).click()
                 expect(drawing.locator(".wire.chosen.failed")).to_have_count(1)
+                # On a phone the map stands above the list. It shows the cross itself.
+                case.locator(".map-room .canvas").scroll_into_view_if_needed()
                 expect(cross).to_be_in_viewport()
                 assert drawing.evaluate(apart), f"{name}: nodes cover each other"
                 fits(page)
@@ -2301,8 +2305,13 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
             expect(case.locator("svg.drawing .chosen")).to_have_count(0)
             cross = case.locator("svg.drawing .broken")
             for closer in (False, True):
-                if closer:
+                if closer and width < 600:
+                    # The buttons stand below a low map and cover nothing of it.
                     case.get_by_role("button", name="Zoom in", exact=True).click()
+                elif closer:
+                    # The button keeps the middle of the map, the wheel this point.
+                    cross.hover()
+                    page.mouse.wheel(0, -200)
                 cross.scroll_into_view_if_needed()
                 expect(cross).to_be_in_viewport(ratio=1)
                 box = cross.bounding_box()
@@ -2410,7 +2419,7 @@ questions:
             node.get_by_role("button").click()
             expect(page).to_have_url(re.compile(r"node=hub(/|%2F)pop"))
             fits(page)
-            page.goto(f"{address}&question=timed&run=0&at=3&tab=nodes")
+            page.goto(f"{address}&question=timed&run=0&at=3&tab=fib")
             updates = table(page, "FIB updates")
             expect(updates).to_contain_text("Austin: hub/pop[2]")
             expect(updates.locator("tbody td:last-child").first).to_have_text(
@@ -2418,6 +2427,106 @@ questions:
             )
             fits(page)
     print("PASS a case names the city where a node stands", flush=True)
+
+
+def check_case_arrangement(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    """An event shows its loss over time and the map together, with the lists below."""
+    project = root / "case-arrangement"
+    project.mkdir()
+    source = project / "square.yaml"
+    source.write_text(
+        """\
+units: {rate: Gb/s, time: s, resolution: 1}
+physical:
+  west: {attrs: {lat: 47.6, lon: -122.3}}
+  north: {attrs: {lat: 41.9, lon: -87.6}}
+  south: {attrs: {lat: 32.8, lon: -96.8}}
+  east: {attrs: {lat: 40.7, lon: -74.0}}
+network:
+  nodes: {a: {location: west}, b: {location: north}, c: {location: south}, d: {location: east}}
+  links:
+    ab: {ends: [a, b], capacity: 10}
+    bd: {ends: [b, d], capacity: 10}
+    ac: {ends: [a, c], capacity: 10, metric: 5}
+    cd: {ends: [c, d], capacity: 10}
+rules: [{nodes: '**', set: {detection_time: 1, fib_update_time: 1}}]
+domains:
+  all: {nodes: '**', spf_delay: 2, forwarding: {routing: shortest_paths, admission: none}}
+demands: {load: {source: a, destination: d, rate: 1}}
+failures: {cut: {links: ab}}
+questions:
+  timed:
+    type: loss_over_time
+    demands: load
+    horizon: 60
+    outages: [{failures: cut, start: 10, end: 40}]
+""",
+        encoding="utf-8",
+    )
+    readings = TimeSelection(delivery=True, loads=True, recovery=True)
+    job = ModelJob(
+        "square", source, project / "square.run.json", workers=1, time_outputs=readings
+    )
+    result = run_jobs((job,))
+    assert result["square"].status == "completed", result["square"].reason
+
+    def box(part: Locator) -> tuple[float, float, float, float]:
+        found = part.bounding_box()
+        assert found is not None
+        return (
+            found["x"],
+            found["y"],
+            found["x"] + found["width"],
+            found["y"] + found["height"],
+        )
+
+    for width in WIDTHS:
+        with workspace(
+            browser, entrypoint, root / f"case-arrangement-{width}", project
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            case = page.locator("section.page.case:not([hidden])")
+            screen(page, "case?record=square.run.json&question=timed&run=0&event=10")
+            title = case.get_by_role("heading", level=1)
+            expect(title).to_have_text("a – b fails")
+            events = case.get_by_role("navigation", name="The whole run")
+            expect(events).to_contain_text("1 of 2 events")
+            parts = case.get_by_role("navigation", name="Parts of the case")
+            expect(parts.get_by_role("link")).to_have_text(
+                ["Nodes", "Demands", "Path", "FIB", "Loss", "Links"]
+            )
+            # The demand that waited longest is open with the path that it had and has.
+            expect(link(parts, "Path")).to_have_attribute("aria-current", "true")
+            expect(case.get_by_role("heading", name="a → d")).to_be_visible()
+            button(case, "After convergence").click()
+            for kind in ("now", "old"):
+                expect(case.locator(f".map-room .way-{kind} .head").first).to_be_visible()
+            # The event counts from its own start.
+            expect(case.locator(".when output")).to_have_text("4 s")
+            chart, picture = case.locator(".timeline"), case.locator(".map-room .canvas")
+            left, upper, right, lower = box(chart)
+            x, y, _, bottom = box(picture)
+            if width > 1050:
+                assert x > right and y < lower and bottom <= 844
+                assert box(parts)[1] >= lower
+                case.evaluate("page => page.scrollTo(0, page.scrollHeight)")
+                _, y, _, bottom = box(picture)
+                assert y >= 0 and bottom <= 844, "the map leaves with the page"
+            else:
+                assert y >= lower and box(parts)[1] >= bottom
+            fits(page)
+            link(parts, "FIB").click()
+            changes = table(page, "FIB updates")
+            link(changes, "a").first.click()
+            expect(table(page, "Forwarding table")).to_contain_text("was b")
+            page.locator("body").press("ArrowRight")
+            expect(title).to_have_text("a – b recovers")
+            expect(events).to_contain_text("2 of 2 events")
+            expect(link(events, "Next event")).to_have_count(0)
+            fits(page)
+    print("PASS an event shows its time and its map together", flush=True)
 
 
 def check_refresh(browser: Browser | BrowserType, entrypoint: Path, root: Path) -> None:
@@ -2466,6 +2575,7 @@ SECTIONS = {
     "map": check_map,
     "near-links": check_near_links,
     "case-names": check_case_names,
+    "case-arrangement": check_case_arrangement,
     "refresh": check_refresh,
 }
 

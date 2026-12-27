@@ -263,11 +263,13 @@ export function mount(host, app) {
     const going = Boolean(app.running) && known.going === known.key;
     return button(going ? text.simulate.going : text.simulate.run, follow, { disabled: going ? "" : null });
   }
-  function started() {
-    const { key } = known;
+  async function started() {
+    const { key } = known, visit = shown;
     known.going = key;
     known.follow?.replaceWith(known.follow = followButton());
-    app.ended().then(() => { if (known.going === key) { known.going = null; if (known.follow?.isConnected) known.follow.replaceWith(known.follow = followButton()); } });
+    try { await visit(app.ended()); } catch { return; }  // The page shows another failure, or shows this one anew.
+    known.going = null;
+    if (known.follow?.isConnected) known.follow.replaceWith(known.follow = followButton());
   }
   /** Asks for the question over time about this failure, and shows it before anything is written. */
   function follow() {
@@ -525,7 +527,7 @@ export function mount(host, app) {
             ...network.cables.map(one => ({ address: one.id, ends: one.ends, segments: one.segments }))],
         };
         finder = createFinder({ network: known.network, names: known.names, choose: change => move(change.node ? { ...change, tab: nodeTab() } : change), demands: (query, limit) => shown.request("/screens/record", { id: known.id, revision: known.revision, view: "failure_demands", ...asks(app.state), query, limit }) });
-        map = createMap(element("div", {}), { network,
+        map = createMap(element("div", {}), { network, legendBelow: true,
           drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
           const next = { layer: color === null ? "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
           if (Object.entries(next).some(([key, value]) => value !== looks[key])) app.move(next, { replace: true });
@@ -556,5 +558,7 @@ export function mount(host, app) {
     }
 
   }
-  return { show, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
+  /** The failure or the event before this one (-1) or after it (1), for the arrow keys. */
+  const next = by => { const link = scene?.top.querySelectorAll(".head .go")[by < 0 ? 0 : 1]; return link?.href ? readAddress(new URL(link.href).hash) : null; };
+  return { show, beside: next, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
 }
