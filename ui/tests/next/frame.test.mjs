@@ -87,5 +87,5 @@ test("a draft tells whether it has changes that are not saved", async () => {
 test("the page lists its own files only", () => {
   const page = readFileSync(new URL("../../../netlab_ui/static/next/index.html", import.meta.url), "utf8");
   assert.deepEqual([...page.matchAll(/(?:href|src)="([^"]+)"/g)].map(one => one[1]), [
-    "/static/netlab.svg", "/static/next/style/base.css", "/static/next/style/frame.css", "/static/next/main.js"]);
+    "/static/netlab.svg", "/static/next/style/base.css", "/static/next/style/frame.css", "/static/next/map/map.css", "/static/next/main.js"]);
 });

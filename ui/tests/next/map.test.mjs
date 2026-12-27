@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { findPlaces, readCities } from "../../../netlab_ui/static/next/map/cities.js";
-import { onMap, outline, partsOf, project, readLand, sideOf, unproject } from "../../../netlab_ui/static/next/map/geo.js";
+import { arcOf, onMap, outline, partsOf, project, readLand, sideOf, unproject } from "../../../netlab_ui/static/next/map/geo.js";
 
 const tokyo = [35.7, 139.7], oakland = [37.7, -122.4], york = [40.7, -74], london = [51.5, 0], sydney = [-33.9, 151.2];
 const xs = spots => { const side = sideOf(spots); return spots.map(spot => onMap(project(spot)[0], side)); };
@@ -21,10 +21,25 @@ test("a place keeps its coordinates on a map that begins elsewhere", () => {
   assert.ok(Math.abs(lat - 37.7) < 1e-9 && Math.abs(lon + 122.4) < 1e-9);
 });
 
-test("a line takes the shorter way over the side of the map", () => {
-  assert.deepEqual(partsOf([100, 0], [500, 10], 0, 1000), [[100, 0, 500, 10]]);
-  assert.deepEqual(partsOf([100, 0], [900, 20], 0, 1000), [[100, 0, 0, 10], [1000, 10, 900, 20]]);
-  assert.deepEqual(partsOf([900, 20], [100, 0], 0, 1000), [[900, 20, 1000, 10], [0, 10, 100, 0]]);
+test("a line follows the shortest way over the ground", () => {
+  const arc = arcOf(york, london), [, highest] = project([53, 0]);
+  assert.deepEqual([arc[0], arc.at(-1)], [project(york), project(london)]);
+  assert.ok(Math.min(...arc.map(point => point[1])) < highest);  // It passes north of both cities.
+  const equator = arcOf([0, 10], [0, 30]);
+  assert.ok(equator.every(([, y]) => Math.abs(y - 500) < 1e-9));
+  assert.deepEqual(arcOf(york, york), [project(york), project(york)]);
+  assert.ok(arcOf([0, 0], [0, 180]).flat().every(Number.isFinite));
+});
+
+test("a line over the date line goes on from the other side of the map", () => {
+  const arc = arcOf(tokyo, oakland), parts = partsOf(arc, 0);
+  assert.ok(arc.at(-1)[0] > 1000);
+  assert.equal(parts.length, 2);
+  assert.equal(parts[0].at(-1)[0], 1000);
+  assert.deepEqual(parts[1][0], [0, parts[0].at(-1)[1]]);
+  assert.ok(Math.abs(parts[1].at(-1)[0] - project(oakland)[0]) < 1e-9);
+  assert.equal(partsOf(arc, sideOf([tokyo, oakland])).length, 1);
+  assert.deepEqual(partsOf(arcOf(oakland, tokyo), 0).map(part => part[0][0] > part.at(-1)[0]), [true, true]);
 });
 
 test("the outline shows the land in the window, with less detail from afar", () => {

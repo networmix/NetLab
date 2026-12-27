@@ -427,7 +427,28 @@ with `netlab_model.changes`.
 
 ### Map
 
-`map/geo.js` places coordinates in Web Mercator and draws the outline that
-`netlab.views.world_outline` gives. `map/cities.json` has the cities and airports that the
+`map/map.js` draws a network for every page, on a map in Web Mercator or as a diagram:
+
+```js
+const map = createMap(host, { view, layers, onSelect, onOpen, onLayer });
+map.show({ down, loads, nodes, path });
+map.select({ kind: "wire", address: ["up", "a", "b"] });
+```
+
+`view` is the answer of `netlab.views.topology_view`, and every object is named by its
+address there: `{ kind: "node" | "wire" | "physical", address }`. The network is placed
+once. `show` puts a state on top of it, such as a case or a moment of a run, and never
+moves or zooms the drawing; `map/state.js` describes what a state has. A load that the
+state leaves out is drawn as unknown. `select` marks an object, `open` goes into a place or
+a family of nodes, `layer` chooses the coloring, and `diagram` leaves the map. What a
+person does comes back through `onSelect`, `onOpen` and `onLayer`, and the page keeps it in
+its address. `replace` shows another version of the network, and with `edit` a line can be
+pulled from one node to another.
+
+`map/network.js` reads the view into places, cables, nodes and links, which
+`editing/levels.js` groups into what is drawn at once. `map/layers.js` has the colorings:
+a new one is an entry in its list. `map/geo.js` has the projection, the shortest line
+between two places and the outline that `netlab.views.world_outline` gives.
+`map/cities.json` has the cities and airports that the
 search finds. `dev/build_cities.py` makes it, and `ui/cities/LICENSE.txt` names the
 sources.

@@ -31,10 +31,11 @@ BUILT_IN = set(
     """AbortController AbortSignal Array BigInt Boolean CSS CustomEvent Element
     Error Event EventTarget FormData Infinity Int32Array Intl JSON Map Math Number
     Object Promise RangeError ResizeObserver Set String TextDecoderStream
-    TextEncoder TypeError URL URLSearchParams WeakMap Worker WorkerGlobalScope clearInterval
-    clearTimeout crypto decodeURIComponent document encodeURIComponent fetch
+    TextEncoder TypeError URL URLSearchParams WeakMap Worker WorkerGlobalScope
+    cancelAnimationFrame clearInterval clearTimeout crypto decodeURIComponent document encodeURIComponent fetch
     getComputedStyle globalThis history
     innerHeight innerWidth localStorage location navigator parseFloat performance queueMicrotask
+    requestAnimationFrame
     setInterval setTimeout structuredClone window""".split()
 )
 TOKEN = re.compile(
