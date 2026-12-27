@@ -123,7 +123,9 @@ def test_warning_from_build_survives_publication(tmp_path: Path, recipe: bool):
 def _replace_warning(model):
     (warning,) = model.warnings
     result = copy(model)
-    object.__setattr__(result, "warnings", (replace(warning, record="forged"),))
+    object.__setattr__(
+        result, "_unpaired_warnings", (replace(warning, record="forged"),)
+    )
     return result
 
 
@@ -199,7 +201,13 @@ questions: {q: {type: placement, demands: d}}
         for row, values in result["rows"].items()
     }
     assert delivered == {"thin-1": 10, "thin-2": 10, "wide-1": 16, "wide-2": 16}
-    assert all(len(read_run(job.output).warnings) == 1 for job in jobs)
+    for job in jobs:
+        expected = ["unpaired-link-ends"]
+        if delivered[job.row] == 10:
+            expected.append("traffic-exceeds-links")
+        assert [
+            warning["code"] for warning in read_run(job.output).warnings
+        ] == expected
 
 
 @pytest.mark.parametrize("directory", [False, True])
@@ -221,10 +229,14 @@ study: {vars: {cap: [10, 20]}, metrics: [delivered], baseline: {cap: 10}}
     )
     records = sorted(output.rglob("*.run.json"))
     assert len(records) == 2
+    expected_codes = []
     for record in records:
-        (warning,) = read_run(record).warnings
+        warning, *other = read_run(record).warnings
+        assert warning["code"] == "unpaired-link-ends"
+        expected_codes.append([item["code"] for item in other])
         assert warning["place"]["source"] == str(source)
         assert (warning["place"]["line"], warning["place"]["column"]) == (4, 16)
+    assert sorted(expected_codes) == [[], ["traffic-exceeds-links"]]
     assert result.stderr.count(f"Warning: {warning['message']}") == 2
 
 

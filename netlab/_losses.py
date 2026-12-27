@@ -88,11 +88,12 @@ class LossRow:
     element is involved. These are mean rates over a static study and volumes
     over a time run.
 
-    ``weight`` counts the cases in which it takes part in a loss, ``alone_weight``
-    those in which it is alone in some loss, and ``present`` all cases in which it
-    takes part. They read as ``Case.weight`` does. ``present`` is None for a failure
-    if the cause of some case is not recorded, and ``offered`` and ``present`` are
-    None for a reason, which exists only with a loss.
+    ``loss_weight`` counts the cases in which it takes part in a loss,
+    ``alone_weight`` those in which it is alone in some loss, and ``present_weight``
+    all cases in which it takes part. They read as ``Case.weight`` does.
+    ``present_weight`` is None for a failure if the cause of some case is not
+    recorded, and ``offered`` and ``present_weight`` are None for a reason, which
+    exists only with a loss.
 
     For a time run the weights are durations in its time unit. ``worst`` is the
     first case or convergence period with the greatest loss of the row,
@@ -103,9 +104,9 @@ class LossRow:
     lost: Quantity
     alone: Quantity
     offered: Quantity | None
-    weight: Fraction | int
+    loss_weight: Fraction | int
     alone_weight: Fraction | int
-    present: Fraction | int | None
+    present_weight: Fraction | int | None
     worst: Case | TimeWindow
     worst_lost: Quantity
 
@@ -118,6 +119,7 @@ class LossBreakdown:
     has it once. ``no_failure`` is the loss of cases in which nothing failed, and
     ``unknown`` that of cases whose cause is not recorded. Neither has a row by
     element or failure, and a filter by one of these leaves both out of ``lost``.
+    ``loss_weight`` counts the cases with a loss.
 
     ``basis`` says whether weights are chances of ``cases``, counts of ``draws``
     or durations in the run's unit of ``time``. ``unanswered`` covers cases
@@ -132,7 +134,7 @@ class LossBreakdown:
     unanswered: Fraction | int
     offered: Quantity
     lost: Quantity
-    weight: Fraction | int
+    loss_weight: Fraction | int
     no_failure: Quantity
     unknown: Quantity
     rows: tuple[LossRow, ...]

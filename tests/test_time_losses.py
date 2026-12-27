@@ -99,7 +99,7 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
     result = netlab.losses(run, by="failure")
     assert result.basis == "time"
     assert result.attribution == "whole_network"
-    assert (result.total_weight, result.unanswered, result.weight) == (8, 0, 6)
+    assert (result.total_weight, result.unanswered, result.loss_weight) == (8, 0, 6)
     assert result.lost == run.lost == netlab.Quantity(Fraction(48), ("Gb/s", "s"))
     assert result.offered.amount == 64
     assert (result.no_failure.amount, result.unknown.amount) == (0, 0)
@@ -123,7 +123,7 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
     quiet = explorer.time_screen(participant=dumps({"link": "a"}), start="7", end="8")
     assert quiet["lost"]["exact"] == "0/1" and quiet["breakdown"]["rows"] == []
     assert [
-        (row.weight, row.alone_weight, row.present, row.worst_lost.amount)
+        (row.loss_weight, row.alone_weight, row.present_weight, row.worst_lost.amount)
         for row in result.rows
     ] == [
         (4, 2, 4, 16),
@@ -149,7 +149,7 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
         beyond=Fraction(1, 2),
         within=(netlab.Quantity(Fraction(6), "s"), 8),
     )
-    assert (threshold.lost.amount, threshold.weight, threshold.total_weight) == (
+    assert (threshold.lost.amount, threshold.loss_weight, threshold.total_weight) == (
         8,
         1,
         2,

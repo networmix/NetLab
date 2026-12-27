@@ -1042,6 +1042,7 @@ class Workspace:
         body: object,
         *,
         abandoned: Callable[[], bool] | None = None,
+        plan_path: Relative | None = None,
     ) -> dict:
         from netlab.views import check_screen_request
 
@@ -1053,13 +1054,17 @@ class Workspace:
             raise WorkspaceError(str(error)) from error
         while True:
             try:
-                return self._screen_answer(action, request, abandoned)
+                return self._screen_answer(action, request, abandoned, plan_path)
             except _ScreenSelectionChanged:
                 if request.get("snapshot") is not None:
                     raise
 
     def _screen_answer(
-        self, action: str, request: dict, abandoned: Callable[[], bool] | None
+        self,
+        action: str,
+        request: dict,
+        abandoned: Callable[[], bool] | None,
+        plan_path: Relative | None,
     ) -> dict:
         prepare = action == "prepare"
         revision = (
@@ -1070,9 +1075,16 @@ class Workspace:
                 project = self._project
                 job = self._job
                 screen_plan = self._screen_plan
+                if plan_path is not None and (
+                    screen_plan is None or screen_plan["artifact"].relative != plan_path
+                ):
+                    raise WorkspaceError(
+                        "The open study changed", code="conflict", status=409
+                    )
                 previous = self._screen_previous
                 if (
-                    previous is not None
+                    plan_path is None
+                    and previous is not None
                     and request.get("snapshot") == previous.snapshot
                 ):
                     state = previous
@@ -1107,6 +1119,13 @@ class Workspace:
                 # The caller holds _changed, so selection and publication share
                 # the same lock as updates from the job and the record reader.
                 with self._progress:
+                    if plan_path is not None and (
+                        self._screen_plan is None
+                        or self._screen_plan["artifact"].relative != plan_path
+                    ):
+                        raise WorkspaceError(
+                            "The open study changed", code="conflict", status=409
+                        )
                     current = self._collect_screen(
                         project, self._job, self._screen_plan
                     )
@@ -1155,6 +1174,16 @@ class Workspace:
                 self._screen_current = state
             if action == "study":
                 reply["plan"] = state.plan and {"sha256": state.plan}
+            if action == "table" and request.get("include_axes") and "rows" in reply:
+                revisions = {
+                    ref["record_revision"]
+                    for row in reply["rows"]
+                    if (ref := row.get("case_ref")) is not None
+                }
+                reply["case_records"] = {
+                    key: "/".join(state.artifacts[key][0].relative)
+                    for key in revisions & state.artifacts.keys()
+                }
             if reply.get("source") is not None:
                 records = state.summaries.values()
                 if action == "case":
@@ -1571,7 +1600,14 @@ class Workspace:
             )
 
     def screen_table(self, body: object) -> dict:
-        return self._screen_view("table", body)
+        if not isinstance(body, dict) or "plan" not in body:
+            return self._screen_view("table", body)
+        request = body.copy()
+        with self._changed:
+            entry = self._entry(_text(request.pop("plan")))
+            if entry.kind != "plan":
+                raise _unknown("study plan")
+        return self._screen_view("table", request, plan_path=entry.relative)
 
     def _row_label(self, row: _Row) -> str:
         """Name an open run, with its file when another open run has the same name."""
@@ -1913,10 +1949,13 @@ class Workspace:
             return self._write_project_file(project, entry, data, None, parent)
 
     def import_list(self, body: object) -> dict:
-        request = _body(body, {"text"})
+        request = _body(body, {"text"}, {"format"})
         try:
             return inspect(
-                "import_list", _source_bytes(request["text"]), closing=self._closing
+                "import_list",
+                _source_bytes(request["text"]),
+                _text(request.get("format", "text")),
+                closing=self._closing,
             )
         except WorkspaceError as error:
             if error.code == "too_large":

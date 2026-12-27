@@ -251,15 +251,27 @@ def test_static_timed_cut_records_static_and_timed_delivery(tmp_path):
 
         delivery = realization.delivery
         assert delivery is not None
-        for sample, (lo, hi), rate in zip(delivery, intervals, rates, strict=True):
-            assert sample.interval == (
-                Quantity(Fraction(lo), "s"),
-                Quantity(Fraction(hi), "s"),
+        # A row lasts while nothing changes, so it can span several of the intervals.
+        covered = [
+            (sample.interval[0].amount, sample.interval[1].amount)
+            for sample in delivery
+        ]
+        assert covered[0][0] == 0 and covered[-1][1] == 4
+        assert all(
+            end == start
+            for (_, end), (start, _) in zip(covered, covered[1:], strict=False)
+        )
+        for (lo, hi), rate in zip(intervals, rates, strict=True):
+            (sample,) = (
+                sample
+                for sample, (start, end) in zip(delivery, covered, strict=True)
+                if start <= lo and hi <= end
             )
+            assert sample.delivered == Quantity(Fraction(rate), "Gb/s")
+        for sample in delivery:
             assert (sample.demand, sample.expansion) == ("sync", 0)
             assert sample.offered == Quantity(Fraction(80), "Gb/s")
             assert sample.excused == Quantity(Fraction(0), "Gb/s")
-            assert sample.delivered == Quantity(Fraction(rate), "Gb/s")
         assert (
             realization.lost
             == study.worst_loss

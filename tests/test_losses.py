@@ -97,8 +97,14 @@ def test_one_case_with_two_causes_is_divided_by_the_chance_of_each(tmp_path):
             1,
             "Gb/s",
         )
-        assert (found.lost.amount, found.offered.amount, found.weight) == (8, 16, 1)
-        assert [(r.weight, r.alone_weight, r.present) for r in found.rows] == [
+        assert (found.lost.amount, found.offered.amount, found.loss_weight) == (
+            8,
+            16,
+            1,
+        )
+        assert [
+            (r.loss_weight, r.alone_weight, r.present_weight) for r in found.rows
+        ] == [
             (F(3, 4),) * 3,
             (F(1, 4),) * 3,
         ]
@@ -114,7 +120,7 @@ def test_one_case_with_two_causes_is_divided_by_the_chance_of_each(tmp_path):
         assert _rows(losses(study, by="node")) == [("A", 8, 0), ("T", 8, 0)]
         assert _rows(losses(study, by="as")) == [(65000, 8, 0), (65002, 8, 0)]
         (path,) = losses(study, by="reason").rows
-        assert (path.key, path.lost.amount, path.present) == ("path", 8, None)
+        assert (path.key, path.lost.amount, path.present_weight) == ("path", 8, None)
 
 
 def test_senders_that_share_one_flow_leave_the_loss_of_each_unknown():
@@ -131,7 +137,9 @@ def test_elements_that_fail_together_both_have_the_whole_loss():
     found = losses(study, by="element")
     assert found.lost.amount == F(8 + 8 + 16, 4)
     assert _rows(found) == [({"link": "a"}, 6, 2), ({"link": "b"}, 6, 2)]
-    assert [(r.weight, r.alone_weight) for r in found.rows] == [(F(1, 2), F(1, 4))] * 2
+    assert [(r.loss_weight, r.alone_weight) for r in found.rows] == [
+        (F(1, 2), F(1, 4))
+    ] * 2
     assert [r.worst_lost.amount for r in found.rows] == [16, 16]
     # One rule took down both, so it is the only one behind every loss.
     assert [(r.lost, r.alone) for r in losses(study, by="failure").rows] == [
@@ -152,7 +160,7 @@ def test_elements_that_fail_together_both_have_the_whole_loss():
         4,
         [({"link": "a"}, 4, 0), ({"link": "b"}, 4, 0)],
     )
-    assert [r.present for r in deep.rows] == [F(1, 2)] * 2
+    assert [r.present_weight for r in deep.rows] == [F(1, 2)] * 2
 
 
 def test_values_that_never_meet_leave_no_loss():
@@ -167,7 +175,7 @@ def test_values_that_never_meet_leave_no_loss():
         for where in (one, dict(reversed(one.items()))):
             for by in ("demand", "element"):
                 found = losses(study, by=by, where=where)
-                assert (found.lost.amount, found.weight, found.rows) == (0, 0, ())
+                assert (found.lost.amount, found.loss_weight, found.rows) == (0, 0, ())
             # A value that no case has is still named, whatever stands beside it.
             for name in where:
                 with pytest.raises(ValueError, match=f"no case has the {name} 'x'"):
@@ -196,7 +204,7 @@ def test_a_cause_that_is_not_recorded_is_not_no_failure(monkeypatch):
     assert (found.rows, found.lost.amount) == ((), 8)
     assert (found.unknown.amount, found.no_failure.amount) == (8, 0)
     (source,) = losses(study, by="source").rows
-    assert (source.key, source.lost.amount, source.present) == ("A", 8, 1)
+    assert (source.key, source.lost.amount, source.present_weight) == ("A", 8, 1)
 
 
 def test_draws_are_counted_and_study_tables_and_losses_agree(tmp_path):
@@ -207,10 +215,10 @@ def test_draws_are_counted_and_study_tables_and_losses_agree(tmp_path):
     (study,) = record["q"].static_studies
     found = losses(study, by="element")
     assert (found.basis, found.total_weight) == ("draws", 40)
-    assert type(found.weight) is int and 0 < found.weight < 40
+    assert type(found.loss_weight) is int and 0 < found.loss_weight < 40
 
     whole = placement_losses(record, "q").classes[0]
-    assert found.weight == whole.loss_probability.count
+    assert found.loss_weight == whole.loss_probability.count
     assert found.lost.amount / found.offered.amount == whole.lost_volume_ratio
 
     screen = ScreenStudy.from_runs([record])
@@ -234,12 +242,12 @@ def test_draws_are_counted_and_study_tables_and_losses_agree(tmp_path):
     for row in found.rows:
         (part,) = [part for part in parts if part["cause"]["element"] == row.key]
         assert (exact(part["past"]), exact(part["alone"]), exact(part["exposed"])) == (
-            row.weight,
+            row.loss_weight,
             row.alone_weight,
-            row.present,
+            row.present_weight,
         )
         group = groups[part["key"]]
-        assert exact(group["weight"]) == row.present
+        assert exact(group["weight"]) == row.present_weight
         assert exact(group["weight"]) * exact(group["lost"]) / 40 == row.lost.amount
 
 

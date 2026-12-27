@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from ._screen_data import (
 from ._screen_groups import (
     caption,
     cause_label,
+    combination_groups,
     combinations,
 )
 from ._screen_study import (
@@ -42,14 +44,34 @@ from .results import Run
 LoadRun = Callable[[str], Run]
 Loads = Callable[[set[str]], Mapping[str, Object]]
 DemandCase = tuple[Object, Unit, Fraction, list]
-_SUMMARY_LABELS = {
-    "count": "count",
-    "max": "max",
-    "mean": "mean",
-    "weighted_mean": "mean",
-    "mean_per_run": "mean per run",
-    "median": "median",
-}
+_COORDINATE = "coordinate:"
+_FILTER_CHOICES = 20
+_EARLY_COLUMNS = ("case", "row", "delivery", "area", "loss", "p99", "scale")
+
+
+def _run_dimension(key: str) -> bool:
+    return key.startswith(_COORDINATE) or key in {
+        "row",
+        "seed",
+        "variant",
+        "weight_kind",
+    }
+
+
+def _summary_label(aggregate: str, kinds: set[str | None]) -> str | None:
+    basis = {
+        frozenset({"chance"}): "case probabilities",
+        frozenset({"occurrences"}): "draw counts",
+    }.get(frozenset(kinds), "case probabilities or draw counts")
+    return {
+        "count": "count of runs",
+        "sum": f"sum of {basis}",
+        "max": "maximum",
+        "mean": "arithmetic mean across run rows",
+        "weighted_mean": f"weighted mean by {basis}",
+        "mean_per_run": f"mean across runs, weighted within each run by {basis}",
+        "median": "median across rows",
+    }.get(aggregate)
 
 
 def _units_in(rows: Sequence[Object], key: str) -> set[Unit]:
@@ -73,15 +95,20 @@ class Column:
 
     def view(self, rows: Sequence[Object]) -> Object:
         units = _units_in(rows, self.key)
+        if self.key == "p99" or (self.pivot and self.key.startswith("p99:")):
+            reducer = "maximum across cases"
+        elif self.aggregate:
+            kinds = {row.get("weight_kind") for row in rows}
+            reducer = _summary_label(self.aggregate, kinds)
+        else:
+            reducer = None
         return dict(
             key=self.key,
             label=self.label,
             kind=self.kind,
             unit=next(iter(units)) if len(units) == 1 else None,
             aggregate=self.aggregate,
-            summary_label=None
-            if self.aggregate is None
-            else _SUMMARY_LABELS.get(self.aggregate),
+            summary_label=reducer,
             **(
                 {"groupable": False}
                 if self.kind == "dimension" and not self.groupable
@@ -108,10 +135,10 @@ _DIMENSIONS = (
     Column("kind", "Failure"),
     Column("failed", "Error", groupable=False),
     Column("case", "Case", groupable=False),
-    Column("affected", "Affected elements", groupable=False),
+    Column("affected", "Failed elements", groupable=False),
 )
 _FAILURE_GROUP = Column("failure_group", "Failure group")
-_WEIGHT_KIND = Column("weight_kind", "Weight type")
+_WEIGHT_KIND = Column("weight_kind", "Probability or count")
 _WEIGHT = Column("weight", "Weight", "metric", "sum")
 _WEIGHT_COLUMNS = {"weight", "hit"}
 _METRICS = tuple(
@@ -140,9 +167,9 @@ _COLUMNS = {
         Column("demand", "Demand"),
         Column("from", "From"),
         Column("to", "To"),
-        Column("hit", "Draws with loss", "metric", "sum"),
+        Column("hit", "Cases with lost traffic", "metric", "sum"),
         Column("most", "Most lost", "metric", "max"),
-        Column("seen", "Runs with it", "metric", "count"),
+        Column("seen", "Runs", "metric", "count"),
         _WEIGHT,
         *(
             Column(key, label, "metric", "mean_per_run")
@@ -209,7 +236,7 @@ def _parse_filters(
             )
             continue
         key = item.get("key")
-        if key not in fields:
+        if not isinstance(key, str) or key not in fields:
             raise ValueError(f"{key}: unknown table column")
         if "text" not in item or "op" in item:
             if item.get("op") not in (*OPERATORS, "contains") or "value" not in item:
@@ -252,7 +279,14 @@ def _parse_filters(
             )
         else:
             operator, text = op or ("contains", text)
-            if key in {"seed", "case"} and (operator != "contains"):
+            if key.startswith(_COORDINATE):
+                try:
+                    text = json.loads(text)
+                except ValueError:
+                    pass
+                else:
+                    operator = op[0] if op else "eq"
+            elif key in {"seed", "case"} and (operator != "contains"):
                 try:
                     text = int(text)
                 except ValueError as error:
@@ -470,6 +504,12 @@ def _base_rows(
         )
         for key in METRICS:
             base[key] = observation.readings.get(key, unavailable)
+        if table == "demands" and not grouped_failures:
+            groups = combination_groups(
+                observation, tuple(range(len(observation.causes)))
+            )
+            if len(groups) == 1:
+                base["failure_group"] = next(iter(groups))
         if not split:
             yield base
             continue
@@ -489,6 +529,9 @@ def _base_rows(
             group_fields: Object = {}
             if grouped_failures:
                 group_fields = {
+                    "failure_group": next(iter(combination))
+                    if len(combination) == 1
+                    else None,
                     "_failure_groups": {
                         key: cause_label(cause) for key, cause in combination.items()
                     },
@@ -820,18 +863,7 @@ def _aggregate(
     groups: dict[str, list[Object]] = defaultdict(list)
     for row in rows:
         groups[_key([row.get(key) for key in group_by])].append(row)
-    run_dimensions = dimensions - {
-        "demand",
-        "kind",
-        "failure_group",
-        "case",
-        "link",
-        "scope",
-        "from",
-        "to",
-        "item",
-        "link_kind",
-    }
+    run_dimensions = {key for key in dimensions if _run_dimension(key)}
     groups_of_runs: dict[tuple[str, ...], set[str]] = defaultdict(set)
     runs_by_pivot: dict[tuple[str, ...], set[str]] = defaultdict(set)
     rollup = [key for key in group_by if key in run_dimensions]
@@ -1043,6 +1075,39 @@ def _missing_readings(
     ]
 
 
+def _column_has_values(column: Column, rows: Sequence[Object]) -> bool:
+    if column.kind == "metric":
+        return any(
+            isinstance(value := row.get(column.key), Reading)
+            and value.value is not None
+            for row in rows
+        )
+    return any(row.get(column.key) is not None for row in rows)
+
+
+def _axis_fields(
+    coordinates: Mapping[str, Object], counts: Mapping[str, int]
+) -> Object:
+    fields: Object = {}
+    for row, count in counts.items():
+        for key, value in coordinates.get(row, {}).items():
+            field = fields.setdefault(key, {"numeric": True, "choices": {}})
+            field["numeric"] &= type(value) in {int, float}
+            seen = field["choices"]
+            if seen is None:
+                continue
+            choice = seen.setdefault(_key(value), {"value": value, "rows": 0})
+            choice["rows"] += count
+            if len(seen) > _FILTER_CHOICES:
+                field["choices"] = None
+    return {
+        key: {"numeric": field["numeric"], "choices": list(field["choices"].values())}
+        if field["choices"] is not None
+        else {"numeric": field["numeric"]}
+        for key, field in fields.items()
+    }
+
+
 def table_view(
     study: ScreenStudy,
     *,
@@ -1058,16 +1123,22 @@ def table_view(
     limit: int = 50,
     format: str = "json",
     load_ref: Object | None = None,
+    include_axes: bool = False,
     load: LoadRun | None = None,
     loads: Loads | None = None,
 ) -> Object | str:
     """Filter, reduce and then page a table of observations in one snapshot.
 
+    With ``include_axes``, give each study coordinate its own column and include
+    the report's question choices and the total count of missing readings.
     ``loads`` gives ``recorded_loads`` by record revision, so that a table of
     recorded link loads needs no record.
     """
     study.verify(snapshot)
     snapshot = study.snapshot
+    selection, choices = (
+        study.observation_selection(selection) if include_axes else (selection, [])
+    )
     axis = study.axis(selection.get("axis"))
     timed = any(
         observation.ref.timed for _, _, _, observation in study.select(selection, axis)
@@ -1093,12 +1164,14 @@ def table_view(
 
     group_filters = filter_keys(filters) & {"failure_group", "failure_group_alone"}
     grouped_failures = "failure_group" in failure_dimensions or bool(group_filters)
-    if table in {"runs", "cases"}:
+    if table in {"runs", "cases", "demands"}:
         place = 1 + max(
             i for i, item in enumerate(columns) if item.key in {"seed", "kind"}
         )
         columns = (*columns[:place], _FAILURE_GROUP, *columns[place:])
-    if axis is not None and axis != "variant":
+    if include_axes and table == "runs":
+        columns = (*columns, Column("row", "Run"))
+    if not include_axes and axis is not None and axis != "variant":
         columns = tuple(
             Column("variant", axis.replace("_", " ").capitalize())
             if column.key == "variant"
@@ -1117,6 +1190,49 @@ def table_view(
             study, selection, table, split=split, grouped_failures=grouped_failures
         )
     )
+    coordinate_values: dict[str, Object] = {}
+    if include_axes:
+        planned = {
+            name: coordinates
+            for name, _, coordinates, _, _ in study.selected_rows(selection, axis)
+        }
+        names = dict.fromkeys(key for entry in planned.values() for key in entry)
+        coordinate_values = {
+            row: {_COORDINATE + key: value for key, value in entry.items()}
+            for row, entry in planned.items()
+        }
+        repeated = {"lost"}
+        if "seed" in names:
+            repeated.add("seed")
+        variant_axes = set(names) - {"seed"} if axis is None else {axis}
+        if len(variant_axes) == 1 and all(
+            variant_axes <= entry.keys() for entry in planned.values()
+        ):
+            repeated.add("variant")
+        # Keep a separate key even when an axis is named like a metric or a row field.
+        service_names = {
+            column.label.casefold() for column in columns if column.key not in repeated
+        }
+        coordinates = tuple(
+            Column(
+                _COORDINATE + name,
+                f"{name} (axis)" if name.casefold() in service_names else name,
+            )
+            for name in names
+        )
+        # Keep the source case and its readings in view even with many study axes.
+        by_key = {column.key: column for column in columns}
+        columns = (
+            *(by_key[key] for key in _EARLY_COLUMNS if key in by_key),
+            *coordinates,
+            *(
+                column
+                for column in columns
+                if column.key not in repeated | set(_EARLY_COLUMNS)
+            ),
+        )
+        for entry in bases:
+            entry.update(coordinate_values[entry["row"]])
     published_loads = any(row["_has_loads"] for row in bases)
     if load_ref is not None:
         if table != "link_loads" or not isinstance(load_ref, dict):
@@ -1154,7 +1270,10 @@ def table_view(
     elif table == "cost":
         from ._screen_cost import cost_rows
 
-        sources = cost_rows(study, selection)
+        sources = (
+            {**entry, **coordinate_values.get(entry["row"], {})}
+            for entry in cost_rows(study, selection)
+        )
     elif table == "runs" and not grouped_failures:
         sources = _run_rows(bases, study, selection)
     else:
@@ -1173,7 +1292,8 @@ def table_view(
         columns = (*columns[:place], _WEIGHT_KIND, *columns[place:])
     if not any(row.get("failed") for row in raw_rows):
         columns = tuple(column for column in columns if column.key != "failed")
-    available_columns = [column.view(raw_rows) for column in columns]
+    filter_columns = columns
+    available_columns = [column.view(raw_rows) for column in filter_columns]
     filters = _parse_filters(filters, available_columns)
     if not grouped_failures:
         columns = tuple(column for column in columns if column.key != "failure_group")
@@ -1191,12 +1311,16 @@ def table_view(
         if (group_by or pivot is not None) and item.get("key") in metric_columns
     ]
     pre = [item for item in filters if item not in post]
-    kinds = [item for item in pre if filter_keys([item]) == {"weight_kind"}]
-    if kinds:
+    run_filters = [
+        item
+        for item in pre
+        if (keys := filter_keys([item])) and all(map(_run_dimension, keys))
+    ]
+    if run_filters:
         measured_bases = [
             row
             for row in measured_bases
-            if all(_predicate(row, item) for item in kinds)
+            if all(_predicate(row, item) for item in run_filters)
         ]
     selected_runs = len({row["row"] for row in measured_bases})
     rows = [
@@ -1240,11 +1364,21 @@ def table_view(
             else entry
             for entry in rows
         ]
-    query = dict(snapshot=snapshot, selection=selection, table=table, filters=pre)
+    query: Object = dict(
+        snapshot=snapshot, selection=selection, table=table, filters=pre
+    )
+    if include_axes:
+        query["include_axes"] = True
     if load_ref is not None:
         query["load_ref"] = load_ref
     value = value or next(
-        (column.key for column in columns if column.kind == "metric"), None
+        (
+            column.key
+            for column in columns
+            if column.kind == "metric"
+            and (not include_axes or _column_has_values(column, raw_rows))
+        ),
+        None,
     )
     if group_by or pivot is not None:
         rows, columns, matched = _aggregate(
@@ -1271,6 +1405,34 @@ def table_view(
         elif by_key[key].pivot is not None and value in _WEIGHT_COLUMNS:
             rows.sort(key=lambda row: row.get("weight_kinds", {}).get(key, ""))
         rows.sort(key=lambda row: _sort_value(row.get(key))[0])
+    axes: Object = {}
+    if include_axes:
+        counts = (
+            Counter(row["row"] for row in raw_rows)
+            if demand_cases is None
+            else Counter()
+        )
+        if demand_cases is not None:
+            for base, _, _, demands in demand_cases:
+                counts[base["row"]] += len(demands)
+        axes = _axis_fields(coordinate_values, counts)
+        demand_dimensions = {"demand", "from", "to"} if demand_cases else set()
+        selectable = {*demand_dimensions, "failure_group"}
+        available_columns = [
+            {
+                **field,
+                **axes.get(column.key, {}),
+                "available": column.key in selectable
+                or _column_has_values(column, raw_rows),
+            }
+            for column, field in zip(filter_columns, available_columns, strict=True)
+        ]
+        if rows:
+            columns = tuple(
+                column
+                for column in columns
+                if column.key in demand_dimensions or _column_has_values(column, rows)
+            )
     if format == "csv":
         return _csv(rows, columns, raw_rows, value)
     tag = sha256(
@@ -1285,6 +1447,7 @@ def table_view(
                 pivot,
                 value,
                 load_ref,
+                include_axes,
             ]
         ).encode()
     ).hexdigest()
@@ -1348,14 +1511,34 @@ def table_view(
         available_columns=available_columns,
         filters=filters,
         matched=matched_count,
-        missing=missing,
+        missing=missing[:25] if include_axes else missing,
+        **(
+            dict(
+                choices=choices,
+                missing_count=sum(entry.get("cases", 1) for entry in missing),
+                offset=offset,
+                previous=f"{tag}:{max(0, offset - limit)}" if offset else None,
+            )
+            if include_axes
+            else {}
+        ),
         **(
             {"message": "No link loads were recorded for the selected cases."}
             if table == "link_loads" and not available
             else {}
         ),
         available=available,
-        columns=[column.view(rows) for column in columns],
+        columns=[
+            {
+                **column.view(rows),
+                **(
+                    {"numeric": True}
+                    if include_axes and axes.get(column.key, {}).get("numeric")
+                    else {}
+                ),
+            }
+            for column in columns
+        ],
         rows=[_wire(row) for row in page],
         summary=_wire(_summary(matched, source_columns, selected_runs)),
         total=total,

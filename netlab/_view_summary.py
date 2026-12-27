@@ -646,7 +646,9 @@ def _short_plans(study: StaticStudy, offsets: Mapping[int, int]) -> dict:
     case, short = max(rows, key=lambda row: max(map(_plan_gap, row[1])))
     short.sort(key=_plan_gap, reverse=True)
     plan = short[0]
-    planned, asked = _in_order([plan.pair_planned.amount, plan.pair_requested.amount], 6)
+    planned, asked = _in_order(
+        [plan.pair_planned.amount, plan.pair_requested.amount], 6
+    )
     text = (
         f"plan below demand: {plan.demand}, {', '.join(plan.sources)} to "
         f"{plan.destination}, {planned} of {asked} {case.rate_unit} for the pair, "

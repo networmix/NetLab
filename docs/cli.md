@@ -21,7 +21,7 @@ tree with the [development environment](development.md) active.
 tests/data/models/placement_diamond.yaml`. It solves nothing and writes no record. For a
 [study file](study_file.md) it checks every row. If the file has a recipe, it runs the
 build steps, and `--deadline SECONDS` limits their time. Warnings about the model go to
-stderr. So does a warning for each name that a step with `unused: allow` left out in every
+stderr. So does a warning for each name that a step with `unused_names: allow` left out in every
 row, such as a misspelt role in the `platforms` of `equipment`.
 
 With `--json` each row has its `warnings` and its full `topology`, as Python's

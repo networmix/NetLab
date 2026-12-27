@@ -207,7 +207,7 @@ found = losses(study, by="element")
 print(found.lost.amount, found.lost.unit)
 # 37/6 Gb/s
 for row in found.rows:
-    print(row.key, row.lost.amount, row.weight, row.worst_lost.amount)
+    print(row.key, row.lost.amount, row.loss_weight, row.worst_lost.amount)
 # {'physical': 'long'} 3 3/8 8
 # {'physical': 'short'} 3/2 3/8 4
 # {'link': 'ab'} 2/3 1/12 8
@@ -395,6 +395,16 @@ has no record, and a cancelled study no plan. If all rows were already saved, th
 returns as usual.
 
 ## Preview and grant inputs
+
+`netlab.warnings(model)` gives the warnings shown by `netlab check`,
+`netlab run` and the model preview. A saved run exposes them as
+`run.warnings`. Quantity warnings include exact `amount` and `limit`
+strings, the `unit` and the source `place`. A `traffic-exceeds-links`
+warning includes `question` when a declared question selects the demands.
+For `platform-too-small`,
+NetLab reads a platform's TopoGen `attrs.capacity` in the effective model
+rate unit and compares the installed capacity to the sum of attached wire
+capacities, taking the larger direction of each wire.
 
 `preview(job, inputs=files)` checks a job and returns the finished model. It runs the
 recipe but solves nothing and saves nothing. If the job is refused, it raises

@@ -1,2 +1,10 @@
 # Tables {tables}
-A table has the exact numbers of a study. Group and filter its rows, and save what is shown as a CSV file.
+Open a study plan and choose Tables in Results. Choose a question and a table, then use a column heading to sort. Group by one or more study axes, or use an axis as the columns of a pivot.
+
+Filter a column by text or by an operator and a value, for example `>= 23`, `= 7` or `< 15%`. A coordinate can also be matched by its typed value. Use `="7"` for the text 7 and `=7` for the number.
+
+The counts give the source rows that matched, the displayed range after grouping and the missing results. CSV includes every matching row in the same order as the table. Follow a case number to open its published case. Follow a grouped value to see the contributing rows.
+
+The table names the calculation under a grouped heading or an All value. In Demands, Cases with lost traffic sums the weights of demand rows with a loss. A case that loses traffic for two demands contributes its weight twice. The weights are case probabilities or counts from repeated draws. Runs counts the runs that contain a demand in the selected rows.
+
+Stretch p99 is measured within a case. In a grouped table its maximum is taken across cases. The median for comparing variants belongs to Study.

@@ -33,6 +33,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
       });
     }
     return element("th", { scope: "col", "data-kind": column.kind, "aria-sort": order ? orders[order] : null,
+      "data-numeric": column.numeric ? "" : null,
       "aria-current": column.current ? "true" : null }, ...column.control ? [column.control] : control ? [control] : content);
   }
 
@@ -65,6 +66,7 @@ export function dataTable({ label, columns, rows, sort, onSort, filters, onFilte
     const lead = index === 0 && column.kind !== "metric";
     return element(lead ? "th" : "td", {
       scope: lead ? "row" : null, "data-kind": column.kind, title: extra.title ?? reason,
+      "data-numeric": column.numeric ? "" : null,
       "aria-current": extra.current ? "true" : null, "data-tone": extra.tone,
     }, ...content);
   }

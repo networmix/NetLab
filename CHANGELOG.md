@@ -28,6 +28,13 @@ edits, each run is saved to a new directory, and time questions with
 - Results opens timed runs on a loss chart with exact lost volumes for each
   period. The event links open Case at the recorded instant. Maintenance shows
   simultaneous work, rollout stages and what work waited for.
+- **Tables**. The Results workspace opens paged study tables with sorting,
+  grouping and pivots by every study axis. The CSV follows the same selection.
+  A grouped value and the total in its source rows use the same runs. Links from
+  Demands preserve the selected demand and failure group in Case.
+  Totals state how their values are combined and which weights they use.
+- **Model preview** uses checked project paths for drawing sources, regardless
+  of the order in which the user grants access to the libraries.
 - **Maps**. Geographic views and their JSON use spherical Mercator. Routes
   follow great-circle arcs, split at the map seam, and the scale bar follows
   the latitude at the center of the visible map.
@@ -152,6 +159,11 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Added
 
+- Check offered traffic, maximum component power and platform capacity with
+  `netlab.warnings`. The same warnings appear in the CLI, saved runs and preview.
+- The local UI reads CSV, text or GML link lists into a draft. It identifies
+  missing link capacities and node coordinates and reports invalid rows by line.
+
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.
 
@@ -159,7 +171,7 @@ edits, each run is saved to a new directory, and time questions with
   how the traffic of a city was divided over its PoPs. If a later step of the recipe
   adds a controller and the division is not stated, `check`, `preview` and `run` refuse
   the row and name the values to choose from.
-- **Names that match nothing**: with `unused: allow`, the steps `equipment` and `ports`
+- **Names that match nothing**: with `unused_names: allow`, the steps `equipment` and `ports`
   leave out names that a row does not have. The run record lists them in `unused_names`
   of the step, and `netlab check` warns about a name that was left out in every row. See
   [Check a source before running](docs/cli.md#check-a-source-before-running).

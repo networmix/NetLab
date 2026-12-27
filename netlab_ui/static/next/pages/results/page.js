@@ -16,6 +16,10 @@ export function mount(host, app) {
         element("td", {}, row.time_record ? element("a", { href: app.href("run", { record: row.time_record }) }, row.name) : row.name),
         element("td", {}, row.status)))))
       : element("p", { class: "empty" }, text.none));
+    if (files.project.inventory.some(file => file.name === record && file.kind === "plan")) {
+      host.prepend(element("nav", { class: "parts" },
+        element("a", { href: app.href("tables", { record }) }, text.tables)));
+    }
   }
   return { show };
 }

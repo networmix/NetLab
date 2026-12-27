@@ -129,9 +129,10 @@ export function createPreview({ button, signal, reveal }) {
   const coverage = element("p", { class: "project-muted project-coverage", hidden: "" });
   const comparison = element("div", { class: "project-delta", role: "region", "aria-label": "Preview changes" });
   const questions = element("ul", {});
+  const notices = element("section", { "aria-label": "Warnings", hidden: "" });
   // What belongs to the accepted draft only; the network itself stays while the next draft is checked.
   const content = element("div", { class: "project-preview-facts", hidden: "" }, legend, said, results, selection, through, totals, coverage, comparison,
-    element("div", { class: "project-preview-questions" }, element("strong", {}, "Questions"), questions));
+    element("div", { class: "project-preview-questions" }, element("strong", {}, "Questions"), questions), notices);
   const root = element("section", { class: "project-preview", "aria-label": "Source preview" },
     element("div", { class: "project-preview-heading" }, heading, status), figure, content);
 
@@ -450,6 +451,10 @@ export function createPreview({ button, signal, reveal }) {
     coverage.textContent = `The comparison leaves out ${omitted.join(", ") || "parts of some routes"}.`;
     questions.replaceChildren(...(reply.questions.length ? reply.questions.map(({ name, type }) =>
       element("li", {}, element("span", {}, name), element("small", { class: "project-muted" }, type))) : [element("li", {}, "None")]));
+    const warnings = reply.warnings ?? [];
+    notices.hidden = !warnings.length;
+    notices.replaceChildren(...(warnings.length ? [element("strong", {}, "Warnings"),
+      element("ul", { class: "issue-list" }, ...warnings.map(({ message }) => element("li", {}, message)))] : []));
   }
 
   // Cities and routes are numbered anew in each draft, so only a query, sites and their insides pass to the next.
