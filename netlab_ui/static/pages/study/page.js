@@ -321,7 +321,9 @@ export function mount(host, app) {
       : unanswered && tab !== "equipment" && (tab !== "overview" || !variants.length)
         ? [element("p", { class: "note", role: "status" }, currentQuestion.reason)]
       : variants.length ? view() : [];
-    return [element("div", { class: "study-navigation" }, questionTabs(), nav,
+    const grown = currentQuestion?.scaled_by && currentQuestion.panel !== "growth"
+      ? tip(element("small", { class: "note study-grown" }, text.grown), text.grownTip(currentQuestion.scaled_by)) : "";
+    return [element("div", { class: "study-navigation" }, questionTabs(), nav, grown,
         isRowsTab(tab) ? designPicker() : tab === "overview" ? overviewPickers() : "", seedPicker()),
       progress.running || counts.length || waiting ? element("p", { class: solving ? "solving" : "note", role: "status", "aria-label": text.progress }, said,
         waiting && tab === "overview" ? ` · ${text.readingOther}` : "") : "",

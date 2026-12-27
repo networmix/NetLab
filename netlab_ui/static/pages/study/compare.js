@@ -11,11 +11,18 @@ import { text } from "./text.js";
 
 const first = 220, column = 148;  // The least widths in which the names and the values of a column can be read.
 const opening = {
-  bandwidth: ["bac.area", "bac.bw_at_99"],
+  bandwidth: ["bac.area"],
   loss: ["draw_losses.lost_volume_ratio", "draw_losses.loss_probability", "draw_losses.violation_rate"],
   growth: ["alpha_star"],
   price: ["equipment.total_cost", "equipment.total_power", "cost_power.cost_per_healthy_delivery", "cost_power.power_per_healthy_delivery"],
 };
+/** The bandwidth levels that a study opens with: those of 99% and more, and the highest one. */
+function openingLevels(metrics) {
+  const levels = metrics.flatMap(one => /^bac\.bw_at_/.test(one.metric) ? [[one.metric, Number(one.metric.slice("bac.bw_at_".length).replace("_", "."))]] : []);
+  const most = Math.max(...levels.map(([, level]) => level));
+  return levels.filter(([, level]) => level >= 99 || level === most).sort(([, one], [, other]) => one - other).map(([name]) => name);
+}
+
 /** The width that a column for each variant takes at least. */
 export const least = variants => first + column * variants.length;
 
@@ -129,11 +136,12 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
     }
   }
   const byKey = new Map(metrics.map(metric => [metric.metric, metric]));
-  const openingKeys = Object.values(opening).flat();
+  const opened = { ...opening, bandwidth: [...opening.bandwidth, ...openingLevels(metrics)] };
+  const openingKeys = Object.values(opened).flat();
   const summary = overview && openingKeys.some(key => byKey.has(key));
   const groupOrder = ["bandwidth", "loss", "growth", "price", "latency", "time", "other"];
   const groups = groupOrder.flatMap(id => {
-    const ordered = (opening[id] ?? []).flatMap(key => totals.has(key) ? [totals.get(key)]
+    const ordered = (opened[id] ?? []).flatMap(key => totals.has(key) ? [totals.get(key)]
       : summary && byKey.has(key) ? [metricRow(byKey.get(key))] : []);
     const extra = metrics.filter(metric => described(metric, answer).group === id && (summary
       ? every && !openingKeys.includes(metric.metric) : every || described(metric, answer).first));

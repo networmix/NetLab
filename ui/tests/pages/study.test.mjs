@@ -406,3 +406,12 @@ test("an incomparable median stays on its own plan and both offers are visible",
   assert.match(result.textContent, /10 Gb\/s.*8 Gb\/s/);
   assert.doesNotMatch(result.textContent, /999/);
 });
+
+test("a study opens with the bandwidth levels of 99% and more, and otherwise with its highest one", () => {
+  const variant = { type: "str", value: "a" }, runs = { used: 1, planned: 1 };
+  const shown = (...levels) => comparison({ variants: [{ variant, label: "a", baseline: false }], metrics: ["bac.area", ...levels.map(one => `bac.bw_at_${one}`)].map(metric => (
+    { metric, label: metric, units: [], variants: [{ variant, median: { approx: 0.5 }, text: "0.5", points: [point("first", true)], runs }] })) }, { wide: true, overview: true, choose() {} })
+    .find("tr").map(row => /BW@([\d.]+)%/.exec(row.textContent)?.[1]).filter(Boolean);
+  assert.deepEqual(shown("90", "95", "99_9", "99"), ["99", "99.9"]);
+  assert.deepEqual(shown("50", "90"), ["90"]);
+});

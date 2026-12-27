@@ -806,6 +806,12 @@ def test_forwarding_reads_the_question_that_scales_its_source(tmp_path):
     runs, (own, beside) = _published_pair(tmp_path, documents)
     name = "group/replay"
     assert all(run[name].status == "answered" for run in runs)
+    asked = {one["question"]: one for one in variants_view(own)["study_questions"]}
+    assert {name: one.get("scaled_by") for name, one in asked.items()} == {
+        "group/growth": None,
+        "group/source": "growth",
+        "group/replay": None,
+    }
     other = variants_view(own, answer_question=name, other=beside, other_question=name)[
         "other"
     ]
