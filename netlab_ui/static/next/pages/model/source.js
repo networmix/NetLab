@@ -27,6 +27,8 @@ export function createSource(host, onChange) {
       code.dispatch({ changes: draft.changes, selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }), annotations: isolateHistory.of("full") });
       return result;
     },
+    /** Puts another text in place of all of it, as one step of Undo. */
+    write(text) { code.dispatch({ changes: { from: 0, to: code.state.doc.length, insert: text }, annotations: isolateHistory.of("full") }); },
     /** Shows a line, both counted from 1. */
     reveal(line, column = 1) {
       const row = code.state.doc.line(Math.max(1, Math.min(line, code.state.doc.lines)));
