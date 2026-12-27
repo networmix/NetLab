@@ -980,7 +980,8 @@ class Failures:
         same = [
             place
             for place, row in enumerate(listed.rows)
-            if row is one or (row.after is not None and row.after == one.after)
+            if row is one
+            or (row.after is not None and row.after.lost == one.after.lost)
         ]
         at = next(i for i, place in enumerate(same) if listed.rows[place] is one)
         following = listed.rows[same[(at + 1) % len(same)]]

@@ -513,6 +513,35 @@ def test_a_case_without_time_says_why_traffic_is_lost(tmp_path):
     )
 
 
+def test_failures_with_the_same_lost_traffic_lead_to_each_other(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    # Both failures lose 5, and the traffic to D is not offered when D is down.
+    model["demands"] = {
+        "one": {"source": "A", "destination": "B", "rate": 5},
+        "two": {"source": "A", "destination": "C", "rate": 5},
+        "gone": {"source": "A", "destination": "D", "rate": 4},
+    }
+    ends = {"ab": ["A", "B"], "ac": ["A", "C"], "ad": ["A", "D"]}
+    model["network"]["links"] = {
+        name: {"ends": pair, "capacity": 10} for name, pair in ends.items()
+    }
+    alone, both = [{"links": "ab"}], [{"links": "ac"}, {"nodes": "D"}]
+    model["failures"] = {
+        "modes": {
+            "modes": [{"weight": 1, "failures": found} for found in (alone, both)]
+        }
+    }
+    model["questions"] = {
+        "static": {"type": "placement", "demands": "**", "failures": "modes"}
+    }
+    explorer = _publish(tmp_path, model)
+    rows = {len(row["causes"]): row for row in explorer.failures()["list"]["rows"]}
+    lost = [(row["after"]["offered"], row["after"]["lost"]) for row in rows.values()]
+    assert sorted(lost) == [(10, 5), (14, 5)]
+    same = explorer.failure("static", case=rows[1]["case"])["same_loss"]
+    assert (same["failures"], same["next"]["case"]) == (1, rows[2]["case"])
+
+
 def test_failures_that_leave_the_same_network_are_one_case_with_their_weight(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["physical"] = {
