@@ -1,5 +1,5 @@
 export const text = {
-  title: "Tables", back: "Results", none: "Open a study plan to see its tables", loading: "Reading records…",
+  title: "Tables", back: "Results", none: "Open a study plan to see its tables", loading: "Reading results…",
   question: "Question", columns: "Pivot by", noPivot: "None", value: "Value", all: "All", csv: "CSV",
   group: count => count ? `Group by (${count})` : "Group by",
   filters: "Filters", filterColumn: "Filter column", filterValue: "Filter value", apply: "Apply filter",

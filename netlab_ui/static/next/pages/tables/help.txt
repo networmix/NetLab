@@ -5,4 +5,6 @@ Filter a column by text or by an operator and a value, for example `>= 23`, `= 7
 
 The counts give the source rows that matched, the displayed range after grouping and the missing results. CSV includes every matching row in the same order as the table. Follow a case number to open its published case. Follow a grouped value to see the contributing rows.
 
+The table names the calculation under a grouped heading or an All value. In Demands, Cases with lost traffic sums the weights of demand rows with a loss. A case that loses traffic for two demands contributes its weight twice. The weights are case probabilities or counts from repeated draws. Runs counts the runs that contain a demand in the selected rows.
+
 Stretch p99 is measured within a case. In a grouped table its maximum is taken across cases. The median for comparing variants belongs to Study.

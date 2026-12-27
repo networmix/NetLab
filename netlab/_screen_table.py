@@ -135,10 +135,10 @@ _DIMENSIONS = (
     Column("kind", "Failure"),
     Column("failed", "Error", groupable=False),
     Column("case", "Case", groupable=False),
-    Column("affected", "Affected elements", groupable=False),
+    Column("affected", "Failed elements", groupable=False),
 )
 _FAILURE_GROUP = Column("failure_group", "Failure group")
-_WEIGHT_KIND = Column("weight_kind", "Weight type")
+_WEIGHT_KIND = Column("weight_kind", "Probability or count")
 _WEIGHT = Column("weight", "Weight", "metric", "sum")
 _WEIGHT_COLUMNS = {"weight", "hit"}
 _METRICS = tuple(
@@ -167,9 +167,9 @@ _COLUMNS = {
         Column("demand", "Demand"),
         Column("from", "From"),
         Column("to", "To"),
-        Column("hit", "Draws with loss", "metric", "sum"),
+        Column("hit", "Cases with lost traffic", "metric", "sum"),
         Column("most", "Most lost", "metric", "max"),
-        Column("seen", "Runs with it", "metric", "count"),
+        Column("seen", "Runs", "metric", "count"),
         _WEIGHT,
         *(
             Column(key, label, "metric", "mean_per_run")
