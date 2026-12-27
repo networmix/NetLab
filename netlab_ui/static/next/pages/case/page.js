@@ -57,6 +57,12 @@ const asks = state => ({ question: state.question, study: Number(state.study ?? 
 export const failureKey = state => JSON.stringify([state.record, asks(state), state.failure_group ?? null]);
 const place = ({ question, study, case: one, run }) => ({ question, study: study || null, case: one, run });
 
+/** The instant before or after a time, which need not be one of them. There is none past the ends. */
+export function beside(instants, exact, by) {
+  const at = exactNumber(exact), place = instants.findIndex(one => one.exact === exact || one.at === at), later = instants.findIndex(one => one.at > at), next = later < 0 ? instants.length : later;
+  return instants[place >= 0 ? place + by : by < 0 ? next - 1 : next];
+}
+
 /** What the map draws: numbers that the answer does not have are left out. `path` says whether the path is drawn. */
 export function drawn(moment, demand, path) {
   // Without paths the ends of a demand are still known.
@@ -118,9 +124,8 @@ export function mount(host, app) {
   }
   const choose = (at, options) => app.move({ at, event: isWord(at) ? event() : null }, options);
   function step(by, now) {
-    const all = instants(), at = now === "after" ? known.failure.time.settled_at : now, i = all.findIndex(one => one.exact === at);
-    const next = all[Math.min(all.length - 1, Math.max(0, i + by))];
-    if (next && next.exact !== at) choose(next.exact, { replace: true });
+    const next = beside(instants(), now === "after" ? known.failure.time.settled_at : now, by);
+    if (next) choose(next.exact, { replace: true });
   }
 
   function phases(now) {
@@ -129,8 +134,7 @@ export function mount(host, app) {
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
     const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", text.when.after]]];
-    const all = instants(), i = all.findIndex(one => one.exact === (now === "after" ? course?.settled_at : now));
-    const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: all[i + by] ? null : "" });
+    const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.settled_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now), units.time)), walk(1, "›", text.later)) : "");
   }
@@ -235,8 +239,8 @@ export function mount(host, app) {
       },
       onStep: by => step(by, known.now),
       onPick(update) {
-        const i = instants().findIndex(one => one.exact === update.at);
-        app.move({ demand: leafKey(update.leaf), tab: "path", layer: null, at: (instants()[i - 1] ?? instants()[i]).exact, event: null });
+        // The network that the update ended. The next event can end a loss of this one, and its time is not in this part.
+        app.move({ demand: leafKey(update.leaf), tab: "path", layer: null, at: (beside(instants(), update.at, -1) ?? instants()[0]).exact, event: null });
       },
     }) : null;
     scene = { top: element("div", {}), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }) };

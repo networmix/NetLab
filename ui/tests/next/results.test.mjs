@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/address.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/next/metrics/values.js";
-import { drawn, limiting, partsOf, up } from "../../../netlab_ui/static/next/pages/case/page.js";
+import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { demandsPanel, leafKey, limitPanel, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
 import { objectsWith } from "../../../netlab_ui/static/next/pages/case/finder.js";
 import { cableCard, groupOf, linkCard, sharedName } from "../../../netlab_ui/static/next/pages/case/objects.js";
@@ -12,6 +12,16 @@ import { createProposal, written } from "../../../netlab_ui/static/next/pages/ca
 import { simulate } from "../../../netlab_ui/static/next/pages/case/simulate.js";
 import { failureName } from "../../../netlab_ui/static/next/pages/results/page.js";
 import "./document.mjs";
+
+test("the time of a mark or of an address need not be one that the part of a run has", () => {
+  const instants = ["1", "4/3", "2"].map(exact => ({ exact, at: exactNumber(exact) })), to = (exact, by) => beside(instants, exact, by)?.exact;
+  assert.deepEqual([to("4/3", -1), to("4/3", 1)], ["1", "2"]);
+  assert.deepEqual([to("1", -1), to("2", 1)], [undefined, undefined]);
+  assert.deepEqual([to("2/1", -1), to("1/1", 1)], ["4/3", "4/3"]);
+  // The next event ended the loss at 3, after the last instant of this part.
+  assert.deepEqual([to("3", -1), to("3", 1)], ["2", undefined]);
+  assert.deepEqual([to("3/2", -1), to("3/2", 1), to("0", -1), to("0", 1)], ["4/3", "2", undefined, "1"]);
+});
 
 test("a small loss is not zero, and an almost full link is not full", () => {
   assert.deepEqual([0, 1e-9, 0.001, 0.2236, 0.99999, 1, 1.2].map(percent), ["0%", "<0.1%", "0.1%", "22.4%", ">99.9%", "100%", "100%"]);
