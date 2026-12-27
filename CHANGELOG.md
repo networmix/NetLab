@@ -94,8 +94,9 @@ edits, each run is saved to a new directory, and time questions with
   as `demand_factors`. A replayed table and maintenance say what is out of service, and
   Run names each run by its place in the list.
 - A run over time joins the failures of a placement only if both questions offer the same
-  by their definitions. Equal totals of other demands, seeds or times joined them before,
-  and Case then showed the loss of another question. The placement keeps its own loss, and
+  by their definitions, and it joins every placement that does. Equal totals of other
+  demands, seeds or times joined them before, and Case then showed the loss of another
+  question. The placement keeps its own loss, and
   the loss at the end of the simulation, `simulated`, stands beside it with its `interval`.
   **Simulate** is offered unless `failure_over_time` refuses the placement with the rule
   `no-time-question`. If the model lacks a time, it is offered and names the time. A case

@@ -772,6 +772,43 @@ def test_questions_about_other_failures_share_one_list(tmp_path):
     assert opened["case"] in [row["case"] for row in rows]
 
 
+def test_every_placement_that_asks_the_same_has_the_run(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    static = model["questions"]["static"]
+    # The first two ask the same, and the third has only one of the failures.
+    model["failures"] |= _CUT
+    model["questions"] |= {"again": static, "cut": static | {"failures": "cut"}}
+    explorer = _publish(tmp_path, model, **_ALL)
+    assert _joined(explorer) == {name: ["timed"] for name in ("again", "cut", "static")}
+    seen = []
+    for question in ("again", "cut", "static"):
+        rows = explorer.failures(question=question)["list"]["rows"]
+        row = next(one for one in rows if one["causes"][0]["ends"] == ["B", "D"])
+        view = explorer.failure(question, case=row["case"])
+        assert view["ask"] is None
+        seen.append((view["time"]["question"], view["time"]["run"], row["during"]))
+    assert seen[0] == seen[1] == seen[2]
+
+
+def test_a_run_opens_in_the_study_with_its_name(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["failures"] |= {
+        "a-first": {"links": ["ab", "bd"], "any": 1},
+        "b-second": {"links": ["bd", "cd"], "any": 1},
+    }
+    both = ["a-first", "b-second"]
+    for name in ("static", "timed"):
+        model["questions"][name]["failures"] = both
+    explorer = _publish(tmp_path, model, **_ALL)
+    names = {one["study"]: one["name"] for one in explorer.failures()["lists"]}
+    assert list(names.values()) == both
+    for study, name in names.items():
+        # Both studies have the failure of BD.
+        for run in range(3):
+            opened = explorer.failure("timed", study=study, run=run)["list"]
+            assert names[opened["study"]] == name
+
+
 def test_a_run_joins_the_list_with_its_failure_and_not_the_one_without_any(tmp_path):
     model = yaml.safe_load(_MODEL)
     model["failures"] |= {
@@ -1134,6 +1171,37 @@ def test_a_simulation_is_offered_if_the_model_only_lacks_a_time(tmp_path, monkey
     with pytest.raises(Refused, match="Write detection_time on 'A'") as error:
         failure_over_time(explorer._run.model, asked["question"], asked["causes"])
     assert [one.rule for one in error.value.refusals] == ["missing-fact"]
+
+
+def test_a_demand_with_exclude_cannot_be_followed_over_time(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    big, exclude = model["demands"]["big"], {"links": "ac"}
+    model["failures"] = _CUT
+    model["demands"] = {
+        "free": big,
+        "own": big | {"exclude": exclude},
+        "set": {"exclude": exclude, "demands": {"inner": big}},
+        "ruled": big,
+    }
+    model["rules"].append({"demands": "ruled", "set": {"exclude": exclude}})
+    asked = {"type": "placement", "failures": "cut"}
+    chosen = {name: name for name in ("free", "own", "ruled")}
+    chosen |= {"inherited": "set/inner", "mixed": ["free", "own"]}
+    model["questions"] = {
+        name: asked | {"demands": demands} for name, demands in chosen.items()
+    }
+    explorer = _publish(tmp_path, model)
+    offered = set()
+    for question, outcome in explorer._run.items():
+        case = next(one for one in outcome.cases if one.causes)
+        if explorer.failure(question, case=case.index)["ask"]:
+            offered.add(question)
+            failure_over_time(explorer._run.model, question, case.causes)
+            continue
+        with pytest.raises(Refused, match="exclude on demand") as error:
+            failure_over_time(explorer._run.model, question, case.causes)
+        assert [one.rule for one in error.value.refusals] == ["no-time-question"]
+    assert offered == {"free"}
 
 
 def test_the_answer_of_a_gate_is_not_that_of_the_question(tmp_path):

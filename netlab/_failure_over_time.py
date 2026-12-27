@@ -122,10 +122,10 @@ def check_placement(model: Model, question: str) -> None:
 
     It reads the definition of the question alone and builds no other model.
     """
-    from netlab_model import planned_demands
+    from netlab_model import ActionTargets, planned_demands
 
-    def refuse(message: str) -> NoReturn:
-        _refuse(NO_TIME_QUESTION, message, question)
+    def refuse(message: str, *elements: str) -> NoReturn:
+        _refuse(NO_TIME_QUESTION, message, question, *elements)
 
     table = model.questions
     row = table.row(question)
@@ -142,6 +142,11 @@ def check_placement(model: Model, question: str) -> None:
     demands = planned_demands(model, question).demands
     if demands.drawn_scales or demands.profiles:
         refuse("A fixed static case needs constant, undrawn demand")
+    # The plan has what each chosen demand excludes, also by its set or by a rule.
+    for demand, excluded in zip(demands.rows, demands.exclude, strict=True):
+        if excluded != ActionTargets():
+            name = model.demands.addresses[int(demand)]
+            refuse(f"A time question cannot use exclude on demand {name!r}", name)
 
 
 def failure_members(model: Model, causes: Sequence[Mapping[str, object]]) -> list[dict]:
