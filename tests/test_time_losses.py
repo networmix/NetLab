@@ -76,6 +76,24 @@ def _amounts(breakdown):
     return {row.key: (row.lost.amount, row.alone.amount) for row in breakdown.rows}
 
 
+def test_run_screen_needs_a_measurement_for_a_part_of_a_lean_run(tmp_path):
+    job = netlab.ModelJob(
+        "timed",
+        _document(),
+        tmp_path / "lean.json",
+        names=("time",),
+        workers=1,
+        time_outputs=netlab.TimeSelection(delivery=False, recovery=False),
+    )
+    netlab.run_jobs((job,))
+    explorer = RunExplorer(netlab.read_run(job.output))
+
+    assert explorer.time_screen()["lost"]["exact"] == "48/1"
+    selected = explorer.time_screen(start="0", end="1")
+    assert selected["lost"] is None
+    assert [row["lost"] for row in selected["events"]["rows"]] == [None]
+
+
 def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
     run = _run(tmp_path, _document())
     result = netlab.losses(run, by="failure")
@@ -86,6 +104,24 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
     assert result.offered.amount == 64
     assert (result.no_failure.amount, result.unknown.amount) == (0, 0)
     assert _amounts(result) == {"a": (32, 16), "b": (32, 16)}
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    selected = explorer.time_screen(
+        participant=dumps({"link": "a"}), network_revision="new"
+    )
+    assert selected["lost"]["exact"] == "32/1"
+    assert (
+        sum(Fraction(row["lost"]["exact"]) for row in selected["events"]["rows"]) == 32
+    )
+    assert {
+        row["key"]["link"]: (row["lost"]["exact"], row["alone"]["exact"])
+        for row in selected["breakdown"]["rows"]
+    } == {"a": ("32/1", "16/1"), "b": ("16/1", "0/1")}
+    assert {
+        row["key"]["link"]: row["volume"]["exact"]
+        for row in selected["map_losses"]["element"]
+    } == {"a": "32/1", "b": "16/1"}
+    quiet = explorer.time_screen(participant=dumps({"link": "a"}), start="7", end="8")
+    assert quiet["lost"]["exact"] == "0/1" and quiet["breakdown"]["rows"] == []
     assert [
         (row.weight, row.alone_weight, row.present, row.worst_lost.amount)
         for row in result.rows

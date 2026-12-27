@@ -301,6 +301,8 @@ def time_losses(
             if any(_identity(cause[axis]) == value for cause in causes)
         }
         traffic.found.update(found)
+        if len(found) != len(failed_with):
+            continue
         losing = rates.lost > threshold * rates.offered
         lost = rates.lost if losing else Fraction(0)
         if unresolved:
@@ -308,8 +310,6 @@ def time_losses(
             unknown += duration * lost
         elif not causes:
             no_failure += duration * lost
-        if len(found) != len(failed_with):
-            continue
         if reading is not None:
             reading(
                 instant,

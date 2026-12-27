@@ -228,8 +228,8 @@ def _breakdown(
     run: TimeRun,
     model: Model,
     by: LossKey,
-    participant: object,
-    enabled: bool,
+    where: Mapping[str, object],
+    selected_loss: bool,
     start: Fraction,
     end: Fraction,
     offset: int,
@@ -240,14 +240,20 @@ def _breakdown(
     options = [key for key in _BREAKDOWNS if key != "as" or len(asns) > 1]
     if by not in options:
         raise ValueError("Choose a loss breakdown available in this run")
-    result = losses(run, by=by, within=(start, end))
-    rows = result.rows
+    result = (
+        losses(run, by=by, where=where, within=(start, end))
+        if not where or selected_loss
+        else None
+    )
+    rows = result.rows if result is not None else ()
     return {
         "options": options,
         "by": by,
-        **({"participant": participant} if enabled else {}),
-        "unknown": result.unknown if by == "element" else None,
-        "no_failure": result.no_failure if by == "element" else None,
+        **({"participant": where[by]} if by in where else {}),
+        "unknown": result.unknown if result is not None and by == "element" else None,
+        "no_failure": result.no_failure
+        if result is not None and by == "element"
+        else None,
         "total": len(rows),
         "previous": max(0, offset - limit) if offset else None,
         "next": offset + limit if offset + limit < len(rows) else None,
@@ -289,6 +295,7 @@ def _work(
         written = cast(Sequence[Mapping[str, str | Number]], table.value("stages", row))
         usual_done = table.value("done", row) or "100%"
         usual_hold = cast(Number, table.value("hold", row) or 0)
+        rollback = table.value("rollback", row)
         stages = []
         for index in range(item.stage_count):
             gate = written[index - 1] if index else None
@@ -315,7 +322,10 @@ def _work(
             {
                 "campaign": item.campaign,
                 "outcome": item.outcome,
-                "finished": item.finished,
+                "end": item.end,
+                "rollback": rollback.get("via", ())
+                if item.outcome == "closed" and rollback
+                else (),
                 "stages": stages,
             }
         )
@@ -330,6 +340,7 @@ def _work(
         else {
             "status": finish.status,
             "deadline": finish.finish_by,
+            "end": finish.end,
             "late": finish.late,
         },
         "campaigns": campaigns,
@@ -339,6 +350,9 @@ def _work(
                 "element": task.target,
                 "kind": task.kind,
                 "status": task.status,
+                "end": task.visits[-1].interval[1]
+                if task.status == "done" and task.visits and task.visits[-1].interval
+                else None,
                 "phases": [
                     {
                         "phase": phase.phase + 1,
@@ -452,44 +466,59 @@ def time_run_view(
     if offset is None:
         period = instant["period"] if instant is not None else None
         offset = 0 if period is None else period // limit * limit
-    breakdown = None
-    if measurement is not None and left < right:
-        breakdown = _breakdown(
+    where = {} if participant is None else {by: selected}
+    traffic_saved = measurement is not None and left < right
+    if traffic_saved and where:
+        traffic = _selected_traffic(chosen, by, selected, left, right)
+        _scoped_periods(window, traffic, chosen)
+    chart = _chart(traffic, left, right, pixels, chosen)
+    volume = cast(Quantity, chart["volume"])
+    breakdown = (
+        _breakdown(
             chosen,
             record.model,
             by,
-            selected,
-            participant is not None,
+            where,
+            volume.amount > 0,
             left,
             right,
             breakdown_offset,
             limit,
         )
-        if participant is not None:
-            traffic = _selected_traffic(chosen, by, selected, left, right)
-            _scoped_periods(window, traffic, chosen)
-    chart = _chart(traffic, left, right, pixels, chosen)
+        if traffic_saved
+        else None
+    )
     network = None
     map_losses = None
     if network_revision is not None:
         if network_revision != record.content_sha256:
             network = topology_view(record.model)
-        if cast(Quantity, chart["volume"]).amount > 0:
-            where = {} if participant is None else {by: selected}
+        if volume.amount > 0:
             map_losses = _map_losses(chosen, left, right, where)
+
+    def event_row(event: Mapping[str, object]) -> Object:
+        return {
+            "at": event["instant"],
+            "label": _event_text(event, action, chosen)
+            or str(event["kind"]).replace("_", " "),
+        }
+
+    begin, finish = (bound.amount for bound in chosen.covered)
+    ended = (
+        [
+            event_row(event)
+            for event in actual_events
+            if event["kind"] in {"task_never_started", "task_still_running"}
+            and event["instant"].amount == finish
+        ]
+        if right == finish
+        else []
+    )
     page = window[offset : offset + limit]
     for period in page:
-        events = []
-        for index in period["events"]:
-            event = actual_events[index]
-            events.append(
-                {
-                    "at": event["instant"],
-                    "label": _event_text(event, action, chosen)
-                    or event["kind"].replace("_", " "),
-                }
-            )
-        period["events"] = events
+        period["events"] = [
+            event_row(actual_events[index]) for index in period["events"]
+        ]
     return json_value(
         {
             "revision": record.content_sha256,
@@ -506,20 +535,25 @@ def time_run_view(
             "number": chosen.index,
             "complete": chosen.complete,
             "covered": chosen.covered,
-            "lost": chosen.lost,
+            "lost": volume
+            if traffic_saved
+            else chosen.lost
+            if not where and begin == left < right == finish
+            else None,
             "stable": chosen.convergence,
             "start": Quantity(left, chosen.time_unit),
             "end": Quantity(right, chosen.time_unit),
             "instant": instant,
-            "traffic_saved": measurement is not None,
+            "traffic_saved": traffic_saved,
             "chart": chart,
             "breakdown": breakdown,
             "network": network,
             "map_losses": map_losses,
             "events": {
-                "count": sum(len(item["events"]) for item in window),
+                "count": sum(len(item["events"]) for item in window) + len(ended),
                 "convergence": converged,
                 "rows": page,
+                "ended": ended if offset <= len(window) <= offset + limit else [],
                 "total": len(window),
                 "offset": offset,
                 "previous": max(0, offset - limit) if offset else None,

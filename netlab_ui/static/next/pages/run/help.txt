@@ -3,7 +3,8 @@ A run follows failures, repairs and planned work as they come one after another.
 - Drag over the graph or enter a time range. The selection covers whole periods.
 - The graph keeps the highest loss in each column. The legend and the event table give lost volumes.
 - Events that come before the routes are at rest again belong to one convergence period when recovery was saved.
-- Select a row under Loss by participant to show its traffic in the chart and event totals. The greatest-loss period opens that same selection over a shorter interval.
+- Select a row under Loss by participant to show its traffic in the chart, event totals, map and breakdown. The greatest-loss period opens that same selection over a shorter interval. Choose All traffic to start another selection from the breakdown.
 - Failures can participate in the same loss. Each gets the full volume for that time, and Sole cause counts loss with only that failed element involved.
+- Nodes count the same lost traffic at both the source and the destination.
 - Wider lines show more volume during their failures. Larger circles show more traffic lost by a node. A mark for several objects shows the largest volume among them. Select a mark to follow that participant.
-- Follow an event to see the case at that moment. Returning from the case marks the time on the graph and in the events table. Maintenance shows work phases and their waits.
+- Follow an event to see the case at that moment. Returning from the case restores the interval and marks the time on the graph and in the events table. Maintenance shows work phases and their waits for the whole run.

@@ -10,6 +10,7 @@ import { text } from "./text.js";
 
 const sections = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
 const volume = quantity => quantityText(quantity, "number", true);
+const recordedVolume = quantity => quantity == null ? text.notRecorded : volume(quantity);
 const value = (label, amount) => element("div", { role: "group", "aria-label": label },
   element("dt", {}, label), element("dd", { role: "status" }, amount));
 const span = bounds => timeTexts(bounds).join(" – ");
@@ -35,23 +36,29 @@ function pages(app, state, window, field) {
     label(text.previous, window.previous), label(text.next, window.next));
 }
 
-function eventTable(app, address, state, events, instant) {
+function eventTable(app, state, events, instant) {
   const current = instant?.period == null ? -1 : instant.period - events.offset;
-  const cell = item => element("td", { class: "run-number", title: item && exactText(item) }, volume(item));
+  const cell = item => element("td", { class: "run-number", title: item && exactText(item) }, recordedVolume(item));
+  const { record, question, study, run, from, to, revision, by, participant } = state;
+  const caseAddress = { record, question, study, run, from, to, revision, by, participant };
+  const eventText = event => `${timeText(event.at)} · ${event.label}`;
   const rows = events.rows.map((row, index) => [
     element("td", {},
       element("a", { href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) },
         span([row.start, row.end])),
       index === current ? element("div", { class: "run-at", title: exactText(instant.at) }, text.at(timeText(instant.at))) : ""),
     element("td", {}, ...row.events.map(event =>
-      element("div", {}, element("a", { href: app.href("case", { ...address, at: event.at.exact }),
+      element("div", {}, element("a", { href: app.href("case", { ...caseAddress, at: event.at.exact }),
         class: event.at.exact === instant?.at.exact ? "run-at" : null },
-        `${timeText(event.at)} · ${event.label}`)))),
+        eventText(event))))),
     ...(events.convergence ? [cell(row.during), cell(row.after)] : []), cell(row.lost),
   ]);
   return element("section", { class: "run-events" },
     element("h2", {}, text.periods(events.count, events.total, events.convergence)),
-    grid(text.eventTable, [text.time, text.events, ...(events.convergence ? [text.during, text.after] : []), text.lost], rows, current),
+    rows.length ? grid(text.eventTable, [text.time, text.events, ...(events.convergence ? [text.during, text.after] : []), text.lost], rows, current) : "",
+    events.ended.length ? element("section", { "aria-label": text.atEnd },
+      element("h3", {}, text.atEnd), element("ul", { class: "run-items" },
+        ...events.ended.map(event => element("li", {}, eventText(event))))) : "",
     pages(app, state, events, "offset"));
 }
 
@@ -72,10 +79,14 @@ function lossBreakdown(app, state, data) {
       const key = serial(row.key), selected = key === state.participant;
       const [from, to] = row.worst;
       const chose = { ...state, by, participant: key, offset: null };
-      return [element("td", {}, element("a", { href: app.href("run", chose), "aria-current": selected ? "true" : null }, nameText(row.key))),
-        cell(row.lost), ...failures ? [cell(row.alone)] : [], element("td", {}, element("a", { href: app.href("run", {
-          ...chose, from: from.exact, to: to.exact, breakdown_offset: null,
-        }), title: volume(row.worst_lost) }, span(row.worst)))];
+      const linked = selected || state.participant === undefined;
+      const name = nameText(row.key), worst = span(row.worst), title = volume(row.worst_lost);
+      return [element("td", {}, linked
+        ? element("a", { href: app.href("run", chose), "aria-current": selected ? "true" : null }, name)
+        : name),
+      cell(row.lost), ...failures ? [cell(row.alone)] : [], element("td", {}, linked
+        ? element("a", { href: app.href("run", { ...chose, from: from.exact, to: to.exact, breakdown_offset: null }), title }, worst)
+        : element("span", { title }, worst))];
     })) : element("p", { class: "note" }, text.noParticipantLoss),
     pages(app, state, data, "breakdown_offset"));
 }
@@ -87,15 +98,19 @@ function maintenance(app, state, work) {
   return element("section", { class: "run-work" },
     element("dl", { class: "run-values" }, value(text.concurrent, work.max_concurrent),
       finish ? value(text.by, `${timeText(finish.deadline)} · ${finish.status}`) : "",
+      finish?.end ? value(text.ended, timeText(finish.end)) : "",
       finish?.late?.approx > 0 ? value(text.late, timeText(finish.late)) : ""),
     ...campaigns.map(item => element("section", {},
       element("h2", {}, `${item.campaign} · ${item.outcome}`),
+      item.end ? element("p", {}, `${text.ended} ${timeText(item.end)}`) : "",
+      item.rollback.length ? element("p", {}, text.rollback(item.rollback.join(", "))) : "",
       items(item.stages, stage => element("div", {},
         element("strong", {}, `${text.stage(stage.index)} · ${stage.start ? timeText(stage.start) : text.pending}`),
         element("div", { class: "note" }, stage.gate ? text.stageGate(stage.gate.done, timeText(stage.gate.hold))
           : text.scheduled(timeText(stage.scheduled))))))),
-    tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.phases, text.waits], tasks.map(task => [
-      element("td", {}, task.plan), element("td", {}, nameText(task.element)), element("td", {}, task.status),
+    tasks.length ? grid(text.tabs.work, [text.plan, text.element, text.status, text.ended, text.phases, text.waits], tasks.map(task => [
+      element("td", {}, task.plan), element("td", {}, nameText(task.element)),
+      element("td", {}, text.workStatus[task.status]), element("td", {}, task.end ? timeText(task.end) : "–"),
       element("td", {}, items(task.phases, phase => `${span([phase.start, phase.end])} · ${phase.label}`)),
       element("td", {}, items(task.waits, wait => `${span([wait.start, wait.end])} · ${wait.label}`)),
     ])) : "", pages(app, state, work, "work_offset"));
@@ -209,7 +224,7 @@ export function mount(host, app) {
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
       element("dl", { class: "run-values" },
         value(state.from || state.to ? text.interval : text.covered, span([data.start, data.end])),
-        value(text.loss, volume(data.traffic_saved ? data.chart.volume : data.lost)),
+        value(text.lost, recordedVolume(data.lost)),
         data.chart.share ? value(text.share, quantityText(data.chart.share, "percent")) : "",
         data.traffic_saved ? value(text.timeWithLoss, timeText(data.chart.time_with_loss)) : "",
         data.stable ? value(text.stable, timeText(data.stable)) : ""),
@@ -219,7 +234,7 @@ export function mount(host, app) {
         map ? element("aside", { class: "run-map", "aria-label": text.lossMap }, map.node) : "",
         element("div", { class: "run-details" }, data.breakdown ? lossBreakdown(app, pinned, data.breakdown) : "",
           work ? tabs(app, "run", sections, { label: text.parts }) : "",
-          shown ? maintenance(app, pinned, data.work) : eventTable(app, address, pinned, data.events, data.instant))));
+          shown ? maintenance(app, pinned, data.work) : eventTable(app, pinned, data.events, data.instant))));
   }
   return { show, up };
 }

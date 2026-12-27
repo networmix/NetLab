@@ -15,7 +15,8 @@ edits, each run is saved to a new directory, and time questions with
   The breakdown by failed elements, AS, nodes or demands follows the time selection.
   Select a participant to focus the chart and event volumes on its traffic.
   The map shows measured lost volume for the same selection.
-  Returning from a case marks its instant in the chart and the event list.
+  Returning from a case restores the interval and marks its instant on the
+  chart and in the event list. Loss for an interval requires measured traffic.
 - A time selection can keep the changes to forwarding tables and their recovery
   steps with `TimeSelection(recovery=True)`. The record checks this evidence
   when read.
