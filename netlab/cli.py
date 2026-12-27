@@ -387,6 +387,7 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
                         timeout=args.deadline,
                         coordinates=job.coordinates if seed is None else {"seed": seed},
                         time_seed=seed,
+                        _default_time_outputs=not build and not declares_study(job),
                     )
                 )
         groups.append((path, jobs[offset:]))

@@ -1,5 +1,4 @@
-// Text of the numbers an answer carries. The answer decides the number, its unit and how it is shown;
-// this module only rounds and groups digits.
+// Text of the numbers an answer carries. Unit conversions here are for display only.
 
 import displayUnits from "../../netlab/quantity.json" with { type: "json" };
 
@@ -10,6 +9,8 @@ const grouped = options => {
 const whole = grouped({ maximumFractionDigits: 0 });
 const short = grouped({ minimumSignificantDigits: 4, maximumSignificantDigits: 4 });
 const hundredths = grouped({ minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const readable = grouped({ maximumSignificantDigits: 3 });
+const trafficUnits = ["b", "kb", "Mb", "Gb", "Tb", "Pb", "Eb"];
 
 export const absent = value => value == null || typeof value === "object" && !Object.hasOwn(value, "exact") && !Object.hasOwn(value, "approx");
 
@@ -47,6 +48,34 @@ export function quantityText(quantity, display = "number", showUnit = false) {
   else if (display === "ratio") text = `${quantity.text ?? number(approx)}×`;
   else text = number(approx);
   return showUnit && unit ? `${text} ${unitText(unit)}` : text;
+}
+
+/**
+ * Display one or more measured quantities in a shared readable unit. Pass only
+ * comparable quantities together. Keep the originals for exactText and export.
+ */
+export function readableQuantities(quantities) {
+  const amounts = quantities.filter(quantity => !absent(quantity));
+  const original = () => quantities.map(quantity => quantityText(quantity, "number", true));
+  if (!amounts.length || amounts.some(({ approx }) => !Number.isFinite(approx))) return original();
+
+  const unit = unitText(amounts[0].unit);
+  const rate = unit.endsWith("/s");
+  const traffic = trafficUnits.indexOf(rate ? unit.slice(0, -2) : unit);
+  const family = traffic >= 0 ? trafficUnits.map(one => rate ? `${one}/s` : one) : ["ms", "s"];
+  const indices = amounts.map(amount => family.indexOf(unitText(amount.unit)));
+  if (indices.some(index => index < 0)) return original();
+
+  const base = Math.max(...indices);
+  const inBase = (amount, index) => amount.approx * 1000 ** (index - base);
+  const largest = amounts.reduce((max, amount, i) => Math.max(max, Math.abs(inBase(amount, indices[i]))), 0);
+  const step = largest === 0 ? 0 : Math.floor(Math.log10(largest) / 3);
+  const index = Math.max(0, Math.min(base + step, family.length - 1));
+  return quantities.map(amount => {
+    if (absent(amount)) return "–";
+    const scale = 1000 ** (family.indexOf(unitText(amount.unit)) - index);
+    return `${readable(amount.approx * scale)} ${family[index]}`;
+  });
 }
 
 // An exact amount with some significant digits, never rounded inside its whole part.

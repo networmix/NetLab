@@ -9,7 +9,7 @@ const words = text.run;
 export const missing = ({ valid, questions }) => !valid ? words.mend : questions.length ? null : words.ask;
 
 /** What a run computes and keeps when nobody has chosen: all questions, and only what they need. */
-export const standard = { questions: null, solve: null, build: null, loads: false, delivery: false, timeLoads: false };
+export const standard = { questions: null, solve: null, build: null, loads: false, delivery: true, recovery: true, timeLoads: false };
 
 /** The chosen questions that the model still has, or null for all of them. */
 export function chosen({ questions }, options) {
@@ -19,10 +19,14 @@ export function chosen({ questions }, options) {
 
 /** What the server gets for the options. A study has its questions and readings in the file, so only the limits are left to choose. */
 export function settings(now, options) {
-  const { solve, build, loads, delivery, timeLoads } = options, limits = { ...solve ? { timeout: solve } : {}, ...build ? { build_timeout: build } : {} };
+  const { solve, build, loads, delivery, recovery, timeLoads } = options, limits = { ...solve ? { timeout: solve } : {}, ...build ? { build_timeout: build } : {} };
   if (now.study) return limits;
-  const time = delivery || timeLoads ? { time_outputs: { delivery, tables_at: [], ...timeLoads ? { loads: true } : {} } } : {};
-  return { ...limits, questions: chosen(now, options) ?? [], settings: { ...loads ? { outputs: { loads: true } } : {}, ...time } };
+  const questions = chosen(now, options);
+  const timed = now.questions.some(one => one.type === "loss_over_time" && (!questions || questions.includes(one.name)));
+  const time = timed && (delivery || recovery || timeLoads) ? {
+    time_outputs: { delivery, tables_at: [], ...recovery ? { recovery: true } : {}, ...timeLoads ? { loads: true } : {} },
+  } : {};
+  return { ...limits, questions: questions ?? [], settings: { ...loads ? { outputs: { loads: true } } : {}, ...time } };
 }
 
 /** Runs what the person sees: `mine` is what an action gets, with { text, read, questions, study } as its answer. */
@@ -48,7 +52,8 @@ export function askOptions(app, answer, options, set) {
   const box = (label, on) => { const node = element("input", { type: "checkbox", checked: on ? "" : null }); return { node, row: element("label", { class: "choice" }, node, label) }; };
   const limit = (value, most) => input({ value: value ?? "", inputmode: "decimal", placeholder: words.most(most) });
   const some = chosen({ questions }, options), asks = questions.map(({ name }) => [name, box(name, !some || some.includes(name))]), longest = limit(options.solve, solve), building = limit(options.build, build);
-  const keep = { loads: still && box(words.loads, options.loads), delivery: timed && box(words.delivery, options.delivery), timeLoads: timed && box(words.timeLoads, options.timeLoads) };
+  const keep = { loads: still && box(words.loads, options.loads), delivery: timed && box(words.delivery, options.delivery),
+    recovery: timed && box(words.recovery, options.recovery), timeLoads: timed && box(words.timeLoads, options.timeLoads) };
   const group = (title, rows, more = "") => rows.length ? element("fieldset", {}, element("legend", {}, title), ...rows, more) : "";
   const sheet = dialog(words.options, form("model", [
     study ? "" : group(words.questions, asks.map(([, one]) => one.row)),

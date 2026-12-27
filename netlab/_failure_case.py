@@ -524,15 +524,6 @@ class Course:
         ]
 
 
-def _runs_of(one: Failure) -> list[tuple[str, int, int]]:
-    """The addresses of the runs over time that followed a failure."""
-    return [
-        (each.question, each.study, each.position)
-        for each in (one.timed, *one.others)
-        if each is not None
-    ]
-
-
 def record_source(run: Run) -> dict:
     """The file and the row of a study that a record answers."""
     files = run.input_files
@@ -571,8 +562,7 @@ class Failures:
             or any(
                 question == each.question
                 for failure in one.failures
-                for each in (failure.timed, *failure.others)
-                if each is not None
+                for each in failure.runs
             )
             for one in self.lists
         )
@@ -605,19 +595,39 @@ class Failures:
             return listed, listed.at(cast(int, case))
         for listed in self._following(question, study):
             for one in listed.failures:
-                if (question, study, run) in _runs_of(one):
-                    return listed, one
+                for each in one.runs:
+                    if (each.question, each.study, each.position) == (
+                        question,
+                        study,
+                        run,
+                    ):
+                        return listed, one.answered_by(each)
         raise ValueError(f"{question}: study {study} has no run {run}")
 
     def _first(self, question: object, study: object) -> tuple[FailureList, Failure]:
         for listed in self._following(question, study):
             self._named(listed)
             for one in listed.rows:
-                if (listed.question, listed.study) == (question, study) or any(
-                    each[:2] == (question, study) for each in _runs_of(one)
-                ):
+                if (listed.question, listed.study) == (question, study):
                     return listed, one
+                if (found := self._in_question(one, question, study)) is not None:
+                    return listed, found
         raise self._missing(question)
+
+    @staticmethod
+    def _in_question(one: Failure, question: object, study: object) -> Failure | None:
+        """A failure as the first run of a question over time has it."""
+        for each in one.runs:
+            if (each.question, each.study) == (question, study):
+                return one.answered_by(each)
+        return None
+
+    def _beside(self, one: Failure, other: Failure) -> Failure:
+        """Another failure of the list, by its run of the same question if one was named."""
+        if not one.by_run or one.timed is None:
+            return other
+        named = one.timed.question, one.timed.study
+        return self._in_question(other, *named) or other
 
     def _following(self, question: object, study: object) -> list[FailureList]:
         """The lists, first those named as this study: several can have its runs."""
@@ -625,8 +635,8 @@ class Failures:
             each.run.study
             for listed in self.lists
             for one in listed.failures
-            for each in (one.timed, *one.others)
-            if each is not None and (each.question, each.study) == (question, study)
+            for each in one.runs
+            if (each.question, each.study) == (question, study)
         }
         return sorted(self.lists, key=lambda one: one.name not in names)
 
@@ -1089,7 +1099,10 @@ class Failures:
         """
         listed, one = self._find(question, study, case, run)
         named = self._named(listed)
-        rank = next((i for i, row in enumerate(listed.rows) if row is one), None)
+        rank = next(
+            (i for i, row in enumerate(listed.rows) if row.position == one.position),
+            None,
+        )
         places = {
             "previous": None if not rank else rank - 1,
             "next": 0 if rank is None else rank + 1,
@@ -1132,7 +1145,7 @@ class Failures:
             if failure_group is None
             else self._group(listed, one, failure_group),
             **{
-                name: self._address(listed, listed.rows[place])
+                name: self._address(listed, self._beside(one, listed.rows[place]))
                 if place is not None and place < len(listed.rows)
                 else None
                 for name, place in places.items()
@@ -1287,14 +1300,20 @@ class Failures:
         same = [
             place
             for place, row in enumerate(listed.rows)
-            if row is one
+            if row.position == one.position
             or (row.after is not None and row.after.lost == one.after.lost)
         ]
-        at = next(i for i, place in enumerate(same) if listed.rows[place] is one)
+        at = next(
+            i
+            for i, place in enumerate(same)
+            if listed.rows[place].position == one.position
+        )
         following = listed.rows[same[(at + 1) % len(same)]]
         return {
             "failures": len(same) - 1,
-            "next": None if following is one else self._address(listed, following),
+            "next": None
+            if following.position == one.position
+            else self._address(listed, self._beside(one, following)),
         }
 
     def _static_twin(self, one: Failure, course: Course) -> dict | None:
@@ -1348,7 +1367,7 @@ class Failures:
 
     @staticmethod
     def _address(listed: FailureList, one: Failure) -> dict:
-        """What names a failure: its static case, or else its run."""
+        """What names a failure: the run that was asked for, or else its static case."""
         if listed.type == "max_scale":
             # Only the network without failures is shown, so the question names it.
             return {
@@ -1357,7 +1376,7 @@ class Failures:
                 "case": None,
                 "run": None,
             }
-        if one.case is not None or one.timed is None:
+        if one.timed is None or (one.case is not None and not one.by_run):
             return {
                 "question": listed.question,
                 "study": listed.study,
@@ -1785,7 +1804,8 @@ class Failures:
         chosen = at not in ("before", "after")
         requested = _exact(at) if chosen else None
         course = self._course(one, at if chosen else event)
-        calm = self._course(listed.healthy)
+        healthy = listed.healthy
+        calm = self._course(None if healthy is None else self._beside(one, healthy))
         shown, when, static = course, None, one
         if requested is not None:
             if course is None:

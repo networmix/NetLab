@@ -837,8 +837,11 @@ that loses the most.
 one time. A run over time joins the case of a placement if both questions offer the
 same by their definitions and the same elements fail. The demands, the seed of the
 draws and the time of the failure must be the same, and equal totals are not enough.
-Every placement that asks the same has the run. One row then has the loss `during`
-and `after` convergence:
+Every placement that asks the same has the run. If several runs followed one case, the
+case takes one whose routes came to rest, if there is one, and prefers its own failure
+policy. `time` in `failure()` names the question, study and run that it took. An address
+with `run` always opens that run. One row then has the loss `during` and `after`
+convergence:
 
 ```python
 from pathlib import Path
