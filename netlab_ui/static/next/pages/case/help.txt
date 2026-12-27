@@ -5,7 +5,6 @@ A case is the network with some elements down, or with none.
 - Drag the marker on the time axis, or press the left and right arrow keys on it. It stops where a route or a loss changes.
 - Below the axis, each row is a FIB update that ended a loss, with the steps that led to it. A click shows the path that it repaired.
 - The arrows beside the title go to the next failure in the order of the list.
-- When several elements are down, the whole loss is shown at each of them. Sole cause is the part in which no other failed element is involved.
 
 # Parts of a case {case_parts}
 - Loss: the links and nodes at which traffic is lost at this time, the reason, and the demands that lose it.

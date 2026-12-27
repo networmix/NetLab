@@ -25,5 +25,5 @@ export const text = {
     title: "Forwarding table", destination: "Destination", next: "Next hop", protocol: "Protocol", update: "Next update", was: hops => `was ${hops}`, noRoute: "No route", tunnel: "Tunnel",
     protocols: { igp: "IGP", open_r: "Open/R", bgp: "BGP" }, changed: (n, all) => `${n} of ${many(all, "route")} changed`, first: n => `First ${n}`,
   },
-  links: { link: "Link", load: "Load", capacity: "Capacity", unknown: "Loads are not recorded", compute: "Compute loads", more: n => many(n, "more direction") },
+  links: { link: "Link", load: "Load", capacity: "Capacity", utilization: "Utilization", unknown: "Loads are not recorded", compute: "Compute loads", more: n => many(n, "more direction") },
 };

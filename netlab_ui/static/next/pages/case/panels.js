@@ -29,15 +29,17 @@ function opens(on, ...cells) {
 export function lossPanel({ moment, units, link, chosen }) {
   const { places, demands } = moment, name = one => one.node ?? text.flow(one.from, one.to);
   if (!demands.total) return [note(text.loss.none)];
+  // A static answer can be without the reasons.
+  const known = demands.rows.some(one => Object.keys(one.loss).length);
   return [
     element("h3", {}, text.loss.places),
     places === null ? note(text.loss.unknown) : table(text.loss.places, heads(text.loss.place, text.loss.cause, number("th", `${text.loss.lost}, ${units.rate ?? ""}`)), places.map(one =>
       opens(false, element("td", {}, element("a", { href: link(one.node ? { tab: "nodes", node: one.node } : { tab: "links", link: one.link }) }, name(one))),
         element("td", {}, swatch(causeLook(one.cause)), causeName(one.cause)), number("td", amount(one.lost))))),
     element("h3", {}, text.loss.demands),
-    table(text.loss.demands, heads(text.demands.from, text.demands.to, number("th", `${text.loss.lost}, ${units.rate ?? ""}`), text.loss.cause), demands.rows.map(one => opens(chosen === leafKey(one.leaf) || chosen === one.leaf[0],
+    table(text.loss.demands, heads(text.demands.from, text.demands.to, number("th", `${text.loss.lost}, ${units.rate ?? ""}`), ...known ? [text.loss.cause] : []), demands.rows.map(one => opens(chosen === leafKey(one.leaf) || chosen === one.leaf[0],
       element("td", {}, element("a", { href: link({ tab: "path", demand: leafKey(one.leaf) }) }, list(one.from))), element("td", {}, list(one.to)),
-      number("td", amount(one.offered - one.delivered)), element("td", {}, list(Object.keys(one.loss).map(causeName)))))),
+      number("td", amount(one.offered - one.delivered)), ...known ? [element("td", {}, list(Object.keys(one.loss).map(causeName)))] : []))),
     demands.total > demands.rows.length ? note(text.loss.more(demands.total - demands.rows.length)) : "",
   ];
 }
@@ -118,7 +120,7 @@ export function linksPanel({ moment, units, link, chosen, compute }) {
   if (!moment.loads) return [note(text.links.unknown), ...moment.loads_recorded ? [] : [button(text.links.compute, compute)]];
   const rows = moment.loads.flatMap(({ wire: [name, a, b], directions }) => directions.flatMap((one, i) => one && one[0] !== null ? [{ name, from: i ? b : a, to: i ? a : b, load: one[0], capacity: one[1], share: one[1] > 0 ? one[0] / one[1] : null }] : []))
     .filter(one => one.capacity > 0 || one.load > 0).sort((a, b) => (b.name === chosen) - (a.name === chosen) || (b.share ?? Infinity) - (a.share ?? Infinity) || a.name.localeCompare(b.name));
-  return [table(text.tabs.links, heads(text.links.link, number("th", `${text.links.load}, ${units.rate ?? ""}`), number("th", text.links.capacity), number("th", metricName("utilization"))), rows.slice(0, most).map(one => opens(one.name === chosen,
+  return [table(text.tabs.links, heads(text.links.link, number("th", `${text.links.load}, ${units.rate ?? ""}`), number("th", text.links.capacity), number("th", text.links.utilization)), rows.slice(0, most).map(one => opens(one.name === chosen,
     element("td", {}, element("a", { href: link({ link: one.name === chosen ? null : one.name }), title: one.name }, text.flow(one.from, one.to))), number("td", amount(one.load)), number("td", amount(one.capacity)), number("td", one.share === null ? "" : percent(one.share))))),
   rows.length > most ? note(text.links.more(rows.length - most)) : ""];
 }

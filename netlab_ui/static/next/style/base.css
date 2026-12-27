@@ -90,7 +90,7 @@ textarea { width: 100%; font: var(--text-small)/20px var(--mono); }
 .metric-name { color: var(--muted); }
 .metric-label { cursor: help; }
 .metric-label:hover { color: var(--accent); }
-.metric-value { min-height: 32px; font-size: var(--text-figure); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 32px; }
+.metric-value { display: block; min-height: 32px; font-size: var(--text-figure); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 32px; }
 
 /* A finger needs more room than a pointer, and a phone larger type. iOS enlarges the page at a field with type below 16. */
 @media (pointer: coarse) {
