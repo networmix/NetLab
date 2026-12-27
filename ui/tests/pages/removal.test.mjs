@@ -68,7 +68,13 @@ test("a node goes with its links, and what names only them goes too", async () =
   ]);
   assert.deepEqual([found.questions.sort(), found.rules], [["after-cut", "one"], 2]);
   assert.equal(deleteLabel("nodes", found), "Delete node, 1 link, 1 demand, 1 failure, 2 questions, 2 rules");
-  found.remove();
+  const { affected } = found.remove();
+  assert.deepEqual(affected.map(({ name, rule }) => name ?? `Rule ${rule}`),
+    ["Rule 1", "all", "mix", "lost", "study: placement"]);
+  for (const { path, line } of affected.filter(({ path }) => path[0] !== "study")) {
+    const pair = draft.exact(path);
+    assert.equal(draft.lineOf((pair.key ?? pair.value).range[0]), line);
+  }
   const seen = await accepted(draft.text.replace(/study:[^]*/, ""));
   assert.deepEqual(seen.questions.map(one => one.name), ["lost", "mixed"]);
   // The lists go on without the name, and every other line is as it was.
@@ -173,4 +179,29 @@ test("the first field after the dash of a list goes without the dash", () => {
   const draft = new Draft("rules:\n  - nodes: A   # one\n    set: {attrs.a: 1}\n    match: {attrs.b: 1}\n");
   draft.takeOut([["rules", 0, "nodes"], ["rules", 0, "match"]]);
   assert.equal(draft.text, "rules:\n  - set: {attrs.a: 1}\n");
+});
+
+test("a direct deletion counts referring records once and leaves them in place", () => {
+  const draft = new Draft(`vars: {hub: A}
+blueprints:
+  Site:
+    nodes: {router: {}, peer: {}}
+    links: {inside: {ends: [router, peer], capacity: 1}}
+components: {Basic: {capex: 10}}
+network:
+  nodes:
+    A: {blueprint: Site, hardware: {component: Basic, default_optic: Basic}}
+    B: {blueprint: Site, hardware: {component: Basic}}
+demands:
+  one: {source: $hub, destination: $hub, rate: 1}
+  two: {source: $hub, destination: B, rate: 1}
+`);
+  for (const path of [["blueprints", "Site"], ["components", "Basic"], ["vars", "hub"]]) {
+    const plan = removal(draft, null, [path], { direct: true }), next = new Draft(draft.origin);
+    assert.equal(plan.references, 2, path[0]);
+    plan.remove(next);
+    assert.equal(next.pair(path), null);
+    assert.deepEqual(next.value(["network"]), draft.value(["network"]));
+    assert.deepEqual(next.value(["demands"]), draft.value(["demands"]));
+  }
 });

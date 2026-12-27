@@ -106,6 +106,8 @@ export const text = {
     change: "Change", changePart: name => `Change ${name}`,
   },
   record: {
+    deleted: name => `${name} deleted.`, undoDeletion: "Undo deletion", alsoChanged: "Also changed: ",
+    referenced: n => n ? `Delete, referenced by ${count(n, "record")}` : "Delete",
     unset: "Not set", yes: "Yes", no: "No", standard: value => `Default: ${value}`, default: "Default", add: "+ Add a field", find: "Find a field", reset: "Remove this value", yaml: "Show in YAML", duplicate: "Duplicate", remove: "Delete",
     more: name => `More for ${name}`, actions: "Actions", value: "Value", unit: "Unit", step: n => `Step ${n}`, earlier: "Earlier", later: "Later", choose: "Choose a file", perMega: rate => `${rate} per MW`, mixed: "Different", all: "All", some: (n, all) => `${n} of ${all}`, role: "Role", platform: "Platform", optic: "Optic", designed: names => names.length ? `${names.join?.(", ") ?? names} (design)` : "As designed", noneHere: "None in this run", everyDc: "Power of every data centre", eachDc: "One by one", rule: n => `Rule ${n}`, needNumber: "Enter a number.", needValue: "Enter a value.", needWhole: "Enter a whole number.", units: { W: "W", percent: "%" },
     asks: { placement: "Lost traffic", max_scale: "Traffic growth limit", max_flow: "Maximum flow", loss_over_time: "Loss during recovery" },

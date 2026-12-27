@@ -22,7 +22,8 @@ import { createMap } from "../../map/map.js";
 import { drawnOf, objectOf, placeOf } from "../../map/objects.js";
 import { readWireKey, wireKey } from "../../map/network.js";
 import { readDrawingPath, samePath, writeDrawingPath } from "../../map/path.js";
-import { rowLike } from "../../editing/vary.js";
+import { rowLike, settle } from "../../editing/vary.js";
+import { equal } from "../../editing/yaml.js";
 import { bindMetric, chosenMetrics, dropUnusedBindings, metricChoices, reportChanged, setMetrics, suggestMetrics } from "../../editing/metrics.js";
 import { kindOf, loadFields } from "../../editing/schema.js";
 import { stepOf } from "../../editing/steps.js";
@@ -109,8 +110,8 @@ export function writeObject(object) {
   return `${kind}:${Array.isArray(one) ? wireKey(one) : one}`;
 }
 export function readObject(said) {
-  const [, kind, one] = /^(nodes?|wires?|physical|record):(.+)$/s.exec(said ?? "") ?? [];
-  if (!kind) return null;
+  const [, kind, one] = /^(nodes?|wires?|physical|record|after):(.+)$/s.exec(said ?? "") ?? [];
+  if (!kind || kind === "after" && !/^recipe\/\d+$/.test(one)) return null;
   const address = kind.startsWith("wire") ? readWireKey(one) : one;
   if (!address) return null;
   return { kind, address: /^(nodes|wires)$/.test(kind) ? [address] : address };
@@ -147,9 +148,10 @@ export function createWork(host, app) {
 
   const off = new Set();
   const pendingMetrics = new Set();
-  let metricsWanted = null, metricsReading = null, metricBindings = {};
+  let metricsWanted = null, metricsReading = null, metricBindings = {}, clearDeletion = null;
   const source = createSource(textHost, (said, kind) => {
     if (!ready) return;
+    if (kind !== "amend") { clearDeletion?.(); clearDeletion = null; }
     if (metricsWanted && (kind === "typing" || kind === "edit")) pendingMetrics.add(said);
     // The page knows where its own change puts the record of the panel, and nobody knows it of another one.
     if (["typing", "undo", "redo"].includes(kind)) {
@@ -225,6 +227,52 @@ export function createWork(host, app) {
     if (apart) outdated = desk.view;
     source.commit(next);
   }
+  /** Offers to undo the deletion while it is still the latest edit. */
+  function sayDeletion(name, from, affected = []) {
+    const selected = state().select, mine = draft.opening, here = app.place;
+    const message = element("span", {}, text.record.deleted(name));
+    if (affected.length) {
+      message.append(" ", text.record.alsoChanged);
+      const most = 3;
+      const label = ({ name, rule }) => name ?? text.record.rule(rule);
+      affected.slice(0, most).forEach((record, i) => {
+        const { path, line } = record;
+        if (i) message.append(", ");
+        const place = () => {
+          const now = source.draft, pair = now.exact(path) ?? (path[0] === "study" ? now.exact(["study"]) : null);
+          const at = (pair?.key ?? pair?.value)?.range?.[0];
+          return at === undefined ? line : now.lineOf(at);
+        };
+        const link = element("a", { href: app.href("model", { ...state(), left: "yaml", line: place() }) },
+          label(record));
+        link.addEventListener("click", event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          desk.reveal(place());
+        });
+        message.append(link);
+      });
+      const rest = affected.slice(most);
+      if (rest.length) message.append(" ", element("span", { title: rest.map(label).join(", ") }, text.more(rest.length)));
+    }
+    const hide = app.say(message, button(text.actions.undo, () => {
+      if (!onModel() || mine !== draft.opening) { dismiss(); return; }
+      const before = source.text;
+      source.undo();
+      if (source.text !== before && state().select === selected && from !== selected) app.move({ select: from }, { replace: true });
+    }, { "aria-label": text.record.undoDeletion }));
+    function dismiss() {
+      here?.removeEventListener("abort", dismiss);
+      if (clearDeletion === dismiss) clearDeletion = null;
+      hide();
+    }
+    clearDeletion = dismiss;
+    here?.addEventListener("abort", dismiss, { once: true });
+  }
+  /** A change to the recipe can move the last step shared by the compared variants. */
+  function settleRecipe(before, next) {
+    if (next.pair(["study"]) && !equal(before.value(["recipe"]), next.value(["recipe"]))) settle(next);
+  }
   /**
    * Takes back everything in the panel that is not in the text, as Restore does for one field. Undo does this first, so that
    * nothing unfinished gets to another record with an earlier text. Returns the names of the fields.
@@ -240,8 +288,9 @@ export function createWork(host, app) {
   const sayLost = lost => { if (lost.length) app.say(text.lost(text.list(lost))); };
   /** A chosen step shows the network right after it: the number of steps that are made then, or null for all. */
   function upto() {
-    const at = /^record:recipe\/(\d+)$/.exec(state().select ?? "")?.[1];
-    return at !== undefined && Array.isArray(source.draft.value(["recipe"])) ? Number(at) + 1 : null;
+    const at = /^(?:record|after):recipe\/(\d+)$/.exec(state().select ?? "")?.[1];
+    const recipe = at === undefined ? null : source.draft.value(["recipe"]);
+    return Array.isArray(recipe) && Number(at) < recipe.length ? Number(at) + 1 : null;
   }
   /** Tells whether an issue of NetLab is about the part of the text at a path. */
   const about = (path, { places }) => places?.some(({ key_path: keys }) => keys?.length && path.every((step, i) => String(keys[i]?.position ?? keys[i]?.value ?? keys[i]) === String(step)));
@@ -256,12 +305,15 @@ export function createWork(host, app) {
     problems(path) { const at = source.draft.home(path) ?? path; return refusals.filter(one => about(at, one)); },
     get onMap() { return map.level.mappable && !["diagram", "settings"].includes(state().view); },
     /** Changes the text. `apart` marks the old card stale. `after` runs once the edit is in the draft. */
-    edit(change, { apart = false, after } = {}) {
+    edit(change, { apart = false, after, deleted = null } = {}) {
+      const from = state().select;
       const current = source.draft, next = new Draft(current.origin), result = change(next);
       if (!next.changes || result?.problem) return result;
+      settleRecipe(current, next);
       const suggest = reportChanged(current, next);
       commit(next, apart);
       after?.();
+      if (deleted !== null) sayDeletion(deleted, from, result?.affected);
       if (suggest && !metricsWanted) { readMetrics(); app.refresh(); }
       return result;
     },
@@ -330,12 +382,14 @@ export function createWork(host, app) {
     write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
     whole() { whole = true; },
     /** Makes a change when NetLab accepts it, else says why not. `renamed` is the path in the drawing that the object of the card has then. */
-    async change(change, { renamed = null, apart = false } = {}) {
+    async change(change, { renamed = null, apart = false, deleted = null } = {}) {
       // The change is made for the network on the page, which may be that of an earlier text.
       if (check.waiting || metricsWanted) return text.wait;
       const current = source.draft, before = current.origin, mine = draft.opening, from = state().select, turn = given, next = new Draft(before);
-      let problem = change(next)?.problem;
+      const result = change(next);
+      let problem = result?.problem;
       if (!problem) {
+        settleRecipe(current, next);
         const checking = app.place;
         problem = await checkEdit(async () => {
           if (reportChanged(current, next)) await suggest(next);
@@ -349,9 +403,15 @@ export function createWork(host, app) {
       forms.close(null);
       wanted = renamed && { from, path: renamed };
       commit(next, apart || renamed !== null);
+      if (deleted !== null && next.changes) sayDeletion(deleted, from, result?.affected);
       return null;
     },
     select(object) { app.move({ select: writeObject(object) }, { replace: true }); },
+    /** Keeps the drawing after the previous step with the deleted step's panel closed. */
+    afterDeletion(at) {
+      if (at === 0) cut.hidden = true;
+      app.move({ select: at > 0 ? `after:recipe/${at - 1}` : null }, { replace: true });
+    },
     /**
      * Goes on with the open panel, whose object has another name or place in the file. What a person has typed there
      * stays, but for the fields inside `gone`.
@@ -483,9 +543,7 @@ export function createWork(host, app) {
         // The page draws the variant that a person chose, also when it has another number now.
         if (next !== row) queueMicrotask(() => { if (onModel()) app.move({ row: next ? String(next) : null }, { replace: true }); });
         desk.partial = asked.upto != null;
-        const step = desk.partial && source.draft.value(["recipe"])?.[asked.upto - 1];
-        cut.hidden = !step;
-        if (step) stepName.textContent = text.status.after(stepOf(step).label);
+        cut.hidden = !desk.partial;
         map.replace(answer, { whole: first, read: desk.view });
         const item = wanted && wanted.from === state().select && map.level.items.find(one => samePath(one.path, wanted.path));
         wanted = null;
@@ -597,9 +655,14 @@ export function createWork(host, app) {
   }
 
   function paintStepExit() {
-    if (cut.hidden) return;
-    const issue = desk.checked ? built.get(row) : upto() === null ? refusals[0] : null;
+    const current = upto();
+    if (cut.hidden && current === null) return;
     const recipe = source.draft.value(["recipe"]);
+    if (current !== null) {
+      cut.hidden = false;
+      stepName.textContent = text.status.after(stepOf(recipe[current - 1]).label);
+    }
+    const issue = desk.checked ? built.get(row) : current === null ? refusals[0] : null;
     const at = issue && Array.isArray(recipe) ? recipe.findIndex((_, i) => about(["recipe", i], issue)) : -1;
     const step = at < 0 ? "" : `${text.record.step(at + 1)}, ${stepOf(recipe[at]).label}`;
     showWhole.disabled = Boolean(issue);
@@ -614,7 +677,8 @@ export function createWork(host, app) {
     issues.hidden = !refusals.length;
     issues.classList.toggle("waits", unbuilt(refusals));
     keepFocus(issues, () => issues.replaceChildren(...unbuilt(refusals) ? census() : refusals.slice(0, 6).map(problem)));
-    const chosen = readOnly() ? null : readObject(state().select), panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
+    const selected = readObject(state().select);
+    const chosen = readOnly() || selected?.kind === "after" ? null : selected, panel = chosen?.kind === "record" ? record.panel(chosen.address) : null;
     const object = valid && chosen?.kind !== "record" ? chosen : null, drawn = object && drawnOf(map.level, object);
     // A selection that comes back after an error in the text does not move the drawing.
     map.select(drawn ? object : null, { find: state().select !== selection });
@@ -647,6 +711,8 @@ export function createWork(host, app) {
       // The same file was read again, and its records can stand elsewhere.
       if (ready && shownFile === file) sayLost(giveBack());
       ready = false;
+      clearDeletion?.();
+      clearDeletion = null;
       pendingMetrics.clear();
       metricsWanted = null;
       source.open(draft.text, json() ? "json" : "yaml", recording());

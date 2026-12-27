@@ -189,7 +189,7 @@ export function createRecord(desk) {
     return [actions(spec.label, [
       [words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))],
       ...at > 0 ? [[words.earlier, () => move(at - 1)]] : [], ...at < recipe.length - 1 ? [[words.later, () => move(at + 1)]] : [],
-      [words.remove, () => desk.edit(draft => draft.remove(path), { after: () => desk.select(null) })],
+      [words.remove, () => desk.edit(draft => draft.remove(path), { deleted: spec.label, after: () => desk.afterDeletion(at) })],
     ]), element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
       ...spec.fields.length && isMap(value) ? fields(specs, inner, value, { after: equipment ? { fabric_optics: prices() } : {} }) : [whole(value, next => put(inner, next ?? {}))]];
   }
@@ -214,17 +214,23 @@ export function createRecord(desk) {
 
   /** The menu of a record. What goes with a deleted record is known only when the page has the whole model. */
   function menu(path, value) {
-    const [section, name] = path, draft = read(), pair = draft.pair(path), counted = !["components", "blueprints", "vars", "rules", "units"].includes(section);
-    const found = counted && path.length > 1 && !desk.partial ? removal(draft, desk.view, [path]) : null;
-    const label = found ? deleteLabel(section, found) : words.remove, close = () => desk.select(null);
-    const drop = found ? () => desk.forms.remove(label, [path], close) : () => desk.edit(one => one.remove(path), { after: close });
+    const [section, name] = path, draft = read(), pair = draft.pair(path), view = desk.view;
+    const direct = ["components", "blueprints", "vars", "rules", "units"].includes(section);
+    const found = path.length > 1 && (direct || !desk.partial) ? removal(draft, view, [path], { direct }) : null;
+    const label = !found ? words.remove : direct ? words.referenced(found.references) : deleteLabel(section, found);
+    const close = () => desk.select(null);
+    const drop = () => {
+      if (!direct) return desk.forms.remove(name, draft, view, found, close);
+      if (draft !== read()) return desk.say(text.moved);
+      desk.edit(found.remove, { deleted: name, after: close });
+    };
     return actions(String(path.at(-1)), [
       ...pair ? [[words.yaml, () => desk.reveal(draft.lineOf(pair.key?.range[0] ?? pair.value.range[0]))]] : [],
       ...path.length > 1 && section !== "rules" ? [[words.duplicate, () => {
         const next = free(name, new Set(Object.keys(draft.section(section))));
         desk.edit(one => one.put([section, next], value), { after: () => desk.select({ kind: "record", address: `${section}/${next}` }) });
       }]] : [],
-      ...path.length > 1 && (found || !counted) ? [[label, drop]] : [],
+      ...found ? [[label, drop]] : [],
     ]);
   }
 

@@ -949,21 +949,24 @@ def check_model_immediate_edit(
                     page.get_by_role(
                         "menuitem", name=re.compile("^Delete question")
                     ).click()
-                    sheet = page.get_by_role(
-                        "dialog", name=re.compile("^Delete question")
-                    )
-                    if sheet.is_visible():
-                        button(sheet, "Delete").click()
+                    expect(
+                        page.get_by_role("dialog", name=re.compile("^Delete question"))
+                    ).to_be_hidden()
+                    expect(page.locator(".notice")).to_contain_text("delivery deleted.")
                 else:
                     duplicate()
             first = source()
             if action == "undo-typing":
                 assert "delivery:" not in first and "placement: delivery" not in first
-                open_yaml(page)
+                page.locator(".notice").get_by_role(
+                    "link", name="study: placement"
+                ).click()
+                expect(page.locator(".cm-activeLine")).to_contain_text("study:")
                 editor = page.locator(".cm-content")
                 editor.press("ControlOrMeta+End")
                 page.keyboard.insert_text("\n# temporary comment")
                 assert "# temporary comment" in source()
+                expect(page.locator(".notice")).to_be_hidden()
                 undo.click()
                 assert source() == first
                 expect(page.locator("[data-action=run]")).to_be_disabled()
@@ -1530,6 +1533,179 @@ def model_history(page: Page, file: Path) -> None:
     page.get_by_role("menuitem", name="steps.yaml", exact=True).click()
     expect(page.get_by_text("What you typed in")).to_be_visible()
     expect(marked).to_have_count(0)
+
+
+def check_deletion_notice(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "deletion-notice"
+    project.mkdir()
+    original = """\
+units: {rate: Gb/s}
+physical:
+  West: {attrs.lat: 40, attrs.lon: -75}
+  East: {attrs.lat: 41, attrs.lon: -74}
+network:
+  nodes: {A: {location: West}, B: {location: East}, C: {location: East}}
+  links: {ab: {ends: [A, B], capacity: 100}, bc: {ends: [B, C], capacity: 100}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+demands:
+  one: {source: A, destination: C, rate: 1}
+  many: {source: [A, B], destination: C, rate: 4, mode: combine}
+failures:
+  mix:
+    modes:
+      - {weight: 1, failures: [{nodes: A}]}
+      - {weight: 2, failures: [{links: bc}]}
+  pair: {nodes: [A, B], any: 1}
+questions:
+  delivery: {type: placement, demands: many}
+rules:
+  - {nodes: [A, B], set: {attrs.core: true}}
+"""
+    (project / "model.yaml").write_text(original)
+    for width in WIDTHS:
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"deletion-notice-{width}",
+            project,
+            address="/#/model?file=model.yaml&left=none&select=physical:West",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            card = page.locator(".model .side")
+            notice = page.locator(".notice")
+            expect(page.locator("[data-action=run]")).to_be_enabled()
+            button(card, "Delete place, 1 node, 1 link, 1 demand").click()
+            expect(notice).to_contain_text(
+                "West deleted. Also changed: many, mix, pair and 1 more"
+            )
+            expect(notice.get_by_role("link")).to_have_count(3)
+            expect(notice.get_by_text("and 1 more")).to_have_attribute("title", "Rule 1")
+            link(notice, "many").click()
+            expect(page.locator(".cm-activeLine")).to_contain_text("many: {source: [B]")
+            link(notice, "mix").click()
+            expect(page.locator(".cm-activeLine")).to_have_text("  mix:")
+            link(page, "Results").click()
+            expect(page.locator(".page.results")).to_be_visible()
+            expect(notice).to_be_hidden()
+            link(page, "Model").click()
+            expect(button(page, "Undo")).to_be_enabled()
+            button(page, "Undo").click()
+            expect(button(page, "Redo")).to_be_enabled()
+            expect(page.locator("footer.status")).to_contain_text("Saved")
+            expect(notice).to_be_hidden()
+            print(
+                f"PASS deletion consequences, YAML links and Undo after Results at {width} px",
+                flush=True,
+            )
+
+
+def check_recipe_card(
+    browser: Browser | BrowserType, entrypoint: Path, root: Path
+) -> None:
+    project = root / "recipe-card"
+    project.mkdir()
+    model = """\
+units: {rate: Gb/s}
+components: {Basic: {capex: 10}}
+physical: {West: {attrs.lat: 40, attrs.lon: -75}, East: {attrs.lat: 41, attrs.lon: -74}}
+network:
+  nodes: {A: {location: West}, B: {location: East}}
+  links: {ab: {ends: [A, B], capacity: 100}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+recipe:
+  - ports: {ports_per_card: {}}
+  - equipment: {}
+  - add: {demands: {flow: {source: A, destination: B, rate: $rate}}, questions: {delivery: {type: placement, demands: flow}}}
+study:
+  vars: {design: {Small: {rate: 10}, Large: {rate: 20}}}
+  baseline: {design: Small}
+  shared_through: equipment
+  placement: delivery
+  metrics: [delivered]
+"""
+
+    def edit(page: Page, action: str, shared: str) -> str:
+        button(page.locator(".model .side"), "Actions").click()
+        with page.expect_request("**/api/v1/preview/metrics") as asked:
+            page.get_by_role("menuitem", name=action, exact=True).click()
+        sent = asked.value.post_data_json["text"]
+        assert f"shared_through: {shared}\n" in sent
+        expect(page.locator("[data-action=run]")).to_be_enabled()
+        return sent
+
+    for width in WIDTHS:
+        (project / "model.yaml").write_text(model, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"recipe-card-{width}",
+            project,
+            address="/#/model?file=model.yaml&left=none&select=record:recipe/1",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            card = page.locator(".model .side")
+            chip = page.locator(".model .map-step")
+            notice = page.locator(".notice")
+            run = page.locator("[data-action=run]")
+            expect(chip).to_contain_text("After: Platforms and optics")
+            expect(run).to_be_enabled()
+
+            edit(page, "Earlier", "equipment")
+            edit(page, "Later", "equipment")
+            sent = edit(page, "Delete", "ports")
+            assert "equipment:" not in sent
+            expect(card).to_be_hidden()
+            expect(chip).to_contain_text("After: Ports and line cards")
+            expect(notice).to_contain_text("Platforms and optics deleted.")
+            button(notice, "Undo deletion").click()
+            expect(notice).to_be_hidden()
+            expect(chip).to_contain_text("After: Platforms and optics")
+            expect(run).to_be_enabled()
+            print(f"PASS recipe boundary and card Undo at {width} px", flush=True)
+
+        file = project / "model.yaml"
+        without_metrics = (
+            model.replace(
+                "vars: {design: {Small: {rate: 10}, Large: {rate: 20}}}",
+                "vars: {rate: [10, 20]}",
+            )
+            .replace("baseline: {design: Small}", "baseline: {rate: 10}")
+            .replace(
+                "shared_through: equipment",
+                "shared_through: {step: ports} # chosen by hand",
+            )
+            .replace("  metrics: [delivered]\n", "")
+        )
+        file.write_text(without_metrics, encoding="utf-8")
+        with workspace(
+            browser,
+            entrypoint,
+            root / f"recipe-card-without-metrics-{width}",
+            project,
+            address="/#/model?file=model.yaml&left=none&select=record:recipe/1",
+            touch=width == 390,
+        ) as page:
+            page.set_viewport_size({"width": width, "height": 844})
+            chip = page.locator(".model .map-step")
+            expect(chip).to_contain_text("After: Platforms and optics")
+            expect(page.locator("[data-action=run]")).to_be_enabled()
+            button(page.locator(".model .side"), "Actions").click()
+            page.get_by_role("menuitem", name="Delete", exact=True).click()
+            expect(chip).to_contain_text("After: Ports and line cards")
+            with page.expect_response("**/api/v1/save") as saved:
+                button(page, "Save").click()
+            assert saved.value.ok
+            assert file.read_text(encoding="utf-8") == without_metrics.replace(
+                "  - equipment: {}\n", ""
+            )
+            print(
+                f"PASS authored recipe boundary without metrics at {width} px",
+                flush=True,
+            )
 
 
 def model_actions(page: Page, project: Path) -> None:
@@ -5253,6 +5429,8 @@ SECTIONS = {
     "model-immediate-save": lambda *args: check_model_immediate_edit(*args, "save"),
     "model-warning-places": check_model_warning_places,
     "show-whole-network": check_show_whole_network,
+    "recipe-card": check_recipe_card,
+    "deletion-notice": check_deletion_notice,
     "model-frame": check_model_frame,
     "census-choice": check_census_choice,
     "study-growth": check_study_growth,
