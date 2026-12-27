@@ -148,7 +148,14 @@ def test_a_row_past_its_limit_is_stopped_and_publishes_a_timeout(tmp_path, monke
         "duration": None,
         "settings": {"timeout": 1, "names": ["cut"], "workers": 1, "outputs": {}},
         "questions": [],
-        "issues": [{"rule": "timeout", "message": "Row exceeded its 1 s limit"}],
+        "source": None,
+        "issues": [
+            {
+                "rule": "timeout",
+                "message": "Row exceeded its 1 s limit",
+                "args": {"step": "Row", "seconds": 1},
+            }
+        ],
     }
     assert read_run(late.output).reason == result.reason
     # run_jobs returns once its workers have ended: the row started and was

@@ -130,7 +130,7 @@ def _inventory(
     elif records is not None:
         choices = tuple((None, path) for path in records)
     else:
-        authored = plan is not None and plan._destinations is not None  # pyright: ignore[reportPrivateUsage]
+        authored = plan is not None and plan._destinations is not None
         discovered = set(paths.values()) if sibling or authored else set()
         if folder is not None:
             discovered.update(folder.glob("*.run.json"))

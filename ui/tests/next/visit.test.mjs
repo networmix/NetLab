@@ -27,9 +27,9 @@ class Node {
 globalThis.document = { createElement: tag => new Node(tag) };
 
 /** A project of two models and two records whose answers come when the test lets them. */
-function workspace(results = "run", readTable = table) {
+function workspace(results = "run", readTable = table, source = "model") {
   const names = ["A.yaml", "B.yaml", `A.${results}.json`, `B.${results}.json`], waiting = [], said = [];
-  const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? results : "model" }));
+  const inventory = names.map((name, i) => ({ id: String(i), name, kind: name.endsWith("json") ? results : source }));
   const project = rows => ({ files: inventory, inventory, examples: [], rows });
   const request = (path, { id, plan }) => new Promise(resolve => waiting.push(() => {
     if (path === "/screens/table") resolve(readTable(names[plan]));
@@ -50,7 +50,7 @@ const settled = () => new Promise(done => setTimeout(done, 5));
 for (const { id, section } of pages) {
   test(`${id}: the answer about A comes after the person has asked for B`, async () => {
     const results = id === "tables" ? "plan" : "run";
-    const { app, waiting, said, visit } = workspace(results), { mount } = await import(page(id)), host = new Node("section");
+    const { app, waiting, said, visit } = workspace(results, table, id === "input" ? "input" : "model"), { mount } = await import(page(id)), host = new Node("section");
     const { show } = mount(host, app), key = section === "model" ? "file" : "record", end = section === "model" ? "yaml" : `${results}.json`;
     const first = visit(), second = visit();
     const gone = assert.rejects(first(show({ [key]: `A.${end}` }, first)), { name: "AbortError" });
