@@ -20,7 +20,6 @@ from secrets import token_bytes, token_urlsafe
 from threading import BoundedSemaphore, Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
-from ._imports import upload_bytes
 from ._inspection import SCREEN_MEMORY, SCREEN_SECONDS, inspect
 from ._job_runner import run_batch
 from ._project_files import (
@@ -1831,6 +1830,8 @@ class Workspace:
         return item
 
     def upload(self, body: object) -> dict:
+        from ._imports import upload_bytes
+
         request = _body(body, {"name", "data", "new_model_prefix"})
         with self._changed:
             self._require_idle()
