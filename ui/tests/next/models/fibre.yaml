@@ -1,0 +1,33 @@
+units: {rate: Gb/s, length: km}
+physical:
+  Boston: {attrs.lat: 42.36, attrs.lon: -71.06}
+  NewYork: {attrs.lat: 40.71, attrs.lon: -74.01}
+  Chicago: {attrs.lat: 41.88, attrs.lon: -87.63}
+  Denver: {attrs.lat: 39.74, attrs.lon: -104.99}
+  boston-newyork: {ends: [Boston, NewYork], length: 306, attrs.kind: fibre}
+  newyork-chicago: {ends: [NewYork, Chicago], length: 1145, attrs.kind: fibre}
+  chicago-denver: {ends: [Chicago, Denver], length: 1479, attrs.kind: fibre}
+  boston-chicago: {segments: [boston-newyork, newyork-chicago]}
+network:
+  nodes:
+    b: {location: Boston}
+    n: {location: NewYork}
+    c: {location: Chicago}
+    d: {location: Denver}
+  links:
+    b-n: {ends: [b, n], capacity: 100, via: boston-newyork}
+    b-c: {ends: [b, c], capacity: 100, via: boston-chicago}
+    n-c: {ends: [n, c], capacity: 100, via: newyork-chicago}
+    c-d: {ends: [c, d], capacity: 100, via: chicago-denver}
+domains:
+  net: {nodes: '**', forwarding: {routing: shortest_paths, admission: none}}
+demands:
+  x: {source: '**', destination: '**', rate: 120, mode: pairwise}
+failures:
+  one-link: {links: '**', any: 1}
+  one-fibre: {physical: '*', match: {attrs.kind: fibre}, any: 1}
+  one-site: {physical: [Boston, NewYork, Chicago, Denver], any: 1}
+questions:
+  link: {type: placement, demands: '**', failures: one-link}
+  fibre: {type: placement, demands: '**', failures: one-fibre}
+  site: {type: placement, demands: '**', failures: one-site}
