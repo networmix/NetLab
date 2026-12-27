@@ -199,6 +199,7 @@ def check_public_boundary(installed: Distribution) -> None:
         "netlab": {*sdk.__all__, "views"},
         "netlab_model": set(model.__all__),
         "netlab_topogen": set(topogen.__all__),
+        "netlab.study_file": {"recipe_input_names"},
         "netlab.views": {name for name in vars(views) if not name.startswith("_")},
     }
     files = installed.files

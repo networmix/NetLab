@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from fractions import Fraction
 from hashlib import sha256
 from json import dumps
@@ -2314,3 +2314,74 @@ def test_open_cli_results_in_project(tmp_path, monkeypatch):
         ] == ["2/3", "5/6", "1/1"]
     finally:
         workspace.close()
+
+
+def test_single_recipe_grants_only_its_declared_file(tmp_path, monkeypatch):
+    recipe, geography = make_example("recipe", tmp_path).inputs
+    nested = tmp_path / "maps"
+    nested.mkdir()
+    target = nested / "metro locations.yaml"
+    geography.rename(target)
+    spare = nested / "unrelated.yaml"
+    spare.write_text("{}\n")
+    recipe.write_text(
+        recipe.read_text().replace("metros.yaml", "maps/metro locations.yaml")
+        + "# unrelated.yaml is a comment, not an input\n"
+    )
+    with closing(open_workspace(recipe)) as workspace:
+        (primary,) = workspace.project_view()["files"]
+        declared = [
+            entry
+            for entry in workspace.project_view()["inventory"]
+            if entry.get("declared")
+        ]
+        (entry,) = declared
+        assert entry["name"] == "maps/metro locations.yaml"
+        grant = workspace.input_revision({"id": entry["id"]})
+        source = workspace.source({"id": primary["id"]})
+        request = {key: source[key] for key in ("id", "text", "revision")}
+        view = workspace.preview_drawing({**request, "inputs": [grant]})
+        assert [node["address"] for node in view["nodes"]] == ["a", "b"]
+        with pytest.raises(WorkspaceError, match="read-only"):
+            workspace.save({**grant, "text": "{}\n", "check": False})
+        with monkeypatch.context() as during_save:
+
+            def no_read(*args, **kwargs):
+                pytest.fail("A plain Save must not inspect the recipe")
+
+            during_save.setattr(service, "inspect", no_read)
+            saved = workspace.save(
+                {
+                    **request,
+                    "text": request["text"].replace(
+                        "maps/metro locations.yaml", "unavailable.yaml"
+                    ),
+                    "check": False,
+                }
+            )
+        assert "unavailable.yaml" in recipe.read_text()
+        assert saved["revision"] != source["revision"]
+        with pytest.raises(WorkspaceError, match="Unknown file"):
+            workspace.input_revision({"id": entry["id"]})
+
+
+@pytest.mark.parametrize(
+    "reference", ["../outside.yaml", "indirect.yaml", "alias/outside.yaml"]
+)
+def test_single_recipe_does_not_grant_an_input_outside_its_directory(
+    tmp_path, reference
+):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    recipe, geography = make_example("recipe", source_dir).inputs
+    outside = tmp_path / "outside.yaml"
+    geography.rename(outside)
+    (source_dir / "indirect.yaml").symlink_to(outside)
+    (source_dir / "alias").symlink_to(tmp_path, target_is_directory=True)
+    recipe.write_text(recipe.read_text().replace("metros.yaml", reference))
+    with closing(open_workspace(recipe)) as workspace:
+        (primary,) = workspace.project_view()["inventory"]
+        source = workspace.source({"id": primary["id"]})
+        request = {key: source[key] for key in ("id", "text", "revision")}
+        with pytest.raises(WorkspaceError, match="path is not authorized"):
+            workspace.preview_drawing(request)

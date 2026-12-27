@@ -54,6 +54,7 @@ export const text = {
   },
   inputs: {
     menu: "Libraries and results…", title: "Libraries and results", libraries: "Libraries", results: "Results", none: "There is no other model in this folder.",
+    openFolder: "Open the project folder with netlab ui to choose libraries and external results.",
     tips: { libraries: "Files with blueprints and equipment that this model uses.", results: "Files with forwarding tables that this model uses." },
     with: names => `With ${names}`, gone: name => `${name} is not in the folder of this model.`,
   },

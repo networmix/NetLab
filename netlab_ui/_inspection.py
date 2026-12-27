@@ -359,6 +359,11 @@ def _read_topology_list(text: bytes, options: dict) -> dict:
 
 
 def _render(operation: str, values: tuple) -> dict:
+    if operation == "recipe_inputs":
+        from netlab.study_file import recipe_input_names
+
+        text, name = values
+        return {"names": recipe_input_names(text, name=name)}
     if operation == "import_list":
         return _read_topology_list(*values)
     if operation == "study_rows":

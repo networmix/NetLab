@@ -13,7 +13,7 @@ export const chosenFiles = state => ({ libraries: split(state.libraries), result
 /** The files beside the model that a text names, such as the map of a recipe. */
 export function filesNamed(text, files, own) {
   const words = new Set(text.match(/[^\s'"[\]{},]+/g) ?? []);
-  return files.filter(one => ["model", "input"].includes(one.kind) && one.id !== own && words.has(one.name));
+  return files.filter(one => ["model", "input"].includes(one.kind) && one.id !== own && (one.declared || words.has(one.name)));
 }
 
 /** All files that a text is read with, in the versions that they have now: { inputs, libraries, results }. */
@@ -41,6 +41,12 @@ export const inputsOf = (app, content, own, visit) =>
 
 /** Asks which models beside the open one it is read with. */
 export function chooseFiles(app) {
+  if (app.files.project.launch_file) {
+    const sheet = dialog(words.title, element("div", {},
+      element("p", {}, words.openFolder),
+      element("div", { class: "buttons" }, button(text.close, () => sheet.close()))));
+    return;
+  }
   const { draft, files } = app, now = chosenFiles(app.state), models = files.beside(draft.file).filter(one => one.kind === "model" && one.id !== draft.id);
   const boxes = Object.fromEntries(["libraries", "results"].map(role => [role, models.map(({ name }) => {
     const node = element("input", { type: "checkbox", checked: now[role].includes(name) ? "" : null });
