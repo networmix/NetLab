@@ -974,6 +974,82 @@ def test_polling_studies_finish_above_the_budget_then_release_cold_rows(
     assert len(workspace._screen_reads) == 1
 
 
+def test_slow_comparison_protects_both_studies_until_after_the_answer(
+    three_records, monkeypatch
+):
+    workspace, paths, _ = three_records
+    plan = paths["a"].with_name("study.plan.json")
+    other = plan.with_name("slow-beside.plan.json")
+    copyfile(plan, other)
+    ids = {file["name"]: file["id"] for file in workspace.refresh_files({})["files"]}
+    clock = [workspace_module.monotonic() + 11]
+    monkeypatch.setattr(workspace_module, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        workspace_module,
+        "_SCREEN_SUMMARY_BYTES",
+        workspace_module._SCREEN_STUDY_OVERHEAD,
+    )
+    inspect = workspace_module.inspect
+    held_reads = {}
+
+    def slow(operation, *args, **kwargs):
+        if operation == "screen_view":
+            with workspace._changed:
+                held_reads.update(workspace._screen_reads)
+                assert len(held_reads) == 2
+                assert (
+                    workspace._screen_read_bytes
+                    > workspace_module._SCREEN_SUMMARY_BYTES
+                )
+                # Advance elapsed time inside the answer without sleeping.
+                clock[0] += 12
+                workspace._trim_screen_reads()
+                assert workspace._screen_reads == held_reads
+        return inspect(operation, *args, **kwargs)
+
+    with monkeypatch.context() as during_answer:
+        during_answer.setattr(workspace_module, "inspect", slow)
+        workspace.screen_variants({"plan": ids[plan.name], "other": ids[other.name]})
+    wait_for_screen_rows(workspace, timeout=20)
+
+    with workspace._changed:
+        clock[0] += 9.9
+        workspace._trim_screen_reads()
+        assert workspace._screen_reads == held_reads
+        assert all(len(reading.rows) == 3 for reading in held_reads.values())
+        clock[0] += 0.2
+        workspace._trim_screen_reads()
+        assert len(workspace._screen_reads) == 1
+
+
+def test_screen_cache_trims_after_grace_without_another_request(
+    three_records, monkeypatch
+):
+    workspace, paths, _ = three_records
+    plan = paths["a"].with_name("study.plan.json")
+    other = plan.with_name("timer-beside.plan.json")
+    copyfile(plan, other)
+    ids = {file["name"]: file["id"] for file in workspace.refresh_files({})["files"]}
+    monkeypatch.setattr(workspace_module, "_SCREEN_READ_GRACE", 0.25)
+    monkeypatch.setattr(
+        workspace_module,
+        "_SCREEN_SUMMARY_BYTES",
+        workspace_module._SCREEN_STUDY_OVERHEAD,
+    )
+    trimmed = Event()
+    trim = workspace._trim_screen_reads_after_grace
+
+    def observe_timer():
+        trim()
+        with workspace._changed:
+            if len(workspace._screen_reads) == 1:
+                trimmed.set()
+
+    monkeypatch.setattr(workspace, "_trim_screen_reads_after_grace", observe_timer)
+    workspace.screen_variants({"plan": ids[plan.name], "other": ids[other.name]})
+    assert trimmed.wait(5), "The timer did not release an expired study."
+
+
 def test_opening_a_plan_can_start_with_all_row_readers_held(three_records, monkeypatch):
     workspace, paths, _ = three_records
     plan = paths["a"].parent / "study.plan.json"
