@@ -564,7 +564,7 @@ def time_run_view(
     offset: int | None = None,
     work_offset: int = 0,
     breakdown_offset: int = 0,
-    event_order: Literal["loss", "time"] = "time",
+    event_order: Literal["loss", "time", "during", "after", "convergence"] = "time",
     by: LossKey = "element",
     participant: str | None = None,
     network_revision: str | None = None,
@@ -589,7 +589,7 @@ def time_run_view(
     work_offset, breakdown_offset = map(_offset, (work_offset, breakdown_offset))
     if by not in _BREAKDOWNS:
         raise ValueError("Choose a loss breakdown available in this run")
-    if event_order not in ("loss", "time"):
+    if event_order not in ("loss", "time", "during", "after", "convergence"):
         raise ValueError("Choose the order of the events")
     try:
         selected = loads(participant) if participant is not None else None
@@ -804,17 +804,26 @@ def time_run_view(
         else []
     )
     ordered = list(enumerate(window))
-    if event_order == "loss" and converged:
+    by_peak = converged and event_order in ("during", "after")
+    if event_order != "time" and converged:
         ordered = [
             item
             for item in ordered
             if item[1]["events"] or item[1]["lost"] and item[1]["lost"].amount
         ]
-        ordered.sort(
-            key=lambda item: -item[1]["lost"].amount
-            if item[1]["lost"] is not None
-            else float("inf")
-        )
+        if by_peak:
+            _period_readings([row for _, row in ordered], traffic, chosen)
+
+        def rank(item: tuple[int, Object]) -> Fraction | float:
+            _, row = item
+            if event_order == "convergence":
+                return row["start"].amount - row["settled"].amount
+            if event_order == "loss":
+                return -row["lost"].amount if row["lost"] is not None else float("inf")
+            peak = row.get(f"peak_{event_order}")
+            return -peak if peak is not None else float("inf")
+
+        ordered.sort(key=rank)
     if offset is None:
         period = instant["period"] if instant is not None else None
         position = next(
@@ -824,7 +833,8 @@ def time_run_view(
     page = [
         dict(period, index=index) for index, period in ordered[offset : offset + limit]
     ]
-    _period_readings(page, traffic, chosen)
+    if not by_peak:
+        _period_readings(page, traffic, chosen)
     duration = (
         Quantity(
             max(

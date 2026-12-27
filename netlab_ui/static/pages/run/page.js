@@ -2,19 +2,19 @@
 import { chooser, exactText } from "../../dom.js";
 import { isLong, nameText, quantityText, readableQuantities, timeText, timeTexts } from "../../quantity.js";
 import { percent } from "../../metrics/values.js";
-import { button, element, input, segmented } from "../../frame/controls.js";
+import { button, element, focusOn, input, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { recordNetworkOf } from "../../map/network.js";
-import { lossChart, lossLegend } from "./chart.js";
+import { lossChart, lossLegend, timeOnAxis } from "./chart.js";
 import { text } from "./text.js";
 
 const sections = Object.entries(text.tabs).map(([id, label]) => ({ id, label }));
 const volume = quantity => readableQuantities([quantity])[0];
 const recordedVolume = quantity => quantity == null ? text.notRecorded : volume(quantity);
 const precise = (label, amount, shown, tooltip = null) => value(label,
-  amount ? element("span", { title: tooltip ?? exactText(amount) }, shown) : text.notRecorded);
+  amount ? element("span", { title: tooltip ?? exactText(amount) }, amount.approx === 0 ? "0" : shown) : text.notRecorded);
 const value = (label, amount) => element("div", { role: "group", "aria-label": label },
   element("dt", {}, label), element("dd", { role: "status" }, amount));
 const span = bounds => timeTexts(bounds).join(" – ");
@@ -37,7 +37,7 @@ export const up = state => state.from || state.to || state.at || state.participa
 function grid(label, headers, rows, current = -1) {
   return element("div", { class: "run-scroll", tabindex: "0", "aria-label": label },
     element("table", { class: "rows", "aria-label": label }, element("thead", {}, element("tr", {},
-      ...headers.map(label => element("th", { scope: "col" }, label)))),
+      ...headers.map(label => typeof label === "string" ? element("th", { scope: "col" }, label) : label))),
     element("tbody", {}, ...rows.map((cells, index) => element("tr", { "aria-current": index === current ? "time" : null }, ...cells)))));
 }
 
@@ -49,24 +49,26 @@ function pages(app, state, window, field) {
     label(text.previous, window.previous), label(text.next, window.next));
 }
 
-function eventTable(app, state, events, instant, saved) {
+function eventTable(app, state, events, instant, saved, clock) {
   const current = events.rows.findIndex(row => row.index === instant?.period);
   const amounts = readableQuantities(events.rows.map(row => row.lost));
   const durations = readableQuantities(events.rows.map(row => row.duration));
   const cell = (item, shown, className = "run-number") => element("td", {
     class: className, title: item && exactText(item),
-  }, item == null ? text.notRecorded : shown);
+  }, item == null ? text.notRecorded : item.approx === 0 ? "0" : shown);
   const { record, question, study, run, from, to, revision, by, participant } = state;
   const caseAddress = { record, question, study, run, from, to, revision, by, participant, order: state.order };
-  const eventText = event => `${timeText(event.at)} · ${event.label}`;
+  const eventText = event => `${clock(event.at)} · ${event.label}`;
+  const open = ([first, ...others]) => first ? element("a", {
+    href: app.href("case", { ...caseAddress, event: first.at.exact }),
+    title: [first, ...others].map(eventText).join("\n"),
+    class: `run-event-link${first.at.exact === instant?.at.exact ? " run-at" : ""}`,
+  }, element("span", {}, first.label), others.length ? element("span", {}, ` +${others.length}`) : "") : "";
   const rows = events.rows.map((row, index) => [
-    element("td", {}, ...row.events.map(event =>
-      element("div", {}, element("a", { href: app.href("case", { ...caseAddress, event: event.at.exact }),
-          title: event.description, class: event.at.exact === instant?.at.exact ? "run-at" : null },
-        event.label)))),
+    element("td", {}, open(row.events)),
     element("td", {},
-      element("a", { href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) },
-        span([row.start, row.end])),
+      element("a", { class: "run-event-time", title: span([row.start, row.end]),
+        href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
       index === current ? element("div", { class: "run-at", title: exactText(instant.at) }, text.at(timeText(instant.at))) : ""),
     ...events.convergence && saved ? [
       cell(row.peak_during, quantityText(row.peak_during, "percent")),
@@ -75,13 +77,18 @@ function eventTable(app, state, events, instant, saved) {
     ...events.convergence ? [cell(row.duration, durations[index], "run-number run-extra")] : [],
     ...saved ? [cell(row.lost, amounts[index])] : [],
   ]);
-  const order = saved && events.convergence;
+  const head = (order, label) => {
+    if (!events.convergence) return label;
+    const active = order === (state.order ?? "loss"), ascending = order === "time";
+    return element("th", { scope: "col", "aria-sort": active ? ascending ? "ascending" : "descending" : null },
+      button(element("span", {}, label, active ? element("span", { "aria-hidden": "true" }, ascending ? " ↑" : " ↓") : ""),
+        () => app.move({ order, offset: null }), { class: "run-event-sort", "data-action": `run-sort-${order}` }));
+  };
   return element("section", { class: "run-events" },
     element("h2", {}, text.periods(events.count, events.convergence_periods ?? events.total, events.convergence)),
-    order ? chooser(text.eventOrder, "run-event-order", [["loss", text.lost], ["time", text.time]],
-      state.order ?? "loss", value => app.move({ order: value, offset: null })) : "",
-    rows.length ? grid(text.eventTable, [text.events, text.time, ...events.convergence && saved ? [text.during, text.after] : [],
-      ...events.convergence ? [text.convergence] : [], ...saved ? [text.lost] : []], rows, current) : "",
+    rows.length ? grid(text.eventTable, [text.event, head("time", text.time),
+      ...events.convergence && saved ? [head("during", text.during), head("after", text.after)] : [],
+      ...events.convergence ? [head("convergence", text.convergence)] : [], ...saved ? [head("loss", text.lost)] : []], rows, current) : "",
     events.ended.length ? element("section", { "aria-label": text.atEnd },
       element("h3", {}, text.atEnd), element("ul", { class: "run-items" },
         ...events.ended.map(event => element("li", {}, eventText(event))))) : "",
@@ -116,9 +123,10 @@ function lossBreakdown(app, state, data) {
     const key = serial(row.key), selected = key === state.participant;
     const chose = { ...state, by, participant: key, offset: null };
     const name = row.label ?? nameText(row.key);
-    const reading = (label, item, shown, className) => element("span", {
-      class: className, title: item && exactText(item), "aria-label": `${label}: ${shown}`,
-    }, shown);
+    const reading = (label, item, shown, className) => {
+      const value = item?.approx === 0 ? "0" : shown;
+      return element("span", { class: className, title: item && exactText(item), "aria-label": `${label}: ${value}` }, value);
+    };
     return element("li", {},
       element("a", { class: "run-participant", href: app.href("run", selected ? without(state, "participant") : chose),
         "aria-current": selected ? "true" : null, "aria-label": name },
@@ -266,6 +274,7 @@ export function mount(host, app) {
   let map, network, focus, mapError, loaded, several = false;
 
   async function show(state, visit) {
+    const sortControl = host.querySelector(".run-event-sort:focus");
     const back = upLink(app, results(state), text.back);
     host.replaceChildren(back);
     if (!state.record) {
@@ -336,7 +345,8 @@ export function mount(host, app) {
         app.open("results", { record: state.record, revision: data.revision, question });
       }) : "";
     const annotations = element("div", { class: "run-moment" });
-    const table = () => eventTable(app, pinned, data.events, data.instant, data.traffic_saved);
+    const axis = timeOnAxis(data.chart);
+    const table = () => eventTable(app, pinned, data.events, data.instant, data.traffic_saved, axis.clock);
     const detail = element("div", { class: "run-details", tabindex: "-1" },
       data.scheduled ? element("details", {}, element("summary", {}, text.parts),
         work ? tabs(app, "run", sections, { label: text.parts }) : "",
@@ -344,10 +354,10 @@ export function mount(host, app) {
     const share = data.chart.share;
     const zoomed = Boolean(state.from || state.to);
     const smallShare = share?.approx > 0 && share.approx < 0.00005;
-    const shareText = smallShare ? `${Number((share.approx * 100).toPrecision(2))}%` : quantityText(share, "percent");
+    const shareText = smallShare ? `${Number((share.approx * 100).toPrecision(2))}%` : percent(share?.approx);
     const shareInVolume = !zoomed && smallShare && !isSchedule;
     const lead = several ? upLink(app, results(address), text.back) : "";
-    const chart = lossChart(data, zoom, choose);
+    const chart = lossChart(data, zoom, choose, axis);
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
     const [mainVolume] = readableQuantities([data.lost, ...data.chart.causes.map(row => row.volume)]);
     host.replaceChildren(lead, isSchedule ? element("h1", { title: data.question }, text.schedule) : "",
@@ -382,6 +392,7 @@ export function mount(host, app) {
         mapRoom, isSchedule ? annotations : "", detail),
       several ? "" : upLink(app, results(address), text.back));
     if (state.keyboard) chart.querySelector("[role=slider]")?.focus({ preventScroll: true });
+    if (sortControl) focusOn(sortControl, host);
 
     const mapNotice = explanation => element("p", { class: "note", role: "status" }, explanation, " ",
       button(text.mapTable, () => {

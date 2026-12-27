@@ -16,7 +16,8 @@
 .run-choices:not(:empty), .run-values, .run-range { margin: var(--space-4) 0; }
 .run-values dt, .run-axis { color: var(--muted); font-size: var(--text-small); }
 .run-values dd { margin: 0; font-size: var(--text-head); font-weight: 600; }
-.run-chart { margin: 0; }
+.run-chart { margin: 0; position: relative; }
+.run-axis-title { color: var(--muted); font-size: var(--text-small); }
 .run-chart svg { display: block; width: 100%; height: calc(var(--space-12) * 2);
   border-block-end: 1px solid var(--edge); margin-block-start: var(--space-2); touch-action: pan-y; cursor: crosshair; }
 .run-chart figcaption, .run-axis { justify-content: space-between; }
@@ -96,10 +97,22 @@
 .run-events th { color: var(--muted); font-size: var(--text-small); font-weight: 600; }
 .run-events :is(th, td):nth-child(-n+2) { white-space: normal; text-align: start; overflow-wrap: anywhere; }
 .run-events :is(th, td):nth-child(n+3) { white-space: normal; text-align: end; overflow-wrap: anywhere; }
-.run-events th:first-child { width: 21%; }
-.run-events th:nth-child(2) { width: 23%; }
+.run-events th:first-child { width: 24%; }
+.run-events th:nth-child(2) { width: 19%; }
+.run-events th:nth-child(6) { width: 16%; }
+.run-event-sort { min-height: var(--control-least); padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; text-align: inherit; }
+.run-event-sort:hover { text-decoration: underline; }
+.run-events [aria-sort] { color: var(--ink); }
+.run-event-link, .run-event-time { text-decoration: none; white-space: nowrap; }
+.run-event-link { display: flex; gap: var(--space-1); }
+.run-event-link > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.run-event-link:hover, .run-event-time:hover { text-decoration: underline; }
 .run-pages { margin-block: var(--space-3); }
 .run-items li + li { margin-block-start: var(--space-1); }
+@container (min-width: 987px) {
+  .run-failure-axis .run-axis-title { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
+}
 @container (max-width: 986px) {
   .run-layout { grid-template-areas: "time" "map" "details"; grid-template-columns: minmax(0, 1fr); }
   .run-schedule-layout { grid-template-areas: "time" "map" "moment" "details"; }
@@ -115,6 +128,8 @@
   .run { padding: var(--space-4); }
   .run-chart svg { height: calc(var(--space-12) * 2); }
   .run-tick:nth-child(even):not(.run-tick-end) { display: none; }
+  .run-events th:first-child { width: 35%; }
+  .run-events th:nth-child(2) { width: 28%; }
   .run-events tr:has(.run-extra) > :nth-child(4), .run-events tr:has(.run-extra) > :nth-child(5),
   .run-events .run-extra { display: none; }
 }

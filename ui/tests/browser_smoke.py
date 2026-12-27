@@ -2439,6 +2439,23 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         interval = table(page, "Events over time")
         named = link(interval, "Outage starts for link wire")
         expect(named).to_have_attribute("href", re.compile(r"^#/case\?.*event=1/1"))
+        expect(chart.locator("title")).to_have_text(
+            "Drag over the graph or enter a time range."
+        )
+        expect(
+            interval.get_by_role("columnheader", name="Lost volume")
+        ).to_have_attribute("aria-sort", "descending")
+        button(interval, "Convergence time").click()
+        expect(page).to_have_url(re.compile(r"order=convergence"))
+        expect(
+            interval.get_by_role("columnheader", name="Convergence time")
+        ).to_have_attribute("aria-sort", "descending")
+        time_order = button(interval, "Time")
+        time_order.press("Enter")
+        expect(
+            interval.get_by_role("columnheader", name="Time", exact=True)
+        ).to_have_attribute("aria-sort", "ascending")
+        expect(time_order).to_be_focused()
         lane = breakdown.locator(".run-participants .run-lane").first
         assert (plot := chart.bounding_box())
         assert (bar := lane.bounding_box())
@@ -2462,7 +2479,9 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         assert (bar := lane.bounding_box())
         assert plot["width"] > 140
         assert abs(plot["x"] - bar["x"]) < 1 and abs(plot["width"] - bar["width"]) < 1
-        link(interval, re.compile(r"^1 s – 3 s$")).click()
+        window = link(interval, "00:00:01")
+        expect(window).to_have_attribute("title", "1 s – 3 s")
+        window.click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         expect(loss.get_by_role("status")).to_have_text("2 Gb")
     print(
@@ -2925,11 +2944,11 @@ def check_single_results(
         model_address = "/#" + urlsplit(page.url).fragment
         link(page, "Results").click()
         expect(events).to_be_visible()
-        link(events, re.compile(r"^1 s – 3 s$")).click()
+        link(events, "1 s").click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         expect(page.get_by_role("group", name="Lost volume")).to_contain_text("2 Gb")
-        link(events, re.compile(r"^1 s ·")).click()
-        expect(page).to_have_url(re.compile(r"#/case\?.*at=1/1"))
+        link(events, "Outage starts for link wire").click()
+        expect(page).to_have_url(re.compile(r"#/case\?.*event=1/1"))
         # A level line has a box without a height, which counts as hidden.
         expect(page.locator(".map-room .many")).to_have_text(
             re.compile("1 of 2 failed")
@@ -2938,6 +2957,10 @@ def check_single_results(
         page.go_back()
         expect(events).to_be_visible()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
+        page.go_back()
+        expect(events).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page).to_have_url(re.compile(r"#/results\?"))
         page.go_back()
         expect(events).to_be_visible()
         link(page, "‹ All runs").click()
