@@ -9,6 +9,7 @@ export const text = {
   drag: "Drag over the graph or enter a time range.", causes: "Loss by cause",
   cause: { capacity: "Congestion", no_route: "No route", path: "No route", loop: "Micro-loop", down: "Blackhole", drop: "Drop" },
   participantLoss: "Loss by participant", groupLoss: "Break down by",
+  lossMap: "Loss on the network",
   breakdown: { element: "Failures", as: "AS", node: "Nodes", demand: "Demands" },
   alone: "Sole cause", worst: "Period with greatest loss", wholeSelection: "All traffic",
   unknown: "Loss with unknown participants", noFailure: "Loss without a failed element",

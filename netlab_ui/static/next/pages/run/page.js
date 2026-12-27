@@ -4,6 +4,7 @@ import { nameText, quantityText, timeText, timeTexts } from "../../../quantity.j
 import { element, input } from "../../frame/controls.js";
 import { openRecord } from "../../frame/record.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
+import { createMap } from "../../map/map.js";
 import { lossChart } from "./chart.js";
 import { text } from "./text.js";
 
@@ -111,7 +112,43 @@ function range(app, state, data, zoom) {
   return form;
 }
 
+function mapData(data, apply) {
+  const { element: failures = [], node: nodes = [] } = data.map_losses ?? {};
+  const links = new Map(), ends = new Map(nodes.map(row => [row.key, row]));
+  for (const row of failures) {
+    const name = row.key?.link;
+    if (name !== undefined && !links.has(name)) links.set(name, row);
+  }
+  const peak = data.chart.volume.approx;
+  function strongest(keys, lookup) {
+    let best;
+    for (const key of keys) {
+      const row = lookup.get(key);
+      if (row && (!best || row.volume.approx > best.volume.approx)) best = row;
+    }
+    return best;
+  }
+  const measure = (keys, lookup) => {
+    const row = strongest(keys, lookup);
+    return row && { share: row.volume.approx / peak, label: `${text.lost} · ${volume(row.volume)}` };
+  };
+  return {
+    bundle: items => measure(items.map(one => one.id), links),
+    item: items => measure(items.map(one => one.id), ends),
+    choose(object) {
+      if (!object) return apply(null, null);
+      const { kind, address } = object;
+      const wires = kind === "wire" ? [address] : kind === "wires" ? address : [];
+      const names = kind === "node" ? [address] : kind === "nodes" ? address : [];
+      const row = wires.length ? strongest(wires.map(([name]) => name), links) : strongest(names, ends);
+      if (row) apply(wires.length ? "element" : "node", row.key);
+    },
+  };
+}
+
 export function mount(host, app) {
+  let map, network, focus;
+
   async function show(state, visit) {
     const back = upLink(app, { page: "results", state: { record: state.record } }, text.back);
     host.replaceChildren(back);
@@ -126,6 +163,7 @@ export function mount(host, app) {
       id: file.id, question: state.question, study: query(state.study), run: query(state.run),
       start: state.from, end: state.to, revision: state.revision, offset: query(state.offset), work_offset: query(state.work_offset),
       by: state.by, participant: state.participant, breakdown_offset: query(state.breakdown_offset),
+      network_revision: network?.record === state.record ? network.revision : "new",
     });
     if (!data.questions.length) {
       host.replaceChildren(back, element("p", { class: "empty" }, text.none));
@@ -137,6 +175,21 @@ export function mount(host, app) {
       participant: null, by: null, breakdown_offset: null, revision: null, ...changes });
     const zoom = (from, to) => app.move({ ...address, from: from || null, to: to || null, offset: null,
       breakdown_offset: null, revision: data.revision });
+    if (data.network) {
+      map?.destroy();
+      map = createMap(element("div", {}), { view: data.network, onSelect: selected => focus?.(selected) });
+      network = { record: state.record, revision: data.revision, wires: data.network.wires };
+    }
+    if (map) {
+      const current = mapData(data, (by, key) => app.move({ ...address, revision: data.revision,
+        by: by ?? data.breakdown?.by, participant: key === null ? null : serial(key), offset: null, breakdown_offset: null }));
+      focus = current.choose;
+      const selected = data.breakdown?.participant;
+      const wire = selected?.link && network.wires.find(one => one.identity[0] === selected.link);
+      map.select(wire ? { kind: "wire", address: wire.identity }
+        : state.participant && data.breakdown?.by === "node" ? { kind: "node", address: selected } : null);
+      map.measure(current);
+    }
     const work = data.work.total || data.work.campaigns.length || data.work.finish;
     const shown = work && state.tab === "work";
     const choices = [
@@ -157,11 +210,13 @@ export function mount(host, app) {
         data.chart.share ? value(text.share, quantityText(data.chart.share, "percent")) : "",
         data.traffic_saved ? value(text.timeWithLoss, timeText(data.chart.time_with_loss)) : "",
         data.stable ? value(text.stable, timeText(data.stable)) : ""),
-      data.traffic_saved ? lossChart(data, zoom) : element("p", { class: "note" }, text.noTraffic),
-      range(app, pinned, data, zoom),
-      data.breakdown ? lossBreakdown(app, pinned, data.breakdown) : "",
-      work ? tabs(app, "run", sections, { label: text.parts }) : "",
-      shown ? maintenance(app, pinned, data.work) : eventTable(app, address, pinned, data.events));
+      element("div", { class: "run-layout" },
+        element("section", { class: "run-time" }, data.traffic_saved ? lossChart(data, zoom) : element("p", { class: "note" }, text.noTraffic),
+          range(app, pinned, data, zoom)),
+        map ? element("aside", { class: "run-map", "aria-label": text.lossMap }, map.node) : "",
+        element("div", { class: "run-details" }, data.breakdown ? lossBreakdown(app, pinned, data.breakdown) : "",
+          work ? tabs(app, "run", sections, { label: text.parts }) : "",
+          shown ? maintenance(app, pinned, data.work) : eventTable(app, address, pinned, data.events))));
   }
   return { show, up };
 }

@@ -1529,10 +1529,18 @@ class Workspace:
                 "breakdown_offset",
                 "by",
                 "participant",
+                "network_revision",
                 "pixels",
             },
         ).copy()
-        for key in {"question", "revision", "start", "end", "by"} & request.keys():
+        for key in {
+            "question",
+            "revision",
+            "start",
+            "end",
+            "by",
+            "network_revision",
+        } & request.keys():
             _text(request[key], limit=256)
         if "participant" in request:
             _text(request["participant"], limit=2048)

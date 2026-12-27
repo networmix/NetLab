@@ -7,6 +7,7 @@ from fractions import Fraction
 from itertools import pairwise
 from json import JSONDecodeError, loads
 from math import ceil, floor
+from typing import cast
 
 from netlab_model import Model
 
@@ -18,7 +19,7 @@ from ._screen_time import _event_text, _Phase, _reason_text, phase_reader
 from ._time_losses import time_losses
 from ._time_work import work_concurrency
 from .results import Quantity, Run, TimeRun
-from .views import json_value
+from .views import json_value, topology_view
 
 _BREAKDOWNS: tuple[LossKey, ...] = ("element", "as", "node", "demand")
 
@@ -237,6 +238,18 @@ def _breakdown(
     }
 
 
+def _map_losses(
+    run: TimeRun, start: Fraction, end: Fraction, where: Mapping[str, object]
+) -> Object:
+    return {
+        dimension: [
+            {"key": row.key, "volume": row.lost}
+            for row in losses(run, by=dimension, where=where, within=(start, end)).rows
+        ]
+        for dimension in ("element", "node")
+    }
+
+
 def _work(
     run: TimeRun, offset: int, limit: int, model: Model, action: _Phase
 ) -> Object:
@@ -341,6 +354,7 @@ def time_run_view(
     breakdown_offset: int = 0,
     by: LossKey = "element",
     participant: str | None = None,
+    network_revision: str | None = None,
     limit: int = 50,
     pixels: int = 360,
 ) -> Object:
@@ -421,6 +435,15 @@ def time_run_view(
         if participant is not None:
             traffic = _selected_traffic(chosen, by, selected, left, right)
             _scoped_periods(window, traffic, chosen)
+    chart = _chart(traffic, left, right, pixels, chosen)
+    network = None
+    map_losses = None
+    if network_revision is not None:
+        if network_revision != record.content_sha256:
+            network = topology_view(record.model)
+        if cast(Quantity, chart["volume"]).amount > 0:
+            where = {} if participant is None else {by: selected}
+            map_losses = _map_losses(chosen, left, right, where)
     page = window[offset : offset + limit]
     for period in page:
         events = []
@@ -455,8 +478,10 @@ def time_run_view(
             "start": Quantity(left, chosen.time_unit),
             "end": Quantity(right, chosen.time_unit),
             "traffic_saved": measurement is not None,
-            "chart": _chart(traffic, left, right, pixels, chosen),
+            "chart": chart,
             "breakdown": breakdown,
+            "network": network,
+            "map_losses": map_losses,
             "events": {
                 "count": sum(len(item["events"]) for item in window),
                 "convergence": converged,

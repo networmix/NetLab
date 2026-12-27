@@ -1,4 +1,10 @@
 .run { padding: var(--space-6) var(--space-8); min-width: 0; contain: inline-size; }
+.run-layout { display: grid; grid-template-areas: "time map" "details map";
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-4) var(--space-6); }
+.run-time { grid-area: time; min-width: 0; }
+.run-details { grid-area: details; min-width: 0; }
+.run-map { grid-area: map; position: sticky; top: var(--space-4); align-self: start;
+  height: min(60vh, 550px); min-height: 240px; min-width: 0; }
 .run-choices, .run-values, .run-range, .run-pages, .run-legend, .run-chart figcaption, .run-axis {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3) var(--space-6);
 }
@@ -29,6 +35,10 @@
 .run-scroll .run-number { text-align: right; font-variant-numeric: tabular-nums; }
 .run-pages { margin-block: var(--space-3); }
 .run-items li + li { margin-block-start: var(--space-1); }
+@media (max-width: 1199px) {
+  .run-layout { grid-template-areas: "time" "map" "details"; grid-template-columns: minmax(0, 1fr); }
+  .run-map { position: static; height: clamp(240px, 42vh, 380px); }
+}
 @media (max-width: 839px) {
   .run { padding: var(--space-4); }
   .run-chart svg { height: calc(var(--space-12) * 2); }
