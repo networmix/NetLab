@@ -14,8 +14,8 @@ export const text = {
     storage: "Allow this page to store data, and open the address again.", failed: "The project did not open.", again: "Try again",
   },
   run: {
-    start: "Run", checking: "Checking the model", good: "✓ No errors", checkFailed: "Model check failed", sourceUnavailable: "The source or its inputs are unavailable.",
-    progress: "Progress", preparing: "Preparing", running: "Running", ready: (done, total) => `${done} of ${total} runs finished`, seconds: n => `${n} s`, stop: "Stop", stopping: "Stopping",
+    start: n => n > 1 ? `Run ${n.toLocaleString("en-US")}` : "Run", checking: "Checking the model", good: "✓ No errors", checkFailed: "Model check failed", sourceUnavailable: "The source or its inputs are unavailable.",
+    progress: "Progress", preparing: "Preparing", running: "Running", ready: (done, total) => `${done} of ${total} ${total === 1 ? "run" : "runs"} finished`, seconds: n => `${n} s`, stop: "Stop", stopping: "Stopping",
     stopFile: name => `Stop ${name}`, forFile: name => `${name} · `,
     done: "The run has finished.",
     status: { completed: "finished", refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" }, open: "Open the results", none: "The run gave no results.", without: name => `The run gave no result for ${name}.`, lost: "NetLab does not answer.",

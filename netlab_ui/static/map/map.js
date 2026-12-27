@@ -37,7 +37,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   const crumbs = element("nav", { class: "crumbs", "aria-label": text.title }), tray = element("div", { class: "tray" }), tools = element("div", { class: "tools" });
   const credit = element("a", { class: "credit", href: "https://www.geonames.org/", target: "_blank", rel: "noopener", title: text.sources }, text.credit);
   const viewport = element("div", { class: "viewport" }, root), fallback = element("div", { class: "map-unavailable", hidden: true });
-  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback, overlay), foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
+  const canvas = element("div", { class: "canvas" }, viewport, crumbs, tray, fallback, ...(overlay ? [overlay] : []));
+  const foot = element("div", { class: "map-foot" }, credit, tools), node = element("div", { class: classes("network", legendBelow && "legend-below") }, legend, canvas, foot);
   host.append(node);
 
   let network, index, now, state = null, look, at = [], plain = false, chosen = null, part, locked = false, marked = new Set();
@@ -245,9 +246,10 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   /** A cable lies beside the links, so that both can be seen and picked. */
   function cable(group) {
     const said = look.cable(group), thin = now.cables.length > 40, offset = thin ? 3.5 : 7;
-    const beside = said.gap ? -offset : isStacked() ? 0 : offset, parts = aside(lineOf(group.a, group.b, stack().routes), beside);
-    return { drawn: group, said, parts, line: pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", said.either && "either", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, said.said,
-      ...around(pathOf(parts)), svg("path", { class: "line", d: pathOf(parts) })) };
+    const beside = said.gap ? -offset : isStacked() ? 0 : offset, parts = aside(lineOf(group.a, group.b, stack().routes), beside), d = pathOf(parts);
+    const measured = measurements?.cable?.(group.cables);
+    return { drawn: group, said, parts, line: pickable({ class: classes("cable", thin && "thin", said.gap && "gap", isChosen(group) && "chosen", said.failed && "failed", said.either && "either", group.cables.some(one => marked.has(one.id)) && "used"), "data-key": group.key }, measured ? `${said.said}\n${measured.label}` : said.said,
+      ...around(d), svg("path", { class: "line", d }), ...measured ? [svg("path", { class: "measure-wire", d, "stroke-width": 2 + 5 * measured.share })] : []) };
   }
   const drawnCables = () => showsCables() ? now.cables.filter(group => spots.has(group.a.key) && spots.has(group.b.key)).map(cable) : [];
 
@@ -291,7 +293,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
     }));
     const drawn = placed.map(item => {
       const { x, y, reach } = spots.get(item.key), count = item.nodes.length, said = look.item(item), paints = said.failed || !count ? null : paint?.item(item);
-      const measured = measurements?.item(item.nodes);
+      const measured = measurements?.item(item.nodes, item.placeId);
       return pickable({ class: classes("mark", isChosen(item) && "chosen", !count && "empty", item.way && "bend", said.failed ? "failed" : said.some && "partly", paints?.[0].look === "as-none" && "unnumbered"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
         ...measured ? [svg("circle", { class: "measure-node", r: reach + 3 + 15 * Math.sqrt(measured.share) })] : [],
         ...id !== "path" && said.missing > 0 ? [svg("circle", { class: "missing", r: reach + 4 + 20 * Math.sqrt(said.missing) })] : [],

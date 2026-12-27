@@ -6,8 +6,10 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { recordNotice, recordNotices, recordStatus } from "../../../netlab_ui/static/frame/record.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
+import { metricText } from "../../../netlab_ui/static/metrics/text.js";
 import { exactNumber, percent, ticks, time, timeAtMost, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
+import { text as caseText } from "../../../netlab_ui/static/pages/case/text.js";
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "../../../netlab_ui/static/pages/case/panels.js";
 import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
@@ -15,6 +17,7 @@ import { namesOf } from "../../../netlab_ui/static/pages/case/names.js";
 import { cableCard, linkCard, nodesAt, readNodeGroup, sharedName } from "../../../netlab_ui/static/pages/case/objects.js";
 import { createProposal, written } from "../../../netlab_ui/static/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/pages/case/simulate.js";
+import { lossLegend } from "../../../netlab_ui/static/pages/run/chart.js";
 import { caseName, caseWord, failureName, mount, planned } from "../../../netlab_ui/static/pages/results/page.js";
 import { Node } from "./document.mjs";
 
@@ -245,6 +248,16 @@ test("a case without time names the reasons of its loss, also when only the whol
   assert.match(said, /Not enough capacity 2 Gb\/s, No path 8 Gb\/s/);
   assert.match(said, /A → B808No path/);
   assert.match(said, /A → D808No path or Not enough capacity/);
+});
+
+test("a cause of loss has one word on Case, on Run and among the metrics", () => {
+  const { causes } = caseText, recorded = ["capacity", "down", "drop", "hard_drain", "loop", "no_route"];
+  for (const cause of recorded) {
+    const legend = shown([lossLegend({ causes: [{ cause, volume: { exact: "4", approx: 4, unit: "Gb" } }] }, () => "4 Gb")]);
+    assert.equal(legend, `${causes[cause]} 4 Gb`);
+  }
+  assert.equal(new Set(Object.values(causes)).size, Object.keys(causes).length);
+  for (const id of ["lost_path", "lost_capacity"]) assert.equal(metricText(id).name, causes[id]);
 });
 
 const capacity = { exact: "60/1", approx: 60, unit: "Gb/s" }, wire = (name, a, b, ...cables) => ({ identity: [name, a, b], carriers: cables.map(address => ({ address })), directions: [{ capacity }, { capacity }] });
@@ -542,9 +555,9 @@ const list = (name, kind, failures, more) => ({ question: name, study: 0, name: 
   healthy: null, apart: [], ask: null, summary: { after: { most: 0.25, known: failures, losing: 1, higher: 1, lower: 0 }, during: null, simulated: null, convergence: null, excused: 0, fullest: null, stretch: null, loss_recorded: null }, ...more });
 const lost = (address, share) => ({ case: 1, causes: [{ kind: "link", address, ends: null }], cause_sets: null, draw: null, after: { share, interval: null }, during: null, simulated: null, fullest: null });
 /** The page of results after `answer`, the view of a record. `files` are the results of its model. */
-async function results(answer, { state = {}, files = [], truncated = false, running = false, project = { rows: [], job: null } } = {}) {
+async function results(answer, { state = {}, files = [], truncated = false, running = false, job = null, project = { rows: [], job: null } } = {}) {
   const host = new Node("section"), moves = [], asked = [], opened = [];
-  const app = { href: (page, to = {}) => writeAddress(page, to), state: { record: "a.run.json", ...state }, running, draft: { file: null }, files: { project },
+  const app = { href: (page, to = {}) => writeAddress(page, to), state: { record: "a.run.json", ...state }, job, running, draft: { file: null }, files: { project },
     move: (...change) => moves.push(change), open: (...to) => opened.push(to), say() {} };
   const visit = async work => work;
   // Without another order, that of the questions, as NetLab gives it.
@@ -553,7 +566,7 @@ async function results(answer, { state = {}, files = [], truncated = false, runn
     return lists.length ? lists.map(({ study }) => ({ question: name, study })) : [{ question: name, study: null }];
   }), ...answer };
   Object.assign(visit, { signal: new AbortController().signal, record: app.state.record ? { id: "a", kind: "run" } : undefined,
-    request: async (path, body) => { asked.push([path, body]); return path === "/results" ? { files, truncated } : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer }; } });
+    request: async (path, body) => { asked.push([path, body]); return path === "/results" ? { files, truncated } : path === "/project" ? project : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer }; } });
   await mount(host, app).show(app.state, visit);
   return { host, moves, asked, opened };
 }
@@ -704,10 +717,22 @@ test("the results of a folder are listed when no model is open", async () => {
   assert.match((await results({}, { state: { record: undefined }, files, truncated: true })).host.textContent, /The newest 2 are listed, and the file menu opens the others$/);
 });
 
-test("a model without results says so, and only its own study that is still computed has rows", async () => {
-  const job = { model: "net.yaml", location: "/w/results-1", rows: [{ name: "a" }, { name: "b" }] };
-  const project = { job, rows: [{ name: "a", record: "results-1/1.run.json", status: "completed" }, { name: "other", record: "old.run.json", status: "completed" }] };
-  const shown = async (file, running) => (await results({}, { state: { record: undefined, file }, project, running })).host.textContent;
+test("a run that was stopped before its first record shows its count, above the earlier results of the model", async () => {
+  const job = { id: "j", status: "cancelled", model: "net.yaml", rows: [{ name: "a" }, { name: "b" }] }, project = { job, rows: [] };
+  const files = [{ name: "results-1/1.run.json", kind: "run", model: "net.yaml", status: "completed", changed: 0 }];
+  const shown = (stopped, files) => results({}, { state: { record: undefined, file: "net.yaml", stopped }, project, files });
+  assert.equal((await shown("j", [])).host.textContent, "0 of 2 runs finished");
+  const { host, moves } = await shown("j", files);
+  assert.match(host.textContent, /^0 of 2 runs finished.*net\.yaml/);
+  assert.deepEqual([tagged(host, "tr").length, moves], [2, []]);
+  // Once the server has another run, the address leads to the newest results again.
+  assert.deepEqual((await shown("before", files)).moves[0][0], { file: null, stopped: null, record: "results-1/1.run.json" });
+});
+
+test("Results uses the current study of the open model and lists its published rows", async () => {
+  const job = { model: "net.yaml", rows: [{ name: "a", status: "completed", record: { path: "results-1/1.run.json" } }, { name: "b" }] };
+  const project = { job: null, rows: [{ name: "other", record: "old.run.json", status: "completed" }] };
+  const shown = async (file, running) => (await results({}, { state: { record: undefined, file }, project, job, running })).host.textContent;
   assert.deepEqual([await shown("b/net.yaml", true), await shown("net.yaml", false)], ["No results", "No results"]);
   const text = await shown("net.yaml", true);
   assert.deepEqual([text.includes("completed"), text.includes("other")], [true, false]);
@@ -716,7 +741,7 @@ test("a model without results says so, and only its own study that is still comp
 test("the results of a model open with the newest, and the earlier ones are in a list with their time and outcome", async () => {
   const files = [{ name: "b.run.json", kind: "run", status: "failed", changed: Date.UTC(2026, 11, 27, 12) }, { name: "a.run.json", kind: "run", status: "completed", changed: Date.UTC(2026, 11, 26, 12) }];
   const { moves, asked } = await results({}, { state: { record: undefined, file: "net.yaml" }, files });
-  assert.deepEqual([asked, moves], [[["/results", { model: "net.yaml" }]], [[{ file: null, record: "b.run.json" }, { replace: true }]]]);
+  assert.deepEqual([asked, moves], [[["/results", { model: "net.yaml" }]], [[{ file: null, stopped: null, record: "b.run.json" }, { replace: true }]]]);
 
   const { host, opened } = await results({ questions: [question("q")], lists: [] }, { files }), [picker] = tagged(host, "select");
   assert.deepEqual(picker.children.map(one => [one.attributes.value, one.attributes.selected !== undefined, one.textContent.replace(/\d\d:\d\d/, "time")]),

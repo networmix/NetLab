@@ -239,10 +239,32 @@ def has_operations(run: TimeRun) -> bool:
     return any(event["kind"] in _STARTS for event in run._row["events"])
 
 
+def operation_target(section: str, address: object) -> Mapping[str, object]:
+    return (
+        address
+        if isinstance(address, Mapping)
+        else {section.removesuffix("s"): address}
+    )
+
+
+def operation_events(run: TimeRun) -> dict[int, Mapping[str, object]]:
+    """The attribution key of each work event with a recorded phase or effect."""
+    events: dict[int, Mapping[str, object]] = {}
+    if has_operations(run):
+        _Operations(run, run.recovery, events=events)
+    return events
+
+
 class _Operations(_Participants):
     """The effective phases and their traced effects after a phase ends."""
 
-    def __init__(self, run: TimeRun, recovery: Recovery | None) -> None:
+    def __init__(
+        self,
+        run: TimeRun,
+        recovery: Recovery | None,
+        *,
+        events: dict[int, Mapping[str, object]] | None = None,
+    ) -> None:
         super().__init__()
         self.values: dict[str, Mapping[str, object]] = {}
         if not has_operations(run):
@@ -260,10 +282,10 @@ class _Operations(_Participants):
         campaigns: dict[str, tuple[str, ...]] = {}
         maintenance = run._owner_model.maintenance
         phases: dict[str, Sequence[Mapping[str, object]]] = {}
-        events = run._row["events"]
-        snapshots = _changes(events)
+        recorded = run._row["events"]
+        snapshots = _changes(recorded)
         run_campaigns = tuple(row["campaign"] for row in run._row.get("campaigns", ()))
-        for index, event in enumerate(events):
+        for index, event in enumerate(recorded):
             kind = event["kind"]
             if kind not in _STARTS and kind not in _ENDS:
                 continue
@@ -326,18 +348,19 @@ class _Operations(_Participants):
             )
             if not participates:
                 continue
-            target = (
-                address
-                if isinstance(address, Mapping)
-                else {section.removesuffix("s"): address}
-            )
-            key: dict[str, object] = {"kind": action, "name": name, "target": target}
+            key: dict[str, object] = {
+                "kind": action,
+                "name": name,
+                "target": operation_target(section, address),
+            }
             if len(names) == 1:
                 key["campaign"] = names[0]
             elif names:
                 key["campaigns"] = names
             identity = _identity(key)
             self.values[identity] = key
+            if events is not None:
+                events[index] = key
             if (
                 effect not in (None, "none")
                 or batch_change(event, snapshots)
@@ -407,6 +430,7 @@ def time_losses(
     *,
     reading: _TimeReading | None = None,
     only_down: bool = False,
+    merge_work_phases: bool = False,
 ) -> LossBreakdown:
     if reading is not None and by != "reason":
         raise ValueError("Time readings must be grouped by reason")
@@ -440,6 +464,19 @@ def time_losses(
     rates = _Rates()
     failures = _Failures(run)
     operations = _Operations(run, recovery)
+    operation_names = operations.values
+    if merge_work_phases:
+        # A Maintenance row is one task even if it includes several actions.
+        operation_names = {
+            name: key
+            if key["kind"] == "health"
+            else {
+                "kind": "work",
+                "name": key["name"],
+                "target": key["target"],
+            }
+            for name, key in operation_names.items()
+        }
     failed_with = {axis: _identity(kept[axis]) for axis in _CAUSES if axis in kept}
     operated_with = _identity(kept["operation"]) if "operation" in kept else None
     # Without a trace, use the measured final convergence for changes of either kind.
@@ -575,7 +612,7 @@ def time_losses(
         elif by == "operation":
             rows.add_causes(
                 case,
-                [(tuple(operations.values[key] for key in sorted(operated)), duration)],
+                [(tuple(operation_names[key] for key in sorted(operated)), duration)],
                 rates.offered,
                 lost,
                 alone_known=not unresolved and not causes,

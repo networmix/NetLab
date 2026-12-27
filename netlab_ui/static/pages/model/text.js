@@ -1,4 +1,6 @@
 // The words of the model page.
+import { text as frameText } from "../../frame/text.js";
+
 const count = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 const bytes = n => `${(n / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 })} MB`;
 const list = names => new Intl.ListFormat("en").format(names);
@@ -74,7 +76,7 @@ export const text = {
     },
   },
   run: {
-    one: "Run", many: n => `Run ${n.toLocaleString("en-US")}`, save: "Save and run", saved: name => `${name} is saved`, tip: "Saves the model and runs it.", ask: "Add a question to run the model.", mend: "Correct the errors to run the model.", changed: names => `Stopped, because ${names} changed after the model was checked.`,
+    label: frameText.run.start, save: "Save and run", saved: name => `${name} is saved`, tip: "Saves the model and runs it.", ask: "Add a question to run the model.", mend: "Correct the errors to run the model.", changed: names => `Stopped, because ${names} changed after the model was checked.`,
     options: "Run options", questions: "Questions", some: (n, all) => `Runs ${n} of ${count(all, "question")}.`, solve: "Time limit of one run", build: "Time limit to build the network", seconds: "s", most: n => `At most ${n}`, needLimit: n => `Enter a time up to ${n} s.`, needQuestion: "Choose a question.",
     keep: "Keep in the results", loads: "Load of every link", delivery: "Delivered traffic over time", recovery: "Recovery steps",
     timeLoads: "Load of every link over time", keepTip: "For large networks and long runs, delivery and recovery readings can make the record larger.",
@@ -122,7 +124,7 @@ export const text = {
     unavailable: "No study question fits this metric and the selected metrics in every variant.",
   },
   metrics: {
-    bac: ["Availability of bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],
+    bac: ["Available bandwidth", "The part of the cases in which the network delivers at least each share of the traffic."], draw_losses: ["Loss probability and lost traffic", "How often random cases lose traffic, and how much."], alpha_star: ["Traffic growth limit", "How many times the traffic can grow in the network without failures."],
     cost_power: ["Cost and power", "Price and power of the equipment for each unit of delivered traffic."], latency_stretch: ["Path stretch", "Length of the paths compared with the shortest ones."], delivered: ["Delivered traffic", "Traffic that is delivered without failures."], time_metrics: ["Loss over time", "Largest and average loss during recovery."],
     campaigns: ["Software campaigns", "How the campaigns end."], maintenance: ["Planned work", "How long planned work takes and waits."], health: ["Health of groups", "How often groups break their policy."], finish_by: ["Work done in time", "The part of the runs in which the work ends before the deadline."],
   },

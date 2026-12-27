@@ -20,13 +20,13 @@ const usual = {
 };
 const labels = {
   asn: "AS number", capex: "Cost", capex_per_length: "Cost per length", power: "Power, typical", power_max: "Power, maximum", count: "Copies", params: "Parameters", match: "Only where", transit: "Transit traffic",
-  resolution: "Step", horizon: "Simulated time", up_to: "Largest scale", max_loss: "Largest loss", max_loss_ratio: "Largest loss, share", max_excused: "Largest excused loss", max_utilization: "Highest link utilization", max_delay: "Largest delay",
+  resolution: "Step", horizon: "Simulated time", max_loss: "Largest loss", max_loss_ratio: "Largest loss, share", max_excused: "Largest excused loss", max_utilization: "Highest link utilization", max_delay: "Largest delay",
   any: "How many at once", physical: "Cables and places", attrs: "Attributes", rate: "Rate",
 };
 // A name that another kind of record uses otherwise.
 const special = {
   link: { via: "Cable" }, campaign: { via: "Cable" }, health: { for: "Unhealthy for" },
-  question: { at: "At time", iterations: "Random cases", seed: "Random seed", scale: "Traffic scale" }, demand: { scale: "Traffic scale" },
+  question: { at: "At time", iterations: "Random cases", seed: "Random seed", scale: "Traffic scale", up_to: "Search up to" }, demand: { scale: "Traffic scale" },
   failure: { from: "From node", expand_groups: "Whole groups fail", modes: "Kinds of failure", probability: "Chance of each", weight_by: "Chance in proportion to" },
 };
 const variable = value => typeof value === "string" && value.startsWith("$");

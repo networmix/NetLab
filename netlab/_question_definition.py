@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, cast
 
@@ -74,6 +74,7 @@ def definition(
     inventories: Object,
     *,
     dependencies: Mapping[str, tuple[str, ...]] | None = None,
+    studies: Container[str | None] | None = None,
 ) -> Object | None:
     """Read resolved options and the membership of each selection.
 
@@ -92,7 +93,7 @@ def definition(
         if flow_case is None:
             return None
     return _definition(
-        model, outcome.name, inventories, dependencies, outcome, flow_case
+        model, outcome.name, inventories, dependencies, outcome, flow_case, studies
     )
 
 
@@ -103,6 +104,7 @@ def _definition(
     dependencies: Mapping[str, tuple[str, ...]],
     outcome: Outcome | None = None,
     flow_case: Case | None = None,
+    studies: Container[str | None] | None = None,
 ) -> Object:
     from netlab_model import State, failure_policy
 
@@ -229,7 +231,7 @@ def _definition(
         names = dict.fromkeys(
             study.name
             for study in (*outcome.static_studies, *outcome.time_studies)
-            if study.name is not None
+            if study.name is not None and (studies is None or study.name in studies)
         )
     options["failures"] = [
         failure_law(name, f"failure:{i}") for i, name in enumerate(names)
@@ -462,7 +464,13 @@ def same_definition(left: Object, right: Object, first: Object, second: Object) 
     return True
 
 
-def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | None:
+def demand_facts(
+    model: Model,
+    outcome: Outcome,
+    report: Mapping,
+    *,
+    studies: Container[str | None] | None = None,
+) -> Object | None:
     """Keep the groups and loads the question actually offers."""
     from netlab_model import planned_demands
 
@@ -506,7 +514,14 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
             ],
             key=str,
         )
-        timed = next(iter(outcome.time_studies), None)
+        timed = next(
+            (
+                item
+                for item in outcome.time_studies
+                if studies is None or item.name in studies
+            ),
+            None,
+        )
         draws = (
             None
             if timed is None
@@ -514,16 +529,18 @@ def demand_facts(model: Model, outcome: Outcome, report: Mapping) -> Object | No
         )
         total = sum(map(Fraction, planned.rates), Fraction())
     else:
-        study = next(
-            (
-                item
-                for item in outcome.static_studies
-                if item.name == report.get("failure_study")
-            ),
-            None,
-        )
-        if study is None:
-            study = next(iter(outcome.static_studies), None)
+        available = outcome.static_studies
+        if studies is not None:
+            study = next((item for item in available if item.name in studies), None)
+        else:
+            study = next(
+                (
+                    item
+                    for item in available
+                    if item.name == report.get("failure_study")
+                ),
+                next(iter(available), None),
+            )
         cases = () if study is None else study.judged_cases
         case = demand_reference(cases)
         offers = [

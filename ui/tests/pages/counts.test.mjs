@@ -37,6 +37,7 @@ async function drawn(answer, tab, clientWidth) {
   const replies = { "/results": { files }, "/screens/variants": variants, "/screens/study": answer.cases };
   const request = async (path, body) => {
     if (path === "/screens/network-interest") return body.leave ? {} : { visit: "compare" };
+    if (path === "/screens/table") return answer.tables[body.table];
     return replies[path] ?? assert.fail(path);
   };
   const app = { state, request, href: page => `#/${page}`, move() {}, say(said) { assert.fail(said); } };
@@ -58,13 +59,13 @@ function saidFor(cell) {
 function ofOneRun(cell) {
   const table = cell.up(tag("table")), name = table?.attributes["aria-label"];
   if (name === "Tightest links") return true;
-  return ["Cost", "Power"].includes(name) && !cell.up(tag("tr")).textContent.startsWith("Median");
+  return (name === "Cost" || name === "Power") && cell.up(tag("tbody"))?.tag === "tbody";
 }
 
 const tabs = parts(answers.whole.variants).map(one => one.id);
 
 test("the study has something for every tab, also while it is computed", () => {
-  assert.deepEqual(tabs, ["overview", "distribution", "loss", "growth", "equipment"]);
+  assert.deepEqual(tabs, ["overview", "cases", "demands", "equipment", "growth", "distribution", "loss"]);
   assert.deepEqual(parts(answers.part.variants).map(one => one.id), tabs);
 });
 

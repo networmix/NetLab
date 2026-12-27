@@ -26,7 +26,7 @@ test("a check that gave way to another reading is asked again, and then the mode
   assert.deepEqual([one.action().disabled, one.action().about], [true, "Checking the model"]);
   await checking;
   assert.equal(one.asked.filter(path => path === "/preview/file").length, 3);
-  assert.deepEqual([one.action().disabled, one.action().about], [false, null]);
+  assert.deepEqual([one.action().disabled, one.action().about, one.action().label], [false, null, "Run"]);
   await one.action().run();
   assert.deepEqual(started, [{ model: { id: "net", revision: "one" } }]);
 });
@@ -39,4 +39,12 @@ test("a check that is refused says why, and one of a page that was left is not a
   left.place.abort();
   await checking;
   assert.ok(left.asked.filter(path => path === "/preview/file").length <= 1);
+});
+
+test("the Run label counts the rows of the checked source study", async () => {
+  const started = [], one = header([{ study: true, rows: 9, questions: [] }], started);
+  await one.check();
+  assert.equal(one.action().label, "Run 9");
+  await one.action().run();
+  assert.deepEqual(started, [{ study: { id: "net", revision: "one" } }]);
 });

@@ -228,6 +228,14 @@ def element_labels(model: Model) -> Callable[[object], str | None]:
     return label
 
 
+def operation_label(key: Mapping[str, Any]) -> str:
+    target = key["target"]
+    subject = f"{key['name']} on {target.get('node') or _element_text(target)}"
+    kind = {"drain": "Drain", "undrain": "Undrain", "health": "Health"}.get(key["kind"])
+    campaigns = key.get("campaigns", (key["campaign"],) if "campaign" in key else ())
+    return " · ".join(filter(None, (subject, kind, ", ".join(campaigns))))
+
+
 def _event_text(
     event: Mapping[str, Any],
     action: _Phase,

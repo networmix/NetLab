@@ -5,7 +5,7 @@ export const text = {
   none: "No results", reading: "Reading…", run: "Run", status: "Status", study: "Study", tables: "Tables", course: "Over time", questions: "Questions", question: "Question", answer: "Answer", failures: "Failures",
   earlier: "The saved results of this model, the newest first.",
   ended: { completed: "completed", refused: "refused", timeout: "timed out", failed: "failed", not_answered: "not answered" },
-  model: "Model", saved: "Saved", savedResults: "Saved results", time: (at, seconds = false) => new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", ...seconds ? { second: "2-digit" } : {} }),
+  model: "Model", saved: "Saved", savedResults: "Saved results", asCurrent: at => `${at}: as the model is now`, time: (at, seconds = false, year = true) => new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", ...year ? { year: "numeric" } : {}, hour: "2-digit", minute: "2-digit", ...seconds ? { second: "2-digit" } : {} }),
   truncated: n => `The newest ${n} are listed, and the file menu opens the others`,
   states: { refused: "Refused", not_answered: "Not answered" },
   warnings: n => many(n, "warning"),

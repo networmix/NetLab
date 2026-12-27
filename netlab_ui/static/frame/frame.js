@@ -6,7 +6,7 @@ import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
 import { acts, leaveCard, watchFocus } from "./focus.js";
 import { createHelp } from "./help.js";
-import { active, createJobs, jobMessage, outcome } from "./jobs.js";
+import { active, createJobs, jobMessage, outcome, tellsHowMuch } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
 import { createInputVersions, currentRecord, isRecordChange, readRecord, recordAddress } from "./record.js";
 import { createRecordRun } from "./record-run.js";
@@ -83,6 +83,7 @@ export async function openFrame(root, { transport, files, pages }) {
      */
     save: (mine, options) => send.save(mine, options), run: (mine, options, then) => send.run(mine, options, then),
     get running() { return jobs.running || jobs.preparing; },
+    get job() { return jobs.job; },
     /** Waits for the end of the run that goes on. */
     ended: () => jobs.running ? new Promise(done => { ends.push(done); }) : Promise.resolve(),
   };
@@ -102,10 +103,16 @@ export async function openFrame(root, { transport, files, pages }) {
       refresh();
       settleEnds();
       if (refusal === job.id) clearNotice();
-      const target = next, found = outcome(job, target), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
-      if (job.status === "cancelled" || job.status === "completed" && opened) return;
+      // What is ready of a stopped run is its study, whatever one row was asked for.
+      const cancelled = job.status === "cancelled", target = cancelled ? null : next, found = outcome(job, target), opened = found && stage.state.record === found.state.record && stage.state.revision === found.state.revision;
+      if (cancelled ? tellsHowMuch(job, stage) : job.status === "completed" && opened) return;
+      // A run that was stopped before its first record has only its count to show.
+      if (cancelled && !found && here === location.hash && !draft.changed && stage.shown?.page === "model") {
+        go("results", { file: draft.file, stopped: job.id });
+        return;
+      }
       const message = jobMessage(job, found);
-      say(message, ...found && !opened ? [button(text.run.open, () => { clearNotice(); results(job, target); })] : []);
+      say(message, ...found && (cancelled || !opened) ? [button(text.run.open, () => { clearNotice(); results(job, target); })] : []);
     },
     onLost: again => say(text.run.lost, button(text.start.again, () => { clearNotice(); again(); })),
   });
@@ -271,7 +278,7 @@ export async function openFrame(root, { transport, files, pages }) {
     loading = false;
     settleFocus();
     if (stage.shown === target) {
-      if (draftRun(target.record)) model.watchRun(stage.place);
+      if (draftRun(target)) model.watchRun(stage.place);
       else recordRun.check(target.record, stage.place);
     }
     refresh();
@@ -345,13 +352,16 @@ export async function openFrame(root, { transport, files, pages }) {
   const iconButton = (label, sign, run) => button(sign, run, { class: "icon", title: label, "aria-label": label });
 
   /** A record of the model in the editor can run that same checked draft. */
-  function draftRun(record) {
-    return record?.source?.id && record.source.id === draft.id ? model?.runAction?.() : null;
+  /** Run of the open model, on its results and where it has none. */
+  function draftRun({ page, state, record }) {
+    const mine = record ? record.source?.id && record.source.id === draft.id
+      : known.get(page).section === "results" && state.file && state.file === draft.file;
+    return mine ? model?.runAction?.() : null;
   }
 
   function resultAction() {
     const { record } = stage.shown ?? {};
-    const action = draftRun(record);
+    const action = stage.shown && draftRun(stage.shown);
     if (action) return { ...action, status: [action.waits ?? (action.disabled && !app.running ? action.about : text.run.good),
       draft.changed ? text.unsaved : text.saved] };
     return recordRun.action(record, stage.place, draft.changed && draft.file === record?.source?.name, app.running);

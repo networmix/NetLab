@@ -210,7 +210,7 @@ export function mount(host, app) {
     const metrics = fields.filter(one => one.kind === "metric" && (one.available !== false || one.key === answer.value));
     const reset = { group: null, pivot: null, value: null, sort: null, filters: null, load: null };
     const selection = answer.selection;
-    const selected = ({ question, study, state }) => serial({ question, study, state });
+    const selected = ({ question, study, state }) => serial({ question, study, state: state ?? [] });
     const question = chooser(text.question, "question", answer.choices.map(one => [selected(one), one.label]),
       selected(selection), value => change({ ...reset, table: null, selection: serial({ ...selection, ...JSON.parse(value) }) }));
     const tabs = element("nav", { class: "parts tables-tabs", "aria-label": text.title },
