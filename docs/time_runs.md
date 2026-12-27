@@ -322,10 +322,11 @@ limit of 16 MiB, the command says that the places are unknown. With `--loads`, e
 model that you run needs a `loss_over_time` question. With `--json` the places are in
 the `summary` of the question.
 
-Open the record with `netlab ui RECORD`. In Results, open the time question and choose a
-run to see its loss and events. Select an interval in Run and open Case to see the
-network at a moment in that interval. The lost volume and events come with the standard
-time answer. Use `--loads` or set the corresponding outputs to see how traffic changes.
+Open the record with `netlab ui RECORD` and choose the time question in Results. If it
+has several runs, choose one from the list. The page of a run has its loss and events.
+Select an interval to limit the page to it, and an event to see the network at that
+moment. The lost volume and events come with the standard time answer. Use `--loads` or
+set the corresponding outputs to see how traffic changes.
 
 The delivery has a row for each demand in each interval between two changes of the
 traffic. With many demands and changes, such as a full mesh whose rates change every
