@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
 from functools import cached_property, partial
+from itertools import zip_longest
 from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import fraction_text, read_fraction
@@ -36,6 +37,7 @@ from ._failure_list import (
 )
 from ._place_names import PlaceNames
 from ._question_traffic import traffic_share
+from ._recovery import _Walks
 from ._screen_groups import FailureGroups, caption
 from ._screen_time import phase_reader, timeline_facts
 from ._view_moment import Moments
@@ -57,7 +59,7 @@ from .results import Quantity, _cause_weights
 if TYPE_CHECKING:
     from netlab_model import Model
 
-    from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route
+    from ._recovery import Recovery, RecoveryPath, RecoveryStep, Route, RoutingChange
     from .results import Case, Leaf, Outcome, Run, TimeRun
     from .topology import Topology
 
@@ -229,33 +231,71 @@ class Course:
             "total": len(found),
         }
 
-    def last_updates(self) -> list[dict]:
-        """The FIB updates that ended losses, each with the steps before it, last first."""
-        if self.recovery is None:
+    @staticmethod
+    def _needed(walks: _Walks, leaf: _Leaf) -> list[RoutingChange]:
+        """Restore one whole router at a time, keeping the physical state fixed."""
+        used: dict[str, RoutingChange] = {}
+        paths = walks.walk(leaf, used=used)
+        if not used or any(path.outcome != "delivered" for path in paths):
             return []
-        at_times: defaultdict[Fraction, list] = defaultdict(list)
-        for change in self.changes:
-            at_times[change.instant.amount].append(change)
-        groups: defaultdict[tuple[Fraction, str], list[_Leaf]] = defaultdict(list)
-        caused = {}
+        # A table not consulted on the new paths cannot affect their delivery.
+        needed = [
+            change
+            for node, change in used.items()
+            if any(
+                path.outcome != "delivered"
+                for path in walks.walk(leaf, without=frozenset({node}))
+            )
+        ]
+        if needed or len(walks.nodes) == 1:
+            return needed
+
+        # Several changes may substitute for each other. Check the old paths
+        # first: a repaired link alone can also have ended the loss.
+        old: dict[str, RoutingChange] = {}
+        before = walks.walk(leaf, without=walks.nodes, used=old)
+        if all(path.outcome == "delivered" for path in before):
+            return []
+        # Prefer the first router whose update alone restores every branch.
+        candidates: dict[str, RoutingChange] = {}
+        for ways, changes in ((before, old), (paths, used)):
+            for layer in zip_longest(*(path.nodes for path in ways)):
+                for node in layer:
+                    if node is None or node not in changes or node in candidates:
+                        continue
+                    candidates[node] = changes[node]
+                    alone = walks.walk(leaf, without=walks.nodes - {node})
+                    if all(path.outcome == "delivered" for path in alone):
+                        return [changes[node]]
+        return list(candidates.values())[:1]
+
+    def last_updates(self) -> tuple[list[dict], bool]:
+        """Last updates by router and time, and whether their demand counts overlap."""
+        if self.recovery is None:
+            return [], False
+        times = {change.instant.amount for change in self.changes}
+        ending: defaultdict[Fraction, list[_Leaf]] = defaultdict(list)
         for leaf, (last, _) in self._losses().items():
             sources, destinations = self.ends[leaf]
-            if last not in at_times or len(sources) + len(destinations) != 2:
-                continue
-            found = [
-                change
-                for change in at_times[last]
-                if destinations[0] in change.routes
-                or any(to == destinations[0] for _, to in change.mesh_routes)
-            ]
-            if len(found) > 1:
-                # Several nodes updated this destination at once: one on the new path.
-                on = {node for path in self.paths(leaf, last) for node in path.nodes}
-                found = [change for change in found if change.node in on] or found
-            if found:
-                key = last, found[0].node
-                groups[key].append(leaf)
-                caused[key] = found[0].step
+            if (
+                self.start < last < self.recovery.covered[1].amount
+                and last in times
+                and len(sources) == len(destinations) == 1
+            ):
+                ending[last].append(leaf)
+
+        groups: defaultdict[tuple[Fraction, str], list[_Leaf]] = defaultdict(list)
+        caused = {}
+        overlap = False
+        for last, leaves in ending.items():
+            walks = _Walks(self.recovery, Quantity(last, self.unit))
+            for leaf in leaves:
+                needed = self._needed(walks, leaf)
+                overlap |= len(needed) > 1
+                for change in needed:
+                    key = last, change.node
+                    groups[key].append(leaf)
+                    caused.setdefault(key, change.step)
         ordered = sorted(groups, key=lambda key: (-key[0], -len(groups[key]), key[1]))
         return [
             {
@@ -266,7 +306,7 @@ class Course:
                 "steps": self.steps(caused[key]),
             }
             for key in ordered
-        ]
+        ], overlap
 
     def steps(self, step: int | None) -> list[dict]:
         assert self.recovery is not None
@@ -1318,6 +1358,7 @@ class Failures:
 
     def _time_view(self, course: Course) -> dict:
         part = course.followed
+        updates, overlap = course.last_updates()
         volume = sum(
             ((end - start) * loss.lost for start, end, loss, _ in part.traffic),
             Fraction(0),
@@ -1376,7 +1417,8 @@ class Failures:
             ),
             "routes": course.recovery is not None,
             "flows": course.flows(),
-            "last_updates": course.last_updates(),
+            "last_updates": updates,
+            "last_updates_overlap": overlap,
         }
 
     def _events(self, part: Followed) -> list[dict]:
