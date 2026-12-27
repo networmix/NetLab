@@ -161,6 +161,11 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Added
 
+- The link-list import API gives the detected format, nearby groups of nodes,
+  their spherical centers and missing measurements. The preview facts API
+  counts and lists wires carried over a cable or route. The recipe catalog
+  gives the top-level option names and file options declared by TopoGen.
+
 - `failure_over_time` prepares a time question for one static failure at time
   zero, preserves the placement's written demand selection, and lists the timing
   facts and any required SPF delay. `check_failure_over_time` checks the new

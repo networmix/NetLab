@@ -2616,7 +2616,11 @@ def facts(
     """Read one bounded page of a model's routes and carriers or of a case's evidence.
 
     A model answers ``segments`` for a physical focus and ``carriers`` for a
-    wire focus. An outcome also answers the case sections, in original order.
+    wire focus. A physical focus also answers ``carried_wires`` across this
+    element, its contents and routes using them. Its ``total`` counts distinct
+    wires, and each item gives a wire ID and whether all its carriers pass
+    over the element (``whole``). An outcome also answers the case sections,
+    in original order.
     ``load_scopes`` counts nonzero directions in the case frame of ``focus``,
     as ``case_view`` chooses it. ``load_directions`` lists every direction of
     one ``scope``, or of every scope, in model order.

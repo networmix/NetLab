@@ -2026,12 +2026,17 @@ class Workspace:
             return self._write_project_file(project, entry, data, None, parent)
 
     def import_list(self, body: object) -> dict:
-        request = _body(body, {"text"}, {"format"})
+        request = _body(body, {"text"}, {"format", "near_km"})
+        options = {}
+        if "format" in request:
+            options["format"] = _text(request["format"])
+        if "near_km" in request:
+            options["near_km"] = request["near_km"]
         try:
             return inspect(
                 "import_list",
                 _source_bytes(request["text"]),
-                _text(request["format"]) if "format" in request else None,
+                options,
                 closing=self._closing,
             )
         except WorkspaceError as error:

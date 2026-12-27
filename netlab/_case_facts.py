@@ -43,7 +43,11 @@ _SECTIONS = frozenset(
         "pairs",
     }
 )
-_ROUTE_SECTIONS = {"segments": "physical", "carriers": "wire"}
+_ROUTE_SECTIONS = {
+    "segments": "physical",
+    "carriers": "wire",
+    "carried_wires": "physical",
+}
 _SCOPE_PREVIEW = 16
 # Leave room for the inspection worker's response envelope.
 _PAGE_BYTES = 4 * 1024**2 - 1024
@@ -304,6 +308,17 @@ def fact_page(
                 graph.base.physical[cast(str, ref[1])].segments,
                 lambda address: {"address": address},
             )
+        if section == "carried_wires":
+            carriers, wires = graph.base._wires_over(cast(str, ref[1]))
+
+            def covered(wire: WireKey) -> dict:
+                options = graph.base.wire_summary(wire).carriers
+                return {
+                    "wire": list(wire),
+                    "whole": all(carrier.address in carriers for carrier in options),
+                }
+
+            return page(wires, covered)
         return page(
             graph.base.wire_summary(cast("WireKey", ref[1])).carriers,
             lambda carrier: {"address": carrier.address, "circuits": carrier.circuits},

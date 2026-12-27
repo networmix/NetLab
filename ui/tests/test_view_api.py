@@ -192,6 +192,10 @@ def test_draft_preview_and_pages_share_one_checked_binding(project, client):
     assert client.ok("/preview/facts", {**edited, **carrier}) == _sdk(
         facts(model, **carrier)
     )
+    carried = {"section": "carried_wires", "focus": options["through"], "limit": 1}
+    assert client.ok("/preview/facts", {**edited, **carried}) == _sdk(
+        facts(model, **carried)
+    )
     reply = client.ok("/preview/sites", {**padded, "opened": opened})
     assert reply == _sdk(preview_sites(model, opened=opened)) and reply["insets"]
     assert "no demand" in client.refused("/preview/sites", {**edited, "demand": "none"})
