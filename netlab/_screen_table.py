@@ -59,10 +59,11 @@ def _run_dimension(key: str) -> bool:
 
 
 def _summary_label(aggregate: str, kinds: set[str | None]) -> str | None:
-    basis = {
+    bases: dict[frozenset[str | None], str] = {
         frozenset({"chance"}): "case probabilities",
         frozenset({"occurrences"}): "draw counts",
-    }.get(frozenset(kinds), "case probabilities or draw counts")
+    }
+    basis = bases.get(frozenset(kinds), "case probabilities or draw counts")
     return {
         "count": "count of runs",
         "sum": f"sum of {basis}",
