@@ -55,16 +55,21 @@ export function quantityText(quantity, display = "number", showUnit = false) {
  * comparable quantities together. Keep the originals for exactText and export.
  */
 export function readableQuantities(quantities) {
+  return quantities.map(readableQuantityFormatter(quantities));
+}
+
+/** Reuse the unit selected for a set of comparable readings on later readings. */
+export function readableQuantityFormatter(quantities) {
   const amounts = quantities.filter(quantity => !absent(quantity));
-  const original = () => quantities.map(quantity => quantityText(quantity, "number", true));
-  if (!amounts.length || amounts.some(({ approx }) => !Number.isFinite(approx))) return original();
+  const original = quantity => quantityText(quantity, "number", true);
+  if (!amounts.length || amounts.some(({ approx }) => !Number.isFinite(approx))) return original;
 
   const unit = unitText(amounts[0].unit) ?? "";
   const rate = unit.endsWith("/s");
   const traffic = trafficUnits.indexOf(rate ? unit.slice(0, -2) : unit);
   const family = traffic >= 0 ? trafficUnits.map(one => rate ? `${one}/s` : one) : ["ms", "s"];
   const indices = amounts.map(amount => family.indexOf(unitText(amount.unit)));
-  if (indices.some(index => index < 0)) return original();
+  if (indices.some(index => index < 0)) return original;
 
   const base = Math.max(...indices);
   const inBase = (amount, index) => amount.approx * 1000 ** (index - base);
@@ -80,12 +85,14 @@ export function readableQuantities(quantities) {
   // The smallest nonzero value should still read as at least 0.1 in the shared unit.
   const readableStep = Math.floor((Math.log10(smallest) + 1) / 3);
   const index = Math.max(0, Math.min(base + Math.min(step, readableStep), family.length - 1));
-  return quantities.map(amount => {
+  return amount => {
     if (absent(amount)) return "–";
-    const scale = 1000 ** (family.indexOf(unitText(amount.unit)) - index);
+    const source = family.indexOf(unitText(amount.unit));
+    if (source < 0 || !Number.isFinite(amount.approx)) return original(amount);
+    const scale = 1000 ** (source - index);
     const scaled = amount.approx * scale;
     return `${(Math.abs(scaled) >= 1000 ? whole : readable)(scaled)} ${family[index]}`;
-  });
+  };
 }
 
 // An exact amount with some significant digits, never rounded inside its whole part.

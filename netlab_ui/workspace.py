@@ -2901,6 +2901,7 @@ class Workspace:
                 "event_order",
                 "by",
                 "participant",
+                "participant_by",
                 "network_revision",
                 "map_losses_only",
                 "pixels",
@@ -2919,6 +2920,7 @@ class Workspace:
             "at",
             "event_order",
             "by",
+            "participant_by",
             "network_revision",
         } & request.keys():
             _text(request[key], limit=256)

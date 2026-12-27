@@ -1,5 +1,5 @@
 import { element, exactText, svgElement } from "../../dom.js";
-import { isLong, readableQuantities, timeText, timeTexts } from "../../quantity.js";
+import { isLong, timeText, timeTexts } from "../../quantity.js";
 import { ticks } from "../../metrics/values.js";
 import { text } from "./text.js";
 
@@ -30,12 +30,11 @@ export function timeOnAxis({ ticks }) {
   };
 }
 
-export function lossChart({ chart, instant, traffic_saved: saved, variant, work }, zoom, choose, axis) {
+export function lossChart({ chart, instant, traffic_saved: saved, variant, work }, zoom, choose, axis, showVolume) {
   const { sample_shares: samples, peak_share: peak, cuts, causes, positions, quiet, deadline } = chart;
-  if (!saved) return element("p", { class: "note run-chart" }, text.noTraffic);
   const width = samples.length, height = 100;
-  const marks = ticks(peak.approx || 0.001, 4).filter(one => one <= 1);
-  const ceiling = Math.max(peak.approx, marks.at(-1));
+  const marks = saved ? ticks(peak.approx || 0.001, 4).filter(one => one <= 1) : [];
+  const ceiling = Math.max(peak.approx, marks.at(-1) ?? 0);
   const paths = Object.fromEntries(causes.map(({ cause }) => [cause, []]));
   if (saved && peak.approx > 0) samples.forEach((sample, index) => {
     let bottom = height;
@@ -52,7 +51,7 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant, work 
   const help = variant === "schedule" ? text.chooseTime : text.drag;
   const plot = svgElement("svg", {
     viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none", role: "slider", tabindex: "0",
-    "aria-label": text.chart, "aria-describedby": "run-chart-help",
+    "aria-label": text.chart, "aria-describedby": saved ? "run-chart-help" : "run-chart-help run-no-traffic",
     "aria-valuemin": 0, "aria-valuemax": Math.max(1, positions.length - 1),
     "aria-valuenow": Math.max(0, positions.findIndex(one => one.at.exact === instant?.at.exact)),
     "aria-valuetext": instant ? exactText(instant.at) : text.whole,
@@ -103,24 +102,24 @@ export function lossChart({ chart, instant, traffic_saved: saved, variant, work 
     node.style[axis] = `${100 * position}%`;
     return node;
   };
-  return element("figure", { class: "run-chart" },
-    element("span", { class: "run-axis-title", "aria-hidden": "true" }, text.share),
-    element("div", { class: "run-plot" }, element("div", { class: "run-y-axis", "aria-hidden": "true" },
-      ...marks.map(value => mark(percent(value), 1 - value / ceiling, "top"))), plot),
+  return element("figure", { class: `run-chart${saved ? "" : " no-traffic"}` },
+    saved ? element("span", { class: "run-axis-title", "aria-hidden": "true" }, text.share)
+      : element("p", { class: "note", id: "run-no-traffic" }, text.noTraffic),
+    element("div", { class: "run-plot" }, saved ? element("div", { class: "run-y-axis", "aria-hidden": "true" },
+      ...marks.map(value => mark(percent(value), 1 - value / ceiling, "top"))) : "", plot),
     element("div", { class: "run-x-axis" },
       ...chart.ticks.map((one, index) => mark(one.at.approx === 0 ? "0" : labels[index], one.position.approx, "left",
         `run-tick${index === chart.ticks.length - 1 ? " run-tick-end" : ""}`, exactText(one.at))),
       ...quiet.map(([from, to]) => mark("//", (from.approx + to.approx) / 2, "left", "run-quiet", text.quiet))),
     work.finish && deadline ? element("small", { class: "run-finish", title: exactText(work.finish.deadline) }, `${text.by} ${timeTexts([work.finish.deadline])[0]}`) : "",
-    variant === "schedule" ? lossLegend(chart) : "");
+    variant === "schedule" ? lossLegend(chart, showVolume) : "");
 }
 
-export function lossLegend(chart, downtime = false) {
+export function lossLegend(chart, showVolume, downtime = false) {
   const { causes } = chart;
-  const volumes = readableQuantities(causes.map(one => one.volume));
   if (!causes.length && !downtime) return "";
   return element("ul", { class: "run-legend" },
-    ...causes.map(({ cause, volume }, index) => element("li", { title: exactText(volume) },
-      element("i", { "data-cause": cause, "aria-hidden": "true" }), `${text.cause[cause] ?? cause} ${volumes[index]}`)),
+    ...causes.map(({ cause, volume }) => element("li", { title: exactText(volume) },
+      element("i", { "data-cause": cause, "aria-hidden": "true" }), `${text.cause[cause] ?? cause} ${showVolume(volume)}`)),
     downtime ? element("li", {}, element("i", { "data-kind": "downtime", "aria-hidden": "true" }), text.down) : "");
 }

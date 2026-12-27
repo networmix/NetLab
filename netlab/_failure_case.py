@@ -1151,10 +1151,10 @@ class Failures:
         from .views import json_value
 
         measured = [
-            (one, one.timed.run.lost)
-            for one in (listed.rows or listed.failures)
-            if one.timed is not None
+            (one, one.timed.run.lost) for one in listed.rows if one.timed is not None
         ]
+        if not measured and listed.healthy is not None and listed.healthy.timed:
+            measured = [(listed.healthy, listed.healthy.timed.run.lost)]
         measured.sort(
             key=lambda item: -item[1].amount if item[1] is not None else float("inf")
         )
@@ -1222,7 +1222,7 @@ class Failures:
                 if schedule
                 else None,
                 "curves": {
-                    phase: {"total": len(curve), "points": curve[:limit]}
+                    phase: {"total": len(curve), "points": curve}
                     for phase, curve in curves.items()
                 },
             }

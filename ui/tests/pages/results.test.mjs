@@ -583,7 +583,7 @@ test("Results begin with the kinds of failure, and all that is said in words is 
   assert.deepEqual(tabs.children.map(one => [one.textContent, one.attributes["aria-pressed"]]),
     [["Largest scale", "false"], ["One link fails (22)", "true"], ["One node fails (18) · Scale 2", "false"]]);
   tabs.children[2].listeners.click();
-  assert.deepEqual(moves[0][0], { question: "lost-traffic-2", study: null, answer: null, find: null, all: null, list: null });
+  assert.deepEqual(moves[0][0], { question: "lost-traffic-2", study: null, answer: null, find: null, all: null, list: null, overview: null });
   tabs.children[0].listeners.click();
   assert.deepEqual([moves[1][0].question, moves[1][0].answer], [null, "growth"]);
   // Nothing stands above the tabs, and the name of a question is no heading.
@@ -676,6 +676,23 @@ test("the only run of a question opens at once, unless a limit is broken or the 
     const { opened, host } = await results(view, { state });
     assert.deepEqual([opened, tagged(classed(host, "losses")[0], "a")[0].textContent], [[], "Run 4"]);
   }
+});
+
+test("the loss curve plots every run and only the outlier's volume bar is broken", async () => {
+  const one = list("nights", null, 3, { several_events: true });
+  const row = (run, approx, broken) => ({ run, lost: { approx, exact: String(approx), unit: ["Gb/s", "s"] }, bar: { approx: approx / 100 }, broken });
+  const points = [0.8, 0.3, 0].map((approx, run) => ({ run, share: { approx, exact: String(approx), unit: null } }));
+  const { host } = await results({
+    questions: [question("nights", { type: "loss_over_time" })],
+    lists: [one], list: { ...one, rows: [], found: 3 },
+    course: { question: "nights", study: 0, count: 3, schedule: true },
+    course_runs: { rows: [row(0, 100, true), row(1, 10, false)], remaining: 1,
+      curves: { during: { total: 3, points }, after: { total: 0, points: [] } } },
+  });
+  const [biggest, next] = classed(host, "bar");
+  assert.deepEqual([tagged(biggest, "path").length, tagged(next, "path").length], [1, 0]);
+  const [curve] = tagged(host, "polyline");
+  assert.deepEqual(curve.attributes.points.split(" ").map(point => point.split(",")[0]), ["0", "50", "100"]);
 });
 
 test("the results of a folder are listed when no model is open", async () => {

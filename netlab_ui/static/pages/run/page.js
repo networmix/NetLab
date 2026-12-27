@@ -1,6 +1,6 @@
 // The checked run at the project-relative address shared with Case.
 import { chooser, exactText } from "../../dom.js";
-import { isLong, nameText, quantityText, readableQuantities, timeText, timeTexts } from "../../quantity.js";
+import { isLong, nameText, quantityText, readableQuantities, readableQuantityFormatter, timeText, timeTexts } from "../../quantity.js";
 import { percent } from "../../metrics/values.js";
 import { button, element, focusOn, input, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
@@ -26,12 +26,13 @@ function duration(amount, short) {
 }
 const query = value => value == null || !/^\d+$/.test(value) ? value : Number(value);
 /** The name of a run, as in the list of the results. */
-const titleOf = (run, draw) => draw ? text.drawn(run, draw.number === null ? text.mean : text.draw(draw.number)) : text.title(run);
+const titleOf = ({ index, draw, control }) => control ? text.noFailureRun
+  : draw ? text.drawn(index, draw.number === null ? text.mean : text.draw(draw.number)) : text.title(index);
 const serial = value => JSON.stringify(value);
 
 const results = state => ({ page: "results", state: { record: state.record, question: state.question, study: state.study, list: 1 } });
 export const up = state => state.from || state.to || state.at || state.participant
-  ? { page: "run", state: without(state, "from", "to", "at", "participant", "offset", "breakdown_offset") }
+  ? { page: "run", state: without(state, "from", "to", "at", "participant", "participant_by", "offset", "breakdown_offset") }
   : results(state);
 
 function grid(label, headers, rows, current = -1) {
@@ -49,15 +50,14 @@ function pages(app, state, window, field) {
     label(text.previous, window.previous), label(text.next, window.next));
 }
 
-function eventTable(app, state, events, instant, saved, clock) {
+function eventTable(app, state, events, instant, saved, clock, showVolume) {
   const current = events.rows.findIndex(row => row.index === instant?.period);
-  const amounts = readableQuantities(events.rows.map(row => row.lost));
   const durations = readableQuantities(events.rows.map(row => row.duration));
   const cell = (item, shown, className = "run-number", missing = text.notRecorded) => element("td", {
     class: className, title: item && exactText(item),
   }, item == null ? missing : item.approx === 0 ? "0" : shown);
-  const { record, question, study, run, from, to, revision, by, participant } = state;
-  const caseAddress = { record, question, study, run, from, to, revision, by, participant, order: state.order };
+  const { record, question, study, run, from, to, revision, by, participant, participant_by } = state;
+  const caseAddress = { record, question, study, run, from, to, revision, by, participant, participant_by, order: state.order };
   const eventText = event => `${clock(event.at)} · ${event.label}`;
   const open = ([first, ...others]) => first ? element("a", {
     href: app.href("case", { ...caseAddress, event: first.at.exact }),
@@ -75,7 +75,7 @@ function eventTable(app, state, events, instant, saved, clock) {
       cell(row.peak_after, quantityText(row.peak_after, "percent"), "run-number run-extra", row.unfinished ? text.notSettled : text.notRecorded),
     ] : [],
     ...events.convergence ? [cell(row.duration, durations[index], "run-number run-extra", row.unfinished ? text.notSettled : text.notRecorded)] : [],
-    ...saved ? [cell(row.lost, amounts[index])] : [],
+    ...saved ? [cell(row.lost, showVolume(row.lost))] : [],
   ]);
   const head = (order, label) => {
     if (!events.convergence) return label;
@@ -104,38 +104,38 @@ const bars = (bands, type, reason) => element("div", { class: "run-lane", "data-
     return item;
   }));
 
-function breakdownChoice(app, { by, options }) {
+function breakdownChoice(app, { by, options, participant_by }) {
   return element("div", { class: "run-breakdown-choice" }, element("span", {}, text.groupLoss),
     segmented(text.groupLoss, options.map(key => ({ id: key, label: text.breakdown[key] })), by,
-      by => app.move({ by, participant: null, breakdown_offset: null, offset: null })));
+      by => app.move({ by, participant_by, breakdown_offset: null, offset: null })));
 }
 
-function lossBreakdown(app, state, data) {
-  const { by, rows, unknown, unknown_bgp: unknownBgp, no_failure: noFailure, participant, recovery_saved: recoverySaved } = data;
+function lossBreakdown(app, state, data, showVolume) {
+  const { by, rows, unknown, unknown_bgp: unknownBgp, no_failure: noFailure, participant, participant_by, participant_label, recovery_saved: recoverySaved } = data;
   const unknownReason = unknownBgp?.exact === unknown?.exact ? text.unknownBgp
     : recoverySaved ? text.unknownRecovery : text.unknownUnrecorded;
   const groupName = text.breakdown[by];
   const failures = by === "element";
-  const allTraffic = participant === undefined ? "" : `${text.wholeSelection} · `;
-  const [unresolved, ...amounts] = readableQuantities([unknown, ...rows.flatMap(row => [row.lost, row.alone])]);
+  const allTraffic = participant_by === undefined ? "" : `${text.wholeSelection} · `;
+  const clear = without(state, "participant", "participant_by", "offset", "breakdown_offset");
   const durations = readableQuantities(rows.map(row => row.down_time));
   const figures = rows.map((row, index) => {
-    const key = serial(row.key), selected = key === state.participant;
-    const chose = { ...state, by, participant: key, offset: null };
+    const key = serial(row.key), selected = by === participant_by && key === serial(participant);
+    const chose = { ...state, participant_by: by, participant: key, offset: null, breakdown_offset: null };
     const name = row.label ?? nameText(row.key);
     const reading = (label, item, shown, className) => {
       const value = item?.approx === 0 ? "0" : shown;
       return element("span", { class: className, title: item && exactText(item), "aria-label": `${label}: ${value}` }, value);
     };
     return element("li", {},
-      element("a", { class: "run-participant", href: app.href("run", selected ? without(state, "participant") : chose),
+      element("a", { class: "run-participant", href: app.href("run", selected ? clear : chose),
         "aria-current": selected ? "true" : null, "aria-label": name },
         element("span", { class: "run-participant-name", title: nameText(row.key) }, name),
         ...failures ? [bars(row.bands, "failed"),
           reading(text.breakdown.element, null, row.failures, "run-extra-reading"),
           reading(text.downTime, row.down_time, duration(row.down_time, durations[index]), "run-extra-reading"),
-          reading(text.alone, row.alone, amounts[index * 2 + 1], "run-extra-reading")] : [],
-        reading(text.lost, row.lost, amounts[index * 2], "run-participant-lost")));
+          reading(text.alone, row.alone, row.alone == null ? text.notRecorded : showVolume(row.alone), "run-extra-reading")] : [],
+        reading(text.lost, row.lost, row.lost == null ? text.notRecorded : showVolume(row.lost), "run-participant-lost")));
   });
   const list = rows => element("ul", { class: `run-participants ${failures ? "failures" : ""}` }, ...rows);
   return element("section", { class: "run-breakdown", "aria-label": text.groupLoss },
@@ -147,11 +147,11 @@ function lossBreakdown(app, state, data) {
       list(figures.slice(0, 6)),
       figures.length > 6 ? element("details", {}, element("summary", {}, text.more(figures.length - 6)), list(figures.slice(6))) : "")
       : unknown?.approx > 0 ? "" : element("p", { class: "note" }, text.noParticipantLoss),
-    state.participant === undefined ? "" : element("p", {}, `${groupName} · ${nameText(participant)}`, " ",
-      element("a", { href: app.href("run", without(state, "participant", "offset")) }, text.wholeSelection)),
+    participant_by === undefined ? "" : element("p", {}, `${text.breakdown[participant_by]} · ${participant_label ?? nameText(participant)}`, " ",
+      element("a", { href: app.href("run", clear) }, text.wholeSelection)),
     unknown?.approx > 0 ? element("p", { class: "note" }, `${allTraffic}${text.unknown} `,
-      element("span", { title: `${exactText(unknown)} · ${unknownReason}` }, unresolved)) : "",
-    noFailure?.approx > 0 ? element("p", { class: "note" }, `${allTraffic}${text.noFailure} ${volume(noFailure)}`) : "",
+      element("span", { title: `${exactText(unknown)} · ${unknownReason}` }, showVolume(unknown))) : "",
+    noFailure?.approx > 0 ? element("p", { class: "note" }, `${allTraffic}${text.noFailure} `, element("span", { title: exactText(noFailure) }, showVolume(noFailure))) : "",
     pages(app, state, data, "breakdown_offset"));
 }
 
@@ -229,7 +229,7 @@ function range(data, zoom) {
 
 const wireName = ([name, a, b]) => serial([name, ...[a, b].sort()]);
 
-function mapData(data, apply) {
+function mapData(data, apply, showVolume) {
   const { element: failures = [], node: nodes = [] } = data.map_losses ?? {};
   const links = new Map(), ends = new Map(nodes.map(row => [row.key, row]));
   for (const row of failures) {
@@ -238,9 +238,6 @@ function mapData(data, apply) {
   }
   const wireLoss = address => links.get(wireName(address)) ?? links.get(address[0]);
   const peak = data.chart.volume.approx;
-  const readings = [...failures, ...nodes];
-  const shown = new Map(readings.map((row, i) => [row, i]));
-  const amounts = readableQuantities(readings.map(row => row.volume));
   function strongest(keys, read) {
     let best;
     for (const key of keys) {
@@ -249,13 +246,13 @@ function mapData(data, apply) {
     }
     return best;
   }
-  const measure = (keys, lookup) => {
+  const measure = (keys, lookup, label) => {
     const row = strongest(keys, lookup);
-    return row && { share: row.volume.approx / peak, label: `${text.lost} · ${amounts[shown.get(row)]}` };
+    return row && { share: row.volume.approx / peak, label: `${label} · ${showVolume(row.volume)}` };
   };
   return {
-    bundle: items => measure(items.map(one => one.wire), wireLoss),
-    item: items => measure(items.map(one => one.id), name => ends.get(name)),
+    bundle: items => measure(items.map(one => one.wire), wireLoss, text.lostWhileDown),
+    item: items => measure(items.map(one => one.id), name => ends.get(name), text.lost),
     choose(object) {
       if (!object) return apply(null, null);
       const { kind, address } = object;
@@ -264,7 +261,7 @@ function mapData(data, apply) {
       const row = wires.length ? strongest(wires, wireLoss) : strongest(names, name => ends.get(name));
       if (row) {
         const by = wires.length ? "element" : "node";
-        apply(by, by === data.breakdown?.by && serial(row.key) === serial(data.breakdown?.participant) ? null : row.key);
+        apply(by, by === data.breakdown?.participant_by && serial(row.key) === serial(data.breakdown?.participant) ? null : row.key);
       }
     },
   };
@@ -299,7 +296,7 @@ export function mount(host, app) {
     const request = {
       id: file.id, question: state.question, study: query(state.study), run: query(state.run),
       start: state.from, end: state.to, at: state.at, revision: file.revision, offset: query(state.offset), work_offset: query(state.work_offset),
-      by: state.by, participant: state.participant, breakdown_offset: query(state.breakdown_offset),
+      by: state.by, participant: state.participant, participant_by: state.participant_by, breakdown_offset: query(state.breakdown_offset),
       event_order: state.order ?? "loss",
       pixels: width > 0 ? Math.min(width, 1200) : undefined,
     };
@@ -319,7 +316,7 @@ export function mount(host, app) {
     several = data.runs.filter(one => !one.control).length > 1;
     const pinned = { ...state, ...address };
     const change = changes => app.move({ ...address, from: null, to: null, at: null, offset: null, work_offset: null,
-      participant: null, by: null, breakdown_offset: null, ...changes });
+      participant: null, participant_by: null, by: null, breakdown_offset: null, ...changes });
     const zoom = (from, to) => app.move({ ...address, from: from || null, to: to || null, at: null, offset: null,
       breakdown_offset: null });
     const choose = (at, keyboard = false) => app.move({ ...address, at, offset: null, keyboard: keyboard ? 1 : null });
@@ -334,7 +331,7 @@ export function mount(host, app) {
       data.studies.length > 1 ? chooser(text.study, "run-study",
         data.studies.map(item => [String(item.index), item.name || `${text.unnamed} ${item.index + 1}`]), String(data.study),
         study => change({ study, run: null })) : "",
-      several ? chooser(text.whole, "run-number", data.runs.map(item => [String(item.index), titleOf(item.index, item.draw)]),
+      several ? chooser(text.whole, "run-number", data.runs.map(item => [String(item.index), titleOf(item)]),
         String(data.run), run => change({ run })) : "",
     ];
     const mapRoom = element("aside", { class: "run-map", "aria-label": text.lossMap });
@@ -346,7 +343,10 @@ export function mount(host, app) {
       }) : "";
     const annotations = element("div", { class: "run-moment" });
     const axis = timeOnAxis(data.chart);
-    const table = () => eventTable(app, pinned, data.events, data.instant, data.traffic_saved, axis.clock);
+    const showVolume = readableQuantityFormatter([data.lost, ...data.chart.causes.map(row => row.volume),
+      ...data.events.rows.map(row => row.lost), data.breakdown?.unknown, data.breakdown?.no_failure,
+      ...(data.breakdown?.rows.flatMap(row => [row.lost, row.alone]) ?? [])]);
+    const table = () => eventTable(app, pinned, data.events, data.instant, data.traffic_saved, axis.clock, showVolume);
     const detail = element("div", { class: "run-details", tabindex: "-1" },
       data.scheduled ? element("details", {}, element("summary", {}, text.parts),
         work ? tabs(app, "run", sections, { label: text.parts }) : "",
@@ -357,19 +357,18 @@ export function mount(host, app) {
     const shareText = smallShare ? `${Number((share.approx * 100).toPrecision(2))}%` : percent(share?.approx);
     const shareInVolume = !zoomed && smallShare && !isSchedule;
     const lead = several ? upLink(app, results(address), text.back) : "";
-    const chart = lossChart(data, zoom, choose, axis);
+    const chart = lossChart(data, zoom, choose, axis, showVolume);
     const timeWithLoss = data.traffic_saved ? data.chart.time_with_loss : null;
-    const [mainVolume] = readableQuantities([data.lost, ...data.chart.causes.map(row => row.volume)]);
     host.replaceChildren(lead, isSchedule ? element("h1", { title: data.question }, text.schedule) : "",
       recordNotice(app, notice),
       data.complete ? "" : element("p", { role: "status", class: "note" }, text.incomplete),
       zoomed ? element("p", { class: "note" }, `${text.interval} · ${span([data.start, data.end])}`) : "",
       element("dl", { class: "run-values" },
-        precise(text.lost, data.lost, data.scheduled ? quantityText(data.lost, "number", true) : data.lost == null ? text.notRecorded : mainVolume,
+        precise(text.lost, data.lost, showVolume(data.lost),
           shareInVolume ? `${exactText(data.lost)} · ${text.share} ${shareText}` : null),
         ...isSchedule ? [data.work.finish ? value(text.by, data.work.finish.late?.approx > 0
-          ? text.lateBy(readableQuantities([data.work.finish.late])[0])
-          : data.work.finish.slack?.approx > 0 ? text.earlyBy(readableQuantities([data.work.finish.slack])[0])
+          ? text.lateBy(timeText(data.work.finish.late))
+          : data.work.finish.slack?.approx > 0 ? text.earlyBy(timeText(data.work.finish.slack))
             : text.finishStatus[data.work.finish.status]) : ""] : [
         shareInVolume ? "" : precise(zoomed ? text.intervalShare : text.share, share, shareText),
         precise(text.timeWithLoss, timeWithLoss, readableQuantities([timeWithLoss])[0]),
@@ -380,8 +379,8 @@ export function mount(host, app) {
         element("section", { class: `run-time ${isSchedule ? "" : "run-history"} ${data.breakdown?.by === "element" ? "run-failure-axis" : ""}` },
           !isSchedule && data.breakdown ? breakdownChoice(app, data.breakdown) : "",
           chart,
-          !isSchedule && data.breakdown ? lossBreakdown(app, pinned, data.breakdown) : "",
-          !isSchedule ? lossLegend(data.chart, data.breakdown?.by === "element" && data.breakdown.rows.length > 0) : "",
+          !isSchedule && data.breakdown ? lossBreakdown(app, pinned, data.breakdown, showVolume) : "",
+          !isSchedule ? lossLegend(data.chart, showVolume, data.breakdown?.by === "element" && data.breakdown.rows.length > 0) : "",
           state.from || state.to ? element("a", { href: app.href("run", without(pinned, "from", "to", "at", "offset", "breakdown_offset")) }, text.reset) : "",
           data.traffic_saved ? element("details", { class: "run-range-options" }, element("summary", {}, text.range),
             range(data, zoom),
@@ -444,13 +443,18 @@ export function mount(host, app) {
         mapRoom.append(mapNotice(error.code === "too_large" ? text.colorsTooLarge : error.message));
       }
     }
+    if (map_losses?.element.length || map_losses?.node.length) mapRoom.append(element("p", { class: "note run-map-legend" },
+      map_losses.element.length ? `${text.mapLines} · ${text.lostWhileDown}` : "",
+      map_losses.element.length && map_losses.node.length ? " · " : "",
+      map_losses.node.length ? `${text.mapNodes} · ${text.lost}` : ""));
     const current = mapData({ ...data, map_losses }, (by, key) => app.move({ ...address, revision: data.revision,
-      by: by ?? data.breakdown?.by, participant: key === null ? null : serial(key), offset: null, breakdown_offset: null }));
+      by: by ?? data.breakdown?.by, participant_by: key === null ? null : by,
+      participant: key === null ? null : serial(key), offset: null, breakdown_offset: null }), showVolume);
     const selected = data.breakdown?.participant;
     const wire = selected?.link && network.links.find(one => one.id === selected.link
       && (!selected.ends || wireName(one.wire) === wireName([selected.link, ...selected.ends])));
     const selection = wire ? { kind: "wire", address: wire.wire }
-      : state.participant && data.breakdown?.by === "node" ? { kind: "node", address: selected } : null;
+      : state.participant && data.breakdown?.participant_by === "node" ? { kind: "node", address: selected } : null;
     focus = current.choose;
     map.select(selection);
     map.measure(current);

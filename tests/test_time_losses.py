@@ -367,7 +367,7 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
         horizon=14,
         outages=[{"failures": "a", "start": 1}, {"failures": "b", "start": 9}],
     )
-    _run(tmp_path, doc)
+    run = _run(tmp_path, doc)
     explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
     whole = explorer.time_screen()
     assert whole["events"]["count"] == 2
@@ -375,7 +375,7 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
     for by, selected in (
         ("element", {"link": "b"}),
         ("node", "Y"),
-        ("demand", "new"),
+        ("pair", ["Y", "T"]),
     ):
         scoped = explorer.time_screen(by=by, participant=dumps(selected))
         assert scoped["events"]["count"] == scoped["events"]["convergence_periods"] == 1
@@ -385,6 +385,39 @@ def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
         assert Fraction(scoped["chart"]["share"]["exact"]) == Fraction(
             scoped["lost"]["exact"]
         ) / (16 * 14)
+
+    participant = dumps({"link": "b"})
+    selected = explorer.time_screen(by="element", participant=participant)
+    pairs = explorer.time_screen(
+        by="pair", participant_by="element", participant=participant
+    )
+    assert pairs["breakdown"]["participant_by"] == "element"
+    assert pairs["lost"] == selected["lost"]
+    assert {row["label"] for row in pairs["breakdown"]["rows"]} >= {"Y → T"}
+    assert netlab.losses(run, by="pair", where={"pair": ["Y", "T"]}).rows[0].key == (
+        "Y",
+        "T",
+    )
+
+
+def test_run_window_extends_at_convergence_and_clips_quiet_loss(tmp_path):
+    doc = _document(independent=True)
+    for node in doc["network"]["nodes"].values():
+        node["fib_update_time"] = 2
+    doc["questions"]["time"].update(
+        horizon=14,
+        outages=[{"failures": "a", "start": 1}, {"failures": "b", "start": 9}],
+    )
+    _run(tmp_path, doc)
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    moving = explorer.time_screen(start="2", end="3")
+    (period,) = moving["events"]["rows"]
+    assert (period["start"]["exact"], period["end"]["exact"]) == ("1/1", "4/1")
+    quiet = explorer.time_screen(start="5", end="7")
+    (period,) = quiet["events"]["rows"]
+    assert (period["start"]["exact"], period["end"]["exact"]) == ("5/1", "7/1")
+    assert quiet["events"]["count"] == 0
+    assert quiet["lost"]["exact"] == period["lost"]["exact"] == "16/1"
 
 
 @pytest.mark.parametrize(

@@ -18,6 +18,7 @@
 .run-values dd { margin: 0; font-size: var(--text-head); font-weight: 600; }
 .run-chart { margin: 0; position: relative; }
 .run-axis-title { color: var(--muted); font-size: var(--text-small); }
+.run-chart.no-traffic .run-plot > svg { height: var(--space-4); }
 .run-chart svg { display: block; width: 100%; height: calc(var(--space-12) * 2);
   border-block-end: 1px solid var(--edge); margin-block-start: var(--space-2); touch-action: pan-y; cursor: crosshair; }
 .run-chart figcaption, .run-axis { justify-content: space-between; }
@@ -111,7 +112,7 @@
 .run-pages { margin-block: var(--space-3); }
 .run-items li + li { margin-block-start: var(--space-1); }
 @container (min-width: 987px) {
-  .run-failure-axis .run-axis-title { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
+  .run-history.run-failure-axis .run-axis-title { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
 }
 @container (max-width: 986px) {
   .run-layout { grid-template-areas: "time" "map" "details"; grid-template-columns: minmax(0, 1fr); }

@@ -4,7 +4,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from fractions import Fraction
-from itertools import pairwise
+from itertools import chain, islice, pairwise
 from json import JSONDecodeError, loads
 from math import ceil, floor
 from re import fullmatch
@@ -25,7 +25,8 @@ from ._view_cases import link_ends
 from .results import Quantity, Run, TimeRun
 from .views import json_value, topology_view
 
-_BREAKDOWNS: tuple[LossKey, ...] = ("element", "as", "node", "demand")
+_BREAKDOWNS: tuple[LossKey, ...] = ("element", "as", "node", "pair")
+_SELECTORS: tuple[LossKey, ...] = (*_BREAKDOWNS, "demand")
 
 
 def _index(value: int | None, size: int, name: str) -> int:
@@ -231,11 +232,13 @@ def _chart(
 
 def _failure_bands(
     run: TimeRun, start: Fraction, end: Fraction
-) -> dict[str, list[tuple[Fraction, Fraction]]]:
-    bands: defaultdict[str, list[tuple[Fraction, Fraction]]] = defaultdict(list)
+) -> dict[str, tuple[object, list[tuple[Fraction, Fraction]]]]:
+    bands: dict[str, tuple[object, list[tuple[Fraction, Fraction]]]] = {}
     for cause, began, stopped in failure_spans(run._row):
         if cause is not None and began < end and (stopped is None or stopped > start):
-            bands[_identity(cause["element"])].append(
+            element = cause["element"]
+            _, spans = bands.setdefault(_identity(element), (element, []))
+            spans.append(
                 (max(began, start), min(stopped, end) if stopped is not None else end)
             )
     return bands
@@ -358,6 +361,48 @@ def _scoped_periods(
             row["after"] = Quantity(after - settled, unit)
 
 
+def _period_window(
+    periods: list[Object],
+    events: Sequence[Object],
+    left: Fraction,
+    right: Fraction,
+    unit: str,
+) -> tuple[Fraction, Fraction, list[Object]]:
+    """Keep the requested interval whole when an edge falls inside convergence."""
+    for row in periods:
+        if "settled" not in row:
+            break
+        start, stop = row["start"].amount, (row["settled"] or row["end"]).amount
+        if start < left < stop:
+            left = start
+        if start < right < stop:
+            right = stop
+
+    def clipped(row: Object) -> Object:
+        start, end = max(left, row["start"].amount), min(right, row["end"].amount)
+        found = dict(
+            row,
+            start=Quantity(start, unit),
+            end=Quantity(end, unit),
+            events=[
+                i for i in row["events"] if left <= events[i]["instant"].amount < right
+            ],
+        )
+        if (settled := row.get("settled")) is not None:
+            found["settled"] = Quantity(max(start, min(end, settled.amount)), unit)
+        return found
+
+    return (
+        left,
+        right,
+        [
+            clipped(row)
+            for row in periods
+            if row["start"].amount < right and left < row["end"].amount
+        ],
+    )
+
+
 def _period_readings(
     periods: list[Object], traffic: tuple[TrafficPeriod, ...], run: TimeRun
 ) -> None:
@@ -411,6 +456,7 @@ def _breakdown(
     by: LossKey,
     where: Mapping[str, object],
     selected_loss: bool,
+    measured: bool,
     start: Fraction,
     end: Fraction,
     offset: int,
@@ -421,19 +467,39 @@ def _breakdown(
     table = model.tables()["nodes"]
     asns = {table.value("asn", index) for index in range(len(table))} - {None}
     options = [key for key in _BREAKDOWNS if key != "as" or len(asns) > 1]
-    if by not in options:
+    if by not in (*options, "demand"):
         raise ValueError("Choose a loss breakdown available in this run")
     result = (
         losses(run, by=by, where=where, within=(start, end))
-        if not where or selected_loss
+        if measured and (not where or selected_loss)
         else None
     )
     rows = result.rows if result is not None else ()
     bands = _failure_bands(run, start, end) if by == "element" else {}
-    visible = rows[offset : offset + limit]
+    missing = bands.keys() - {_identity(row.key) for row in rows}
+    if "element" in where:
+        missing &= {_identity(where["element"])}
+    zero = Quantity(Fraction(), (run.rate_unit, run.time_unit)) if measured else None
+
+    def amount_row(
+        key: object,
+        lost: Quantity | None,
+        alone: Quantity | None,
+        worst: object,
+        worst_lost: Quantity | None,
+    ) -> Object:
+        return {
+            "key": key,
+            "lost": lost,
+            "alone": alone,
+            "worst": worst,
+            "worst_lost": worst_lost,
+            "label": label(key),
+            **(spans(key) if by == "element" else {}),
+        }
 
     def spans(key: object) -> Object:
-        found = bands.get(_identity(key), [])
+        found = bands.get(_identity(key), (None, []))[1]
         return {
             "failures": len(found),
             "down_time": Quantity(_down_time(found), run.time_unit),
@@ -448,6 +514,13 @@ def _breakdown(
             ],
         }
 
+    empty = sorted(missing, key=lambda key: (-_down_time(bands[key][1]), key))
+    sources = chain(
+        ((row.key, row.lost, row.alone, row.worst, row.worst_lost) for row in rows),
+        ((bands[key][0], zero, zero, None, None) for key in empty),
+    )
+    total = len(rows) + len(empty)
+    selection = next(iter(where.items()), None)
     return {
         "options": options,
         "by": by,
@@ -455,26 +528,23 @@ def _breakdown(
         "unknown_bgp": result.unknown_bgp
         if result is not None and by == "element"
         else None,
-        **({"participant": where[by]} if by in where else {}),
+        **(
+            {
+                "participant_by": selection[0],
+                "participant": selection[1],
+                "participant_label": label(selection[1]),
+            }
+            if selection is not None
+            else {}
+        ),
         "unknown": result.unknown if result is not None and by == "element" else None,
         "no_failure": result.no_failure
         if result is not None and by == "element"
         else None,
-        "total": len(rows),
+        "total": total,
         "previous": max(0, offset - limit) if offset else None,
-        "next": offset + limit if offset + limit < len(rows) else None,
-        "rows": [
-            {
-                "key": row.key,
-                "lost": row.lost,
-                "alone": row.alone,
-                "worst": row.worst,
-                "worst_lost": row.worst_lost,
-                "label": label(row.key),
-                **(spans(row.key) if by == "element" else {}),
-            }
-            for row in visible
-        ],
+        "next": offset + limit if offset + limit < total else None,
+        "rows": [amount_row(*row) for row in islice(sources, offset, offset + limit)],
     }
 
 
@@ -612,6 +682,7 @@ def time_run_view(
     event_order: Literal["loss", "time", "during", "after", "convergence"] = "time",
     by: LossKey = "element",
     participant: str | None = None,
+    participant_by: LossKey | None = None,
     network_revision: str | None = None,
     map_losses_only: bool = False,
     limit: int = 50,
@@ -632,7 +703,7 @@ def time_run_view(
     if offset is not None:
         _offset(offset)
     work_offset, breakdown_offset = map(_offset, (work_offset, breakdown_offset))
-    if by not in _BREAKDOWNS:
+    if by not in _SELECTORS or participant_by not in (None, *_SELECTORS):
         raise ValueError("Choose a loss breakdown available in this run")
     if event_order not in ("loss", "time", "during", "after", "convergence"):
         raise ValueError("Choose the order of the events")
@@ -685,25 +756,22 @@ def time_run_view(
     chosen = runs[run]
     left, right = _window(chosen, start, end)
     begin, finish = (bound.amount for bound in chosen.covered)
-    whole_coverage = begin == left < right == finish
     measurement = chosen.traffic
     traffic = measurement or ()
     converged, periods = _periods(chosen, traffic)
     actual_events = chosen.events
     assert record.model is not None
     action = phase_reader(record.model)
-    window = [
-        item
-        for item in periods
-        if item["start"].amount < right and left < item["end"].amount
-    ]
-    if window:
-        left, right = window[0]["start"].amount, window[-1]["end"].amount
-    where = {} if participant is None else {by: selected}
+    left, right, window = _period_window(
+        periods, actual_events, left, right, chosen.time_unit
+    )
+    whole_coverage = begin == left < right == finish
+    where = {} if participant is None else {participant_by or by: selected}
     traffic_saved = measurement is not None and left < right
     if traffic_saved and where:
         assert measurement is not None
         traffic = _selected_traffic(chosen, where, left, right, measurement)
+    if traffic_saved and (where or not whole_coverage):
         _scoped_periods(window, traffic, chosen)
     if where:
         window = [
@@ -804,6 +872,10 @@ def time_run_view(
     )
 
     def label(key: object) -> str | None:
+        if isinstance(key, (list, tuple)) and len(key) == 2:
+            return f"{key[0]} → {key[1]}"
+        if isinstance(key, Mapping) and "node" in key:
+            return str(key["node"])
         if not isinstance(key, Mapping) or "link" not in key:
             return None
         pairs = ends.get(key["link"], ())
@@ -822,6 +894,7 @@ def time_run_view(
             by,
             where,
             volume.amount > 0,
+            traffic_saved,
             left,
             right,
             breakdown_offset,
@@ -829,7 +902,7 @@ def time_run_view(
             project,
             label,
         )
-        if traffic_saved
+        if traffic_saved or converged and by == "element" and left < right
         else None
     )
     network = None
@@ -845,10 +918,11 @@ def time_run_view(
         element = event.get("element")
         original = _event_text(event, action, chosen) or str(kind).replace("_", " ")
         name = label(element)
+        down = kind in ("failed", "outage_start")
         return {
             "at": event["instant"],
-            "label": f"{name} {'down' if kind == 'failed' else 'up'}"
-            if name is not None and kind in ("failed", "repaired")
+            "label": f"{name} {'down' if down else 'up'}"
+            if name is not None and (down or kind in ("repaired", "outage_end"))
             else original,
             "description": original,
         }
@@ -954,6 +1028,21 @@ def time_run_view(
             + [at for at in axis_events if left < at.amount < right]
         )
     ][:500]
+    if schedule_view:
+        # Leave room between labels when a sequence of work events clusters.
+        ticks = [chart["positions"][0]]
+        for point in chart["positions"][1:]:
+            if (
+                ticks[-1]["position"] + Fraction(1, 8)
+                <= point["position"]
+                <= Fraction(7, 8)
+            ):
+                ticks.append(point)
+        if left < right:
+            ticks.append(
+                {"at": Quantity(right, chosen.time_unit), "position": Fraction(1)}
+            )
+        chart["ticks"] = ticks
     for period in page:
         period["events"] = [
             event_row(actual_events[index]) for index in period["events"]

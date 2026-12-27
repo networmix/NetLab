@@ -1210,11 +1210,11 @@ def run_map_participant(page: Page, width: int, record: str) -> None:
         "status"
     )
     expect(loss).to_have_text("32 Gb")
-    wire = page.locator('.wire[aria-label*="Lost volume · 16 Gb"]')
+    wire = page.locator('.wire[aria-label*="Lost while down · 16 Gb"]')
     label = wire.get_attribute("aria-label")
     key = wire.get_attribute("data-key")
     assert label is not None and key is not None
-    expect(wire.locator("title")).to_contain_text("Lost volume · 16 Gb")
+    expect(wire.locator("title")).to_contain_text("Lost while down · 16 Gb")
     chosen = page.locator(".wire.chosen")
     original = chosen.get_attribute("data-key")
     assert original is not None and key != original
@@ -1241,12 +1241,17 @@ def run_map_participant(page: Page, width: int, record: str) -> None:
     expect(breakdown.get_by_role("link", name="T – X", exact=True)).to_have_attribute(
         "aria-current", "true"
     )
+    button(page, "Demands").click()
+    expect(breakdown.get_by_role("link", name="A → T", exact=True)).to_be_visible()
+    expect(loss).to_have_text("32 Gb")
+    expect(chosen).to_have_attribute("data-key", key)
+    expect(page.locator(".run-map-legend")).to_contain_text("Lost while down")
 
     all_traffic.click()
     expect(loss).to_have_text("48 Gb")
     escaped_key = page.evaluate("key => CSS.escape(key)", key)
     other = page.locator(f".wire[data-key={escaped_key}]")
-    expect(other.locator("title")).to_contain_text("Lost volume · 32 Gb")
+    expect(other.locator("title")).to_contain_text("Lost while down · 32 Gb")
 
 
 def run_map_without_loss(page: Page, record: str) -> None:
@@ -1260,6 +1265,9 @@ def run_map_without_loss(page: Page, record: str) -> None:
             route.continue_()
         else:
             reply = route.fetch()
+            if reply.status != 200:
+                route.fulfill(response=reply)
+                return
             data = reply.json()
             assert data["chart"]["volume"]["approx"] == 0
             data["chart"]["volume"]["exact"] = "0"
@@ -1269,6 +1277,9 @@ def run_map_without_loss(page: Page, record: str) -> None:
     page.goto(urljoin(page.url, f"/#/run?record={record}&question=quiet&run=0"))
     expect(page.locator(".run-map svg.drawing")).to_be_visible()
     expect(page.locator(".run-map .wire").first).to_be_attached()
+    breakdown = page.get_by_role("region", name="Lost volume by")
+    spare = breakdown.get_by_role("link", name="spare", exact=True)
+    expect(spare.locator(".run-participant-lost")).to_have_text("0")
     page.wait_for_load_state("networkidle")
     assert asked and not any(asked), asked
 
@@ -2437,7 +2448,7 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         breakdown = page.get_by_role("region", name="Lost volume by")
         expect(breakdown).to_contain_text("A – B · wire")
         interval = table(page, "Events over time")
-        named = link(interval, "Outage starts for link wire")
+        named = link(interval, "A – B · wire down")
         expect(named).to_have_attribute("href", re.compile(r"^#/case\?.*event=1/1"))
         expect(chart.locator("title")).to_have_text(
             "Drag over the graph or enter a time range."
@@ -2947,7 +2958,7 @@ def check_single_results(
         link(events, "1 s").click()
         expect(page).to_have_url(re.compile(r"from=1/1.*to=3/1"))
         expect(page.get_by_role("group", name="Lost volume")).to_contain_text("2 Gb")
-        link(events, "Outage starts for link wire").click()
+        link(events, "A – B · wire down").click()
         expect(page).to_have_url(re.compile(r"#/case\?.*event=1/1"))
         # A level line has a box without a height, which counts as hidden.
         expect(page.locator(".map-room .many")).to_have_text(

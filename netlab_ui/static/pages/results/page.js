@@ -110,7 +110,7 @@ export function mount(host, app) {
       element("td", { class: "bars" }, svg("svg", { class: "bar", viewBox: "0 0 100 16", preserveAspectRatio: "none", "aria-hidden": "true" },
         svg("rect", { class: "after", width: row.bar.approx * 100, height: 16 }),
         ...row.broken ? [svg("path", { d: "M85 0h3l-5 16h-3z M91 0h3l-5 16h-3z", fill: "var(--paper)" })] : []))));
-    const curves = course.schedule && !cases ? timeCurves(data.curves, course, opens) : "";
+    const curves = course.schedule && !cases ? timeCurves(data.curves, course, opens, data.rows.length) : "";
     return element("section", { class: "failures" }, element("h1", { title: course.question }, cases ? text.runs.cases : text.kinds.run(course.count)),
       !cases && data.finish ? element("p", {}, element("strong", {}, text.runs.inTime), " · ", data.finish.text) : "",
       curves,
@@ -123,8 +123,8 @@ export function mount(host, app) {
       data.remaining ? element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all) : "");
   }
 
-  function timeCurves(curves, course, opens) {
-    const peak = Math.max(...Object.values(curves).flatMap(curve => curve.points.map(point => point.share.approx)));
+  function timeCurves(curves, course, opens, limit) {
+    const peak = Math.max(...Object.values(curves).map(curve => curve.points[0]?.share.approx ?? 0));
     const lines = Object.entries(curves).map(([phase, curve]) => {
       const { points, total } = curve;
       const label = metricName(phase === "during" ? "loss_before" : "loss_after");
@@ -139,7 +139,7 @@ export function mount(host, app) {
         svg("svg", { class: "run-curve", viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img", "aria-label": label },
           svg("polyline", { points: pointsText.length === 1 ? [pointsText[0].replace(/^50/, "0"), pointsText[0].replace(/^50/, "100")].join(" ") : pointsText.join(" ") })),
         element("details", {}, element("summary", {}, text.runs.readings),
-          element("ol", {}, ...points.map(point => element("li", {}, element("a", { href: opens(point) },
+          element("ol", {}, ...points.slice(0, limit).map(point => element("li", {}, element("a", { href: opens(point) },
             text.runs.name(point.run)), " ", element("span", { title: exactText(point.share) }, percent(point.share.approx)))))));
     });
     const cases = app.href("results", { record: app.state.record, question: course.question, study: course.study, overview: 1 });
