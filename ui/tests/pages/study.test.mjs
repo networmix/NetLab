@@ -188,6 +188,12 @@ test("a failure followed in time has its place in the list of the study, as a ca
   const walk = more => studyWalk({ ...state, ...more }, { request: async () => table }, from);
   const { rank, failures, previous, next, variant, seed } = await walk();
   assert.deepEqual([rank, failures, variant, seed], [1, 3, "50", 7]);
+  // What the row says of the case goes with it: its name, and how often the variant has it.
+  const number = approx => ({ exact: `${approx}/1`, approx }), none = { exact: null, approx: null };
+  Object.assign(table.rows[1], { name: "A – B + C – D", occurrences: number(2), total_occurrences: number(900), chance: none });
+  assert.deepEqual([(await walk()).name, (await walk()).often], ["A – B + C – D", { times: 2, total: 900 }]);
+  Object.assign(table.rows[1], { occurrences: none, total_occurrences: none, chance: number(0.25) });
+  assert.deepEqual((await walk()).often, { share: 0.25 });
   assert.deepEqual([previous, next].map(({ page, state: one }) => [page, one.run, one.case, JSON.parse(one.case_walk)[3]]), [["case", 3, undefined, 0], ["case", 9, undefined, 2]]);
   assert.equal(await walk({ run: undefined, case: "12" }), null);
   // A neighbour with several events has the page of a run, and that leads back to the same list.
