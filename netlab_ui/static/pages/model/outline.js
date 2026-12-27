@@ -27,7 +27,7 @@ const notes = {
 };
 
 export function createOutline(host, desk) {
-  let more = false;
+  let more = false, checkingCensus = false;
   const read = () => desk.source.draft;
   /** Makes a part and opens it, with the focus in the field that a person fills first. */
   function add(section, change, field) {
@@ -40,6 +40,24 @@ export function createOutline(host, desk) {
     const failures = Object.keys(read().section("failures"));
     askTimes(desk, failures.slice(-1));
   }
+  async function addRecipeStep(spec) {
+    if (spec.name === "geography_from_census") {
+      if (checkingCensus) return;
+      const signal = desk.app.place;
+      checkingCensus = true;
+      try {
+        const { census_available: available } = await desk.app.request("/project", undefined, { signal });
+        if (signal?.aborted) return;
+        if (!available) { desk.app.say(words.censusUnavailable); return; }
+      } catch (error) {
+        if (!signal?.aborted) desk.app.say(error.issues?.[0]?.message ?? error.message);
+        return;
+      } finally {
+        checkingCensus = false;
+      }
+    }
+    add("recipe", draft => addStep(draft, desk.view, { spec, steps, files: desk.files(), sites: sitesOf(desk.view) }), spec.fields.find(one => one.common)?.name);
+  }
   const adding = {
     domains: () => add("domains", addDomain),
     demands: anchor => choose(anchor, words.demands, [[words.all, () => add("demands", draft => addDemand(draft, desk.view, true), "rate")], [words.one, () => add("demands", draft => addDemand(draft, desk.view, false), "source")]]),
@@ -50,7 +68,7 @@ export function createOutline(host, desk) {
     questions: anchor => choose(anchor, words.questions, Object.keys(asks).map(type => [asks[type], () => type === "loss_over_time" ? recovery() : add("questions", draft => addQuestion(draft, desk.view, type), type === "max_flow" ? "source" : "demands")])),
     rules: () => add("rules", addRule),
     compare: anchor => desk.compare.add(anchor),
-    recipe: anchor => choose(anchor, words.recipe, steps.map(spec => [spec.label, () => add("recipe", draft => addStep(draft, desk.view, { spec, steps, files: desk.files(), sites: sitesOf(desk.view) }), spec.fields.find(one => one.common)?.name), spec.about])),
+    recipe: anchor => choose(anchor, words.recipe, steps.map(spec => [spec.label, () => addRecipeStep(spec), spec.about])),
   };
   for (const section of ["components", "vars", "blueprints", "maintenance", "campaigns", "health"]) adding[section] = () => add(section, draft => addOther(draft, desk.view, section));
 

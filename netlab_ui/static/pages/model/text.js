@@ -50,6 +50,7 @@ export const text = {
   },
   as: { title: "AS", name: asn => `AS ${asn}`, none: "No AS", several: "Several", add: "New AS", number: "AS number", need: "Enter a whole number from 1 to 4294967295." },
   outline: {
+    censusUnavailable: "To build a map from Census data, run pip install 'netlab[geography]' in NetLab's Python environment, then choose Census again.",
     title: "Outline", recipe: "Steps", compare: "Compare", metrics: "Metrics", network: "Network", domains: "Routing", demands: "Traffic", failures: "Failures", questions: "Questions", components: "Equipment", units: "Units", vars: "Variables", blueprints: "Blueprints",
     rules: "Rules", maintenance: "Planned work", campaigns: "Campaigns", health: "Health policies", more: "More", less: "Less", add: name => `Add to ${name}`, all: "Between every pair of nodes", one: "Between two nodes",
     counted: { places: "Places", nodes: "Nodes", links: "Links", cables: "Cables" },

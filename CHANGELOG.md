@@ -131,6 +131,11 @@ and with `random_failures` over time.
 
 #### Workspace
 
+- **Opening an example**. Run notices and their actions follow the open project.
+  The new example reports its own results, and the workspace explains when an
+  active run needs to finish before another project can open. When a different
+  tab opens a project, you can discard your unsaved changes or keep editing the text
+  as a new model in that project.
 - **New pages**: **Model** takes the place of the text editor with its preview, **Run** in
   the header that of the batch panel, and **Results** opens a record or a plan. Study, Case
   and Tables have been rebuilt, and Run is a new page for one run over time. The
@@ -147,6 +152,7 @@ and with `random_failures` over time.
 - **Run options** selects the questions of a single model. The file of a study says itself
   which questions run, so only the deadlines can be set for it.
 - **Save** keeps a draft with errors. Before, it refused one.
+- **Table exports** use filenames that name the table.
 - **Models over 2 MiB** are checked and can be run without opening their text.
 - **Maps** use spherical Mercator, also in the JSON of the geographic views, in place of an
   equal-area projection. Routes follow great-circle arcs, and the scale bar holds for the
@@ -188,11 +194,11 @@ and with `random_failures` over time.
 - **Tables of `netlab screens`**: **BREAKING** a CSV has a column such as `p99 reason` after a
   metric that is missing in some rows, so read columns by name and not by position. The JSON
   of a table and of an export has `runs` with the number of records `used` and `planned`.
-- **Variants in a request**: **BREAKING** a selection that `netlab.views` or `netlab screens
-  study` returns names variants in `variant_keys` and leaves `variants` empty. A key keeps the
-  type of the value: `"\"20\""` is a text and `"20"` a number. Send a returned `table_query`
-  back as it is. A selection of your own can still use `variants`, but only `variant_keys`
-  tells such values apart.
+- **Variants in a request**: **BREAKING** a `table_query` that `netlab.views` or `netlab
+  screens study` returns for one variant selects it with `variant_keys`, and its `variants`
+  is empty. Send the query back as you received it. In a selection of your own `variants`
+  still works. Use `variant_keys` if your program can change the type of a value on the way,
+  as JSON in a browser turns `20.0` into `20`.
 - **Points of a distribution**: **BREAKING** Points in `distribution.series` from
   `netlab.views` and `netlab screens study` no longer have `at_or_above` and `above`. Use
   `curve_share` for the cumulative share in the direction that `distribution.curve` names,
@@ -376,6 +382,11 @@ and with `random_failures` over time.
   site](docs/python.md#the-network-by-site).
 
 ### Fixed
+
+- **Census setup**. Model gives the installation command as soon as the user
+  chooses Map from Census data if the optional modules are missing.
+- **Study and Results**. Growth leaves out readings that the study never asked
+  for. Results capitalizes its own opening words and keeps the spelling of names.
 
 - **Long exact fractions**: numbers whose exact fraction has thousands of digits stopped
   Python and the screens with an error. Text now rounds them, and `--json` has the whole

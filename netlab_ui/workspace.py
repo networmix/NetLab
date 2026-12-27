@@ -688,6 +688,8 @@ class Workspace:
         return None
 
     def project_view(self) -> dict:
+        from netlab import census_available
+
         with self._changed:
             if self._declared_dirty:
                 self._refresh_declared_inputs()
@@ -742,6 +744,7 @@ class Workspace:
                 ),
                 **({"record_model": self._record_model} if self._record_model else {}),
                 "can_create_model": new_model_prefix is not None,
+                "census_available": census_available(),
                 "new_model_prefix": new_model_prefix,
                 "limits": {
                     "solve_seconds": self._solve_seconds,
@@ -880,7 +883,7 @@ class Workspace:
 
     def _open_plan(
         self, project: ProjectFiles, path: Relative, operation: object
-    ) -> str:
+    ) -> tuple[str, dict | None]:
         with self._reading(operation) as stop:
             self._close_run_reader()
             with self._changed:
@@ -903,7 +906,22 @@ class Workspace:
                     "sha256": result["revision"],
                     **result["screen"],
                 }
-                return result["revision"]
+                facts = self._screen_plan["input_files"]
+                source = self._plan_source(facts)
+                return result["revision"], self._record_header(
+                    project, artifact.path, source, facts
+                )
+
+    @staticmethod
+    def _plan_source(facts: Iterable[dict]) -> dict | None:
+        studies, models = {}, {}
+        for fact in facts:
+            if fact["kind"] == "study":
+                studies[fact["path"]] = fact
+            elif fact["kind"] in {"model", "recipe"}:
+                models[fact["path"]] = fact
+        sources = studies or models
+        return next(iter(sources.values())) if len(sources) == 1 else None
 
     def _check_run_grant(self, project: ProjectFiles, job: _Job | None) -> None:
         if (
@@ -1179,8 +1197,9 @@ class Workspace:
             if entry.kind == "folder":
                 self._list(entry.relative)
         record_revision = None
+        record_source = None
         if entry.kind == "plan":
-            record_revision = self._open_plan(
+            record_revision, record_source = self._open_plan(
                 project, entry.relative, request.get("operation")
             )
         if entry.kind == "run":
@@ -1198,10 +1217,49 @@ class Workspace:
                 assert opened is not None
                 session, _ = opened
                 record_revision = session.summary["content_sha256"]
+                summary = session.summary
+            with self._changed:
+                if project is not self._project:
+                    raise _unknown("file")
+                facts = summary["identity"]["inputs"]
+                source = summary["source"] or self._plan_source(facts)
+                record_source = self._record_header(
+                    project, project.path.joinpath(*entry.relative), source, facts
+                )
         view = self.project_view()
         if record_revision is not None:
             view["record_revision"] = record_revision
+            view["record_source"] = record_source
         return view
+
+    def _record_header(
+        self,
+        project: ProjectFiles,
+        record: Path,
+        source: dict | None,
+        facts: Iterable[dict],
+    ) -> dict | None:
+        """Name the source of the checked record, with inputs authorized for a fresh run."""
+        if source is None:
+            return None
+        location = source["path"]
+        found = self._launch_source(project, record, location)
+        name, file_id = found.get("name", Path(location).name), found["id"]
+        header = {"name": name, "id": file_id}
+        if file_id is None:
+            return header
+        primary = project.path.joinpath(*self._entries[file_id].relative)
+        try:
+            selected = self._record_auxiliary(project, primary, facts, {})
+        except WorkspaceError:
+            return header
+        return {
+            **header,
+            "read": {
+                role: [self._entry_ids[entry] for entry, _ in entries]
+                for role, entries in zip(_AUXILIARY_ROLES, selected, strict=True)
+            },
+        }
 
     def _remember_opened_run(
         self,
@@ -3315,12 +3373,21 @@ class Workspace:
             self._write_project_file(project, entry, data, revision, parent, key=key)
             return header
 
-    def _require_idle(self, *, writing: bool = False) -> None:
+    def _require_idle(
+        self, *, writing: bool = False, changing_project: bool = False
+    ) -> None:
         """Refuse while a run goes on. It reads its files up to its last row."""
         with self._progress:
             if self._closing.is_set():
                 raise _busy()
             if self._job is not None and self._job.status not in _TERMINAL:
+                if changing_project:
+                    raise WorkspaceError(
+                        "The run is still going in this project. Wait for it to finish "
+                        "or stop it before opening another project.",
+                        code="running",
+                        status=409,
+                    )
                 if not writing:
                     raise _busy()
                 raise WorkspaceError(
@@ -3334,11 +3401,12 @@ class Workspace:
         if example not in examples.EXAMPLES:
             raise _unknown("example")
         with self._changed:
+            self._require_idle(changing_project=True)
             self._take_reader(_Inspection(None))
         try:
             self._close_run_reader()
             with self._changed:
-                self._require_idle()
+                self._require_idle(changing_project=True)
                 try:
                     home = ProjectFiles(Path.home())
                     try:

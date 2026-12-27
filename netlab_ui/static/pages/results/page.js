@@ -39,6 +39,11 @@ export function failureName({ causes, cause_sets: sets, standing }) {
 /** Whether a placement has only the network without failures. Its answer in words is the whole answer. */
 const alone = list => !list.failures && !list.several_events && !list.time_questions.length;
 
+function answerLine({ text, name, capitalize }) {
+  if (name !== null) return `${name}: ${text}`;
+  return capitalize && text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
 export function mount(host, app) {
   let asked = null, typing = null;
 
@@ -64,7 +69,7 @@ export function mount(host, app) {
   function answer(question, lists, chosen) {
     if (question.status !== "answered") return [element("strong", {}, text.states[question.status] ?? question.status), ...question.messages.map(one => element("p", { class: "note" }, one))];
     const own = lists.filter(one => one.question === question.name || one.time_questions.includes(question.name));
-    const words = lines => lines.map(one => element("p", {}, one));
+    const words = lines => lines.map(one => element("p", {}, answerLine(one)));
     // A largest scale leads to the network without failures at it.
     const scales = own.length ? [] : question.scales.map(({ study, name, factor, fit }) => element("p", {}, element("a", {
       href: app.href("case", { record: app.state.record, question: question.name, study: study || null, above: app.href("results", app.state) }),
@@ -75,7 +80,7 @@ export function mount(host, app) {
         : joined && after && text.loss(lost(after), during ? lost(during) : null);
       // The words are of the question that the list belongs to, and not of one that only joins it.
       const { label = null, text: lines = [] } = list.question === question.name ? question.studies[list.study] ?? {} : {};
-      const head = [label ? element("h3", {}, label) : "", ...words(lines)];
+      const head = [label ? element("h3", {}, answerLine(label)) : "", ...words(lines)];
       if (alone(list)) return [...head, element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: list.question, study: list.study || null, case: 0 }) }, text.healthy))];
       return [...head, element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null }), "aria-current": shown ? "true" : null },
         // The figures of the list that is shown stand below.

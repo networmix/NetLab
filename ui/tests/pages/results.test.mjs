@@ -529,20 +529,18 @@ test("lost demands with the same ends have their names", () => {
   assert.match(said, /A → B · first.*A → B · second.*A → C\d/);
 });
 
-test("Results preserves the spelling of the API's answer and failure names", async () => {
-  const lines = [
-    "lost 14400 Gb, stable from 1 h (worst: case 1 under dark, node S[3] drop)",
-    "lost for 40 min",
-    "cuts: finish_by 1 d 1 h: met in 25.0% of runs, the work was not over at the end in 3 of 4",
-    "dark: finish_by 1 d 1 h: missed, the work was not over when the run ended",
-  ];
+test("Results capitalizes its words and keeps the spelling of names and keywords", async () => {
+  const ordinary = text => ({ text, name: null, capitalize: true });
+  const named = (name, text) => ({ text, name, capitalize: false });
+  const deadline = "finish_by 1 d 1 h: missed, the work was not over when the run ended";
   const host = new Node("section"), app = { href: () => "#", state: { record: "answer.run.json" } };
   await mount(host, app).show({ record: "answer.run.json" }, {
     record: { id: "answer", kind: "run" },
     request: async () => ({
       questions: [{
-        status: "answered", name: "nights", text: lines, scales: [],
-        studies: [{ label: "cuts" }],
+        status: "answered", name: "nights",
+        text: [ordinary("no loss"), named("cuts", deadline), named("dark", deadline), named(null, deadline)],
+        scales: [], studies: [{ label: ordinary("under cuts"), text: [ordinary("healthy 18 Gb/s")] }],
       }],
       lists: [{ question: "nights", study: 0, time_questions: [], summary: {}, failures: 0 }],
       list: null, warnings: [], issues: [],
@@ -550,8 +548,9 @@ test("Results preserves the spelling of the API's answer and failure names", asy
   });
   const body = host.children.find(one => one.tag === "table").children[1];
   const answer = body.children[0].children[1];
-  assert.deepEqual(answer.children.slice(0, lines.length).map(one => one.textContent), lines);
-  assert.equal(answer.children.find(one => one.tag === "h3").textContent, "cuts");
+  assert.deepEqual(answer.children.slice(0, 6).map(one => one.textContent),
+    ["No loss", `cuts: ${deadline}`, `dark: ${deadline}`, deadline, "Under cuts", "Healthy 18 Gb/s"]);
+  assert.equal(answer.children[4].tag, "h3");
 });
 
 test("a row of a plan says its state, or why its record cannot be read", () => {

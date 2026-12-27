@@ -730,9 +730,18 @@ def _screen(operation: str, values: tuple) -> dict:
                 )
             return variants_view(study, **request)
         missing: list[dict] = []
-        view = table_view(study, load=load, loads=loads, csv_missing=missing, **request)
+        csv_metadata: dict = {}
+        view = table_view(
+            study,
+            load=load,
+            loads=loads,
+            csv_missing=missing,
+            csv_metadata=csv_metadata,
+            **request,
+        )
         if isinstance(view, str):
             return {
+                "table": csv_metadata["table"],
                 "csv": view,
                 "csv_reasons": sorted({item["reason"] for item in missing}),
             }

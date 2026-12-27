@@ -4,6 +4,8 @@ import json
 from fractions import Fraction
 from itertools import product
 
+import pytest
+
 from netlab import ModelJob, compare, read_run, readings, run_jobs
 from netlab.metrics.model import mean_delivery
 from netlab.results import Quantity
@@ -501,6 +503,50 @@ def test_study_compares_the_baseline_or_any_two_variants(tmp_path):
     # A variant that the selection left out is not compared.
     gone = _screen(compared, pair={"before": "wide", "after": "narrow"})
     assert (gone["before"], gone["after"]) == ("now", "wide")
+
+
+def test_study_omits_growth_fields_when_no_limit_was_asked(tmp_path):
+    designs = {"now": _design(10), "wide": _design(30)}
+    for design in designs.values():
+        del design["questions"]["most"]
+    report = {key: value for key, value in REPORT.items() if key != "max_scale"}
+    report.update(metrics=["bac"], bw_levels=[0.95])
+    answer = _screen(_compare(tmp_path, designs, report))
+    fields = _shown(answer)
+    assert "added_mean_delivery" in fields
+    assert "added_limit" not in fields
+    assert "capex_per_added_limit" not in fields
+
+
+@pytest.mark.parametrize(
+    ("asked", "refused"), [("now", True), ("wide", True), ("wide", False)]
+)
+def test_study_keeps_a_limit_when_only_one_variant_asked(tmp_path, asked, refused):
+    designs = {"now": _design(10), "wide": _design(30)}
+    unasked = "wide" if asked == "now" else "now"
+    del designs[unasked]["questions"]["most"]
+    if refused:
+        del designs[asked]["questions"]["most"]["resolution"]
+    report = {key: value for key, value in REPORT.items() if key != "max_scale"}
+    report.update(metrics=["bac"], bw_levels=[0.95])
+    compared = _compare(tmp_path, designs, report)
+    run = next(
+        read_run(job.output) for job in compared[1].plan if job.row == f"{asked}-1"
+    )
+    assert run["most"].status == ("refused" if refused else "answered")
+    answer = _screen(compared)
+    assert _shown(answer)["added_limit"] == "not established"
+    (limit,) = [item for item in answer["fields"] if item["key"] == "added_limit"]
+    assert any("has no max_scale question" in note for note in limit["notes"])
+    if refused:
+        assert any("resolution" in note for note in limit["notes"])
+
+
+def test_study_keeps_a_limit_that_the_search_did_not_establish(tmp_path):
+    designs = {"now": _design(10), "wide": _design(30)}
+    designs["wide"]["questions"]["most"]["up_to"] = 2
+    answer = _screen(_compare(tmp_path, designs))
+    assert _shown(answer)["added_limit"] == "not established"
 
 
 def test_study_counts_the_seeds_that_have_no_price(tmp_path):

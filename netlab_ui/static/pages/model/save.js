@@ -4,7 +4,7 @@ import { text } from "./text.js";
 
 /** Asks for the name of a new file. Resolves with it when it is saved, or with null when the person has gone back. */
 function name(app, mine, visit, { title, label, first }) {
-  const { files } = app;
+  const { files } = app, { signal } = files;
   if (!files.project.can_create_model) throw new Error(text.save.folder);
   const place = new AbortController();
   let saved = null;
@@ -15,6 +15,7 @@ function name(app, mine, visit, { title, label, first }) {
       if (files.project.files.some(one => one.name === wanted)) return text.taken(wanted);
       let made;
       try { made = await app.save(mine, { name: wanted, place: place.signal }); } catch (error) { return error.message; }
+      if (signal.aborted) return null;
       // The file was made although the person has closed the dialog, and the open one stays open.
       if (place.signal.aborted) { app.say(text.run.saved(made.file)); return null; }
       saved = made;
