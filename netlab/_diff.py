@@ -14,6 +14,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 
+from netlab_model import fraction_text, model_number
+
 from ._diff_answers import Object, _digest, _key, answers, compare_answers, reading
 from ._screen_cost import summarize_cost
 from ._screen_data import screen_record_identity, screen_source_fact
@@ -126,12 +128,15 @@ def _equipment(run: Run, costs: Object | None) -> Object:
             continue
         label = kind if isinstance(kind, str) and kind else "(unclassified)"
         forward, reverse = effects.capacities(i)
-        forward, reverse = Fraction(str(forward)), Fraction(str(reverse))
+        forward, reverse = (
+            Fraction(model_number(forward)),
+            Fraction(model_number(reverse)),
+        )
         if forward == reverse:
-            rates = str(forward)
+            rates = fraction_text(forward)
             capacities[label] += forward
         else:
-            rates = f"{forward}/{reverse}"
+            rates = f"{fraction_text(forward)}/{fraction_text(reverse)}"
             capacities[f"{label} end_a"] += forward
             capacities[f"{label} end_b"] += reverse
         totals[(label, rates)] += 1
@@ -371,7 +376,7 @@ def _changes(a, b, path=()) -> Iterator[Object]:
     if (
         type(a) in (int, float)
         and type(b) in (int, float)
-        and Fraction(str(a)) == Fraction(str(b))
+        and model_number(a) == model_number(b)
     ):
         return
     if _same_typed(a, b):

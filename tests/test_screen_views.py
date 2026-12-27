@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from netlab_model import read_fraction
 
 from netlab import ModelJob, TimeSelection, read_run, readings, run_jobs
 from netlab._screen_case import _cause_statement
@@ -626,6 +627,38 @@ def test_csv_exports_decimal_half_with_units_and_json_preserves_the_fraction(tmp
     (healthy_csv,) = (row for row in rows if row["case"] == str(healthy["case"]))
     assert healthy_csv["delivery"] == "0.5"
     assert healthy_csv["lost (Gb/s)"] == "5"
+
+
+def test_study_and_tables_accept_a_long_exact_threshold(checked):
+    _, _, study, selection = checked
+    (row,) = study.rows
+    # The value and threshold have the same float but fall on different sides.
+    denominator = 10**6000 + 1
+    amount = Fraction(denominator - 1, 2 * denominator)
+    exact = "1" + "0" * 6000 + "/2" + "0" * 5999 + "2"
+    observations = tuple(
+        replace(item, readings={**item.readings, "delivery": Reading(amount)})
+        for item in row.observations
+    )
+    study = ScreenStudy.from_rows([replace(row, observations=observations)])
+    limit = {"metric": "delivery", "op": "ge", "exact": exact, "unit": None}
+    answer = study_view(study, selection=selection, limits=[limit])
+    (offered,) = answer["limits"]
+    assert read_fraction(offered["exact"]) == amount
+    assert read_fraction(offered["input"]) == 100 * amount
+    options = dict(selection=selection, table="cases", group_by=["variant"])
+    for bound, matched in ((exact, True), ("1/2", False)):
+        filters = [
+            {"key": "delivery", "op": "ge", "value": {"exact": bound, "unit": None}}
+        ]
+        found = table_view(study, **options, filters=filters)
+        assert bool(found["rows"]) == matched
+        if matched:
+            (grouped,) = found["rows"]
+            assert read_fraction(grouped["delivery"]["exact"]) == amount
+            data = table_view(study, **options, filters=filters, format="csv")
+            (exported,) = list(csv.DictReader(StringIO(data)))
+            assert exported["delivery"] == "0.5"
 
 
 def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):

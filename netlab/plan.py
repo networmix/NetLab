@@ -13,6 +13,8 @@ from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING, Any, cast
 
+from netlab_model import fraction_text, read_fraction
+
 from .artifacts import (
     _AtomicTarget,
     _require_output_parents,
@@ -240,10 +242,10 @@ def _path(value: object) -> Path:
 def _fraction(value: object) -> Fraction:
     text = _text(value)
     try:
-        fraction = Fraction(text)
+        fraction = read_fraction(text)
     except (ValueError, ZeroDivisionError) as error:
         raise ValueError("expected an exact fraction") from error
-    if str(fraction) != text:
+    if fraction_text(fraction) != text:
         raise ValueError("expected a canonical fraction")
     return fraction
 
@@ -330,12 +332,12 @@ def _law_record(law: DesignFailurePolicy) -> dict:
             {
                 "name": mode.name,
                 "pool_size": mode.pool_size,
-                "weight": str(mode.weight),
+                "weight": fraction_text(mode.weight),
                 "take": mode.take,
             }
             for mode in law.modes
         ],
-        "common_total": str(law.common_total),
+        "common_total": fraction_text(law.common_total),
         "multiplier": law.multiplier,
         "rates_sha256": law.rates_sha256,
     }

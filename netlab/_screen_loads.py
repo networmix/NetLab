@@ -8,6 +8,8 @@ from dataclasses import replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
+from netlab_model import fraction_text, read_fraction
+
 from .results import _NO_FEASIBLE_SCALE, _load_directions, _remaining
 
 if TYPE_CHECKING:
@@ -44,7 +46,9 @@ _LEAF = (
 
 
 def _weight(case: Object) -> Fraction:
-    return Fraction(case["occurrences"] if "occurrences" in case else case["chance"])
+    return read_fraction(
+        case["occurrences"] if "occurrences" in case else case["chance"]
+    )
 
 
 def _loss(case: Object) -> int:
@@ -69,14 +73,18 @@ def _selection(kind: str, cases: list[Object]) -> list[int]:
         if any(case["scale"] is None for case in eligible):
             return [0]
         worst = min(
-            (Fraction(case["scale"]) for case in eligible),
-            default=Fraction(reference["scale"]),
+            (read_fraction(case["scale"]) for case in eligible),
+            default=read_fraction(reference["scale"]),
         )
-        if worst >= Fraction(reference["scale"]):
+        if worst >= read_fraction(reference["scale"]):
             return [0]
         return [
             0,
-            *(case["index"] for case in eligible if Fraction(case["scale"]) == worst),
+            *(
+                case["index"]
+                for case in eligible
+                if read_fraction(case["scale"]) == worst
+            ),
         ]
     return []
 
@@ -130,14 +138,16 @@ def _collect(
     if search:
         if case.get("scale") is None:
             raise ValueError(_NO_FEASIBLE_SCALE)
-        selected = replace(selected, type="placement", scale=Fraction(case["scale"]))
+        selected = replace(
+            selected, type="placement", scale=read_fraction(case["scale"])
+        )
     if selected.replays or "failed" in case:
         raise ValueError("The selected case has no computed placement to replay")
     result = run(selected, workers=1, outputs=Outputs(loads=True), evidence=True)
     modeled = attach(request.model, selected, result)
     recomputed = project_placement_case(modeled, 0, int(index != 0))
     if modeled.rate_unit != answer["rate_unit"] or not _agreement(
-        case, recomputed, Fraction(answer["q"]), modeled.q, search
+        case, recomputed, read_fraction(answer["q"]), modeled.q, search
     ):
         raise ValueError("Replay disagrees with the recorded placement")
     return [
@@ -224,12 +234,14 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
                 if state not in states:
                     states[state] = len(capacities)
                     try:
-                        left = _remaining(model, network, held, Fraction(answer["q"]))
+                        left = _remaining(
+                            model, network, held, read_fraction(answer["q"])
+                        )
                     except Refused:
                         capacities.append([None] * len(directions))
                     else:
                         capacities.append(
-                            [str(amount) for side in left for amount in side]
+                            [fraction_text(amount) for side in left for amount in side]
                         )
                 readings = case
                 if ref is not None:
@@ -238,11 +250,14 @@ def link_load_snapshot(run: Run, ref: Mapping[str, Any] | None = None) -> Object
                 totals: dict[str, Fraction] = defaultdict(Fraction)
                 for row in load_readings(readings):
                     key = row["link"], row["from"], row["to"]
-                    totals[positions[key]] += Fraction(row["load"])
+                    totals[positions[key]] += read_fraction(row["load"])
                 cases[demand_address(name, index, number)] = (
                     answer["rate_unit"],
                     states[state],
-                    {position: str(value) for position, value in totals.items()},
+                    {
+                        position: fraction_text(value)
+                        for position, value in totals.items()
+                    },
                 )
     return {"cases": cases, "directions": directions, "capacities": capacities}
 
@@ -305,11 +320,11 @@ def _request(record: Run, name: str) -> Request:
                     answers[needed] = Answer(
                         needed,
                         published["rate_unit"],
-                        Fraction(published["q"]),
+                        read_fraction(published["q"]),
                         (),
                         None,
                         (),
-                        scalar=Fraction(scale),
+                        scalar=read_fraction(scale),
                         request=request,
                         view_digest=provenance["view_digest"],
                         document_digest=provenance["sha256"],

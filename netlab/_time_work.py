@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Literal
 
+from netlab_model import read_fraction
+
 from ._limits import named_gate
 from .results import Quantity, _facts, _period
 
@@ -328,12 +330,12 @@ def _spans(
             and (opened is None or opened[0]["kind"] in _PHASES)
         ):
             continue
-        at = Fraction(event["instant"])
+        at = read_fraction(event["instant"])
         close(at)
         if event["kind"] == "task_start" and "set" in event:
             values = {name: field_value(form) for name, form in event["set"].items()}
         opened = (event, at) if event["kind"] in (*_WAITS, *_PHASES) else None
-    close(Fraction(row["run"]["covered"][1]))
+    close(read_fraction(row["run"]["covered"][1]))
     return tuple(phases), tuple(waits)
 
 
@@ -349,7 +351,7 @@ def plan_work(row: Mapping) -> tuple[PlanWork, ...] | None:
             entry["not_finished"],
             None
             if entry.get("end") is None
-            else Quantity(Fraction(entry["end"]), unit),
+            else Quantity(read_fraction(entry["end"]), unit),
         )
         for entry in row["tasks"]
     )
@@ -382,7 +384,7 @@ def _visits(
 
     def add(at: Any, outcome: Any) -> None:
         nonlocal started
-        held = [wait for wait in waiting if wait.interval[0].amount < Fraction(at)]
+        held = [wait for wait in waiting if wait.interval[0].amount < read_fraction(at)]
         del waiting[: len(held)]
         interval = None if started is None else _period((started[0], at), unit)
         values = None if started is None else started[1]
@@ -416,7 +418,7 @@ def run_finish(row: Mapping, finish_by: Any) -> RunFinish | None:
     if finish_by is None:
         return None
     unit = row["run"]["time_unit"]
-    deadline = Quantity(Fraction(finish_by), unit)
+    deadline = Quantity(read_fraction(finish_by), unit)
     ends = [entry.get("end") for entry in row.get("tasks", ())]
     courses = row.get("campaigns", ())
     if any(course["outcome"] == "closed" for course in courses):
@@ -426,12 +428,12 @@ def run_finish(row: Mapping, finish_by: Any) -> RunFinish | None:
         or None in ends
         or any(course["outcome"] in ("not_started", "running") for course in courses)
     )
-    if (left or courses) and Fraction(row["run"]["covered"][1]) < deadline.amount:
+    if (left or courses) and read_fraction(row["run"]["covered"][1]) < deadline.amount:
         return RunFinish("stopped", deadline, None)
     if left:
         return RunFinish("unfinished", deadline, None)
     ends += [c["finished"] for c in courses if c["outcome"] == "finished"]
-    end = max(map(Fraction, ends))
+    end = max(map(read_fraction, ends))
     status: Any = "in_time" if end <= deadline.amount else "late"
     return RunFinish(status, deadline, Quantity(end, unit))
 
@@ -445,7 +447,7 @@ def task_work(row: Mapping, model: Model) -> tuple[TaskWork, ...] | None:
         # Work can end together with the coverage, which then has no event for it.
         status: Any = _LAST.get(events[-1]["kind"], "done")
         interrupted = tuple(
-            Quantity(Fraction(event["instant"]), row["run"]["time_unit"])
+            Quantity(read_fraction(event["instant"]), row["run"]["time_unit"])
             for event in events
             if event["kind"] == "task_interrupt"
         )
@@ -467,7 +469,7 @@ def group_health(row: Mapping, model: Model) -> tuple[GroupHealth, ...] | None:
         policy, kind, target = _facts(entry["group"])
         events = steps.get(member_key(entry["group"]), [])
         found = {
-            Fraction(event["instant"]): tuple(
+            read_fraction(event["instant"]): tuple(
                 Breach(item["bound"], item["index"], item["value"], item["limit"])
                 for item in event["breaches"]
             )
@@ -480,7 +482,9 @@ def group_health(row: Mapping, model: Model) -> tuple[GroupHealth, ...] | None:
                 kind,
                 target,
                 tuple(
-                    UnhealthySpan(_period(period, unit), found[Fraction(period[0])])
+                    UnhealthySpan(
+                        _period(period, unit), found[read_fraction(period[0])]
+                    )
                     for period in entry["broken"]
                 ),
                 tuple(
@@ -507,7 +511,7 @@ def campaign_courses(
             names += _facts(event["targets"])
 
     def moment(value: Any) -> Quantity | None:
-        return None if value is None else Quantity(Fraction(value), unit)
+        return None if value is None else Quantity(read_fraction(value), unit)
 
     return tuple(
         CampaignCourse(
@@ -515,7 +519,9 @@ def campaign_courses(
             whole[entry["campaign"]]["stages"],
             whole[entry["campaign"]]["targets"],
             tuple(
-                CampaignStage(item["stage"], Quantity(Fraction(item["start"]), unit))
+                CampaignStage(
+                    item["stage"], Quantity(read_fraction(item["start"]), unit)
+                )
                 for item in entry["stages"]
             ),
             tuple(
@@ -523,7 +529,8 @@ def campaign_courses(
                 for start, stop, ill, of in entry["sick"]
             ),
             tuple(
-                (Quantity(Fraction(at), unit), count) for at, count in entry["affected"]
+                (Quantity(read_fraction(at), unit), count)
+                for at, count in entry["affected"]
             ),
             tuple(named.get(entry["campaign"], ())),
             tuple(_period(period, unit) for period in entry["displaced"]),
@@ -541,7 +548,7 @@ def field_value(form: Mapping) -> Any:
     The items of a list or a map have forms of their own.
     """
     if "number" in form:
-        return Fraction(form["number"])
+        return read_fraction(form["number"])
     value = form.get("value")
     if isinstance(value, Mapping):
         return {key: field_value(item) for key, item in value.items()}
@@ -568,7 +575,7 @@ def field_values(row: Mapping) -> tuple[FieldValues, ...] | None:
                 for step in entry["steps"]
             ),
             entry["most"],
-            Quantity(Fraction(entry["most_time"]), unit),
+            Quantity(read_fraction(entry["most_time"]), unit),
         )
         for entry in row["values"]
     )

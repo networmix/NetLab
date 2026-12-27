@@ -12,6 +12,8 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
+from netlab_model import fraction_text, read_fraction
+
 from ._draws import Draws, compare_draws, demand_draws, failure_draws, summarize_draws
 from ._screen_data import runs_view
 from .metrics.distributions import common_points, middle_value
@@ -55,7 +57,7 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
     levels = report.get("bw_levels") or (_LEVEL,)
 
     def text(value: Fraction | None) -> str | None:
-        return None if value is None else str(value)
+        return None if value is None else fraction_text(value)
 
     found = []
     for outcome in run.values():
@@ -74,7 +76,7 @@ def loss_facts(run: Run, report: Mapping[str, Any]) -> list[Object]:
                     {
                         "address": scale["address"],
                         "distribution": scale["distribution"],
-                        "sigma": str(scale["sigma"]),
+                        "sigma": fraction_text(scale["sigma"]),
                     }
                     for scale in outcome.drawn_scales
                 ],
@@ -279,7 +281,7 @@ def losses_block(
                         else row[name]
                     )
                     if value is not None:
-                        readings[point] = Fraction(value)
+                        readings[point] = read_fraction(value)
                 columns_by_priority[priority, name].append(
                     (cells, readings, planned[key])
                 )
@@ -353,14 +355,14 @@ def _uncertain(rows: Sequence[Sequence[Object]]) -> str | None:
     }
     if len(alike) > 1:
         texts = (
-            drawn_text([{**s, "sigma": Fraction(s["sigma"])} for s in scales])
+            drawn_text([{**s, "sigma": read_fraction(s["sigma"])} for s in scales])
             for scales in rows
         )
         return " or ".join(dict.fromkeys(text or "none" for text in texts))
     # The records with the same values of sigma form one part.
     kinds: dict[tuple, list[str]] = defaultdict(list)
     for scales in zip(*rows, strict=True):
-        sigmas = sorted({Fraction(scale["sigma"]) for scale in scales})
+        sigmas = sorted({read_fraction(scale["sigma"]) for scale in scales})
         kinds[scales[0]["distribution"], *sigmas].append(scales[0]["address"])
     return (
         "; ".join(

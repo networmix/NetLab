@@ -9,6 +9,8 @@ from hashlib import sha256
 from json import dumps
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
+from netlab_model import fraction_text, read_fraction
+
 if TYPE_CHECKING:
     from netlab_model import FailureAction, FailureChoice, Model
 
@@ -186,7 +188,7 @@ def member_length(members: Object) -> Fraction | None:
     lengths = [member["length_km"] for member in members.values()]
     if not lengths or None in lengths:
         return None
-    return sum(map(Fraction, lengths), Fraction())
+    return sum(map(read_fraction, lengths), Fraction())
 
 
 def failed_part(cause: Object, group: Object | None) -> str:
@@ -371,7 +373,7 @@ class FailureGroups:
                     value = Fraction(model_number(cast(Any, length)))
                     if model.units.effective_length == "m":
                         value /= 1000
-                    member["length_km"] = str(value)
+                    member["length_km"] = fraction_text(value)
                 member["direct"] = False
             else:
                 member["direct"] = bool(model.nodes.column("is_leaf").value_at(row))
@@ -453,7 +455,7 @@ class FailureGroups:
 
 def population_stats(members: dict[str, str | None]) -> list[object]:
     length = (
-        str(sum(map(Fraction, lengths), Fraction()))
+        fraction_text(sum(map(read_fraction, lengths), Fraction()))
         if members
         and len(lengths := [v for v in members.values() if v is not None])
         == len(members)

@@ -11,6 +11,8 @@ from fractions import Fraction
 from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any, cast
 
+from netlab_model import fraction_text, read_fraction
+
 from ._case_time import static_case
 from ._failure_list import (
     STRETCH_SHARE,
@@ -94,7 +96,7 @@ def _ends(run: Run, question: str) -> dict[_Leaf, tuple[tuple[str, ...], ...]]:
 
 def _exact(at: str) -> Fraction:
     try:
-        return Fraction(at)
+        return read_fraction(at)
     except (ValueError, ZeroDivisionError) as error:
         raise ValueError(
             f"Write before, after or an exact time such as 12 or 1/3, not {at!r}"
@@ -150,7 +152,8 @@ class Course:
         place = bisect_right(self.instants, at) - 1
         if place < 0 or at >= self.end:
             raise ValueError(
-                f"Choose a time from {self.start} to {self.end} {self.unit}"
+                f"Choose a time from {fraction_text(self.start)} to "
+                f"{fraction_text(self.end)} {self.unit}"
             )
         return self.instants[place]
 
@@ -213,7 +216,10 @@ class Course:
         found, _ = timeline_facts(self.timed, phase_reader(model))
         return {
             "rows": [
-                {"at": instant(Fraction(one["instant"]["exact"])), "text": one["text"]}
+                {
+                    "at": instant(read_fraction(one["instant"]["exact"])),
+                    "text": one["text"],
+                }
                 for one in found[:_EVENTS]
             ],
             "total": len(found),

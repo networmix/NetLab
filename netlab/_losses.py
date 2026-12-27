@@ -9,6 +9,8 @@ from fractions import Fraction
 from json import dumps
 from typing import TYPE_CHECKING, Any, Literal
 
+from netlab_model import model_number
+
 if TYPE_CHECKING:
     from netlab_model import Model
 
@@ -370,7 +372,7 @@ def losses(
             raise ValueError(f"{name!r} is not one of {', '.join(keys)}")
     if type(beyond) not in (int, float, Fraction) or not 0 <= beyond < 1:
         raise ValueError("beyond: expected a share of at least 0 and below 1")
-    threshold = Fraction(str(beyond))
+    threshold = Fraction(model_number(beyond))
     if timed:
         from ._time_losses import time_losses
 

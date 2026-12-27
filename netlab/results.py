@@ -24,6 +24,8 @@ from typing import (
     overload,
 )
 
+from netlab_model import display_number, fraction_text, read_fraction
+
 from ._limits import limit_label, limits_by_key, named_gate, named_violation
 
 if TYPE_CHECKING:
@@ -116,6 +118,9 @@ class Quantity:
     amount: Fraction
     unit: str | tuple[str, str]
 
+    def __repr__(self) -> str:
+        return f"Quantity(amount={display_number(self.amount)}, unit={self.unit!r})"
+
 
 @dataclass(frozen=True, slots=True)
 class Leaf:
@@ -166,7 +171,7 @@ class Delay:
 
 
 def _fraction(value: _Amount | None) -> Fraction | None:
-    return None if value is None else Fraction(value)
+    return None if value is None else read_fraction(value)
 
 
 def _facts(value: Any) -> Any:
@@ -181,7 +186,7 @@ def _facts(value: Any) -> Any:
 def _cause_weights(case: _Data) -> tuple[tuple[tuple[int, ...], Fraction], ...]:
     """Read each combination of a static case's causes, by position, and its weight."""
     rows = case["cause_weights"]
-    return tuple((tuple(row["causes"]), Fraction(row["weight"])) for row in rows)
+    return tuple((tuple(row["causes"]), read_fraction(row["weight"])) for row in rows)
 
 
 def _causes_known(case: _Data, whole: bool) -> bool:
@@ -331,8 +336,8 @@ def _warning_message(record: _Data) -> str:
                 record["code"],
                 location,
                 record["record"],
-                Fraction(record["amount"]),
-                Fraction(record["limit"]),
+                read_fraction(record["amount"]),
+                read_fraction(record["limit"]),
                 record["unit"],
                 question=record.get("question"),
             )
@@ -540,7 +545,8 @@ def _time_settings(time: TimeSelection | None) -> _Data | None:
     return {
         "delivery": time.delivery,
         "tables_at": [
-            str(value) if type(value) is Fraction else value for value in time.tables_at
+            fraction_text(value) if type(value) is Fraction else value
+            for value in time.tables_at
         ],
         **({} if time.loads is False else {"loads": _written_loads(time.loads)}),
         **({"recovery": True} if time.recovery else {}),
@@ -587,12 +593,12 @@ def _read_time_settings(value: object) -> TimeSelection:
             )
         if type(offset) is str:
             try:
-                fraction = Fraction(offset)
+                fraction = read_fraction(offset)
             except (ValueError, ZeroDivisionError) as error:
                 raise ValueError(
                     f"settings.time_outputs.tables_at[{index}] is not a fraction"
                 ) from error
-            if str(fraction) != offset:
+            if fraction_text(fraction) != offset:
                 raise ValueError(
                     f"settings.time_outputs.tables_at[{index}] must be a canonical fraction"
                 )
@@ -698,14 +704,14 @@ def _scope_loads(
         for link, values in row["loads"].items():
             if isinstance(values, dict):
                 directions.update(
-                    ((link, sender, None), Quantity(Fraction(amount), unit))
+                    ((link, sender, None), Quantity(read_fraction(amount), unit))
                     for sender, amount in values.items()
                 )
             else:
                 directions.update(
                     (
                         (link, direction["from"], direction["to"]),
-                        Quantity(Fraction(direction["value"]), unit),
+                        Quantity(read_fraction(direction["value"]), unit),
                     )
                     for direction in values
                 )
@@ -900,7 +906,7 @@ class Case:
     def weight(self) -> Fraction | int:
         if self.weight_kind == "occurrences":
             return self._case["occurrences"]
-        return Fraction(self._case["chance"])
+        return read_fraction(self._case["chance"])
 
     @property
     def weight_kind(self) -> Literal["chance", "occurrences"]:
@@ -944,7 +950,7 @@ class Case:
             }
         values = self._live.study.value(name, self.index)
         return {
-            demand: Quantity(Fraction(amount), self._unit)
+            demand: Quantity(read_fraction(amount), self._unit)
             for demand, amount in zip(self._live.demands, values, strict=True)
         }
 
@@ -1058,7 +1064,7 @@ class Case:
             return
         columns = [self._live.study.value(name, self.index) for name in names]
         for demand, *amounts in zip(self._live.demands, *columns, strict=True):
-            units = [int(Fraction(amount) / self._q) for amount in amounts]
+            units = [int(read_fraction(amount) / self._q) for amount in amounts]
             yield demand, (), (), dict(zip(names, units, strict=True))
 
     @property
@@ -1115,7 +1121,7 @@ class Case:
         if self._live is not None:
             study = self._live.study
             return tuple(
-                Pair(sources, targets, Quantity(Fraction(flow), self._unit))
+                Pair(sources, targets, Quantity(read_fraction(flow), self._unit))
                 for (sources, targets), flow in zip(
                     study.pairs, study.value("flow", self.index), strict=True
                 )
@@ -1276,7 +1282,7 @@ class Case:
 
         direction = min(capacities, key=rank)
         capacity = capacities[direction]
-        load = Quantity(Fraction(loads[direction]), self._unit)
+        load = Quantity(read_fraction(loads[direction]), self._unit)
         if capacity.amount:
             return Fullest(direction, load, capacity, load.amount / capacity.amount)
         held = {
@@ -1300,7 +1306,7 @@ def _capacities(
     left = _remaining(model, network, held, q)
     directions = _load_directions(model, network)
     return {
-        key: Quantity(Fraction(amount), unit)
+        key: Quantity(read_fraction(amount), unit)
         for pair, amounts in zip(directions, left, strict=True)
         for (_, key), amount in zip(pair, amounts, strict=True)
     }
@@ -1428,7 +1434,7 @@ def _live_loads(
     directions = _load_directions(live.request.model, network)
     return {
         scope: {
-            direction: Quantity(Fraction(values[sender]), unit)
+            direction: Quantity(read_fraction(values[sender]), unit)
             for pair, values in zip(
                 directions, live.study.loads(index, rows, scope=scope), strict=True
             )
@@ -1463,7 +1469,7 @@ class TableCapture:
 
 def _period(period: Sequence[_Amount], unit: str) -> tuple[Quantity, Quantity]:
     start, end = period
-    return Quantity(Fraction(start), unit), Quantity(Fraction(end), unit)
+    return Quantity(read_fraction(start), unit), Quantity(read_fraction(end), unit)
 
 
 _LoadKey = tuple[str, str, str]
@@ -1598,8 +1604,8 @@ class TimeLoads:
         return tuple(
             LoadPeriod(
                 _period((start, end), time),
-                Quantity(Fraction(value), rate),
-                Quantity(Fraction(capacity), rate),
+                Quantity(read_fraction(value), rate),
+                Quantity(read_fraction(capacity), rate),
             )
             for start, end, value, capacity in self._series(position)
         )
@@ -1637,7 +1643,7 @@ class TimeLoads:
             intervals = tuple(
                 (
                     _period((start, end), run["time_unit"]),
-                    Quantity(Fraction(rate), run["rate_unit"]),
+                    Quantity(read_fraction(rate), run["rate_unit"]),
                 )
                 for start, end, rate in row["intervals"]
             )
@@ -1661,8 +1667,8 @@ class TimeLoads:
         if position is None:
             return LoadReading("not_selected")
         run = self._row["run"]
-        covered = tuple(map(Fraction, run["covered"]))
-        instant = Fraction(offset)
+        covered = tuple(map(read_fraction, run["covered"]))
+        instant = read_fraction(offset)
         if not covered[0] <= instant < covered[1]:
             return LoadReading(
                 "outside_coverage",
@@ -1671,17 +1677,17 @@ class TimeLoads:
             )
         series = self._row["loads"][0]
         rows = self._series(position)
-        index = bisect_right(rows, instant, key=lambda row: Fraction(row[0])) - 1
+        index = bisect_right(rows, instant, key=lambda row: read_fraction(row[0])) - 1
         _, _, value, capacity = rows[index]
         return LoadReading(
             "observed",
-            Quantity(Fraction(value), run["rate_unit"]),
-            Quantity(Fraction(capacity), run["rate_unit"]),
+            Quantity(read_fraction(value), run["rate_unit"]),
+            Quantity(read_fraction(capacity), run["rate_unit"]),
             in_loop=any(
-                Fraction(start) <= instant < Fraction(end)
+                read_fraction(start) <= instant < read_fraction(end)
                 for start, end in series["loop_intervals"]
             ),
-            reason=None if Fraction(capacity) else "zero_capacity",
+            reason=None if read_fraction(capacity) else "zero_capacity",
         )
 
 
@@ -1742,7 +1748,7 @@ class TimeRun:
     @property
     def weight(self) -> Fraction | int:
         case = self._row["case"]
-        return Fraction(case["chance"]) if "chance" in case else case["count"]
+        return read_fraction(case["chance"]) if "chance" in case else case["count"]
 
     @property
     def weight_kind(self) -> Literal["chance", "occurrences"]:
@@ -1764,7 +1770,7 @@ class TimeRun:
     @property
     def horizon(self) -> Quantity:
         run = self._row["run"]
-        return Quantity(Fraction(run["horizon"]), run["time_unit"])
+        return Quantity(read_fraction(run["horizon"]), run["time_unit"])
 
     @property
     def complete(self) -> bool:
@@ -1793,7 +1799,7 @@ class TimeRun:
         for leaf in self._row["loss"]:
             if leaf["period"] == run["covered"]:
                 name = leaf["leaf"]["demand"]
-                volumes[name] = volumes.get(name, Fraction(0)) + Fraction(
+                volumes[name] = volumes.get(name, read_fraction(0)) + read_fraction(
                     leaf["volume"]
                 )
         unit = (run["rate_unit"], run["time_unit"])
@@ -1804,7 +1810,9 @@ class TimeRun:
         """How long each demand lost traffic in the covered period."""
         run = self._row["run"]
         return {
-            entry["demand"]: Quantity(Fraction(entry["duration"]), run["time_unit"])
+            entry["demand"]: Quantity(
+                read_fraction(entry["duration"]), run["time_unit"]
+            )
             for entry in self._row.get("downtime", ())
             if entry["period"] == run["covered"]
         }
@@ -1821,7 +1829,9 @@ class TimeRun:
         if clock is None:
             return None
         return {
-            name: value if name == "mode" else Quantity(Fraction(value), self.time_unit)
+            name: value
+            if name == "mode"
+            else Quantity(read_fraction(value), self.time_unit)
             for name, value in clock.items()
         }
 
@@ -1831,7 +1841,7 @@ class TimeRun:
         return (
             None
             if start is None
-            else Quantity(Fraction(start), self._row["run"]["time_unit"])
+            else Quantity(read_fraction(start), self._row["run"]["time_unit"])
         )
 
     @property
@@ -1859,11 +1869,11 @@ class TimeRun:
                 row["leaf"]["demand"],
                 row["leaf"]["expansion"],
                 _period(row["interval"], run["time_unit"]),
-                Quantity(Fraction(row["offered"]), unit),
-                Quantity(Fraction(row["delivered"]), unit),
-                Quantity(Fraction(row["excused"]), unit),
+                Quantity(read_fraction(row["offered"]), unit),
+                Quantity(read_fraction(row["delivered"]), unit),
+                Quantity(read_fraction(row["excused"]), unit),
                 {
-                    reason: Quantity(Fraction(amount), unit)
+                    reason: Quantity(read_fraction(amount), unit)
                     for reason, amount in row["loss"].items()
                 },
             )
@@ -1899,7 +1909,7 @@ class TimeRun:
         unit = self._row["run"]["time_unit"]
         return tuple(
             TableCapture(
-                Quantity(Fraction(row["instant"]), unit),
+                Quantity(read_fraction(row["instant"]), unit),
                 row["status"],
                 row.get("table"),
                 _facts(row.get("reason")),
@@ -1972,12 +1982,12 @@ class TimeRun:
         events = []
         for source in self._row["events"]:
             event = _facts(source)
-            event["instant"] = Quantity(Fraction(source["instant"]), unit)
+            event["instant"] = Quantity(read_fraction(source["instant"]), unit)
             cause = event.get("cause")
             if isinstance(cause, dict) and "interval" in cause:
                 cause["interval"] = _period(cause["interval"], unit)
             if "read" in event:
-                event["read"] = Quantity(Fraction(source["read"]), unit)
+                event["read"] = Quantity(read_fraction(source["read"]), unit)
             if "reason" in event:
                 event["reason"] = named_gate(event["reason"], self._owner_model)
             events.append(event)
@@ -2148,7 +2158,7 @@ class Outcome:
     def q(self) -> Fraction | None:
         if self.answer is not None:
             return self.answer.q
-        return None if self._inner is None else Fraction(self._inner["q"])
+        return None if self._inner is None else read_fraction(self._inner["q"])
 
     @property
     def verdict(self) -> str | None:
@@ -2171,8 +2181,8 @@ class Outcome:
             return tuple(
                 {
                     **named_violation(_facts(row), limits),
-                    "value": Fraction(row["value"]),
-                    "limit": Fraction(row["limit"]),
+                    "value": read_fraction(row["value"]),
+                    "limit": read_fraction(row["limit"]),
                 }
                 for row in self._inner.get("violations", ())
             )
@@ -2204,7 +2214,7 @@ class Outcome:
     def _applied_scale(self) -> Fraction:
         """The factor of the question's ``scale``, also when another question gave it."""
         if self._inner is not None:
-            return Fraction(self._inner["result"]["scale"])
+            return read_fraction(self._inner["result"]["scale"])
         assert self.answer is not None and self.answer.request is not None
         return Fraction(self.answer.request.scale)
 
@@ -2220,7 +2230,7 @@ class Outcome:
             return ()
         if self._inner is not None:
             rows = self._inner["result"].get("drawn_scales", ())
-            return tuple({**row, "sigma": Fraction(row["sigma"])} for row in rows)
+            return tuple({**row, "sigma": read_fraction(row["sigma"])} for row in rows)
         assert self.answer is not None and self.answer.request is not None
         request = self.answer.request
         names = request.model.demands.address(request.demands.rows)

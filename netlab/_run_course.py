@@ -10,6 +10,8 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
+from netlab_model import read_fraction
+
 from .results import Quantity
 
 if TYPE_CHECKING:
@@ -70,13 +72,13 @@ def traffic(run: TimeRun) -> tuple[TrafficPeriod, ...] | None:
         lambda: defaultdict(Fraction)
     )
     for row in rows:
-        start, end = map(Fraction, row["interval"])
+        start, end = map(read_fraction, row["interval"])
         rates = {name: row[name] for name in ("offered", "delivered", "excused")}
         rates |= {f"loss {reason}": rate for reason, rate in row["loss"].items()}
         for name, rate in rates.items():
             if rate:
-                changes[start][name] += Fraction(rate)
-                changes[end][name] -= Fraction(rate)
+                changes[start][name] += read_fraction(rate)
+                changes[end][name] -= read_fraction(rate)
     covered = [bound.amount for bound in run.covered]
     held: defaultdict[str, Fraction] = defaultdict(Fraction)
     found: list[tuple[Fraction, dict[str, Fraction]]] = []
@@ -174,7 +176,7 @@ def routing_periods(
     if begin == finish:
         return ()
     raw_events = run._row["events"]
-    instants = [Fraction(event["instant"]) for event in raw_events]
+    instants = [read_fraction(event["instant"]) for event in raw_events]
     triggers = [
         index
         for index, event in enumerate(raw_events)

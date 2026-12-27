@@ -9,6 +9,8 @@ from fractions import Fraction
 from math import isfinite
 from typing import TYPE_CHECKING, Any, Protocol
 
+from netlab_model import fraction_text, read_fraction
+
 from .metrics.catalog import metric as metric_facts
 from .metrics.distributions import common_points, middle_value
 
@@ -265,30 +267,33 @@ def compared_metrics(
 
 def pack_scalar(reading: ScalarReading) -> list[Any]:
     value = reading.value
+    if isinstance(value, (int, Fraction)):
+        text = fraction_text(value)
+    else:
+        text = None if value is None else str(value)
     return [
         type(value).__name__,
-        None if value is None else str(value),
+        text,
         reading.unit,
         None
         if reading.horizon is None
-        else [str(reading.horizon.amount), reading.horizon.unit],
+        else [fraction_text(reading.horizon.amount), reading.horizon.unit],
         reading.reason,
         reading.post_hoc,
         reading.basis,
     ]
 
 
-_NUMBERS = {"int": int, "float": float, "Fraction": Fraction}
-
-
 def unpack_scalar(packed: Sequence[Any]) -> ScalarReading:
     from .results import Quantity
+    from .views import _decimal_integer
 
     kind, value, unit, horizon, *rest = packed
+    numbers = {"int": _decimal_integer, "float": float, "Fraction": read_fraction}
     return ScalarReading(
-        None if value is None else _NUMBERS[kind](value),
+        None if value is None else numbers[kind](value),
         tuple(unit) if isinstance(unit, list) else unit,
-        None if horizon is None else Quantity(Fraction(horizon[0]), horizon[1]),
+        None if horizon is None else Quantity(read_fraction(horizon[0]), horizon[1]),
         *rest,
     )
 

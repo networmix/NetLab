@@ -10,6 +10,8 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast
 
+from netlab_model import fraction_text, read_fraction
+
 from ._screen_data import Object
 from ._screen_study import _quantity
 from ._time_failures import failure_spans
@@ -111,10 +113,10 @@ def _forecasts(reason: Mapping[str, Any], run: TimeRun) -> Iterator[str]:
         lead = f"gate {check['question']}"
         if check.get("message"):
             yield f"{lead} refused: {check['message']}"
-        at = instant_text(Quantity(Fraction(check["at"]["exact"]), run.time_unit))
+        at = instant_text(Quantity(read_fraction(check["at"]["exact"]), run.time_unit))
         for witness in check.get("violations", ()):
             pair = witness["value"], witness["limit"]
-            amounts = [Fraction(item["exact"]) for item in pair]
+            amounts = [read_fraction(item["exact"]) for item in pair]
             value, limit = (
                 text + (f" {_unit_text(item['unit'])}" if item["unit"] else "")
                 for text, item in zip(
@@ -197,7 +199,7 @@ def _notice_text(event: Mapping[str, Any]) -> str:
     """When an announced outage starts and ends, if it ends within the run."""
     unit = event["instant"].unit
     start, end = (
-        None if at is None else Quantity(Fraction(at), unit)
+        None if at is None else Quantity(read_fraction(at), unit)
         for at in (event["start"], event.get("end"))
     )
     until = "to the end of the run" if end is None else f"to {instant_text(end)}"
@@ -238,7 +240,7 @@ def number_text(value: Fraction, digits: int = 4) -> str:
     """Write a number exactly if 12 digits allow it, or rounded as the axis does."""
     if not (text := _number(value)).startswith("about "):
         return text
-    context = Context(prec=max(digits, len(str(int(abs(value))))))
+    context = Context(prec=max(digits, len(fraction_text(int(abs(value))))))
     top, bottom = Decimal(value.numerator), Decimal(value.denominator)
     number = context.divide(top, bottom).normalize(context)
     return f"{number:{'f' if -5 < number.adjusted() < 12 else 'e'}}"
@@ -254,7 +256,7 @@ def _read_time(text: str) -> Fraction:
     words = text.split()
     return sum(
         (
-            Fraction(count) * _SECONDS[unit]
+            read_fraction(count) * _SECONDS[unit]
             for count, unit in zip(words[::2], words[1::2], strict=True)
         ),
         Fraction(0),
@@ -350,7 +352,7 @@ def _group_bars(group: GroupHealth, action: _Phase, run: TimeRun) -> list[Object
 
 
 def _bounds(bar: Object) -> tuple[Fraction, Fraction]:
-    return Fraction(bar["start"]["exact"]), Fraction(bar["stop"]["exact"])
+    return read_fraction(bar["start"]["exact"]), read_fraction(bar["stop"]["exact"])
 
 
 def _profile(bars: list[Object], unit: str) -> tuple[list[Object], list[Object]]:

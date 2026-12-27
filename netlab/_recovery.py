@@ -10,6 +10,8 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
+from netlab_model import fraction_text, read_fraction
+
 from .results import Quantity
 
 if TYPE_CHECKING:
@@ -142,7 +144,8 @@ class Recovery:
         start, end = self.covered
         if at.unit != start.unit or not start.amount <= at.amount < end.amount:
             raise ValueError(
-                f"at must lie in [{start.amount}, {end.amount}) {start.unit}"
+                f"at must lie in [{fraction_text(start.amount)}, "
+                f"{fraction_text(end.amount)}) {start.unit}"
             )
 
     def walk(self, leaf: tuple[str, int], at: Quantity) -> tuple[RecoveryPath, ...]:
@@ -351,7 +354,7 @@ def _routes(
         route = Route(
             row.get("protocol"),
             tuple(
-                NextHop(hop["link"], Fraction(hop["weight"]), hop.get("to"))
+                NextHop(hop["link"], read_fraction(hop["weight"]), hop.get("to"))
                 for hop in row["next_hops"]
             ),
             tuple(
@@ -363,12 +366,12 @@ def _routes(
                         tuple(link["ends"]) if "ends" in link else ()
                         for link in tunnel["links"]
                     ),
-                    None if weights is None else Fraction(weights[index]),
+                    None if weights is None else read_fraction(weights[index]),
                 )
                 for index, tunnel in enumerate(tunnels)
             ),
             row.get("decapsulates", False),
-            Fraction(row.get("no_route_weight", 0)),
+            read_fraction(row.get("no_route_weight", 0)),
             tuple(
                 (link["link"], tuple(link["ends"]) if "ends" in link else ())
                 for link in row.get("tunnel_egress", ())
@@ -388,7 +391,7 @@ def recovery(run: TimeRun) -> Recovery | None:
         return None
 
     def time(value: int | float | str) -> Quantity:
-        return Quantity(Fraction(value), run.time_unit)
+        return Quantity(read_fraction(value), run.time_unit)
 
     initial: defaultdict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for row in raw["initial"]:

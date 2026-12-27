@@ -10,6 +10,8 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from netlab_model import fraction_text, read_fraction
+
 from ._comparison import (
     ScalarReading,
     curve_facts,
@@ -353,7 +355,7 @@ def _scale(case: Object) -> Reading:
 
     if case["scale"] is None:
         return Reading(None, reason="no-feasible-scale")
-    scale = Fraction(case["scale"])
+    scale = read_fraction(case["scale"])
     refused = refused_scale(case["history"], scale)
     return Reading(scale, digits=scale_digits(scale, refused))
 
@@ -363,23 +365,23 @@ def _static(
 ) -> Observation:
     case = study["cases"][ref.index]
     weight_kind = "occurrences" if "occurrences" in case else "chance"
-    weight = Fraction(case[weight_kind])
+    weight = read_fraction(case[weight_kind])
     reading: dict[str, Reading] = {}
     if "demands" in case:
         offered = sum(row["offered_units"] for row in case["demands"])
         delivered = sum(row["delivered_units"] for row in case["demands"])
         reading = {
             "offered_rate": Reading(
-                offered * Fraction(answer["q"]), answer["rate_unit"]
+                offered * read_fraction(answer["q"]), answer["rate_unit"]
             ),
             "delivered_rate": Reading(
-                delivered * Fraction(answer["q"]), answer["rate_unit"]
+                delivered * read_fraction(answer["q"]), answer["rate_unit"]
             ),
             "path": Reading(None, answer["rate_unit"], reason="replay-loss")
             if answer["result"]["kind"] == "replay"
             else Reading(
                 sum(row["lost_path_units"] for row in case["demands"])
-                * Fraction(answer["q"]),
+                * read_fraction(answer["q"]),
                 answer["rate_unit"],
             ),
             "delivery": Reading(
@@ -387,7 +389,7 @@ def _static(
                 reason=None if offered else "no-offered-traffic",
             ),
             "loss": Reading(
-                (offered - delivered) * Fraction(answer["q"]), answer["rate_unit"]
+                (offered - delivered) * read_fraction(answer["q"]), answer["rate_unit"]
             ),
             "p99": _p99(case, observation.get("reference_cost"), delivered),
         }
@@ -419,7 +421,7 @@ def _timed(
     row = study["runs"][ref.index]
     run, case, context = row["run"], row["case"], row["context"]
     kind = "chance" if "chance" in case else "occurrences"
-    weight = Fraction(case["chance"] if kind == "chance" else case["count"])
+    weight = read_fraction(case["chance"] if kind == "chance" else case["count"])
     full = run.get("covered") == [0, run["horizon"]]
     amount = _covered_loss(row) if full else None
     observed = {
@@ -438,7 +440,7 @@ def _timed(
 
         observed["max_concurrent"] = (
             Reading(
-                Fraction(
+                read_fraction(
                     work_concurrency(
                         task
                         for task in task_work(row, model) or ()
@@ -627,10 +629,10 @@ def pack_summary(row: ScreenRow) -> Object:
                 study=entry.study,
                 state=entry.state,
                 weight_kind=entry.weight_kind,
-                weight=str(entry.weight),
+                weight=fraction_text(entry.weight),
                 readings={
                     key: [
-                        None if item.value is None else str(item.value),
+                        None if item.value is None else fraction_text(item.value),
                         item.unit,
                         item.reason,
                         *(
@@ -649,16 +651,25 @@ def pack_summary(row: ScreenRow) -> Object:
                 **({"group_keys": list(entry.group_keys)} if entry.group_keys else {}),
                 cause_weights=None
                 if entry.cause_weights is None
-                else [(index, str(weight)) for index, weight in entry.cause_weights],
+                else [
+                    (index, fraction_text(weight))
+                    for index, weight in entry.cause_weights
+                ],
             )
             for entry in row.observations
         ],
         cost=None
         if row.cost is None
         else {
-            "totals": {key: str(value) for key, value in row.cost["totals"].items()},
+            "totals": {
+                key: fraction_text(value) for key, value in row.cost["totals"].items()
+            },
             "parts": [
-                {**part, "capex": str(part["capex"]), "power": str(part["power"])}
+                {
+                    **part,
+                    "capex": fraction_text(part["capex"]),
+                    "power": fraction_text(part["power"]),
+                }
                 for part in row.cost["parts"]
             ],
         },

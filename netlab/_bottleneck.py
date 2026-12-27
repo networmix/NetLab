@@ -19,6 +19,8 @@ from hashlib import sha256
 from math import ceil, floor, inf
 from typing import TYPE_CHECKING, Any, cast
 
+from netlab_model import read_fraction
+
 from ._planned import planned_rates
 
 if TYPE_CHECKING:
@@ -670,7 +672,7 @@ def _next_scale(case: Case, scale: Fraction) -> Fraction:
 def refused_scale(history: Iterable[Mapping], scale: Fraction) -> Fraction | None:
     """The least probe above a scale that did not fit, if the search made one."""
     probes = (
-        Fraction(one["scale"]) for one in history if one["outcome"] == "infeasible"
+        read_fraction(one["scale"]) for one in history if one["outcome"] == "infeasible"
     )
     return min((probe for probe in probes if probe > scale), default=None)
 

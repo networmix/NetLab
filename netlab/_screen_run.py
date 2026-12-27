@@ -10,7 +10,7 @@ from math import ceil, floor
 from re import fullmatch
 from typing import cast
 
-from netlab_model import Model, Number
+from netlab_model import Model, Number, fraction_text, read_fraction
 
 from ._losses import LossKey, losses
 from ._run_course import TrafficPeriod, _loss_integral
@@ -46,8 +46,8 @@ def _window(
     if start is None and end is None:
         return first, last
     try:
-        begin = first if start is None else Fraction(start)
-        stop = last if end is None else Fraction(end)
+        begin = first if start is None else read_fraction(start)
+        stop = last if end is None else read_fraction(end)
     except (ValueError, ZeroDivisionError) as error:
         raise ValueError("Enter times as numbers or exact fractions") from error
     if not first <= begin < stop <= last:
@@ -61,7 +61,7 @@ def _instant(
     try:
         if not fullmatch(r"[+-]?(?:[0-9]+(?:/[0-9]+|\.[0-9]*)?|\.[0-9]+)", at):
             raise ValueError
-        moment = Fraction(at)
+        moment = read_fraction(at)
     except (ValueError, ZeroDivisionError) as error:
         raise ValueError("Enter an instant as a number or exact fraction") from error
     begin, finish = (bound.amount for bound in run.covered)
@@ -116,7 +116,8 @@ def _chart(
         "share": volume / offered if offered else None,
         "time_with_loss": Quantity(time_with_loss, run.time_unit),
         "cuts": [
-            str(start + (end - start) * index / pixels) for index in range(pixels + 1)
+            fraction_text(start + (end - start) * index / pixels)
+            for index in range(pixels + 1)
         ],
         "samples": [
             None

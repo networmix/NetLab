@@ -18,7 +18,7 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
-from netlab_model import QUESTION_LIMITS
+from netlab_model import QUESTION_LIMITS, display_number, fraction_text, read_fraction
 
 from ._draws import demand_difference, demand_draws
 from ._failure_laws import law_difference, read_law
@@ -92,7 +92,7 @@ def _demands(model: Model, case: Case) -> dict[str, list[str]]:
             sorted(flows[name]),
             *(table.value(f, row) for f in ("priority", "exclude")),
         ]
-        found[name] = [str(rate(row)), _digest(rest)[:16]]
+        found[name] = [fraction_text(rate(row)), _digest(rest)[:16]]
     return found
 
 
@@ -137,8 +137,8 @@ def _limit(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
     settings = _settings(model, outcome.name)
     return {
         "question": outcome.name,
-        "value": str(case.scale),
-        "step": str(_next_scale(case, case.scale) - case.scale),
+        "value": fraction_text(case.scale),
+        "step": fraction_text(_next_scale(case, case.scale) - case.scale),
         "unit": outcome.rate_unit,
         "demands": _demands(model, case),
         "settings": settings,
@@ -200,7 +200,7 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
     return {
         "question": outcome.name,
         "study": study,
-        "value": str(mean_delivery(cases)),
+        "value": fraction_text(mean_delivery(cases)),
         "unit": outcome.rate_unit,
         "demands": _demands(model, cases[0]),
         "settings": settings,
@@ -218,7 +218,7 @@ def _capex(run: Run, model: Model) -> Object:
     components = model.components
     if all(components.value("capex", i) is None for i in range(len(components))):
         raise _NoPrices("the model states no prices of equipment")
-    return {"value": str(equipment_totals(run).capex)}
+    return {"value": fraction_text(equipment_totals(run).capex)}
 
 
 def _lines(model: Model) -> Object:
@@ -310,8 +310,7 @@ def _different_demand(before: Mapping, after: Mapping) -> str | None:
 
 
 def _number(text: str) -> str:
-    value = Fraction(text)
-    return str(value) if value.denominator == 1 else f"{float(value):g}"
+    return display_number(read_fraction(text))
 
 
 def _incomparable(kind: str, before: Object, after: Object) -> str | None:
@@ -363,7 +362,7 @@ def _gain(kind: str, before: Object, after: Object) -> Object:
         # A design with other elements still delivers more or less, for no price.
         if before["law"]["elements"] == after["law"]["elements"]:
             return {"status": "not comparable", "reason": reason}
-    change = Fraction(after["value"]) - Fraction(before["value"])
+    change = read_fraction(after["value"]) - read_fraction(before["value"])
     if kind == "limit":
         change *= _offered(before)
     gain = _established(Quantity(change, before["unit"]))
@@ -373,7 +372,9 @@ def _gain(kind: str, before: Object, after: Object) -> Object:
 
 
 def _offered(facts: Object) -> Fraction:
-    return sum((Fraction(rate) for rate, _ in facts["demands"].values()), Fraction())
+    return sum(
+        (read_fraction(rate) for rate, _ in facts["demands"].values()), Fraction()
+    )
 
 
 def _price(capex: Object, gain: Object, within_step: bool) -> Object:
@@ -445,14 +446,16 @@ def added_capacity(before: Object | None, after: Object | None) -> Object:
         return dict.fromkeys(FIELDS, missing)
     costs = before["capex"], after["capex"]
     capex = _missing(*costs) or _established(
-        Fraction(costs[1]["value"]) - Fraction(costs[0]["value"])
+        read_fraction(costs[1]["value"]) - read_fraction(costs[0]["value"])
     )
     view: Object = {"added_capex": capex}
     for name, kind in zip(GAINS, ("limit", "delivery"), strict=True):
         view[name] = _gain(kind, before[kind], after[kind])
-    within = view["added_limit"]["status"] == "established" and Fraction(
+    within = view["added_limit"]["status"] == "established" and read_fraction(
         after["limit"]["value"]
-    ) - Fraction(before["limit"]["value"]) <= Fraction(before["limit"]["step"])
+    ) - read_fraction(before["limit"]["value"]) <= read_fraction(
+        before["limit"]["step"]
+    )
     for name, gain in PRICES.items():
         view[name] = _price(capex, view[gain], within and gain == "added_limit")
     view["reconnected_lines"] = _reconnected(before["lines"], after["lines"])
@@ -486,7 +489,7 @@ def summarize_pairs(pairs: Sequence[Mapping[str, Any]]) -> Object:
         }
         if known and len(units) < 2:
             amounts = [
-                value.amount if isinstance(value, Quantity) else Fraction(value)
+                value.amount if isinstance(value, Quantity) else read_fraction(value)
                 for value in known
             ]
             middle = cast(Fraction, middle_value(amounts))

@@ -13,6 +13,8 @@ from io import StringIO
 from statistics import median
 from typing import Any
 
+from netlab_model import fraction_text, read_fraction
+
 from ._screen_data import (
     DISPLAY,
     METRICS,
@@ -285,7 +287,7 @@ def _parse_filters(
             operator, text = op or ("eq", text)
             try:
                 suffixed = text.endswith("%")
-                value = Fraction(text.removesuffix("%").removesuffix("×").strip())
+                value = read_fraction(text.removesuffix("%").removesuffix("×").strip())
                 if column["display"] == "percent" or suffixed:
                     value /= 100
             except (ValueError, ZeroDivisionError) as error:
@@ -296,7 +298,7 @@ def _parse_filters(
                     op=operator,
                     text=original,
                     label=column["label"],
-                    value={"exact": str(value), "unit": column["unit"]},
+                    value={"exact": fraction_text(value), "unit": column["unit"]},
                 )
             )
         else:
@@ -334,7 +336,7 @@ def _filter_text(value: Any, display: str | None) -> str:
     if isinstance(value, dict) and "exact" in value:
         from .views import _number
 
-        amount = Fraction(value["exact"])
+        amount = read_fraction(value["exact"])
         return (
             _number(amount * 100) + "%"
             if display == "percent"
@@ -452,7 +454,7 @@ def _predicate(row: Object, expression: Mapping[str, Any]) -> bool:
             raise ValueError(
                 f"{expression.get('label', key)}: the filter and reading use different units"
             )
-        return OPERATORS[op](actual.value, Fraction(expected["exact"]))
+        return OPERATORS[op](actual.value, read_fraction(expected["exact"]))
     if op in ("eq", "ne"):
         return OPERATORS[op](_key(actual), _key(expected))
     if type(actual) is not type(expected) or not isinstance(actual, (int, float, str)):

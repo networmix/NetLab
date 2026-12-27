@@ -365,6 +365,9 @@ edits, each run is saved to a new directory, and time questions with
 
 ### Fixed
 
+- Running and reading studies with exact averages of thousands of digits works
+  in the CLI and results screens. Exact JSON retains the full fraction.
+
 - Tables preserves why a reading is missing in groups and pivots. Case counts
   exclude inapplicable readings and explain undefined values, including path
   stretch when no traffic arrives. CSV includes the same reasons.

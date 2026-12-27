@@ -11,6 +11,8 @@ from hashlib import sha256
 from operator import eq, ge, gt, le, lt, ne
 from typing import Any, NoReturn
 
+from netlab_model import fraction_text, read_fraction
+
 from ._losses import Participation
 from ._screen_data import (
     DISPLAY,
@@ -60,7 +62,7 @@ def _key(value: object) -> str:
 
 
 def _quantity(value: Fraction | int, unit: Unit = None) -> Object:
-    return Reading(Fraction(value), unit).view()
+    return Reading(read_fraction(value), unit).view()
 
 
 def screen_snapshot(
@@ -612,7 +614,7 @@ class Limit:
         if not isinstance(exact, str):
             raise ValueError("Expected an exact threshold as text")
         try:
-            return cls(metric, op, Fraction(exact), unit)
+            return cls(metric, op, read_fraction(exact), unit)
         except (ValueError, ZeroDivisionError) as error:
             raise ValueError("Expected an exact threshold as text") from error
 
@@ -651,7 +653,7 @@ class Limit:
         value = self.value * 100 if self.metric == "delivery" else self.value
         approx = _quantity(value)["approx"]
         if approx is None:
-            formatted = str(value)
+            formatted = fraction_text(value)
         elif self.metric == "delivery":
             formatted = _in_order([value, 0, 100], 6)[0]
         else:
@@ -964,7 +966,7 @@ def _attribution(
                 else None,
             }
         )
-    part_rows.sort(key=lambda row: (-Fraction(row["past"]["exact"]), row["label"]))
+    part_rows.sort(key=lambda row: (-read_fraction(row["past"]["exact"]), row["label"]))
 
     def cell(kinds: tuple[str, ...] | None, weight: Fraction) -> Object:
         keys = None if kinds is None else list(kinds)
@@ -1194,7 +1196,7 @@ def _composition(
         present.add(revision)
     sizes = [item[0] for item in parts]
     uniform = bool(parts) and all(part[2] == parts[0][2] for part in parts)
-    length = Fraction(parts[0][1]) if uniform and parts[0][1] is not None else None
+    length = read_fraction(parts[0][1]) if uniform and parts[0][1] is not None else None
     failed = len(facts["members"])
     note = size_note(sizes, length, failed, varies=bool(sizes) and not uniform)
     if parts and models.keys() <= seeds.keys():
@@ -1258,7 +1260,7 @@ def _member_page(
                 label=member_label(members[key]),
                 address=cause_address(members[key]["cause"]),
                 cause=members[key]["cause"],
-                length=_quantity(Fraction(length), "km")
+                length=_quantity(read_fraction(length), "km")
                 if (length := members[key]["length_km"]) is not None
                 else None,
             )
@@ -1420,7 +1422,7 @@ def study_view(
     if limits is None:
         levels = study.report.get("bw_levels", ()) if "delivery" in available else ()
         requested = tuple(
-            Limit("delivery", "ge", Fraction(str(level)), None) for level in levels
+            Limit("delivery", "ge", read_fraction(str(level)), None) for level in levels
         )
     else:
         requested = tuple(map(Limit.parse, limits))
@@ -1502,7 +1504,7 @@ def study_view(
     for (kind, tag, point), rows in by_point.items():
         for name, cell in _variant_values(study.snapshot, {}, rows).items():
             if name in {"delivery", "scale", "p99"} and "exact" in cell["value"]:
-                readings_by_point[kind, name][tag][point] = Fraction(
+                readings_by_point[kind, name][tag][point] = read_fraction(
                     cell["value"]["exact"]
                 )
     medians = {
@@ -1638,7 +1640,7 @@ def study_view(
             kind = candidates[0]["weight_kind"]
             cell = max(
                 (row for row in candidates if row["weight_kind"] == kind),
-                key=lambda row: Fraction(row["share"]["exact"]),
+                key=lambda row: read_fraction(row["share"]["exact"]),
             )
         if cell is not None:
             narrowed, group = attributed[cell["variant_key"], cell["weight_kind"]]

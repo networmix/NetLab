@@ -9,6 +9,8 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Any
 
+from netlab_model import read_fraction
+
 from .._draws import draws_demand
 from ..results import _takes_nothing
 from ..run_record import priced_totals
@@ -319,7 +321,7 @@ def _case_counts(study: dict) -> list[int]:
     """Draw counts, or exact chances on a common integer scale."""
     if study["kind"] == "drawn":
         return [case["occurrences"] for case in study["cases"]]
-    exact = [Fraction(case["chance"]) for case in study["cases"]]
+    exact = [read_fraction(case["chance"]) for case in study["cases"]]
     multiplier = lcm(*(chance.denominator for chance in exact))
     return [int(chance * multiplier) for chance in exact]
 

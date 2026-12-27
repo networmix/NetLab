@@ -8,6 +8,8 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import Any
 
+from netlab_model import fraction_text, read_fraction
+
 from ._draws import demand_difference, demand_draws, draws_demand, run_demand
 from ._failure_laws import (
     element,
@@ -80,7 +82,11 @@ def _duration(table, row, field):
     value = table.value(field, row)
     return {
         "distribution": value.get("distribution", "exponential"),
-        **{k: str(model_number(v)) for k, v in value.items() if k != "distribution"},
+        **{
+            k: fraction_text(model_number(v))
+            for k, v in value.items()
+            if k != "distribution"
+        },
     }
 
 
@@ -292,11 +298,16 @@ def _offered_matrix(case: Case) -> Object:
     flows = defaultdict(list)
     for leaf in case.leaves:
         flows[leaf.demand].append(
-            (sorted(leaf.sources), sorted(leaf.destinations), str(leaf.offered.amount))
+            (
+                sorted(leaf.sources),
+                sorted(leaf.destinations),
+                fraction_text(leaf.offered.amount),
+            )
         )
     offered = case.offered
     demands = [
-        (str(rate.amount), sorted(flows[name])) for name, rate in offered.items()
+        (fraction_text(rate.amount), sorted(flows[name]))
+        for name, rate in offered.items()
     ]
     return dict(
         sha256=_digest(sorted(demands)), total=_exact(_total(offered), case.rate_unit)
@@ -342,7 +353,7 @@ def _settings(table, name, defaults: Object) -> Object:
         fact = table.value(field, row)
         value = _plain(fact) if fact is not None else default
         if type(value) in (float, int):
-            value = str(model_number(value))
+            value = fraction_text(model_number(value))
         if value is not None:
             result[field] = value
     return result
@@ -420,7 +431,7 @@ def _work_readings(study: TimeStudy) -> Object:
     return {
         f"{name}.{part}": _exact(value, "times" if part == "mean_interrupted" else unit)
         if isinstance(value := getattr(readings, part), Fraction)
-        else _exact(Fraction(value))
+        else _exact(read_fraction(value))
         if type(value) is int
         else json_value(value)
         for name, unit, readings in found
@@ -474,7 +485,7 @@ def _question(
 
     assert run.model is not None
     questions = run.model.questions
-    base["quantum"] = str(outcome.q)
+    base["quantum"] = "None" if outcome.q is None else fraction_text(outcome.q)
     goal: Object = dict(forwarding=None, exclude=None)
     if kind == "max_scale":
         base["grid"] = _settings(questions, name, dict(resolution=None, up_to=None))

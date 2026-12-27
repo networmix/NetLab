@@ -10,6 +10,8 @@ from functools import cached_property
 from itertools import islice
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from netlab_model import fraction_text
+
 from ._question_traffic import case_failures, run_failure, same_traffic
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
@@ -59,7 +61,7 @@ class Loss(NamedTuple):
 
 def instant(value: Fraction) -> str:
     """A time as text that keeps it exact, such as ``12`` or ``1/3``."""
-    return str(value)
+    return fraction_text(value)
 
 
 @dataclass(eq=False)

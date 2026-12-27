@@ -15,6 +15,8 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
+from netlab_model import read_fraction
+
 from ._draws import Draws, compare_draws, draws_demand, read_draws
 from ._study_records import StudyRecords
 from .failure_law import _resolved_law
@@ -849,11 +851,11 @@ def _check_requested_outputs(record: Run, report: StudyReport) -> None:
         found = record.time_outputs
         if time.delivery and not (found and found.delivery):
             missing.append("time output delivery")
-        instants = {Fraction(at) for at in found.tables_at} if found else set()
+        instants = {read_fraction(at) for at in found.tables_at} if found else set()
         missing.extend(
             f"forwarding table at {at}"
             for at in time.tables_at
-            if Fraction(at) not in instants
+            if read_fraction(at) not in instants
         )
         if time.loads is not False and not (found and found.loads is not False):
             missing.append("time output loads")

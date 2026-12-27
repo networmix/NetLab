@@ -8,6 +8,8 @@ from fractions import Fraction
 from math import ceil, isfinite
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
+from netlab_model import read_fraction
+
 from ._question_traffic import same_traffic
 from .simulation import _make_controller
 
@@ -175,7 +177,7 @@ def _entry(section: dict, kind: str, address: str) -> dict:
 
 
 def _plain_number(value: Number) -> int | float:
-    exact = Fraction(value)
+    exact = read_fraction(value)
     return exact.numerator if exact.denominator == 1 else float(value)
 
 

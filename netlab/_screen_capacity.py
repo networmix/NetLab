@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from fractions import Fraction
 from itertools import permutations
 from typing import TYPE_CHECKING, Any
+
+from netlab_model import read_fraction
 
 from ._added_capacity import added_capacity, says_something, summarize_pairs
 from ._screen_data import Object, Reading, ScreenRow
@@ -36,7 +37,7 @@ def _side(row: ScreenRow | None) -> Object:
         if found["question"] == limit["question"]:
             named = found["status"] == "established"
             held = boundary_name(found["boundary"]) if named else "not established"
-    return {"scale": Reading(Fraction(limit["value"])).view(), "held": held}
+    return {"scale": Reading(read_fraction(limit["value"])).view(), "held": held}
 
 
 def _fields(summary: Mapping[str, Any], planned: int) -> list[Object]:
@@ -50,7 +51,7 @@ def _fields(summary: Mapping[str, Any], planned: int) -> list[Object]:
         text, notes = None, []
         if key == "added_capex":
             notes.append(NO_PRICES if unpriced(entry) else PRICED_ONLY)
-            if median is not None and Fraction(median["exact"]) < 0:
+            if median is not None and read_fraction(median["exact"]) < 0:
                 notes.append("the later network costs less")
         if median is None:
             text = next(iter(excluded)) if len(excluded) == 1 else "none"

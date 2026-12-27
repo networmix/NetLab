@@ -8,6 +8,8 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
+from netlab_model import read_fraction
+
 from ._case_time import static_case
 from ._screen_data import (
     CaseRef,
@@ -123,7 +125,7 @@ def _static_losses(
             [],
             None,
         )
-    quantum = Fraction(answer["q"])
+    quantum = read_fraction(answer["q"])
     unit = answer["rate_unit"]
     healthy = {
         row["demand"]: row["delivered_units"] * quantum
@@ -208,7 +210,7 @@ def _static_line(
     run: Run, question: str, index: int, position: int, interval: Object
 ) -> Object | None:
     """Say what the static case with the failure of this interval loses."""
-    start, stop = (Fraction(interval[name]["exact"]) for name in ("start", "stop"))
+    start, stop = (read_fraction(interval[name]["exact"]) for name in ("start", "stop"))
     found = static_case(run, question, index, position, start, stop)
     if found is None:
         return None
@@ -274,7 +276,7 @@ def _time_intervals(run: TimeRun, index: int | None) -> Object | None:
     if index is None:
         index = max(
             range(len(intervals)),
-            key=lambda position: Fraction(intervals[position]["lost"]["exact"]),
+            key=lambda position: read_fraction(intervals[position]["lost"]["exact"]),
         )
     elif not 0 <= index < len(intervals):
         raise ValueError("Choose a measured interval")
@@ -284,16 +286,16 @@ def _time_intervals(run: TimeRun, index: int | None) -> Object | None:
 def _losing(timeline: Object | None) -> list[tuple[Fraction, Fraction]]:
     """The intervals of a timeline that lose traffic."""
     return [
-        (Fraction(item["start"]["exact"]), Fraction(item["stop"]["exact"]))
+        (read_fraction(item["start"]["exact"]), read_fraction(item["stop"]["exact"]))
         for item in (timeline or {"intervals": ()})["intervals"]
-        if Fraction(item["lost"]["exact"])
+        if read_fraction(item["lost"]["exact"])
     ]
 
 
 def _bounds(timeline: Object) -> tuple[Fraction, Fraction]:
     """The bounds of the shown interval."""
     shown = timeline["intervals"][timeline["interval"]]
-    return Fraction(shown["start"]["exact"]), Fraction(shown["stop"]["exact"])
+    return read_fraction(shown["start"]["exact"]), read_fraction(shown["stop"]["exact"])
 
 
 def _reference(ref: Object, revision: str) -> tuple[str, int, int, bool]:
@@ -598,14 +600,14 @@ def record_case_view(
             answer, study, position, demand
         )
         unit = answer["rate_unit"]
-        quantum = Fraction(answer["q"])
+        quantum = read_fraction(answer["q"])
         case_data = []
         for i, row in enumerate(cases):
             offered, delivered = _volumes(row, quantum)
             kind = "occurrences" if "occurrences" in row else "chance"
             lost = Quantity(offered - delivered, unit) if "demands" in row else None
             healthy = i == 0 and _takes_nothing(study)
-            case_data.append((healthy, kind, Fraction(row[kind]), lost, False))
+            case_data.append((healthy, kind, read_fraction(row[kind]), lost, False))
         selection = dict(question=question, study=study["name"], state=study["state"])
     if causes:
         statement.update(
@@ -708,7 +710,7 @@ def record_case_view(
         ends = _demand_ends(run, names)
     for row in losses_page["rows"]:
         row.update(ends.get(row["demand"], {"from": [], "to": []}))
-    count_losing = sum(Fraction(row["lost"]["exact"]) > 0 for row in loss_rows)
+    count_losing = sum(read_fraction(row["lost"]["exact"]) > 0 for row in loss_rows)
     if total_demands is None:
         losses_page.update(
             status="unavailable", text="Demand loss measurements are unavailable."
@@ -758,7 +760,7 @@ def record_case_view(
                     explorer,
                     map_view,
                     _case_readings(
-                        measured, outcome.cases[offset], Fraction(answer["q"])
+                        measured, outcome.cases[offset], read_fraction(answer["q"])
                     ),
                     measured["unit"],
                 ),
@@ -785,7 +787,7 @@ def record_case_view(
             question, index, position, start, demand=demand, opened=opened
         )
         shown = timeline["intervals"][timeline["interval"]]
-        if Fraction(shown["lost"]["exact"]) > 0 and any(
+        if read_fraction(shown["lost"]["exact"]) > 0 and any(
             event["kind"] == "outage_end" and event["instant"].amount <= start
             for event in chosen.events
         ):
@@ -988,7 +990,7 @@ def _case_readings(
     """The load of each direction over all scopes, and the capacity left to it."""
     loads: dict[_Direction, Fraction] = defaultdict(Fraction)
     for row in load_readings({"selected_loads": measured["scopes"]}):
-        loads[row["link"], row["from"], row["to"]] += Fraction(row["load"])
+        loads[row["link"], row["from"], row["to"]] += read_fraction(row["load"])
     held = {name: getattr(case, name) for name in ("down", "drop", "circuits")}
     left = _open_and_physical(
         case.model, {**held, "drained": case.drained}, q, case.rate_unit

@@ -7,6 +7,8 @@ from fractions import Fraction
 from json import dumps
 from typing import Any
 
+from netlab_model import read_fraction
+
 from ._time_work import element_name
 
 Object = dict[str, Any]
@@ -66,7 +68,7 @@ def failure_spans(
         if kind not in ("outage_start", "outage_end", "failed", "repaired"):
             continue
         key = dumps([event["element"], event.get("cause")], sort_keys=True)
-        at = Fraction(event["instant"])
+        at = read_fraction(event["instant"])
         if kind in ("outage_end", "repaired"):
             if (place := active.pop(key, None)) is not None:
                 found[place] = (*found[place][:2], at)
@@ -97,7 +99,7 @@ def time_causes(row: Object) -> tuple[Object, ...]:
             causes.append(event["cause"]["cause"])
         elif event["kind"] == "failed":
             # The causes at the start of the run also have an event, at time 0.
-            if not Fraction(event["instant"]) and (
+            if not read_fraction(event["instant"]) and (
                 (event.get("cause"), event["element"]) in known
             ):
                 continue

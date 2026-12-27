@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from fractions import Fraction
+
+from netlab_model import read_fraction
 
 from ._view_summary import _in_order
 from .views import _is_long, _time_text, _unit_text
@@ -15,13 +16,17 @@ def _show(value) -> str:
 
 def _quantities(*values) -> list[str]:
     """Write amounts of one unit that a reader compares."""
-    amounts = [Fraction(value["exact"]) for value in values if value is not None]
+    amounts = [read_fraction(value["exact"]) for value in values if value is not None]
     texts = iter(_in_order(amounts, 9))
 
     def text(value) -> str:
         if value is None:
             return "unavailable"
-        amount, written, unit = Fraction(value["exact"]), next(texts), value["unit"]
+        amount, written, unit = (
+            read_fraction(value["exact"]),
+            next(texts),
+            value["unit"],
+        )
         if isinstance(unit, list):
             unit = _unit_text(tuple(unit))
         if unit in ("s", "ms") and _is_long(abs(amount), unit):
@@ -61,7 +66,9 @@ def _readings(metrics):
         if delta is None:
             result = f"no delta, {item['reason']}"
         else:
-            result = ("+" if Fraction(delta["exact"]) > 0 else "") + _quantity(delta)
+            result = ("+" if read_fraction(delta["exact"]) > 0 else "") + _quantity(
+                delta
+            )
         basis = f" relative to {item['basis']}" if "basis" in item else ""
         yield f"{name}{basis}  {values} ({result})"
 
@@ -159,7 +166,7 @@ def _context(answer):
 
 def _magnitude(item):
     delta = item.get("delta")
-    return abs(Fraction(delta["exact"])) if delta else -1
+    return abs(read_fraction(delta["exact"])) if delta else -1
 
 
 def _case_summary(case):

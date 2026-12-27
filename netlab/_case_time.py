@@ -10,6 +10,8 @@ from itertools import groupby, islice
 from re import fullmatch
 from typing import TYPE_CHECKING, NamedTuple, cast
 
+from netlab_model import model_number, read_fraction
+
 from ._time_work import member_key
 from ._view_moment import steps
 from .results import TimeRun, _facts
@@ -115,7 +117,7 @@ def _instant(value: object, field: str, unit: str | None, *, decimal: bool) -> F
         match = fullmatch(rf"({number}) (s|ms)", value)
         if match and match[2] == unit:
             try:
-                amount = Fraction(match[1])
+                amount = read_fraction(match[1])
             except ZeroDivisionError:
                 pass
             else:
@@ -663,7 +665,7 @@ def _search(
                     )
                     _check(
                         isinstance(scale, (int, float, Fraction))
-                        and Fraction(str(scale)) == candidate_request.scale
+                        and model_number(scale) == candidate_request.scale
                         and set(demands) == offered.keys(),
                         "different_conditions",
                     )
@@ -796,7 +798,7 @@ def static_case(
             return (
                 outcome.name,
                 offset,
-                (Fraction(first["exact"]), Fraction(last["exact"])),
+                (read_fraction(first["exact"]), read_fraction(last["exact"])),
             )
     return None
 

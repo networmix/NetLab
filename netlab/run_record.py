@@ -16,6 +16,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, TypedDict
 
+from netlab_model import fraction_text, read_fraction
+
 from .artifacts import fingerprint
 
 if TYPE_CHECKING:
@@ -159,7 +161,7 @@ def priced_totals(totals: object) -> dict[str, Fraction]:
     for field in ("capex", "power"):
         value = totals[field]
         amount = _exact(value) if type(value) is str else None
-        if amount is None or amount < 0 or str(amount) != value:
+        if amount is None or amount < 0 or fraction_text(amount) != value:
             raise ValueError(
                 f"provenance.equipment_totals.{field} is not an exact "
                 f"nonnegative number: {value!r}"
@@ -199,7 +201,7 @@ def _study_seeds(question: dict, answer: dict) -> bool:
 def _exact(value: str) -> Fraction | None:
     """Read the exact amount written as a string in the record."""
     try:
-        return Fraction(value)
+        return read_fraction(value)
     except (ValueError, ZeroDivisionError):
         return None
 
@@ -317,8 +319,8 @@ def _time_runs(observation: dict):
 def _complete_time_window(row: dict) -> bool:
     run = row["run"]
     return run["status"] in {"converged", "deadline_exceeded"} and tuple(
-        map(Fraction, run["covered"])
-    ) == (0, Fraction(run["horizon"]))
+        map(read_fraction, run["covered"])
+    ) == (0, read_fraction(run["horizon"]))
 
 
 def _time_captures(observation: dict) -> list[dict]:
@@ -635,7 +637,7 @@ def _check_time_answer(
         raise _invalid(question, "provenance.time_metrics_version")
     derived = [
         {
-            field: str(value) if isinstance(value, Fraction) else value
+            field: fraction_text(value) if isinstance(value, Fraction) else value
             for field, value in vars(_study_metrics(study)).items()
         }
         for study in answer["result"]["studies"]
@@ -648,13 +650,15 @@ def _check_time_answer(
             question, "observation.time_metrics", "does not match the answer"
         )
     offsets = (
-        [] if time_outputs is None else [Fraction(at) for at in time_outputs.tables_at]
+        []
+        if time_outputs is None
+        else [read_fraction(at) for at in time_outputs.tables_at]
     )
     delivery = time_outputs is not None and time_outputs.delivery
     complete = True
     for _, row in _time_runs(observation):
         for field, value in timing.items():
-            if Fraction(row["run"][field]) != value:
+            if read_fraction(row["run"][field]) != value:
                 raise _invalid(
                     question,
                     f"observation.document run.{field}",
@@ -694,7 +698,7 @@ def _check_time_answer(
                 "does not match settings.time_outputs or baseline status",
             )
         if ("tables_at" in row) != bool(offsets) or [
-            Fraction(at["instant"]) for at in row.get("tables_at", ())
+            read_fraction(at["instant"]) for at in row.get("tables_at", ())
         ] != offsets:
             raise _invalid(
                 question,
@@ -1403,13 +1407,13 @@ def _check_answers(
             factor = (
                 literal(name)
                 if own is None
-                else Fraction(prior[own]["result"]["scale"])
+                else read_fraction(prior[own]["result"]["scale"])
             )
             if producer is not None:
                 forwarded_factor = (
                     literal(producer)
                     if producer_scale is None
-                    else Fraction(prior[producer_scale]["result"]["scale"])
+                    else read_fraction(prior[producer_scale]["result"]["scale"])
                 )
                 if forwarded_factor != factor:
                     raise _invalid(
@@ -1483,7 +1487,7 @@ def _check_answers(
                             "observation.document result.kind",
                             f"expected {expected_kind!r}",
                         )
-                    if not replay and Fraction(result["scale"]) != factor:
+                    if not replay and read_fraction(result["scale"]) != factor:
                         raise _invalid(
                             question,
                             "observation.document result.scale",
@@ -1523,8 +1527,10 @@ def _check_answers(
                     f"must be {units.rate!r}",
                 )
             # A producer's scale contributes its factor, not its automatic quantum.
-            expected_q = units.resolution if own is None else Fraction(prior[own]["q"])
-            if expected_q != "auto" and Fraction(answer["q"]) != expected_q:
+            expected_q = (
+                units.resolution if own is None else read_fraction(prior[own]["q"])
+            )
+            if expected_q != "auto" and read_fraction(answer["q"]) != expected_q:
                 raise _invalid(
                     question,
                     "observation.document q",
