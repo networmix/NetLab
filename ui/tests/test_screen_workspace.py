@@ -188,7 +188,12 @@ def test_refused_record_csv_explains_the_missing_result_in_http_and_cli(
         service = SimpleNamespace(
             workspace=workspace, assets={}, authority=HOST, origin=ORIGIN, token=TOKEN
         )
-        options = {"table": "cases", "selection": {}, "format": "csv"}
+        options = {
+            "table": "cases",
+            "selection": {},
+            "format": "csv",
+            "include_axes": True,
+        }
         status, headers, exported = post(
             service,
             "/api/v1/screens/table",
