@@ -2,12 +2,15 @@
 
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
+from csv import DictReader
 from dataclasses import replace
 from hashlib import sha256
 from json import dumps, loads
 from pathlib import Path
 from shutil import copyfile
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -29,6 +32,7 @@ from netlab_ui._project_files import ProjectFiles, digest
 from netlab_ui.workspace import WorkspaceError, open_workspace
 from tests.test_screen_request import WRONG
 from tests.test_screen_views import STATIC, publish_study
+from ui.tests.test_server import HOST, ORIGIN, TOKEN, post
 from ui.tests.test_workspace import _finished
 
 
@@ -85,6 +89,122 @@ def test_mixed_opened_records_refuse_all_screens_before_loading_summaries(tmp_pa
             ) as error:
                 screen(body)
             assert (error.value.status, error.value.code) == (409, "mixed_records")
+    finally:
+        workspace.close()
+
+
+def test_tables_for_one_record_use_only_that_record_and_match_cli_csv(
+    tmp_path, capsys, monkeypatch
+):
+    doc = yaml.safe_load(STATIC)
+    doc.pop("study")
+    jobs = [
+        ModelJob(
+            name,
+            doc,
+            tmp_path / f"{name}.run.json",
+            workers=1,
+            coordinates={"cap": cap, "place": place},
+        )
+        for name, cap, place in (("first", 10, "west"), ("second", 20, "east"))
+    ]
+    for job in jobs:
+        _publish(job, _run_job(job))
+
+    workspace = open_workspace(tmp_path)
+    release, waiting = Event(), Event()
+    read = workspace._read_screen_row
+
+    def delayed_read(*args):
+        assert release.wait(30)
+        return read(*args)
+
+    def wait_for_record():
+        waiting.set()
+        return False
+
+    monkeypatch.setattr(workspace, "_read_screen_row", delayed_read)
+    try:
+        files = {item["name"]: item["id"] for item in workspace.project_view()["files"]}
+        options = {
+            "table": "cases",
+            "selection": {"question": "placed", "study": "cable"},
+            "filters": [{"key": "kind", "text": "cable"}],
+            "group_by": ["kind", "coordinate:cap", "coordinate:place"],
+        }
+        csv_request = {**options, "format": "csv"}
+        args = tmp_path / "table.json"
+        args.write_text(dumps(csv_request))
+        for job, cap, place in zip(jobs, (10, 20), ("west", "east"), strict=True):
+            record = files[job.output.name]
+            workspace.open_file({"id": record})
+            with ThreadPoolExecutor(1) as pool:
+                cold = pool.submit(
+                    workspace.screen_table,
+                    {**csv_request, "record": record},
+                    abandoned=wait_for_record,
+                )
+                try:
+                    if job is jobs[0]:
+                        assert waiting.wait(15)
+                        assert not cold.done()
+                finally:
+                    release.set()
+                exported = cold.result(40)["csv"]
+            table = workspace.screen_table({**options, "record": record})
+            assert table["progress"] == {"ready": 1, "total": 1, "running": False}
+            (row,) = table["rows"]
+            assert (row["kind"], row["coordinate:cap"], row["coordinate:place"]) == (
+                "cable",
+                cap,
+                place,
+            )
+            (csv_row,) = DictReader(exported.splitlines())
+            assert (csv_row["coordinate:cap"], csv_row["coordinate:place"]) == (
+                str(cap),
+                place,
+            )
+            main(["screens", "table", str(job.output), "--request", str(args)])
+            captured = capsys.readouterr()
+            assert captured.out == exported
+            assert not captured.err
+    finally:
+        workspace.close()
+
+
+def test_refused_record_csv_explains_the_missing_result_in_http_and_cli(
+    tmp_path, capsys
+):
+    doc = yaml.safe_load(STATIC.replace("capacity: 10", "capacity: -1"))
+    doc.pop("study")
+    job = ModelJob("refused", doc, tmp_path / "refused.run.json", workers=1)
+    run = _publish(job, _run_job(job))
+    assert run.status == "refused"
+    reason = run.issues[0]["message"]
+    workspace = open_workspace(tmp_path)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        workspace.open_file({"id": entry["id"]})
+        service = SimpleNamespace(
+            workspace=workspace, assets={}, authority=HOST, origin=ORIGIN, token=TOKEN
+        )
+        options = {"table": "cases", "selection": {}, "format": "csv"}
+        status, headers, exported = post(
+            service,
+            "/api/v1/screens/table",
+            dumps({**options, "record": entry["id"]}).encode(),
+        )
+        assert status == 200
+        assert headers["Content-Disposition"] == (
+            'attachment; filename="cases-partial-record-refused.csv"'
+        )
+        assert len(exported.splitlines()) == 1
+        args = tmp_path / "table.json"
+        args.write_text(dumps(options))
+        main(["screens", "table", str(job.output), "--request", str(args)])
+        captured = capsys.readouterr()
+        assert captured.out.encode() == exported
+        assert captured.err == f"Warning: refused: {reason}\n"
     finally:
         workspace.close()
 

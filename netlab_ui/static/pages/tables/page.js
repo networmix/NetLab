@@ -75,7 +75,7 @@ export function mount(host, app) {
       if (file?.kind === "run") {
         if (await visit(followPlan(state, visit))) return;
         const { job } = await visit.request("/project");
-        if (holds(job, state.record)) target = { job: job.id };
+        target = holds(job, state.record) ? { job: job.id } : { record: file.id, record_revision: file.revision };
       }
       if (!target) {
         const notice = await visit(recordStatus(visit));

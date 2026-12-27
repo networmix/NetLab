@@ -1,5 +1,5 @@
 # Tables {tables}
-Open a study plan and choose Tables in Results. Choose a question and a table, then use a column heading to sort. Group by one or more study axes, or use an axis as the columns of a pivot.
+Open a run record or study plan and choose Tables in Results. Choose a question and a table, then use a column heading to sort. Group by a dimension, or use one as the columns of a pivot. A run record shows its saved coordinates. Open the plan to compare variants.
 
 Filter a column by text or by an operator and a value, for example `>= 23`, `= 7` or `< 15%`. A coordinate can also be matched by its typed value. Use `="7"` for the text 7 and `=7` for the number.
 

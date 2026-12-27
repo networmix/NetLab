@@ -588,8 +588,14 @@ def _screen(operation: str, values: tuple) -> dict:
                     unavailable=unavailable,
                 )
             return variants_view(study, **request)
-        view = table_view(study, load=load, loads=loads, **request)
-        return {"csv": view} if isinstance(view, str) else view
+        missing: list[dict] = []
+        view = table_view(study, load=load, loads=loads, csv_missing=missing, **request)
+        if isinstance(view, str):
+            return {
+                "csv": view,
+                "csv_reasons": sorted({item["reason"] for item in missing}),
+            }
+        return view
     except ScreenRecordConflict as error:
         raise WorkspaceError(str(error), code="mixed_records", status=409) from error
     except ScreenConflict as error:
