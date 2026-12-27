@@ -271,6 +271,7 @@ export function mount(host, app) {
     if (visit !== shownBy) return;
     if (files.length < 2 || !files.some(one => one.name === record)) { earlier.replaceChildren(); return; }
     const list = select(files.map(one => [one.name, `${text.time(one.changed)} · ${one.kind === "plan" ? text.study : text.ended[one.status]}`]), record);
+    list.setAttribute("aria-label", text.run);
     list.addEventListener("change", () => app.open("results", { record: list.value }));
     earlier.replaceChildren(element("label", {}, tip(element("span", {}, text.run), text.earlier), list));
   }
@@ -281,13 +282,15 @@ export function mount(host, app) {
     if (state.revision !== asked) host.replaceChildren();
     asked = state.revision;
     const file = visit.record;
-    // The newest results of the open model. A study that is still computed shows its rows.
-    if (!record && state.file && !(app.running && isStudy(app.files.project.job))) {
-      const { files: [newest] } = await visit.request("/results", { model: state.file });
+    // The newest results of the open model, also when the address is from before it was opened. A study that is still
+    // computed shows its rows.
+    const model = state.file ?? app.draft.file;
+    if (!record && model && !(app.running && isStudy(app.files.project.job))) {
+      const { files: [newest] } = await visit.request("/results", { model });
       if (newest) { app.move({ file: null, record: newest.name }, { replace: true }); return; }
     }
     // Without an open model or a run of this session, all that the folder has.
-    if (!record && !state.file && !app.files.project.rows.length) {
+    if (!record && !model && !app.files.project.rows.length) {
       const { files } = await visit.request("/results", { model: null });
       host.replaceChildren(saved(files));
       return;

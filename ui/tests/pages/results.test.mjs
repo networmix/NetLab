@@ -535,7 +535,7 @@ const lost = (address, share) => ({ case: 1, causes: [{ kind: "link", address, e
 /** The page of results after `answer`, the view of a record. `files` are the results of its model. */
 async function results(answer, { state = {}, files = [], running = false } = {}) {
   const host = new Node("section"), moves = [], asked = [], opened = [];
-  const app = { href: (page, to = {}) => writeAddress(page, to), state: { record: "a.run.json", ...state }, running, files: { project: { rows: [], job: null } },
+  const app = { href: (page, to = {}) => writeAddress(page, to), state: { record: "a.run.json", ...state }, running, draft: { file: null }, files: { project: { rows: [], job: null } },
     move: (...change) => moves.push(change), open: (...to) => opened.push(to), say() {} };
   const visit = async work => work;
   Object.assign(visit, { signal: new AbortController().signal, record: app.state.record ? { id: "a", kind: "run" } : undefined,
