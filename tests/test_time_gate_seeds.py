@@ -34,6 +34,18 @@ UPGRADE = MODELS / "gated_upgrade.yaml"
 DRAWN = MODELS / "drawn_time.yaml"
 
 
+def _examples(text, language):
+    """The blocks of a page in one language, each with the output shown after it."""
+    blocks = re.findall(r"```(\w+)\n(.*?)```", text, re.DOTALL)
+    return [
+        (code, output if shown == "text" else None)
+        for (written, code), (shown, output) in zip(
+            blocks, [*blocks[1:], ("", "")], strict=True
+        )
+        if written == language
+    ]
+
+
 @pytest.fixture
 def documented_time_run(tmp_path):
     root = Path(__file__).resolve().parents[1]
@@ -50,12 +62,11 @@ def documented_time_run(tmp_path):
     }
 
     def run(example):
-        examples = re.findall(r"```bash\n(.*?)```", text, re.DOTALL)
         return subprocess.run(
             ["bash", "-eu"],
             cwd=tmp_path,
             env=env,
-            input=examples[example],
+            input=_examples(text, "bash")[example][0],
             capture_output=True,
             text=True,
             timeout=60,
@@ -68,14 +79,14 @@ def test_documented_outage(tmp_path, documented_time_run):
     text, example, out = documented_time_run
     result = example(0)
     assert result.returncode == 0, result.stderr
-    assert result.stdout == re.findall(r"```text\n(.*?)```", text, re.DOTALL)[0]
+    assert result.stdout == _examples(text, "bash")[0][1]
     record = json.loads((out / "timed_outage.run.json").read_text())
     assert record["questions"][0]["observation"]["time_metrics"] == [
         {"worst_loss": 4, "weighted_loss": "4", "largest_convergence": 3}
     ]
-    block, loads, waits, _ = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
-    for name, source in (("outage", block), ("loads", loads), ("waits", waits)):
-        script = tmp_path / f"{name}.py"
+    # The last script of the page needs a file of its own: see test_tunnels.py.
+    for index, (source, output) in enumerate(_examples(text, "python")[:-1]):
+        script = tmp_path / f"example_{index}.py"
         script.write_text(source, encoding="utf-8")
         result = subprocess.run(
             [sys.executable, "-B", str(script)],
@@ -85,8 +96,7 @@ def test_documented_outage(tmp_path, documented_time_run):
             timeout=60,
         )
         assert result.returncode == 0, result.stderr
-    # The last script prints the waits of one task as the page shows them.
-    assert result.stdout == re.findall(r"```text\n(.*?)```", text, re.DOTALL)[3]
+        assert output is None or result.stdout == output
     result = subprocess.run(
         [
             sys.executable,
@@ -620,12 +630,12 @@ def test_unbound_gate_stops_with_its_model_reason_and_keeps_coverage(tmp_path):
     assert issue["window"]["horizon"]["exact"] == "200/1"
 
 
-@pytest.mark.parametrize(("command", "output"), [(1, 1), (3, 2), (4, 4), (6, 5)])
-def test_documented_answers(documented_time_run, command, output):
+@pytest.mark.parametrize("command", [1, 3, 4, 6])
+def test_documented_answers(documented_time_run, command):
     text, example, _ = documented_time_run
     result = example(command)
     assert result.returncode == 0, result.stderr
-    assert result.stdout == re.findall(r"```text\n(.*?)```", text, re.DOTALL)[output]
+    assert result.stdout == _examples(text, "bash")[command][1]
 
 
 def test_gated_cli_writes_the_same_e10_as_python(tmp_path, documented_time_run):

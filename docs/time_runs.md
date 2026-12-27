@@ -29,55 +29,6 @@ question needs a fixed rate quantum, which this model sets with `units.resolutio
 unit of time is that of the model. If it were the millisecond, the same numbers would
 mean 4 Mb and 3 ms.
 
-## Follow a static failure over time
-
-`netlab.failure_over_time(model, question, causes, *, horizon=None)` prepares
-a `loss_over_time` question from a placement question and one simultaneous
-set of `Case.causes`. If a case represents distinct sets of causes, choose one
-entry of `Case.cause_weights`. The chosen failures start at time zero and
-last through the run. The question copies the placement's demand selection,
-including any wildcard. It offers those demands at constant rates.
-
-The proposal names the question and says whether it already exists. For a new
-question, it proposes a failure and a question. If a routing domain needs an
-unwritten `spf_delay`, fill in the blank field before saving. Its change has
-`after=None` and its timing fact has `required=True`. Each change uses `kind`
-for the YAML section, `address` for the element, optional `field` for a field,
-and `after` for the value. In a grouped section, each group along the address
-contains another section of the same kind.
-
-Call `netlab.check_failure_over_time(model, proposal)` to check a proposal
-in NetLab-Sim before saving an edited model. While a new question has a blank
-`spf_delay`, its check is provisional and uses zero. After filling in the delay
-in the draft, prepare and check the proposal again, then save the checked edits
-and run the named question. An existing matching question opens with its own
-timings and marks any required blank `spf_delay`. The check refuses that question
-until the delay is filled in.
-
-The proposal lists the timing facts in the model's time unit, including
-router defaults and the selected horizon. Change timers in the model YAML.
-For a new question, the default horizon allows twice the estimated routing,
-forwarding, controller and propagation time, plus the time forwarding must
-stay quiet. The BGP allowance includes a decision at each possible AS hop.
-For Open/R it uses the failure's port reporting and route recalculation
-timers, including the route withdrawal delay if the cut splits the network.
-The horizon is rounded up to a whole unit with a one-second minimum.
-An existing matching question keeps its own horizon unless you request a
-different one. A run that reaches the horizon without settling reports
-`deadline_exceeded`.
-
-The placement needs constant, undrawn demand with unit scale. Replayed
-forwarding, maintenance, snapshots taken at a selected time and a chosen demand with
-`exclude` are refused with the rule `no-time-question`, because no time that the model
-could state helps. So is forwarding that a time question cannot have, such as
-`headroom` or `centralized_te` outside a mesh, and a failure domain with the effect
-`drop`. `netlab_model.time_question_refusal` gives the reason without building a time
-question. If several sets of causes leave the same network, **Simulate** in Case takes the
-likeliest one that a time question can follow, and the dialog names it. Other refusals name what to change, such as a missing `detection_time`.
-A link can go down in both directions. A one-way link effect can drop traffic.
-The [routing limits of NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/docs/reference.md#supported-routing)
-apply to the generated question.
-
 ## Run a time question
 
 `--question` can be repeated, and without it NetLab runs every question of the model. To
@@ -186,57 +137,124 @@ why it is missing. The instants are in the time unit of the model and can be int
 finite floats or fractions, and `Fraction(1, 10)` is exactly a tenth. To save these
 readings in a record, pass the same selection as `ModelJob.time_outputs`.
 
-With `TimeSelection(recovery=True, delivery=True, loads=True)`, each
-`TimeRun` can show how routing recovered. `recovery.table("A", at)` gives
-the installed routes at node A, including changes at `at`. Without an
-instant it gives the initial routes. A route with protocol `local` delivers
-at its own node. It can be absent while the node rebuilds after a restart.
-A mesh table also records whether the node can decapsulate arriving tunnels.
-It keeps the weights of the selected tunnels and the share that has no LSP.
-The node's own route lists the links with an installed adjacency SID, so a
-tunnel walk can stop where the next segment is unavailable.
-`traffic` gives the total offered, delivered, excused and lost rates in each
-interval.
+With `TimeSelection(recovery=True, delivery=True, loads=True)` a run also shows how
+routing recovered:
 
-`recovery.walk(leaf, at)` takes one of `TimeRun.leaves` and traces the
-installed forwarding at that instant. Each result gives the nodes, links and
-exact share of the forwarding split and says whether the path delivers, lacks
-a route, hits an unusable direction or loops. The shares describe the routes
-and LSP groups. Measured delivery depends on the traffic and is in `delivery`.
-Published static cases and time runs have a `ref` that `Run.case(ref)` resolves
-within that record revision.
+- `recovery.table("A", at)` has the routes that are installed at node A at an instant,
+  including the changes of that instant, and without `at` the initial ones. A route with
+  the protocol `local` delivers at the node itself. It can be absent while the node
+  rebuilds after a restart. The table of a mesh also says whether the node can
+  decapsulate arriving tunnels, and has the weights of the tunnels and the share without
+  an LSP. The route of the node to itself lists the links with an installed adjacency
+  SID, without which a tunnel cannot take its next segment.
+- `recovery.walk(leaf, at)` follows one of `TimeRun.leaves` through these tables. Each
+  path has its nodes, its links and its exact share of the split, and says whether it
+  delivers, lacks a route, meets a direction that is down or loops. The shares are those
+  of the routes and LSP groups. How much traffic really arrived is in `delivery`.
+- `traffic` has the offered, delivered, excused and lost rates of all demands together
+  in each interval.
+- `convergence_periods` divides the run into half-open intervals, each with the events
+  that started it and the loss before and after forwarding settled. A change at the
+  right end belongs to the period of its cause. The losses of all periods add up to
+  `TimeRun.lost` and need the delivery. With recorded loads, `peak` has the most
+  utilized direction with its load, capacity and instant.
 
-`convergence_periods` gives the event indices and loss volumes before and
-after forwarding settled in each half-open interval. A change at the right
-boundary can finish the preceding period when its cause belongs there. The
-volumes over both parts of all periods add up to `TimeRun.lost`. Volumes
-require the delivery series. With link loads captured, `peak` gives the
-most utilized selected direction and its load, capacity and instant.
+A static case or time run of a saved record has a `ref`, and `Run.case(ref)` finds it
+again in the same version of the record.
 
 If you have an answers document of NetLab-Model and no record,
 `netlab.metrics.time.time_metrics(document)` checks it and gives the three numbers for
 each time study.
 
+## Follow a static failure over time
+
+A placement gives the loss after all routers have adapted to a failure.
+`failure_over_time` turns one failure of a placement into a `loss_over_time` question,
+so that you also see what is lost until then. **Simulate** in the workspace does the
+same.
+
+The model has to say how long the routers take. This example cuts link `bd`, over which
+half of 10 Gb/s flows. A router notices the cut after 1 s, computes new routes 2 s later
+and installs them within another second:
+
+```python
+from netlab_model import build_model, model_document, read_model
+
+from netlab import check_failure_over_time, failure_over_time, run
+
+if __name__ == "__main__":
+    document = model_document(read_model("tests/data/models/placement_diamond.yaml"))
+    document["rules"].append(
+        {"nodes": "**", "set": {"detection_time": 1, "fib_update_time": 1}}
+    )
+    document["domains"]["net"]["spf_delay"] = 2
+    model = build_model(document)
+
+    _, cut = run(model, names="/cut")["cut"].cases
+    proposal = failure_over_time(model, "cut", cut.causes)
+    check_failure_over_time(model, proposal)
+    for change in proposal.changes:
+        print(change.kind, change.address, change.after)
+        document[change.kind][change.address] = change.after
+    result = run(build_model(document), names=proposal.question)
+    (study,) = result[proposal.question].time_studies
+    print(study.worst_loss.amount, study.largest_convergence.amount)
+```
+
+```text
+failures cut-case {'modes': [{'weight': 1, 'failures': [{'links': 'bd', 'effect': 'down'}]}]}
+questions cut-over-time {'type': 'loss_over_time', 'demands': 'd', 'failures': 'cut-case', 'horizon': 8}
+20 4
+```
+
+Forwarding is stable after 4 s, and until then 5 Gb/s are lost, 20 Gb in all.
+
+The third argument is the set of failures that happen together, as `Case.causes` has it.
+If several sets leave the same network, choose one entry of `Case.cause_weights`. The
+failures start at time zero and last through the run. The question copies the demand
+selection of the placement, with its wildcards, and offers these demands at constant
+rates.
+
+The answer is a `TimeQuestion`:
+
+- `question` is the name of the question, and `exists` says whether the model already
+  has it. An existing question keeps its own times and horizon, unless you pass another
+  `horizon`.
+- `changes` has what to add to the model. `kind` is the section of the YAML, `address`
+  the element, `field` a single field of it if there is one, and `after` the value. In a
+  grouped section, each group along the address contains another section of the same
+  kind.
+- `times` lists every time that the simulation uses, in the unit of the model, with the
+  defaults of the routers and the horizon. `stated` says whether the model states it.
+
+Without a stated `horizon`, a new question runs for twice the time that detection,
+routing, installation, controller and propagation are estimated to take, plus the time
+for which forwarding must stay quiet. It is rounded up to a whole unit and is at least
+one second. With BGP the estimate allows a decision at each AS hop, and with Open/R it
+includes the timers for reporting a port and for withdrawing a route if the cut splits
+the network. A run that reaches its horizon before forwarding settles has the status
+`deadline_exceeded`.
+
+If a routing domain needs an `spf_delay` that the model does not state, the proposal has
+a change with `after=None`, and its entry in `times` has `required=True`. State the
+delay, then prepare and check the proposal again. Until then `check_failure_over_time`
+checks a new question with a delay of zero and refuses an existing one.
+
+`check_failure_over_time(model, proposal)` lets NetLab-Sim check the question before you save
+the model. The [routing that NetLab-Sim
+supports](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/docs/reference.md#supported-routing)
+limits these questions like any other.
+
+Some placements cannot be followed over time, whatever times the model states. They are
+refused with the rule `no-time-question`: a placement with `scale`, `at`, `maintenance`
+or replayed `forwarding`, demand that is drawn or changes with time, a chosen demand
+with `exclude`, routing such as `headroom` or `centralized_te` outside a mesh, and a
+failure of a domain with the effect `drop`. A link can go down only in both directions,
+while `drop` can act on one. `netlab_model.time_question_refusal` gives the reason
+without preparing a question. Every other refusal names what to change, such as a
+missing `detection_time`.
+
 ## See where traffic was lost
-
-`netlab.losses(timed, by="failure", within=(1, 5))` summarizes a `TimeRun`
-with recorded delivery. The window includes its start and excludes its end,
-in the run's time unit. The result gives volumes and durations, and
-`unanswered` counts any time without delivery coverage. Each participating
-failure receives the full loss for its intervals. During reconvergence, an
-earlier failure participates if traffic was already lost immediately before
-the period started. That check uses the whole network, including traffic
-excluded by `where`. After convergence, every active failure participates.
-For time runs, `no_failure` means nothing was down at that moment and no
-failure participates in recovery. Loss during an unattributed BGP decision
-that changes a route counts toward `unknown`. A finished outage can still
-receive a loss while routes are rebuilding.
-
-Use `by="period"` with recorded recovery to group by convergence period.
-The `worst` interval of a row is the first period with its largest loss
-volume, clipped to `within`. A run with delivery but without recovery can
-still report measured volumes, with unknown failure participation when the
-record cannot establish when recovery settled.
 
 Add `--loads` to record the delivery of every demand and the traffic of every link over
 time. The command then also prints the greatest losses of the run that the line
@@ -283,6 +301,26 @@ In Python, `loads.loss` has the same rows with their `intervals`. An empty tuple
 that nothing was lost, and `None` that the places are unknown, which the record writes
 as `"loss": null`. If `loads` names a few links, the `out` and `in` rows cover only
 those, so their sum can be less than `run.lost`.
+
+### Divide the loss among failures
+
+`netlab.losses(run, by="failure", within=(1, 5))` divides the loss of a `TimeRun` with
+recorded delivery. `within` limits it to a window that includes its start and not its
+end, in the time unit of the run. The result has volumes and durations, and `unanswered`
+is the time for which no delivery is recorded.
+
+Every failure that takes part in a loss has the whole of it. After forwarding has
+settled, these are all failures that are active. Before that, an earlier failure takes
+part if traffic was already lost immediately before the period began, and a finished
+outage can take part while routes are still being rebuilt. This is judged by the whole
+network, also by traffic that `where` leaves out. `no_failure` has the loss for which
+nothing was down and no failure is recovering. `unknown` has the loss that the record
+cannot attribute, for example while a BGP decision without a known cause changes a
+route.
+
+`by="period"` groups by the periods of convergence and needs `recovery`. `worst` of a
+row is the first period with its largest loss, cut to `within`. Without `recovery` the
+volumes are still exact, but the failures that take part can be unknown.
 
 ## Read the traffic on a link over time
 
@@ -455,11 +493,10 @@ windows 5400 86400
 
 ### Follow work on the Run screen
 
-The [Run screen](../ui/README.md#follow-a-failure-over-time) lists maintenance for the
-whole run. Read the work table for the affected elements, their status, their phases
-and what each task waited for. The loss graph above it selects an interval of traffic
-and events. For the gate's forecast of loss, utilization or delay, read the gate's
-recorded readings.
+The [Run screen](../ui/README.md#follow-a-failure-over-time) lists the maintenance of
+the whole run: the elements of each task, its status and phases, and what it waited for.
+Choose an interval in the graph of the loss to see its traffic and events. What a gate
+forecast for the loss, the utilization or the delay is in its recorded readings.
 
 ## Ask whether the work ends in time
 

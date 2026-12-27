@@ -6,9 +6,14 @@
 | `run_jobs` | Run many rows in worker processes and save a record for each |
 | `read_run` | Open a saved record |
 | `preview` | Check the inputs and build the model without solving it |
+| `warnings` | List [quantities of a model that look like a slip](#check-quantities) |
+| `cable_routes` | Suggest [ways over laid cables](#find-a-way-over-laid-cables) between two places |
 | `losses` | Divide the lost traffic [among failures and traffic](#divide-the-loss-among-failures-and-traffic) |
+| `failure_over_time` | Follow [one failure of a placement over time](time_runs.md#follow-a-static-failure-over-time) |
 | `measure`, `compare` | Read and compare the rows of a [study](studies.md) |
-| `diff` | Compare the results in two directories |
+| `read_study` | Open a saved study, also [an incomplete one](study_plan.md#open-an-incomplete-study) |
+| `study_changes` | Compare a saved row with [the current file of its study](#read-one-study-file) |
+| `diff` | [Compare the results in two directories](#compare-two-result-directories) |
 
 `netlab.views` turns results into plain data for a program or a screen. The examples
 need the NetLab source tree with the [development environment](development.md) active.
@@ -116,26 +121,6 @@ and the healthy reference is the network at the mean demand.
 
 ### Link a case to the physical network
 
-`cable_routes(model, source, destination, limit=4)` suggests routes between physical
-place addresses. Each `CableRoute` has the ordered `cables` and intermediate places
-(`through`). The length uses the model's length unit. When a cable has no stated
-length, the function uses the great-circle distance if both ends have coordinates
-and lists the cable in `estimated`. If a cable has neither form of evidence,
-`unknown` lists it and the route length is `None`.
-
-The function sorts by the number of unknown lengths, the number of estimates, then
-length. It searches for the best route and for the best route that avoids each of
-its cables in turn. For each returned route, `shared[i]` lists cables that also occur
-in route `i`. The entry for the route itself is empty.
-
-For JSON, `netlab.views.cable_routes_view(model, source=..., destination=...)`
-returns the same paths in `routes`, with `exact`, `approx` and `unit` for each
-known length. `straight_length` gives a great-circle length in the model's unit
-when both places have a point on the map. The suggestion has four significant
-digits. It is `None` when a place has no single point. The local workspace accepts
-the same endpoints and the draft's source revision, text, inputs and optional row
-at `POST /api/v1/preview/routes`.
-
 `topology(model, case=case)` shows how a case affects the physical network. For the
 [shared-duct example](../README.md#run-and-build-models-from-the-command-line), take the
 cut with `cut = read_run("records/shared.run.json")["duct-cut"].cases[1]` and call
@@ -144,16 +129,34 @@ cut with `cut = read_run("records/shared.run.json")["duct-cut"].cases[1]` and ca
 `wires_over("duct")` then follows the segments of the routes and returns the two wires
 over the duct, in the order of the model. The ID of a wire has the address of the link
 and both of its ends, so parallel wires are distinct. The method describes the structure
-and not the failure. `wires_partly_over("duct")` selects those with circuits
-that bypass the duct. `carried_capacity("duct")` sums the symmetric rated capacities
-of the wires carried entirely by the duct, counting each wire once. It returns
-`None` if there are no wires, a route uses another carrier as well, or the two
-directions have different capacities. What the cut did and why is in `effects`
-and `cut.causes`.
+and not the failure. What the cut did and why is in `effects` and `cut.causes`.
+`wires_partly_over("duct")` selects the wires that have other circuits outside the duct.
+`carried_capacity("duct")` adds up the capacity of the wires over the duct. It is `None`
+if there are none, if one of them also has circuits elsewhere, or if its two directions
+have different capacities.
 
 Rates are in the readings of the case, by demand or by direction of a link. The load of
 a link is the total of all traffic on it, and the route of a single demand cannot be
 recovered from such totals.
+
+### Find a way over laid cables
+
+`cable_routes(model, source, destination, limit=4)` suggests routes between the
+addresses of two physical places. It looks for the best route and then for the best one
+that avoids each cable of the first in turn, so that a second link can take another way.
+
+Each `CableRoute` has its `cables` in order, the places that it passes in `through`, and
+its length in the unit of the model. If a cable has no stated length, the great-circle
+distance between its ends stands in, and the cable is listed in `estimated`. If its ends
+have no coordinates either, it is listed in `unknown` and the length of the route is
+`None`. Routes with the fewest unknown lengths come first, then those with the fewest
+estimates, then the shortest. `shared[i]` lists the cables that a route has in common
+with route `i`.
+
+`netlab.views.cable_routes_view(model, source=..., destination=...)` returns the same as
+data for JSON, with `exact`, `approx` and `unit` for each known length.
+`straight_length` is the great-circle distance between the two places, rounded to four
+digits, or `None` if one of them has no single point on the map.
 
 ### Set execution options
 
@@ -175,12 +178,12 @@ the link and the sender already identify the direction. For a `max_scale` questi
 if no scale fits. A saved search keeps them only for the reference and the worst cases
 unless you ask for more. Check `case.has_loads` before you read them.
 
-`case.open_capacities` has, under the same wire keys, the capacity that the case leaves in
-each direction. This is the number by which `max_utilization` is judged. Circuits that
-work keep their share, rounded down to whole units of `q`, and a direction that failed,
-drops its traffic or is hard-drained has zero. The bound is about the whole placement,
-so add the loads of all scopes before you divide. Every record has these capacities,
-even if it was saved without loads.
+`case.open_capacities` has, under the same wire keys, the capacity that the case leaves
+in each direction. This is the number by which `max_utilization` is judged. Circuits
+that work keep their share, rounded down to whole units of `q`, and a direction that
+failed, drops its traffic or is hard-drained has zero. The bound is about the whole
+placement, so add the loads of all scopes before you divide. Every record has these
+capacities, even if it was saved without loads.
 
 `case.fullest` is the direction with the highest load for its open capacity, with its
 exact `load`, `capacity` and `share`. A direction without capacity that still has a load
@@ -256,10 +259,10 @@ for row in losses(study, by="failure").rows:
 ```
 
 `lost` is the mean loss over the study. A cut of `long` has the probability 3/8 and
-loses 8 Gb/s, which makes 3 Gb/s. If several elements are down together, each of them has
-the whole loss, and `alone` is the part that it has without the others. The rows then add
-up to more than `found.lost`. To take part in a loss is not to have caused it: a failure
-that loses nothing by itself also has the losses of the cases that it shares.
+loses 8 Gb/s, which makes 3 Gb/s. If several elements are down together, each of them
+has the whole loss, and `alone` is the part that it has without the others. The rows
+then add up to more than `found.lost`. To take part in a loss is not to have caused it:
+a failure that loses nothing by itself also has the losses of the cases that it shares.
 
 `by` takes these names:
 
@@ -272,15 +275,14 @@ that loses nothing by itself also has the losses of the cases that it shares.
 | `as` | the AS numbers of these ends, or None for nodes without one |
 
 A demand between groups of nodes with `mode: pairwise` has a flow for each pair, and the
-loss of each is known. If several nodes send into one flow, the answer does not say whose
-traffic was lost. Each of them then has the loss of the flow in `lost` and none of it in
-`alone`.
+loss of each is known. If several nodes send into one flow, the answer does not say
+whose traffic was lost. Each of them then has the loss of the flow in `lost` and none of
+it in `alone`.
 
-`where` keeps the failures and the traffic with the given values. With
-`where={"source": "a", "element": {"link": "ab"}}` only the losses of traffic from `a`
-while `ab` was down count. A value that no case has is refused, and values that never meet
-in one case leave a loss of zero. `beyond=0.01` leaves out the cases that lose 1% of this
-traffic or less.
+`where` keeps the failures and the traffic with the given values. With `where={"source":
+"a", "element": {"link": "ab"}}` only the losses of traffic from `a` while `ab` was down
+count. A value that no case has is refused, and values that never meet in one case leave
+a loss of zero. `beyond=0.01` leaves out the cases that lose 1% of this traffic or less.
 
 Read three more numbers before you rely on the rows. `no_failure` is the loss with
 nothing failed. `unknown` is the loss of cases whose cause is not recorded, as in some
@@ -373,8 +375,8 @@ time run both the writer and the reader compare the horizon, the quiet time and 
 precision with the model. A valid partial time run can be read for the period that it
 covers, but has no reuse key.
 
-A file that `read_run` refuses raises `RecordError`, a `ValueError` whose `issue` has the
-reason as a code in `rule`:
+A file that `read_run` refuses raises `RecordError`, a `ValueError` whose `issue` has
+the reason as a code in `rule`:
 
 | `rule` | The file |
 |---|---|
@@ -424,10 +426,10 @@ after another on the thread that called `run_jobs`. An event has `kind`, `row`, 
 - `started` and `finished` surround each stage, `build` or `solve`, and `finished` has
   its status. A row whose build failed has no `solve`;
 - `published` follows when the record is saved, also for a refused row. Only this event
-  has `content_sha256`, which is the `Run.content_sha256` of the record. If `run_jobs` got
-  a `report`, or the jobs come from a file with a `study`, the event has the settings as
-  `report`, with the questions that the metrics read. If the record cannot be saved, the
-  event does not come;
+  has `content_sha256`, which is the `Run.content_sha256` of the record. If `run_jobs`
+  got a `report`, or the jobs come from a file with a `study`, the event has the
+  settings as `report`, with the questions that the metrics read. If the record cannot
+  be saved, the event does not come;
 - `cancelled` replaces what is still missing when the batch is cancelled.
 
 Events are equal if their first four fields are.
@@ -446,18 +448,6 @@ batch returns as usual.
 
 ## Preview and grant inputs
 
-`netlab.warnings(model)` gives the warnings shown by `netlab check`,
-`netlab run` and the model preview. A saved run exposes them as
-`run.warnings`. Quantity warnings include exact `amount` and `limit`
-strings, the `unit` and the source `place`. A `traffic-exceeds-links`
-warning includes `question` when a declared question selects the demands.
-Pass `include_place=False` to omit the location from the message while retaining the
-structured `place` field.
-For `platform-too-small`,
-NetLab reads a platform's TopoGen `attrs.capacity` in the effective model
-rate unit and compares the installed capacity to the sum of attached wire
-capacities, taking the larger direction of each wire.
-
 `preview(job, inputs=files)` checks a job and returns the finished model. It runs the
 recipe but solves nothing and saves nothing. If the job is refused, it raises
 `InputError`, whose `issues` have the places in the source where they are known.
@@ -470,25 +460,39 @@ is refused. Without `inputs` there is no limit.
 
 `netlab.study_file.recipe_input_names(source_bytes)` lists the file arguments of
 built-in recipe steps, including names resolved from study variables. Resolve the names
-against the recipe's directory to prepare an `inputs` grant or the CLI's `--input` options.
-The call lists declared names without opening their files.
+against the recipe's directory to prepare an `inputs` grant or the CLI's `--input`
+options. The call lists declared names without opening their files.
 
 To check text that is not saved yet, pass `source=draft_bytes`. The bytes stand in for
 the model or the recipe that the job names, and relative paths in them start from its
 directory. The original file and its dependencies still need permission, and if you gave
 a digest for the original, it must match.
 
+### Check quantities
+
+`warnings(model)` lists what NetLab accepts but what looks like a slip. `netlab check`,
+`netlab run` and the workspace show the same warnings, and a saved run has them in
+`run.warnings`. Each has a `code`, a `message` and its `place` in the source. With
+`include_place=False` the message does not repeat the place.
+
+Warnings about quantities also have the exact `amount` and `limit` as text and their
+`unit`. `traffic-exceeds-links` names the `question` if it is a question that selects
+the demands. `platform-too-small` compares the `attrs.capacity` that TopoGen writes for
+a platform with the capacity of the links attached to it, each counted by its larger
+direction.
+
 ### Build a recipe prefix and resume it
 
-Pass `upto` to build through that one-based recipe step, or `upto=0` to check
-the starting model. `reuse` is a directory of completed checkpoints for the
-built-in TopoGen steps. Preview verifies the start, step names and parameters,
-input bytes, package versions and the saved model before resuming the longest
-matching prefix. Editing a step or its file invalidates it and later steps.
+`preview` can build a part of a recipe and keep completed steps. `upto=2` builds through
+the second step, and `upto=0` checks the starting model. `reuse` names a directory in
+which the built-in steps leave their results. A later call takes over every step up to
+the first one that has changed, by its parameters, its files or the versions of the
+packages.
 
-With a cache, an uncached `geography_from_census` step requires an explicit
-`upto` and `build_timeout` of at most 600 seconds. If Census is step 2, the
-explicit build and a later check can use the same directory:
+A map from Census data can take minutes. With `reuse`, a `geography_from_census` step
+that is not in the directory yet is therefore built only if you state `upto` and a
+`build_timeout` of at most 600 seconds. If it is step 2, build it once and check the
+whole recipe later with the same directory:
 
 ```python
 from pathlib import Path
@@ -499,11 +503,11 @@ model_through_census = preview(job, upto=2, reuse=cache, build_timeout=600)
 checked_model = preview(job, reuse=cache, build_timeout=30)
 ```
 
-`on_step` receives a `PreviewStep` in the calling process with its index,
-name and status (`started`, `finished` or `reused`). Set the `threading.Event`
-passed as `cancel` to stop the build with `concurrent.futures.CancelledError`.
-Completed checkpoints survive cancellation or a build timeout. A timeout
-reports the active step when known.
+`on_step` is called in your process with a `PreviewStep`, which has the index, the name
+and the status of a step: `started`, `finished` or `reused`. Set the `threading.Event`
+passed as `cancel` to stop the build with `concurrent.futures.CancelledError`. Steps
+that were completed before a cancellation or a timeout stay in the directory, and a
+timeout names the step that was running, if it is known.
 
 ### Inspect a prepared topology
 
@@ -569,6 +573,34 @@ the form that [`RunExplorer.sites`](#the-network-by-site) gives with `with_map=T
 `ref` and `losses` are `None`, and nothing is down. `preview_sites(model, demand=name,
 opened=refs)` returns the same with the ends of one demand and the inside of the cities
 and sites that you choose.
+
+#### Read a topology for drawing
+
+`topology_view(source)` takes a model, a `Topology` or a static `Case` and returns all
+of its objects and relations without the limits of a frame:
+
+- Each value has its unit, and also the unit that the model states. Its status is
+  `stated` if it is written at the wire, `default` if a rule of the model gives it, and
+  `unknown` if there is none. A direction of a wire has its rated capacity and its
+  propagation delay.
+- A field that can be edited has its place in the source and the number of other objects
+  that take their value from there. If it reads a variable, `values_from` has the
+  definition in `vars` and counts what else reads it.
+- `map_point` is the point at which a physical place is drawn. These are its own
+  coordinates or, if it has none, the spherical center of its members, provided that all
+  of them have coordinates and lie within one kilometre of each other. `map_group_chord`
+  is this distance as a chord of the unit sphere, for a program that groups nodes
+  itself.
+- `domains[].nodes` lists the nodes of each domain.
+
+`within=(west, south, east, north)` selects a part of the map, also across the
+antimeridian if east is less than west. `focus` with the reference of an object selects
+its neighborhood. The view then counts the objects and the members of domains that it
+leaves out.
+
+`preview_topology_view(model)` has the same fields under `topology`, but its frame of a
+large network can defer the delay of a wire. `short_elements(model)` lists the cables
+that are shorter than the distance between their ends, which often shows a wrong unit.
 
 #### Role, tier and geographic location
 
@@ -770,45 +802,15 @@ of the question, from 0, which the other methods take.
 Pass a reference from one of these pages as `focus`. That of a wire has the link and
 both of its ends.
 
-`record_map()` reads the whole saved network for drawing. Its node, wire, place and
-cable rows refer to addresses in `names` by index. A place row ends with the text of
-its `attrs.name`, such as the full name of a city, or `None`. `node_names` and
-`place_names` have a row for each node and place that a named place holds: its address,
-this city and the text that calls it by the city, such as `Atlanta, GA: pop[1]`. A node
-stands at its `location` or that of its parents, and its address decides nothing. The
-text is `None` if two places share the name of the city or if something else would be
-called the same. Use the address then. For a page of links, use
-`record_links(query="DC1", offset=0)`. It gives the link identities, endpoints,
-capacities and display names, with counts for the matching links and the whole
-network.
-
-Pass `list_nodes=True` to `failure_moment()` to include `node_list` with the leaf
-names matching `query` and the total before filtering. This `query` and those of
-`record_links()` and `failure_demands()` find a node by its address, the address of its
-place, the `attrs.name` of its city, also one that two cities share, and its text in
-`record_map()`.
-
 ### List failures and follow one over time
 
-`RunExplorer.record_status()` returns a dictionary with a `notice` key. The value
-is `None` for a completed run whose model has questions. Otherwise the notice
-includes the recorded `status`, any `issues` and the recorded `source` when
-available. `no_questions` marks a completed model with no questions, and `empty`
-marks a record without a model or question outcomes. `failures()` also returns
-this `notice`. When `empty` is true, it returns empty `questions` and `lists`,
-with `list` set to `None`. If an explicitly selected question was refused or
-unanswered, `time_screen(question=...)` returns a `question_notice` with its name,
-status and diagnostic messages. When all timed questions were refused or unanswered,
-`time_screen()` without a question returns the notice for the first timed question
-in the record.
-
 `failures()` lists the failures of a `placement` or `loss_over_time` question with the
-greatest loss first, and says what the other questions answered. `failure()` opens one of
-them and `failure_moment()` shows the network at one time. A run over time joins the case
-of a placement if both questions offer the same by their definitions and the same elements
-fail. The demands, the seed of the draws and the time of the failure must be the same, and
-equal totals are not enough. Every placement that asks the same has the run. One row
-then has the loss `during` and `after` convergence:
+greatest loss first, and says what the other questions answered. `failure()` opens one
+of them and `failure_moment()` shows the network at one time. A run over time joins the
+case of a placement if both questions offer the same by their definitions and the same
+elements fail. The demands, the seed of the draws and the time of the failure must be
+the same, and equal totals are not enough. Every placement that asks the same has the
+run. One row then has the loss `during` and `after` convergence:
 
 ```python
 from pathlib import Path
@@ -843,50 +845,88 @@ if __name__ == "__main__":
     assert "blackhole" in [way["outcome"] for way in view["path"]["ways"]]
 ```
 
-`after` of a joined case is the loss of the placement. `simulated` is the loss at the end
-of the run, which differs if the demand changes with time. A loss that a run answers has
-the `interval` in which it held. `ask` in `failure()` is given only if nobody simulated the
-failure and a question over time can follow it. `failure_over_time()` can still name a time
+`after` of a joined case is the loss of the placement. `simulated` is the loss at the
+end of the run, which differs if the demand changes with time. A loss that a run answers
+has the `interval` in which it held. If nobody simulated the failure and a question over
+time can follow it, `failure()` has `ask`. `failure_over_time()` can still name a time
 that the model has to state first.
 
+What a run did not record is `None` and never taken from another answer. Without
+`delivery`, `row["during"]` and `view["demands"]` are `None` and `row["loss_recorded"]`
+is `False`. It is `None` if nobody simulated the failure.
+
+In `failure()`, `weight` is the number of draws or the chance of the case among all of
+its study, and `same_loss` counts the other failures that lose as much and names the
+`next`. If several failures leave the same network, a row has `cause_sets`, in which
+each set has the places of the `causes` that failed together.
+
+#### One moment of a failure
+
 `at` is `before`, `after` or an exact time of the run such as `1/3`. A static case has
-only the first two. Of a run with several events, the time chooses the event, from its
-start until the next one begins. Paths and FIBs need `recovery`, and the places where
-traffic is lost need `loads`. What was not recorded is `None`, and never taken from
-another answer: without `delivery`, `row["during"]` and `view["demands"]` are `None` and
-`row["loss_recorded"]` is `False`. It is `None` if nobody simulated the failure. A path of a
-demand is known only over time. If a run kept no `loads`, a moment after its convergence
-has `placement_loads`: the `question` with the same failure and, if asked with
-`loads=True`, the `loads` of its placement.
+only the first two. If a run has several events, the time chooses the event, from its
+start until the next one begins. Paths and forwarding tables need `recovery`, and the
+places where traffic is lost need `loads`. The path of a demand is known only over time.
+If a run kept no `loads`, a moment after its convergence has `placement_loads`: the
+`question` with the same failure and, if asked with `loads=True`, the `loads` of its
+placement.
 
 `failure_demands()` finds demands of a failure by words, also those that lose nothing.
-The `leaf` of a row can be given to `failure_moment()`, whose `demands` then have this
-demand as `chosen`. Without a simulation, `loss` of a demand has `lost_path` and
-`lost_capacity`, and `reasons` their sums over all demands. The record splits a loss for a
-whole demand only, so both amounts are `None` where several of its parts lose traffic for
-both reasons. In `failure()`, `weight` is the number of draws or the chance of the case
-among all of its study, and `same_loss` counts the other failures that lose as much and
-names the `next`. `cause_sets` of a row is given if several failures leave the same
-network: each set has the places of the `causes` that failed together.
+Give the `leaf` of a row to `failure_moment()`, and `demands` has this demand as
+`chosen`. `list_nodes=True` adds `node_list` with the nodes that match `query` and the
+number of all nodes. Without a simulation, `loss` of a demand has `lost_path` and
+`lost_capacity`, and `reasons` their sums over all demands. The record splits a loss for
+a whole demand only, so both amounts are `None` if several of its parts lose traffic for
+both reasons.
 
-If a question draws its demand, its cases are draws. `kind` of the list is then `demand`,
-or `demand_and_failure` if some draws also have failures. `draw` of a row has the
-`number`, which is `None` for the mean demand, and the `traffic` against the mean, by the
-factors before the record rounds the demands.
-`demand_factors` in `failure()` has the factor of each drawn demand, those furthest from
-the mean first. `failures(query="draw 7")` finds one draw, and so does its title, such as
-"Draw 7: B – D". A run over time joins only the
-placement case with the same draw. `standing` names the maintenance of a case, or what a
-replayed table has out of service, because neither has `causes`.
+#### Draws of the demand
 
-A `max_scale` question has no failures in this list. `scales` of the question names
-the largest scale of each `study` in which one fits, with the `name` of its failures and
-maintenance. Without `case` and `run`,
-`failure()` opens its network without failures at the largest scale that fits:
-`is_healthy` is true, and `scale` has the `factor`, the `fit` and the `bottleneck`, whose
-corridors also name their wires and say where the traffic goes `from` and `to`.
-`failure_moment()` with `at="before"` gives its loads and demands. The record of a scale
-that does not fit has only totals.
+If a question draws its demand, its cases are draws. `kind` of the list is then
+`demand`, or `demand_and_failure` if some draws also have failures. `draw` of a row has
+the `number`, which is `None` for the mean demand, and the `traffic` against the mean,
+by the factors before the record rounds the demands. `demand_factors` in `failure()` has
+the factor of each drawn demand, those furthest from the mean first.
+`failures(query="draw 7")` finds one draw, and so does its title, such as "Draw 7: B –
+D". A run over time joins only the placement case with the same draw. `standing` names
+the maintenance of a case, or what a replayed table has out of service, because neither
+has `causes`.
+
+#### The network at its largest scale
+
+A `max_scale` question has no failures in this list. `scales` of the question names the
+largest scale of each `study` in which one fits, with the `name` of its failures and
+maintenance. Without `case` and `run`, `failure()` opens its network without failures at
+the largest scale that fits: `is_healthy` is true, and `scale` has the `factor`, the
+`fit` and the `bottleneck`, whose corridors also name their wires and say where the
+traffic goes `from` and `to`. `failure_moment()` with `at="before"` gives its loads and
+demands. The record of a scale that does not fit has only totals.
+
+#### Records without answers and large networks
+
+`record_status()` says in its `notice` why a record has less than you expect, without
+reading the network. It is `None` for a completed run whose model has questions.
+Otherwise it has the recorded `status`, and the `issues` and the `source` if the record
+has them. `no_questions` marks a completed model without questions, and `empty` a record
+without a model or answers. `failures()` has the same `notice`, and for an empty record
+no `questions` and no `lists`. `time_screen(question=...)`, which reads the loss, the
+events and the maintenance of a run over time, has a `question_notice` with the messages
+if the question was refused or has no answer. Without `question` it does so for the
+first question over time if none has an answer.
+
+`record_map()` has the whole network in a compact form for drawing. Its rows of nodes,
+wires, places and cables refer to the addresses in `names` by index. The row of a place
+ends with its `attrs.name`, such as the full name of a city, or `None`. `node_names` and
+`place_names` have a row for each node and place inside such a city: its address, the
+city, and a text that names it by the city, such as `Atlanta, GA: pop[1]`. A node belongs
+to the city of its `location` or of its parents, never to one that its address suggests.
+The text is `None` if two cities share a name or if it would also fit something else. Use
+the address then.
+
+`record_links(query="DC1", offset=0)` pages through the links with their ends and
+capacities, and counts the links that match and all of them.
+
+A `query` of `record_links()`, `failure_demands()` or `failure_moment()` finds a node by its
+address, by the address of its place, by the `attrs.name` of its city, also if two cities
+share it, and by its text in `record_map()`.
 
 ### Read a case
 
@@ -959,12 +999,12 @@ most that one city, or a site outside a city, loses in any case of the run, so t
 drawings of different cases can share a scale.
 
 `with_map=True` adds `map`, which is the same for every case of the run. Its `layout` is
-`plain` if no place states coordinates. Otherwise it is `map`, on a spherical Mercator plane
-in projected km east and south of its center. The scale is true at the equator.
-The `projection` includes the sphere's `radius_km` and the equator's vertical
-coordinate `equator_y`. At vertical coordinate `y`, a local km spans
-`cosh((equator_y - y) / radius_km)` projected km. Latitudes above 85°
-remain distinct. The poles themselves are drawn at finite endpoints.
+`plain` if no place states coordinates. Otherwise it is `map`, on a spherical Mercator
+plane in projected km east and south of its center. The scale is true at the equator.
+The `projection` includes the sphere's `radius_km` and the equator's vertical coordinate
+`equator_y`. At vertical coordinate `y`, a local km spans `cosh((equator_y - y) /
+radius_km)` projected km. Latitudes above 85° remain distinct. The poles themselves are
+drawn at finite endpoints.
 
 The map ends at the sides of the largest gap in longitudes between its places.
 Each route follows great-circle arcs between its waypoints. A route going
@@ -1239,13 +1279,13 @@ all.
 
 The rows cover the directions of the wires in the frame. `direction` is `[link, sender,
 receiver]`, and `wire` the ID of its wire. `capacity` is what the case leaves of the
-`configured` capacity, as in `case.open_capacities`, and `utilization` divides the `amount`
-by it, which `basis: "in_force"` says. A link of 41 Gb/s that loses one of two circuits
-has 20 Gb/s left at a quantum of 1 Gb/s, so 20 Gb/s fill it. If no capacity is left, the
-utilization is `unavailable` with the reason `zero_capacity`. `coverage` counts the
-directions that are shown, received and missing. If the rows do not fit, `continuation`
-names the next page. `facts(..., section="load_directions", scope=scope)` has every
-direction of the model, in its order.
+`configured` capacity, as in `case.open_capacities`, and `utilization` divides the
+`amount` by it, which `basis: "in_force"` says. A link of 41 Gb/s that loses one of two
+circuits has 20 Gb/s left at a quantum of 1 Gb/s, so 20 Gb/s fill it. If no capacity is
+left, the utilization is `unavailable` with the reason `zero_capacity`. `coverage`
+counts the directions that are shown, received and missing. If the rows do not fit,
+`continuation` names the next page. `facts(..., section="load_directions", scope=scope)`
+has every direction of the model, in its order.
 
 A load is the total on a direction and not the route of a demand. The rows of demands in
 a placement also have `lost_capacity` and `lost_path`, which are `inapplicable` for a
@@ -1408,11 +1448,11 @@ or a record in the request has changed.
 ### Build a server on these functions
 
 If one process reads the records and another answers requests, `screen_summary(run)`
-gives JSON data for `ScreenStudy.from_summaries`. It includes the same `notice` as
-`RunExplorer.record_status()`. Its format can change with the version of NetLab. `screen_report` selects the settings of the screens and can add the title of
-a plan and the coordinates of the rows. `screen_snapshot` identifies a study by the
-names of the expected rows, the records that are ready, in the order of the plan, and
-these settings.
+gives JSON data for `ScreenStudy.from_summaries`, with the `notice` of
+`RunExplorer.record_status()`. Its format can change with the version of NetLab.
+`screen_report` selects the settings of the screens and can add the title of a plan and
+the coordinates of the rows. `screen_snapshot` identifies a study by the names of the
+expected rows, the records that are ready, in the order of the plan, and these settings.
 
 `failure_population_view(run, summary)` can be cached and passed to `study_view` through
 its `populations` callback, by the digest of the record. If one process keeps a record
@@ -1435,19 +1475,15 @@ the jobs and `rows` are `None`.
 study](study_file.md#read-the-results), `batch.study` has the plan. The file and the
 inputs of its steps must not change until the rows are saved.
 
-Use `netlab.study_changes(recorded, current)` to compare the row count, axis
-definitions and order, default variables and settings such as `baseline` and
-`outputs` saved with one run against those of a current study. Read the recorded
-row with `read_run` and pass the current `StudyFile`. The result is a
-dictionary of changes, or `None` when the comparison finds no differences in
-those study declarations. The record stores fingerprints for axes and default
-variables, so the result lists which names changed. With an older record and a
-changed source, `definition_unavailable` means the record cannot establish
-whether the row definitions or variables changed.
+After a change of the file, `study_changes(recorded, current)` says how its declarations
+of the study differ from those with which a row was run: the number of rows, the axes
+and their order, the default variables, and settings such as `baseline` and `outputs`.
+It is `None` if nothing differs. The record has only fingerprints of the axes and
+variables, so the answer names those that changed without their old values.
+`definition_unavailable` means that an older record cannot show whether they changed.
 
-Compare the effective network, demands and other model fields separately.
-Preview the current job with the same coordinates to include the model
-produced by its recipe.
+The network and the demands are compared separately, by the models that NetLab builds
+for the same coordinates:
 
 ```python
 from pathlib import Path
@@ -1463,9 +1499,8 @@ matching = next(job for job in current.jobs if job.coordinates == recorded.coord
 print(changes(recorded.model, current.preview(matching)))
 ```
 
-You can pass data from `RunExplorer.recorded_study()` in place of the run.
-You can pass any job of the current study if you already have it. Pass `None`
-for either side when it has no study declaration.
+In place of the run you can pass the data of `RunExplorer.recorded_study()`, in place of
+the file one of its jobs, and `None` for a side that declares no study.
 
 ## Compose recipe steps
 
@@ -1521,33 +1556,3 @@ if __name__ == "__main__":
     delivery = healthy.delivered["d"]
     print(f"{delivery.amount} {delivery.unit}")  # 10 Gb/s
 ```
-
-
-### Read a topology for drawing
-
-Use `netlab.views.topology_view(model)` with a prepared model, a `Topology` or
-a static `Case`. The view gives resolved objects and relations, the effective
-and stated units, and source places for editable fields. Each field lists how
-many other objects share its source. When a value reads `vars`, `values_from`
-gives the definition separately and counts the other visible kinds of objects that
-read the same definition in the model. A wire direction gives its rated capacity
-and propagation delay. The status `stated` identifies a value written on the
-wire, `default` a value obtained through a model rule, and `unknown` a missing
-reading. A node's geographic position gives its origin when known. A physical
-place's `map_point` is the pair of coordinates used to draw it. A place with
-its own coordinates uses those. A place without coordinates uses the spherical
-center of its members if all members are located and every pair is less than
-one kilometre apart. `map_group_chord` gives that distance as a chord on the
-unit sphere for grouping nodes in a drawing.
-Each domain lists its resolved member nodes in `domains[].nodes`. A sliced
-view reports how many members of each domain are outside the view.
-`short_elements(model)` lists the physical elements whose length is less than the
-distance between their ends, which often shows a wrong unit.
-`preview_topology_view(model)` returns the same drawing fields under
-`topology`, alongside preview navigation, groups and locations. A neighborhood
-preview can defer wire delay readings.
-
-Use `within=(west, south, east, north)` for a geographic slice, or `focus` with
-a topology object reference for a neighborhood. The view reports omitted
-object counts. An east boundary west of the west boundary crosses the
-antimeridian.
