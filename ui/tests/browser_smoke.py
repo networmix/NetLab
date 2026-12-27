@@ -2478,7 +2478,7 @@ def check_held_run(
             re.compile(r"[12] of 3 runs finished"), timeout=JOB_WAIT
         )
         expect(page.locator("header [data-action=stop]")).to_be_enabled()
-        expect(page.locator("footer").get_by_role("timer")).to_have_text(
+        expect(page.locator("header").get_by_role("timer")).to_have_text(
             re.compile(r"[1-9]\d* s")
         )
         link(page, "Tables").click()
