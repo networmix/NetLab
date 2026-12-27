@@ -533,6 +533,12 @@ def _runs_of(one: Failure) -> list[tuple[str, int, int]]:
     ]
 
 
+def record_source(run: Run) -> dict:
+    """The file and the row of a study that a record answers."""
+    files = run.input_files
+    return {"path": files[0]["path"] if files else None, "row": run.row}
+
+
 class Failures:
     """All failures of one record, read once and answered in parts of limited size."""
 
@@ -994,7 +1000,7 @@ class Failures:
         )
         apart = self._apart(lists)
         view: dict[str, Any] = {
-            "source": self._source(),
+            "source": record_source(self.run),
             "warnings": [one["message"] for one in self.run.warnings],
             "issues": [
                 issue.get("message") or issue["rule"] for issue in self.run.issues
@@ -1095,7 +1101,7 @@ class Failures:
             "kind": named["kind"],
             "units": {"rate": listed.rate_unit, "time": listed.time_unit},
             "stretch_share": STRETCH_SHARE,
-            "source": self._source(),
+            "source": record_source(self.run),
             "ask": None
             if followed is None
             else {"question": listed.question, "causes": followed[1]},
@@ -1285,11 +1291,6 @@ class Failures:
             "failures": len(same) - 1,
             "next": None if following is one else self._address(listed, following),
         }
-
-    def _source(self) -> dict:
-        """The file and the row of a study that the record answers."""
-        files = self.run.input_files
-        return {"path": files[0]["path"] if files else None, "row": self.run.row}
 
     def _static_twin(self, one: Failure, course: Course) -> dict | None:
         """The placement with what this part of a run takes down, and what it loses."""

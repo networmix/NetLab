@@ -2419,13 +2419,17 @@ class RunExplorer:
 
         ``text`` of a question has its answer in the words of `summary_view`. Each
         study of a ``placement`` has its own in ``studies``, with a ``label`` if there
-        are several, in the order of ``study`` in ``lists``.
+        are several, in the order of ``study`` in ``lists``. ``broken`` has the lines
+        about limits that the answer breaks.
 
         ``lists`` names the lists: one for each study of a ``placement`` or
         ``loss_over_time`` question. A run over time joins the case of a placement
         that takes the same elements down for the same traffic. If all runs of a
         question join a list, ``time_questions`` of the list names the question.
-        ``list`` is that of ``question`` and ``study``, or the first.
+        Links come first, then nodes, places, cables and all others. ``apart`` says what
+        the question of a list asks differently from others about the same kind of
+        failure, or gives its name if that is all.
+        ``list`` is that of ``question`` and ``study``, or the one that loses the most.
         Its ``rows`` start with the greatest loss after convergence, ``after``.
         ``during`` is the greatest loss at any moment before. ``query`` keeps the
         rows with all its words in the names of the failed elements, ``found`` counts
@@ -2439,11 +2443,12 @@ class RunExplorer:
         """
         status = self.record_status()
         if status["notice"] is not None and status["notice"]["empty"]:
-            from ._failure_case import _check_page
+            from ._failure_case import _check_page, record_source
 
             _check_page(query, limit)
             return {
                 **status,
+                "source": record_source(self._run),
                 "warnings": [one["message"] for one in self._run.warnings],
                 "issues": [one["message"] for one in status["notice"]["issues"]],
                 "questions": [],

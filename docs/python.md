@@ -825,7 +825,14 @@ both of its ends.
 greatest loss first, and says what the other questions answered. Each line in a
 question or placement study's `text` array has the words in `text`, a leading user
 name in `name` when present, and a `capitalize` flag for the screen. A placement
-study's `label` has the same fields when the study has a heading.
+study's `label` has the same fields when the study has a heading. `broken` has the
+lines about limits that the answer breaks.
+
+`lists` names the lists of failures: those of links first, then nodes, places and
+cables. If two lists have the same kind of failure, `apart` says what their questions
+ask differently, such as the scale of the demand. Without `question`, `list` is the one
+that loses the most.
+
 `failure()` opens one of the failures and `failure_moment()` shows the network at
 one time. A run over time joins the case of a placement if both questions offer the
 same by their definitions and the same elements fail. The demands, the seed of the
