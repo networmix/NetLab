@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { readAddress, writeAddress } from "../../../netlab_ui/static/next/frame/address.js";
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/next/metrics/values.js";
-import { up } from "../../../netlab_ui/static/next/pages/case/page.js";
+import { drawn, up } from "../../../netlab_ui/static/next/pages/case/page.js";
 import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
 import { createProposal, written } from "../../../netlab_ui/static/next/pages/case/proposal.js";
 import { simulate } from "../../../netlab_ui/static/next/pages/case/simulate.js";
@@ -86,6 +86,15 @@ test("a demand that only congestion cuts is not without loss", () => {
   const rows = [flow("A"), flow("B", { volume: 5 }), flow("C", { recovered: "3", recovery_time: 3, volume: 9 }), flow("D", { lasting: true, volume: 9, to: ["Y"] })];
   const said = shown(demandsPanel({ ...parts, words: ["x"], course: { start: 0, flows: { rows, total: 4, losing: 3 } } }));
   for (const one of [/AZNo loss/, /BZCongestion only/, /CZ3 s/, /DYNot recovered/]) assert.match(said, one);
+});
+
+test("the map shows the ends of a demand whose path is not recorded", () => {
+  const down = { wires: [], nodes: [], physical: [] }, demands = { rows: [{ leaf: ["bulk", 0], from: ["nyc"], to: ["den"] }] };
+  assert.deepEqual(drawn({ down, demands }, "bulk:0", true), { down, path: { steps: [], ends: ["nyc", "den"] } });
+  assert.deepEqual(drawn({ down, demands }, "other:0", true), { down });
+  const path = { from: "nyc", to: "den", steps: [["nyc", "chi", 1]] };
+  assert.deepEqual(drawn({ down, demands, path }, "bulk:0", true).path, { steps: path.steps, ends: ["nyc", "den"] });
+  assert.deepEqual(drawn({ down, demands, path }, undefined, false), { down });
 });
 
 test("the links of a case start with all that failed", () => {

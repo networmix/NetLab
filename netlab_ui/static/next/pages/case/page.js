@@ -48,6 +48,14 @@ const asks = state => ({ question: state.question, study: Number(state.study ?? 
 export const failureKey = state => JSON.stringify([state.record, asks(state), state.failure_group ?? null]);
 const place = ({ question, study, case: one, run }) => ({ question, study: study || null, case: one, run });
 
+/** What the map draws: numbers that the answer does not have are left out. `path` says whether the path is drawn. */
+export function drawn(moment, demand, path) {
+  // Without paths the ends of a demand are still known.
+  const flow = !moment.path && demand && moment.demands?.rows.find(one => leafKey(one.leaf) === demand);
+  const way = flow ? { steps: [], ends: [...flow.from, ...flow.to] } : path && moment.path ? { steps: moment.path.steps, ends: [moment.path.from, moment.path.to] } : null;
+  return { down: moment.down, ...moment.nodes ? { nodes: moment.nodes } : {}, ...moment.loads ? { loads: moment.loads } : {}, ...way ? { path: way } : {} };
+}
+
 export function mount(host, app) {
   let known = {}, map = null, timeline = null, looks = {}, waiting = null, typing = null, scene = null;
   let shown = null;  // The visit of the page as it is now. What a button asks for ends with it.
@@ -215,14 +223,6 @@ export function mount(host, app) {
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
 
-  /** What the map draws: numbers that the answer does not have are left out. */
-  function drawn(moment, path) {
-    // Without paths the ends of a demand are still known.
-    const flow = !moment.path && app.state.demand && moment.demands?.rows.find(one => leafKey(one.leaf) === app.state.demand);
-    if (flow) return { ...drawn(moment, false), path: { steps: [], ends: [...flow.from, ...flow.to] } };
-    return { down: moment.down, ...moment.nodes ? { nodes: moment.nodes } : {}, ...moment.loads ? { loads: moment.loads } : {}, ...path && moment.path ? { path: { steps: moment.path.steps, ends: [moment.path.from, moment.path.to] } } : {} };
-  }
-
   function draw(state, now) {
     waits(false);
     const { failure, moment } = known, tab = chosenTab(list, state);
@@ -236,7 +236,7 @@ export function mount(host, app) {
     });
     timeline?.show(onAxis(now), known.update);
     map.mark((failure.group?.wires ?? []).map(wireKey));
-    map.show(drawn(moment, tab === "path" || Boolean(state.demand)));
+    map.show(drawn(moment, state.demand, tab === "path" || Boolean(state.demand)));
     looks = { layer: state.layer ?? null, hide: state.hide ?? null, stacked: state.stacked ?? null };
     map.overlays({ hidden: state.hide?.split(",") ?? [], stacked: state.stacked === "1" });
     map.layer(state.layer === "none" ? null : state.layer);

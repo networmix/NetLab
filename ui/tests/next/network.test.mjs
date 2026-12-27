@@ -27,6 +27,13 @@ network:
 const network = networkOf(await drawing(text));
 const now = level(indexModel(network), []), called = name => now.items.find(item => item.name === name);
 
+test("the network of a record does not say which links a cable carries in part", async () => {
+  const view = structuredClone(await drawing(text));
+  assert.deepEqual(networkOf(view).cables.map(one => one.partly), [[]]);
+  for (const item of view.physical) delete item.partly;
+  assert.deepEqual(networkOf(view).cables.map(one => [one.id, one.partly]), [["duct", null]]);
+});
+
 test("a view gives the network with the records of the file", () => {
   assert.deepEqual(network.places.map(one => [one.id, one.lat, one.path]), [["Oslo", 59.9, ["physical", "Oslo"]], ["Rome", 41.9, ["physical", "Rome"]]]);
   assert.deepEqual(network.cables.map(one => [one.id, one.ends, one.length]), [["duct", ["Rome", "Oslo"], 2000]]);
