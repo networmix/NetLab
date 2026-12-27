@@ -33,10 +33,12 @@ export function createTransport(token) {
   }
 
   async function responseError(response) {
-    const payload = await response.json().catch(() => null);
+    const body = await response.text().catch(() => "");
+    let payload;
+    try { payload = JSON.parse(body); } catch { /* The raw body stays on the error. */ }
     return Object.assign(
       new Error(payload?.error?.message ?? `Request failed (${response.status}).`),
-      { code: payload?.error?.code, issues: payload?.error?.issues ?? [], status: response.status },
+      { code: payload?.error?.code, issues: payload?.error?.issues ?? [], status: response.status, body },
     );
   }
 

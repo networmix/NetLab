@@ -189,6 +189,28 @@ def test_draft_drawing_uses_one_checked_binding(project, client):
         path.write_bytes(original)
 
 
+def test_drawing_refusal_points_to_both_missing_demand_ends(client):
+    source = client.ok("/source", {"id": client.files()["network.yaml"]})
+    draft = {key: source[key] for key in ("id", "revision", "text")}
+
+    document = yaml.safe_load(draft["text"])
+    document["demands"]["d"].update(source="", destination="")
+    status, reply = client.post(
+        "/preview/drawing", {**draft, "text": yaml.safe_dump(document)}
+    )
+    assert (status, reply["error"]["code"]) == (400, "invalid"), reply
+    assert {
+        tuple(place["key_path"])
+        for issue in reply["error"]["issues"]
+        for place in issue["places"]
+    } == {
+        ("demands", "d", "source"),
+        ("demands", "d", "destination"),
+    }
+
+    assert "wires" in client.ok("/preview/drawing", draft)
+
+
 def test_preview_routes_uses_draft_cable_lengths_and_checks_the_revision(
     project, client
 ):
