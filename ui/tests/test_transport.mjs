@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTransport } from "../../netlab_ui/static/transport.js";
 
+test("a save without a check does not wait for the reader", async (t) => {
+  const reading = Promise.withResolvers(), paths = [];
+  globalThis.window = { location: { origin: "http://127.0.0.1" } };
+  t.after(() => { delete globalThis.window; });
+  t.mock.method(globalThis, "fetch", url => {
+    paths.push(url.pathname);
+    return url.pathname === "/api/v1/preview/drawing" ? reading.promise : Response.json({ revision: "2" });
+  });
+  const transport = createTransport("test-token"), drawn = transport.request("/preview/drawing", { text: "a" });
+  assert.deepEqual(await transport.request("/save", { text: "a", check: false }), { revision: "2" });
+  assert.deepEqual(paths, ["/api/v1/preview/drawing", "/api/v1/save"]);
+  reading.resolve(Response.json({ nodes: [] }));
+  await drawn;
+});
+
 test("switching sources waits for cancellation, even with an outstanding Preview response", async (t) => {
   const previewReply = Promise.withResolvers();
   const cancellationReply = Promise.withResolvers();

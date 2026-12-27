@@ -206,7 +206,8 @@ edits, each run is saved to a new directory, and time questions with
 - **Model page** at `/next`: draw a network on a map or as a diagram, and edit every part
   of a model from its outline, the drawing, one page with all settings or the text. Each
   change keeps the comments and the order of the file. All variants of a study are built
-  after a change, and the ones that NetLab refuses are marked.
+  after a change, and the ones that NetLab refuses are marked. **Save** writes the text at
+  once, also while the model is being checked or when NetLab refuses it.
 - `netlab.views.short_elements` lists cables that are shorter than the distance between
   their ends.
 - Draw a model, topology or case through `topology_view`, with domain membership,

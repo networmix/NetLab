@@ -1,5 +1,6 @@
-// The only way of a page to write a model or to run it. What goes to the server is the text that NetLab has checked,
-// with the versions of the files of that check, and only while the page holds the same as at the press.
+// The only way of a page to write a model or to run it. What goes to the server is the text of the answer that the
+// action began with, and only while the page holds the same as at the press. A run goes with the versions of the files
+// that the text was checked with. A save needs them only when it belongs to a check, and never waits for one.
 import { text } from "./text.js";
 
 /** `start(body, then)` starts a run of the server, see `jobs.js`. */
@@ -23,8 +24,8 @@ export function createSend({ request, draft, files, start }) {
       if (name === null && !draft.changed) { mine.keep({ text: checked }); return { file, id, revision }; }
       try {
         const saved = await draft.save(async () => {
-          if (name === null) return { file, id, revision: (await request("/save", { id, text: checked, revision, ...read })).revision };
-          const made = await request("/save", { name, text: checked, new_model_prefix: files.project.new_model_prefix });
+          if (name === null) return { file, id, revision: (await request("/save", { id, text: checked, revision, ...read, check: false })).revision };
+          const made = await request("/save", { name, text: checked, new_model_prefix: files.project.new_model_prefix, check: false });
           await files.refresh({ request });
           return { file: files.pathOf(made), id: made.id, revision: made.revision };
         });

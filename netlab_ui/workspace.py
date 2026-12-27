@@ -2399,6 +2399,10 @@ class Workspace:
             ) from error
 
     def save(self, body: object) -> dict:
+        """Write a text into its file, or into a new one, after a check that tells its errors.
+
+        With ``check`` false the text is written as it is, and nothing waits for a build.
+        """
         from netlab import ModelJob
 
         from ._editor_reply import require_editor_reply
@@ -2409,19 +2413,20 @@ class Workspace:
             {"name", "text", "new_model_prefix"}
             if creating
             else {"id", "text", "revision"},
-            _AUXILIARY if not creating else frozenset(),
+            {"check"} if creating else _AUXILIARY | {"check"},
         )
+        check = request.get("check", True)
+        if type(check) is not bool:
+            raise WorkspaceError("The check field must be true or false.")
         text = request["text"]
         data = _source_bytes(text)
+        if not check:
+            return self._save_as_written(request, data)
         with self._changed:
             self._require_idle()
             project = self._project
             if creating:
-                entry = self._creation_entry(request, "model")
-                if file_kind(entry.relative[-1]) != "model":
-                    raise WorkspaceError(
-                        "Choose a new model name in an open project folder."
-                    )
+                entry = self._new_model(request)
                 primary = project.path.joinpath(*entry.relative)
                 job = ModelJob("preview", primary, primary)
                 inputs = (primary,)
@@ -2474,6 +2479,43 @@ class Workspace:
                 return view
         finally:
             self._release_reader()
+
+    def _new_model(self, request: dict) -> _Entry:
+        entry = self._creation_entry(request, "model")
+        if file_kind(entry.relative[-1]) != "model":
+            raise WorkspaceError("Choose a new model name in an open project folder.")
+        return entry
+
+    def _save_as_written(self, request: dict, data: bytes) -> dict:
+        from ._editor_reply import require_editor_reply
+
+        with self._changed:
+            self._require_idle()
+            project = self._project
+            revision = None
+            if "name" in request:
+                entry = self._new_model(request)
+            else:
+                entry = self._entry(request["id"], "model", "recipe")
+                if any(request.get(role) for role in _AUXILIARY_ROLES):
+                    # The text was checked with these files, so they must be the same.
+                    _, inputs, _ = self._editor_job(request, entry, project)
+                    revision = inputs[project.path.joinpath(*entry.relative)]
+                else:
+                    # A reader could be busy with a long check.
+                    revision = digest(project.read(entry.relative, MAX_SOURCE))
+                    if self._revision(entry.relative, revision) != request["revision"]:
+                        raise WorkspaceError(
+                            "The source changed. Reopen it before saving.",
+                            code="conflict",
+                            status=409,
+                        )
+            key = self._entry_ids.get(entry) or token_urlsafe()
+            header = self._source_header(key, entry, digest(data))
+            require_editor_reply({**header, "text": request["text"], "study": False})
+            parent = project.parent_identity(entry.relative)
+            self._write_project_file(project, entry, data, revision, parent, key=key)
+            return header
 
     def _require_idle(self) -> None:
         with self._progress:

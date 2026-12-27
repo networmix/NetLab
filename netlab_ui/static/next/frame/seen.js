@@ -5,17 +5,26 @@
  * `holds()` gives what the fields and the file hold now, as plain values: the text, the file with its revision, and every
  * choice that the answer depends on. `unfinished()` tells whether a field has something that is not taken yet.
  * `changed()` is called when an answer was taken or dropped, and when an action begins or ends. After a change of its
- * own fields a page asks `ready` at that event, and so its buttons are off at once.
+ * own fields a page asks `ready` at that event, and so its buttons are off at once. An action that needs no check, such as
+ * a save, gives `itself()` instead of taking answers: what the page holds then is the answer, at every press.
  */
-export function createSeen({ holds, unfinished = () => false, changed = () => {} }) {
+export function createSeen({ holds, unfinished = () => false, changed = () => {}, itself = null }) {
   const key = value => JSON.stringify(value);
   let seen = null, acting = false;
-  const same = (one, more = {}) => !one.dropped && key({ ...one.asked, ...more }) === key(holds());
-  const current = () => seen && !acting && !unfinished() && same(seen) ? seen : null;
+  /** What an action has changed itself, as far as the page asks about it. */
+  const own = (asked, more = {}) => Object.fromEntries(Object.entries(more).filter(([name]) => name in asked));
+  const same = (one, more) => !one.dropped && key({ ...one.asked, ...own(one.asked, more) }) === key(holds());
+  function current() {
+    if (acting || unfinished()) return null;
+    if (itself) return { asked: holds(), answer: itself(), dropped: false };
+    return seen && same(seen) ? seen : null;
+  }
 
   return {
     /** Whether an action is possible. */
     get ready() { return current() !== null; },
+    /** Whether an action is under way. */
+    get acting() { return acting; },
     /** The answer that an action would act on now, or null. */
     get answer() { return current()?.answer ?? null; },
     /**
@@ -48,7 +57,7 @@ export function createSeen({ holds, unfinished = () => false, changed = () => {}
       if (!mine) return undefined;
       acting = true;
       changed();
-      const still = own => same(mine, own), keep = own => still(own) && Boolean(Object.assign(mine.asked, own));
+      const still = more => same(mine, more), keep = more => still(more) && Boolean(Object.assign(mine.asked, own(mine.asked, more)));
       try { return await run({ answer: mine.answer, still, keep }, ...more); } finally {
         acting = false;
         changed();

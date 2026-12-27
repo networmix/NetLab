@@ -22,7 +22,7 @@ function name(app, mine, visit, { title, label, first }) {
   });
 }
 
-/** Saves the checked text. Resolves with the file, or with null when the person has gone back. `label` is on the button of a new file. */
+/** Saves the text on the page, or the checked one before a run. Resolves with the file, or with null when the person has gone back. `label` is on the button of a new file. */
 export const save = (app, mine, visit, label = text.actions.save) =>
   app.draft.id ? app.save(mine) : name(app, mine, visit, { title: text.save.title, label, first: text.save.first });
 

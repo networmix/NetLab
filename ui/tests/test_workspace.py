@@ -395,6 +395,79 @@ def test_saves_valid_model_and_locates_refused_draft(tmp_path):
         workspace.close()
 
 
+def test_saves_a_text_while_its_check_is_running(tmp_path, monkeypatch):
+    """A person can save a model whose build takes long or that NetLab refuses."""
+    path, library = tmp_path / "model.yaml", tmp_path / "library.yaml"
+    path.write_text("network: {}\n", encoding="utf-8")
+    library.write_text("blueprints: {}\n", encoding="utf-8")
+    workspace = open_workspace(tmp_path)
+    checking, finish = Event(), Event()
+    inspect = service.inspect
+
+    def held(operation, *values, **options):
+        assert operation != "validate", "The save asked for a build"
+        if operation == "drawing":
+            checking.set()
+            assert finish.wait(30)
+        return inspect(operation, *values, **options)
+
+    monkeypatch.setattr(service, "inspect", held)
+    try:
+        ids = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
+        source = workspace.source({"id": ids["model.yaml"]})
+        draft = {"id": source["id"], "revision": source["revision"]}
+        read = {
+            "id": ids["library.yaml"],
+            "revision": workspace.input_revision({"id": ids["library.yaml"]})[
+                "revision"
+            ],
+        }
+        with ThreadPoolExecutor(1) as reader:
+            answer = reader.submit(
+                workspace.preview_drawing, {**draft, "text": source["text"], "row": 0}
+            )
+            try:
+                assert checking.wait(10)
+                refused = "network: [\n"
+                saved = workspace.save({**draft, "text": refused, "check": False})
+                assert path.read_text(encoding="utf-8") == refused
+                assert "validation" not in saved
+                with pytest.raises(WorkspaceError) as error:
+                    workspace.save({**draft, "text": "network: {}\n", "check": False})
+                assert (error.value.code, error.value.status) == ("conflict", 409)
+                copy = {
+                    "name": "copy.yaml",
+                    "text": refused,
+                    "new_model_prefix": workspace.project_view()["new_model_prefix"],
+                }
+                workspace.save({**copy, "check": False})
+                assert (tmp_path / "copy.yaml").read_text(encoding="utf-8") == refused
+            finally:
+                finish.set()
+            # The file has another version now, so the page asks again.
+            with pytest.raises(WorkspaceError, match="changed"):
+                answer.result(timeout=30)
+
+        # A text that belongs to a check of other files is not written after they changed.
+        library.write_text("blueprints: {}\n# later\n", encoding="utf-8")
+        with pytest.raises(WorkspaceError) as error:
+            workspace.save(
+                {
+                    "id": saved["id"],
+                    "revision": saved["revision"],
+                    "text": "network: {}\n",
+                    "libraries": [read],
+                    "check": False,
+                }
+            )
+        assert (error.value.code, error.value.status) == ("conflict", 409)
+        assert path.read_text(encoding="utf-8") == refused
+        assert workspace.source({"id": saved["id"]})["revision"] == saved["revision"]
+    finally:
+        finish.set()
+        workspace.close()
+
+
 def test_new_source_never_replaces_an_existing_file(tmp_path):
     workspace = open_workspace(tmp_path)
     try:
