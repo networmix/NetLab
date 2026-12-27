@@ -5,6 +5,7 @@
 // The parts of the page get `desk`: { app, source, map, forms, view, cities, onMap } to read, and
 //   edit(change)         makes a change of the text at once
 //   change(change, then) makes it after NetLab has accepted the new text, or returns why not; selects `then`
+//   write(text)          puts another model in place of this one
 //   whole()              shows all of the network with the next change, as after a search has moved the map
 //   select(object), find(object), go(at), reveal(line)   change what the page shows, through its address
 import { button, element, keepFocus, select } from "../../frame/controls.js";
@@ -19,6 +20,7 @@ import { createCard } from "./card.js";
 import { createCheck } from "./check.js";
 import { createFinder } from "./finder.js";
 import { createForms } from "./forms.js";
+import { pasteList } from "./list.js";
 import { save } from "./save.js";
 import { createSource } from "./source.js";
 import { text } from "./text.js";
@@ -58,6 +60,7 @@ export function createWork(host, app) {
     app, source, cities: null, view: modelView(emptyAnswer(), new Draft("")),
     get onMap() { return map.level.mappable && state().view !== "diagram"; },
     edit(change) { source.apply(change); },
+    write(content) { whole = true; app.move({ at: null, select: null, view: null, row: null }, { replace: true }); source.write(content); },
     whole() { whole = true; },
     async change(change, then = null) {
       const before = source.text, next = new Draft(before), problem = change(next)?.problem ?? await check.refusal(next.file);
@@ -96,7 +99,8 @@ export function createWork(host, app) {
     edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.close(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
   });
   const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk);
-  bar.append(views, finder.node);
+  const paste = button(text.paste.title, () => pasteList(desk));
+  bar.append(views, finder.node, paste);
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row, files: files.project.files }), {
@@ -124,6 +128,7 @@ export function createWork(host, app) {
     variant.addEventListener("change", () => app.move({ row: variant.value === "0" ? null : variant.value }));
     finder.adds(inside || diagram || !map.level.mappable && map.level.items.length > 0);
     finder.node.inert = !valid || readOnly();
+    paste.hidden = inside || readOnly();
     // The field stays where it is, because a person may be typing into it when an answer comes.
     keepFocus(views, () => views.replaceChildren(
       button(text.bar.source, () => app.move({ text: now.text ? null : "1" }, { replace: true }), { "aria-pressed": String(Boolean(now.text)), class: "toggle" }),

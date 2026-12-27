@@ -54,6 +54,7 @@ export function form(className, children, submit, buttons, action) {
   const problem = element("p", { class: "problem", role: "alert", hidden: "" }), send = element("button", { type: "submit", class: "primary" }, submit);
   const node = element("form", { class: className, novalidate: "" }, ...children, problem,
     element("div", { class: "buttons" }, send, ...buttons));
+  node.addEventListener("input", () => { problem.hidden = true; });
   node.addEventListener("submit", async event => {
     event.preventDefault();
     if (send.disabled) return;
