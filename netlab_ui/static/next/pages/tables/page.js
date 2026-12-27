@@ -195,11 +195,12 @@ export function mount(host, app) {
       button(text.next, () => page(answer.next), { disabled: answer.next && !answer.progress.running ? null : "" }));
     const lead = columns.find(one => one.key === "case")?.key ?? columns.find(one => one.key === "row")?.key
       ?? columns.find(one => one.kind === "dimension")?.key;
+    const footer = !grouped && rows.length ? answer.summary : undefined;
     const grid = dataTable({
       label: table.label, columns: columns.map(one => grouped && one.summary_label
         ? { ...one, note: [one.summary_label, unitText(one.unit)].filter(Boolean).join(" · ") } : one),
       rows, sort: sort[0], onSort: one => change({ sort: serial([one]) }),
-      footer: !grouped && rows.length ? { ...answer.summary, id: "summary" } : undefined,
+      footer,
       cell(row, column) {
         const value = row[column.key], metric = column.kind === "metric";
         const extra = {};
@@ -207,7 +208,7 @@ export function mount(host, app) {
           extra.title = exactText(value);
           if (column.unit == null && value.unit) extra.text = quantityText(value, column.display, true);
         }
-        if (row.id === "summary") return column.key === lead
+        if (row === footer) return column.key === lead
           ? { text: text.all } : { ...extra, note: !absent(value) ? column.summary_label : undefined };
         if (column.key === "variant") extra.text = row.variant_label;
         if (column.key === "failure_group" && row.failure_group_label) extra.text = row.failure_group_label;

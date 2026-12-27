@@ -115,6 +115,34 @@ test("tables: a response that fails to draw cannot be exported", async () => {
   assert.equal(actions()[0].disabled, true);
 });
 
+test("tables: a run named summary keeps its case link and value", async () => {
+  const names = ["first", "summary", "third", "fourth"];
+  const { app, waiting, visit } = workspace("plan", name => ({
+    ...table(name), table: "runs", tables: [{ key: "runs", label: "Runs", available: true }],
+    columns: [{ key: "row", label: "Run", kind: "dimension" },
+      { key: "area", label: "Delivered", kind: "metric", display: "percent", summary_label: "mean of runs" }],
+    rows: names.map(row => ({ id: row, row, area: { exact: "1/2", approx: 0.5 },
+      case_ref: { record_revision: row, question: "q", study_index: 0, case_index: 0 } })),
+    case_records: Object.fromEntries(names.map(row => [row, `${row}.run.json`])),
+    summary: { area: { exact: "1/4", approx: 0.25 } },
+    total: names.length,
+  }));
+  const { mount } = await import(page("tables")), host = new Node("section"), current = visit();
+  const shown = mount(host, app).show({ record: "A.plan.json", table: "runs" }, current);
+  await settled();
+  waiting.shift()();
+  await settled();
+  waiting.shift()();
+  await shown;
+  const descendants = node => [node, ...(node.children ?? []).flatMap(descendants)];
+  const nodes = descendants(host);
+  const body = nodes.find(node => node.tag === "tbody");
+  const footer = nodes.find(node => node.tag === "tfoot");
+  assert.deepEqual(descendants(body).filter(node => node.tag === "a").map(node => node.textContent), names);
+  assert.equal(body.children[1].children[1].textContent, "50.00%");
+  assert.deepEqual(footer.children[0].children.map(node => node.textContent), ["All", "25.00%mean of runs"]);
+});
+
 test("whatever a page waits for goes through its visit", () => {
   for (const { id } of pages) {
     const text = readFileSync(page(id), "utf8");
