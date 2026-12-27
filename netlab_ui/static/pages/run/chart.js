@@ -1,6 +1,7 @@
 import { element, exactText, svgElement } from "../../dom.js";
 import { atLeastMinute, isLong, numberFormat, quantityText, timeText } from "../../quantity.js";
 import { ticks } from "../../metrics/values.js";
+import { causeName } from "../case/timeline.js";
 import { text } from "./text.js";
 
 const percent = share => `${Number((share * 100).toPrecision(3))}%`;
@@ -136,6 +137,6 @@ export function lossLegend(chart, showVolume, downtime = false) {
   if (!causes.length && !downtime) return "";
   return element("p", { class: "key run-loss-key" },
     ...causes.map(({ cause, volume }) => element("span", { title: exactText(volume) },
-      element("i", { "data-cause": cause, "aria-hidden": "true" }), `${text.cause[cause] ?? cause} ${showVolume(volume)}`)),
+      element("i", { "data-cause": cause, "aria-hidden": "true" }), `${causeName(cause)} ${showVolume(volume)}`)),
     downtime ? element("span", {}, element("i", { "data-kind": "downtime", "aria-hidden": "true" }), text.down) : "");
 }

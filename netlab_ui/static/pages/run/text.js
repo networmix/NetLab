@@ -15,7 +15,6 @@ export const text = {
   incomplete: "The run stopped before its horizon.", noTraffic: "Traffic over time was not saved.",
   range: "Time range", from: "From", to: "To", zoom: "Show interval", reset: "Show whole run",
   drag: "Drag over the graph or enter a time range.", causes: "Loss by cause",
-  cause: { capacity: "Congestion", no_route: "No route", path: "No route", loop: "Micro-loop", down: "Blackhole", drop: "Drop" },
   groupLoss: "Lost volume by", exportLoss: "Download CSV",
   lossMap: "Loss on the network",
   lostWhileDown: "Lost while down", mapLines: "Line width", mapNodes: "Circle size",

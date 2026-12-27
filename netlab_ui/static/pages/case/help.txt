@@ -29,7 +29,7 @@ Simulate adds a question over time about this failure to the model and runs it.
 A question Traffic growth limit has no failure to show. Results, Tables and Growth in Study open the network without failures at the largest scale that it found, with the traffic that is still delivered in full.
 - Limit says what keeps the traffic from growing further: the links between two parts of the network, their load and capacity, and what the next step would need. The map marks these links.
 - Not established means that NetLab found no boundary that explains the limit. The nearest one is shown then.
-- At least means that the search stopped before it found the largest scale.
+- At least means that the search stopped before it found the largest scale, for example at the number in Search up to of the question.
 
 # Parts of a case {case_parts}
 - Loss starts with the limits of the question and what the case has beside each. Below stand the places where traffic is lost, the causes, and the demands that lose it with what they receive without failures.

@@ -24,7 +24,7 @@
   border-block-end: 1px solid var(--edge); margin-block-start: var(--space-2); touch-action: pan-y; cursor: crosshair; }
 .run-items { list-style: none; padding: 0; margin: 0; }
 .run-layout [data-cause] { background: currentColor; fill: currentColor; color: var(--lost); }
-.run-layout :is([data-cause=path], [data-cause=no_route]) { color: var(--lost-path); }
+.run-layout [data-cause=no_route] { color: var(--lost-path); }
 .run-layout [data-cause=capacity] { color: var(--capacity); }
 .run-layout [data-cause=loop] { color: var(--loop); }
 .run-selection { fill: var(--focus-light); fill-opacity: .55; pointer-events: none; }
