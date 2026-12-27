@@ -410,15 +410,19 @@ export function mount(host, app) {
       const room = roomOf(), current = answer.descriptive, other = answer.other;
       const every = state.metrics === "all", needed = Math.max(least(variants), Math.floor(room * 0.56));
       const split = room - needed >= 360, table = split ? needed : room;
-      const compared = comparison(answer, { wide: least(variants) <= table, chosen, every,
+      const compared = comparison(answer, { wide: true, chosen, every,
         overview: !currentQuestion || currentQuestion.panel === "placement",
         choose: one => app.move({ variant: written(one.variant) }) });
+      const minimum = 118 + 112 * variants.length;
+      compared.style.minInlineSize = `${minimum}px`;
+      const comparisonRoom = element("div", { class: "scroll study-overview-table",
+        tabindex: minimum > table ? 0 : null, role: "region", "aria-label": text.comparison }, compared);
       const own = hasMetrics(answer);
       const question = current?.question;
       const controls = !own && current?.questions.length > 1
         ? pick(text.question, current.questions.map(name => [name, name]), question, "answer_question") : "";
       const heading = question && other ? element("h2", {}, text.studyQuestion(state.record, question)) : "";
-      const body = own ? [apart(answer, state), compared, metricsButton()] : [
+      const body = own ? [apart(answer, state), comparisonRoom, metricsButton()] : [
         element("p", { class: "note" }, text.netlabReadings),
         ...readingTable(current?.descriptions ?? []),
       ];
@@ -468,7 +472,7 @@ export function mount(host, app) {
 
     function curve(found, variants, levels, room, { chosen, overlaid, other, dashedOnly = false }) {
       const lines = (values, other) => (values ?? []).map(one => ({ ...one, other, at: variants.findIndex(each => same(each.variant, one.variant)) })).filter(one => one.at >= 0)
-        .map(one => ({ ...one, name: variants[one.at].label, chosen: variants[one.at] === chosen }));
+        .map(one => ({ ...one, name: variants[one.at].label, baseline: variants[one.at].baseline, chosen: variants[one.at] === chosen }));
       const own = lines(found, dashedOnly), beside = lines(overlaid, true);
       const all = [...own, ...beside];
       if (!all.some(one => one.steps.length)) return "";

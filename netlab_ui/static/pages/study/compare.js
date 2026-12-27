@@ -20,7 +20,9 @@ export const least = variants => first + column * variants.length;
 
 const placeOf = point => point.coordinates.map(one => `${one.name} ${one.value}`).join(", ");
 
-function effectOf(effect, { better, share }, baseline, ratio = undefined) {
+const factor = value => `×${value.toFixed(2)}`;
+
+function effectOf(effect, { better, share }, baseline, compact, ratio) {
   if (!effect) return "";
   const words = text.effect;
   const { pairs, direction } = effect;
@@ -31,10 +33,10 @@ function effectOf(effect, { better, share }, baseline, ratio = undefined) {
     ...good != null ? [[words.result, good ? words.better : words.worse]] : direction === 0 ? [[words.result, words.unclear]] : [],
     [words.pairs, words.of(pairs.usable, pairs.planned)], ...effect.unusable.map(one => ["", one]),
   ].filter(([name]) => effect.interval_text || effect.post_hoc || !name.endsWith("interval"));
-  const display = ratio === undefined && effect.normalization !== "difference" ? effect.estimate : ratio;
+  const display = effect.normalization === "difference" ? ratio : effect.estimate;
   if (display?.exact) lines.unshift([words.ratio(baseline), exactText(display)]);
-  return tip(element("span", { class: `effect ${good == null ? "unclear" : good ? "better" : "worse"}` },
-    display?.approx == null ? ratio === undefined ? effectText(effect, share) : "–" : `×${number(display.approx)}`,
+  return tip(element("span", { class: `effect ${compact || good == null ? "unclear" : good ? "better" : "worse"}` },
+    compact ? display?.approx == null ? "–" : factor(display.approx) : effectText(effect, share),
     pairs.usable ? over({ used: pairs.usable, planned: pairs.planned }, words.few) : ""), null, { lines });
 }
 
@@ -56,7 +58,7 @@ function cellOf(metric, cell, { baseline, other, range, overview }) {
   lines.push(...cell.points.map(point => [placeOf(point), point.included ? point.text : `${point.text ?? "–"} ${point.reason ?? ""}`]));
   const value = tip(element("strong", { class: "value" }, medianOf(metric, cell, { compact: overview })), null, { lines: [...lines.slice(0, 12), ...lines.length > 12 ? [["", "…"]] : []] });
   const match = other?.variants?.find(one => same(one.variant, cell.variant)), beside = match ? { ...match, units: other.units } : other ? { reason: other.reason } : null;
-  return { value, effect: effectOf(cell.effect, metric, baseline, overview ? cell.baseline_ratio : undefined), beside: besideOf(metric, beside), partial: cell.runs.used ? over(cell.runs) : "", dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
+  return { value, effect: effectOf(cell.effect, metric, baseline, overview, cell.baseline_ratio), beside: besideOf(metric, beside), partial: cell.runs.used ? over(cell.runs) : "", dots: cell.points.length > 1 ? dots(cell.points, range) : "" };
 }
 
 /** A metric that no variant has does not take a row. The table of what is left out names it with the reason. */
@@ -103,7 +105,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
       return { of: one, i, value: element("strong", { class: "value", title: found?.total?.exact ? exactText(found.total) : null },
         found?.total?.approx == null ? "–" : number(found.total.approx, 12)),
         partial: found ? over(found.runs) : "", effect: found?.baseline_ratio?.exact
-          ? tip(element("span", { class: "effect unclear" }, `×${number(found.baseline_ratio.approx)}`),
+          ? tip(element("span", { class: "effect unclear" }, factor(found.baseline_ratio.approx)),
             text.effect.ratio(baseline) + " " + exactText(found.baseline_ratio))
           : "", beside: "", dots: "" };
     }),

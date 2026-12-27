@@ -18,18 +18,10 @@ export function createRecordRun(request, start, changed) {
         ...Object.entries(source.read).map(async ([role, files]) => [role, await Promise.all(files.map(revision))]),
       ]);
       const body = { id, revision: file.revision, ...Object.fromEntries(inputs) };
-      while (!signal.aborted) {
-        try {
-          const { study, questions } = await request("/preview/file", { ...body, background: true }, { signal });
-          signal.throwIfAborted();
-          mine.problem = !study && !questions.length ? text.record.noQuestions : null;
-          mine.body = mine.problem ? null : { [study ? "study" : "model"]: body };
-          break;
-        } catch (error) {
-          if (error.code !== "busy" && error.code !== "record-reading") throw error;
-          await new Promise(done => setTimeout(done, 700));
-        }
-      }
+      const { study, questions } = await request("/preview/file", { ...body, background: true }, { signal });
+      signal.throwIfAborted();
+      mine.problem = !study && !questions.length ? text.record.noQuestions : null;
+      mine.body = mine.problem ? null : { [study ? "study" : "model"]: body };
     } catch (error) {
       if (signal.aborted) return;
       mine.problem = error.message;
