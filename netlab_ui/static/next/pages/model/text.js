@@ -11,6 +11,12 @@ export const text = {
   bar: { source: "YAML", map: "Map", diagram: "Diagram", variant: "Variant" },
   status: { nodes: n => count(n, "node"), links: n => count(n, "link"), check: "Checking", errors: n => count(n, "error"), line: n => `Line ${n}` },
   find: { place: "Find a city, airport or node", node: "Name of a node", show: "Show", nothing: "Nothing found", airport: (code, city, area) => `${code}: ${city}, ${area}`, city: (name, area) => `${name}, ${area}` },
+  paste: {
+    title: "Paste a list", label: "Links and coordinates, CSV or GML", sample: "BBN RAND 50\nnode BBN 42.36 -71.06", example: "ARPANET, 1971",
+    capacity: "Capacity of every link without one", near: "One place for nodes within", create: "Create", replace: "Replace the model",
+    count: (n, one) => count(n, one), unplaced: n => `${count(n, "node")} without coordinates`,
+    need: "Paste a list of links.", needCapacity: "Enter a capacity above zero.", needNear: "Enter a distance in km.",
+  },
   place: { title: "New place", name: "Name", nodes: "Nodes, separated by commas", go: "Add place", open: "Open" },
   node: { place: "Place", none: "No place" },
   link: { title: "New link", from: "From", to: "To", capacity: "Capacity", delay: "Delay", go: "Add link", needNodes: name => `${name} has no nodes.`, to_: "Add a link to", choose: "Choose a node", between: (a, b) => `${a} – ${b}`, total: "Total capacity" },
