@@ -13,7 +13,7 @@ export const text = {
   },
   run: {
     progress: "Progress", running: "Running", ready: (done, total) => `${done} of ${total} runs finished`, stop: "Stop", stopping: "Stopping",
-    done: "The run has finished.", open: "Open the results", none: "The run gave no results.", lost: "NetLab does not answer.",
+    done: "The run has finished.", open: "Open the results", none: "The run gave no results.", without: name => `The run gave no result for ${name}.`, lost: "NetLab does not answer.",
   },
   help: {
     title: "Help", more: "More", find: "Search Help", nothing: "Nothing found", back: "All topics", guides: "Guides", metrics: "Metrics",

@@ -4,7 +4,7 @@ import { button, dialog, element, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
-import { createJobs, shownBy } from "./jobs.js";
+import { createJobs, outcome } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
 import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
@@ -51,19 +51,22 @@ export async function openFrame(root, { transport, files, pages }) {
     onChange: () => refresh(),
     async onRecord(path, job) {
       await files.refresh(transport).catch(() => {});  // The records can be opened by their paths.
-      if (here === location.hash && !draft.changed) results(path, job);
+      if (here === location.hash && !draft.changed) results(job);
     },
     onEnd(job) {
       refresh();
-      const path = job.rows.find(row => row.record && (!next?.row || row.name === next.row))?.record.path, opened = path && stage.state.record === path;
+      const found = outcome(job, next), opened = found && stage.state.record === found.state.record;
       if (job.status === "cancelled" || job.status === "completed" && opened) return;
-      const message = job.reason ?? (path ? text.run.done : text.run.none);
-      say(message, ...path && !opened ? [button(text.run.open, () => { notice.hidden = true; results(path, job); })] : []);
+      const message = job.reason ?? (!found ? text.run.none : found.missing ? text.run.without(found.missing) : text.run.done);
+      say(message, ...found && !opened ? [button(text.run.open, () => { notice.hidden = true; results(job); })] : []);
     },
     onLost: again => say(text.run.lost, button(text.start.again, () => { notice.hidden = true; again(); })),
   });
 
-  const results = (path, job) => next ? go(next.page, { ...next.state, record: path }) : go(shownBy(job), { record: path });
+  function results(job) {
+    const { page, state } = outcome(job, next);
+    go(page, state);
+  }
 
   /** With `again` the file is read again, and with `discard` the changes of the open one are lost once the other is there. */
   function go(id, next = {}, { replace = false, again = false, discard = false } = {}) {

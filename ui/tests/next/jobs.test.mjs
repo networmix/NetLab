@@ -1,7 +1,7 @@
 // A run goes on in the server. The page follows it through lost connections and tells its first record once.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createJobs, shownBy } from "../../../netlab_ui/static/next/frame/jobs.js";
+import { createJobs, outcome, shownBy } from "../../../netlab_ui/static/next/frame/jobs.js";
 
 const row = (n, more = {}) => ({ id: `r${n}`, name: `m-${n}`, coordinates: { load: n }, state: "pending", ...more });
 const done = n => row(n, { state: "published", record: { path: `results/${n}.run.json` } });
@@ -67,4 +67,12 @@ test("a study opens with its variants, and a plain model with its results", () =
   assert.equal(shownBy(state(1, "completed", row(1))), "study");
   assert.equal(shownBy(state(1, "completed", row(1, { coordinates: {} }))), "results");
   assert.equal(shownBy(state(1, "completed", row(1, { coordinates: {} }), row(2, { coordinates: {} }))), "study");
+});
+
+test("a study without the row that was asked for names it, and opens with the rows that it has", () => {
+  const then = { page: "case", row: "m-2", state: { question: "static" } }, partial = state(3, "failed", done(1), row(2, { state: "failed" })), first = "results/1.run.json";
+  assert.deepEqual(outcome(partial, then), { missing: "m-2", page: "study", state: { record: first } });
+  assert.deepEqual(outcome(state(3, "completed", done(1), done(2)), then), { missing: null, page: "case", state: { question: "static", record: "results/2.run.json" } });
+  assert.deepEqual(outcome(partial, null), { missing: null, page: "study", state: { record: first } });
+  assert.equal(outcome(state(3, "failed", row(1), row(2)), then), null);
 });

@@ -6,6 +6,17 @@ const active = job => job?.status === "running" || job?.status === "cancelling";
 export const shownBy = ({ rows }) => rows.length > 1 || Object.keys(rows[0]?.coordinates ?? {}).length ? "study" : "results";
 
 /**
+ * What opens after a run: { page, state, missing }, or null without any record. `then` names a page in place of the
+ * results, see `app.run`. When the row that it is about has no record, `missing` is its name and the other rows open.
+ */
+export function outcome(job, then) {
+  const paths = job.rows.filter(row => row.record), mine = then?.row ? paths.find(row => row.name === then.row) : paths[0];
+  if (!paths.length) return null;
+  if (then && mine) return { missing: null, page: then.page, state: { ...then.state, record: mine.record.path } };
+  return { missing: mine ? null : then.row, page: shownBy(job), state: { record: paths[0].record.path } };
+}
+
+/**
  * `job` is the run that the server had when the page was opened. `onChange` is called with every new state,
  * `onRecord(path, job)` when the first record can be opened, `onEnd(job)` at the end, and `onLost(again)` when the
  * server does not answer.
