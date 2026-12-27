@@ -184,10 +184,10 @@ _COLUMNS = {
     "link_loads": (
         *_DIMENSIONS,
         Column("link", "Link"),
-        Column("scope", "Scope"),
         Column("from", "From"),
         Column("to", "To"),
-        Column("load", "Load", "metric", "median"),
+        Column("load", "Load", "metric", "max"),
+        Column("capacity", "Open capacity", "metric", "max"),
     ),
     "cost": (
         _DIMENSIONS[0],
@@ -479,7 +479,6 @@ def _base_rows(
             weight=Reading(observation.weight),
             coordinates=dict(row.coordinates),
         )
-        base["_has_loads"] = observation.has_loads
         base["failed"] = observation.failure
         base["affected"] = _affected(observation.causes)
         base["kind"] = " + ".join(
@@ -661,41 +660,48 @@ def _demand_page(cases: Sequence[DemandCase], offset: int, limit: int) -> list[O
 def _load_rows(
     sources: Sequence[Object], load: LoadRun, loads: Loads | None, *, replay: bool
 ) -> Iterable[Object]:
-    from ._screen_loads import case_loads, load_readings
+    from ._screen_loads import link_load_snapshot
 
-    recorded = None
-    if loads is not None and not replay:
-        recorded = loads({base["case_ref"]["record_revision"] for base in sources})
+    revisions = {base["case_ref"]["record_revision"] for base in sources}
+    if loads is not None and not replay and revisions:
+        records = loads(revisions)
+    else:
+
+        def checked(revision: str, ref: Object | None = None) -> Object:
+            run = load(revision)
+            if run.content_sha256 != revision:
+                raise ScreenConflict("The selected record changed")
+            return link_load_snapshot(run, ref)
+
+        if replay and sources:
+            ref = sources[0]["case_ref"]
+            records = {ref["record_revision"]: checked(ref["record_revision"], ref)}
+        else:
+            records = {revision: checked(revision) for revision in revisions}
     for base in sources:
         ref = base["case_ref"]
-        if recorded is not None:
-            unit, scopes = recorded[ref["record_revision"]][
-                demand_address(ref["question"], ref["study_index"], ref["case_index"])
-            ]
-            case = {"selected_loads": scopes}
-        else:
-            run, answer, case = _record_case(load, ref)
-            unit = answer["rate_unit"]
-            if replay:
-                measured = case_loads(
-                    run, answer, ref["study_index"], ref["case_index"]
-                )
-                case = {"selected_loads": measured.get("scopes", ())}
-        for reading in load_readings(case):
-            key = _key(
-                [
-                    base["id"],
-                    reading["scope"],
-                    reading["link"],
-                    reading["from"],
-                    reading["to"],
-                ]
-            )
+        record = records[ref["record_revision"]]
+        address = demand_address(ref["question"], ref["study_index"], ref["case_index"])
+        entry = record["cases"].get(address)
+        if entry is None:
+            continue
+        unit, state, amounts = entry
+        for position, ((link, sender, receiver), capacity) in enumerate(
+            zip(record["directions"], record["capacities"][state], strict=True)
+        ):
+            amount = amounts.get(str(position))
             yield {
                 **base,
-                **reading,
-                "id": key,
-                "load": Reading(Fraction(reading["load"]), unit),
+                "id": _key([base["id"], link, sender, receiver]),
+                "link": link,
+                "from": sender,
+                "to": receiver,
+                "load": Reading(Fraction(amount), unit)
+                if amount is not None
+                else Reading(None, unit, reason="not-recorded"),
+                "capacity": Reading(
+                    Fraction(capacity) if capacity is not None else None, unit
+                ),
             }
 
 
@@ -763,7 +769,15 @@ def _summary(
         if not readings:
             units = _units_in(rows, column.key)
             output[column.key] = Reading(
-                None, next(iter(units)) if len(units) == 1 else None
+                None,
+                next(iter(units)) if len(units) == 1 else None,
+                reason="not-recorded"
+                if any(
+                    isinstance(reading := row.get(column.key), Reading)
+                    and reading.reason == "not-recorded"
+                    for row in rows
+                )
+                else None,
             )
             continue
         units = {unit for unit, _, _ in readings}
@@ -832,7 +846,7 @@ def _wire(row: Mapping[str, Any]) -> Object:
     result = {
         key: value.view() if isinstance(value, Reading) else value
         for key, value in row.items()
-        if key not in {"_has_loads", "_failure_groups", "failure_group_alone"}
+        if key not in {"_failure_groups", "failure_group_alone"}
     }
     if "variant" in row:
         result["variant_label"] = variant_label(row["variant"])
@@ -1014,7 +1028,11 @@ def _csv(
                 else row.get(column.key)
             )
             if isinstance(value, Reading):
-                value = _csv_number(value.value)
+                value = (
+                    value.view()["message"]
+                    if value.reason == "not-recorded"
+                    else _csv_number(value.value)
+                )
             if isinstance(value, (list, dict)):
                 value = _key(value)
             values.append(value)
@@ -1082,7 +1100,7 @@ def _column_has_values(column: Column, rows: Sequence[Object]) -> bool:
     if column.kind == "metric":
         return any(
             isinstance(value := row.get(column.key), Reading)
-            and value.value is not None
+            and (value.value is not None or value.reason == "not-recorded")
             for row in rows
         )
     return any(row.get(column.key) is not None for row in rows)
@@ -1134,8 +1152,7 @@ def table_view(
 
     With ``include_axes``, give each study coordinate its own column and include
     the report's question choices and the total count of missing readings.
-    ``loads`` gives ``recorded_loads`` by record revision, so that a table of
-    recorded link loads needs no record.
+    ``loads`` gives cached link load snapshots by record revision.
     """
     study.verify(snapshot)
     snapshot = study.snapshot
@@ -1241,7 +1258,6 @@ def table_view(
         )
         for entry in bases:
             entry.update(coordinate_values[entry["row"]])
-    published_loads = any(row["_has_loads"] for row in bases)
     if load_ref is not None:
         if table != "link_loads" or not isinstance(load_ref, dict):
             raise ValueError(
@@ -1263,15 +1279,10 @@ def table_view(
         else:
             sources = _demand_rows(cases)
     elif table == "link_loads":
-        expanded = (
-            bases
-            if load_ref is not None
-            else [row for row in bases if row["_has_loads"]]
-        )
-        if load is None and expanded:
+        if load is None and bases:
             raise ValueError("The link loads table needs checked records")
         sources = (
-            _load_rows(expanded, load, loads, replay=load_ref is not None)
+            _load_rows(bases, load, loads, replay=load_ref is not None)
             if load is not None
             else iter(())
         )
@@ -1499,7 +1510,7 @@ def table_view(
                 if key == "cost"
                 else (has_demands and not timed)
                 if key == "demands"
-                else load is not None and published_loads
+                else load is not None and bool(bases) and not timed
             ),
         )
     ]
@@ -1531,7 +1542,7 @@ def table_view(
             else {}
         ),
         **(
-            {"message": "No link loads were recorded for the selected cases."}
+            {"message": "No link directions are available for the selected cases."}
             if table == "link_loads" and not available
             else {}
         ),

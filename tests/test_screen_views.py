@@ -616,16 +616,51 @@ def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):
         selection = {"question": "placed", "study": "cable", "state": []}
         cases = table_view(study, selection=selection)["rows"]
         chosen = next(row["case_ref"] for row in cases if row["healthy"])
+
+        def not_recomputed(*args, **kwargs):
+            pytest.fail("The cross-case table recomputed an unrecorded load")
+
+        options = dict(
+            selection=selection,
+            table="link_loads",
+            load=lambda _, record=run: record,
+            include_axes=True,
+        )
+        with monkeypatch.context() as without_replay:
+            without_replay.setattr(_screen_loads, "_collect", not_recomputed)
+            cross_case = table_view(study, **options)
+        assert [row["case"] for row in cross_case["rows"]] == [0, 0, 1, 1]
+        assert [row["capacity"]["exact"] for row in cross_case["rows"]] == [
+            "10/1",
+            "10/1",
+            "0/1",
+            "0/1",
+        ]
         if source == "recomputed":
-
-            def unexpected_read(_revision):
-                pytest.fail("Checking for published loads reopened an empty record")
-
-            empty = table_view(
-                study, selection=selection, table="link_loads", load=unexpected_read
+            assert all(
+                row["load"]["message"] == "Not recorded" for row in cross_case["rows"]
             )
-            (tab,) = [item for item in empty["tables"] if item["key"] == "link_loads"]
-            assert not tab["available"] and tab["message"] and empty["rows"] == []
+            assert {col["key"] for col in cross_case["columns"]} >= {"load", "capacity"}
+            csv_rows = list(
+                csv.DictReader(StringIO(table_view(study, **options, format="csv")))
+            )
+            assert {row["load (Gb/s)"] for row in csv_rows} == {"Not recorded"}
+        else:
+            assert [row["load"]["exact"] for row in cross_case["rows"]] == [
+                "10/1",
+                "0/1",
+                "0/1",
+                "0/1",
+            ]
+            grouped = table_view(study, **options, group_by=["link"])
+            (largest,) = grouped["rows"]
+            assert largest["load"]["exact"] == "10/1"
+            failed = table_view(
+                study,
+                **options,
+                filters=[{"key": "link", "text": "=ab"}, {"key": "case", "text": "=1"}],
+            )
+            assert [row["case"] for row in failed["rows"]] == [1, 1]
         answer = case_screen_view(
             study, ref=chosen, load=lambda _, record=run: record, loads=True
         )

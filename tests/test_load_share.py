@@ -13,7 +13,7 @@ from netlab_model import build_model
 from netlab import ModelJob, StaticSelection, TimeSelection, read_run, run, run_jobs
 from netlab._screen_case import record_case_view
 from netlab.cli import main
-from netlab.views import RunExplorer, case_view, facts
+from netlab.views import RunExplorer, ScreenStudy, case_view, facts, table_view
 
 _LOADS = StaticSelection(loads=True)
 _CARRIERS = {"d1": 1, "d2": 1}
@@ -271,6 +271,19 @@ def test_a_link_of_two_domains_shows_its_whole_load(tmp_path):
     assert [row["value"] for row in fit.violations] == [1]
     (line,) = _screen(record, case_index=1)["loads"]["lines"]
     assert (line["load"], line["utilization"]["exact"]) == (_rate(20), "1/1")
+
+    rows = table_view(
+        ScreenStudy.from_runs([record]),
+        table="link_loads",
+        selection={"question": "fit"},
+        load=lambda _: record,
+        filters=[
+            {"key": "case", "op": "eq", "value": 1},
+            {"key": "from", "op": "eq", "value": "a"},
+        ],
+    )["rows"]
+    (direction,) = rows
+    assert (direction["load"], direction["capacity"]) == (_rate(20), _rate(20))
 
 
 def test_a_run_in_time_shows_the_same_share(tmp_path):

@@ -7,4 +7,6 @@ The counts give the source rows that matched, the displayed range after grouping
 
 The table names the calculation under a grouped heading or an All value. In Demands, Cases with lost traffic sums the weights of demand rows with a loss. A case that loses traffic for two demands contributes its weight twice. The weights are case probabilities or counts from repeated draws. Runs counts the runs that contain a demand in the selected rows.
 
+Link loads shows both directions of each link in each case. Load adds the recorded forwarding scopes. Open capacity is what that case leaves to traffic. Not recorded marks a missing reading in the table and CSV. Group by Link to compare the largest recorded load. The grouped capacity is its own maximum across the contributing directions and cases.
+
 Stretch p99 is measured within a case. In a grouped table its maximum is taken across cases. The median for comparing variants belongs to Study.

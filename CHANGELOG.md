@@ -35,6 +35,9 @@ edits, each run is saved to a new directory, and time questions with
   Totals state how their values are combined and which weights they use.
   Missing results identify the location searched for each record and explain why
   it could not be opened or is still being read.
+  Link loads compares the recorded traffic and open capacity by case and
+  direction. Group by Link to see the highest recorded load. Missing load
+  readings appear as Not recorded in the table and CSV.
 - **Model preview** uses checked project paths for drawing sources, regardless
   of the order in which the user grants access to the libraries.
 - **Maps**. Geographic views and their JSON use spherical Mercator. Routes

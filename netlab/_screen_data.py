@@ -57,6 +57,7 @@ class Reading:
                 "different-horizons": "The runs cover different horizons.",
                 "no-common-points": "No point has a reading for every measured variant.",
                 "no-feasible-scale": "The search found no feasible scale.",
+                "not-recorded": "Not recorded",
                 "placement-unavailable": "This case has no measured placement.",
                 "solver-refused": "The solver did not return a measurement for this case.",
                 "no-weight": "The selection has no weighted draws.",

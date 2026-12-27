@@ -181,6 +181,15 @@ def write_part(
     _write(part, file_sha256, {"revision": receipt, part: value})
 
 
+def cache_link_loads(run: Run, file_sha256: str, receipt: str) -> dict:
+    """Build and store a link load snapshot from this checked record."""
+    from ._screen_loads import link_load_snapshot
+
+    result = link_load_snapshot(run)
+    write_part("loads", file_sha256, receipt, result)
+    return result
+
+
 def prune_summaries() -> None:
     """Remove the entries that nobody has read for 30 days."""
     cutoff = time.time() - _MAX_AGE
@@ -232,13 +241,11 @@ def _checked(
 
 
 def _summary(path: Path, report: Mapping[str, Any]) -> dict:
-    from ._screen_loads import recorded_loads
     from .views import screen_summary
 
     def make(run: Run, file_sha256: str) -> dict:
         summary = screen_summary(run, report=report)
         write_summary(file_sha256, report, summary)
-        write_part("loads", file_sha256, summary["revision"], recorded_loads(run))
         return summary
 
     return _checked(path, make, lambda digest: read_summary(digest, report))
@@ -246,7 +253,6 @@ def _summary(path: Path, report: Mapping[str, Any]) -> dict:
 
 def _part(path: Path, part: str, summary: Mapping[str, Any]) -> dict:
     """Read a part of a summarized record: failure populations or link loads."""
-    from ._screen_loads import recorded_loads
     from .views import ScreenConflict, failure_population_view
 
     revision = summary["revision"]
@@ -254,11 +260,9 @@ def _part(path: Path, part: str, summary: Mapping[str, Any]) -> dict:
     def make(run: Run, file_sha256: str) -> dict:
         if run.content_sha256 != revision:
             raise ScreenConflict("The selected record changed")
-        value = (
-            recorded_loads(run)
-            if part == "loads"
-            else failure_population_view(run, summary)
-        )
+        if part == "loads":
+            return cache_link_loads(run, file_sha256, revision)
+        value = failure_population_view(run, summary)
         write_part(part, file_sha256, revision, value)
         return value
 
