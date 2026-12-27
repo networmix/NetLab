@@ -81,6 +81,13 @@ def _effect(
     return result
 
 
+def _lists_cases(readings: Mapping[str, dict], plan: Sequence[ModelJob]) -> bool:
+    """Whether the loss shares are exact chances of cases and not counts of draws."""
+    found = [readings[job.row]["draw_losses"].get("value") for job in plan]
+    known = {value["losses"].basis for value in found if value is not None}
+    return known == {"cases"}
+
+
 def compared_metrics(
     plan: Sequence[ModelJob],
     keys: Mapping[str, tuple],
@@ -139,6 +146,9 @@ def compared_metrics(
             if comparable
             else set()
         )
+        label = facts.label
+        if kind == "draw_losses" and _lists_cases(readings, plan):
+            label = label.replace("draw", "case")
         variants = []
         for variant, jobs in groups.items():
             points, used = [], []
@@ -188,7 +198,7 @@ def compared_metrics(
         result.append(
             {
                 "metric": name,
-                "label": facts.label,
+                "label": label,
                 "better": facts.better,
                 "units": tuple(units),
                 "horizons": tuple(horizons),

@@ -1,12 +1,13 @@
-"""How often the draws of a placement lose traffic or break a limit, and how much."""
+"""How often the cases or draws of a placement lose traffic, and how much."""
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import TYPE_CHECKING, cast
+from math import lcm
+from typing import TYPE_CHECKING, Literal, cast
 
 from .._limits import limit_unit
 from .._losses import WeightedLoss
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
     from ..results import Case, Outcome, Run
     from .model import StaticStudy
 
-DRAW_LOSSES_VERSION = "1"
+DRAW_LOSSES_VERSION = "2"
 
 
 def check_significance(value: object) -> float:
@@ -37,11 +38,12 @@ def check_significance(value: object) -> float:
 class DrawShare:
     """The draws that show an event, out of all independent draws of a study.
 
-    ``interval`` is the exact binomial (Clopper-Pearson) interval of the event's
+    For a study that lists its cases, ``count`` is their exact chance, ``draws`` is 1
+    and there is no interval, because nothing was sampled. ``interval`` is the exact binomial (Clopper-Pearson) interval of the event's
     probability at confidence 1 - significance, or None without a significance.
     """
 
-    count: int
+    count: int | Fraction
     draws: int
     interval: tuple[float, float] | None = None
 
@@ -90,6 +92,12 @@ class ClassLosses:
             return None
         return Fraction(self._satisfied._bw_at(probability))
 
+    @property
+    def worst_lost_ratio(self) -> Fraction | None:
+        """The greatest share of its offer that the class loses in one case or draw."""
+        known = [share for share in self.satisfied_demand.values() if share is not None]
+        return 1 - min(known) if known else None
+
 
 @dataclass(frozen=True, slots=True)
 class LimitLosses:
@@ -107,14 +115,18 @@ class LimitLosses:
 
 @dataclass(frozen=True, slots=True)
 class PlacementLosses:
-    """The draws of one failure study. The healthy reference is not one of them.
+    """The cases or draws of one failure study.
+
+    ``basis`` says which. ``draws`` is None if the study lists its cases with exact
+    chances. The healthy reference counts only by a weight of its own.
 
     ``classes`` starts with all demands. If they have several priorities, each
     of them follows in order. ``violation_rate`` counts the draws that break any
     limit, and is None for a question without limits.
     """
 
-    draws: int
+    basis: Literal["cases", "draws"]
+    draws: int | None
     significance: float | None
     classes: tuple[ClassLosses, ...]
     limits: tuple[LimitLosses, ...]
@@ -140,21 +152,22 @@ def _class_losses(
     amounts: Sequence[tuple[Case, Mapping[str, Fraction], Mapping[str, Fraction]]],
     priority: int | None,
     names: tuple[str, ...],
-    draws: int,
-    significance: float | None,
+    rate: Callable[[Fraction | int], DrawShare],
 ) -> ClassLosses:
     total = WeightedLoss()
+    # The curve ranks whole counts, so chances need a common denominator.
+    multiplier = lcm(*(Fraction(case.weight).denominator for case, *_ in amounts))
     satisfied: dict[int, Fraction | None] = {}
     weights: list[tuple[Fraction, int]] = []
     for case, offers, deliveries in amounts:
-        weight = int(case.weight)
+        weight = case.weight
         offer = sum((offers[name] for name in names), Fraction(0))
         delivery = sum((deliveries[name] for name in names), Fraction(0))
         total.add(weight, offer, offer - delivery)
         share = delivery / offer if offer else None
         satisfied[case.index] = share
         if share is not None:
-            weights.append((share, weight))
+            weights.append((share, int(weight * multiplier)))
     try:
         curve, _, area, _ = _placement_availability(study, curve=True, demands=names)
     except _UnavailableReading:
@@ -162,7 +175,7 @@ def _class_losses(
     return ClassLosses(
         priority,
         names,
-        draw_share(int(total.losing), draws, significance),
+        rate(total.losing),
         Fraction(total.lost) / total.offered if total.offered else None,
         satisfied,
         area,
@@ -174,12 +187,12 @@ def _class_losses(
 def study_losses(
     outcome: Outcome, study: StaticStudy, significance: float | None = None
 ) -> PlacementLosses | None:
-    """Read the draws of one study, or None for a study without draws.
+    """Read the cases or draws of one study, or None for one without failures or draws.
 
-    A draw without an answer leaves every share unknown and is refused.
+    A case or draw without an answer leaves every share unknown and is refused.
     """
     drawn = [case for case in study.judged_cases if case.weight > 0]
-    if not study.iterations or outcome.type != "placement":
+    if outcome.type != "placement" or (study.name is None and not study.iterations):
         return None
     if significance is not None:
         check_significance(significance)
@@ -189,6 +202,12 @@ def study_losses(
                 f"Case {case.index} failed: {case.failure.message}"
             )
     draws = study.iterations
+
+    def rate(weight: Fraction | int) -> DrawShare:
+        if draws:
+            return draw_share(int(weight), draws, significance)
+        return DrawShare(Fraction(weight), 1)
+
     amounts = [
         (
             case,
@@ -201,25 +220,23 @@ def study_losses(
     names = tuple(amounts[0][1])
     classes = [(None, names), *demand_classes(first.model, names).items()]
 
-    weights = {case.index: int(case.weight) for case in drawn}
+    weights = {case.index: case.weight for case in drawn}
     broken: dict[tuple[str, int | None], set[int]] = defaultdict(set)
     for row in study._violations:
         broken[row["bound"], row.get("key")].add(row["case"])
 
-    def rate(cases: set[int]) -> DrawShare:
-        count = sum(weights.get(index, 0) for index in cases)
-        return draw_share(count, draws, significance)
+    def broke(cases: set[int]) -> DrawShare:
+        return rate(sum(weights.get(index, 0) for index in cases))
 
     from netlab_model import question_limits
 
     limits = question_limits(first.model, outcome.name)
     return PlacementLosses(
-        draws,
+        "draws" if draws else "cases",
+        draws or None,
         significance,
         tuple(
-            _class_losses(
-                study.judged_cases, amounts, priority, members, draws, significance
-            )
+            _class_losses(study.judged_cases, amounts, priority, members, rate)
             for priority, members in classes
         ),
         tuple(
@@ -229,11 +246,11 @@ def study_losses(
                 None
                 if limit.rows is None
                 else tuple(first.model.demands.addresses[i] for i in limit.rows),
-                rate(broken[limit.bound, limit.key]),
+                broke(broken[limit.bound, limit.key]),
             )
             for limit in limits
         ),
-        rate(set().union(*broken.values())) if limits else None,
+        broke(set().union(*broken.values())) if limits else None,
     )
 
 
@@ -244,12 +261,12 @@ def placement_losses(
     study: str | None = None,
     significance: float | None = None,
 ) -> PlacementLosses | None:
-    """Read how often and how much the draws of a placement question lose.
+    """Read how often and how much the cases or draws of a placement question lose.
 
     ``study`` names the failure study; without it, the question must have one
     study. ``significance`` adds to each share of draws its interval at
     confidence 1 - significance. There is no default. ``None`` means the row or
-    the question has no answer, or its study has no draws.
+    the question has no answer, or it has neither failures nor draws.
     """
     if significance is not None:
         check_significance(significance)

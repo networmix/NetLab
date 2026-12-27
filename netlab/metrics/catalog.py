@@ -55,6 +55,11 @@ _FACTS: dict[str, _Facts] = {
     "bac.area": ("BAC", "share", "higher"),
     "draw_losses.loss_probability": ("share of draws losing traffic", "share", "lower"),
     "draw_losses.lost_volume_ratio": ("share of the volume lost", "share", "lower"),
+    "draw_losses.worst_lost_ratio": (
+        "greatest share of the demand lost in a draw",
+        "share",
+        "lower",
+    ),
     "draw_losses.violation_rate": ("share of draws breaking a limit", "share", "lower"),
     "cost_power.cost_per_healthy_delivery": (
         "CAPEX per healthy delivery",

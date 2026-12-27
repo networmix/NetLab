@@ -146,7 +146,7 @@ You can also measure a live `run` before publishing it. It gives every metric ex
 | `delivered` | `placement` question | Healthy delivered quantity and its rate unit |
 | `alpha_star` | `max_scale` question, and `max_scale_study` when the question has several studies | Scale of the healthy case where its search stopped at the question's `resolution`; not established when no scale fits, when every multiple fits (stop `unbounded`), or when the search stopped at `up_to` or at the offer range, where the scale is only a lower bound |
 | `bac` | `placement` question, `failure_study`, and `bw_levels` | Bandwidth availability curve over the [events of the study, not over time](../metrics.md#shares-of-events-and-shares-of-time), exact area and bandwidth shares, with the healthy delivery and unit. Traffic of a [failed site](../metrics.md#loss-of-a-failed-site) counts as missing. Not established for [drawn demand](uncertain_demand.md#what-the-lines-say). |
-| `draw_losses` | `placement` question with `iterations`, `failure_study` when it has several studies, and `bw_levels` for the demand satisfied at these levels | [How often and how much the draws lose](uncertain_demand.md): `loss_probability`, `lost_volume_ratio`, `violation_rate` and `satisfied_at_…`, with all of them by `priority` and by limit in the value |
+| `draw_losses` | `placement` question with failures or `iterations`, `failure_study` when it has several studies, and `bw_levels` for the demand satisfied at these levels | [How often and how much the draws lose](uncertain_demand.md), or the cases if the question lists its failures: `loss_probability`, `lost_volume_ratio`, `worst_lost_ratio`, `violation_rate` and `satisfied_at_…`, with all of them by `priority` and by limit in the value |
 | `cost_power` | `placement` question, `failure_study`, and `reliable_bw_level` | CAPEX and power per unit of healthy delivery and per unit of reliable delivery, in the row's rate unit; the value records that unit and the report's BW probability for reliable delivery |
 | `latency_stretch` | `placement` question, and `failure_study` when the question has several studies | Stretch of delivered units against each placement row's least path cost in the healthy network, for the healthy case and as a weighted median over the study's cases; the value names this reference as `reference: least_healthy_path_cost` |
 | `time_metrics` | `loss_over_time` question, and `time_study` when the question has several studies | Worst and weighted loss and the largest certified stability start. See the [time readings](time_runs.md). |
@@ -175,7 +175,7 @@ numbers, and the others have these parts:
 | Metric | Names for a claim |
 |---|---|
 | `bac` | `bac.area`, and one share for each of the `bw_levels`: with `[0.99, 0.999]` these are `bac.bw_at_99` and `bac.bw_at_99_9` |
-| `draw_losses` | `draw_losses.loss_probability`, `.lost_volume_ratio`, `.violation_rate`, and `.satisfied_at_99` for a level of 0.99 |
+| `draw_losses` | `draw_losses.loss_probability`, `.lost_volume_ratio`, `.worst_lost_ratio`, `.violation_rate`, and `.satisfied_at_99` for a level of 0.99 |
 | `cost_power` | `cost_power.cost_per_healthy_delivery`, `.power_per_healthy_delivery`, `.cost_per_reliable_delivery`, `.power_per_reliable_delivery` |
 | `latency_stretch` | `latency_stretch.healthy_<s>` and `latency_stretch.failure_<s>`, where `<s>` is `p50`, `p95`, `p99`, `WES`, `SLO_1_2`, `SLO_1_5` or `best_path_share` |
 | `time_metrics` | `time_metrics.worst_loss`, `.weighted_loss`, `.largest_convergence` |

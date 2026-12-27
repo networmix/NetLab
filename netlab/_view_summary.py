@@ -293,6 +293,8 @@ def _draw_losses(
 ) -> tuple[dict | None, list[str]]:
     from .metrics.losses import study_losses
 
+    if not study.iterations:
+        return None, []
     try:
         losses = study_losses(outcome, study, report.get("significance"))
     except ValueError as error:
@@ -446,15 +448,18 @@ def share_parts(view: Mapping, significance: float | None) -> tuple[str, str | N
 def share_text(view: Mapping, significance: float | None) -> str:
     share, interval = share_parts(view, significance)
     if interval is None or significance is None:
-        return f"in {share} of draws"
-    return f"in {share} of draws ({confidence_text(significance)} interval {interval})"
+        return f"in {share} of {view['basis']}"
+    return f"in {share} of {view['basis']} ({confidence_text(significance)} interval {interval})"
 
 
 def share_view(share: DrawShare) -> dict:
+    """Give a share with its counts, which a share of exact chances does not have."""
     interval = share.interval
+    listed = isinstance(share.count, Fraction)
     return {
-        "count": share.count,
-        "draws": share.draws,
+        "basis": "cases" if listed else "draws",
+        "count": None if listed else share.count,
+        "draws": None if listed else share.draws,
         **_exact(share.share),
         "interval": None
         if interval is None
@@ -489,7 +494,8 @@ def level_text(probability: float) -> str:
 def _class_text(view: Mapping, significance: float | None) -> str:
     who = "" if view["priority"] is None else f"priority {view['priority']}: "
     text = f"{who}traffic lost {share_text(view['loss_probability'], significance)}"
-    losing = view["loss_probability"]["count"] > 0
+    losing = _amount(view["loss_probability"]) > 0
+    basis = view["loss_probability"]["basis"]
     if losing and view["lost_volume_ratio"] is not None:
         volume = _percents([_amount(view["lost_volume_ratio"])])[0]
         text += f", {volume} of the offered volume"
@@ -501,7 +507,7 @@ def _class_text(view: Mapping, significance: float | None) -> str:
             for row, share in zip(satisfied, shares, strict=True)
         )
         text += (
-            f" · {first[0]} of draws with positive demand deliver at least "
+            f" · {first[0]} of {basis} with positive demand deliver at least "
             f"{first[1]} of their demand"
         )
         text += "".join(f", {level} at least {share}" for level, share in others)
@@ -559,6 +565,7 @@ def losses_view(losses: PlacementLosses, levels: Iterable[float]) -> dict:
 
     rate = losses.violation_rate
     return {
+        "basis": losses.basis,
         "draws": losses.draws,
         "significance": losses.significance,
         "classes": [group(row) for row in losses.classes],
@@ -1317,10 +1324,7 @@ def load_comparison_text(view: Mapping) -> str:
 # A comparison
 
 
-def _metric_label(name: str, unit: str | tuple[str, str] | None) -> str:
-    from .metrics.catalog import metric
-
-    label = metric(name).label
+def _metric_label(name: str, label: str, unit: str | tuple[str, str] | None) -> str:
     if unit is None or name.startswith("latency_stretch."):
         return label
     if name.startswith("cost_power."):
@@ -1361,7 +1365,11 @@ def _pooled_draws(
     if any(len({str(job.coordinates[name]) for job in jobs}) > 1 for name in others):
         return None
     found = [readings[job.row][kind].get("value") for job in jobs]
-    if None in found or len({value["seed"] for value in found}) < len(found):
+    if (
+        None in found
+        or any(value["losses"].draws is None for value in found)
+        or len({value["seed"] for value in found}) < len(found)
+    ):
         return None
     shares = [
         value["losses"].violation_rate
@@ -1402,7 +1410,7 @@ def _medians(
     view: dict = {
         "metric": metric,
         "pairs": {"usable": usable, "planned": len(pairs)},
-        "label": _metric_label(metric, unit),
+        "label": _metric_label(metric, found["label"], unit),
         "better": found["better"],
         "post_hoc": found["post_hoc"],
         "variants": [],
@@ -1498,7 +1506,7 @@ def _effect_facts(effect: Mapping, unit: str | tuple[str, str] | None) -> dict:
     }
 
 
-def _write_times(item: dict) -> None:
+def _write_times(item: dict, label: str) -> None:
     """Write the medians of a time as in the answers, if one is long or rounded.
 
     A median next to a deadline must not read as the deadline.
@@ -1514,7 +1522,7 @@ def _write_times(item: dict) -> None:
     texts = [_time_text(Fraction(cell["median"]["exact"]), unit) for cell in cells]
     if all(text == f"{c['text']} {unit}" for text, c in zip(texts, cells, strict=True)):
         return
-    item["label"] = _metric_label(item["metric"], None)
+    item["label"] = label
     for cell, text in zip(cells, texts, strict=True):
         cell["text"] = text
 
@@ -1714,9 +1722,10 @@ def comparison_summary(
         )
         for found in result["metrics"]
     ]
+    names = {found["metric"]: found["label"] for found in result["metrics"]}
     labels = {item["metric"]: item["label"] for item in metrics}
     for item in metrics:
-        _write_times(item)
+        _write_times(item, names[item["metric"]])
     claims = _claim_views(result, report, claim_pairs, values)
     for name, view in claims.items():
         view["text"] = _claim_text(name, view, labels[view["metric"]])

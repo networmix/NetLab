@@ -7,7 +7,7 @@ from fractions import Fraction
 import pytest
 from netlab_model import build_model
 
-from netlab import ModelJob, losses, read_run, run, run_jobs
+from netlab import ModelJob, losses, measure, read_run, run, run_jobs
 from netlab._screen_study import ScreenStudy, study_view
 from netlab.metrics.losses import placement_losses
 from netlab.views import table_view
@@ -241,6 +241,58 @@ def test_draws_are_counted_and_study_tables_and_losses_agree(tmp_path):
         group = groups[part["key"]]
         assert exact(group["weight"]) == row.present
         assert exact(group["weight"]) * exact(group["lost"]) / 40 == row.lost.amount
+
+
+def test_listed_failures_count_by_their_chances(tmp_path):
+    # Links of 10, 8 and 6 carry 20, and one of them is down, each with 1/3. That
+    # loses 6, 4 or 2. A limit of 15% is broken by a loss of 30% and of 20%.
+    document = {
+        "units": {"resolution": 1, "rate": "Gb/s"},
+        "network": {
+            "nodes": {"A": {}, "T": {}},
+            "links": {
+                name: {"ends": ["A", "T"], "capacity": capacity}
+                for name, capacity in (("a", 10), ("b", 8), ("c", 6))
+            },
+        },
+        "domains": {
+            "wan": {
+                "nodes": "**",
+                "forwarding": {"routing": "centralized_te", "admission": "controlled"},
+            }
+        },
+        "demands": {"d": {"source": "A", "destination": "T", "rate": 20}},
+        "failures": {"f": {"links": "**", "any": 1}},
+        "questions": {
+            "q": {
+                "type": "placement",
+                "demands": "**",
+                "failures": "f",
+                "max_loss_ratio": 0.15,
+            }
+        },
+    }
+    record = _saved(document, tmp_path)
+    found = placement_losses(record, "q", significance=0.05)
+    whole = found.classes[0]
+    assert (found.basis, found.draws) == ("cases", None)
+    assert whole.loss_probability.share == 1
+    assert whole.lost_volume_ratio == F(12, 60)
+    assert whole.worst_lost_ratio == F(6, 20)
+    assert found.violation_rate.share == F(2, 3)
+    # Two of three cases deliver at least 80%, and all of them 70%.
+    assert (whole.satisfied_at(0.6), whole.satisfied_at(0.9)) == (F(4, 5), F(7, 10))
+    # Nothing was sampled, so there is no interval even with a significance.
+    assert whole.loss_probability.interval is None
+
+    report = {"metrics": ["draw_losses"], "placement": "q", "bw_levels": [0.9]}
+    value = measure(record, report=report)["draw_losses"]["value"]
+    assert (value["worst_lost_ratio"], value["violation_rate"]) == (F(3, 10), F(2, 3))
+    assert _rows(losses(record["q"].static_studies[0], by="element")) == [
+        ({"link": "a"}, 2, 2),
+        ({"link": "b"}, F(4, 3), F(4, 3)),
+        ({"link": "c"}, F(2, 3), F(2, 3)),
+    ]
 
 
 @pytest.mark.parametrize(

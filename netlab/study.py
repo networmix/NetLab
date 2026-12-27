@@ -153,7 +153,12 @@ _STUDY = {
     "max_scale": "max_scale_study",
     "loss_over_time": "time_study",
 }
-_LOSS_FIELDS = ("loss_probability", "lost_volume_ratio", "violation_rate")
+_LOSS_FIELDS = (
+    "loss_probability",
+    "lost_volume_ratio",
+    "worst_lost_ratio",
+    "violation_rate",
+)
 _TIME_FIELDS = ("worst_loss", "weighted_loss", "largest_convergence")
 _Target: TypeAlias = tuple["Outcome", "int | tuple[Case, ...] | TimeStudy | None"]
 # How to read a metric that concerns one named part of a time question: the
@@ -595,7 +600,7 @@ def _loss_measurement(
     losses = study_losses(outcome, study, significance)
     if losses is None:
         raise ValueError(
-            f"Question {outcome.name!r} has no draws: it needs iterations and a seed"
+            f"Question {outcome.name!r} has no failures and no draws to count"
         )
     everything, *_ = losses.classes
     value = {
@@ -603,6 +608,7 @@ def _loss_measurement(
         "seed": study.seed,
         "loss_probability": everything.loss_probability.share,
         "lost_volume_ratio": everything.lost_volume_ratio,
+        "worst_lost_ratio": everything.worst_lost_ratio,
         "violation_rate": None
         if losses.violation_rate is None
         else losses.violation_rate.share,
@@ -612,10 +618,11 @@ def _loss_measurement(
     if losses.violation_rate is None:
         reasons["violation_rate"] = f"Question {outcome.name!r} states no limit"
     if everything.lost_volume_ratio is None:
-        reasons["lost_volume_ratio"] = "No draw offers any traffic"
+        for name in ("lost_volume_ratio", "worst_lost_ratio"):
+            reasons[name] = f"None of the {losses.basis} offers any traffic"
     reasons.update(
         {
-            _satisfied_name(name): "No draw offers any traffic"
+            _satisfied_name(name): f"None of the {losses.basis} offers any traffic"
             for name, level in _levels(probabilities).items()
             if value["satisfied_demand"][level] is None
         }

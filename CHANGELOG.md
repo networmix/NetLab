@@ -124,6 +124,11 @@ edits, each run is saved to a new directory, and time questions with
   `significance` adds confidence intervals. Such questions have no `BAC` and `BW@`, and
   `cost_power` prices only the delivery of the healthy network. See
   [Plan for a forecast that can be wrong](docs/uncertain_demand.md).
+- **Losses of listed failures**: `draw_losses` and `placement_losses` also read a
+  question without `iterations`, such as one that fails each link in turn, and count its
+  cases by their exact chances. `worst_lost_ratio` is the greatest share of the demand
+  that is lost in one case or draw. See [Verdicts in a model
+  study](metrics.md#verdicts-in-a-model-study).
 - **`netlab diff`**: compares two result directories or two run records after an edit.
   It says which inputs changed, matches the rows and gives the change in each answer,
   or the reason why two answers cannot be subtracted. In Python it is `diff`. See
