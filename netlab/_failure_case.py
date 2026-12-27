@@ -986,6 +986,7 @@ class Failures:
         timed = [one.timed for one in listed.rows if one.timed is not None]
         settled = [one.settled for one in timed]
         known = [at for at in settled if at is not None]
+        cut = [one.end - one.start for one in timed if one.settled is None]
         excused = [one.after.excused for one in listed.rows if one.after is not None]
         fullest = [one for one in (named["fullest"] or {}).values() if one is not None]
         # The rows of a list are answers to one question, which kept the same for all.
@@ -1016,7 +1017,8 @@ class Failures:
             "convergence": {
                 "most": _number(max(known)) if known else None,
                 "same": len(set(settled)) == 1,
-                "unfinished": len(settled) - len(known),
+                "unfinished": len(cut),
+                "lower_bound": _number(max([*known, *cut])) if cut else None,
             }
             if timed
             else None,
@@ -1186,7 +1188,11 @@ class Failures:
                 _period_readings(periods, traffic, run)
                 for phase in curves:
                     share = max(
-                        (period[f"peak_{phase}"] for period in periods),
+                        (
+                            value
+                            for period in periods
+                            if (value := period[f"peak_{phase}"]) is not None
+                        ),
                         default=None,
                     )
                     if share is not None:

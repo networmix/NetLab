@@ -89,7 +89,9 @@ export function mount(host, app) {
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
   /** A measured value in a unit that is easy to read. The tooltip has it in the unit of the model. */
   const readable = (value, unit, said = one => one) => element("span", { title: time(value, unit) }, said(readableQuantities([{ approx: value, unit }])[0]));
-  const settled = ({ most, same, unfinished }, unit) => most === null ? text.unsettled : readable(most, unit, unfinished || same ? undefined : text.upTo);
+  const settled = ({ most, same, lower_bound: lowerBound }, unit) => lowerBound != null
+    ? readable(lowerBound, unit, text.atLeast)
+    : most === null ? text.unsettled : readable(most, unit, same ? undefined : text.upTo);
 
   /** Why a loss has no number: nobody simulated or recorded it, or the run ended before the routes were at rest. */
   const missing = ({ loss_recorded: recorded }) => recorded ? text.unsettled : text.notRecorded;

@@ -35,6 +35,7 @@ export const text = {
   at: time => `Selected time ${time}`,
   during: "Lost traffic during convergence", after: "Lost traffic after convergence",
   convergence: "Convergence time", lost: "Lost volume", upTo: time => `up to ${time}`,
+  atLeast: time => `at least ${time}`, notSettled: "Not reached before the end of the run",
   lateBy: time => `${time} late`,
   earlyBy: time => `${time} early`,
   finishStatus: { in_time: "In time", late: "Late", closed: "Closed", stopped: "Run stopped", unfinished: "Unfinished" },

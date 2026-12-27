@@ -53,9 +53,9 @@ function eventTable(app, state, events, instant, saved, clock) {
   const current = events.rows.findIndex(row => row.index === instant?.period);
   const amounts = readableQuantities(events.rows.map(row => row.lost));
   const durations = readableQuantities(events.rows.map(row => row.duration));
-  const cell = (item, shown, className = "run-number") => element("td", {
+  const cell = (item, shown, className = "run-number", missing = text.notRecorded) => element("td", {
     class: className, title: item && exactText(item),
-  }, item == null ? text.notRecorded : item.approx === 0 ? "0" : shown);
+  }, item == null ? missing : item.approx === 0 ? "0" : shown);
   const { record, question, study, run, from, to, revision, by, participant } = state;
   const caseAddress = { record, question, study, run, from, to, revision, by, participant, order: state.order };
   const eventText = event => `${clock(event.at)} · ${event.label}`;
@@ -72,9 +72,9 @@ function eventTable(app, state, events, instant, saved, clock) {
       index === current ? element("div", { class: "run-at", title: exactText(instant.at) }, text.at(timeText(instant.at))) : ""),
     ...events.convergence && saved ? [
       cell(row.peak_during, quantityText(row.peak_during, "percent")),
-      cell(row.peak_after, quantityText(row.peak_after, "percent"), "run-number run-extra"),
+      cell(row.peak_after, quantityText(row.peak_after, "percent"), "run-number run-extra", row.unfinished ? text.notSettled : text.notRecorded),
     ] : [],
-    ...events.convergence ? [cell(row.duration, durations[index], "run-number run-extra")] : [],
+    ...events.convergence ? [cell(row.duration, durations[index], "run-number run-extra", row.unfinished ? text.notSettled : text.notRecorded)] : [],
     ...saved ? [cell(row.lost, amounts[index])] : [],
   ]);
   const head = (order, label) => {
@@ -374,7 +374,7 @@ export function mount(host, app) {
         shareInVolume ? "" : precise(zoomed ? text.intervalShare : text.share, share, shareText),
         precise(text.timeWithLoss, timeWithLoss, readableQuantities([timeWithLoss])[0]),
         precise(text.convergence, data.convergence_time, data.convergence_time
-          ? text.upTo(readableQuantities([data.convergence_time])[0]) : "")]),
+          ? (data.convergence_at_least ? text.atLeast : text.upTo)(readableQuantities([data.convergence_time])[0]) : "")]),
       element("div", { class: "run-choices" }, questions, ...choices),
       element("div", { class: `run-layout ${isSchedule ? "run-schedule-layout" : ""}` },
         element("section", { class: `run-time ${isSchedule ? "" : "run-history"} ${data.breakdown?.by === "element" ? "run-failure-axis" : ""}` },
@@ -387,7 +387,7 @@ export function mount(host, app) {
             range(data, zoom),
             element("dl", { class: "run-values" }, value(text.covered, span(data.covered)),
               precise(text.peak, data.chart.peak, recordedVolume(data.chart.peak)),
-              precise(text.stable, data.stable, timeText(data.stable)))) : "",
+              data.stable == null ? value(text.stable, text.notSettled) : precise(text.stable, data.stable, timeText(data.stable)))) : "",
           isSchedule ? schedule(data, choose) : ""),
         mapRoom, isSchedule ? annotations : "", detail),
       several ? "" : upLink(app, results(address), text.back));

@@ -90,6 +90,8 @@ def _chart(
     pixels: int,
     run: TimeRun,
     tracks: Object | None,
+    *,
+    network_traffic: tuple[TrafficPeriod, ...] | None = None,
 ) -> Object:
     """Keep the most loss in every bucket and its measured mix of causes."""
     peaks = [Fraction()] * pixels
@@ -166,6 +168,16 @@ def _chart(
         for index in range(first, stop):
             if share > peaks[index]:
                 peaks[index], sources[index] = share, row
+    if network_traffic is not None:
+        offered = sum(
+            (
+                (min(row.end.amount, end) - max(row.start.amount, start))
+                * row.offered.amount
+                for row in network_traffic
+                if row.start.amount < end and start < row.end.amount
+            ),
+            Fraction(),
+        )
     unit = run.rate_unit, run.time_unit
     volume = sum(totals.values(), Fraction())
     return {
@@ -254,14 +266,16 @@ def _periods(
             {
                 "start": part.start,
                 "settled": part.settled,
+                "unfinished": part.settled is None,
                 "end": part.end,
                 "events": events[index],
                 "during": part.lost_before,
                 "after": part.lost_after,
                 "lost": None
-                if part.lost_before is None or part.lost_after is None
+                if part.lost_before is None
                 else Quantity(
-                    part.lost_before.amount + part.lost_after.amount,
+                    part.lost_before.amount
+                    + (part.lost_after.amount if part.lost_after is not None else 0),
                     part.lost_before.unit,
                 ),
             }
@@ -288,31 +302,43 @@ def _periods(
 
 
 def _selected_traffic(
-    run: TimeRun, by: LossKey, participant: object, start: Fraction, end: Fraction
+    run: TimeRun,
+    where: Mapping[str, object],
+    start: Fraction,
+    end: Fraction,
+    network_traffic: tuple[TrafficPeriod, ...],
 ) -> tuple[TrafficPeriod, ...]:
     traffic: list[TrafficPeriod] = []
+    starts = [row.start.amount for row in network_traffic]
 
     def collect(
         left: Fraction,
         right: Fraction,
-        offered: Fraction,
+        _offered: Fraction,
         reasons: Mapping[str, Fraction],
     ) -> None:
-        unit = run.rate_unit
-        traffic.append(
-            TrafficPeriod(
-                Quantity(left, run.time_unit),
-                Quantity(right, run.time_unit),
-                Quantity(offered, unit),
-                Quantity(offered - sum(reasons.values(), Fraction()), unit),
-                Quantity(Fraction(0), unit),
-                {name: Quantity(value, unit) for name, value in reasons.items()},
+        if not reasons:
+            return
+        loss = {name: Quantity(value, run.rate_unit) for name, value in reasons.items()}
+        lost = sum(reasons.values(), Fraction())
+        first = max(0, bisect_right(starts, left) - 1)
+        last = bisect_right(starts, right)
+        for row in network_traffic[first:last]:
+            begin, stop = max(left, row.start.amount), min(right, row.end.amount)
+            if begin >= stop:
+                continue
+            traffic.append(
+                TrafficPeriod(
+                    Quantity(begin, run.time_unit),
+                    Quantity(stop, run.time_unit),
+                    row.offered,
+                    Quantity(row.offered.amount - lost, run.rate_unit),
+                    Quantity(Fraction(), run.rate_unit),
+                    loss,
+                )
             )
-        )
 
-    time_losses(
-        run, "reason", {by: participant}, Fraction(0), (start, end), reading=collect
-    )
+    time_losses(run, "reason", where, Fraction(), (start, end), reading=collect)
     return tuple(traffic)
 
 
@@ -324,7 +350,9 @@ def _scoped_periods(
     for row in periods:
         before, after = total(row["start"].amount)[0], total(row["end"].amount)[0]
         row["lost"] = Quantity(after - before, unit)
-        if row.get("settled") is not None:
+        if row.get("unfinished"):
+            row["during"] = row["lost"]
+        elif row.get("settled") is not None:
             settled = total(row["settled"].amount)[0]
             row["during"] = Quantity(settled - before, unit)
             row["after"] = Quantity(after - settled, unit)
@@ -335,11 +363,12 @@ def _period_readings(
 ) -> None:
     starts = [row.start.amount for row in traffic]
     for period in periods:
-        if (settled := period.get("settled")) is None:
+        if "settled" not in period:
             continue
+        settled = period["settled"]
         start, middle, end = (
             period["start"].amount,
-            settled.amount,
+            (settled or period["end"]).amount,
             period["end"].amount,
         )
         peaks = [Fraction(), Fraction()]
@@ -356,8 +385,24 @@ def _period_readings(
             for index, (left, right) in enumerate(((start, middle), (middle, end))):
                 if left < right and row.start.amount < right and row.end.amount > left:
                     peaks[index] = max(peaks[index], share)
-        period["peak_during"], period["peak_after"] = peaks if traffic else (None, None)
-        period["duration"] = Quantity(middle - start, run.time_unit)
+        measured = period["lost"] is not None
+        period["peak_during"] = peaks[0] if measured else None
+        period["peak_after"] = peaks[1] if measured and settled is not None else None
+        period["duration"] = (
+            Quantity(middle - start, run.time_unit) if settled is not None else None
+        )
+
+
+def _event_in_selection(
+    event: Mapping[str, object], where: Mapping[str, object]
+) -> bool:
+    """Retain the selected physical element's own events even when they lose nothing."""
+    element = event.get("element")
+    if not isinstance(element, Mapping):
+        return False
+    if "element" in where and _identity(element) == _identity(where["element"]):
+        return True
+    return "node" in element and "node" in where and element["node"] == where["node"]
 
 
 def _breakdown(
@@ -657,8 +702,19 @@ def time_run_view(
     where = {} if participant is None else {by: selected}
     traffic_saved = measurement is not None and left < right
     if traffic_saved and where:
-        traffic = _selected_traffic(chosen, by, selected, left, right)
+        assert measurement is not None
+        traffic = _selected_traffic(chosen, where, left, right, measurement)
         _scoped_periods(window, traffic, chosen)
+    if where:
+        window = [
+            row
+            for row in window
+            if (row["lost"] is not None and traffic_saved and row["lost"].amount)
+            or any(
+                _event_in_selection(actual_events[index], where)
+                for index in row["events"]
+            )
+        ]
     if map_losses_only:
         return json_value(
             {
@@ -688,7 +744,15 @@ def time_run_view(
         if schedule_view
         else None
     )
-    chart = _chart(traffic, left, right, pixels, chosen, tracks)
+    chart = _chart(
+        traffic,
+        left,
+        right,
+        pixels,
+        chosen,
+        tracks,
+        network_traffic=measurement if where else None,
+    )
     project = chart.pop("position")
     if at is None and schedule_view:
         losing = [
@@ -715,6 +779,8 @@ def time_run_view(
             instant["share"] = (
                 sum(rate.amount for rate in rows[0].loss.values()) / offered
             )
+        elif where and traffic_saved:
+            instant["share"] = Fraction()
         bounds = sorted(
             {
                 left,
@@ -800,7 +866,7 @@ def time_run_view(
             if event["kind"] in {"task_never_started", "task_still_running"}
             and event["instant"].amount == finish
         ]
-        if right == finish
+        if right == finish and not where
         else []
     )
     ordered = list(enumerate(window))
@@ -817,7 +883,7 @@ def time_run_view(
         def rank(item: tuple[int, Object]) -> Fraction | float:
             _, row = item
             if event_order == "convergence":
-                return row["start"].amount - row["settled"].amount
+                return row["start"].amount - (row["settled"] or row["end"]).amount
             if event_order == "loss":
                 return -row["lost"].amount if row["lost"] is not None else float("inf")
             peak = row.get(f"peak_{event_order}")
@@ -838,7 +904,10 @@ def time_run_view(
     duration = (
         Quantity(
             max(
-                (item["settled"].amount - item["start"].amount for item in window),
+                (
+                    (item["settled"] or item["end"]).amount - item["start"].amount
+                    for item in window
+                ),
                 default=Fraction(),
             ),
             chosen.time_unit,
@@ -918,6 +987,7 @@ def time_run_view(
             else None,
             "stable": chosen.convergence,
             "convergence_time": duration,
+            "convergence_at_least": any(row.get("unfinished") for row in window),
             "variant": "schedule" if schedule_view else "recovery",
             "scheduled": scheduled,
             "tracks": track_rows,

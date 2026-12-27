@@ -312,12 +312,79 @@ def test_time_screen_uses_attributed_traffic_for_chart_and_event_totals(tmp_path
             row["after"]["exact"]
         ) == Fraction(row["lost"]["exact"])
     later = explorer.time_screen(participant=participant, start="5", end="7")
-    assert (
-        later["chart"]["volume"]["exact"]
-        == later["events"]["rows"][0]["lost"]["exact"]
-        == "0/1"
-    )
+    assert later["chart"]["volume"]["exact"] == "0/1"
+    # The chosen link's repair remains visible even when it loses nothing.
+    (repair,) = later["events"]["rows"]
+    assert repair["start"]["exact"] == "5/1" and repair["lost"]["exact"] == "0/1"
     assert explorer.time_screen(by="demand")["breakdown"]["rows"][0]["key"] == "new"
+
+
+@pytest.mark.parametrize("horizon, settled", [(10, False), (14, True)])
+def test_run_screen_distinguishes_a_cut_convergence_from_a_finished_one(
+    tmp_path, horizon, settled
+):
+    doc = _document(independent=True)
+    for node in doc["network"]["nodes"].values():
+        node["fib_update_time"] = 2
+    doc["questions"]["time"].update(
+        horizon=horizon,
+        outages=[{"failures": "a", "start": 1}, {"failures": "b", "start": 9}],
+    )
+    run = _run(tmp_path, doc)
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    assert (run.convergence is not None) == settled
+
+    last = run.convergence_periods[-1]
+    whole = explorer.time_screen(event_order="convergence")
+    row = next(row for row in whole["events"]["rows"] if row["start"]["exact"] == "9/1")
+    case = explorer.failure("time", run=whole["run"], at="9")["row"]
+    if settled:
+        assert last.settled.amount == 12
+        assert row["duration"]["exact"] == "3/1"
+        assert row["after"] is not None
+        assert case["settled"] == 3 and case["after"] is not None
+        assert not whole["convergence_at_least"]
+    else:
+        assert last.settled is None
+        assert last.lost_before.amount == 16 and last.lost_after is None
+        assert row["during"] == row["lost"]
+        assert row["peak_during"]["exact"] == "1/1"
+        assert row["after"] is row["peak_after"] is row["duration"] is None
+        assert case["settled"] is case["after"] is None
+        assert case["during"]["share"] == 1
+        assert whole["convergence_at_least"]
+
+
+def test_selected_run_readings_use_the_selected_events_and_all_offered_traffic(
+    tmp_path,
+):
+    doc = _document(independent=True)
+    for node in doc["network"]["nodes"].values():
+        node["fib_update_time"] = 2
+    for node in ("Y", "T"):
+        doc["network"]["nodes"][node]["fib_update_time"] = 0
+    doc["questions"]["time"].update(
+        horizon=14,
+        outages=[{"failures": "a", "start": 1}, {"failures": "b", "start": 9}],
+    )
+    _run(tmp_path, doc)
+    explorer = RunExplorer(netlab.read_run(tmp_path / "record.json"))
+    whole = explorer.time_screen()
+    assert whole["events"]["count"] == 2
+    assert whole["convergence_time"]["exact"] == "3/1"
+    for by, selected in (
+        ("element", {"link": "b"}),
+        ("node", "Y"),
+        ("demand", "new"),
+    ):
+        scoped = explorer.time_screen(by=by, participant=dumps(selected))
+        assert scoped["events"]["count"] == scoped["events"]["convergence_periods"] == 1
+        (row,) = scoped["events"]["rows"]
+        assert row["start"]["exact"] == "9/1"
+        assert scoped["convergence_time"]["exact"] == row["duration"]["exact"] == "1/1"
+        assert Fraction(scoped["chart"]["share"]["exact"]) == Fraction(
+            scoped["lost"]["exact"]
+        ) / (16 * 14)
 
 
 @pytest.mark.parametrize(
