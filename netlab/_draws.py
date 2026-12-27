@@ -15,6 +15,8 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
+from netlab_model import fraction_text, read_fraction
+
 from ._planned import demand_ends, planned_rates
 
 if TYPE_CHECKING:
@@ -98,10 +100,13 @@ def demand_draws(outcome: Outcome, cases: Sequence[Case]) -> Demand:
         for key in offers:
             product = Fraction(1)
             for address in key:
-                product *= Fraction(factors[address])
+                product *= read_fraction(factors[address])
             equal[product].append(key)
         return _digest(
-            sorted([str(factor), part(tuple(keys))] for factor, keys in equal.items())
+            sorted(
+                [fraction_text(factor), part(tuple(keys))]
+                for factor, keys in equal.items()
+            )
         )
 
     if draws_demand(healthy):
@@ -133,7 +138,7 @@ def run_demand(
             sorted(str(names[end]) for end in side.targets_at(i))
             for side in (demands.source, demands.destination)
         ]
-        rate = str(Fraction(planned.rates[i]))
+        rate = fraction_text(Fraction(planned.rates[i]))
         steps = sorted(means[i]) if means else []
         priority = str(demands.priority.value_at(i))
         offers[demands.drawn_by[i]].append([ends, priority, rate, steps])
@@ -144,11 +149,11 @@ def run_demand(
         for drawn, demand in groups.items():
             product, later = Fraction(1), []
             for scale in (scales[k] for k in drawn):
-                product *= Fraction(factors[scale.address])
+                product *= read_fraction(factors[scale.address])
                 if scale.spread or scale.redraw:
                     law = str(scale.spread), str(scale.redraw)
                     later.append([scale.address, *law, *draw])
-            found.append([demand, str(product), later])
+            found.append([demand, fraction_text(product), later])
         return _digest(sorted(found, key=str))
 
     return [offer(r._row["demand_factors"], seed, r.occurrence) for r in weighted]
@@ -168,8 +173,8 @@ def _mean_steps(planned: PlannedDemands) -> list[list[str]]:
     at = 0
     while at is not None:
         for found, value in zip(steps, profiles.mean_factors(at), strict=True):
-            if not found or found[-1][1] != str(value):
-                found.append([str(at), str(value)])
+            if not found or found[-1][1] != fraction_text(value):
+                found.append([fraction_text(at), fraction_text(value)])
         at = clock.next_change(at)
     digests = [_digest(found) for found in steps]
     return [[digests[k] for k in held] for held in profiles.means_by]
@@ -226,7 +231,7 @@ def _offers(outcome: Outcome, case: Case) -> dict[tuple[str, ...], list]:
             rate *= outcome._applied_scale
         priority = table.value("priority", row)
         drawn_by = tuple(address for address, drawn in scales if name in drawn)
-        found[drawn_by].append([sorted(flows[name]), priority, str(rate)])
+        found[drawn_by].append([sorted(flows[name]), priority, fraction_text(rate)])
     return {key: sorted(offers, key=str) for key, offers in found.items()}
 
 

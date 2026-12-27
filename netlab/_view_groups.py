@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
 
+from netlab_model import fraction_text
+
 from .results import Quantity
 
 if TYPE_CHECKING:
@@ -315,8 +317,8 @@ class Groups:
                     amount = direction.capacity.amount
                     # A sum's digits are within those of its terms.
                     size += (
-                        len(str(abs(amount.numerator)))
-                        + 2 * len(str(amount.denominator))
+                        len(fraction_text(abs(amount.numerator)))
+                        + 2 * len(fraction_text(amount.denominator))
                         + 2
                     )
         size += sum(128 + strings(pair) for pair in self.carriers)

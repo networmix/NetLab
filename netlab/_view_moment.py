@@ -11,6 +11,8 @@ from fractions import Fraction
 from itertools import groupby, pairwise
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
+from netlab_model import read_fraction
+
 from ._time_work import field_value
 from .results import Quantity, Run, TimeDelivery, TimeRun
 from .topology import _case_effects
@@ -49,7 +51,10 @@ def steps(run: TimeRun) -> list[Step]:
         named[key] = cause
         active[key] += 1
     nominal = {
-        json.dumps(name, sort_keys=True): (_link(name), Fraction(field_value(form)))
+        json.dumps(name, sort_keys=True): (
+            _link(name),
+            read_fraction(field_value(form)),
+        )
         for field in run._set_fields
         if field["field"] == "capacity"
         for form in field["initial"]
@@ -68,10 +73,10 @@ def steps(run: TimeRun) -> list[Step]:
             held.update(event.get("change", {}))
             if event["kind"] == "task_end" and "capacity" in event.get("set", {}):
                 name = event["element"]["task"][2]
-                value = Fraction(field_value(event["set"]["capacity"]))
+                value = read_fraction(field_value(event["set"]["capacity"]))
                 nominal[json.dumps(name, sort_keys=True)] = _link(name), value
         causes = tuple(cause for key, cause in named.items() if active[key] > 0)
-        step = Step(Fraction(at), causes, dict(held), (*nominal.values(),))
+        step = Step(read_fraction(at), causes, dict(held), (*nominal.values(),))
         if step[1:] != found[-1][1:]:
             if step.start == found[-1].start:
                 found.pop()

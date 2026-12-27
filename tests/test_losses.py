@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from fractions import Fraction
 
 import pytest
@@ -82,6 +83,22 @@ def _saved(document, tmp_path):
 
 def _rows(breakdown):
     return [(row.key, row.lost.amount, row.alone.amount) for row in breakdown.rows]
+
+
+def test_long_exact_weights_can_be_printed(capsys):
+    document = _document()
+    large = 10**700
+    small, big = document["failures"]["f"]["modes"]
+    small["weight"], big["weight"] = large, 2 * large + 1
+    limit = sys.get_int_max_str_digits()
+    try:
+        sys.set_int_max_str_digits(640)
+        found = losses(_solve(document), by="element")
+        print(found)
+    finally:
+        sys.set_int_max_str_digits(limit)
+    assert found.rows[0].loss_weight == F(2 * large + 1, 3 * large + 1)
+    assert "loss_weight=about 0.666666666667" in capsys.readouterr().out
 
 
 def test_one_case_with_two_causes_is_divided_by_the_chance_of_each(tmp_path):

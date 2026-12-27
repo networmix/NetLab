@@ -15,6 +15,8 @@ from fractions import Fraction
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, cast
 
+from netlab_model import fraction_text
+
 if TYPE_CHECKING:
     from netlab_model import LinkTable, Model, TimeRequest, ValueSource
 
@@ -33,9 +35,17 @@ _PARTS = {
 }
 
 
+def _text(value: object) -> str:
+    return (
+        fraction_text(value)
+        if type(value) is int or isinstance(value, Fraction)
+        else str(value)
+    )
+
+
 def _digest(value: Any) -> str:
     def plain(item: Any) -> Any:
-        return dict(item) if isinstance(item, Mapping) else str(item)
+        return dict(item) if isinstance(item, Mapping) else _text(item)
 
     text = json.dumps(value, sort_keys=True, default=plain)
     return sha256(text.encode()).hexdigest()
@@ -285,7 +295,7 @@ def _draws(
                 continue
             chances = pick.chances or [int(pick.count > 0)] * len(names)
             found += [
-                ["each", str(chance), name, way]
+                ["each", fraction_text(chance), name, way]
                 for name, way, chance in zip(names, ways, chances, strict=True)
                 if chance and (shared is None or name in shared)
             ]
@@ -299,7 +309,11 @@ def _draws(
         times = [
             (
                 item.form.drawn,
-                [str(item.form.start), str(item.form.after), str(item.form.lasts)],
+                [
+                    _text(item.form.start),
+                    _text(item.form.after),
+                    _text(item.form.lasts),
+                ],
             )
             for item in sources
         ]
@@ -313,7 +327,12 @@ def _draws(
             alone = [json.loads(text) for text in modes] if len(modes) == 1 else []
             laws = [[["1", [pick]]] for picks in alone for pick in picks]
             if not alone:
-                laws = [sorted([str(p), json.loads(text)] for text, p in modes.items())]
+                laws = [
+                    sorted(
+                        [fraction_text(p), json.loads(text)]
+                        for text, p in modes.items()
+                    )
+                ]
             for law in laws:
                 (_, picks), *others = law
                 certain = not others and picks[0][:2] == ["each", "1"]

@@ -9,6 +9,8 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
+from netlab_model import read_fraction
+
 from ._comparison import ScalarReading, compared_metrics
 from ._losses import Participation, WeightedLoss
 from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view
@@ -423,7 +425,7 @@ def _write_scales(
 
 
 def _amount(value: Mapping[str, Any]) -> Fraction | float:
-    return Fraction(value["exact"]) if "exact" in value else value["approx"]
+    return read_fraction(value["exact"]) if "exact" in value else value["approx"]
 
 
 def _effect_text(

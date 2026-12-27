@@ -431,6 +431,8 @@ batch returns as usual.
 `run.warnings`. Quantity warnings include exact `amount` and `limit`
 strings, the `unit` and the source `place`. A `traffic-exceeds-links`
 warning includes `question` when a declared question selects the demands.
+Pass `include_place=False` to omit the location from the message while retaining the
+structured `place` field.
 For `platform-too-small`,
 NetLab reads a platform's TopoGen `attrs.capacity` in the effective model
 rate unit and compares the installed capacity to the sum of attached wire

@@ -28,5 +28,34 @@ export function ticks(end, most) {
 /** An exact time such as 1/3 as a number. */
 export function exactNumber(exact) {
   const [top, under = "1"] = String(exact).split("/");
-  return Number(top) / Number(under);
+  const approximateTop = Number(top), approximateUnder = Number(under);
+  if (Number.isFinite(approximateTop) && Number.isFinite(approximateUnder)) {
+    return approximateTop / approximateUnder;
+  }
+  if (!/^[+-]?\d+$/.test(top) || !/^\d+$/.test(under)) return approximateTop / approximateUnder;
+
+  const signed = BigInt(top), denominator = BigInt(under);
+  if (denominator === 0n) return approximateTop / approximateUnder;
+  const negative = signed < 0n, numerator = negative ? -signed : signed;
+  if (numerator === 0n) return approximateTop / approximateUnder;
+
+  let exponent = numerator.toString(2).length - denominator.toString(2).length;
+  if (exponent > 1024) return negative ? -Infinity : Infinity;
+  if (exponent < -1075) return negative ? -0 : 0;
+  if (numerator << BigInt(Math.max(-exponent, 0)) < denominator << BigInt(Math.max(exponent, 0))) {
+    exponent--;
+  }
+  if (exponent > 1023) return negative ? -Infinity : Infinity;
+
+  // Round the ratio to a binary64 significand, including subnormals.
+  const shift = Math.max(exponent - 52, -1074);
+  const scaledTop = numerator << BigInt(Math.max(-shift, 0));
+  const scaledUnder = denominator << BigInt(Math.max(shift, 0));
+  let significand = scaledTop / scaledUnder;
+  const twiceRemainder = 2n * (scaledTop % scaledUnder);
+  if (twiceRemainder > scaledUnder || (twiceRemainder === scaledUnder && significand % 2n === 1n)) {
+    significand++;
+  }
+  const value = Number(significand) * 2 ** shift;
+  return negative ? -value : value;
 }

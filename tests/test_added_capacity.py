@@ -5,6 +5,7 @@ from fractions import Fraction
 from itertools import product
 
 from netlab import ModelJob, compare, read_run, readings, run_jobs
+from netlab.metrics.model import mean_delivery
 from netlab.results import Quantity
 from netlab.views import (
     ScreenStudy,
@@ -143,7 +144,11 @@ def test_the_mean_keeps_a_detour_that_carries_more_than_the_healthy_path(tmp_pat
     before = _design(5, detour=1, law=law)
     after = _design(5, detour=10, law=law, capex=145)
     report = REPORT | {"metrics": ["bac", "alpha_star"], "bw_levels": [0.9]}
-    result, _ = _compare(tmp_path, {"now": before, "wide": after}, report)
+    result, batch = _compare(tmp_path, {"now": before, "wide": after}, report)
+    wide = next(job for job in batch.plan if job.row == "wide-1")
+    assert mean_delivery(read_run(wide.output)["plan"].cases) == Quantity(
+        Fraction(10), "Gb/s"
+    )
     reading = result["rows"]["wide-1"]["bac"]["value"]
     assert reading["area"] * float(reading["healthy"]) == 5
     pair = result["added_capacity"]["now-1", "wide-1"]

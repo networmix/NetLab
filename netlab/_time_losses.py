@@ -7,7 +7,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+
+from netlab_model import fraction_text, read_fraction
 
 from ._losses import (
     _CAUSES,
@@ -44,7 +46,9 @@ def _bounds(window: object, unit: str, argument: str) -> _Window:
             return value.amount
         if type(value) not in (int, float, str, Fraction):
             raise ValueError(f"{argument}: expected an exact offset in {unit}")
-        return Fraction(str(value))
+        return read_fraction(
+            str(value) if type(value) is float else cast("int | str | Fraction", value)
+        )
 
     try:
         if (
@@ -64,7 +68,7 @@ def _bounds(window: object, unit: str, argument: str) -> _Window:
 
 
 def _window_key(start: Fraction, end: Fraction) -> tuple[str, str]:
-    return str(start), str(end)
+    return fraction_text(start), fraction_text(end)
 
 
 def _leaf_ends(run: TimeRun) -> dict[_Leaf, tuple[tuple[str, ...], tuple[str, ...]]]:
@@ -138,12 +142,14 @@ def _delivery_changes(
             else:
                 names[leaf] = tuple(dict.fromkeys(rows.names(traffic.names(by, part))))
         selected = names[leaf]
-        by_reason = {reason: Fraction(rate) for reason, rate in row["loss"].items()}
+        by_reason = {
+            reason: read_fraction(rate) for reason, rate in row["loss"].items()
+        }
         network_loss = sum(by_reason.values(), Fraction(0))
         offered = lost = Fraction(0)
         groups = ()
         if selected is not None:
-            offered = Fraction(row["offered"])
+            offered = read_fraction(row["offered"])
             if traffic.reason is None:
                 lost = network_loss
             else:
@@ -157,7 +163,7 @@ def _delivery_changes(
             elif selected:
                 groups = ((selected, offered, lost),)
         reading = _Slice(network_loss, offered, lost, groups)
-        start, stop = map(Fraction, row["interval"])
+        start, stop = map(read_fraction, row["interval"])
         changes[start].append((reading, 1))
         changes[stop].append((reading, -1))
     return changes
@@ -385,7 +391,7 @@ def time_losses(
     rows.finish_window()
 
     def volume(number: Fraction | int) -> Quantity:
-        return Quantity(Fraction(number), (run.rate_unit, unit))
+        return Quantity(read_fraction(number), (run.rate_unit, unit))
 
     def key(name: str) -> object:
         value = rows.keys[name]

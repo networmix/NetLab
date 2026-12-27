@@ -12,6 +12,8 @@ from math import lcm
 from numbers import Integral, Real
 from typing import TYPE_CHECKING, TypeAlias
 
+from netlab_model import read_fraction
+
 from .artifacts import fingerprint
 
 if TYPE_CHECKING:
@@ -109,7 +111,9 @@ class _Pool:
 def _nonnegative(value: object, label: str) -> Fraction:
     if isinstance(value, (Real, Decimal)) and not isinstance(value, bool):
         try:
-            number = Fraction(str(value))
+            number = read_fraction(
+                value if isinstance(value, (int, Fraction, Decimal)) else str(value)
+            )
         except ValueError:
             pass
         else:

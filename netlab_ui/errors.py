@@ -14,15 +14,17 @@ class WorkspaceError(ValueError):
         code: str = "invalid",
         issues: Sequence[object] | None = None,
         status: int = 400,
+        files: tuple[Path, ...] = (),
     ) -> None:
         super().__init__(message)
         self.message = message
         self.code = code
         self.issues = list(issues) if issues is not None else []
         self.status = status
+        self.files = files
 
     def for_file(self, path: Path, *, size: int | None = None) -> "WorkspaceError":
-        if str(path) in self.message:
+        if path in self.files:
             return self
         label = str(path) if size is None else f"{path} ({size} bytes)"
         return WorkspaceError(
@@ -30,4 +32,5 @@ class WorkspaceError(ValueError):
             code=self.code,
             issues=self.issues,
             status=self.status,
+            files=(path, *self.files),
         )

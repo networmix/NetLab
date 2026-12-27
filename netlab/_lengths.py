@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import NamedTuple
 
+from netlab_model import read_fraction
+
 # A sum of parts that is zero: the coefficient of each part, and of one under _ONE.
 _Sum = dict[int, Fraction]
 _ONE = -1
@@ -116,7 +118,7 @@ class _Course:
         what is met change in proportion.
         """
         longest = max((item.length for item in (*self.met, *now)), default=0)
-        now = _reconciled(now, _Sums(), Fraction(str(_CLOSE)) * longest)
+        now = _reconciled(now, _Sums(), read_fraction(str(_CLOSE)) * longest)
         return _reconciled(now, self._sums, None)
 
     def _possible(self, measures: Sequence[_Measure]) -> bool:

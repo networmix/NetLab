@@ -8,6 +8,8 @@ from fractions import Fraction
 from math import isfinite
 from typing import TYPE_CHECKING, Any, cast
 
+from netlab_model import fraction_text, read_fraction
+
 from ._screen_data import Object, Reading
 from ._view_summary import _effect_texts
 
@@ -49,7 +51,7 @@ def plan_readings(values: Object | None, report: Mapping[str, Any]) -> Object:
         if value is None or isinstance(value, float) and not isfinite(value):
             continue
         unit = _scalar_unit(values, metric)
-        item = Reading(Fraction(value), unit).view()
+        item = Reading(read_fraction(value), unit).view()
         if type(value) is float:
             item.pop("exact", None)
         if metric.startswith("cost_power."):
@@ -57,14 +59,14 @@ def plan_readings(values: Object | None, report: Mapping[str, Any]) -> Object:
             item["unit"] = f"{'W' if '.power_' in metric else 'cost'} per {rate}"
         horizon = values[metric.partition(".")[0]].get("horizon")
         if horizon is not None:
-            item["horizon"] = f"{horizon.amount} {horizon.unit}"
+            item["horizon"] = f"{fraction_text(horizon.amount)} {horizon.unit}"
         item["post_hoc"] = values[metric.partition(".")[0]].get("post_hoc", False)
         result[metric] = item
     return result
 
 
 def _amount(reading: Object) -> Fraction | float:
-    return Fraction(reading["exact"]) if "exact" in reading else reading["approx"]
+    return read_fraction(reading["exact"]) if "exact" in reading else reading["approx"]
 
 
 def _eligible(

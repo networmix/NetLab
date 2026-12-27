@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from fractions import Fraction
 from typing import TYPE_CHECKING, Any
+
+from netlab_model import read_fraction
 
 from ._offers import Load, compare_offers, load_ranges
 from ._screen_data import Object, Observation, Reading, ScreenRow, runs_view
@@ -249,7 +250,8 @@ def bottleneck_view(
         return None
     for group in groups.values():
         limits = sorted(
-            Fraction(entry["boundary"]["limit"]["exact"]) for entry in group["rows"]
+            read_fraction(entry["boundary"]["limit"]["exact"])
+            for entry in group["rows"]
         )
         group["limit"] = {
             "low": Reading(limits[0]).view(),

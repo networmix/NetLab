@@ -7,8 +7,10 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
+from netlab_model import fraction_text, number_display, read_fraction
+
 from ._time_work import covered_time, total, unhealthy_time
-from .views import _exact, _fields, _number, _time_reason, _time_text, json_value
+from .views import _exact, _fields, _time_reason, _time_text, json_value
 
 if TYPE_CHECKING:
     from ._time_work import (
@@ -501,7 +503,7 @@ def _value_form(value: Any) -> dict:
     if value is None:
         return {"absent": True}
     if isinstance(value, Fraction):
-        return {"number": f"{value.numerator}/{value.denominator}"}
+        return {"number": fraction_text(value, ratio=True)}
     if isinstance(value, Mapping):
         return {"value": {key: _value_form(item) for key, item in value.items()}}
     if isinstance(value, tuple):
@@ -519,8 +521,8 @@ def value_text(value: Any) -> str:
     if value is None:
         return _NOT_WRITTEN
     if isinstance(value, Fraction):
-        text = _number(value)
-        return str(value) if text.startswith("about ") else text
+        reading = number_display(value)
+        return reading.text if reading.exact else fraction_text(value)
     if (
         isinstance(value, str)
         and value != _NOT_WRITTEN
@@ -667,7 +669,7 @@ def dispute_text(run: TimeRun) -> str | None:
     reason = run.reason
     if run.status != "disputed" or not isinstance(reason, Mapping):
         return None
-    instant = _time_text(Fraction(reason["instant"]), run.time_unit)
+    instant = _time_text(read_fraction(reason["instant"]), run.time_unit)
     return f"disputed at {instant}: {reason_text(reason)}"
 
 

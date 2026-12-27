@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 
+from netlab_model import read_fraction
+
 TIME_METRICS_VERSION = "1"
 Exact = int | Fraction
 
@@ -20,7 +22,7 @@ class TimeMetrics:
 
 
 def _exact(value: int | str) -> Exact:
-    return value if isinstance(value, int) else Fraction(value)
+    return value if isinstance(value, int) else read_fraction(value)
 
 
 def _covered_loss(row: dict) -> Fraction | None:
@@ -30,7 +32,11 @@ def _covered_loss(row: dict) -> Fraction | None:
         return None
     covered = run["covered"]
     return sum(
-        (Fraction(leaf["volume"]) for leaf in row["loss"] if leaf["period"] == covered),
+        (
+            read_fraction(leaf["volume"])
+            for leaf in row["loss"]
+            if leaf["period"] == covered
+        ),
         Fraction(0),
     )
 
@@ -63,7 +69,7 @@ def _study_metrics(study: dict) -> TimeMetrics:
     loss_established = convergence_established = True
     for row in study["runs"]:
         case = row["case"]
-        weight = Fraction(case["chance"] if "chance" in case else case["count"])
+        weight = read_fraction(case["chance"] if "chance" in case else case["count"])
         if not weight:
             continue
         weight_total += weight

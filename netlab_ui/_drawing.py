@@ -94,14 +94,13 @@ def _warnings(model: Model, names: Mapping[str, str]) -> list[dict]:
     from netlab import warnings
 
     found = []
-    for row in warnings(model):
+    for row in warnings(model, include_place=False):
         place = row["place"]
-        where = f"{place['source']}:{place['line']}:{place['column']}: "
         source = names.get(place["source"], place["source"])
         found.append(
             {
                 "code": row["code"],
-                "message": row["message"].removeprefix(where),
+                "message": row["message"],
                 "place": {**place, "source": source},
             }
         )

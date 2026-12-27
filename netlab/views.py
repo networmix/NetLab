@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, replace
-from decimal import Context, Decimal, Inexact
+from decimal import Decimal
 from fractions import Fraction
 from importlib.resources import files as _files
 from itertools import chain, islice, pairwise
@@ -14,6 +14,9 @@ from math import inf, isfinite
 from pathlib import Path
 from re import fullmatch
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+
+from netlab_model import display_number as _number
+from netlab_model import fraction_text, number_display, read_fraction
 
 from . import _screen_cache
 from ._limits import delay_percentile, limit_label, limit_unit
@@ -93,20 +96,11 @@ _FACT_PREVIEW_LIMIT = 96
 
 
 def _integer(value: int | None) -> str | None:
-    return None if value is None else str(Decimal(value))
+    return None if value is None else fraction_text(value)
 
 
 def _rational_text(amount: Fraction) -> str:
-    return f"{_integer(amount.numerator)}/{_integer(amount.denominator)}"
-
-
-def _number(value: Fraction) -> str:
-    """Write a number exactly if 12 digits allow it, or mark it as rounded."""
-    context = Context(prec=12)
-    top, bottom = Decimal(value.numerator), Decimal(value.denominator)
-    number = context.divide(top, bottom).normalize(context)
-    form = "f" if -5 < number.adjusted() < 12 else "e"
-    return ("about " if context.flags[Inexact] else "") + f"{number:{form}}"
+    return fraction_text(amount, ratio=True)
 
 
 _DISPLAY = _loads(_files("netlab").joinpath("quantity.json").read_bytes())
@@ -118,20 +112,24 @@ def _is_long(amount: Fraction, unit: str) -> bool:
 
 
 def _time_text(
-    amount: Fraction, unit: str, number: Callable[[Fraction], str] = _number
+    amount: Fraction, unit: str, number: Callable[[Fraction], str] | None = None
 ) -> str:
     """Write a time as ``3 d 1 h 30 min`` from ten minutes on, or in its own unit."""
     if not _is_long(amount, unit):
-        return f"{number(amount)} {unit}"
+        text = _number(amount) if number is None else number(amount)
+        return f"{text} {unit}"
     minutes, seconds = divmod(amount / (1000 if unit == "ms" else 1), 60)
-    rest = number(seconds)
-    about, rest = rest.startswith("about "), rest.removeprefix("about ")
+    if number is None:
+        reading = number_display(seconds)
+        rest, exact = reading.text, reading.exact
+    else:
+        rest, exact = number(seconds), True
     if rest == "60":
         minutes, rest = minutes + 1, "0"
     hours, minutes = divmod(minutes, 60)
     parts = (*divmod(hours, 24), minutes, rest)
-    return ("about " if about else "") + " ".join(
-        f"{count} {name}"
+    return ("" if exact else "about ") + " ".join(
+        f"{fraction_text(count) if isinstance(count, int) else count} {name}"
         for count, name in zip(parts, ("d", "h", "min", "s"), strict=True)
         if count and count != "0"
     )
@@ -227,10 +225,12 @@ def _decode_offset(value: object) -> int | float | Fraction:
         text = value["value"]
         if not isinstance(text, str) or not fullmatch(r"[+-]?[0-9]+/[0-9]+", text):
             raise ValueError("A rational instant must be numerator/denominator text")
-        numerator, denominator = map(_decimal_integer, text.split("/"))
-        if not denominator:
-            raise ValueError("A rational instant needs a positive denominator")
-        return Fraction(numerator, denominator)
+        try:
+            return read_fraction(text)
+        except ZeroDivisionError:
+            raise ValueError(
+                "A rational instant needs a positive denominator"
+            ) from None
     number = decode_coordinate(value)
     if type(number) is int or type(number) is float:
         return number
@@ -786,8 +786,8 @@ def _witness(item: Mapping, rate_unit: str | None) -> dict:
     return {
         **_items(item, "bound", "key", "demands"),
         **({"edge": _element(item["edge"])} if "edge" in item else {}),
-        "value": _exact(Fraction(item["value"]), unit),
-        "limit": _exact(Fraction(item["limit"]), unit),
+        "value": _exact(read_fraction(item["value"]), unit),
+        "limit": _exact(read_fraction(item["limit"]), unit),
     }
 
 
@@ -1058,7 +1058,7 @@ def _time_reason(reason: Any, rate_unit: str | None, time_unit: str) -> Any:
         return json_value(reason)
     if reason.get("kind") != "gate":
         times = {
-            name: _exact(Fraction(reason[name]), time_unit)
+            name: _exact(read_fraction(reason[name]), time_unit)
             for name in ("at", "instant")
             if name in reason
         }
@@ -1066,9 +1066,9 @@ def _time_reason(reason: Any, rate_unit: str | None, time_unit: str) -> Any:
     checks: list[dict] = []
     for check in reason["checks"]:
         entry = _items(check, "question", "kind", "message", "places", "cases")
-        entry["at"] = _exact(Fraction(check["at"]), time_unit)
+        entry["at"] = _exact(read_fraction(check["at"]), time_unit)
         if "q" in check:
-            entry["q"] = _exact(Fraction(check["q"]), rate_unit)
+            entry["q"] = _exact(read_fraction(check["q"]), rate_unit)
         if "violations" in check:
             entry["violations"] = [
                 {

@@ -16,6 +16,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, TypedDict
 
+from netlab_model import fraction_text, read_fraction
+
 from .artifacts import fingerprint
 
 if TYPE_CHECKING:
@@ -159,7 +161,7 @@ def priced_totals(totals: object) -> dict[str, Fraction]:
     for field in ("capex", "power"):
         value = totals[field]
         amount = _exact(value) if type(value) is str else None
-        if amount is None or amount < 0 or str(amount) != value:
+        if amount is None or amount < 0 or fraction_text(amount) != value:
             raise ValueError(
                 f"provenance.equipment_totals.{field} is not an exact "
                 f"nonnegative number: {value!r}"
@@ -171,7 +173,7 @@ def priced_totals(totals: object) -> dict[str, Fraction]:
 def _invalid(
     question: dict, field: str, problem: str = "is missing or invalid"
 ) -> ValueError:
-    return ValueError(f"Question {question.get('name')!r}: {field} {problem}")
+    return _LocatedError(f"{field} {problem}", (f"Question {question.get('name')!r}",))
 
 
 def _required(question: dict, path: str, kind: type) -> None:
@@ -199,7 +201,7 @@ def _study_seeds(question: dict, answer: dict) -> bool:
 def _exact(value: str) -> Fraction | None:
     """Read the exact amount written as a string in the record."""
     try:
-        return Fraction(value)
+        return read_fraction(value)
     except (ValueError, ZeroDivisionError):
         return None
 
@@ -317,8 +319,8 @@ def _time_runs(observation: dict):
 def _complete_time_window(row: dict) -> bool:
     run = row["run"]
     return run["status"] in {"converged", "deadline_exceeded"} and tuple(
-        map(Fraction, run["covered"])
-    ) == (0, Fraction(run["horizon"]))
+        map(read_fraction, run["covered"])
+    ) == (0, read_fraction(run["horizon"]))
 
 
 def _time_captures(observation: dict) -> list[dict]:
@@ -635,7 +637,7 @@ def _check_time_answer(
         raise _invalid(question, "provenance.time_metrics_version")
     derived = [
         {
-            field: str(value) if isinstance(value, Fraction) else value
+            field: fraction_text(value) if isinstance(value, Fraction) else value
             for field, value in vars(_study_metrics(study)).items()
         }
         for study in answer["result"]["studies"]
@@ -648,17 +650,19 @@ def _check_time_answer(
             question, "observation.time_metrics", "does not match the answer"
         )
     offsets = (
-        [] if time_outputs is None else [Fraction(at) for at in time_outputs.tables_at]
+        []
+        if time_outputs is None
+        else [read_fraction(at) for at in time_outputs.tables_at]
     )
     delivery = time_outputs is not None and time_outputs.delivery
     complete = True
     for _, row in _time_runs(observation):
         for field, value in timing.items():
-            if Fraction(row["run"][field]) != value:
+            if read_fraction(row["run"][field]) != value:
                 raise _invalid(
                     question,
                     f"observation.document run.{field}",
-                    f"must match the effective model value {value}",
+                    f"must match the effective model value {fraction_text(value)}",
                 )
         for field, expected_unit in (
             ("rate_unit", units.rate),
@@ -694,7 +698,7 @@ def _check_time_answer(
                 "does not match settings.time_outputs or baseline status",
             )
         if ("tables_at" in row) != bool(offsets) or [
-            Fraction(at["instant"]) for at in row.get("tables_at", ())
+            read_fraction(at["instant"]) for at in row.get("tables_at", ())
         ] != offsets:
             raise _invalid(
                 question,
@@ -720,7 +724,23 @@ def _check_elapsed(
         raise ValueError(f"{label}.{field} is missing or invalid")
 
 
-class RecordError(ValueError):
+class _LocatedError(ValueError):
+    def __init__(self, message: str, locations: tuple[str | Path, ...]) -> None:
+        self.message = message
+        self.locations = locations
+        super().__init__(": ".join((*map(str, locations), message)))
+
+    def without_outer_location(self, label: str | Path) -> str:
+        locations = (
+            self.locations[1:] if self.locations[:1] == (label,) else self.locations
+        )
+        return ": ".join((*map(str, locations), self.message))
+
+    def __reduce__(self) -> tuple:
+        return type(self), (self.message, self.locations)
+
+
+class RecordError(_LocatedError):
     """A record refusal with an issue suitable for reporting without parsing text."""
 
     def __init__(
@@ -728,14 +748,20 @@ class RecordError(ValueError):
         message: str,
         rule: str,
         details: dict[str, str | int | float | None] | None = None,
+        locations: tuple[str | Path, ...] = (),
     ) -> None:
-        super().__init__(message)
-        self.issue: Issue = {"rule": rule, "message": message}
+        super().__init__(message, locations)
+        self.issue: Issue = {"rule": rule, "message": str(self)}
         if details is not None:
             self.issue["args"] = details
 
     def __reduce__(self) -> tuple:
-        return type(self), (str(self), self.issue["rule"], self.issue.get("args"))
+        return type(self), (
+            self.message,
+            self.issue["rule"],
+            self.issue.get("args"),
+            self.locations,
+        )
 
 
 def _check_schema(schema: object) -> None:
@@ -750,24 +776,25 @@ def _check_schema(schema: object) -> None:
 
 
 @contextmanager
-def _located(label: str) -> Iterator[None]:
+def _located(label: str | Path) -> Iterator[None]:
     try:
         yield
-    except RecordError as error:
-        if str(error).startswith(f"{label}:"):
+    except _LocatedError as error:
+        if error.locations[:1] == (label,):
             raise
-        raise RecordError(
-            f"{label}: {error}", error.issue["rule"], error.issue.get("args")
-        ) from error
+        locations = (label, *error.locations)
+        if isinstance(error, RecordError):
+            raise RecordError(
+                error.message, error.issue["rule"], error.issue.get("args"), locations
+            ) from error
+        raise _LocatedError(error.message, locations) from error
     except RecursionError as error:
-        raise ValueError(f"{label}: the document is nested too deeply") from error
+        raise _LocatedError("the document is nested too deeply", (label,)) from error
     except (ValueError, KeyError, TypeError, ArithmeticError) as error:
-        if isinstance(error, ValueError) and str(error).startswith(f"{label}:"):
-            raise
         message = (
             f"missing field {error}" if isinstance(error, KeyError) else str(error)
         )
-        raise ValueError(f"{label}: {message}") from error
+        raise _LocatedError(message, (label,)) from error
 
 
 _ENVELOPE = (
@@ -1403,19 +1430,19 @@ def _check_answers(
             factor = (
                 literal(name)
                 if own is None
-                else Fraction(prior[own]["result"]["scale"])
+                else read_fraction(prior[own]["result"]["scale"])
             )
             if producer is not None:
                 forwarded_factor = (
                     literal(producer)
                     if producer_scale is None
-                    else Fraction(prior[producer_scale]["result"]["scale"])
+                    else read_fraction(prior[producer_scale]["result"]["scale"])
                 )
                 if forwarded_factor != factor:
                     raise _invalid(
                         question,
                         "forwarding.from",
-                        f"{producer!r} uses scale {forwarded_factor}, expected {factor}",
+                        f"{producer!r} uses scale {fraction_text(forwarded_factor)}, expected {fraction_text(factor)}",
                     )
             for path, kind in _ENVELOPE:
                 _required(question, path, kind)
@@ -1483,11 +1510,11 @@ def _check_answers(
                             "observation.document result.kind",
                             f"expected {expected_kind!r}",
                         )
-                    if not replay and Fraction(result["scale"]) != factor:
+                    if not replay and read_fraction(result["scale"]) != factor:
                         raise _invalid(
                             question,
                             "observation.document result.scale",
-                            f"expected effective scale {factor}",
+                            f"expected effective scale {fraction_text(factor)}",
                         )
                 if "time_unit" in result and result["time_unit"] != units.time:
                     raise _invalid(
@@ -1523,12 +1550,14 @@ def _check_answers(
                     f"must be {units.rate!r}",
                 )
             # A producer's scale contributes its factor, not its automatic quantum.
-            expected_q = units.resolution if own is None else Fraction(prior[own]["q"])
-            if expected_q != "auto" and Fraction(answer["q"]) != expected_q:
+            expected_q = (
+                units.resolution if own is None else read_fraction(prior[own]["q"])
+            )
+            if expected_q != "auto" and read_fraction(answer["q"]) != expected_q:
                 raise _invalid(
                     question,
                     "observation.document q",
-                    f"must match rate quantum {expected_q}",
+                    f"must match rate quantum {fraction_text(expected_q)}",
                 )
             prior[name] = answer
     return captures, complete, timed
@@ -1945,12 +1974,14 @@ def read_header(path: str | Path) -> RunHeader | None:
     except RecordError:
         raise
     except (ValueError, RecursionError) as error:
-        raise RecordError(f"{path}: {error}", "record-damaged") from error
+        raise RecordError(
+            str(error), "record-damaged", locations=(str(path),)
+        ) from error
 
 
 def _read_record(path: str | Path, data: BytesIO | None = None) -> dict:
     """Parse a record, or the given bytes that were read from its path."""
-    with _located(str(path)):
+    with _located(Path(path)):
         with Path(path).open("rb") if data is None else data as file:
             text = TextIOWrapper(file, encoding="utf-8").read()
         if not text.lstrip().startswith("{"):
@@ -1968,7 +1999,7 @@ def _read_published(path: Path, row: str, receipt: str) -> Run:
     from .results import _from_record
 
     record = _read_record(path)
-    with _located(str(path)):
+    with _located(Path(path)):
         if (
             not isinstance(record, dict)
             or record.get("row") != row
@@ -1995,9 +2026,13 @@ def _read_checked(path: str | Path, data: BytesIO | None = None) -> Run:
     """Check a record or consume a buffer of its already-read bytes."""
     try:
         record = _read_record(path, data)
-        with _located(str(path)):
+        with _located(Path(path)):
             return _decode_record(record)
     except RecordError:
         raise
+    except _LocatedError as error:
+        raise RecordError(
+            error.message, "record-damaged", locations=error.locations
+        ) from error
     except ValueError as error:
         raise RecordError(str(error), "record-damaged") from error

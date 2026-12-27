@@ -3,6 +3,7 @@
 import json
 from hashlib import sha256
 from pathlib import Path
+from pickle import dumps, loads
 
 import pytest
 
@@ -35,6 +36,10 @@ def test_header_reads_only_the_prefix_of_a_checked_record(tmp_path):
     with pytest.raises(RecordError) as damaged:
         read_run(path)
     assert damaged.value.issue["rule"] == "record-damaged"
+    restored = loads(dumps(damaged.value))
+    assert restored.locations == (path,)
+    assert restored.message == restored.without_outer_location(path)
+    assert str(restored) == damaged.value.issue["message"]
     path.write_bytes(prefix + b',"duration":\xff')
     assert read_header(path) == head
 
@@ -60,6 +65,18 @@ def test_foreign_or_old_schema_is_structured(tmp_path, found, rule):
         assert error.value.issue["rule"] == rule
         assert error.value.issue["args"]["found"] == found
         assert error.value.issue["args"]["supported"] == "netlab-run/8"
+
+
+def test_record_location_deduplication_does_not_read_the_reason():
+    from netlab.run_record import _located
+
+    with pytest.raises(RecordError) as caught, _located("record"), _located("question"):
+        raise RecordError(
+            "question: literal reason", "record-damaged", locations=("question",)
+        )
+    assert caught.value.locations == ("record", "question")
+    assert caught.value.message == "question: literal reason"
+    assert str(caught.value) == "record: question: question: literal reason"
 
 
 def test_invalid_field_arguments_survive_a_refused_record(tmp_path):

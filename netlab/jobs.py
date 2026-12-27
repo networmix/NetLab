@@ -24,6 +24,7 @@ from threading import Event
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from netlab_model import fraction_text
 from numpy import floating, generic, ndarray
 
 from .artifacts import (
@@ -145,7 +146,7 @@ def _plain(value: Any) -> Any:
     if value is None or type(value) in (str, bool, int, float):
         return value
     if isinstance(value, Fraction):
-        return str(value)
+        return fraction_text(value)
     if isinstance(value, (generic, ndarray)):
         return _plain(value.tolist())
     if isinstance(value, Mapping):
@@ -474,7 +475,7 @@ def _price_model(job: ModelJob, model: Model, provenance: dict) -> None:
 
         cost = model_cost(model)
         provenance["equipment_totals"] = {
-            "capex": str(cost.capex),
+            "capex": fraction_text(cost.capex),
             "power": str(cost.power),
         }
 

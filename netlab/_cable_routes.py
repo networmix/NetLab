@@ -9,6 +9,8 @@ from heapq import heappop, heappush
 from itertools import count
 from typing import TYPE_CHECKING
 
+from netlab_model import read_fraction
+
 from ._geography import Point, distance_km
 from ._view_attributes import Attributes, Location
 from .results import Quantity
@@ -144,7 +146,7 @@ def route_reading(
     suggested = (
         None
         if length is None
-        else Quantity(Fraction(format(float(length), ".4g")), unit)
+        else Quantity(read_fraction(format(float(length), ".4g")), unit)
     )
     return routes, suggested
 
@@ -155,7 +157,7 @@ def _straight_length(
     if first is None or last is None:
         return None
     km = distance_km(first, last)
-    return Fraction(str(km)) * (1000 if unit == "m" else 1)
+    return read_fraction(str(km)) * (1000 if unit == "m" else 1)
 
 
 def _routes(

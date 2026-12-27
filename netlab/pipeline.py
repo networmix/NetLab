@@ -362,6 +362,7 @@ def _build_document(
     preview_model: bool = False,
     source_override: bytes | None = None,
     preview_steps: _Options | None = None,
+    locate_coordinates: bool = True,
 ):
     from netlab_model import (
         Index,
@@ -620,7 +621,9 @@ def _build_document(
         if recipe_document is not None:
             from .study_file import _locate
 
-            _locate(recipe_document, job, record["issues"])
+            _locate(
+                recipe_document, job, record["issues"], coordinates=locate_coordinates
+            )
         return None, record, step, {}, {"input_files": inputs, "step_timings": timings}
     authored_places = _place_index(places)
     if origins is not None:
@@ -1148,6 +1151,7 @@ def _preview_job(
     archive: Path | None = None,
     options: _Options | None = None,
     partial: bool = False,
+    locate_coordinates: bool = True,
 ) -> tuple[Model | None, _JobRecord | None, _Trace | None, _Unused | None, list[dict]]:
     from netlab_model import (
         Model,
@@ -1169,6 +1173,7 @@ def _preview_job(
                 preview_model=True,
                 source_override=source,
                 preview_steps=options,
+                locate_coordinates=locate_coordinates,
             )
             if failed is not None:
                 return None, failed, None, None, []
@@ -1206,7 +1211,7 @@ def _preview_job(
         if job._document is not None:
             from .study_file import _locate
 
-            _locate(job._document, job, placed)
+            _locate(job._document, job, placed, coordinates=False)
         if archive is not None:
             save_model(model, archive)
             return None, None, trace, unused, warnings
@@ -1236,6 +1241,7 @@ def preview(
     _traces: dict[str, _Trace] | None = None,
     _unused: list[_Unused] | None = None,
     _warnings: list[dict] | None = None,
+    _locate_coordinates: bool = True,
 ) -> Model:
     """Build and check the effective model of a job, without solving or publishing.
 
@@ -1305,7 +1311,11 @@ def preview(
     background = limit is not None or on_step is not None or cancel is not None
     if not background and reuse is None:
         model, failed, trace, unused, warnings = _preview_job(
-            prepared, build, model_overlay, partial=partial
+            prepared,
+            build,
+            model_overlay,
+            partial=partial,
+            locate_coordinates=_locate_coordinates,
         )
     else:
         from .tasks import TaskQueue
@@ -1335,6 +1345,7 @@ def preview(
                         archive,
                         options,
                         partial,
+                        locate_coordinates=_locate_coordinates,
                         timeout=limit,
                     )
                     watch.wait(future)
@@ -1362,7 +1373,12 @@ def preview(
                     model = load_model(archive)
             else:
                 model, failed, trace, unused, warnings = _preview_job(
-                    prepared, build, model_overlay, options=options, partial=partial
+                    prepared,
+                    build,
+                    model_overlay,
+                    options=options,
+                    partial=partial,
+                    locate_coordinates=_locate_coordinates,
                 )
     if failed is not None:
         if failed["status"] == "failed":

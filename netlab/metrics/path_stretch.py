@@ -8,6 +8,8 @@ from fractions import Fraction
 from numbers import Integral
 from typing import Any
 
+from netlab_model import read_fraction
+
 from .bandwidth import draw_count, nonnegative
 from .distributions import weighted_median
 
@@ -77,7 +79,10 @@ def _portions(
             return None
         assert path.delivered is not None
         portions.append(
-            (_exact(path.cost) / _exact(denominator), Fraction(str(path.delivered)))
+            (
+                _exact(path.cost) / _exact(denominator),
+                read_fraction(str(path.delivered)),
+            )
         )
 
     return sorted(portions)

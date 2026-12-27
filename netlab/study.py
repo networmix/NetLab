@@ -15,6 +15,8 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
+from netlab_model import fraction_text, read_fraction
+
 from ._draws import Draws, compare_draws, draws_demand, read_draws
 from ._study_records import StudyRecords
 from .failure_law import _resolved_law
@@ -544,7 +546,7 @@ def _measurement(
         if stop != "resolution":
             raise ValueError(
                 f"Question {outcome.name!r} scale search stopped at {stop}; "
-                f"{scale} is only a lower bound"
+                f"{fraction_text(scale)} is only a lower bound"
             )
         return scale, None
     if metric == "latency_stretch":
@@ -849,11 +851,11 @@ def _check_requested_outputs(record: Run, report: StudyReport) -> None:
         found = record.time_outputs
         if time.delivery and not (found and found.delivery):
             missing.append("time output delivery")
-        instants = {Fraction(at) for at in found.tables_at} if found else set()
+        instants = {read_fraction(at) for at in found.tables_at} if found else set()
         missing.extend(
-            f"forwarding table at {at}"
+            f"forwarding table at {fraction_text(at) if isinstance(at, (Fraction, int)) else at}"
             for at in time.tables_at
-            if Fraction(at) not in instants
+            if read_fraction(at) not in instants
         )
         if time.loads is not False and not (found and found.loads is not False):
             missing.append("time output loads")
@@ -1289,7 +1291,8 @@ def _check_claim_units(
         ):
             if len(facts) > 1:
                 stated = ", ".join(
-                    f"{value} in row {row!r}" for value, row in facts.items()
+                    f"{fraction_text(value) if isinstance(value, Fraction) else value} in row {row!r}"
+                    for value, row in facts.items()
                 )
                 raise ValueError(
                     f"Claim {name!r} compares rows in different {label}: {stated}"

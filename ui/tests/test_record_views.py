@@ -47,6 +47,31 @@ def _file(workspace):
     return one["id"]
 
 
+def test_worker_errors_remember_which_file_has_already_been_named(tmp_path):
+    from multiprocessing import Pipe
+
+    from netlab_ui._inspection import _encode, _result, _send_result
+
+    staged = tmp_path / "staged" / "report: a.run.json"
+    original = tmp_path / "report: a.run.json"
+    mention = WorkspaceError(f"See {original} for details.")
+    assert mention.for_file(original).message == f"{original}: {mention.message}"
+
+    def refuse():
+        raise WorkspaceError("Invalid record.", code="record-damaged").for_file(staged)
+
+    receive, send = Pipe(duplex=False)
+    with receive, send:
+        assert not _send_result(send, refuse, encode=_encode)
+        reply = json.loads(receive.recv_bytes())
+    with pytest.raises(WorkspaceError) as caught:
+        _result(reply, {staged: original})
+    error = caught.value
+    assert error.for_file(original, size=1) is error
+    assert error.message == f"{original}: Invalid record."
+    assert error.code == "record-damaged"
+
+
 def test_the_views_of_a_record(workspace):
     key = _file(workspace)
     network = workspace.screen_record({"id": key, "view": "network"})

@@ -12,6 +12,8 @@ from fractions import Fraction
 from math import inf
 from typing import TYPE_CHECKING, Any
 
+from netlab_model import fraction_text, read_fraction
+
 from ._comparison import row_reason
 from ._limits import delay_percentile, limit_label, limit_unit
 from ._time_work import element_name
@@ -66,7 +68,7 @@ _ROWS = 5
 
 def _rounded(value: Fraction, digits: int) -> str:
     """Round to some significant digits, but never inside the whole part."""
-    whole = len(str(abs(value.numerator) // value.denominator))
+    whole = len(fraction_text(abs(value.numerator) // value.denominator))
     context = Context(prec=max(digits, whole) if whole < 16 else digits)
     number = context.divide(Decimal(value.numerator), Decimal(value.denominator))
     number = number.normalize(context)
@@ -76,7 +78,8 @@ def _rounded(value: Fraction, digits: int) -> str:
 def _fixed(value: Fraction, places: int) -> str:
     """Round a number of at least zero to some decimal places."""
     whole, part = divmod(round(value * 10**places), 10**places)
-    return f"{whole}.{part:0{places}d}" if places else str(whole)
+    text = fraction_text(whole)
+    return f"{text}.{fraction_text(part).zfill(places)}" if places else text
 
 
 def _ranks(values: Iterable[Fraction]) -> list[int]:
@@ -89,7 +92,7 @@ def _in_order(
     values: Iterable[Fraction | float],
     digits: int,
     write: Callable[[Fraction, int], str] = _rounded,
-    read: Callable[[str], Fraction] = Fraction,
+    read: Callable[[str], Fraction] = read_fraction,
 ) -> list[str]:
     """Round numbers that a reader compares, and keep their order and equality.
 
@@ -245,7 +248,7 @@ def delivery_view(offered: Fraction, delivered: Fraction, unit: str) -> dict:
 
 
 def _amount(value: Mapping) -> Fraction:
-    return Fraction(value["exact"])
+    return read_fraction(value["exact"])
 
 
 def _delivery_texts(readings: Sequence[Mapping]) -> list[tuple[str, str]]:
@@ -323,8 +326,9 @@ def _delay_text(
     assert delay.within is not None and delay.offered is not None
     group = "" if delay.demands is None else f" for {delay.demands}"
     said = (
-        f"{delay.within.amount} of {delay.offered.amount} {delay.offered.unit}{group} "
-        f"within {delay.limit.amount} {delay.limit.unit}"
+        f"{fraction_text(delay.within.amount)} of "
+        f"{fraction_text(delay.offered.amount)} {delay.offered.unit}{group} "
+        f"within {fraction_text(delay.limit.amount)} {delay.limit.unit}"
     )
     # A broken limit is named with this share already.
     percent = delay_percentile(case.model, case.question)
@@ -490,7 +494,7 @@ def _percents(values: Sequence[Fraction | float]) -> list[str]:
 
 
 def confidence_text(significance: float) -> str:
-    return _part_text(1 - Fraction(str(significance)), 4)
+    return _part_text(1 - read_fraction(str(significance)), 4)
 
 
 def share_parts(view: Mapping, significance: float | None) -> tuple[str, str | None]:
@@ -574,7 +578,7 @@ def beside_limit(value: Fraction, limit: Fraction, unit: str | None) -> str:
 
 
 def level_text(probability: float) -> str:
-    return _part_text(Fraction(str(probability)), 4)
+    return _part_text(read_fraction(str(probability)), 4)
 
 
 def _class_text(view: Mapping, significance: float | None) -> str:
@@ -845,7 +849,7 @@ def bottleneck_lines(view: Mapping) -> list[str]:
     """Say what holds the healthy scale, or how far the closest boundary found is."""
 
     def amount(value: Mapping) -> Fraction:
-        return Fraction(value["exact"])
+        return read_fraction(value["exact"])
 
     boundary = view["boundary"]
     if boundary is None:
@@ -882,7 +886,9 @@ def bottleneck_lines(view: Mapping) -> list[str]:
 
 def _span(values: Mapping) -> str:
     """Write the least and the greatest of several numbers, or the one they share."""
-    texts = _in_order([Fraction(values[side]["exact"]) for side in ("low", "high")], 6)
+    texts = _in_order(
+        [read_fraction(values[side]["exact"]) for side in ("low", "high")], 6
+    )
     return " to ".join(dict.fromkeys(texts))
 
 
@@ -1440,7 +1446,7 @@ def load_comparison_text(view: Mapping) -> str:
         return missing
     example = view["examples"][0]
     values = [item["value"] for item in example["offered"]]
-    amounts = _in_order([Fraction(value["exact"]) for value in values], 6)
+    amounts = _in_order([read_fraction(value["exact"]) for value in values], 6)
     loads = ", ".join(
         f"{_variant_name(item['variant'])} {amount} {value['unit']}"
         for item, value, amount in zip(example["offered"], values, amounts, strict=True)
@@ -1673,7 +1679,7 @@ def _write_times(item: dict, label: str) -> None:
     if not cells or not all("exact" in cell["median"] for cell in cells):
         return
     unit = cells[0]["median"]["unit"]
-    texts = [_time_text(Fraction(cell["median"]["exact"]), unit) for cell in cells]
+    texts = [_time_text(read_fraction(cell["median"]["exact"]), unit) for cell in cells]
     if all(text == f"{c['text']} {unit}" for text, c in zip(texts, cells, strict=True)):
         return
     item["label"] = label
@@ -1721,7 +1727,7 @@ def _claim_text(name: str, claim: Mapping, label: str) -> str:
         text += f" {'×' if ratio else sign}{shown}"
         if len(interval) == 2:
             places = digits - written.adjusted()
-            level = _rounded(100 * (1 - Fraction(written)), places)
+            level = _rounded(100 * (1 - read_fraction(written)), places)
             text += f", {level}% interval {' to '.join(interval)}"
     usable, planned = claim["usable"], claim["planned"]
     count = str(planned) if usable == planned else f"{usable} of {planned}"
@@ -1947,7 +1953,7 @@ def _load_rows(variants: Sequence[Mapping]) -> list[list[str]]:
         ranges = [item[name] for item in variants]
         ends = [view[side] for view in ranges if view for side in ("low", "high")]
         units = list(dict.fromkeys(end["unit"] for end in ends))
-        texts = iter(_in_order([Fraction(end["exact"]) for end in ends], 6))
+        texts = iter(_in_order([read_fraction(end["exact"]) for end in ends], 6))
         cells = []
         for item, view in zip(variants, ranges, strict=True):
             cell = "none"

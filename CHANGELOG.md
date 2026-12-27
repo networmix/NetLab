@@ -27,6 +27,8 @@ edits, each run is saved to a new directory, and time questions with
 - **Recorded inputs**. Results, Study and Case show which input files have
   changed since the calculation. A comparison is available when the record
   preserves the exact source text.
+- `netlab.metrics.model.mean_delivery` returns a `Quantity` with the study's
+  rate unit and its exact weighted mean in `.amount`.
 
 - **Run**. Read the loss chart and event volumes over whole convergence periods.
   The breakdown by failed elements, AS, nodes or demands follows the time selection.
@@ -391,6 +393,8 @@ edits, each run is saved to a new directory, and time questions with
 
 - Generated links use their resolved endpoints in display names. Links keep
   their full addresses in selections and filters.
+- Running and reading studies with exact averages of thousands of digits works
+  in the CLI and results screens. Exact JSON retains the full fraction.
 
 - Tables preserves why a reading is missing in groups and pivots. Case counts
   exclude inapplicable readings and explain undefined values, including path
