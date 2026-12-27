@@ -13,6 +13,29 @@ test("the transport keeps an unexpected response body with its status and reason
   });
 });
 
+test("the job stream applies changed rows in the original order and starts fresh on reconnect", async t => {
+  const a = { id: "a", state: "pending" }, b = { id: "b", state: "pending" };
+  const queued = { ...a, state: "queued" };
+  const frames = [
+    { id: "job", revision: 0, rows: [a, b] },
+    { id: "job", revision: 1, changed_rows: [queued] },
+    { id: "job", revision: 2, changed_rows: [], status: "cancelled" },
+  ];
+  globalThis.window = { location: { origin: "http://127.0.0.1" } };
+  t.after(() => { delete globalThis.window; });
+  t.mock.method(globalThis, "fetch", () => new Response(frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join("")));
+  const transport = createTransport("test-token");
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const snapshots = [];
+    for await (const job of transport.stream("/jobs/job/events")) snapshots.push(job);
+    assert.deepEqual(snapshots, [
+      { id: "job", revision: 0, rows: [a, b] },
+      { id: "job", revision: 1, rows: [queued, b] },
+      { id: "job", revision: 2, rows: [queued, b], status: "cancelled" },
+    ]);
+  }
+});
+
 test("a save without a check does not wait for the reader", async (t) => {
   const reading = Promise.withResolvers(), paths = [];
   globalThis.window = { location: { origin: "http://127.0.0.1" } };

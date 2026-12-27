@@ -10,6 +10,9 @@ export const text = {
   },
   group: { title: "Failure group", clear: "Clear", members: n => many(n, "failure") },
   back: { failure: "All failures", draw: "All draws" }, none: "No case is chosen", healthy: "No failure", parts: "Parts of the case",
+  mapTooLarge: "Use the link table for this large network",
+  placeNeedsMap: name => `The place filter for ${name} needs the map. Showing nodes across the network.`,
+  linkInventory: "Network links",
   event: time => `Events at ${time}`, changes: { failed: "fails", outage_start: "fails", repaired: "recovers", outage_end: "recovers", task_start: "starts", task_end: "ends" },
   from: { tables: "Tables", study: "Study", run: "Run" },
   title: (name, n) => `${name} ${n === 1 ? "fails" : "fail"}`, between: (a, b) => `${a} – ${b}`, flow: (a, b) => `${a} → ${b}`,
@@ -64,5 +67,6 @@ export const text = {
     title: "Forwarding table", destination: "Destination", next: "Next hop", protocol: "Protocol", update: "Next update", was: hops => `was ${hops}`, noRoute: "No route", tunnel: "Tunnel",
     protocols: { igp: "IGP", open_r: "Open/R", bgp: "BGP" }, changed: (n, all) => `${n} of ${many(all, "route")} changed`, first: n => `First ${n}`, more: n => `${many(n, "more demand")} for this destination`,
   },
-  links: { failed: n => `Failed links (${n})`, link: "Link", load: "Load", capacity: "Capacity", utilization: "Utilization", unknown: "Loads are not recorded", compute: "Compute loads", settled: "Loads after convergence", source: question => `From the placement answer ${question}`, show: "Show loads", more: n => many(n, "more direction"), others: n => many(n, "more link") },
+  links: { failed: n => `Failed links (${n})`, link: "Link", from: "From", to: "To", inventory: n => `Network links (${n.toLocaleString("en-US")})`, previous: "Previous links", next: "Next links",
+    load: "Load", capacity: "Capacity", utilization: "Utilization", unknown: "Loads are not recorded", compute: "Compute loads", settled: "Loads after convergence", source: question => `From the placement answer ${question}`, show: "Show loads", more: n => many(n, "more direction"), others: n => many(n, "more link") },
 };

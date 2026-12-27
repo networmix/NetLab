@@ -62,10 +62,15 @@ export function mount(host, app) {
 
   async function show(state, visit) {
     clearTimeout(timer);
-    const scope = current = { state, visit, busy: true };
-    host.setAttribute("aria-busy", "true");
+    const scope = current = { state, visit, busy: true, linkLoads: state.table === "link_loads" };
+    if (scope.linkLoads) host.removeAttribute("aria-busy");
+    else host.setAttribute("aria-busy", "true");
     try {
-      if (!state.record || !host.querySelector(".tables-content") || host.dataset.revision !== state.revision) {
+      const showing = host.dataset.record === state.record && host.dataset.revision === state.revision
+        && host.querySelector(".tables-content");
+      if (state.record && scope.linkLoads && (!showing || host.dataset.table !== state.table)) {
+        redraw(host, header(state), element("p", { class: "note", role: "status" }, text.preparingLoads));
+      } else if (!state.record || !showing) {
         redraw(host, header(state), element("p", { class: "note" }, state.record ? text.loading : text.none));
       }
       if (!state.record) return;
@@ -100,12 +105,16 @@ export function mount(host, app) {
     const { visit } = scope;
     const answer = await visit.request(endpoint, scope.body);
     if (scope.body.job && !answer.progress.running && await visit(followPlan(scope.state, visit))) return;
-    scope.shown = null;
-    draw(scope, answer);
-    scope.shown = { answer, body: scope.body };
-    host.dataset.record = scope.state.record;
-    host.dataset.revision = scope.state.revision;
-    if (answer.progress.running && !scope.state.snapshot) {
+    const reading = answer.progress.running && !scope.state.snapshot;
+    if (!scope.linkLoads || !reading || (answer.progress.ready > 0 && answer.available > 0)) {
+      scope.shown = null;
+      draw(scope, answer);
+      scope.shown = { answer, body: scope.body };
+      host.dataset.record = scope.state.record;
+      host.dataset.revision = scope.state.revision;
+      host.dataset.table = answer.table;
+    }
+    if (reading) {
       timer = setTimeout(async () => {
         if (!active(scope)) return;
         try { await visit(read(scope)); }
@@ -115,14 +124,23 @@ export function mount(host, app) {
     }
   }
 
-  function problem(scope, error) {
-    const recover = () => scope.state.snapshot ? change({}) : app.open("tables", { record: scope.state.record });
-    if (error.code === "conflict" || !scope.shown) {
+  function problem(scope, error, exporting = false) {
+    const brokenFilter = !exporting && scope.state.filters && (error.code === "invalid" || !scope.body && error instanceof SyntaxError);
+    const recover = () => {
+      if (brokenFilter) change({ filters: null, ...scope.state.pivot ? { sort: null } : {} });
+      else if (error.code === "conflict" && scope.state.snapshot) change({});
+      else app.open("tables", scope.state, { again: true });
+    };
+    const tooLarge = error.code === "too_large" && scope.linkLoads;
+    const directions = tooLarge && (scope.body?.group_by.length || scope.body?.pivot != null || scope.body?.sort.length);
+    if (brokenFilter || error.code === "conflict" || !scope.shown || tooLarge) {
       const previous = host.querySelector(".tables-content");
       const notice = element("div", { class: "tables-problem", role: "alert" },
-        element("p", {}, error.message), button(text.reload, recover));
+        element("p", {}, error.message),
+        directions ? button(text.showDirections, () => change({ group: null, pivot: null, value: null, sort: null })) : "",
+        button(text.reload, recover));
       host.querySelector(".tables-problem")?.remove();
-      if (previous && host.dataset.record === scope.state.record) previous.prepend(notice);
+      if (previous && host.dataset.record === scope.state.record && host.dataset.revision === scope.state.revision) previous.prepend(notice);
       else redraw(host, header(scope.state), notice);
     } else app.say(error.message);
   }
@@ -140,7 +158,7 @@ export function mount(host, app) {
       file.click();
       setTimeout(() => URL.revokeObjectURL(file.href), 60_000);
     } catch (error) {
-      if (active(scope)) problem(scope, error);
+      if (active(scope)) problem(scope, error, true);
     }
   }
 

@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 from pathlib import Path
 
+LINK_LOADS_SIZE_HINT = " Filter by Case, Variant or Link to read fewer directions."
+
 
 class WorkspaceError(ValueError):
     """A refusal whose message can be shown to the user as it is."""

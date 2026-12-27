@@ -21,7 +21,7 @@ from typing import Any, Protocol, cast
 
 from ._editor_reply import MAX_VIEW_BYTES, editor_json
 from ._inspection import MAX_STUDY_BYTES
-from .errors import WorkspaceError
+from .errors import LINK_LOADS_SIZE_HINT, WorkspaceError
 
 _HEAD_LIMIT = 64 * 1024
 _BODY_LIMIT = 32 * 1024
@@ -117,7 +117,13 @@ class Workspace(Protocol):
         self, body: object, *, abandoned: Callable[[], bool]
     ) -> JsonObject: ...
     def job_snapshot(
-        self, job_id: str, /, *, after: int | None = None, timeout: float = 0
+        self,
+        job_id: str,
+        /,
+        *,
+        after: int | None = None,
+        timeout: float = 0,
+        changes: bool = False,
     ) -> JsonObject | None: ...
     def cancel(self, job_id: str, /) -> JsonObject: ...
     def close(self) -> None: ...
@@ -324,6 +330,7 @@ class Handler(BaseHTTPRequestHandler):
         allow: str | None = None,
         limit: int | None = None,
         editor: bool = False,
+        size_hint: str = "",
     ) -> None:
         payload = editor_json(obj) if editor else _json_bytes(obj)
         limit = MAX_VIEW_BYTES if limit is None else limit
@@ -331,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(
                 413,
                 "too_large",
-                f"The view is {len(payload)} bytes. Its display limit is {limit} bytes.",
+                f"The view is {len(payload)} bytes. Its display limit is {limit} bytes.{size_hint}",
             )
             return
         self._send(status, "application/json; charset=utf-8", payload, allow=allow)
@@ -468,7 +475,13 @@ class Handler(BaseHTTPRequestHandler):
                         filename=f"{name}.csv",
                     )
                 else:
-                    self._json(200, result)
+                    self._json(
+                        200,
+                        result,
+                        size_hint=LINK_LOADS_SIZE_HINT
+                        if body.get("table") == "link_loads"
+                        else "",
+                    )
             elif action == "screen_study":
                 self._json(200, workspace.screen_study(body), limit=MAX_STUDY_BYTES)
             elif action in {"screen_record", "screen_run"}:
@@ -478,7 +491,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(
                     200,
                     getattr(workspace, action)(body),
-                    editor=action in {"save", "source"},
+                    editor=action in {"save", "source", "start"},
                 )
             elif job is not None:
                 if body:
@@ -551,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
                 state["status"] not in _TERMINAL and not self._service.closing.is_set()
             ):
                 newer = workspace.job_snapshot(
-                    job_id, after=state["revision"], timeout=_HEARTBEAT
+                    job_id, after=state["revision"], timeout=_HEARTBEAT, changes=True
                 )
                 if self._service.closing.is_set():
                     break

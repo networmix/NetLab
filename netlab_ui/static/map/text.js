@@ -4,7 +4,9 @@ const many = (n, one) => `${Number(n).toLocaleString("en-US")} ${one}${n === 1 ?
 const measured = (value, unit) => unit ? `${number(value)} ${unit}` : number(value);
 
 export const text = {
-  title: "Network", all: "All places", noPlace: "No place", more: n => `+ ${n}`, bare: n => many(n, "empty place"), undrawn: n => `${many(n, "link")} not drawn`,
+  title: "Network", all: "All places", noPlace: "No place", more: n => `+ ${n}`,
+  bare: n => many(n, "empty place"), undrawn: n => `${many(n, "link")} not drawn`,
+  gridHint: "Select a node or group to see its links.",
   between: (a, b) => `${a} – ${b}`, along: (a, b) => `${a} → ${b}`,
   nodes: n => many(n, "node"), links: n => many(n, "link"), cables: n => many(n, "cable"),
   unplaced: names => `${text.noPlace}: ${names}`,
@@ -19,6 +21,6 @@ export const text = {
   missing: "Traffic not received",
   load: (way, load, capacity, unit) => `${way}: ${number(load)} of ${measured(capacity, unit)}`,
   received: (got, want, unit) => `Received ${number(got)} of ${measured(want, unit)}`,
-  zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Show the whole network",
+  zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Show the whole network", drawAnyway: "Draw anyway",
   credit: "Cities: GeoNames, CC BY 4.0", sources: "GeoNames, CC BY 4.0, shortened; airport codes: OurAirports; outlines: Natural Earth",
 };

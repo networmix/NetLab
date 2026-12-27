@@ -11,6 +11,7 @@ import numpy as np
 from netlab_model import Index, State
 
 from ._geography import MAP_GROUP_CHORD
+from ._link_label import link_label
 from ._view_attributes import Attributes, geo_location
 from ._view_graph import Frame, Graph
 from .topology import _WireTable
@@ -19,9 +20,144 @@ from .views import _coordinate
 if TYPE_CHECKING:
     from netlab_model import Place, Table
 
+    from .results import Quantity
     from .topology import Topology
 
 _LIMITS = {"node": 3000, "wire": 9000, "physical": 9000, "demand": 9000, "domain": 3000}
+
+
+def _wire_delays(wires: _WireTable) -> bool:
+    links = wires.model.links
+    return bool(
+        (links.column("delay").state == State.STATED).any()
+        or links.relation("runs_over").offsets[-1]
+    )
+
+
+def record_drawing(topology: Topology, attributes: Attributes) -> dict:
+    """The read-only map's points, endpoints and colors, with names interned once."""
+    from .views import json_value
+
+    wires = cast("_WireTable", topology.wires)
+    model = wires.model
+    indices: dict[str, int] = {}
+
+    def name(address: str) -> int:
+        return indices.setdefault(address, len(indices))
+
+    def own_point(locations: Mapping, address: str) -> tuple | None:
+        location = locations.get(address)
+        return location[:2] if location is not None and location[2] is None else None
+
+    def both(left: Quantity | None, right: Quantity | None):
+        if left is None or right is None:
+            return None
+        first = json_value(left)["approx"]
+        return (
+            first
+            if left.amount == right.amount
+            else [first, json_value(right)["approx"]]
+        )
+
+    wire_rows = []
+    delays = _wire_delays(wires)
+    for key in wires:
+        left, right = wires.summary(key).directions
+        delay = None
+        if delays:
+            forward, backward = wires[key].directions
+            delay = both(forward.delay, backward.delay)
+        label, a, b = key
+        wire_rows.append(
+            (name(label), name(a), name(b), both(left.capacity, right.capacity), delay)
+        )
+
+    node_rows = []
+    table = model.nodes
+    effective = table.get_effective("asn")
+    asn = effective.value if effective else table.get_column("asn")
+    for row, item in enumerate(topology.nodes.values()):
+        node_rows.append(
+            (
+                name(item.address),
+                None if item.site is None else name(item.site),
+                own_point(attributes.nodes, item.address),
+                asn.value_at(row)
+                if asn is not None and asn.state[row] == State.STATED
+                else None,
+                item.is_leaf,
+            )
+        )
+
+    points = attributes.map_points(topology)
+    places = []
+    cables = []
+    for item in topology.physical.values():
+        address = name(item.address)
+        if item.ends is not None or item.segments:
+            cables.append(
+                (
+                    address,
+                    tuple(map(name, item.ends or ())),
+                    tuple(map(name, item.segments)),
+                )
+            )
+        else:
+            places.append(
+                (
+                    address,
+                    own_point(attributes.places, item.address),
+                    points.get(item.address),
+                )
+            )
+    return {
+        "names": list(indices),
+        "nodes": node_rows,
+        "wires": wire_rows,
+        "places": places,
+        "cables": cables,
+        "map_group_chord": MAP_GROUP_CHORD,
+        "units": {
+            "rate": model.units.effective_rate,
+            "time": model.units.effective_time,
+            "length": model.units.effective_length,
+        },
+    }
+
+
+def record_links(topology: Topology, query: str, offset: int) -> dict:
+    from .views import json_value
+
+    wires = cast("_WireTable", topology.wires)
+    limit = 100
+    words = query.casefold().split()
+    rows = []
+    matched = 0
+    for key in wires:
+        show = offset <= matched < offset + limit
+        label = link_label(key[0], key[1:]) if words or show else key[0]
+        if words:
+            text = " ".join((*key, label)).casefold()
+            if not all(word in text for word in words):
+                continue
+        if show:
+            directions = wires.summary(key).directions
+            rows.append(
+                (
+                    *key,
+                    *(json_value(one.capacity)["approx"] for one in directions),
+                    label,
+                )
+            )
+        matched += 1
+    return {
+        "rows": rows,
+        "total": len(wires),
+        "unit": wires.model.units.effective_rate,
+        "matched": matched,
+        "previous": max(0, offset - limit) if offset else None,
+        "next": offset + limit if offset + limit < matched else None,
+    }
 
 
 def _scope(
@@ -180,7 +316,6 @@ def drawing(
     from .views import _topology_view
 
     wires = cast("_WireTable", topology.wires)
-    model = wires.model
     graph = (
         Graph(topology)
         if focus is not None
@@ -202,17 +337,12 @@ def drawing(
         if focus is not None and graph
         else _scope(topology, attributes, within)
     )
-    delays = model.links.column("delay")
-    no_delays = (
-        not bool((delays.state == State.STATED).any())
-        and not model.links.relation("runs_over").offsets[-1]
-    )
     view = _topology_view(
         topology,
         graph=graph,
         frame=frame,
         all_delays=True,
-        without_delays=no_delays,
+        without_delays=not _wire_delays(wires),
     )
     return describe_drawing(view, topology, attributes)
 

@@ -146,7 +146,8 @@ const parts = { units: { rate: "Gb/s", time: "s" }, network: { nodes: [{ address
 const shown = nodes => nodes.map(one => one.textContent ?? String(one)).join("|");
 
 test("a part of a case that the run did not record says so and claims no loss", () => {
-  const moment = { demands: null, nodes: null, places: null, loads: null, down: { wires: [], nodes: [], physical: [] } }, course = { flows: null, routes: true };
+  const moment = { demands: null, nodes: null, places: null, loads: null, down: { wires: [], nodes: [], physical: [] },
+    node_list: { names: ["A", "B"], total: 2 } }, course = { flows: null, routes: true };
   assert.equal(shown(lossPanel({ ...parts, moment, course })), "Lost traffic is not recorded");
   assert.match(shown(lossPanel({ ...parts, moment: { ...moment, demands: { rows: [], found: 0, total: 0 } }, course })), /^Nothing is lost$/);
   assert.equal(shown(demandsPanel({ ...parts, moment, course })), "Recovery times are not recorded");

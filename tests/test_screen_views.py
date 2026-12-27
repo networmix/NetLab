@@ -15,7 +15,7 @@ from netlab_model import read_fraction
 from netlab import ModelJob, TimeSelection, read_run, readings, run_jobs
 from netlab._screen_case import _cause_statement
 from netlab._screen_claims import _ratio_texts
-from netlab._screen_data import Reading, pack_summary, unpack_summary
+from netlab._screen_data import Reading, demand_address, pack_summary, unpack_summary
 from netlab._screen_study import ScreenConflict, ScreenRecordConflict, ScreenStudy
 from netlab.jobs import _publish, _run_job
 from netlab.study_file import read_study_file
@@ -899,6 +899,85 @@ def test_case_sentence_rounds_without_changing_loss_amounts():
     assert statement["text"] == "26\u202f540 of 462\u202f154 Gb/s lost (6%)"
     assert statement["details"] == ["Not enough capacity 26\u202f540"]
     assert statement["lost"]["exact"] == "849277/32"
+
+
+def test_paged_link_loads_match_the_complete_table(tmp_path):
+    jobs = []
+    snapshots = {}
+    directions = [
+        (name, a, b) for name in ("z%70", "a") for a, b in (("A", "B"), ("B", "A"))
+    ]
+    capacities = [["20", "0", None, "8"], ["10", "0", "4", "8"]]
+    wide = "1/1" + "0" * 4_399 + "1"
+    amounts = [{"0": wide, "1": "0", "2": "2"}, {"0": "3", "2": "4", "3": "9"}]
+    units = {"first": "Gb/s", "second": "Tb/s"}
+    for row, unit in units.items():
+        model = yaml.safe_load(STATIC)
+        model.pop("study")
+        model["units"]["rate"] = unit
+        jobs.append(ModelJob(row, model, tmp_path / f"{row}.run.json", workers=1))
+    batch = run_jobs(jobs)
+    runs = {job.row: batch[job.row] for job in jobs}
+    records = {run.content_sha256: run for run in runs.values()}
+    for run in records.values():
+        assert run.status == "completed", run.issues
+        snapshots[run.content_sha256] = {
+            "directions": directions,
+            "capacities": capacities,
+            "cases": {
+                demand_address("placed", 0, index): (units[run.row], index, values)
+                for index, values in enumerate(amounts)
+            },
+        }
+
+    def compare(study, filters):
+        options = dict(
+            table="link_loads",
+            selection={"question": "placed"},
+            include_axes=True,
+            load=records.__getitem__,
+            loads=lambda revisions: {ref: snapshots[ref] for ref in revisions},
+        )
+        # A disjunction takes the complete calculation path, even with one
+        # alternative. Both forms select exactly the same directions.
+        complete = table_view(
+            study,
+            **options,
+            filters=[{"any": [item]} for item in filters]
+            or [{"any": [{"key": "case", "op": "ge", "value": 0}]}],
+            limit=500,
+        )
+        cursor = None
+        for offset in range(0, complete["total"], 3):
+            page = table_view(study, **options, filters=filters, cursor=cursor, limit=3)
+            assert page["offset"] == offset
+            assert page["rows"] == complete["rows"][offset : offset + 3]
+            for key in ("available", "matched", "total", "summary"):
+                assert page[key] == complete[key]
+            cursor = page["next"]
+        assert cursor is None
+        return complete
+
+    one = ScreenStudy.from_runs([runs["first"]])
+    full = compare(one, [])
+    assert full["total"] == 8
+    assert full["summary"]["load"]["exact"] == "9/1"
+    assert full["summary"]["capacity"]["exact"] == "20/1"
+    assert full["summary"]["utilization"]["exact"] == "9/8"
+    (wide_row,) = (
+        row
+        for row in full["rows"]
+        if (row["case"], row["link"], row["from"]) == (0, "z%70", "A")
+    )
+    assert wide_row["load"]["exact"] == wide
+    filtered = compare(one, [{"key": "link", "op": "eq", "value": "z%70"}])
+    assert filtered["total"] == 4
+    assert [row["link"] for row in filtered["rows"]] == ["z%70"] * 4
+    mixed = compare(ScreenStudy.from_runs(runs.values()), [])
+    assert mixed["total"] == 16
+    assert mixed["summary"]["load"]["reason"] == "mixed-units"
+    assert mixed["summary"]["capacity"]["reason"] == "mixed-units"
+    assert mixed["summary"]["utilization"]["exact"] == "9/8"
 
 
 def test_replayed_loads_match_recorded_directions(tmp_path, monkeypatch):

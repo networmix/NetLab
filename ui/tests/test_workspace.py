@@ -12,7 +12,7 @@ from signal import SIGSTOP
 from subprocess import PIPE, Popen, TimeoutExpired
 from sys import executable, platform
 from threading import Event, Thread
-from time import sleep
+from time import monotonic, sleep
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -696,7 +696,8 @@ def test_existing_source_rejects_replaced_project_root_after_validation(
 
 
 def _finished(workspace, job):
-    for _ in range(200):
+    deadline = monotonic() + 200
+    while monotonic() < deadline:
         if job["status"] in {"completed", "failed", "cancelled"}:
             return job
         job = workspace.job_snapshot(job["id"], after=job["revision"], timeout=1) or job
@@ -2170,19 +2171,71 @@ def test_study_file_previews_saves_and_runs_every_row(tmp_path):
         workspace.close()
 
 
-def test_run_refuses_a_plain_model_as_a_study_and_too_many_rows(tmp_path):
-    rates = ", ".join(map(str, range(1, service.MAX_ROWS + 1)))
+def test_run_refuses_a_plain_model_as_a_study_and_runs_a_wide_study(tmp_path):
+    rates = ", ".join(map(str, range(1, 21)))
     (tmp_path / "wide.yaml").write_text(STUDY.replace("[10, 15]", f"[{rates}]"))
     (tmp_path / "plain.yaml").write_text("network: {}\n")
-    workspace = open_workspace(tmp_path)
+    workspace = open_workspace(tmp_path, rows_at_once=2)
     try:
-        for file, message in zip(
-            workspace.project_view()["files"],
-            ("declares no study", "has 64 rows.*netlab run wide.yaml"),
-            strict=True,
-        ):
-            with pytest.raises(WorkspaceError, match=message):
-                workspace.start({"study": workspace.input_revision({"id": file["id"]})})
+        plain, wide = workspace.project_view()["files"]
+        with pytest.raises(WorkspaceError, match="declares no study"):
+            workspace.start({"study": workspace.input_revision({"id": plain["id"]})})
+        assert workspace.project_view()["job"] is None
+        job = workspace.start({"study": workspace.input_revision({"id": wide["id"]})})
+        assert len(job["rows"]) == 40
+        finished = _finished(workspace, job)
+        assert finished["status"] == "completed", finished
+        plan = netlab.read_plan(Path(finished["location"]) / "plan.json")
+        assert len(plan.rows) == len(plan.receipts) == 40
+        assert all(row["status"] == "completed" for row in finished["rows"])
+    finally:
+        workspace.close()
+
+
+def test_published_studies_do_not_exhaust_the_file_registry(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "MAX_FILES", 8)
+    (tmp_path / "study.yaml").write_text(STUDY)
+    workspace = open_workspace(tmp_path, rows_at_once=2)
+    try:
+        (source,) = workspace.project_view()["files"]
+        selected = workspace.input_revision({"id": source["id"]})
+        for count in range(1, 4):
+            job = _finished(workspace, workspace.start({"study": selected}))
+            assert job["status"] == "completed", job
+            files = workspace.result_files({})["files"]
+            assert len(files) == count
+            assert all(file["kind"] == "plan" for file in files)
+            path = job["rows"][0]["record"]["path"]
+            run = next(
+                file
+                for file in workspace.project_view()["inventory"]
+                if file["name"] == path
+            )
+            opened = workspace.open_file({"id": run["id"]})
+            assert any(row["record"] == path for row in opened["rows"])
+    finally:
+        workspace.close()
+
+
+def test_study_start_timeout_suggests_the_cli(tmp_path, monkeypatch):
+    source = tmp_path / "wide study.yaml"
+    source.write_text(STUDY)
+    workspace = open_workspace(tmp_path)
+    inspect = service.inspect
+
+    def time_out(operation, *args, **kwargs):
+        if operation == "study_rows":
+            raise WorkspaceError("Too slow", code="timeout", status=503)
+        return inspect(operation, *args, **kwargs)
+
+    try:
+        (entry,) = workspace.project_view()["files"]
+        selected = workspace.input_revision({"id": entry["id"]})
+        monkeypatch.setattr(service, "inspect", time_out)
+        with pytest.raises(WorkspaceError, match="15 s deadline") as caught:
+            workspace.start({"study": selected})
+        assert (caught.value.status, caught.value.code) == (503, "timeout")
+        assert "`netlab run './wide study.yaml'`" in caught.value.message
         assert workspace.project_view()["job"] is None
     finally:
         workspace.close()

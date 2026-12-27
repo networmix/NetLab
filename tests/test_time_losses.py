@@ -239,6 +239,15 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
         row["key"]["link"]: row["volume"]["exact"]
         for row in selected["map_losses"]["element"]
     } == {"a": "32/1", "b": "16/1"}
+    participant = dumps({"link": "a"})
+    numbers = explorer.time_screen(participant=participant)
+    assert numbers["network"] is None and numbers["map_losses"] is None
+    for key in ("lost", "chart", "events", "breakdown"):
+        assert numbers[key] == selected[key]
+    assert explorer.time_screen(participant=participant, map_losses_only=True) == {
+        "revision": selected["revision"],
+        "map_losses": selected["map_losses"],
+    }
     quiet = explorer.time_screen(participant=dumps({"link": "a"}), start="7", end="8")
     assert quiet["lost"]["exact"] == "0/1" and quiet["breakdown"]["rows"] == []
     assert [

@@ -1,10 +1,11 @@
 // The checked run at the project-relative address shared with Case.
 import { chooser, exactText } from "../../dom.js";
 import { nameText, quantityText, timeText, timeTexts } from "../../quantity.js";
-import { element, input } from "../../frame/controls.js";
+import { button, element, input } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
 import { tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
+import { recordNetworkOf } from "../../map/network.js";
 import { lossChart } from "./chart.js";
 import { text } from "./text.js";
 
@@ -169,7 +170,7 @@ function mapData(data, apply) {
 }
 
 export function mount(host, app) {
-  let map, network, focus;
+  let map, network, focus, mapError, loaded;
 
   async function show(state, visit) {
     const back = upLink(app, { page: "results", state: { record: state.record } }, text.back);
@@ -185,12 +186,12 @@ export function mount(host, app) {
       host.replaceChildren(back, recordNotice(app, notice));
       return;
     }
-    const data = await visit.request("/screens/run", {
+    const request = {
       id: file.id, question: state.question, study: query(state.study), run: query(state.run),
       start: state.from, end: state.to, at: state.at, revision: file.revision, offset: query(state.offset), work_offset: query(state.work_offset),
       by: state.by, participant: state.participant, breakdown_offset: query(state.breakdown_offset),
-      network_revision: network?.record === state.record ? network.revision : "new",
-    });
+    };
+    const data = await visit.request("/screens/run", request);
     if (data.question_notice) {
       const { name, status, messages } = data.question_notice;
       host.replaceChildren(back, recordNotice(app, notice), element("section", { class: "run-status-notice" },
@@ -208,21 +209,10 @@ export function mount(host, app) {
       participant: null, by: null, breakdown_offset: null, ...changes });
     const zoom = (from, to) => app.move({ ...address, from: from || null, to: to || null, offset: null,
       breakdown_offset: null });
-    if (data.network) {
+    if (loaded?.id !== file.id || loaded.revision !== data.revision) {
       map?.destroy();
-      map = createMap(element("div", {}), { view: data.network, onSelect: selected => focus?.(selected) });
-      network = { record: state.record, revision: data.revision, wires: data.network.wires };
-    }
-    if (map) {
-      const current = mapData(data, (by, key) => app.move({ ...address,
-        by: by ?? data.breakdown?.by, participant: key === null ? null : serial(key), offset: null, breakdown_offset: null }));
-      const selected = data.breakdown?.participant;
-      const wire = selected?.link && network.wires.find(one => one.identity[0] === selected.link);
-      const selection = wire ? { kind: "wire", address: wire.identity }
-        : state.participant && data.breakdown?.by === "node" ? { kind: "node", address: selected } : null;
-      focus = selected == null ? current.choose : () => map.select(selection);
-      map.select(selection);
-      map.measure(current);
+      map = network = mapError = undefined;
+      loaded = { id: file.id, revision: data.revision };
     }
     const work = data.work.total || data.work.campaigns.length || data.work.finish;
     const shown = work && state.tab === "work";
@@ -235,6 +225,10 @@ export function mount(host, app) {
       data.runs.length > 1 ? chooser(text.whole, "run-number", data.runs.map(item => [String(item.index), titleOf(item.index, item.draw)]),
         String(data.run), run => change({ run })) : "",
     ];
+    const mapRoom = element("aside", { class: "run-map", "aria-label": text.lossMap });
+    const detail = element("div", { class: "run-details", tabindex: "-1" }, data.breakdown ? lossBreakdown(app, pinned, data.breakdown) : "",
+      work ? tabs(app, "run", sections, { label: text.parts }) : "",
+      shown ? maintenance(app, pinned, data.work) : eventTable(app, pinned, data.events, data.instant));
     host.replaceChildren(back, element("h1", {}, titleOf(data.run, data.draw)),
       recordNotice(app, notice),
       element("div", { class: "run-choices" }, ...choices),
@@ -248,10 +242,47 @@ export function mount(host, app) {
       element("div", { class: "run-layout" },
         element("section", { class: "run-time" }, data.traffic_saved ? lossChart(data, zoom) : element("p", { class: "note" }, text.noTraffic),
           range(app, pinned, data, zoom)),
-        map ? element("aside", { class: "run-map", "aria-label": text.lossMap }, map.node) : "",
-        element("div", { class: "run-details" }, data.breakdown ? lossBreakdown(app, pinned, data.breakdown) : "",
-          work ? tabs(app, "run", sections, { label: text.parts }) : "",
-          shown ? maintenance(app, pinned, data.work) : eventTable(app, pinned, data.events, data.instant))));
+        mapRoom, detail));
+
+    const mapNotice = explanation => element("p", { class: "note", role: "status" }, explanation, " ",
+      button(text.mapTable, () => {
+        const table = host.querySelector(".run-details");
+        table?.focus();
+        table?.scrollIntoView();
+      }, { class: "quiet" }));
+    if (!map && !mapError) {
+      try {
+        network = recordNetworkOf(await visit.request("/screens/record", { id: file.id, revision: data.revision, view: "record_map" }));
+        map = createMap(element("div", {}), { network,
+          drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected => focus?.(selected) });
+      } catch (error) {
+        if (error.name === "AbortError" || error.code === "record_changed") throw error;
+        if (error.code === "too_large") mapError = text.mapTooLarge;
+        else { mapRoom.replaceChildren(mapNotice(error.message)); return; }
+      }
+    }
+    if (!map) { mapRoom.replaceChildren(mapNotice(mapError)); return; }
+    focus = null;
+    map.measure(null);
+    mapRoom.replaceChildren(map.node);
+    let map_losses;
+    if (data.chart.volume.exact !== "0/1") {
+      try {
+        ({ map_losses } = await visit.request("/screens/run", { ...request, revision: data.revision, map_losses_only: true }));
+      } catch (error) {
+        if (error.name === "AbortError" || error.code === "record_changed") throw error;
+        mapRoom.append(mapNotice(error.code === "too_large" ? text.colorsTooLarge : error.message));
+      }
+    }
+    const current = mapData({ ...data, map_losses }, (by, key) => app.move({ ...address, revision: data.revision,
+      by: by ?? data.breakdown?.by, participant: key === null ? null : serial(key), offset: null, breakdown_offset: null }));
+    const selected = data.breakdown?.participant;
+    const wire = selected?.link && network.links.find(one => one.id === selected.link);
+    const selection = wire ? { kind: "wire", address: wire.wire }
+      : state.participant && data.breakdown?.by === "node" ? { kind: "node", address: selected } : null;
+    focus = selected == null ? current.choose : () => map.select(selection);
+    map.select(selection);
+    map.measure(current);
   }
   return { show, up };
 }

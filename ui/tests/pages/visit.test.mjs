@@ -80,6 +80,19 @@ for (const { id, section } of pages) {
 }
 const files = app => app.files.project.rows.map(row => row.name);
 
+test("a saved plan opens from Results without listing all the files of its folder", async () => {
+  const plan = { name: "results/plan.json", id: "plan", kind: "plan" };
+  const project = { files: [], inventory: [], examples: [], rows: [] };
+  const calls = [];
+  const request = async (path, body) => {
+    calls.push([path, body]);
+    return path === "/results" ? { files: [plan] } : project;
+  };
+  const files = createFiles({ request }, project);
+  assert.equal((await files.openRecord(plan.name, createVisit(request))).id, plan.id);
+  assert.deepEqual(calls, [["/results", {}], ["/open", { id: plan.id }]]);
+});
+
 test("tables: an old query cannot replace the table of the current plan", async () => {
   const { app, waiting, said, open, visit } = workspace("plan"), { mount } = await import(page("tables")), host = new Node("section");
   const tables = mount(host, app), { actions } = tables, show = open(tables.show), first = visit(), second = visit();
@@ -104,6 +117,46 @@ test("tables: an old query cannot replace the table of the current plan", async 
   assert.deepEqual([JSON.stringify(host), files(app), said], [before, ["B.plan.json"], []]);
 });
 
+test("tables: Link loads replaces the working status as soon as one record has rows", async () => {
+  let reading = true, ready = false;
+  const { app, waiting, open, visit } = workspace("plan", name => ({
+    ...table(name), table: "link_loads", tables: [{ key: "link_loads", label: "Link loads", available: true }],
+    columns: [{ key: "link", label: "Link", kind: "dimension" }],
+    rows: ready ? [{ id: "l", link: "Alpha" }] : [],
+    message: ready ? undefined : "No link directions are available for the selected cases.",
+    progress: { running: reading, ready: ready ? (reading ? 1 : 2) : 0 }, missing_count: ready ? 0 : 2,
+    missing: ready ? [] : [{ row: "one", message: "Reading results." }],
+    available: ready ? 1 : 0, matched: ready ? 1 : 0,
+    offset: 0, total: ready ? 1 : 0,
+  }));
+  const { mount } = await import(page("tables")), host = new Node("section"), current = visit();
+  const { show, actions } = mount(host, app);
+  const showing = open(show)({ record: "A.plan.json", table: "link_loads" }, current);
+  await settled();
+  waiting.shift()();
+  await settled();
+  assert.match(host.textContent, /Preparing link loads/);
+  waiting.shift()();
+  await showing;
+  assert.match(host.textContent, /Preparing link loads/);
+  assert.doesNotMatch(host.textContent, /0 of 0|Missing results|No link directions/);
+  assert.equal(actions()[0].disabled, true);
+  ready = true;
+  await new Promise(done => setTimeout(done, 675));
+  waiting.shift()();
+  await settled();
+  assert.match(host.textContent, /Alpha/);
+  assert.doesNotMatch(host.textContent, /Preparing link loads/);
+  assert.equal(actions()[0].disabled, true);
+  reading = false;
+  await new Promise(done => setTimeout(done, 675));
+  waiting.shift()();
+  await settled();
+  assert.match(host.textContent, /Alpha/);
+  assert.doesNotMatch(host.textContent, /Preparing link loads/);
+  assert.equal(actions()[0].disabled, false);
+});
+
 test("tables: a response that fails to draw cannot be exported", async () => {
   const { app, waiting, open, visit } = workspace("plan", name => ({ ...table(name), columns: null }));
   const { mount } = await import(page("tables")), host = new Node("section");
@@ -116,6 +169,49 @@ test("tables: a response that fails to draw cannot be exported", async () => {
   await shown;
   assert.match(host.textContent, /Reload table/);
   assert.equal(actions()[0].disabled, true);
+});
+
+test("tables: Link loads stays visible while a new query is pending and if it fails", async () => {
+  const { app } = workspace("plan");
+  const host = new Node("section");
+  host.querySelector = selector => host.children.find(one => one.attributes.class === selector.slice(1));
+  const answer = { ...table("loads"), table: "link_loads", tables: [{ key: "link_loads", label: "Link loads" }],
+    columns: [{ key: "link", label: "Link", kind: "dimension" }], rows: [{ id: "l", link: "Alpha" }],
+    available: 2, matched: 2, total: 2, offset: 0 };
+  const { show, actions } = mounts.get("tables")(host, app);
+  const path = { record: "A.plan.json", table: "link_loads" };
+  const checked = request => Object.assign(createVisit(request), { record: { id: "1", kind: "plan", revision: "current" } });
+  await show(path, checked(async () => answer));
+  const previous = host.querySelector(".tables-content");
+  previous.prepend = child => previous.children.unshift(child);
+  const pending = Promise.withResolvers();
+  const showing = show({ ...path, cursor: "next" }, checked(() => pending.promise));
+  assert.equal(host.querySelector(".tables-content"), previous);
+  assert.equal(actions()[0].disabled, true);
+  await settled();
+  pending.reject(new Error("Filter refused"));
+  await showing;
+  assert.match(host.textContent, /Filter refused.*Alpha/s);
+  assert.doesNotMatch(host.textContent, /Preparing link loads/);
+});
+
+test("tables: Reload table drops a broken filter and retries a transient error", async () => {
+  const scope = { record: "A.plan.json", table: "link_loads", filters: '[{"key":"case","op":"eq","value":"bad"}]',
+    cursor: "next", snapshot: "checked" };
+  for (const [filters, code, recovery] of [
+    [scope.filters, "invalid", [{ cursor: null, snapshot: null, filters: null }]],
+    ["{", "invalid", [{ cursor: null, snapshot: null, filters: null }]],
+    [scope.filters, "timeout", ["tables", scope, { again: true }]],
+  ]) {
+    const { app, said } = workspace("plan"), host = new Node("section");
+    const checked = Object.assign(createVisit(async () => { throw Object.assign(new Error("Refused"), { code }); }),
+      { record: { id: "1", kind: "plan", revision: "current" } });
+    await mounts.get("tables")(host, app).show({ ...scope, filters }, checked);
+    const notice = host.children.find(one => one.attributes?.class === "tables-problem");
+    const reload = notice.children.find(one => one.tag === "button" && one.textContent === "Reload table");
+    reload.listeners.click();
+    assert.deepEqual(said, [recovery]);
+  }
 });
 
 test("tables: a run named summary keeps its value and links back from Case to the current table", async () => {

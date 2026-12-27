@@ -74,11 +74,14 @@ class Workspace:
         self.calls.append(("save", body))
         return {"id": "model", "revision": "next"}
 
-    def job_snapshot(self, job_id, *, after=None, timeout=0):
-        self.calls.append(("snapshot", job_id, after, timeout))
+    def job_snapshot(self, job_id, *, after=None, timeout=0, changes=False):
+        self.calls.append(("snapshot", job_id, after, timeout, changes))
         if after is None:
             return dict(SNAPSHOT)
-        return {**SNAPSHOT, "revision": 4, "status": "completed"}
+        state = {**SNAPSHOT, "revision": 4, "status": "completed"}
+        if changes:
+            state["changed_rows"] = state.pop("rows")
+        return state
 
     def cancel(self, job_id):
         self.calls.append(("cancel", job_id))
@@ -567,6 +570,8 @@ def test_workspace_errors_and_unexpected_failures(service, capsys):
 
 def test_event_reconnect_cancel_and_stream_capacity(service):
     path = "/api/v1/jobs/job/events"
+    update = {**SNAPSHOT, "revision": 4, "status": "completed"}
+    update["changed_rows"] = update.pop("rows")
     for _ in range(2):
         status, headers, body = request(service, "GET", path)
         assert status == 200
@@ -575,7 +580,7 @@ def test_event_reconnect_cancel_and_stream_capacity(service):
             json.loads(frame.removeprefix(b"data: "))
             for frame in body.split(b"\n\n")
             if frame
-        ] == [SNAPSHOT, {**SNAPSHOT, "revision": 4, "status": "completed"}]
+        ] == [SNAPSHOT, update]
     assert [call[:3] for call in service.workspace.calls] == [
         ("snapshot", "job", None),
         ("snapshot", "job", 3),
@@ -720,6 +725,21 @@ def test_http_reply_limit_includes_the_workspace_envelope(service, monkeypatch):
     error = json.loads(body)["error"]
     assert error["code"] == "too_large"
     assert "611 bytes" in error["message"] and "256 bytes" in error["message"]
+
+
+def test_http_link_loads_reply_limit_suggests_filters(service, monkeypatch):
+    monkeypatch.setattr(server, "MAX_VIEW_BYTES", 256)
+    monkeypatch.setattr(
+        service.workspace,
+        "screen_table",
+        lambda body, *, abandoned: {"link": "国" * 100},
+        raising=False,
+    )
+    status, _, body = post(service, "/api/v1/screens/table", b'{"table":"link_loads"}')
+    assert status == 413
+    error = json.loads(body)["error"]
+    assert error["code"] == "too_large"
+    assert "Filter by Case, Variant or Link" in error["message"]
 
 
 def test_job_request_preserves_wide_and_tagged_values(service):

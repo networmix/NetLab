@@ -129,3 +129,5 @@ def test_an_escaped_link_address_gives_way_to_the_ends(tmp_path):
     labels = {row["ref"]["id"][0]: row["label"] for row in objects}
     assert labels["link:a%2Fr:b%2Fr/w1"] == "w1 · a/r ↔ b/r"
     assert labels["spine%/uplink-1"] == "spine%/uplink-1 (a/r ↔ b/r)"
+    rows = explorer.record_links(query="w1 a/r ↔ b/r")["rows"]
+    assert rows == [("link:a%2Fr:b%2Fr/w1", "a/r", "b/r", 1, 1, "w1 · a/r ↔ b/r")]

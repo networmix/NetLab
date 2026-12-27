@@ -2348,6 +2348,26 @@ class RunExplorer:
 
         return {"notice": record_notice(self._run)}
 
+    def record_map(self) -> dict:
+        """Read the whole network for drawing a read-only map.
+
+        ``names`` holds the addresses referenced by the rows. Nodes give the
+        name, place, own point, AS number and leaf flag. Wires give the link name,
+        its two endpoints, capacity and delay. Places give their name, own point
+        and map point. Cables give their name, endpoints and ordered segments.
+        """
+        from ._view_topology import record_drawing
+
+        topology = self._failure_reader().topology
+        assert self._graph is not None
+        return record_drawing(topology, self._graph.attributes)
+
+    def record_links(self, *, query: str = "", offset: int = 0) -> dict:
+        """Page through the network's link identities, capacities and display names."""
+        from ._view_topology import record_links
+
+        return record_links(self._failure_reader().topology, query, offset)
+
     def _failure_reader(self) -> Failures:
         from ._failure_case import Failures
         from .topology import topology
@@ -2469,6 +2489,7 @@ class RunExplorer:
         node: str | None = None,
         query: str = "",
         limit: int = 100,
+        list_nodes: bool = False,
     ) -> dict:
         """Return the network ``before`` a failure, ``after`` convergence or at a time.
 
@@ -2482,13 +2503,15 @@ class RunExplorer:
         ``leaf`` adds the path of a demand with its changes, and its row as ``chosen``
         of ``demands``, also when it loses nothing. ``demand`` reads a whole demand
         by name and returns the totals of its expansions in ``demands.whole``.
-        ``node`` adds its FIB.
+        ``node`` adds its FIB. ``list_nodes`` adds the leaf node names matching
+        ``query`` and their total before filtering.
         ``demands`` has at most ``limit`` rows, those with all the words of
         ``query`` in the name or the ends of the demand. ``healthy`` of a row is
         what the demand receives without failures. ``demands`` and ``nodes`` are
         ``None`` if the run did not record them.
         """
-        return self._failure_reader().moment(
+        failures = self._failure_reader()
+        answer = failures.moment(
             question,
             study,
             case=case,
@@ -2502,6 +2525,20 @@ class RunExplorer:
             query=query,
             limit=limit,
         )
+        if list_nodes:
+            words = query.casefold().split()
+            names = [
+                name for name, item in failures.topology.nodes.items() if item.is_leaf
+            ]
+            answer["node_list"] = {
+                "names": [
+                    name
+                    for name in names
+                    if all(word in name.casefold() for word in words)
+                ],
+                "total": len(names),
+            }
+        return answer
 
     def failure_demands(
         self,

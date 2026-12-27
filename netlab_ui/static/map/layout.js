@@ -1,10 +1,11 @@
 // Places the nodes of a diagram. The same network always gets the same picture.
 export const box = { width: 118, height: 36 };
 const most = 60;
+export const diagramUsesGrid = ({ items, out }) => items.length > most || out.length > 40;
 
 export function arrange(items, bundles, out, width, height) {
   const size = name => Math.max(74, Math.min(190, name.length * 7.6 + 30));
-  if (items.length > most || out.length > 40) {
+  if (diagramUsesGrid({ items, out })) {
     const columns = Math.max(1, Math.floor((width - 40) / 122));
     return { grid: true, height: Math.max(height, Math.ceil(items.length / columns) * 46 + 50),
       spots: new Map(items.map((item, i) => [item.key, { x: 78 + (i % columns) * 122, y: 44 + Math.floor(i / columns) * 46, width: 112, height: 34 }])) };

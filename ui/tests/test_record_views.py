@@ -9,6 +9,7 @@ import pytest
 import yaml
 from netlab_model import build_model, read_model, view_digest, write_model
 
+import netlab_ui.workspace as workspace_module
 from netlab import ModelJob, read_run, run_jobs, write_plan
 from netlab.study_file import read_study_file
 from netlab_ui._inspection import _render
@@ -77,6 +78,20 @@ def test_the_views_of_a_record(workspace):
     key = _file(workspace)
     network = workspace.screen_record({"id": key, "view": "network"})
     assert {wire["identity"][0] for wire in network["wires"]} == {"one", "two"}
+    compact = workspace.screen_record({"id": key, "view": "record_map"})
+    assert len(compact["names"]) == len(set(compact["names"]))
+    assert [
+        [compact["names"][index] for index in wire[:3]] for wire in compact["wires"]
+    ] == [wire["identity"] for wire in network["wires"]]
+    links = workspace.screen_record({"id": key, "view": "record_links", "query": "one"})
+    assert links == {
+        "rows": [["one", "A", "B", 10, 10, "one"]],
+        "total": 2,
+        "unit": network["units"]["rate"]["effective"],
+        "matched": 1,
+        "previous": None,
+        "next": None,
+    }
     listed = workspace.screen_record({"id": key, "view": "failures", "query": "A"})
     first, _ = listed["list"]["rows"]
     named = {"id": key, "question": "q", "case": first["case"]}
@@ -116,6 +131,43 @@ def test_a_wrong_request_is_refused_and_the_record_stays_open(workspace, body, m
         workspace.screen_record({"id": key, **body})
     assert error.value.status == 400
     assert workspace.screen_record({"id": key, "view": "failures"})["list"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {},
+        {"group_by": ["link"]},
+        {"pivot": "link", "value": "load"},
+        {"sort": [{"key": "load", "order": "desc"}]},
+        {"filters": [{"key": "to", "op": "eq", "value": "B"}]},
+        {"format": "csv"},
+    ],
+)
+def test_oversized_link_loads_suggest_filters(workspace, query, monkeypatch):
+    key = _file(workspace)
+    revision = workspace.open_file({"id": key})["record_revision"]
+    inspect = workspace_module.inspect
+
+    def limited(operation, *args, **kwargs):
+        if operation == "screen_view":
+            raise WorkspaceError("The table did not fit.", code="too_large", status=413)
+        return inspect(operation, *args, **kwargs)
+
+    monkeypatch.setattr(workspace_module, "inspect", limited)
+    with pytest.raises(
+        WorkspaceError, match="Filter by Case, Variant or Link"
+    ) as error:
+        workspace.screen_table(
+            {
+                "record": key,
+                "record_revision": revision,
+                "table": "link_loads",
+                "selection": {"question": "q"},
+                **query,
+            }
+        )
+    assert (error.value.code, error.value.status) == ("too_large", 413)
 
 
 def test_an_unknown_file_and_the_route(workspace, service):  # noqa: F811

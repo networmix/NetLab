@@ -16,7 +16,7 @@ import { tip } from "../../frame/tips.js";
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { createMap } from "../../map/map.js";
 import { placeOf } from "../../map/objects.js";
-import { readWireKey, wireKey } from "../../map/network.js";
+import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric } from "../../metrics/metric.js";
 import { amount, exactNumber, percent, time, volume } from "../../metrics/values.js";
 import { quantityText } from "../../quantity.js";
@@ -33,7 +33,7 @@ import { createTimeline } from "./timeline.js";
 const few = 12, every = 1000;  // A table that is short needs no search.
 const listed = tabs => Object.entries(tabs).map(([id, label]) => ({ id, label })), usualParts = listed(text.tabs), scaleParts = listed(text.scaleTabs);
 const object = ["node", "node_group", "wire", "wire_group", "place", "cable"];
-const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_demand", "failure_group", "layer", "hide", "stacked", "loads", "late", "find", "all", "above"];
+const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_demand", "failure_group", "layer", "hide", "stacked", "loads", "late", "find", "all", "above", "link_offset"];
 
 const isWord = at => at === "before" || at === "after";
 /** The run that a moment belongs to, at that time. A word is a time of the run only through its event. */
@@ -231,15 +231,20 @@ export function mount(host, app) {
 
   function panel(state, now) {
     const { failure, moment, network } = known, tab = chosenTab(partsOf(failure), state);
-    const group = readNodeGroup(state.node_group), names = group ?? (state.place ? nodesAt(network, state.place) : null);
+    const group = readNodeGroup(state.node_group), names = group ?? (state.place && network ? nodesAt(network, state.place) : null);
     const collection = names && { name: group ? sharedName(group) ?? text.objects.group : state.place, nodes: names,
-      enter: () => map.open(placeOf(map.index, { kind: "nodes", address: names })) };
+      enter: map ? () => map.open(placeOf(map.index, { kind: "nodes", address: names })) : null };
     const all = { moment, network, units: failure.units, course: failure.time, link, now, node: state.node, find, words: (state.find ?? "").toLowerCase().split(/\s+/).filter(Boolean) };
-    const wire = selectedWire(state), key = wire && wireKey(wire.identity);
+    const address = readWireKey(state.wire), key = address && wireKey(address);
     const chosen = identity => key === wireKey(identity);
+    const details = known.details, wire = address && details?.wires.find(one => chosen(one.identity));
     const panels = {
-      limit: () => limitPanel({ ...all, scale: failure.scale, chosen }), loss: () => [...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }), ...lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) })], demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel(all), nodes: () => nodesPanel({ ...all, collection }),
-      links: () => linksPanel({ ...all, chosen, wire, wireGroup: readWireGroup(state.wire_group), cable: state.cable, either: failure.row.cause_sets && failureName(failure.row), compute: () => app.move({ loads: 1 }) }),
+      limit: () => limitPanel({ ...all, scale: failure.scale, chosen }), loss: () => [...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }), ...lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) })], demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel(all),
+      nodes: () => [
+        ...!state.node && state.place && !collection ? [element("p", { class: "note", role: "status" }, text.placeNeedsMap(state.place))] : [],
+        ...nodesPanel({ ...all, collection }),
+      ],
+      links: () => linksPanel({ ...all, network: details, chosen, wire, wireGroup: readWireGroup(state.wire_group), cable: state.cable, inventory: known.inventory, detailError: address || state.cable ? known.detailError ?? known.detailTooLarge : null, either: failure.row.cause_sets && failureName(failure.row), compute: () => app.move({ loads: 1 }) }),
     };
     return panels[tab]();
   }
@@ -251,7 +256,7 @@ export function mount(host, app) {
     const box = input({ type: "search", value: state.find ?? "", placeholder: text.find, "aria-label": text.find });
     box.addEventListener("input", () => {
       clearTimeout(typing);
-      typing = setTimeout(() => app.move({ find: box.value.trim() || null }, { replace: true }), 250);
+      typing = setTimeout(() => app.move({ find: box.value.trim() || null, link_offset: null }, { replace: true }), 250);
     });
     return element("div", { class: "find" }, box, state.find ? element("span", { class: "note", role: "status" }, found ? text.found(found) : text.nothing) : "");
   }
@@ -274,14 +279,14 @@ export function mount(host, app) {
         app.move({ ...demandAddress(update.leaf), tab: "path", layer: null, at: (beside(instants(), update.at, -1) ?? instants()[0]).exact, event: null });
       },
     }) : null;
-    scene = { top: element("div", {}), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }) };
-    host.replaceChildren(scene.top, element("div", { class: timeline ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? "", ...history()), element("div", { class: "map-room" }, finder.node, map.node),
+    scene = { top: element("div", {}), phases: element("div", {}), parts: element("div", { class: "side-tabs" }), panel: element("div", { class: "side-body", tabindex: "-1" }), mapRoom: element("div", { class: "map-room" }) };
+    host.replaceChildren(scene.top, element("div", { class: timeline ? "scene" : "scene static" }, element("div", { class: "course" }, scene.phases, timeline?.node ?? "", ...history()), scene.mapRoom,
       element("div", { class: "side" }, scene.parts, scene.panel)));
   }
 
   function draw(state, now) {
     waits(false);
-    const { failure, moment } = known, list = partsOf(failure), tab = chosenTab(list, state);
+    const { failure, moment } = known, list = partsOf(failure);
     known.now = now;
     known.update = failure.time?.last_updates.find(one => sameDemand(one.leaf, moment.path?.leaf)) ?? null;
     keepFocus(host, () => {
@@ -291,6 +296,16 @@ export function mount(host, app) {
       scene.panel.replaceChildren(...panel(state, now));
     });
     timeline?.show(onAxis(now), known.update);
+    drawMap(state);
+  }
+
+  function drawMap(state) {
+    if (!map) {
+      if (known.mapError) scene.mapRoom.replaceChildren(mapNotice(known.mapError));
+      return;
+    }
+    if (map.node.parentNode !== scene.mapRoom) scene.mapRoom.replaceChildren(finder.node, map.node);
+    const { failure, moment } = known, tab = chosenTab(partsOf(failure), state);
     map.mark([...failure.group?.wires ?? [], ...limiting(failure)].map(wireKey));
     const demand = demandChoice(state);
     map.show(drawn(moment, demand, tab === "path" || Boolean(demand)));
@@ -299,6 +314,9 @@ export function mount(host, app) {
     map.layer(state.layer === "none" ? null : state.layer);
     map.select(chosenObject(state));
   }
+  const mapNotice = message => element("p", { class: "note", role: "status" }, message, " ",
+    element("a", { href: link({ tab: "links", ...wireAddress(null), loads: null, link_offset: null }) }, text.linkInventory));
+
   function selectedWire({ wire }) {
     const identity = readWireKey(wire);
     if (!identity) return null;
@@ -353,7 +371,7 @@ export function mount(host, app) {
     if (state.link !== undefined || (state.wire !== undefined && !readWireKey(state.wire)) ||
         (state.wire_group !== undefined && !readWireGroup(state.wire_group))) return refuse(text.address.wire);
     if (state.node_group !== undefined && !readNodeGroup(state.node_group)) return refuse(text.address.nodes);
-    const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state) + (state.late ? "|late" : "");
+    const { record } = state, { question, study, ...one } = asks(state), group = state.failure_group ?? null, key = failureKey(state);
     // Until the answer comes, the page still shows another failure, and nothing can be done with that one.
     waits(Boolean(known.key) && known.key !== key);
     clearTimeout(waiting);
@@ -375,18 +393,13 @@ export function mount(host, app) {
     const chosen = state.at && !isWord(state.at) ? state.at : state.event ?? null;
     // The server reads the record again when the file has changed or another one was open.
     if (known.id !== id || known.revision !== revision) {
-      const network = await visit(ask("network"));
       clear();
-      Object.assign(known, { id, record, network, revision, notice });
-      map = createMap(element("div", {}), { view: network, onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
-        const next = { layer: color === null ? "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
-        if (Object.entries(next).some(([key, value]) => value !== looks[key])) app.move(next, { replace: true });
-      } });
+      Object.assign(known, { id, record, revision, notice });
     }
-    finder ??= createFinder({ network: known.network, choose: move, demands: (query, limit) => shown.request("/screens/record", { id: known.id, revision: known.revision, view: "failure_demands", ...asks(app.state), query, limit }) });
-    if (known.key !== key || !isIn(chosen, known.failure.time)) {
+    const late = Boolean(state.late);
+    if (known.key !== key || known.late !== late || !isIn(chosen, known.failure.time)) {
       let failure;
-      try { failure = await visit(ask("failure", { ...named, ...chosen ? { at: chosen } : {}, ...group ? { failure_group: group } : {}, ...state.late ? { late: true } : {} })); } catch (error) {
+      try { failure = await visit(ask("failure", { ...named, ...chosen ? { at: chosen } : {}, ...group ? { failure_group: group } : {}, ...late ? { late } : {} })); } catch (error) {
         // The case that was shown does not stay under the address of one that is refused.
         if (error.name !== "AbortError") { clear(); host.replaceChildren(upLink(app, up(state), text.scale.back)); }
         throw error;
@@ -394,20 +407,63 @@ export function mount(host, app) {
       // An address without a case or a run means the largest scale of the question, or else its first failure.
       if (!Object.keys(one).length && !failure.scale) { app.move(place(failure), { replace: true }); return; }
       failure.time?.last_updates.forEach(update => { update.when = exactNumber(update.at); });
-      Object.assign(known, { key, failure });
+      Object.assign(known, { key, late, failure });
       build();
     }
     const now = state.at ?? usual(), routed = known.failure.time?.routes, tab = chosenTab(partsOf(known.failure), state);
     const leaf = demand ?? (!state.whole_demand && routed && tab === "path" ? known.failure.time.last_updates[0]?.leaf : undefined);
     try { known.moment = await visit(ask("failure_moment", {
       ...named, at: now, ...isWord(now) && (state.event ?? event()) ? { event: state.event ?? event() } : {}, ...state.loads ? { loads: true } : {}, ...state.find ? { query: state.find } : {}, ...state.all ? { limit: every } : {}, ...leaf ? { leaf } : {}, ...state.node && tab === "nodes" ? { node: state.node } : {},
-      ...state.whole_demand ? { demand: state.whole_demand } : {},
+      ...state.whole_demand ? { demand: state.whole_demand } : {}, ...tab === "nodes" && !state.node ? { list_nodes: true } : {},
     })); } catch (error) {
       // A page that has shown nothing yet leads back instead of standing empty.
       if (error.name !== "AbortError" && !scene.top.childElementCount) { const above = back(state) ?? results(); clear(); host.replaceChildren(upLink(app, above, text.from[above.page] ?? text.scale.back)); }
       throw error;
     }
+    known.inventory = null;
+    known.detailError = null;
     draw(state, now);
+    if (!map && !known.mapError) {
+      try {
+        const network = recordNetworkOf(await visit(ask("record_map")));
+        known.network = {
+          nodes: network.nodes.map(one => ({ address: one.id, site: one.place, is_leaf: true })),
+          wires: network.links.map(one => ({ identity: one.wire })),
+          physical: [...network.places.map(one => ({ address: one.id, ends: null, segments: [] })),
+            ...network.cables.map(one => ({ address: one.id, ends: one.ends, segments: one.segments }))],
+        };
+        finder = createFinder({ network: known.network, choose: move, demands: (query, limit) => shown.request("/screens/record", { id: known.id, revision: known.revision, view: "failure_demands", ...asks(app.state), query, limit }) });
+        map = createMap(element("div", {}), { network,
+          drawingFallback: () => mapNotice(text.mapTooLarge), onSelect: selected, onLayer: ({ color, hidden, stacked }) => {
+          const next = { layer: color === null ? "none" : color ?? null, hide: hidden.join() || null, stacked: stacked ? "1" : null };
+          if (Object.entries(next).some(([key, value]) => value !== looks[key])) app.move(next, { replace: true });
+        } });
+      } catch (error) {
+        if (error.name === "AbortError" || error.code === "record_changed") throw error;
+        if (error.code === "too_large") known.mapError = text.mapTooLarge;
+        else scene.mapRoom.replaceChildren(mapNotice(error.message));
+      }
+      if (map && (tab === "loss" || tab === "nodes" && (state.place || state.node_group))) {
+        keepFocus(host, () => scene.panel.replaceChildren(...panel(state, now)));
+      }
+    }
+    drawMap(state);
+    if (tab === "links") {
+      known.inventory = await visit(ask("record_links", {
+        ...state.find ? { query: state.find } : {}, ...state.link_offset ? { offset: Number(state.link_offset) } : {},
+      }));
+      if ((state.wire || state.cable) && !known.details && !known.detailTooLarge) {
+        try {
+          known.details = await visit(ask("network"));
+        } catch (error) {
+          if (error.name === "AbortError" || error.code === "record_changed") throw error;
+          if (error.code === "too_large") known.detailTooLarge = error.message;
+          else known.detailError = error.message;
+        }
+      }
+      keepFocus(host, () => scene.panel.replaceChildren(...panel(state, now)));
+    }
+
   }
   return { show, up: state => holds(state) || state.above || !known.failure ? up(state) : results() };
 }

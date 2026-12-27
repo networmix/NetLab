@@ -41,7 +41,7 @@ const cableTo = (link, name) => element("a", { href: link({ tab: "links", ...wir
 
 /** The head of the nodes of a place. `enter` shows them on the map by themselves. */
 export function placeHead({ link, name, nodes, enter }) {
-  return [back(link, { place: null, node_group: null }, text.nodes.all), element("h3", {}, name), element("p", { class: "note" }, text.objects.nodes(nodes.length)), nodes.length > 1 ? button(text.objects.enter, enter) : ""];
+  return [back(link, { place: null, node_group: null }, text.nodes.all), element("h3", {}, name), element("p", { class: "note" }, text.objects.nodes(nodes.length)), nodes.length > 1 && enter ? button(text.objects.enter, enter) : ""];
 }
 
 /** A chosen link: what it can carry, the cables that it runs over, and the links beside it. */

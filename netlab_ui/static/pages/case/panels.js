@@ -72,7 +72,7 @@ export function lossPanel({ moment, network, units, course, link, chosen, find, 
   const { rows } = demands, pairs = Map.groupBy(rows, pairKey), known = rows.some(one => Object.keys(one.loss).length), whole = rows.some(one => one.healthy !== null), tab = course?.routes ? "path" : "loss";
   function placeLink(one) {
     if (one.node) return element("a", { href: link({ tab: "nodes", ...wireAddress(null), node: one.node }) }, name(one));
-    const found = network.wires.find(({ identity: [id, a, b] }) =>
+    const found = network?.wires.find(({ identity: [id, a, b] }) =>
       id === one.link && ((a === one.from && b === one.to) || (a === one.to && b === one.from)));
     return found ? element("a", { href: link({ tab: "links", ...wireAddress(found.identity) }) }, name(one)) : name(one);
   }
@@ -153,13 +153,14 @@ export function pathPanel({ course, moment, units, link, now }) {
   ];
 }
 
-export function nodesPanel({ moment, network, units, link, node, collection, course, find, words }) {
+export function nodesPanel({ moment, units, link, node, collection, course, find, words }) {
   const { fib, updates } = moment;
   if (!node) {
     // Every node is here for its forwarding table, also when no traffic ends at it.
     const received = new Map((moment.nodes ?? []).map(one => [one.node, one])), rank = one => received.get(one)?.loss_rank ?? received.size;
-    const names = collection?.nodes ?? network.nodes.map(one => one.address), nodes = names.filter(one => has(words, one)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "en", { numeric: true })), counted = received.size > 0;
-    return [...collection ? placeHead({ link, ...collection }) : [], moment.nodes === null ? note(text.nodes.notRecorded) : counted ? "" : note(text.nodes.several), find(nodes.length, names.length),
+    const { names, total } = collection ? { names: collection.nodes.filter(one => has(words, one)), total: collection.nodes.length } : moment.node_list;
+    const nodes = [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "en", { numeric: true })), counted = received.size > 0;
+    return [...collection ? placeHead({ link, ...collection }) : [], moment.nodes === null ? note(text.nodes.notRecorded) : counted ? "" : note(text.nodes.several), find(nodes.length, total),
       table(text.tabs.nodes, heads(text.nodes.node, ...counted ? [number("th", `${text.nodes.received}, ${units.rate ?? ""}`), number("th", text.nodes.offered), number("th", text.loss.lost)] : []), nodes.slice(0, most).map(name => {
         const one = received.get(name), cells = one ? [amount(one.delivered), amount(one.offered), one.loss_share === null ? "" : percent(one.loss_share)] : ["", "", ""];
         return opens(false, element("td", {}, element("a", { href: link({ node: name }) }, name)), ...counted ? cells.map(said => number("td", said)) : []);
@@ -215,16 +216,17 @@ function loadsTable(label, rows, units, link, chosen = () => false, all = rows) 
     number("td", amount(one.load)), number("td", amount(one.capacity)), number("td", one.share === null ? "" : percent(one.share)))));
 }
 
-export function linksPanel({ moment, network, units, link, chosen, wire, wireGroup, cable, either, compute, find, words }) {
-  if (cable) return cableCard({ network, down: moment.down, either, link, name: cable });
+export function linksPanel({ moment, network, units, link, chosen, wire, wireGroup, cable, either, compute, find, words, inventory, detailError }) {
+  if (cable && network) return cableCard({ network, down: moment.down, either, link, name: cable });
   const { wires } = moment.down, failed = wires.filter(one => has(words, ...one)), { placement_loads: placed } = moment, all = loadsOf(placed ?? moment), known = all.filter(one => has(words, one.name, one.from, one.to) || has(words, one.label));
   const rows = [...known.filter(one => chosen(one.wire)), ...known.filter(one => !chosen(one.wire))];
   const loads = label => [loadsTable(label, rows.slice(0, most), units, link, chosen, all), rows.length > most ? note(text.links.more(rows.length - most)) : ""];
   return [
     ...wire ? linkCard({ network, down: moment.down, link, wire }) : [],
+    ...detailError ? [note(detailError)] : [],
     ...wireGroup ? [element("h3", {}, text.objects.links(wireGroup.length)), element("ul", {}, ...wireGroup.map(wire =>
       element("li", {}, element("a", { href: link({ tab: "links", ...wireAddress(wire) }) }, wire[0]), ` · ${text.between(wire[1], wire[2])}`)))] : [],
-    find(failed.length + rows.length, wires.length + all.length),
+    find(inventory?.matched ?? failed.length + rows.length, inventory?.total ?? wires.length + all.length),
     ...failed.length ? [element("h3", {}, text.links.failed(failed.length)), table(text.links.failed(failed.length), "", failed.slice(0, most).map(wire => {
       const [name, a, b] = wire;
       return opens(chosen(wire), element("td", {}, element("a", { href: link({ tab: "links", ...wireAddress(chosen(wire) ? null : wire) }) }, text.between(a, b))), element("td", {}, name));
@@ -232,5 +234,17 @@ export function linksPanel({ moment, network, units, link, chosen, wire, wireGro
     ...moment.loads ? loads(text.tabs.links)
       : [note(text.links.unknown), ...moment.can_compute_loads ? [button(text.links.compute, compute)] : [],
         ...placed ? [element("h3", {}, text.links.settled), note(text.links.source(placed.question)), ...placed.loads ? loads(text.links.settled) : [button(text.links.show, compute)]] : []],
+    ...inventory ? [
+      element("h3", {}, text.links.inventory(inventory.matched)),
+      table(text.links.inventory(inventory.matched), heads(text.links.link, text.links.from, text.links.to,
+        number("th", [text.links.capacity, inventory.unit].filter(Boolean).join(", "))),
+      inventory.rows.map(([name, a, b, forward, reverse, label]) => {
+        const wire = [name, a, b], selected = chosen(wire);
+        return opens(selected, element("td", {}, element("a", { href: link(wireAddress(selected ? null : wire)) }, label)), element("td", {}, a), element("td", {}, b),
+          number("td", forward === reverse ? amount(forward) : `${amount(forward)} / ${amount(reverse)}`));
+      })),
+      inventory.previous === null ? "" : element("a", { href: link({ link_offset: inventory.previous || null }) }, text.links.previous),
+      inventory.next === null ? "" : element("a", { href: link({ link_offset: inventory.next }) }, text.links.next),
+    ] : [],
   ];
 }

@@ -17,10 +17,18 @@ from os import fsencode
 from os.path import join, normpath
 from pathlib import Path
 from secrets import token_bytes, token_urlsafe
+from shlex import quote
 from threading import Condition, Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING, Any
 
-from ._inspection import SCREEN_MEMORY, SCREEN_SECONDS, ScreenReaders, inspect
+from ._editor_reply import require_editor_reply
+from ._inspection import (
+    INSPECTION_SECONDS,
+    SCREEN_MEMORY,
+    SCREEN_SECONDS,
+    ScreenReaders,
+    inspect,
+)
 from ._job_runner import run_batch
 from ._project_files import (
     MAX_DEPTH,
@@ -34,7 +42,7 @@ from ._project_files import (
 )
 from ._step_build import StepBuild
 from ._worker_limits import CENSUS_MEMORY, PROCESS_MEMORY
-from .errors import WorkspaceError
+from .errors import LINK_LOADS_SIZE_HINT, WorkspaceError
 
 if TYPE_CHECKING:
     from netlab import ModelJob
@@ -43,7 +51,8 @@ if TYPE_CHECKING:
 
 MAX_FILES = 4_096
 MAX_INVENTORY = 512
-MAX_ROWS = 32
+MAX_OPENED_ROWS = 32
+_CANCELLED_INSPECTIONS = 32
 MAX_INPUTS = 64
 MAX_CAUSES = 256
 _CHECK_SECONDS = 300
@@ -176,11 +185,13 @@ _FAILURE = {"question", "study", "case", "run", "at"}
 _RECORD_VIEWS: dict[str, AbstractSet[str]] = {
     "record_status": frozenset(),
     "network": frozenset(),
+    "record_map": frozenset(),
+    "record_links": {"query", "offset"},
     "failures": {"question", "study", "query", "limit"},
     "failure": _FAILURE | {"failure_group", "late"},
     "failure_demands": (_FAILURE - {"at"}) | {"query", "limit"},
     "failure_moment": _FAILURE
-    | {"event", "loads", "leaf", "demand", "node", "query", "limit"},
+    | {"event", "loads", "leaf", "demand", "node", "query", "limit", "list_nodes"},
 }
 
 
@@ -384,15 +395,29 @@ class _Job:
     screen_report: dict = field(default_factory=dict)
     plan_sha256: str | None = None
     plan_receipts: dict[str, str | None] = field(default_factory=dict)
+    row_revisions: dict[str, int] = field(default_factory=dict)
 
-    def snapshot(self) -> dict:
+    def row_changed(self, name: str) -> None:
+        self.row_revisions.pop(name, None)
+        self.row_revisions[name] = self.revision
+
+    def snapshot(self, *, changed_after: int | None = None) -> dict:
+        if changed_after is None:
+            rows = {"rows": deepcopy(list(self.rows.values()))}
+        else:
+            changed = []
+            for name in reversed(self.row_revisions):
+                if self.row_revisions[name] <= changed_after:
+                    break
+                changed.append(self.rows[name])
+            rows = {"changed_rows": deepcopy(list(reversed(changed)))}
         return {
             "id": self.id,
             "revision": self.revision,
             "status": self.status,
             "reason": self.reason,
             "location": self.location,
-            "rows": deepcopy(list(self.rows.values())),
+            **rows,
         }
 
 
@@ -613,6 +638,12 @@ class Workspace:
         if self._declared_dirty and self._entries.get(key) in self._declared:
             self._refresh_declared_inputs()
         entry = self._entries.get(key)
+        if entry is None and (row := self._rows.get(key)) is not None:
+            entry = _Entry(row.path, "run")
+            if not kinds or entry.kind in kinds:
+                # The job already keeps this handle. Browsing its results should
+                # not register every published row as a separate file.
+                return entry
         if entry is None or (kinds and entry.kind not in kinds):
             raise _unknown("file")
         self._entries.pop(key)
@@ -665,6 +696,12 @@ class Workspace:
                 for key, entry in self._entries.items()
                 if entry.kind != "folder"
             ]
+            files.extend(
+                (key, entry)
+                for key in ordered
+                if (row := self._rows.get(key)) is not None
+                and (entry := _Entry(row.path, "run")) not in self._entry_ids
+            )
             new_model_prefix = self._new_model_prefix()
             return {
                 "name": self._name,
@@ -817,7 +854,7 @@ class Workspace:
                 finished = active.finished
             elif not running_only:
                 self._cancelled_inspections[key] = None
-                if len(self._cancelled_inspections) > MAX_ROWS:
+                if len(self._cancelled_inspections) > _CANCELLED_INSPECTIONS:
                     del self._cancelled_inspections[
                         next(iter(self._cancelled_inspections))
                     ]
@@ -998,9 +1035,27 @@ class Workspace:
                 if len(found) + len(folders) > MAX_INVENTORY:
                     truncated = True
                     break
+            job = self._job
+            active_files = (
+                {
+                    row.path: view["id"]
+                    for view in job.rows.values()
+                    if (row := self._rows.get(view["id"])) is not None
+                }
+                if job is not None
+                else {}
+            )
             return {
                 "files": [
-                    self._entry_view(entry, "/".join(entry.relative))
+                    {
+                        "id": active_files[entry.relative],
+                        "name": "/".join(entry.relative),
+                        "kind": entry.kind,
+                    }
+                    if entry.kind == "run"
+                    and entry.relative in active_files
+                    and entry not in self._entry_ids
+                    else self._entry_view(entry, "/".join(entry.relative))
                     for entry in found[:MAX_INVENTORY]
                 ],
                 "truncated": truncated,
@@ -1063,9 +1118,13 @@ class Workspace:
             if stale != key:
                 del self._rows[stale]
         key = key or token_urlsafe()
-        if key not in self._rows and len(self._rows) >= MAX_ROWS:
+        published = self._job_rows()
+        if (
+            key not in self._rows
+            and len(self._rows.keys() - published) >= MAX_OPENED_ROWS
+        ):
             raise WorkspaceError("Too many open run records.")
-        opened = key not in self._job_rows()
+        opened = key not in published
         self._rows[key] = _Row(
             path,
             summary["row"] or path[-1],
@@ -1453,22 +1512,32 @@ class Workspace:
                     project, other, state.report, other_revision
                 )
                 request = {**request, "other": beside}
-            reply = inspect(
-                "screen_view",
-                action,
-                request,
-                tuple(summaries),
-                state.expected,
-                state.report,
-                state.running,
-                state.artifacts,
-                state.plan_receipts,
-                state.unavailable,
-                closing=self._closing,
-                seconds=SCREEN_SECONDS,
-                memory=SCREEN_MEMORY,
-                readers=self._screen_readers,
-            )
+            try:
+                reply = inspect(
+                    "screen_view",
+                    action,
+                    request,
+                    tuple(summaries),
+                    state.expected,
+                    state.report,
+                    state.running,
+                    state.artifacts,
+                    state.plan_receipts,
+                    state.unavailable,
+                    closing=self._closing,
+                    seconds=SCREEN_SECONDS,
+                    memory=SCREEN_MEMORY,
+                    readers=self._screen_readers,
+                )
+            except WorkspaceError as error:
+                if error.code == "too_large" and request.get("table") == "link_loads":
+                    raise WorkspaceError(
+                        error.message + LINK_LOADS_SIZE_HINT,
+                        code=error.code,
+                        issues=error.issues,
+                        status=error.status,
+                    ) from error
+                raise
         with self._changed:
             latest = check_current()
             self._check_screen_artifacts(project, state)
@@ -1918,10 +1987,14 @@ class Workspace:
         expected = (
             _text(options.pop("revision"), limit=128) if "revision" in options else None
         )
+        if "list_nodes" in options and type(options["list_nodes"]) is not bool:
+            raise WorkspaceError("Choose whether to list the nodes.")
+        if view == "record_links" and "query" in options:
+            _text(options["query"])
         for name in ("question", "at", "event", "node"):
             if name in options:
                 _text(options[name])
-        for name in ("study", "case", "run"):
+        for name in ("study", "case", "run", "offset"):
             if name in options:
                 _index(options[name])
         key = options.pop("id")
@@ -2335,9 +2408,15 @@ class Workspace:
                 "by",
                 "participant",
                 "network_revision",
+                "map_losses_only",
                 "pixels",
             },
         ).copy()
+        if (
+            "map_losses_only" in request
+            and type(request["map_losses_only"]) is not bool
+        ):
+            raise WorkspaceError("Choose whether to read only the map's losses.")
         for key in {
             "question",
             "revision",
@@ -3200,22 +3279,29 @@ class Workspace:
             self._require_idle()
             entry = self._entry(request["id"], "model", "recipe")
             study, inputs, _ = self._editor_job(request, entry, self._project)
-            declared = inspect(
-                "study_rows",
-                study,
-                inputs,
-                source=study.output,
-                closing=self._closing,
-            )
+            try:
+                declared = inspect(
+                    "study_rows",
+                    study,
+                    inputs,
+                    source=study.output,
+                    closing=self._closing,
+                )
+            except WorkspaceError as error:
+                if error.code == "timeout":
+                    command = quote("./" + "/".join(entry.relative))
+                    raise WorkspaceError(
+                        f"Reading the study exceeded its {INSPECTION_SECONDS} s deadline. "
+                        f"Run `netlab run {command}` from the project folder.",
+                        code=error.code,
+                        status=error.status,
+                        issues=error.issues,
+                    ) from error
+                raise
             build_timeout = self._build_limit(request, declared["census"])
             rows = declared["rows"]
             if rows is None:
                 raise WorkspaceError("This file declares no study or recipe.")
-            if len(rows) > MAX_ROWS:
-                raise WorkspaceError(
-                    f"The study has {len(rows)} rows. The workspace runs at most "
-                    f"{MAX_ROWS}. Use netlab run {entry.relative[-1]}."
-                )
             study = replace(study, workers=1, timeout=timeout)
             jobs = tuple(
                 ModelJob(
@@ -3304,15 +3390,8 @@ class Workspace:
     ) -> dict:
         from netlab.views import screen_report
 
-        if not 0 < len(jobs) <= MAX_ROWS:
-            raise WorkspaceError("The batch exceeds the workspace row limit.")
-        folder = self._project.new_directory("results")
-        try:
-            if self._single is None:
-                self._list(self._folder)
-        except BaseException:
-            folder.close()
-            raise
+        if not jobs:
+            raise WorkspaceError("Choose at least one source to run.")
         view = _Job(
             {
                 j.row: {
@@ -3325,11 +3404,23 @@ class Workspace:
                 }
                 for j in jobs
             },
-            str(folder.path),
+            # The results folder appends a 16-character token. Check its reply
+            # before creating the folder or replacing the current job.
+            str(self._project.path / ("results-" + "0" * 16)),
             screen_report=screen_report(
                 report or {}, coordinates={job.row: job.coordinates for job in jobs}
             ),
         )
+        snapshot = view.snapshot()
+        require_editor_reply(snapshot)
+        folder = self._project.new_directory("results")
+        try:
+            if self._single is None:
+                self._list(self._folder)
+        except BaseException:
+            folder.close()
+            raise
+        snapshot["location"] = view.location = str(folder.path)
         self._rows.clear()
         if self._screen_current is not None:
             self._screen_previous = replace(self._screen_current, running=False)
@@ -3363,10 +3454,10 @@ class Workspace:
                 view.revision += 1
                 self._progress.notify_all()
             self._thread = None
+            return view.snapshot()
         else:
             self._thread = thread
-        with self._progress:
-            return view.snapshot()
+        return snapshot
 
     def _run(
         self,
@@ -3426,6 +3517,12 @@ class Workspace:
             with self._changed, self._progress:
                 job.status, job.reason = status, reason
                 job.revision += 1
+                if status == "cancelled":
+                    # The worker may stop before all its row events reach the workspace.
+                    for name, row in job.rows.items():
+                        if row["state"] not in {"published", "cancelled"}:
+                            row.update(stage=None, state="cancelled", status=None)
+                            job.row_changed(name)
                 self._progress.notify_all()
 
     def _job_event(
@@ -3460,15 +3557,13 @@ class Workspace:
             row.update(stage=stage, state=state, status=status)
             if published is not None:
                 self._rows[row["id"]] = published
-                # A project without room for another file still has the results.
-                with suppress(WorkspaceError):
-                    self._entry_view(_Entry(published.path, "run"))
                 row["record"] = {
                     "name": published.path[-1],
                     "path": "/".join(published.path),
                     "content_sha256": published.content_sha256,
                 }
             job.revision += 1
+            job.row_changed(name)
             self._progress.notify_all()
 
     def _read_published_plan(
@@ -3530,7 +3625,12 @@ class Workspace:
             raise updated from error
 
     def job_snapshot(
-        self, id: str, *, after: int | None = None, timeout: float = 0
+        self,
+        id: str,
+        *,
+        after: int | None = None,
+        timeout: float = 0,
+        changes: bool = False,
     ) -> dict | None:
         with self._progress:
             job = self._job
@@ -3545,7 +3645,7 @@ class Workspace:
                 )
                 if job.revision <= after:
                     return None
-            return job.snapshot()
+            return job.snapshot(changed_after=after if changes else None)
 
     def cancel(self, id: str) -> dict:
         with self._progress:

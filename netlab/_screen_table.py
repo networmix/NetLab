@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import lru_cache
 from hashlib import sha256
 from io import StringIO
 from statistics import median
@@ -702,9 +703,45 @@ def _demand_page(cases: Sequence[DemandCase], offset: int, limit: int) -> list[O
     return selected
 
 
-def _load_rows(
+@dataclass(frozen=True, slots=True)
+class _LoadCase:
+    base: Object
+    revision: str
+    directions: Sequence[Sequence[str]]
+    capacities: Sequence[Sequence[str | None]]
+    unit: Unit
+    state: int
+    amounts: Mapping[str, str]
+
+    def row(self, position: int) -> Object:
+        link, sender, receiver = self.directions[position]
+        amount = self.amounts.get(str(position))
+        capacity = self.capacities[self.state][position]
+        rate = read_fraction(amount) if amount is not None else None
+        left = read_fraction(capacity) if capacity is not None else None
+        if left == 0:
+            utilization = Reading(None, reason="closed-link")
+        elif rate is None or left is None:
+            utilization = Reading(None, reason="not-recorded")
+        else:
+            utilization = Reading(rate / left)
+        return {
+            **self.base,
+            "id": _key([self.base["id"], link, sender, receiver]),
+            "link": link,
+            "from": sender,
+            "to": receiver,
+            "load": Reading(
+                rate, self.unit, reason="not-recorded" if rate is None else None
+            ),
+            "capacity": Reading(left, self.unit),
+            "utilization": utilization,
+        }
+
+
+def _load_cases(
     sources: Sequence[Object], load: LoadRun, loads: Loads | None, *, replay: bool
-) -> Iterable[Object]:
+) -> Iterable[_LoadCase]:
     from ._screen_loads import link_load_snapshot
 
     revisions = {base["case_ref"]["record_revision"] for base in sources}
@@ -725,36 +762,276 @@ def _load_rows(
             records = {revision: checked(revision) for revision in revisions}
     for base in sources:
         ref = base["case_ref"]
-        record = records[ref["record_revision"]]
+        revision = ref["record_revision"]
+        record = records[revision]
         address = demand_address(ref["question"], ref["study_index"], ref["case_index"])
         entry = record["cases"].get(address)
-        if entry is None:
+        if entry is not None and record["directions"]:
+            unit, state, amounts = entry
+            yield _LoadCase(
+                base,
+                revision,
+                record["directions"],
+                record["capacities"],
+                unit,
+                state,
+                amounts,
+            )
+
+
+def _load_rows(
+    cases: Iterable[_LoadCase], positions: Mapping[str, Sequence[int]] | None = None
+) -> Iterable[Object]:
+    rows = (
+        case.row(position)
+        for case in cases
+        for position in (
+            range(len(case.directions))
+            if positions is None
+            else positions[case.revision]
+        )
+    )
+    for order, row in enumerate(rows):
+        row["_load_order"] = order
+        yield row
+
+
+@dataclass(frozen=True, slots=True)
+class _LoadSelection:
+    """Matching cases and the direction positions they share within a record."""
+
+    cases: Sequence[_LoadCase]
+    positions: Mapping[str, Sequence[int]]
+
+    def counts(self) -> Counter[str]:
+        counts: Counter[str] = Counter()
+        for case in self.cases:
+            counts[case.base["row"]] += len(self.positions[case.revision])
+        return counts
+
+    def witnesses(self) -> list[Object]:
+        # Column metadata needs units and whether a value is present. One
+        # witness per case suffices because the dimensions repeat on each link.
+        present: dict[tuple[str, int], bool] = {}
+        result = []
+        for case in self.cases:
+            revision, state = case.revision, case.state
+            positions = self.positions[revision]
+            key = revision, state
+            if key not in present:
+                capacity = case.capacities[state]
+                present[key] = any(capacity[pos] is not None for pos in positions)
+            has_load = bool(case.amounts) and (
+                isinstance(positions, range)
+                or any(str(pos) in case.amounts for pos in positions)
+            )
+            link, sender, receiver = case.directions[positions[0]]
+            result.append(
+                {
+                    **case.base,
+                    "link": link,
+                    "from": sender,
+                    "to": receiver,
+                    "load": Reading(
+                        Fraction(0) if has_load else None,
+                        case.unit,
+                        reason=None if has_load else "not-recorded",
+                    ),
+                    "capacity": Reading(
+                        Fraction(0) if present[key] else None, case.unit
+                    ),
+                    "utilization": Reading(None, reason="not-recorded"),
+                }
+            )
+        return result
+
+    def ordered_positions(self) -> dict[str, list[int]]:
+        ordered: dict[str, list[int]] = {}
+        for case in self.cases:
+            if case.revision not in ordered:
+                ordered[case.revision] = sorted(
+                    self.positions[case.revision],
+                    key=lambda pos: _key(case.directions[pos]),
+                )
+        return ordered
+
+    def page(
+        self, offset: int, limit: int, ordered: Mapping[str, Sequence[int]]
+    ) -> list[Object]:
+        # Row IDs are JSON tuples with the encoded case ID first.
+        result = []
+        for case in sorted(self.cases, key=lambda case: _key(case.base["id"])):
+            positions = ordered[case.revision]
+            if offset >= len(positions):
+                offset -= len(positions)
+                continue
+            page = positions[offset : offset + limit]
+            result.extend(case.row(pos) for pos in page)
+            limit -= len(page)
+            if not limit:
+                break
+            offset = 0
+        return result
+
+
+def _select_loads(source: _LoadSelection, filters: Sequence[Object]) -> _LoadSelection:
+    by_case = [item for item in filters if item["key"] != "link"]
+    by_link = [item for item in filters if item["key"] == "link"]
+    positions: dict[str, Sequence[int]] = {}
+    cases = []
+    for case in source.cases:
+        if not all(_predicate(case.base, item) for item in by_case):
             continue
-        unit, state, amounts = entry
-        for position, ((link, sender, receiver), capacity) in enumerate(
-            zip(record["directions"], record["capacities"][state], strict=True)
-        ):
-            amount = amounts.get(str(position))
-            rate = read_fraction(amount) if amount is not None else None
-            left = read_fraction(capacity) if capacity is not None else None
-            if left == 0:
-                utilization = Reading(None, reason="closed-link")
-            elif rate is None or left is None:
-                utilization = Reading(None, reason="not-recorded")
-            else:
-                utilization = Reading(rate / left)
-            yield {
-                **base,
-                "id": _key([base["id"], link, sender, receiver]),
-                "link": link,
-                "from": sender,
-                "to": receiver,
-                "load": Reading(
-                    rate, unit, reason="not-recorded" if rate is None else None
-                ),
-                "capacity": Reading(left, unit),
-                "utilization": utilization,
-            }
+        revision = case.revision
+        if revision not in positions:
+            available = source.positions[revision]
+            positions[revision] = (
+                [
+                    pos
+                    for pos in available
+                    if all(
+                        _predicate({"link": case.directions[pos][0]}, item)
+                        for item in by_link
+                    )
+                ]
+                if by_link
+                else available
+            )
+        if positions[revision]:
+            cases.append(case)
+    return _LoadSelection(cases, positions)
+
+
+def _load_maximum(
+    value: Fraction | None,
+    units: set[Unit],
+    recorded: int,
+    missing: int,
+    *,
+    evidence: str | None = None,
+    empty_reason: str | None = None,
+    omission: bool = False,
+) -> Reading:
+    return Reading(
+        value if len(units) < 2 else None,
+        next(iter(units)) if len(units) == 1 else None,
+        reason=(
+            "mixed-units"
+            if value is not None and len(units) > 1
+            else empty_reason
+            if value is None
+            else None
+        ),
+        recording=(recorded, recorded + missing) if missing else None,
+        evidence=evidence,
+        omissions=(("reading-unavailable", missing),) if missing and omission else (),
+    )
+
+
+def _load_summary(
+    chosen: _LoadSelection,
+    witnesses: Sequence[Object],
+    selected_runs: int,
+) -> Object:
+    # Parse each capacity state once. Only the recorded (sparse) load entries
+    # can contribute a measured load or a utilization with an open capacity.
+    exact = lru_cache(maxsize=4096)(read_fraction)
+    positions = {
+        revision: frozenset(indices) for revision, indices in chosen.positions.items()
+    }
+    capacity_states: dict[tuple[str, int], tuple[int, int, Fraction | None]] = {}
+    capacity_units: set[Unit] = set()
+    load_units: set[Unit] = set()
+    total = closed = capacity_count = load_count = utilization_count = 0
+    capacity_max = load_max = utilization_max = None
+    peak: tuple[_LoadCase, int] | None = None
+    # Cases follow the plan. Direction positions follow the model even when
+    # the sparse amounts arrive in a different order.
+    for case in chosen.cases:
+        revision, state = case.revision, case.state
+        selected = positions[revision]
+        capacities = case.capacities[state]
+        key = revision, state
+        if key not in capacity_states:
+            counts = Counter(capacities[pos] for pos in selected)
+            recorded = len(selected) - counts.pop(None, 0)
+            zero = sum(count for text, count in counts.items() if not exact(text))
+            maximum = max((exact(text) for text in counts), default=None)
+            capacity_states[key] = recorded, zero, maximum
+        recorded, zero, maximum = capacity_states[key]
+        total += len(selected)
+        closed += zero
+        capacity_count += recorded
+        if maximum is not None:
+            capacity_units.add(case.unit)
+            if capacity_max is None or maximum > capacity_max:
+                capacity_max = maximum
+
+        if len(case.amounts) <= len(selected):
+            amounts = ((int(pos), value) for pos, value in case.amounts.items())
+        else:
+            amounts = (
+                (pos, value)
+                for pos in selected
+                if (value := case.amounts.get(str(pos))) is not None
+            )
+        for pos, text in amounts:
+            if pos not in selected:
+                continue
+            load = exact(text)
+            load_count += 1
+            load_units.add(case.unit)
+            if load_max is None or load > load_max:
+                load_max = load
+            capacity = capacities[pos]
+            if capacity is None or not (left := exact(capacity)):
+                continue
+            utilization_count += 1
+            ratio = load / left
+            if (
+                peak is None
+                or utilization_max is None
+                or ratio > utilization_max
+                or (ratio == utilization_max and peak[0] is case and pos < peak[1])
+            ):
+                utilization_max = ratio
+                peak = case, pos
+
+    present_runs = len({case.base["row"] for case in chosen.cases})
+    utilization_missing = total - closed - utilization_count
+    return {
+        "present_runs": present_runs,
+        "selected_runs": selected_runs,
+        "load": _load_maximum(
+            load_max,
+            load_units if load_count else _units_in(witnesses, "load"),
+            load_count,
+            total - load_count,
+            empty_reason="not-recorded" if total else None,
+        ),
+        "capacity": _load_maximum(
+            capacity_max,
+            capacity_units if capacity_count else _units_in(witnesses, "capacity"),
+            capacity_count,
+            total - capacity_count,
+            empty_reason="reading-unavailable" if total else None,
+            omission=True,
+        ),
+        "utilization": _load_maximum(
+            utilization_max,
+            {None} if utilization_count else set(),
+            utilization_count,
+            utilization_missing,
+            evidence=_utilization_evidence(peak[0].row(peak[1]), present_runs > 1)
+            if peak
+            else None,
+            empty_reason="not-recorded"
+            if utilization_missing
+            else "closed-link"
+            if closed
+            else None,
+        ),
+    }
 
 
 def _run_rows(
@@ -888,7 +1165,10 @@ def _summary(
         elif column.aggregate == "max":
             value = max(values)
             if column.key == "utilization":
-                peak = next(row for _, amount, row in readings if amount == value)
+                peak = min(
+                    (row for _, amount, row in readings if amount == value),
+                    key=lambda row: row["_load_order"],
+                )
                 evidence = _utilization_evidence(peak, output["present_runs"] > 1)
         elif column.aggregate == "mean":
             value = sum(values, Fraction()) / len(values)
@@ -950,7 +1230,7 @@ def _wire(row: Mapping[str, Any], names: Mapping[str, Mapping[str, str]]) -> Obj
     result = {
         key: value.view() if isinstance(value, Reading) else value
         for key, value in row.items()
-        if key not in {"_failure_groups", "failure_group_alone"}
+        if key not in {"_failure_groups", "failure_group_alone", "_load_order"}
     }
     if "variant" in row:
         result["variant_label"] = names["variant"][_key(row["variant"])]
@@ -1494,6 +1774,7 @@ def table_view(
         study, selection, axis, bases if table != "cost" else []
     )
     demand_cases = None
+    load_selection = None
     if table == "demands":
         bases = [row for row in bases if row["loss"].value is not None]
         cases = _demand_cases(bases, study, load)
@@ -1505,11 +1786,31 @@ def table_view(
     elif table == "link_loads":
         if load is None and bases:
             raise ValueError("The link loads table needs checked records")
-        sources = (
-            _load_rows(bases, load, loads, replay=load_ref is not None)
+        load_cases = (
+            _load_cases(bases, load, loads, replay=load_ref is not None)
             if load is not None
             else iter(())
         )
+        if (
+            format == "json"
+            and not grouped_failures
+            and not split
+            and all(
+                item.get("key") in {"case", "variant", "link"} and "any" not in item
+                for item in filters
+            )
+        ):
+            cases = list(load_cases)
+            if len({case.base["id"] for case in cases}) == len(cases):
+                load_selection = _LoadSelection(
+                    cases,
+                    {case.revision: range(len(case.directions)) for case in cases},
+                )
+                sources = iter(load_selection.witnesses())
+            else:
+                sources = _load_rows(cases)
+        else:
+            sources = _load_rows(load_cases)
     elif table == "cost":
         from ._screen_cost import cost_rows
 
@@ -1566,16 +1867,28 @@ def table_view(
             if all(_predicate(row, item) for item in run_filters)
         ]
     selected_runs = len({row["row"] for row in measured_bases})
-    rows = [
-        row
-        for row in raw_rows
-        if all(_predicate(row, expression) for expression in pre)
-    ]
-    available = (
-        len(raw_rows)
-        if demand_cases is None
-        else sum(len(demands) for _, _, _, demands in demand_cases)
-    )
+    load_counts = None
+    page_loads = None
+    if load_selection is not None:
+        load_counts = load_selection.counts()
+        chosen_loads = _select_loads(load_selection, pre)
+        if not (group_by or pivot is not None or sort):
+            page_loads = chosen_loads
+            rows = chosen_loads.witnesses() if pre else raw_rows
+        else:
+            rows = list(_load_rows(chosen_loads.cases, chosen_loads.positions))
+        available = sum(load_counts.values())
+    else:
+        rows = [
+            row
+            for row in raw_rows
+            if all(_predicate(row, expression) for expression in pre)
+        ]
+        available = (
+            len(raw_rows)
+            if demand_cases is None
+            else sum(len(demands) for _, _, _, demands in demand_cases)
+        )
     if case_readings is not None and raw_rows:
         # A question can give an unavailable reading. A missing key comes from a
         # question that does not publish this metric in any of the selected cases.
@@ -1664,6 +1977,8 @@ def table_view(
             if demand_cases is None
             else Counter()
         )
+        if load_counts is not None:
+            counts = load_counts
         if demand_cases is not None:
             for base, _, _, demands in demand_cases:
                 counts[base["row"]] += len(demands)
@@ -1709,11 +2024,18 @@ def table_view(
         cursor or None, tag, "This cursor belongs to another table selection"
     )
     stop = offset + limit
-    if demand_cases is None:
-        page, total, matched_count = rows[offset:stop], len(rows), len(matched)
+    if page_loads is not None:
+        ordered = page_loads.ordered_positions()
+        page = page_loads.page(offset, limit, ordered)
+        total = matched_count = sum(page_loads.counts().values())
+        summary = _load_summary(page_loads, matched, selected_runs)
     else:
-        page = _demand_page(demand_cases, offset, limit)
-        total = matched_count = available
+        if demand_cases is None:
+            page, total, matched_count = rows[offset:stop], len(rows), len(matched)
+        else:
+            page = _demand_page(demand_cases, offset, limit)
+            total = matched_count = available
+        summary = _summary(matched, source_columns, selected_runs)
     status = "partial" if missing else "ready"
     has_demands = load is not None or any(
         row.demand_readings is not None for row in study.rows
@@ -1795,7 +2117,7 @@ def table_view(
             for column in columns
         ],
         rows=[_wire(row, called) for row in page],
-        summary=_wire(_summary(matched, source_columns, selected_runs), called),
+        summary=_wire(summary, called),
         total=total,
         next=f"{tag}:{stop}" if stop < total else None,
     )

@@ -400,6 +400,7 @@ def time_run_view(
     by: LossKey = "element",
     participant: str | None = None,
     network_revision: str | None = None,
+    map_losses_only: bool = False,
     limit: int = 50,
     pixels: int = 360,
 ) -> Object:
@@ -494,6 +495,15 @@ def time_run_view(
         _scoped_periods(window, traffic, chosen)
     chart = _chart(traffic, left, right, pixels, chosen)
     volume = cast(Quantity, chart["volume"])
+    if map_losses_only:
+        return json_value(
+            {
+                "revision": record.content_sha256,
+                "map_losses": _map_losses(chosen, left, right, where)
+                if volume.amount > 0
+                else None,
+            }
+        )
     breakdown = (
         _breakdown(
             chosen,

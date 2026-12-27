@@ -749,6 +749,15 @@ of the question, from 0, which the other methods take.
 Pass a reference from one of these pages as `focus`. That of a wire has the link and
 both of its ends.
 
+`record_map()` reads the whole saved network for drawing. Its node, wire, place and
+cable rows refer to addresses in `names` by index. For a page of links, use
+`record_links(query="DC1", offset=0)`. It gives the link identities, endpoints,
+capacities and display names, with counts for the matching links and the whole
+network.
+
+Pass `list_nodes=True` to `failure_moment()` to include `node_list` with the leaf
+names matching `query` and the total before filtering.
+
 ### List failures and follow one over time
 
 `RunExplorer.record_status()` returns a dictionary with a `notice` key. The value

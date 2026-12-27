@@ -13,6 +13,80 @@ from netlab_ui.errors import WorkspaceError
 from netlab_ui.examples import make_example
 
 
+def test_job_progress_delta_has_only_the_latest_state_of_each_changed_row(tmp_path):
+    workspace = service.open_workspace(tmp_path)
+    job = service._Job(
+        {name: {"name": name, "id": name} for name in ("a", "b", "c")},
+        str(tmp_path),
+    )
+    try:
+        workspace._job = job
+        assert [row["id"] for row in workspace.job_snapshot(job.id)["rows"]] == [
+            "a",
+            "b",
+            "c",
+        ]
+        for name, state in [("a", "queued"), ("b", "queued"), ("a", "running")]:
+            workspace._job_event(
+                job, {}, "results", (0, 0), name, "solve", state, None, None, None
+            )
+        events = workspace.job_snapshot(job.id, after=0, changes=True)
+        assert "rows" not in events
+        assert [(row["id"], row["state"]) for row in events["changed_rows"]] == [
+            ("b", "queued"),
+            ("a", "running"),
+        ]
+        assert workspace.job_snapshot(job.id, after=3, changes=True) is None
+        workspace.cancel(job.id)
+        assert (
+            workspace.job_snapshot(job.id, after=3, changes=True)["changed_rows"] == []
+        )
+        assert [row["id"] for row in workspace.job_snapshot(job.id)["rows"]] == [
+            "a",
+            "b",
+            "c",
+        ]
+    finally:
+        workspace.close()
+
+
+def test_stopping_marks_rows_whose_worker_events_were_not_delivered(
+    tmp_path, monkeypatch
+):
+    from netlab import ModelJob
+
+    @contextmanager
+    def cancelled(*args, **kwargs):
+        yield iter(
+            [
+                ("event", ("published", None, "published", "completed", "sha", "rev")),
+                ("event", ("started", "solve", "started", None, None, None)),
+                ("event", ("queued", None, "queued", None, None, None)),
+                ("cancelled", None),
+            ]
+        )
+
+    monkeypatch.setattr(service, "run_batch", cancelled)
+    workspace = service.open_workspace(tmp_path)
+    names = ("published", "started", "queued", "pending")
+    jobs = tuple(
+        ModelJob(name, tmp_path / "model.yaml", tmp_path / "run.json") for name in names
+    )
+    try:
+        with workspace._changed:
+            initial = workspace._launch(jobs, {}, None, 30, None)
+        workspace._thread.join(timeout=5)
+        terminal = workspace.job_snapshot(initial["id"], after=3, changes=True)
+        assert terminal["status"] == "cancelled"
+        assert [(row["name"], row["state"]) for row in terminal["changed_rows"]] == [
+            (name, "cancelled") for name in names[1:]
+        ]
+        complete = workspace.job_snapshot(initial["id"])["rows"][0]
+        assert complete["state"] == "published" and complete["status"] == "completed"
+    finally:
+        workspace.close()
+
+
 def test_drawing_reply_limit_includes_the_whole_draft_answer(tmp_path, monkeypatch):
     source = tmp_path / "model.yaml"
     source.write_text("network: {nodes: {A: {}}}\n", encoding="utf-8")
@@ -472,7 +546,7 @@ def test_failed_start_respects_the_row_limit_after_an_explicit_open(
         assert release.wait(25)
         yield iter([("failed", "test: no publication")])
 
-    monkeypatch.setattr(service, "MAX_ROWS", 1)
+    monkeypatch.setattr(service, "MAX_OPENED_ROWS", 1)
     monkeypatch.setattr(service, "run_batch", failed)
     workspace = service.open_workspace(saved_run.parent)
     try:

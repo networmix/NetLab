@@ -138,6 +138,7 @@ export function createTransport(token) {
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";
     let data = [];
+    let rows = new Map();
     try {
       while (true) {
         const { value, done } = await reader.read();
@@ -149,9 +150,11 @@ export function createTransport(token) {
           buffer = buffer.slice(end + 1);
           if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
           if (line === "" && data.length) {
-            const snapshot = JSON.parse(data.join("\n"));
+            const { rows: full, changed_rows: changed, ...snapshot } = JSON.parse(data.join("\n"));
             data = [];
-            yield snapshot;
+            if (full) rows = new Map(full.map(row => [row.id, row]));
+            for (const row of changed ?? []) rows.set(row.id, row);
+            yield { ...snapshot, rows: [...rows.values()] };
           }
         }
       }
