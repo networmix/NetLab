@@ -48,6 +48,7 @@
 .results .after { fill: var(--lost); background: var(--lost); }
 .results .more { fill: var(--lost-more); background: var(--lost-more); }
 .results .full { fill: var(--share); }
+.results .over { fill: var(--capacity); background: var(--capacity); }
 .bar .stem { stroke: var(--lost-line); stroke-width: 2; }
 .bar .dot { fill: var(--lost-line); stroke: var(--surface); stroke-width: 1; }
 .key .dot { width: 20px; height: 8px; border-radius: 0; background: radial-gradient(circle at 16px 4px, var(--lost-line) 4px, transparent 4.5px), linear-gradient(var(--lost-line), var(--lost-line)) 0 3px / 14px 2px no-repeat; }

@@ -324,10 +324,19 @@ export function mount(host, app) {
       ...part ? [element("div", { class: "part", role: "group", "aria-label": text.part(runs.timed, runs.total) }, element("div", { class: "figures" }, ...timed), element("small", {}, text.part(runs.timed, runs.total), ...run ? [" ", run] : []))] : timed,
       // Rows with different times can have different losses without their failure, and each row says its own.
       ...list.summary.after.base > 0 && list.failures ? [metric(calmMetric(list), percent(list.summary.after.base))] : [],
-      ...fullest?.share != null ? [metric("utilization", text.upTo(percent(fullest.share)), { below: text.between(fullest.from, fullest.to) })] : [],
+      ...fullestFigure(list.summary, metric),
       ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
       ...excused > 0 ? [metric("excused", readable(excused, units.rate, text.upTo))] : []);
   }
+
+  /** The greatest share of a link in use over the failures, with the link of the first row. What an answer leaves out is no zero. */
+  function fullestFigure({ fullest, fullest_recorded: recorded }, metric) {
+    if (!fullest) return recorded === false ? [metric("utilization", text.notRecorded)] : [];
+    const { from, to, share } = fullest, said = percent(share);
+    return [metric("utilization", recorded === false ? text.atLeast(said) : share > 0 ? text.upTo(said) : said, { below: share > 0 ? text.between(from, to) : null })];
+  }
+  /** The fullest link of a failure. Others as full are counted by direction, so the arrow gives the direction of this one. */
+  const fullestLink = ({ from, to, share, ties }) => !share ? "–" : ties ? text.tied(text.flow(from, to), ties) : text.between(from, to);
 
   const opens = (list, row) => app.href("case", { record: app.state.record, question: list.question, study: list.study || null, ...list.time_only ? { run: row.case } : { case: row.case }, ...withVersus() });
 
@@ -367,8 +376,8 @@ export function mount(host, app) {
     const line = row => {
       const link = element("a", { href: opens(list, row) }, caseName(row));
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
-        ...full ? [element("td", {}, row.fullest ? text.between(row.fullest.from, row.fullest.to) : ""), element("td", { class: "number strong" }, row.fullest?.share == null ? "–" : percent(row.fullest.share)), ...theirs(row),
-          element("td", { class: "bars" }, svg("svg", { class: "bar room", "aria-hidden": "true" }, svg("rect", { class: "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
+        ...full ? [element("td", {}, row.fullest ? fullestLink(row.fullest) : ""), element("td", { class: "number strong" }, row.fullest ? percent(row.fullest.share) : "–"), ...theirs(row),
+          element("td", { class: "bars" }, svg("svg", { class: "bar room", "aria-hidden": "true" }, svg("rect", { class: row.fullest?.over_limit ? "full over" : "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
           : [...timed ? [cell(row, "during", view.units.time, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, { strong: row.after?.share > row.base, end: row.simulated, calm: apiece ? calmName(view) : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base, end))] : []]);
       node.addEventListener("click", event => { if (event.target !== link) link.click(); });
       return node;
@@ -382,7 +391,7 @@ export function mount(host, app) {
     return [
       element("div", { class: "scroll" }, element("table", { class: `rows losses${second ? " two" : ""}`, "aria-label": text.kinds[kindOf(view)](view.failures) }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...traffic ? [element("th", { class: "number" }, text.draw.traffic)] : [], ...heads)), element("tbody", {}, ...rows.map(line)))),
       rest(list, caseWord(view.kind)),
-      !full && (keys.length > 1 || base > 0) ? element("p", { class: "key" }, ...keys) : "",
+      full && rows.some(row => row.fullest?.over_limit) ? element("p", { class: "key" }, key("over", text.key.over(percent(view.summary.utilization_limit)))) : !full && (keys.length > 1 || base > 0) ? element("p", { class: "key" }, ...keys) : "",
     ];
   }
 

@@ -1025,6 +1025,25 @@ class Failures:
     def _parallel(self) -> frozenset[frozenset[str]]:
         return parallel_pairs(self.topology)
 
+    def _filled_over(self, listed: FailureList) -> tuple[float | None, set[int]]:
+        """The question's ``max_utilization``, and the cases that break it."""
+        outcome = self.run[listed.question]
+        limit = outcome._limits.get(("max_utilization", None))
+        cases = {
+            (case.study, case.state, case.index): one.position
+            for one in listed.failures
+            if (case := one.case) is not None
+        }
+        over = {
+            cases.get((row["study"], row["state"], row["case"]))
+            for row in (outcome.violations if limit is not None else ())
+            if row["bound"] == "max_utilization"
+        }
+        return (
+            None if limit is None else _number(Fraction(limit.limit)),
+            {place for place in over if place is not None},
+        )
+
     def _named(self, listed: FailureList) -> dict:
         """Name and order the rows once. The order gives a failure its rank."""
         key = listed.question, listed.study
@@ -1042,12 +1061,16 @@ class Failures:
                 for one in listed.rows
                 for loss in (one.after, one.during, one.simulated)
             )
+            limit, over = self._filled_over(listed)
             fullest = (
                 {}
                 if losing
                 else {
-                    one.position: fullest_view(one.case, self.topology)
+                    one.position: found
+                    and found
+                    | {"over_limit": None if limit is None else one.position in over}
                     for one in listed.rows
+                    for found in [fullest_view(one.case, self.topology)]
                 }
             )
 
@@ -1059,6 +1082,7 @@ class Failures:
             self._ordered[key] = {
                 "causes": causes,
                 "fullest": fullest if any(fullest.values()) else None,
+                "utilization_limit": limit,
                 # Without any loss the reader asks for it, and a record can lack it.
                 "fullest_recorded": None
                 if losing
@@ -1249,7 +1273,9 @@ class Failures:
         timed = [one.timed for one in listed.rows if one.timed is not None]
         lasted = {one.convergence.value for one in timed}
         excused = [one.after.excused for one in listed.rows if one.after is not None]
-        fullest = [one for one in (named["fullest"] or {}).values() if one is not None]
+        # In the order of the rows, so that the first of equal shares is the page's first.
+        filled = named["fullest"] or {}
+        fullest = [found for one in listed.rows if (found := filled.get(one.position))]
         # The rows of a list are answers to one question, which kept the same for all.
         recorded = {one.recorded for one in timed}
         longest = max(
@@ -1280,6 +1306,7 @@ class Failures:
             else None,
             "excused": _number(max(excused, default=Fraction(0))),
             "fullest": max(fullest, key=lambda one: one["share"], default=None),
+            "utilization_limit": named["utilization_limit"],
             "fullest_recorded": named["fullest_recorded"],
         }
 

@@ -387,3 +387,33 @@ def test_another_link_with_the_same_share_is_no_difference(tmp_path):
     (group,) = diff(tmp_path / "one", tmp_path / "two")["groups"]
     (answer,) = group["pairs"][0]["answers"]
     assert answer["metrics"]["largest.utilization"]["delta"]["approx"] == 0
+
+
+def test_the_list_says_which_failures_fill_a_link_above_the_limit(tmp_path):
+    def listed(limit, name):
+        model = _network()
+        # Without B – T, the traffic from B crosses A, and A – T carries 9 of 10.
+        model["demands"]["other"] = {"source": "B", "destination": "T", "rate": 5}
+        model["failures"] = {"one": {"links": "**", "any": 1}}
+        question = {"type": "placement", "demands": "**", "failures": "one"}
+        if limit is not None:
+            question["max_utilization"] = limit
+        model["questions"] = {"placed": question}
+        path = tmp_path / f"{name}.run.json"
+        run_jobs([ModelJob(name, model, path, workers=1)])
+        view = RunExplorer(read_run(path)).failures()
+        rows = [row["fullest"] for row in view["list"]["rows"]]
+        return view["lists"][0]["summary"], rows
+
+    summary, rows = listed(0.8, "limited")
+    assert summary["utilization_limit"] == 0.8
+    assert [(row["share"], row["over_limit"]) for row in rows] == [
+        (0.9, True),
+        (0.9, True),
+        (0.5, False),
+    ]
+    # Of the two that fill a link as much, the total names that of the first row.
+    assert summary["fullest"] == rows[0] != rows[1]
+    summary, rows = listed(None, "free")
+    assert summary["utilization_limit"] is None
+    assert [row["over_limit"] for row in rows] == [None, None, None]
