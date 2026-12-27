@@ -503,6 +503,8 @@ def _base_rows(
         base["nodes"] = (
             Reading(Fraction(row.nodes)) if row.nodes is not None else Reading(None)
         )
+        if "max_concurrent" in observation.readings:
+            base["max_concurrent"] = observation.readings["max_concurrent"]
         for key in METRICS:
             base[key] = observation.readings.get(key, unavailable)
         if table == "demands" and not grouped_failures:
@@ -1191,6 +1193,11 @@ def table_view(
             study, selection, table, split=split, grouped_failures=grouped_failures
         )
     )
+    if table == "runs" and any("max_concurrent" in row for row in bases):
+        columns = (
+            *columns,
+            Column("max_concurrent", "Maximum simultaneous tasks", "metric", "max"),
+        )
     coordinate_values: dict[str, Object] = {}
     if include_axes:
         planned = {

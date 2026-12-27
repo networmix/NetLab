@@ -6,6 +6,16 @@ from ._cable_routes import CableRoute, cable_routes
 from ._diff import diff
 from ._losses import LossBreakdown, LossRow, losses
 from ._preview import PreviewStep
+from ._recovery import (
+    NextHop,
+    Recovery,
+    RecoveryPath,
+    RecoveryStep,
+    Route,
+    RouteTunnel,
+    RoutingChange,
+)
+from ._run_course import ConvergencePeriod, DirectionPeak, TrafficPeriod
 from ._study_records import StudyRecord, StudyRecords, read_study
 from .artifacts import _capture_installation
 from .jobs import JobEvent, ModelJob, run_jobs
@@ -15,7 +25,10 @@ from .plan import StudyPlan, read_plan, write_plan
 from .results import (
     Batch,
     Case,
+    CaseCause,
+    CaseRef,
     Delay,
+    Fullest,
     Issue,
     Leaf,
     LoadLoss,
@@ -26,6 +39,8 @@ from .results import (
     Pair,
     Place,
     Quantity,
+    Removed,
+    RemovedElements,
     Run,
     StaticSelection,
     TableCapture,
@@ -60,7 +75,12 @@ __all__ = [
     "Batch",
     "CableRoute",
     "Case",
+    "CaseCause",
+    "CaseRef",
+    "ConvergencePeriod",
     "Delay",
+    "DirectionPeak",
+    "Fullest",
     "InputError",
     "Issue",
     "JobEvent",
@@ -72,6 +92,7 @@ __all__ = [
     "LossBreakdown",
     "LossRow",
     "ModelJob",
+    "NextHop",
     "Outcome",
     "Pair",
     "Place",
@@ -79,6 +100,14 @@ __all__ = [
     "PublicationError",
     "Quantity",
     "RecordError",
+    "Recovery",
+    "RecoveryPath",
+    "RecoveryStep",
+    "Removed",
+    "RemovedElements",
+    "Route",
+    "RouteTunnel",
+    "RoutingChange",
     "Run",
     "RunHeader",
     "StaticSelection",
@@ -95,6 +124,7 @@ __all__ = [
     "TimeRun",
     "TimeSelection",
     "TimeStudy",
+    "TrafficPeriod",
     "Topology",
     "__version__",
     "builtin_steps",

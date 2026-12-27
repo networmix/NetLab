@@ -135,11 +135,57 @@ why it is missing. The instants are in the time unit of the model and can be int
 finite floats or fractions, and `Fraction(1, 10)` is exactly a tenth. To save these
 readings in a record, pass the same selection as `ModelJob.time_outputs`.
 
+With `TimeSelection(recovery=True, delivery=True, loads=True)`, each
+`TimeRun` can show how routing recovered. `recovery.table("A", at)` gives
+the installed routes at node A, including changes at `at`. Without an
+instant it gives the initial routes. A route with protocol `local` delivers
+at its own node. It can be absent while the node rebuilds after a restart.
+A mesh table also records whether the node can decapsulate arriving tunnels.
+It keeps the weights of the selected tunnels and the share that has no LSP.
+The node's own route lists the links with an installed adjacency SID, so a
+tunnel walk can stop where the next segment is unavailable.
+`traffic` gives the total offered, delivered, excused and lost rates in each
+interval.
+
+`recovery.walk(leaf, at)` takes one of `TimeRun.leaves` and traces the
+installed forwarding at that instant. Each result gives the nodes, links and
+exact share of the forwarding split and says whether the path delivers, lacks
+a route, hits an unusable direction or loops. The shares describe the routes
+and LSP groups. Measured delivery depends on the traffic and is in `delivery`.
+Published static cases and time runs have a `ref` that `Run.case(ref)` resolves
+within that record revision.
+
+`convergence_periods` gives the event indices and loss volumes before and
+after forwarding settled in each half-open interval. A change at the right
+boundary can finish the preceding period when its cause belongs there. The
+volumes over both parts of all periods add up to `TimeRun.lost`. Volumes
+require the delivery series. With link loads captured, `peak` gives the
+most utilized selected direction and its load, capacity and instant.
+
 If you have an answers document of NetLab-Model and no record,
 `netlab.metrics.time.time_metrics(document)` checks it and gives the three numbers for
 each time study.
 
 ## See where traffic was lost
+
+`netlab.losses(timed, by="failure", within=(1, 5))` summarizes a `TimeRun`
+with recorded delivery. The window includes its start and excludes its end,
+in the run's time unit. The result gives volumes and durations, and
+`unanswered` counts any time without delivery coverage. Each participating
+failure receives the full loss for its intervals. During reconvergence, an
+earlier failure participates if traffic was already lost immediately before
+the period started. That check uses the whole network, including traffic
+excluded by `where`. After convergence, every active failure participates.
+For time runs, `no_failure` means nothing was down at that moment and no
+failure participates in recovery. Loss during an unattributed BGP decision
+that changes a route counts toward `unknown`. A finished outage can still
+receive a loss while routes are rebuilding.
+
+Use `by="period"` with recorded recovery to group by convergence period.
+The `worst` interval of a row is the first period with its largest loss
+volume, clipped to `within`. A run with delivery but without recovery can
+still report measured volumes, with unknown failure participation when the
+record cannot establish when recovery settled.
 
 Add `--loads` to record the delivery of every demand and the traffic of every link over
 time. The command then also prints the greatest losses of the run that the line

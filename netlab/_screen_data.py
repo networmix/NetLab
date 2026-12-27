@@ -12,14 +12,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from ._screen_groups import FailureGroups, failure_kind_facts, object_key
-from ._time_work import element_name
+from ._time_failures import time_causes
 from .metrics.model import _case_paths, _published
 from .metrics.path_stretch import case_p99
 from .metrics.time import _covered_loss
 from .results import Run, _cause_weights, _causes_known, _takes_nothing
 
 if TYPE_CHECKING:
-    from netlab_model import FlagColumn
+    from netlab_model import FlagColumn, Model
 
 Object = dict[str, Any]
 Unit = str | tuple[str, str] | None
@@ -275,7 +275,9 @@ def _static(
     )
 
 
-def _timed(ref: CaseRef, study: Object) -> Observation:
+def _timed(
+    ref: CaseRef, study: Object, model: Model, maintenance_plan: str | None
+) -> Observation:
     row = study["runs"][ref.index]
     run, case, context = row["run"], row["case"], row["context"]
     kind = "chance" if "chance" in case else "occurrences"
@@ -290,6 +292,26 @@ def _timed(ref: CaseRef, study: Object) -> Observation:
             f"{run['horizon']} {run['time_unit']}",
         )
     }
+    plans = tuple(plan["plan"] for plan in row.get("tasks", ()))
+    if maintenance_plan is None and len(plans) == 1:
+        (maintenance_plan,) = plans
+    if maintenance_plan in plans:
+        from ._time_work import task_work
+        from .metrics.work import _peak_work
+
+        observed["max_concurrent"] = (
+            Reading(
+                Fraction(
+                    _peak_work(
+                        task
+                        for task in task_work(row, model) or ()
+                        if task.plan == maintenance_plan
+                    )
+                )
+            )
+            if full
+            else Reading(None, reason="incomplete-horizon")
+        )
     causes = time_causes(row)
     groups = ((tuple(range(len(causes))), weight),) if weight else ()
     control = context.get("control", False)
@@ -307,86 +329,6 @@ def _timed(ref: CaseRef, study: Object) -> Observation:
     )
 
 
-def _drops(event: Object, events: Sequence[Object]) -> bool:
-    """Whether a failure leaves its element up and drops the traffic there.
-
-    The change of the state has all that is down and all that drops after it. Events
-    of one instant can share it, and then one of them has it for the others.
-    """
-    element, change = event["element"], event.get("change")
-    if change is None:
-        at = event["instant"], event["batch"]
-        change = next(
-            other["change"]
-            for other in events
-            if (other["instant"], other["position"]) == at and "change" in other
-        )
-    dropped = change.get("drop", {})
-    if "node" in element:
-        return element["node"] in dropped.get("nodes", ())
-    if "link" in element:
-        return element in (*dropped.get("links", ()), *dropped.get("edges", ()))
-    # A place or a domain fails its members, and all of them the same way.
-    return any(dropped.values()) and "down" not in change
-
-
-def _failure(event: Object, events: Sequence[Object]) -> Object:
-    """The cause that a failure event gives."""
-    name, element = event["cause"], event["element"]
-    if name == element_name(element)[1]:
-        name = "random_failures"
-    effect = "drop" if _drops(event, events) else "down"
-    return {"failure": name, "effect": effect, "element": element}
-
-
-def failure_spans(
-    row: Object,
-) -> list[tuple[Object, Fraction, Fraction | None]]:
-    """Each outage and failure of a run with its start and end, or None if it lasts."""
-    found: list[tuple[Object, Fraction, Fraction | None]] = []
-    active: dict[str, int] = {}
-    for event in row["events"]:
-        kind = event["kind"]
-        if kind not in ("outage_start", "outage_end", "failed", "repaired"):
-            continue
-        key = dumps([event["element"], event.get("cause")], sort_keys=True)
-        at = Fraction(event["instant"])
-        if kind in ("outage_end", "repaired"):
-            if (place := active.pop(key, None)) is not None:
-                found[place] = (*found[place][:2], at)
-        elif kind == "failed" or "cause" in event:
-            cause = (
-                _failure(event, row["events"])
-                if kind == "failed"
-                else event["cause"]["cause"]
-            )
-            active[key] = len(found)
-            found.append((cause, at, None))
-    return found
-
-
-def time_causes(row: Object) -> tuple[Object, ...]:
-    """Every cause of this run: at its start, and each outage or failure after it.
-
-    A failure event has the name of its failure set, such as a defect of the version
-    that a campaign installs. A random failure of ``random_failures`` has the address
-    of its element there.
-    """
-    causes = list(row["case"]["causes"])
-    known = [(cause["failure"], cause["element"]) for cause in causes]
-    for event in row["events"]:
-        if event["kind"] == "outage_start" and "cause" in event:
-            causes.append(event["cause"]["cause"])
-        elif event["kind"] == "failed":
-            # The causes at the start of the run also have an event, at time 0.
-            if not Fraction(event["instant"]) and (
-                (event["cause"], event["element"]) in known
-            ):
-                continue
-            causes.append(_failure(event, row["events"]))
-    return tuple({dumps(cause, sort_keys=True): cause for cause in causes}.values())
-
-
 def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow:
     """Take the readings of the screens from a run, with the address of each case."""
     from ._added_capacity import capacity_facts
@@ -399,7 +341,8 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
     doc = _published(run)
     revision = doc["content_sha256"]
     observations = []
-    failure_groups = FailureGroups(run.model)
+    model = run.model
+    failure_groups = FailureGroups(model)
     demands = {}
     bottlenecks = []
     issues = issues_view(run.issues)
@@ -427,11 +370,13 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
             timed = "runs" in study
             for i in range(len(study["runs" if timed else "cases"])):
                 ref = CaseRef(revision, question["name"], index, i, timed)
-                entry = (
-                    _timed(ref, study)
-                    if timed
-                    else _static(answer, observation, ref, study)
-                )
+                if timed:
+                    assert model is not None
+                    entry = _timed(
+                        ref, study, model, (report or {}).get("maintenance_plan")
+                    )
+                else:
+                    entry = _static(answer, observation, ref, study)
                 if entry.causes:
                     expand = failure_groups.expands(entry.study)
                     sampled = (

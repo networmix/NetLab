@@ -284,9 +284,9 @@ def test_named_model_is_checked_against_source_even_with_matching_plan_and_recor
     source.write_bytes(original)
     data = json.loads(target.read_bytes())
     record = json.loads(other_jobs[1].output.read_bytes())
-    planned = json.loads(jobs[1].output.read_bytes())
-    record["source"] = planned["source"]
-    record["provenance"]["input_files"] = planned["provenance"]["input_files"]
+    original_record = json.loads(jobs[1].output.read_bytes())
+    record["provenance"]["input_files"] = original_record["provenance"]["input_files"]
+    record["source"] = original_record["source"]
     record["content_sha256"] = _content_digest(record)
     other_jobs[1].output.write_text(json.dumps(record))
     data["rows"][1]["effective"] = other.study._study_plan_document["rows"][1][

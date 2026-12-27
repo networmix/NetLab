@@ -145,10 +145,10 @@ def test_a_row_past_its_limit_is_stopped_and_publishes_a_timeout(tmp_path, monke
         "row": "late",
         "coordinates": {},
         "status": "timeout",
+        "source": None,
         "duration": None,
         "settings": {"timeout": 1, "names": ["cut"], "workers": 1, "outputs": {}},
         "questions": [],
-        "source": None,
         "issues": [
             {
                 "rule": "timeout",

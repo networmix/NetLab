@@ -682,6 +682,17 @@ def _check_time_answer(
                 "observation.document delivery",
                 "does not match settings.time_outputs",
             )
+        recovery = (
+            time_outputs is not None
+            and time_outputs.recovery
+            and row["run"]["status"] != "incomplete_baseline"
+        )
+        if ("recovery" in row) != recovery:
+            raise _invalid(
+                question,
+                "observation.document recovery",
+                "does not match settings.time_outputs or baseline status",
+            )
         if ("tables_at" in row) != bool(offsets) or [
             Fraction(at["instant"]) for at in row.get("tables_at", ())
         ] != offsets:
