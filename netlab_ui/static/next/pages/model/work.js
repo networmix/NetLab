@@ -219,6 +219,14 @@ export function createWork(host, app) {
       rows.length > 1 ? variant : ""));
   }
 
+  let before = null;  // What the panel showed until now.
+  /** Gives the focus back to what a closed panel was opened from. */
+  function focusOrigin(object) {
+    const drawn = object && object.kind !== "record" ? drawnOf(map.level, object) : null;
+    const from = drawn ? [...drawing.querySelectorAll("[data-key]")].find(node => node.dataset.key === drawn.key) : [...listHost.querySelectorAll("[data-address]")].find(node => node.dataset.address === object?.address);
+    (from ?? views.querySelector("button"))?.focus({ preventScroll: true });
+  }
+
   function paint() {
     paintBar();
     issues.hidden = !refusals.length;
@@ -232,11 +240,14 @@ export function createWork(host, app) {
     const over = drawn?.links ? desk.view.cables.filter(cable => linksOver(desk.view, cable.id).some(({ link }) => drawn.links.includes(link))).map(cable => cable.id) : [], held = drawn?.cables?.flatMap(cable => linksOver(desk.view, cable.id).map(({ link }) => link.key)) ?? [];
     map.mark([...over, ...held]);
     const start = !drawn && !panel && valid && !readOnly() && !source.text.trim();
+    const leaves = !side.hidden && side.contains(document.activeElement);
     side.hidden = !drawn && !panel && !start;
     paste.hidden ||= start;  // The start has this button too.
     const close = button("×", () => desk.close(), { class: "close", title: text.close, "aria-label": text.close });
     paintSide(state().select, () => drawn ? [close, ...card(drawn)] : panel ? [close, ...panel] : start ? starting() : []);
     if (left() === "outline") outline.paint();
+    if (leaves && side.hidden) focusOrigin(readObject(before));
+    before = state().select;
     app.refresh();
   }
 
