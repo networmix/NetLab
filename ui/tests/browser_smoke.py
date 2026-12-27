@@ -4882,6 +4882,23 @@ def scroll_number(page: Page, number: Locator, other: Locator) -> None:
     )
     beside()
     page.locator("section.page > .more").evaluate("node => node.remove()")
+    # Escape closes it, and then nothing goes on in the background until it is shown again.
+    frames = """() => new Promise(done => {
+      const real = window.requestAnimationFrame;
+      let asked = 0;
+      window.requestAnimationFrame = call => { asked += 1; return real.call(window, call); };
+      setTimeout(() => { window.requestAnimationFrame = real; done(asked); }, 200);
+    })"""
+    assert page.evaluate(frames) > 0
+    page.keyboard.press("Escape")
+    expect(tooltip).to_have_count(0)
+    page.wait_for_timeout(50)
+    assert page.evaluate(frames) == 0
+    expect(number).to_have_accessible_description(" ".join(words))
+    number.hover()
+    expect(tooltip).to_be_visible()
+    assert page.evaluate(frames) > 0
+    beside()
     # One that the mouse has opened closes, and gives way to that of the focus.
     other.hover()
     expect(page.locator("#tip")).to_be_visible()
