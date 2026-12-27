@@ -112,3 +112,8 @@ export function openMenu(anchor, label, items, { onClose } = {}) {
   choices()[0]?.focus();
   return close;
 }
+
+/** A menu of [label, what it does]. */
+export function choose(anchor, label, choices) {
+  const close = openMenu(anchor, label, choices.map(([name, run]) => button(name, () => { close(); run(); }, { role: "menuitem" })));
+}
