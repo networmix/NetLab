@@ -168,22 +168,25 @@ The workspace and `netlab screens` cache checked summaries in
 
 | Operation | Workspace limit |
 | --- | --- |
-| Study | Up to 32 rows, one at a time by default |
 | Solve | 60 seconds by default per row, one worker and 3 GiB per row |
 | Recipe build for a run | 30 seconds by default per row, 600 seconds with a map from Census data |
 | Draft build | 10 seconds by default |
 | Source in the editor | 2 MiB; a larger file is checked and run as it is |
 | Open a run record | 60 seconds and 3 GiB |
 | Read a study or its tables | 300 seconds and 12 GiB |
-| Checked JSON response | 4 MiB for ordinary views, 32 MiB for Study |
 
-CSV uses its own response and has no JSON size limit.
-
+Studies run one row at a time by default. You can run up to six rows at once.
 `netlab ui --solve-seconds 3600 --build-seconds 600 --rows-at-once 6` sets the
-highest allowed deadlines and number of concurrent rows. The
-[model row limit](../docs/cli.md#raise-the-row-limit) also applies to drafts and
-studies. When a view reaches its response limit, narrow the selection or
-read the record in Python.
+highest allowed deadlines and number of concurrent rows. If the study
+description is too large to start in the workspace, narrow the study or use
+`netlab run MODEL`. The [model row limit](../docs/cli.md#raise-the-row-limit)
+also applies to drafts and studies.
+
+Case and Run load their figures separately from the map. When a network is
+too large to draw, Case offers the network link table and Run offers the loss
+table. Tables shows results one page at a time. CSV exports the selected
+rows in a separate response. If a view exceeds its response limit, narrow
+the selection or read the record in Python.
 
 A cancelled study keeps rows it has already published. If the browser loses
 its connection during a save or a run, reopen or refresh the project and check
