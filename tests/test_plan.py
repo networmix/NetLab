@@ -276,7 +276,7 @@ def test_local_plan_reruns_only_rows_with_reproducible_models(tmp_path):
 def test_named_model_is_checked_against_source_even_with_matching_plan_and_record(
     study,
 ):
-    from netlab.run_record import _content_digest
+    from netlab.run_record import _seal_record
 
     target, jobs, grants, batch, _ = study
     source = jobs[1].model
@@ -290,7 +290,7 @@ def test_named_model_is_checked_against_source_even_with_matching_plan_and_recor
     original_record = json.loads(jobs[1].output.read_bytes())
     record["provenance"]["input_files"] = original_record["provenance"]["input_files"]
     record["source"] = original_record["source"]
-    record["content_sha256"] = _content_digest(record)
+    _seal_record(record)
     other_jobs[1].output.write_text(json.dumps(record))
     data["rows"][1]["effective"] = other.study._study_plan_document["rows"][1][
         "effective"
