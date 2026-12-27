@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from netlab_model import read_fraction
 
 from .._draws import draws_demand
-from ..results import _takes_nothing
+from ..results import Quantity, _takes_nothing
 from ..run_record import priced_totals
 from .bandwidth import Availability, _availability
 from .path_stretch import PathDraw, PathObservation, latency_stretch
@@ -403,7 +403,7 @@ def _placement_availability(
     return display, healthy, weighted / total, draw_count
 
 
-def mean_delivery(cases: Sequence[Case]) -> Fraction:
+def mean_delivery(cases: Sequence[Case]) -> Quantity:
     """The delivered rate averaged over the outcomes of one study by their weights.
 
     Availability times the healthy delivery is another number: availability caps
@@ -416,7 +416,7 @@ def mean_delivery(cases: Sequence[Case]) -> Fraction:
         weighted += weight * _delivered(case)
     if not total:
         raise _UnavailableReading("Failure study has no positively weighted cases")
-    return weighted / total
+    return Quantity(weighted / total, cases[0].rate_unit)
 
 
 _STRETCH = ("p50", "p95", "p99", "WES", "SLO_1_2", "SLO_1_5", "best_path_share")

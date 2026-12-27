@@ -197,11 +197,12 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
     if study is None:
         raise _UnavailableReading(f"question {outcome.name!r} has no failure study")
     settings = _settings(model, outcome.name)
+    delivery = mean_delivery(cases)
     return {
         "question": outcome.name,
         "study": study,
-        "value": fraction_text(mean_delivery(cases)),
-        "unit": outcome.rate_unit,
+        "value": fraction_text(delivery.amount),
+        "unit": delivery.unit,
         "demands": _demands(model, cases[0]),
         "settings": settings,
         "law": read_law(model, study),

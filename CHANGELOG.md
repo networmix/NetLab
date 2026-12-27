@@ -22,6 +22,8 @@ edits, each run is saved to a new directory, and time questions with
 - **Recorded inputs**. Results, Study and Case show which input files have
   changed since the calculation. A comparison is available when the record
   preserves the exact source text.
+- `netlab.metrics.model.mean_delivery` returns a `Quantity` with the study's
+  rate unit and its exact weighted mean in `.amount`.
 
 - **Run**. Read the loss chart and event volumes over whole convergence periods.
   The breakdown by failed elements, AS, nodes or demands follows the time selection.
