@@ -3,6 +3,7 @@ import { button, element } from "../../frame/controls.js";
 import { recordReason } from "../../frame/record.js";
 import { tip, tipRow } from "../../frame/tips.js";
 import { exactText } from "../../dom.js";
+import { roundingText } from "../../metrics/rounding.js";
 import { quantityText } from "../../quantity.js";
 import { dots, swatch } from "./marks.js";
 import { described, effectText, medianOf, nameOf, number, over, same, written } from "./names.js";
@@ -50,7 +51,10 @@ function besideOf(metric, other) {
   const value = !other.comparable || !other.median
     ? tip(element("span", { class: "beside" }, text.vs("–")), other.reason)
     : tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
-  return offers.length ? element("div", {}, value, element("div", { class: "note" }, other.reason), ...offers) : value;
+  // Several pairs of rows are often rounded alike.
+  const rounded = [...new Set((other.roundings ?? []).map(roundingText))].map(one => element("div", { class: "note" }, one));
+  if (offers.length) return element("div", {}, value, element("div", { class: "note" }, other.reason), ...offers, ...rounded);
+  return rounded.length ? element("div", {}, value, ...rounded) : value;
 }
 
 /** The parts of one cell: the median, the effect, the other run and the single runs. */
@@ -156,7 +160,7 @@ export function comparison(answer, { wide, chosen, every, choose, overview = fal
   const table = element("table", { class: `compare ${wide ? "columns" : "stacked"}`, "aria-label": text.comparison });
   if (!equipmentOnly && answer.metrics.length && answer.point_count > 1 && (!overview || every)) table.append(element("caption", { class: overview ? "note study-caption" : "note" }, text.taken.median(answer.point_label)));
   if (wide) {
-    table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.studyRows.design), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
+    table.append(element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.variant), ...variants.map((one, i) => element("th", { scope: "col", class: mark(one) }, nameButton(one, i))))),
       ...offered ? [element("tbody", {}, tipRow(element("tr", {}, element("th", { scope: "row" }, offeredName()),
         ...shared ? [element("td", { colspan: variants.length }, offeredOf(sharedLoad))] :
           variants.map(one => element("td", { class: mark(one) }, offeredOf(one.healthy_load))))))] : [],
@@ -221,7 +225,7 @@ export function leftOut(answer) {
 
 // The quantities of a question, with the run and coverage they refer to.
 const quantities = {
-  offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Demand multiplier",
+  offered: "Offered traffic", delivered: "Delivered traffic", lost: "Lost traffic", flow: "Maximum flow", scale: "Largest scale",
   lost_volume: "Lost volume", worst_loss: "Worst loss rate", time_with_loss: "Time with loss", convergence: "End of convergence",
 };
 const basis = { healthy: "Healthy", worst: "Worst", first_incomplete: "First incomplete" };
@@ -255,7 +259,7 @@ export function pairedReadings(paired, title, other) {
   return element("section", { class: "paired-answers" },
     element("h2", {}, text.questionComparison),
     ...paired.map(pair => element("table", { "aria-label": pair.variant },
-      element("caption", {}, pair.variant),
+      element("caption", {}, pair.variant, pair.rounding ? element("div", { class: "note" }, roundingText(pair.rounding)) : ""),
       element("thead", {}, element("tr", {}, element("td", {}),
         element("th", { scope: "col" }, title, element("small", {}, pair.row), element("small", {}, subject(pair.own))),
         element("th", { scope: "col" }, other, element("small", {}, pair.other_row), element("small", {}, subject(pair.other))))),

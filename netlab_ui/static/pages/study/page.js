@@ -378,7 +378,7 @@ export function mount(host, app) {
       const current = demandDesign ? written(demandDesign.variant) : state.variant ?? written(chosen.variant);
       const control = select([["all", text.allVariants], ...variants.map(one => [written(one.variant), one.label])], current);
       control.addEventListener("change", () => app.move({ variant: control.value, demand_variant: null, list: null, snapshot: null, cursor: null }));
-      return element("label", { class: "picker study-design" }, element("span", {}, text.studyRows.design), control);
+      return element("label", { class: "picker study-design" }, element("span", {}, text.variant), control);
     }
 
     function overviewPickers() {

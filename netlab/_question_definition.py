@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Container, Iterable, Mapping, Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, cast
@@ -472,10 +471,9 @@ def demand_facts(
     studies: Container[str | None] | None = None,
 ) -> Object | None:
     """Keep the groups and loads the question actually offers."""
-    from netlab_model import planned_demands
-
-    from ._draws import _mean_steps, _offers, demand_draws, run_demand
+    from ._draws import demand_draws, draws_one_demand, run_demand
     from ._screen_data import Reading
+    from ._traffic import offer, static_traffic, time_traffic
 
     if outcome.status != "answered" or outcome.type == "max_flow":
         return None
@@ -483,37 +481,8 @@ def demand_facts(
     scale = {"b/s": 1, "kb/s": 10**3, "Mb/s": 10**6, "Gb/s": 10**9, "Tb/s": 10**12}
     factor = scale.get(unit or "", 1)
     if outcome.type == "loss_over_time":
-        planned = planned_demands(model, outcome.name)
-        demands = planned.demands
-        nodes = model.nodes.addresses
-
-        def groups(relation, labels, i):
-            found = defaultdict(list)
-            for at, row in enumerate(relation.targets_at(i)):
-                value = None if not labels or labels[i] is None else labels[i][at]
-                found[str(value)].append(nodes[int(row)])
-            return sorted(sorted(group) for group in found.values())
-
-        ends = [
-            [
-                groups(demands.source, demands.source_labels, i),
-                groups(demands.destination, demands.destination_labels, i),
-            ]
-            for i in range(len(demands.rows))
-        ]
-        steps = _mean_steps(planned)
-        rates = sorted(
-            [
-                [
-                    ends[i],
-                    str(demands.priority.value_at(i)),
-                    fraction_text(Fraction(rate) * factor),
-                    steps[i] if steps else [],
-                ]
-                for i, rate in enumerate(planned.rates)
-            ],
-            key=str,
-        )
+        assert outcome.q is not None
+        traffic = time_traffic(model, outcome.name, outcome.q, factor)
         timed = next(
             (
                 item
@@ -522,12 +491,7 @@ def demand_facts(
             ),
             None,
         )
-        draws = (
-            None
-            if timed is None
-            else run_demand(model, outcome.name, timed.runs, timed.seed)
-        )
-        total = sum(map(Fraction, planned.rates), Fraction())
+        draws = None if timed is None else run_demand(outcome, model, timed)
     else:
         available = outcome.static_studies
         if studies is not None:
@@ -543,28 +507,19 @@ def demand_facts(
             )
         cases = () if study is None else study.judged_cases
         case = demand_reference(cases)
-        offers = [
-            item
-            for pool in _offers(outcome, case, authored=True).values()
-            for item in pool
+        traffic = [
+            *static_traffic(outcome, case, authored=True, factor=factor).values()
         ]
-        ends = [item[0] for item in offers]
-        rates = sorted(
-            [
-                [group, priority, fraction_text(Fraction(rate) * factor)]
-                for group, priority, rate in offers
-            ],
-            key=str,
-        )
         draws = (
             demand_draws(outcome, cases, authored=True)
             if study is not None and study.iterations
             else None
         )
-        total = sum((Fraction(item[2]) for item in offers), Fraction())
     return {
-        "ends": _plain(sorted(ends, key=str)),
-        "rates": _plain(rates),
-        "draws": draws if isinstance(draws, (list, tuple)) else None,
-        "total": Reading(total, unit).view(),
+        "ends": sorted(one.ends for one in traffic),
+        "offer": offer(traffic, outcome.q, unit, factor=factor),
+        "draws": None if draws is None or draws_one_demand(draws) else draws,
+        "total": Reading(
+            sum((one.rate for one in traffic), Fraction()) / factor, unit
+        ).view(),
     }

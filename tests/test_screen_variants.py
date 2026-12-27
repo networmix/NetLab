@@ -550,6 +550,7 @@ def test_descriptive_comparison_uses_the_same_question_and_typed_points(solved):
         ("groups", "The offered demand has different endpoints"),
         ("ends", "The offered demand has different endpoints"),
         ("rate", "The runs offer different demand"),
+        ("shares", "The runs offer different demand"),
         ("substitution", "The questions have different definitions"),
         ("added_selection", "The questions have different definitions"),
         ("rules", None),
@@ -613,6 +614,14 @@ def test_study_checks_resolved_failures_and_demand(tmp_path, change, reason):
         updated["network"]["nodes"]["C"] = {"attrs": {"g": "one"}}
     elif change == "rate":
         updated["demands"]["d"]["rate"] = 4
+    elif change == "shares":
+        # Each group sends 3. B is alone in one model, and A in the other.
+        for model, group in ((doc, "one"), (updated, "two")):
+            model["network"]["nodes"]["B"]["attrs"]["g"] = "two"
+            model["network"]["nodes"]["C"] = {"attrs": {"g": group}}
+            model["network"]["links"]["z"] = {"ends": ["C", "T"], "capacity": 2}
+            model["demands"]["d"]["source"]["nodes"] = ["A", "B", "C"]
+            model["demands"]["d"]["mode"] = "pairwise"
     elif change == "substitution":
         for model, count in ((doc, 1), (updated, 2)):
             model["vars"] = {"down": count}
@@ -653,7 +662,7 @@ def test_study_checks_resolved_failures_and_demand(tmp_path, change, reason):
     assert ("difference" in cell) is (reason is None)
     if change in {"disjoint", "rewired", "substitution"}:
         assert not other["matching"]
-    if change in {"groups", "ends", "rate"}:
+    if change in {"groups", "ends", "rate", "shares"}:
         (offers,) = cell["offered"]
         assert offers["own"]["approx"] == 6
         assert offers["other"]["approx"] == (4 if change == "rate" else 6)

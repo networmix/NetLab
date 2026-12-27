@@ -10,6 +10,7 @@ import { metricText } from "../../../netlab_ui/static/metrics/text.js";
 import { exactNumber, percent, ticks, time, timeAtMost, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { text as caseText } from "../../../netlab_ui/static/pages/case/text.js";
+import { text as studyText } from "../../../netlab_ui/static/pages/study/text.js";
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "../../../netlab_ui/static/pages/case/panels.js";
 import { objectsWith } from "../../../netlab_ui/static/pages/case/finder.js";
@@ -250,7 +251,7 @@ test("a case without time names the reasons of its loss, also when only the whol
   assert.match(said, /A → D808No path or Not enough capacity/);
 });
 
-test("a cause of loss has one word on Case, on Run and among the metrics", () => {
+test("a cause of loss has one word on Case, Run and Study and among the metrics", () => {
   const { causes } = caseText, recorded = ["capacity", "down", "drop", "hard_drain", "loop", "no_route"];
   for (const cause of recorded) {
     const legend = shown([lossLegend({ causes: [{ cause, volume: { exact: "4", approx: 4, unit: "Gb" } }] }, () => "4 Gb")]);
@@ -258,6 +259,8 @@ test("a cause of loss has one word on Case, on Run and among the metrics", () =>
   }
   assert.equal(new Set(Object.values(causes)).size, Object.keys(causes).length);
   for (const id of ["lost_path", "lost_capacity"]) assert.equal(metricText(id).name, causes[id]);
+  assert.equal(studyText.studyRows.caseColumns.path_share, causes.lost_path);
+  assert.deepEqual([studyText.profile.path, studyText.profile.capacity], [causes.lost_path, causes.lost_capacity]);
 });
 
 const capacity = { exact: "60/1", approx: 60, unit: "Gb/s" }, wire = (name, a, b, ...cables) => ({ identity: [name, a, b], carriers: cables.map(address => ({ address })), directions: [{ capacity }, { capacity }] });
@@ -555,20 +558,20 @@ const list = (name, kind, failures, more) => ({ question: name, study: 0, name: 
   healthy: null, apart: [], ask: null, summary: { after: { most: 0.25, known: failures, losing: 1, higher: 1, lower: 0 }, during: null, simulated: null, convergence: null, excused: 0, fullest: null, stretch: null, loss_recorded: null }, ...more });
 const lost = (address, share) => ({ case: 1, causes: [{ kind: "link", address, ends: null }], cause_sets: null, draw: null, after: { share, interval: null }, during: null, simulated: null, fullest: null });
 /** The page of results after `answer`, the view of a record. `files` are the results of its model. */
-async function results(answer, { state = {}, files = [], truncated = false, running = false, job = null, project = { rows: [], job: null } } = {}) {
-  const host = new Node("section"), moves = [], asked = [], opened = [];
+async function results(answer, { state = {}, files = [], truncated = false, running = false, job = null, project = { rows: [], job: null }, compared = null, simulating = null } = {}) {
+  const host = new Node("section"), moves = [], asked = [], opened = [], pins = [], said = [], ends = [];
   const app = { href: (page, to = {}) => writeAddress(page, to), state: { record: "a.run.json", ...state }, job, running, draft: { file: null }, files: { project },
-    move: (...change) => moves.push(change), open: (...to) => opened.push(to), say() {} };
+    simulating, ended: () => new Promise(done => { ends.push(done); }), move: (...change) => moves.push(change), open: (...to) => opened.push(to), say: text => said.push(text) };
   const visit = async work => work;
   // Without another order, that of the questions, as NetLab gives it.
   if (answer.questions) answer = { tabs: answer.questions.filter(one => one.status === "answered").flatMap(({ name }) => {
     const lists = answer.lists.filter(one => one.question === name);
     return lists.length ? lists.map(({ study }) => ({ question: name, study })) : [{ question: name, study: null }];
   }), ...answer };
-  Object.assign(visit, { signal: new AbortController().signal, record: app.state.record ? { id: "a", kind: "run" } : undefined,
-    request: async (path, body) => { asked.push([path, body]); return path === "/results" ? { files, truncated } : path === "/project" ? project : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer }; } });
+  Object.assign(visit, { signal: new AbortController().signal, pin: change => pins.push(change), record: app.state.record ? { id: "a", kind: "run", revision: "one" } : undefined,
+    request: async (path, body) => { asked.push([path, body]); if (path === "/screens/compare") return compared(host); return path === "/results" ? { files, truncated } : path === "/project" ? project : { warnings: [], issues: [], notice: null, source: { name: "net.yaml" }, list: null, ...answer }; } });
   await mount(host, app).show(app.state, visit);
-  return { host, moves, asked, opened };
+  return { host, moves, asked, opened, pins, said, app, visit, end: async () => { app.simulating = null; ends.forEach(done => done()); await null; await null; } };
 }
 
 test("Results capitalizes its words and keeps the spelling of names and keywords", async () => {
@@ -601,7 +604,7 @@ test("Results begin with the kinds of failure, and all that is said in words is 
   assert.deepEqual([moves[1][0].question, moves[1][0].answer], [null, "growth"]);
   // Nothing stands above the tabs, and the name of a question is no heading.
   const shown = host.children.filter(one => one !== "");
-  assert.deepEqual([shown[0].attributes.class, shown[1].attributes.class], ["head", "figures"]);
+  assert.deepEqual([shown[0].attributes.class, shown[2].attributes.class], ["head", "figures"]);
   assert.deepEqual([tagged(host, "h2"), tagged(host, "h3")], [[], []]);
   assert.deepEqual(shown.slice(-2).map(one => [one.tag, one.attributes.open, one.children[0].textContent]),
     [["details", undefined, "1 warning"], ["details", undefined, "All answers"]]);
@@ -755,6 +758,81 @@ test("the results of a model open with the newest, and the earlier ones are in a
   assert.deepEqual(labels, ["27 Dec 2026, 00:05 · completed", "27 Dec 2026, 00:14 · b.run.json · completed", "27 Dec 2026, 00:14 · c.run.json · completed"]);
   // One result needs no list.
   assert.deepEqual(tagged((await results({ questions: [question("q")], lists: [] }, { files: files.slice(1) })).host, "select"), []);
+});
+
+const reading = (before, after, reason = null) => ({ before: before === null ? null : { approx: before, unit: null }, after: after === null ? null : { approx: after, unit: null }, delta: reason === null ? { approx: after - before, unit: null } : null, reason });
+const saved = (name, model, day) => ({ id: `id-${name}`, name, model, kind: "run", status: "completed", changed: Date.UTC(2026, 11, day, 12) });
+const two = () => {
+  const links = list("lost", "link", 2);
+  return { questions: [question("lost")], lists: [links], list: { ...links, rows: [lost("a-b", 0.25), { ...lost("b-c", 0), case: 2 }], found: 2, rest: null } };
+};
+
+test("another run stands below each figure and in a column of the list", async () => {
+  const files = [saved("b.run.json", "net.yaml", 27), saved("a.run.json", "net.yaml", 26), saved("c.run.json", "old/net.yaml", 25), saved("d.run.json", "big.yaml", 24)];
+  const compared = host => {
+    assert.match(classed(host, "versus")[0].textContent, /Comparing…/);
+    return { other_revision: "two", warnings: [], changes: [{ path: ["demands", "d", "rate"], before: 8, after: 7 }],
+      lists: [{ question: "lost", study: 0, reason: null, warnings: ["Equal seeds do not guarantee equal failures."], metrics: { after: reading(0.25, 0.1) }, rows: [{ case: 1, after: reading(0.25, 0.1) }], added: 1 }] };
+  };
+  const { host, moves, asked, pins, visit } = await results(two(), { files, state: { versus: "d.run.json" }, compared });
+  const [, picker] = tagged(host, "select");
+  assert.deepEqual(picker.children.map(one => one.tag === "optgroup" ? [one.attributes.label, ...one.children.map(each => each.attributes.value)] : one.textContent),
+    ["Nothing", ["This model", "b.run.json"], ["Other models", "c.run.json", "d.run.json"]]);
+  assert.deepEqual(asked.at(-1), ["/screens/compare", { id: "a", revision: "one", other: "id-d.run.json" }]);
+  // The address keeps the version that was compared, and the frame checks both records.
+  assert.deepEqual([pins, visit.compared.revision], [[{ versus_revision: "two" }], "two"]);
+  assert.deepEqual(classed(host, "vs").map(one => one.textContent), ["big: up to 10.0%"]);
+  const [table] = classed(host, "losses");
+  assert.deepEqual(table.children[0].children[0].children.map(one => one.textContent).slice(0, 3), ["Failed link", "Lost traffic after convergence", "big"]);
+  assert.deepEqual(classed(table, "other").slice(1).map(one => one.textContent), ["10.0%", "–"]);
+  assert.match(classed(host, "versus")[0].textContent, /1 failure only in big1 change in the modeldemands\.d\.rate: 8 → 7/);
+  assert.match(classed(host, "warnings")[0].textContent, /Equal seeds/);
+  picker.value = "c.run.json";
+  picker.listeners.change();
+  assert.deepEqual(moves, [[{ versus: "c.run.json", versus_revision: null }]]);
+});
+
+test("two runs without a difference say why, and keep the readings that they have", async () => {
+  const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25), saved("c.run.json", "old/net.yaml", 25)], reason = "different offered traffic";
+  const reply = more => () => ({ other_revision: "two", warnings: [], changes: [], lists: [{ question: "lost", study: 0, reason: null, warnings: [], added: 0, ...more }] });
+  const said = async (versus, more) => {
+    const { host, asked } = await results(two(), { files, state: { versus, versus_revision: "two" }, compared: reply(more) });
+    assert.equal(asked.at(-1)[1].other_revision, "two");
+    return [classed(classed(host, "versus")[0], "note").map(one => one.textContent), classed(host, "vs").map(one => one.textContent)];
+  };
+  assert.deepEqual(await said("b.run.json", { metrics: { after: reading(0.25, 0.1, reason) }, rows: [{ case: 1, after: reading(0.25, 0.1, reason) }] }), [[`No difference is given: ${reason}`], ["other run: up to 10.0%"]]);
+  // A difference that stands beside another rounding of the traffic says so.
+  const quantum = ["1/8192", "1/4096"].map(exact => ({ exact, approx: 0.0002, unit: "Gb/s" })), moved = { exact: "1/8192", approx: 0.0001220703125, unit: "Gb/s" };
+  assert.deepEqual((await said("b.run.json", { rounding: { quantum, moved, text: "unused" }, metrics: { after: reading(0.25, 0.1) }, rows: [] }))[0],
+    ["Traffic rounded by 1/8192 and 1/4096 Gb/s, which moved 0.0001221 Gb/s to other pairs"]);
+  // A model of the same name in another folder is called by its path.
+  assert.deepEqual(await said("c.run.json", { reason: "missing or unanswered question", metrics: { after: reading(0.25, null, "missing or unanswered question") }, rows: [] }),
+    [["No comparison: missing or unanswered question"], ["old/net.yaml: –"]]);
+});
+
+test("results that cannot be compared leave this record on the screen", async () => {
+  const files = [saved("a.run.json", "net.yaml", 26), saved("b.run.json", "net.yaml", 25)];
+  const fail = error => () => { throw Object.assign(new Error("The record is damaged."), error); };
+  const { host } = await results(two(), { files, state: { versus: "b.run.json" }, compared: fail({ code: "record-damaged" }) });
+  assert.match(classed(host, "versus")[0].textContent, /The record is damaged\./);
+  assert.equal(classed(host, "losses").length, 1);
+  await assert.rejects(results(two(), { files, state: { versus: "b.run.json" }, compared: fail({ code: "comparison_changed" }) }), { code: "comparison_changed" });
+  const gone = await results(two(), { files, state: { versus: "x.run.json" } });
+  assert.deepEqual([gone.said, gone.asked.some(([path]) => path === "/screens/compare")], [["The results to compare with are not in this folder"], false]);
+});
+
+test("the tab of a question says that its failures are simulated, up to the end of the run", async () => {
+  const links = list("lost", "link", 2, { ask: { question: "lost" }, ask_runs: 2 }), nodes = list("dark", "node", 2);
+  const answer = { questions: [question("lost"), question("dark")], lists: [links, nodes], list: { ...links, rows: [lost("a-b", 0.25)], found: 1, rest: null } };
+  const labels = host => classed(host, "segmented")[0].children.map(one => one.textContent);
+  const { host, end } = await results(answer, { simulating: { question: "lost", model: "net.yaml" } });
+  assert.deepEqual(labels(host), ["One link fails (2) · simulating", "One node fails (2)"]);
+  const start = () => tagged(host, "button").find(one => one.textContent === "Simulate");
+  assert.equal(start().attributes.disabled, "");
+  await end();
+  assert.deepEqual([labels(host), start().attributes.disabled], [["One link fails (2)", "One node fails (2)"], undefined]);
+  // A run of another model says nothing about this record.
+  assert.deepEqual(labels((await results(answer, { simulating: { question: "lost", model: "other.yaml" } })).host), ["One link fails (2)", "One node fails (2)"]);
 });
 
 test("a row of a plan says its state, or why its record cannot be read", () => {

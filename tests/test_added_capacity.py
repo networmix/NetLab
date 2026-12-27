@@ -7,6 +7,7 @@ from itertools import product
 import pytest
 
 from netlab import ModelJob, compare, read_run, readings, run_jobs
+from netlab._added_capacity import summarize_pairs
 from netlab.metrics.model import mean_delivery
 from netlab.results import Quantity
 from netlab.views import (
@@ -213,6 +214,81 @@ OTHER_LAW = {
 }
 
 
+def _star(rate, sites, *, capex=100, resolution=1, capacity=8):
+    """A sends ``rate`` to the sites of B, C and D over a line to each."""
+    design = _design(2, rates=(rate,), capex=capex, resolution=0.125)
+    design["units"]["resolution"] = resolution
+    links = design["network"]["links"]
+    for name, site in zip("BCD", sites, strict=True):
+        design["network"]["nodes"].setdefault(name, {})["attrs"] = {"site": site}
+        links[f"a{name}".lower()] = {
+            "ends": ["A", name],
+            "capacity": 2 if name == "B" else capacity,
+            "metric": 1,
+        }
+    design["demands"]["d0"].update(
+        destination={"nodes": ["B", "C", "D"], "group_by": "attrs.site"},
+        mode="pairwise",
+    )
+    return design
+
+
+def test_another_split_of_one_rate_adds_no_capacity(tmp_path):
+    fields = ("added_limit", "added_mean_delivery", "capex_per_added_limit")
+    fields += ("capex_per_added_mean_delivery",)
+    shares, priced, quarters, wider = _pairs(
+        tmp_path,
+        [
+            # 4, 2, 2 and 2, 2, 4
+            (_star(8, (1, 2, 2)), _star(8, (1, 1, 2), capex=400)),
+            # Only the names of the sites differ, but the first one gets the rest of 5:
+            # 3, 1, 1 and 2, 2, 1. Nothing was added.
+            (_star(5, (1, 2, 2)), _star(5, (3, 1, 1), capex=400)),
+            # Quarters divide 5 as it is planned, and not at each scale of the search.
+            (
+                _star(5, (1, 2, 2), resolution=0.25),
+                _star(5, (3, 1, 1), resolution=0.25, capacity=16),
+            ),
+            # The sites keep their order, so equal splits get equal rests.
+            (_star(5, (1, 2, 2)), _star(5, (2, 3, 3), capex=400, capacity=16)),
+        ],
+    )
+    for pair in (shares, priced):
+        assert _status(pair, *fields) == ["not comparable"] * 4
+        assert pair["added_limit"]["reason"] == (
+            "the rows carry different demand: 'd0' has other ends, splits, priority or "
+            "exclusions"
+        )
+    assert _status(quarters, *fields[:2]) == ["not comparable", "established"]
+    assert _status(wider, *fields[:2]) == ["established"] * 2
+
+
+def test_a_gain_with_another_rounding_has_no_price(tmp_path):
+    fields = ("added_limit", "added_mean_delivery")
+    prices = ("capex_per_added_limit", "capex_per_added_mean_delivery")
+    sites = (1, 2, 3)
+    rounded, equal = _pairs(
+        tmp_path,
+        [
+            # Quarters and wholes divide 5 in different ways: 1.75, 1.75, 1.5 and 2, 2, 1.
+            (
+                _star(5, sites, resolution=0.25),
+                _star(5, sites, resolution=1, capex=400, capacity=16),
+            ),
+            (_star(5, sites), _star(5, sites, capex=400, capacity=16)),
+        ],
+    )
+    assert _status(rounded, *fields) == ["established"] * 2
+    assert _status(rounded, *prices) == ["not established"] * 2
+    assert "rounded by 1/4 and 1 Gb/s" in rounded[prices[0]]["reason"]
+    assert "units.resolution" in rounded[prices[0]]["reason"]
+    assert rounded["added_mean_delivery"]["rounding"]["moved"].amount == Fraction(1, 2)
+    assert "rounding" not in equal["added_limit"]
+    summary = summarize_pairs([rounded])
+    assert summary["added_limit"]["median"] is not None
+    assert "traffic rounded by 1/4 and 1 Gb/s" in summary["added_limit"]["reasons"]
+
+
 def test_other_grids_laws_and_draws_are_not_comparable(tmp_path):
     cases = [
         ({"resolution": 0.25}, "steps of 0.5 and 0.25", None),
@@ -320,7 +396,7 @@ def test_reconnected_lines_are_unknown_on_other_devices(tmp_path):
     pair = _pair(tmp_path, _wired(*before), _wired(*after))
     assert pair["reconnected_lines"] == {
         "status": "not established",
-        "reason": "the later design has no node 'A/2', where an earlier line ends",
+        "reason": "the later variant has no node 'A/2', where an earlier line ends",
     }
 
 

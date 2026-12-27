@@ -914,3 +914,48 @@ def test_the_check_of_the_question_over_time_is_a_request_of_its_own(tmp_path):
             workspace.check_over_time(
                 body | {"text": yaml.safe_dump(model)}, inspection="left"
             )
+
+
+def test_the_failures_of_two_records_are_compared_by_their_checked_versions(
+    tmp_path, monkeypatch
+):
+    asked = []
+
+    def inspect(operation, *arguments, **limits):
+        asked.append(operation)
+        return run_inspection(operation, *arguments, **limits)
+
+    run_inspection = workspace_module.inspect
+    monkeypatch.setattr(workspace_module, "inspect", inspect)
+    path = tmp_path / "other.run.json"
+
+    def publish(rate):
+        model = deepcopy(_MODEL)
+        model["demands"]["d"]["rate"] = rate
+        run_jobs((ModelJob("other", model, path, workers=1),), overwrite=True)
+
+    run_jobs((ModelJob("r", _MODEL, tmp_path / "r.run.json", workers=1),))
+    publish(14)
+    with closing(open_workspace(tmp_path)) as workspace:
+        ids = {one["name"]: one["id"] for one in workspace.project_view()["files"]}
+        body = {"id": ids["r.run.json"], "other": ids["other.run.json"]}
+        found = workspace.screen_compare(body)
+        (listed,) = found["lists"]
+        after = listed["metrics"]["after"]
+        assert (after["before"]["exact"], after["after"]["exact"]) == ("7/12", "9/14")
+        assert after["delta"] is None and "offered traffic" in after["reason"]
+        assert all(row.keys() <= {"case", "after", "fullest"} for row in listed["rows"])
+        pinned = {**body, "other_revision": found["other_revision"]}
+        assert workspace.screen_compare(pinned) == found
+        assert asked.count("compare_failures") == 1
+        with pytest.raises(WorkspaceError) as caught:
+            workspace.screen_compare({**pinned, "revision": "0" * 64})
+        assert caught.value.code == "record_changed"
+        publish(15)
+        with pytest.raises(WorkspaceError) as caught:
+            workspace.screen_compare(pinned)
+        assert caught.value.code == "comparison_changed"
+        (listed,) = workspace.screen_compare(body)["lists"]
+        assert listed["metrics"]["after"]["after"]["exact"] == "2/3"
+        with pytest.raises(WorkspaceError):
+            workspace.screen_compare({"id": body["id"]})

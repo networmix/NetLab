@@ -360,8 +360,14 @@ reason why it does not subtract them:
 
 - Shares of a loss need the same offer. `BAC` and `BW@X` need the same healthy delivery.
   All of them also need the same demand matrix, because equal totals can hide traffic
-  that moved to another destination.
-- A maximum scale needs the same demand matrix and the same search grid.
+  that moved to another destination. That is what each flow offered after groups are
+  opened and amounts are rounded to `resolution`, and in a time question at each change
+  of the demand. If the runs only rounded one traffic by different quanta, as
+  `resolution: auto` can, the difference stays, and a note gives both quanta and how much
+  traffic went to other pairs.
+- A maximum scale needs the same search grid and the same demand matrix, with the groups
+  of each demand in the same order. The first groups get what is left over when an amount
+  is divided, so at some scales another order offers other traffic.
 - A time question needs the same horizon, `quiet_time`, `finish_by` and
   `controller_phase`.
 - If the demand is drawn, draws are paired by their number. A single draw needs the same

@@ -8,9 +8,11 @@ from dataclasses import dataclass
 from json import dumps
 from typing import TYPE_CHECKING
 
+from ._draws import demand_difference as draw_difference
 from ._failure_laws import _digest
 from ._planned import _UnavailableDemand
 from ._question_definition import definition, demand_facts, same_definition
+from ._traffic import rounding, rounding_view
 
 if TYPE_CHECKING:
     from ._screen_data import Object, ScreenRow
@@ -249,9 +251,26 @@ def demand_difference(own: Object, other: Object) -> str | None:
         return None
     if a["ends"] != b["ends"]:
         return "The offered demand has different endpoints"
-    if a["rates"] != b["rates"] or a["draws"] != b["draws"]:
-        return "The runs offer different demand"
-    return None
+    offers = a["offer"], b["offer"]
+    if offers[0]["key"] == offers[1]["key"] or rounding(*offers):
+        if a["draws"] is None or b["draws"] is None:
+            same = a["draws"] is b["draws"]
+        else:
+            drawn = [(one["draws"], len(one["draws"]["key"])) for one in (a, b)]
+            same = draw_difference(*drawn) is None
+        if same:
+            return None
+    return "The runs offer different demand"
+
+
+def demand_rounding(own: Object, other: Object) -> Object | None:
+    """How two rows rounded one demand, if they differ in nothing else."""
+    if own.get("demand") is None or other.get("demand") is None:
+        return None
+    if demand_difference(own, other):
+        return None
+    found = rounding(own["demand"]["offer"], other["demand"]["offer"])
+    return found and rounding_view(found)
 
 
 def different_samples(first: Object, second: Object) -> bool:
@@ -367,10 +386,11 @@ def pair_readings(
                     None
                 )
                 continue
-            if why := demand_difference(
+            facts = (
                 scope_facts(ready[row["row"]], scope),
                 scope_facts(others[match["row"]], chosen),
-            ):
+            )
+            if why := demand_difference(*facts):
                 reasons[why] = None
             identity = ("study", "state", "basis")
             for left in row["readings"]:
@@ -416,6 +436,7 @@ def pair_readings(
                                 "own": left,
                                 "other": beside,
                                 "keys": shared,
+                                "rounding": demand_rounding(*facts),
                             }
                         )
                 if not matched_basis:

@@ -8,7 +8,7 @@ export function createStage(request, changed) {
   const end = () => { visit.end(); place.abort(); };
 
   return {
-    /** The target that the page shows: { page, state, address }, or null before the first. */
+    /** The target that the page shows: { page, state, address, record }, or null before the first. */
     get shown() { return shown; },
     /** The state that is asked for, which a page draws. */
     get state() { return wanted?.state ?? {}; },
@@ -36,6 +36,8 @@ export function createStage(request, changed) {
     async show(target, draw) {
       visit.end();
       if (target.covers) { place.abort(); place = new AbortController(); }
+      // A step inside a record stays in that record, also while the page reads what the step asks for.
+      else if (shown?.record) target.record ??= shown.record;
       wanted = target;
       const mine = visit = createVisit(request, take);
       let taken = false;

@@ -47,6 +47,20 @@ test("a step inside the shown file keeps the page in use", async () => {
   assert.equal(stage.shown.state.row, "1");
 });
 
+test("a step inside a record keeps the record, so that the header can name its model and run it", async () => {
+  const stage = createStage(async () => ({}), () => {}), record = { source: { name: "net.yaml" } };
+  const target = { page: "results", state: { record: "a.run.json" }, record };
+  await stage.show({ ...target, covers: true }, async () => {});
+  let drawn;
+  const step = stage.show({ page: "results", state: { record: "a.run.json", versus: "b.run.json" }, covers: false }, () => new Promise(done => { drawn = done; }));
+  assert.equal(stage.shown.record, record);
+  drawn();
+  await step;
+  const opening = stage.show({ page: "results", state: { record: "b.run.json" }, covers: true }, async () => {});
+  await opening;
+  assert.equal(stage.shown.record, undefined);
+});
+
 test("a stale address takes the page and disables its actions", async () => {
   const stage = createStage(async () => ({}), () => {});
   const target = { page: "tables", state: { record: "a.plan.json" }, covers: true };

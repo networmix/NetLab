@@ -108,6 +108,34 @@ def _snapshot(artifact: Artifact, target: Path) -> str:
         ) from error
 
 
+def _compared_failures(before: Artifact, staging: Path, after: Artifact) -> dict:
+    """The figures and the rows of each list of the first record beside the second."""
+    from netlab import RecordError
+    from netlab.views import compared_failures
+
+    runs = []
+    for number, artifact in enumerate((before, after)):
+        target = staging / f"{number}.run.json"
+        _snapshot(artifact, target)
+        try:
+            runs.append(_read_run(target))
+        except RecordError as error:
+            message = error.without_outer_location(target)
+            raise WorkspaceError(
+                message,
+                code=error.issue["rule"],
+                issues=[{**error.issue, "message": message}],
+            ).for_file(artifact.path) from error
+    found = compared_failures(*runs)
+    for listed in found["lists"]:
+        # A list has one column for the second record: its loss, or its fullest link.
+        listed["rows"] = [
+            {name: row[name] for name in ("case", "after", "fullest") if name in row}
+            for row in listed["rows"]
+        ]
+    return {**found, "revisions": [run.content_sha256 for run in runs]}
+
+
 def _source(artifact: Artifact, staging: Path, header: dict) -> dict:
     size = artifact.stamp[2]
     revision = None
@@ -614,6 +642,8 @@ def _render(operation: str, values: tuple) -> dict:
                 ),
                 merge_link_members=True,
             )
+    if operation == "compare_failures":
+        return _compared_failures(*values)
     if operation == "source":
         return _source(*values)
     if operation == "revision":
@@ -1025,7 +1055,13 @@ def _answer(
     previous = tempfile.tempdir
     tempfile.tempdir = staging
     try:
-        if operation in {"source", "input", "model_source", "plan"}:
+        if operation in {
+            "compare_failures",
+            "source",
+            "input",
+            "model_source",
+            "plan",
+        }:
             values = (values[0], Path(staging), *values[1:])
         if operation in {"screen_summary", "screen_view", "screen_composition"}:
             values = (Path(staging), *values)

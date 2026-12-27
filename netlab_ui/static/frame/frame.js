@@ -83,6 +83,8 @@ export async function openFrame(root, { transport, files, pages }) {
      */
     save: (mine, options) => send.save(mine, options), run: (mine, options, then) => send.run(mine, options, then),
     get running() { return jobs.running || jobs.preparing; },
+    /** The question that the run follows over time, and the model file that it is in. Null for any other run. */
+    get simulating() { return jobs.running && next?.state?.question ? { question: next.state.question, model: jobs.model } : null; },
     get job() { return jobs.job; },
     /** Waits for the end of the run that goes on. */
     ended: () => jobs.running ? new Promise(done => { ends.push(done); }) : Promise.resolve(),

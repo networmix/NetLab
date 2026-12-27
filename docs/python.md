@@ -1454,6 +1454,31 @@ fractions as text with a unit. Check `delta` before you use it: it is null if [t
 values cannot be subtracted](cli.md#when-there-is-no-difference), and a missing answer
 never counts as zero.
 
+A `placement` has the largest reading over its failures as `largest.lost_share`,
+`largest.excused`, `largest.path_stretch` and, if nothing is lost and the loads were
+kept, `largest.utilization`. A `loss_over_time` question has `largest.during.lost_share`,
+the greatest loss at any moment while routes change, and `largest.end.lost_share`, that
+at the end of the runs whose routes came to rest. Its `cases` are the runs with one
+failure from start to end. They are matched by what fails, or by the number of the draw
+if the demand is drawn. A run is left out if another one of the question fails the same.
+
+Two files that you name are compared whatever they are called. If you have both runs
+open, `netlab.views.compared_failures(before, after)` puts the same readings at the
+failures that `RunExplorer(before).failures()` lists, by the number of each `case`. The
+largest readings are then those of the listed failures on each side, and a draw stands
+beside the other only if the same elements fail in both:
+
+```python
+from netlab import read_run
+from netlab.views import compared_failures
+
+before, after = (read_run(f"results/{name}.run.json") for name in ("old", "new"))
+for listed in compared_failures(before, after)["lists"]:
+    print(listed["question"], listed["metrics"]["after"])
+    for row in listed["rows"]:
+        print(row["case"], row.get("after"))
+```
+
 - `mean.lost` of a placement weights the absolute loss of each case. For sampled cases
   `before_count` and `after_count` have the counts, and `metrics["weight"]` compares the
   shares of all draws. For exact cases the weight is a probability.
@@ -1582,6 +1607,9 @@ both studies must be on the same axis, or both studies have none. There is a dif
 only if the two answers mean the same: their questions have the same definition, whatever
 their names are, and the same points were measured in one unit, with one horizon and with
 the same offered demand. Otherwise `comparable` is false and `reason` says what differs.
+If the demand is the same and only another quantum rounded it, the difference stays and
+`roundings` has, for each pair of rows, both values of `quantum` and the traffic `moved`
+to other pairs, which is null if the amounts change, as in the search of a scale.
 If it is the demand, `offered` has the total of each pair of rows. A second study with
 only one variant, such as a single record, stands beside every variant of the first one,
 also without a match.

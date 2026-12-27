@@ -56,6 +56,7 @@ _POST_ROUTES = {
     "/api/v1/screens/network-interest": "screen_network_interest",
     "/api/v1/screens/variants": "screen_variants",
     "/api/v1/screens/record": "screen_record",
+    "/api/v1/screens/compare": "screen_compare",
     "/api/v1/screens/inputs": "screen_inputs",
     "/api/v1/screens/run": "screen_run",
     "/api/v1/screens/table": "screen_table",
@@ -119,6 +120,9 @@ class Workspace(Protocol):
         self, body: object, *, abandoned: Callable[[], bool] | None = None
     ) -> JsonObject: ...
     def screen_record(
+        self, body: object, *, abandoned: Callable[[], bool]
+    ) -> JsonObject: ...
+    def screen_compare(
         self, body: object, *, abandoned: Callable[[], bool]
     ) -> JsonObject: ...
     def screen_run(
@@ -507,7 +511,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 else:
                     self._json(200, result)
-            elif action in {"screen_record", "screen_variants"}:
+            elif action in {"screen_compare", "screen_record", "screen_variants"}:
                 inspect = getattr(workspace, action)
                 self._json(200, inspect(body, abandoned=self._client_left))
             elif action is not None:

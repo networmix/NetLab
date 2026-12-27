@@ -16,13 +16,15 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from hashlib import sha256
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any, cast
 
 from netlab_model import QUESTION_LIMITS, display_number, fraction_text, read_fraction
 
-from ._draws import demand_difference, demand_draws
+from ._draws import demand_difference, demand_draws, demand_rounding
 from ._failure_laws import law_difference, read_law
-from ._planned import demand_ends, demand_reference, planned_rates
+from ._planned import demand_reference
+from ._traffic import offer, rounding, rounding_text, static_traffic
 from .metrics.distributions import middle_value
 from .metrics.model import (
     _case_groups,
@@ -83,21 +85,20 @@ def _settings(model: Model, question: str) -> Object:
     return {field: _plain(table.value(field, row)) for field in _SETTINGS}
 
 
-def _demands(model: Model, case: Case) -> dict[str, list[str]]:
-    """The planned rate of each demand of a case, and a digest of the rest of it."""
+def _demands(model: Model, outcome: Outcome, case: Case) -> Object:
+    """The planned rate of each demand of a case with a digest of its traffic, as it
+    was offered and before it was rounded, and the offer of all together."""
     table = model.demands
-    flows = demand_ends(case)
-    names = sorted(flows)
-
-    rate = planned_rates(case)
+    traffic = static_traffic(outcome, case)
     found = {}
-    for name, row in zip(names, map(int, table.rows(names)), strict=True):
-        rest = [
-            sorted(flows[name]),
-            *(table.value(f, row) for f in ("priority", "exclude")),
+    for name, row in zip(traffic, map(int, table.rows(list(traffic))), strict=True):
+        one, exclude = traffic[name], table.value("exclude", row)
+        found[name] = [
+            fraction_text(one.rate),
+            *(_digest([k, one.priority, exclude])[:16] for k in (one.key, one.split)),
         ]
-        found[name] = [fraction_text(rate(row)), _digest(rest)[:16]]
-    return found
+    whole = offer(traffic.values(), outcome.q, outcome.rate_unit)
+    return {"demands": found, "offer": whole}
 
 
 def _question(run: Run, name: str | None, kind: str) -> Outcome:
@@ -147,7 +148,7 @@ def _limit(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
         "value": fraction_text(case.scale),
         "step": fraction_text(_next_scale(case, case.scale) - case.scale),
         "unit": outcome.rate_unit,
-        "demands": _demands(model, case),
+        **_demands(model, outcome, case),
         "settings": settings,
     }
 
@@ -211,7 +212,7 @@ def _delivery(run: Run, model: Model, report: Mapping[str, Any]) -> Object:
         "study": study,
         "value": fraction_text(delivery.amount),
         "unit": delivery.unit,
-        "demands": _demands(model, demand_reference(cases)),
+        **_demands(model, outcome, demand_reference(cases)),
         "settings": settings,
         "law": read_law(model, study),
         "draws": None
@@ -306,12 +307,19 @@ def _missing(*facts: Mapping[str, Any]) -> Object | None:
     }
 
 
-def _different_demand(before: Mapping, after: Mapping) -> str | None:
-    """Say which demands two rows do not share. An equal sum is not one demand."""
+def _different_demand(before: Mapping, after: Mapping, rounded: bool) -> str | None:
+    """Say which demands two rows do not share. An equal sum is not one demand.
+
+    With ``rounded`` the rows only round their demand in another way.
+    """
+    # The rate, and the digest of the offer or of what it was before it was rounded.
+    parts = itemgetter(0, 2 if rounded else 1)
     names = [
         name
         for name in sorted(before.keys() | after.keys())
-        if before.get(name) != after.get(name)
+        if name not in before
+        or name not in after
+        or parts(before[name]) != parts(after[name])
     ]
     if not names:
         return None
@@ -322,7 +330,7 @@ def _different_demand(before: Mapping, after: Mapping) -> str | None:
     elif old[0] != new[0]:
         how = f"is {_number(old[0])} and {_number(new[0])}"
     else:
-        how = "has other ends, priority or exclusions"
+        how = "has other ends, splits, priority or exclusions"
     more = f", and {len(names) - 1} more" if len(names) > 1 else ""
     return f"the rows carry different demand: {name!r} {how}{more}"
 
@@ -334,7 +342,8 @@ def _number(text: str) -> str:
 def _incomparable(kind: str, before: Object, after: Object) -> str | None:
     if before["unit"] != after["unit"]:
         return f"the rows use different units: {before['unit']} and {after['unit']}"
-    if (reason := _different_demand(before["demands"], after["demands"])) is not None:
+    rounded = rounding(before["offer"], after["offer"]) is not None
+    if reason := _different_demand(before["demands"], after["demands"], rounded):
         return reason
     if before["question"] != after["question"]:
         return (
@@ -364,6 +373,7 @@ def _gain(kind: str, before: Object, after: Object) -> Object:
         return missing
     if (reason := _incomparable(kind, before, after)) is not None:
         return {"status": "not comparable", "reason": reason}
+    reason, rounded = None, rounding(before["offer"], after["offer"])
     if kind == "delivery":
         old, new = (
             draws and (draws["demand"], draws["count"])
@@ -372,7 +382,7 @@ def _gain(kind: str, before: Object, after: Object) -> Object:
         if difference := demand_difference(old, new):
             reason = f"the rows have {difference}"
             return {"status": "not comparable", "reason": reason}
-    reason = None
+        rounded = rounded or demand_rounding(old, new)
     if kind == "delivery" and (
         difference := law_difference(before["law"], after["law"])
     ):
@@ -386,12 +396,13 @@ def _gain(kind: str, before: Object, after: Object) -> Object:
     gain = _established(Quantity(change, before["unit"]))
     if kind == "delivery":
         gain["offered"] = Quantity(_offered(before), before["unit"])
+    gain |= {"rounding": rounded} if rounded else {}
     return gain | ({"reason": reason} if reason else {})
 
 
 def _offered(facts: Object) -> Fraction:
     return sum(
-        (read_fraction(rate) for rate, _ in facts["demands"].values()), Fraction()
+        (read_fraction(rate) for rate, *_ in facts["demands"].values()), Fraction()
     )
 
 
@@ -409,6 +420,13 @@ def _price(capex: Object, gain: Object, within_step: bool) -> Object:
     cost, amount = capex["value"], gain["value"].amount
     if cost < 0:
         return {"status": "saves", "reason": "the equipment costs less"}
+    if "rounding" in gain:
+        # A price says that the capacity bought the gain, and rounding can give one too.
+        return {
+            "status": "not established",
+            "reason": f"{rounding_text(gain['rounding'])}; one stated "
+            "units.resolution in both rows gives a price",
+        }
     if amount < 0:
         return {"status": "worse", "reason": "the gain is negative"}
     if not amount:
@@ -452,7 +470,7 @@ def _reconnected(before: Object, after: Object) -> Object:
     if unknown:
         return {
             "status": "not established",
-            "reason": f"the later design has no node {unknown[0]!r}, where an earlier "
+            "reason": f"the later variant has no node {unknown[0]!r}, where an earlier "
             "line ends",
         }
     left, right = by_place(gone, old), by_place(come, new)
@@ -500,12 +518,15 @@ def summarize_pairs(pairs: Sequence[Mapping[str, Any]]) -> Object:
             item["status"] for item in found if item["status"] != "established"
         )
         reasons = dict.fromkeys(item["reason"] for item in found if "reason" in item)
+        rounded = [item["rounding"] for item in found if "rounding" in item]
+        reasons |= dict.fromkeys(map(rounding_text, rounded))
         entry: Object = {
             "count": len(known),
             "planned": len(found),
             "excluded": dict(sorted(excluded.items())),
             "reasons": list(reasons),
             "median": None,
+            **({"roundings": rounded} if rounded else {}),
         }
         if known and len(units) < 2:
             amounts = [
