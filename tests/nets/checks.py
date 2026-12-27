@@ -69,6 +69,7 @@ class Answered:
         # What a comparison has to show of each question, once it is checked.
         self.means: dict[str, Fraction] = {}
         self.cases: Object = {}
+        self.followed, self.repeated = set[Any](), set[Any]()
 
     def _count(self) -> None:
         """Count all that is expected first, so a document that cannot be counted is
@@ -91,6 +92,8 @@ class Answered:
             for causes, picks in initial.items()
         }
         self.lost_in_control = network.lost_in_time(control, ())
+        # Such a run is one failure from start to end.
+        self.one_failure = network.one_failure(timed)
 
     # Model
 
@@ -214,7 +217,7 @@ class Answered:
         sets = {name for causes in self.lost_in_time for name, *_ in causes}
         (study,) = outcome.time_studies
         weights: Counter[Any] = Counter()
-        losses, numbers = [], []
+        losses, numbers, alone = [], [], []
         draws, horizon = self.timed.get("iterations"), self.timed["horizon"]
         for run in study.runs:
             causes = _causes(x for x in run.causes if x["failure"] in sets)
@@ -224,6 +227,8 @@ class Answered:
             if run.control:
                 _equal("control", (run.weight, causes), (0, frozenset()))
                 expected = self.lost_in_control
+            if self.one_failure:
+                alone.append((_identity(run.causes), run.weight))
             found = None if run.lost is None else run.lost.amount
             _equal("timed loss", found, expected, causes=causes)
             _equal("whole run", (run.complete, run.horizon.amount), (True, horizon))
@@ -248,6 +253,10 @@ class Answered:
         _equal("mean timed loss", study.weighted_loss.amount, mean)
         _equal("worst", study.worst_loss.amount, max(lost for _, lost in losses))
         self.means["timed"] = mean
+        # A comparison names a run by what fails, if nothing else happens in it.
+        named = Counter(name for name, _ in alone)
+        self.repeated = {name for name, count in named.items() if count > 1}
+        self.followed = {name for name, weight in alone if weight} - self.repeated
         worst = max(lost for _, lost in losses)
         self._check_readings("timed", {"mean.loss": mean, "worst.loss": worst})
 
@@ -439,6 +448,21 @@ def _compared(before: Answered, after: Answered) -> Iterator[Object]:
 _CASE_READINGS = ("weight", "offered", "delivered", "lost", "lost_share")
 
 
+def _check_followed(cases: list[Object], sides: list[Answered | None]) -> None:
+    """A comparison has each run over time that its failure names, on its own side."""
+    repeated = set[Any]().union(*(x.repeated for x in sides if x))
+    names = set[Any]().union(*(x.followed for x in sides if x)) - repeated
+    expected = {name: [bool(x) and name in x.followed for x in sides] for name in names}
+    found = {
+        _identity(case["causes"]): [
+            case["metrics"]["convergence"][x] is not None for x in ("before", "after")
+        ]
+        for case in cases
+    }
+    _equal("compared runs", found, expected)
+    _equal("one row of a run", len(cases), len(expected))
+
+
 def _check_rows(answer: Object, sides: list[Answered | None]) -> None:
     """A comparison has every reading, case and demand of the two answers."""
     name = answer["question"]
@@ -461,10 +485,15 @@ def _check_rows(answer: Object, sides: list[Answered | None]) -> None:
     _equal("compared readings", found, expected, question=name)
 
     placed = name == "placed"
-    cases = [x.cases if x and placed else {} for x in sides]
+    cases = [x.cases if x else {} for x in sides]
     means = [x.means[name] if x else None for x in sides]
     losses = shown(answer["lost_by_demand"], answer["lost_by_demand"])
     _equal("compared demands", losses, {"d": means} if placed else {}, question=name)
+    if not placed:
+        # A random failure is no cause, and it may change nothing more in the network.
+        if not any(x and x.timed.get("random_failures") for x in sides):
+            _check_followed(answer["cases"], sides)
+        return
     found = {}
     for case in answer["cases"]:
         values = shown(case["metrics"], _CASE_READINGS)

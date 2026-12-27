@@ -475,26 +475,38 @@ class Network:
         self, question: Object, initial: Iterable[Pick], known: Any = None
     ) -> list[tuple[Fraction, Fraction, State]]:
         """The states of one run. ``known`` keeps only the causes on these elements."""
-        horizon = _number(question["horizon"])
 
         def keep(picks: Iterable[Pick]) -> list[Pick]:
             return [p for p in picks if known is None or (p.kind, p.address) in known]
 
-        active = [(s, e, keep(picks)) for s, e, picks in self.outages(question)]
-        active += [(s, e, keep([pick])) for s, e, pick in self.processes(question)]
-        moments = {Fraction(0), horizon}
-        moments |= {t for s, e, _ in active for t in (s, e) if t < horizon}
-        cuts, held = sorted(moments), (keep(initial), self._expands_initial(question))
+        held = keep(initial), self._expands_initial(question)
         return [
-            (
-                start,
-                end,
-                self.state(
-                    [held, *((p, False) for s, e, p in active if s <= start < e)]
-                ),
-            )
+            (start, end, self.state([held, *((keep(p), False) for p in active)]))
+            for start, end, active in self._active(question)
+        ]
+
+    def _active(
+        self, question: Object
+    ) -> list[tuple[Fraction, Fraction, list[Iterable[Pick]]]]:
+        """What the outages and the random failures hold down, step by step."""
+        horizon = _number(question["horizon"])
+        spans = [(s, e, list(picks)) for s, e, picks in self.outages(question)]
+        spans += [(s, e, [pick]) for s, e, pick in self.processes(question)]
+        moments = {Fraction(0), horizon}
+        moments |= {t for s, e, _ in spans for t in (s, e) if t < horizon}
+        cuts = sorted(moments)
+        return [
+            (start, end, [picks for s, e, picks in spans if s <= start < e])
             for start, end in zip(cuts, cuts[1:], strict=False)
         ]
+
+    def one_failure(self, question: Object) -> bool:
+        """Whether a run without random failures has the same causes all the time."""
+        steps = {
+            frozenset(pick for picks in active for pick in picks)
+            for _, _, active in self._active(question)
+        }
+        return len(steps) == 1
 
     def _expands_initial(self, question: Object) -> bool:
         return "failures" in question and self.expands(question["failures"])

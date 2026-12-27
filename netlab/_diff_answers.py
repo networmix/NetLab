@@ -28,8 +28,9 @@ from ._failure_laws import (
     value_failure_difference,
     value_failure_rows,
 )
-from ._failure_list import Failure, Followed, Loss, _static_lists, _time_lists
+from ._failure_list import Failure, Followed, Loss, _time_lists
 from ._planned import _UnavailableDemand
+from ._screen_data import _p99 as path_stretch
 from ._traffic import (
     Offer,
     offer,
@@ -220,34 +221,51 @@ def _shares(losses) -> list[Fraction]:
     return [loss.share for loss in losses if loss is not None]
 
 
-def _failure_metrics(item: Object, rows: list[Failure], unit: str) -> dict[int, Object]:
-    """Read each failure of a placement, and the largest reading over all of them."""
+def _placed_loss(case: Case) -> Loss | None:
+    if case.failure is not None:
+        return None
+    offered, delivered = _total(case.offered), _total(case.delivered)
+    return Loss(offered, offered - delivered, _total(case.excused))
+
+
+def _failure_metrics(
+    item: Object, cases: list[Case], costs: list[int | None] | None, unit: str
+) -> dict[int, Object]:
+    """Read each failure of a placement, and the largest reading over all of them.
+
+    ``costs`` has the least healthy path cost of each flow, if the run recorded it.
+    """
     metrics, found = item["metrics"], {}
-    losses = [one.static for one in rows]
+    losses = [_placed_loss(case) for case in cases]
+    stretches = [
+        None
+        if costs is None or loss is None
+        else path_stretch(case._case, costs, loss.offered > loss.lost).value
+        for case, loss in zip(cases, losses, strict=True)
+    ]
     _largest(metrics, "lost_share", _shares(losses), None)
     _largest(metrics, "excused", [one and one.excused for one in losses], unit)
-    _largest(metrics, "path_stretch", [one.stretch for one in rows], None)
+    _largest(metrics, "path_stretch", stretches, None)
     shares: dict[int, Fraction] = {}
     # The fullest link says something only where nothing is lost.
     if not any(loss is not None and loss.lost for loss in losses):
         shares = {
-            id(one): full.share
-            for one in rows
-            if one.case is not None
-            and one.case.has_loads
-            and (full := one.case.fullest) is not None
+            id(case): full.share
+            for case in cases
+            if case.has_loads
+            and (full := case.fullest) is not None
             and full.share is not None
         }
     _largest(metrics, "utilization", shares.values(), None)
-    for one, loss in zip(rows, losses, strict=True):
+    for case, loss, stretch in zip(cases, losses, stretches, strict=True):
         values: Object = {}
         if loss is not None:
             values["excused"] = _exact(loss.excused, unit)
-        if one.stretch is not None:
-            values["path_stretch"] = _exact(one.stretch)
-        if id(one) in shares:
-            values["utilization"] = _exact(shares[id(one)])
-        found[id(one.case)] = values
+        if stretch is not None:
+            values["path_stretch"] = _exact(stretch)
+        if id(case) in shares:
+            values["utilization"] = _exact(shares[id(case)])
+        found[id(case)] = values
     return found
 
 
@@ -337,8 +355,19 @@ def placed_key(case: Case) -> str:
     return _key(case.index) if draws_demand(case) else _case_key(case)
 
 
+def _placed_failures(outcome) -> list[list[Case]]:
+    """The cases of each study of a placement, without that of the healthy network."""
+    studies: list[list[Case]] = []
+    for case in outcome.cases:
+        if case.index == 0:
+            studies.append([])
+        if case.index or not _takes_nothing(case._study):
+            studies[-1].append(case)
+    return studies
+
+
 def _placement(
-    item: Object, view: Object, cases, levels, costs, outcome, rows: list[Failure]
+    item: Object, view: Object, cases, levels, costs, outcome, failed: list[Case]
 ) -> None:
     metrics = item["metrics"]
     details = item["details"]
@@ -348,7 +377,8 @@ def _placement(
             _, item["losses"] = _delivery(cases[0])
     _delivery_metrics(metrics, "healthy", view["healthy"])
     _delivery_metrics(metrics, "worst", view["worst"])
-    failures = _failure_metrics(item, rows, cases[0].rate_unit)
+    references = (outcome._observation or {}).get("reference_cost")
+    failures = _failure_metrics(item, failed, references, cases[0].rate_unit)
     healthy = metrics.get("healthy.delivered")
     if healthy and _amount(healthy) and healthy["unit"] == "Gb/s" and costs:
         for name, value in costs["totals"].items():
@@ -678,15 +708,13 @@ def _question(
                 )
         return
     offsets = {id(case): i for i, case in enumerate(outcome.cases)}
-    published = next(one for one in _published(run)["questions"] if one["name"] == name)
-    references = (published.get("observation") or {}).get("reference_cost")
-    lists = (
-        [one.rows for one, _ in _static_lists(name, outcome, references)]
+    failed = (
+        _placed_failures(outcome)
         if kind == "placement"
         else [[]] * len(question["studies"])
     )
-    for view, static, rows in zip(
-        question["studies"], outcome.static_studies, lists, strict=True
+    for view, static, failures in zip(
+        question["studies"], outcome.static_studies, failed, strict=True
     ):
         cases = static.judged_cases
         item = add(
@@ -694,7 +722,7 @@ def _question(
         )
         details = item["details"]
         if kind == "placement":
-            _placement(item, view, cases, levels, costs, outcome, rows)
+            _placement(item, view, cases, levels, costs, outcome, failures)
         elif kind == "max_scale":
             worst = view["worst"] or {}
             _static_matrix(item, outcome, cases[0])
@@ -844,8 +872,16 @@ def _metrics(
         if name in ("BAC", "capex/Gb/s", "power/Gb/s") or name.startswith("BW@"):
             basis, label = "healthy.delivered", "healthy delivery"
         elif name.endswith("lost_share"):
-            # The largest share is over failures of one offer.
-            whole = "offered" if "offered" in (left or right) else "healthy.offered"
+            # The largest share is over failures of one offer. A replayed table can come
+            # from a network that was never healthy, so its worst case has to tell it.
+            whole = next(
+                (
+                    each
+                    for each in ("offered", "healthy.offered")
+                    if each in left or each in right
+                ),
+                "worst.offered",
+            )
             basis, label = (
                 whole
                 if name.startswith("largest.")
