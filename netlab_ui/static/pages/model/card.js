@@ -91,7 +91,7 @@ export function createCard(desk) {
   function remove(kind, name, paths, count, carried = []) {
     const before = read(), view = desk.view, found = removal(before, view, paths);
     const keep = carried.filter(link => !found.links.includes(link.key)).length;
-    const label = deleteLabel(kind, found, count, keep);
+    const label = count === null ? text.record.remove : deleteLabel(kind, found, count, keep);
     return button(label, () => forms.remove(name, before, view, found), { class: "danger" });
   }
   const unique = paths => [...new Map(paths.map(path => [tupleKey(path), path])).values()];
@@ -205,16 +205,18 @@ export function createCard(desk) {
 
   function linkCard({ a, b, links }) {
     const { view } = desk, records = recordsOf(links);
+    const limited = view.omitted.wires > 0;
     return [element("h3", {}, text.link.between(a.name, b.name)), ...records.slice(0, 12).map(({ path, links: mine }) => {
       const [link] = mine, copy = path?.[0] === "blueprints" ? inCopy(link.a) : null, all = path ? described(view, path).links : [], whole = path?.[0] === "network" && all.length === mine.length;
       const change = (name, value) => forms.changeNumber(link.a, path, name, value, text.copy.changeField(text.link[name], text.link.between(link.a, link.b)));
       const single = (name, value) => { const values = new Set(mine.map(one => shown(one[name]))); return values.size === 1 ? value : null; };
-      return element("fieldset", { "data-record": path?.slice(2).join("/") }, element("legend", {}, mine.length > 1 ? `${link.id}, ${text.status.links(mine.length)}` : text.link.between(link.a, link.b)),
-        all.length > mine.length && !copy ? element("p", { class: "note" }, changeLabel({ links: all })) : "",
+      const count = (limited ? text.status.visibleLinks : text.status.links)(mine.length);
+      return element("fieldset", { "data-record": path?.slice(2).join("/") }, element("legend", {}, mine.length > 1 || limited ? `${link.id}, ${count}` : text.link.between(link.a, link.b)),
+        all.length > mine.length && !copy ? element("p", { class: "note" }, limited ? text.status.visibleLinks(all.length) : changeLabel({ links: all })) : "",
         element("div", { class: "pair" },
           variedField(text.link.capacity, path, "capacity", numberField(text.link.capacity, single("capacity", link.capacity), value => value > 0, value => change("capacity", value), { unit: view.units.rate, locked: !canState(path, "capacity", copy, link.capacity) }), view.units.rate),
           variedField(text.link.delay, path, "delay", numberField(text.link.delay, single("delay", link.delay), value => value >= 0, value => change("delay", value), { unit: view.units.time, locked: !canState(path, "delay", copy, link.delay), bad: text.needZero }), view.units.time)),
-        route(path, mine), whole ? remove("links", link.id, [path], mine.length) : lineButton(link));
+        route(path, mine), whole ? remove("links", link.id, [path], limited ? null : mine.length) : lineButton(link));
     }), records.length > 12 ? element("p", {}, text.more(records.length - 12)) : ""];
   }
 

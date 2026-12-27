@@ -8,15 +8,17 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property
 from itertools import islice
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 from netlab_model import fraction_text
 
+from ._combined import CombinedReading, PartReading, ReadingGap, combine_readings
 from ._question_traffic import FailureKey, case_failures, run_failure, same_traffic
+from ._run_course import convergence_gap, convergence_reading, routing_periods
 from ._screen_data import _p99 as path_stretch
 from ._view_moment import steps
 from .metrics.model import _published as published
-from .results import _takes_nothing
+from .results import Quantity, _takes_nothing
 
 if TYPE_CHECKING:
     from ._run_course import ConvergencePeriod
@@ -28,6 +30,8 @@ STRETCH_SHARE = 0.99
 """The share of delivered traffic whose path stretch a row states."""
 
 _KINDS = {"link": "link", "wire": "link", "node": "node"}
+_NONE = ("no_traffic", "no_change", "no_time", "interrupted")
+"""The gaps of a reading that has nothing to measure."""
 
 
 class Loss(NamedTuple):
@@ -46,6 +50,13 @@ class Loss(NamedTuple):
     @property
     def share(self) -> Fraction:
         return self.lost / self.offered if self.offered else Fraction(0)
+
+    @property
+    def reading(self) -> PartReading:
+        """The share that is lost. Without offered traffic there is none."""
+        if not self.offered:
+            return PartReading(None, ReadingGap("no_traffic"))
+        return PartReading(self.share)
 
     def view(self) -> dict:
         return {
@@ -101,6 +112,7 @@ class Followed:
 
     @property
     def has_after(self) -> bool:
+        """Whether the period includes any time with settled routes."""
         return self.settled is not None and self.settled < self.end
 
     @property
@@ -127,7 +139,10 @@ class Followed:
 
     @property
     def after(self) -> Loss | None:
-        """The loss at the end, if routes have stopped changing by then, with its interval."""
+        """The loss at the end, if routes have stopped changing by then, with its interval.
+
+        None too if the next event came as soon as the routes were at rest.
+        """
         if self.settled is None or self.settled >= self.end or not self.traffic:
             return None
         first, loss = len(self.traffic) - 1, self.traffic[-1][2]
@@ -135,6 +150,99 @@ class Followed:
             first -= 1
         start = max(self.traffic[first][0], self.settled)
         return loss.within(start, self.traffic[-1][1])
+
+    @property
+    def unsettled(self) -> ReadingGap | None:
+        """Why the run does not say when its routes came to rest, or None if it does."""
+        if self.settled is not None:
+            return None
+        return convergence_gap(self.run, self.end)
+
+    @property
+    def loss_during(self) -> PartReading:
+        """The greatest share lost while routes still changed."""
+        if not self.recorded:
+            return PartReading(None, ReadingGap("not_recorded"))
+        if (loss := self.during) is None:
+            return PartReading(None, self.unsettled or ReadingGap("no_change"))
+        stop = self.end if self.settled is None else self.settled
+        if not any(row[2].offered for row in self.traffic if row[0] < stop):
+            return PartReading(None, ReadingGap("no_traffic"))
+        gap = self.unsettled
+        return PartReading(
+            loss.share, gap if gap is None or gap.kind != "interrupted" else None
+        )
+
+    @property
+    def loss_after(self) -> PartReading:
+        """The share lost at the end, after routes have stopped changing."""
+        if (gap := self.unsettled) is not None:
+            return PartReading(None, gap)
+        assert self.settled is not None
+        if self.settled >= self.end:
+            # The next event came as soon as the routes were at rest.
+            return PartReading(None, ReadingGap("no_time"))
+        if (loss := self.after) is None:
+            return PartReading(None, ReadingGap("not_recorded"))
+        return loss.reading
+
+    @property
+    def volume(self) -> PartReading:
+        """All that the network lost. A run that ended before convergence lost more."""
+        if not self.recorded:
+            return PartReading(None, ReadingGap("not_recorded"))
+        lost = sum(
+            ((end - start) * loss.lost for start, end, loss, _ in self.traffic),
+            Fraction(0),
+        )
+        gap = self.unsettled
+        return PartReading(
+            lost, self._cut if gap is None or gap.kind == "interrupted" else gap
+        )
+
+    @property
+    def _cut(self) -> ReadingGap | None:
+        """The end of a stopped run, if this part reaches to it."""
+        return self.run.gap if self.end == self.run.covered[1].amount else None
+
+    def over_periods(
+        self,
+        shares: list[Fraction],
+        recorded: bool,
+        empty: Literal["no_change", "no_time"],
+    ) -> PartReading:
+        """The greatest of the shares that the periods of convergence of the run lost.
+
+        ``empty`` says why a run that came to rest has no time of this phase.
+        """
+        if not recorded or not self.recorded:
+            return PartReading(None, ReadingGap("not_recorded"))
+        if self.traffic and not any(row[2].offered for row in self.traffic):
+            return PartReading(None, ReadingGap("no_traffic"))
+        gap = self.unsettled
+        if shares:
+            return PartReading(max(shares), gap)
+        return PartReading(None, gap or ReadingGap(empty))
+
+    @property
+    def convergence(self) -> PartReading:
+        """The longest time from an event until the last change of a route it caused."""
+        if self.period is not None:
+            return self.period.convergence(self.run)
+        unit = self.run.time_unit
+        if windows := routing_periods(self.run, self.run.recovery):
+            longest = max(
+                (
+                    changed - start
+                    for start, changed, *_ in windows
+                    if changed is not None
+                ),
+                default=Fraction(0),
+            )
+            return convergence_reading(Quantity(longest, unit), self.unsettled)
+        if self.settled is not None and self.one_state:
+            return convergence_reading(Quantity(self.settled - self.start, unit), None)
+        return PartReading(None, self.unsettled or ReadingGap("not_recorded"))
 
 
 @dataclass(eq=False)
@@ -222,6 +330,72 @@ class Failure:
         It tells a loss that nobody recorded from a run whose routes never changed.
         """
         return None if self.timed is None else self.timed.recorded
+
+    def part(self, name: str) -> PartReading | None:
+        """One reading of the failure, or None if nothing asks for it.
+
+        It is the share lost ``after`` or ``during`` convergence or at the end of the
+        run (``simulated``), the time of ``convergence``, or the ``peak`` of the shares.
+        """
+        if name == "after":
+            if self.static is not None:
+                return self.static.reading
+            if self.timed is None:
+                return PartReading(None, ReadingGap("not_recorded"))
+            return self.timed.loss_after
+        if name == "peak":
+            found = combined([self], ("after", "during", "simulated"))
+            unknown = [
+                gap
+                for gap, _ in found.gaps
+                if found.total == 0 or gap.kind not in _NONE
+            ]
+            return PartReading(
+                cast(Fraction | None, found.value), unknown[0] if unknown else None
+            )
+        if name == "simulated" and self.static is None:
+            return None
+        if self.timed is None:
+            return PartReading(None, ReadingGap("not_run"))
+        part = {
+            "during": self.timed.loss_during,
+            "simulated": self.timed.loss_after,
+            "convergence": self.timed.convergence,
+        }[name]
+        if part.gap is None and not self.by_run and not self.simulated_whole:
+            # Another set of its causes has no run, and can lose more.
+            return PartReading(part.value, ReadingGap("not_run"))
+        return part
+
+
+def reading_view(part: PartReading) -> dict:
+    """One reading as a row has it: a value, whether it is a bound, and what lacks."""
+    found = combine_readings("largest", [part])
+    view = found.view()
+    return {
+        "value": None if view["value"] is None else view["value"]["approx"],
+        "bound": found.bound,
+        "gap": view["gaps"][0] if view["gaps"] else None,
+    }
+
+
+def combined(failures: Iterable[Failure], names: Sequence[str]) -> CombinedReading:
+    """The largest of these readings of some failures.
+
+    A question that nobody followed over time leaves no reading over time unknown.
+    """
+    failures = list(failures)
+    timed = any(one.timed is not None for one in failures)
+    return combine_readings(
+        "largest",
+        [
+            part
+            for one in failures
+            for name in names
+            if (timed or name in ("after", "peak"))
+            and (part := one.part(name)) is not None
+        ],
+    )
 
 
 @dataclass(eq=False)
@@ -566,12 +740,15 @@ def order(
     names: Mapping[int, str],
     share: Callable[[Failure], float] | None,
 ) -> None:
-    """Put the greatest loss first. Without any loss, the fullest link decides."""
+    """Put the greatest loss first. Without any loss, the fullest link decides.
+
+    A failure of unknown loss stands before those that lose nothing.
+    """
 
     def key(one: Failure) -> tuple:
         after, during = one.after, one.during
         return (
-            after is None,
+            1 if after is None else 0 if after.share > 0 else 2,
             0 if after is None else -after.share,
             0 if during is None else -during.share,
             0 if share is None else -share(one),

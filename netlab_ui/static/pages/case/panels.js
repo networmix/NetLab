@@ -4,6 +4,7 @@ import { tupleKey } from "../../identity.js";
 import { button, element } from "../../frame/controls.js";
 import { tip } from "../../frame/tips.js";
 import { metricName } from "../../metrics/metric.js";
+import { gapText } from "../../metrics/reading.js";
 import { quantityText } from "../../quantity.js";
 import { amount, percent, time } from "../../metrics/values.js";
 import { demandAddress, sameDemand } from "./demand.js";
@@ -66,7 +67,7 @@ export function limitsPanel({ limits, link, chosen, findLate, names = addresses 
   ];
 }
 
-export function lossPanel({ moment, network, units, course, link, chosen, find, drawn, names = addresses }) {
+export function lossPanel({ moment, network, units, course, link, chosen, find, without, names = addresses }) {
   const { places, demands, reasons } = moment, said = (one, by) => one.node ? by.node(one.node) : text.flow(by.node(one.from), by.node(one.to));
   const name = one => said(one, names), title = one => tipOf(said(one, addresses), name(one));
   if (!demands) return [note(text.loss.notRecorded)];
@@ -87,7 +88,7 @@ export function lossPanel({ moment, network, units, course, link, chosen, find, 
       opens(false, element("td", {}, placeLink(one)),
         element("td", {}, swatch(causeLook(one.cause)), causeName(one.cause)), number("td", amount(one.lost))))),
     element("h3", {}, text.loss.demands, units.rate ? `, ${units.rate}` : ""), find(demands.found, demands.total),
-    rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", drawn ? text.loss.mean : text.loss.healthy)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(sameDemand(chosen, one.leaf),
+    rows.length ? table(text.loss.demands, heads(text.loss.demand, ...whole ? [number("th", without)] : [], number("th", text.loss.delivered), number("th", text.loss.lost), ...known ? [text.loss.cause] : []), rows.map(one => opens(sameDemand(chosen, one.leaf),
       element("td", {}, element("a", { href: link({ tab, ...demandAddress(one.leaf) }), title: flowTip(one, names, one.leaf[0]) }, ...namedDemand(one, pairs, flowName(one, names)))), ...whole ? [number("td", one.healthy === null ? "" : amount(one.healthy))] : [], number("td", amount(one.delivered)),
       number("td", amount(one.lost)), ...known ? [element("td", {}, whyOf(one.loss))] : []))) : "",
     demands.found > rows.length ? element("p", { class: "note" }, `${text.loss.more(demands.found - rows.length)} `, element("a", { href: link({ all: 1 }) }, text.all)) : "",
@@ -115,19 +116,21 @@ export function limitPanel({ scale, moment, units, link, chosen = () => false, n
 }
 
 const shades = 5;
+/** Why a demand has no recovery time though its route was lost: the loss stays, or this part ended before anybody knows. */
+const stillLost = ({ lasting, unknown }) => lasting ? text.demands.lasting : unknown === "no_time" ? text.demands.nextEvent : gapText(unknown) ?? null;
 const shortTime = value => value >= 10 ? String(Math.round(value)) : String(Number(value.toPrecision(2)));
 /** When each demand had its route again: a cell for each pair of nodes, or a row for each demand when some have several nodes. */
 export function demandsPanel({ course, units, link, chosen, find, words, names = addresses }) {
   if (!course) return [note(text.demands.noTimes)];
   if (!course.flows) return [note(text.demands.notRecorded)];
   const { rows, total, losing } = course.flows, late = Math.max(0, ...rows.map(one => one.recovery_time ?? 0));
-  const said = one => one.lasting ? text.demands.lasting : one.recovery_time === null ? one.volume > 0 ? text.demands.full : text.demands.none : time(one.recovery_time, units.time);
-  const look = one => one.lasting ? "lasting" : one.recovery_time === null ? one.volume > 0 ? "full" : "" : `late-${Math.max(1, Math.ceil(one.recovery_time / late * shades))}`;
-  const cell = one => element("a", { class: `cell ${look(one)}`, href: link({ tab: "path", ...demandAddress(one.leaf) }), "aria-current": sameDemand(one.leaf, chosen) ? "true" : null, title: [`${flowName(one, names)}: ${said(one)}`, flowTip(one, names)].filter(Boolean).join("\n"), "aria-label": `${flowName(one, names)}: ${said(one)}` }, one.lasting || one.recovery_time === null ? "" : element("span", { "aria-hidden": "true" }, shortTime(one.recovery_time)));
+  const said = one => stillLost(one) ?? (one.recovery_time === null ? one.volume > 0 ? text.demands.full : text.demands.none : time(one.recovery_time, units.time));
+  const look = one => stillLost(one) ? "lasting" : one.recovery_time === null ? one.volume > 0 ? "full" : "" : `late-${Math.max(1, Math.ceil(one.recovery_time / late * shades))}`;
+  const cell = one => element("a", { class: `cell ${look(one)}`, href: link({ tab: "path", ...demandAddress(one.leaf) }), "aria-current": sameDemand(one.leaf, chosen) ? "true" : null, title: [`${flowName(one, names)}: ${said(one)}`, flowTip(one, names)].filter(Boolean).join("\n"), "aria-label": `${flowName(one, names)}: ${said(one)}` }, stillLost(one) || one.recovery_time === null ? "" : element("span", { "aria-hidden": "true" }, shortTime(one.recovery_time)));
   const single = rows.every(one => one.from.length === 1 && one.to.length === 1), pairs = Map.groupBy(rows, pairKey);
   const sorted = key => [...new Set(rows.map(one => one[key][0]))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   const head = element("h3", {}, metricName("recovery"), units.time ? `, ${units.time}` : "");
-  const legend = element("p", { class: "key" }, element("span", {}, swatch("cell"), text.demands.none), late ? element("span", {}, swatch(`late-${shades}`), text.demands.upTo(time(late, units.time))) : "", rows.some(one => one.lasting) ? element("span", {}, swatch("lasting"), text.demands.lasting) : "", rows.some(one => look(one) === "full") ? element("span", {}, swatch("full"), text.demands.full) : "",
+  const legend = element("p", { class: "key" }, element("span", {}, swatch("cell"), text.demands.none), late ? element("span", {}, swatch(`late-${shades}`), text.demands.upTo(time(late, units.time))) : "", ...[...new Set(rows.map(stillLost).filter(Boolean))].map(words => element("span", {}, swatch("lasting"), words)), rows.some(one => look(one) === "full") ? element("span", {}, swatch("full"), text.demands.full) : "",
     // Of a great many demands only those that lose traffic are listed.
     total > rows.length ? `${text.demands.other(total - losing)}${losing > rows.length ? `, ${text.loss.more(losing - rows.length)}` : ""}` : "");
   if (!words.length && single && pairs.size === rows.length && total === rows.length && sorted("to").length <= 40 && rows.length > 3) {
@@ -155,7 +158,7 @@ export function pathPanel({ course, moment, units, link, now, clock, update, nam
   const flow = course.flows?.rows.find(one => sameDemand(one.leaf, path.leaf));
   return [
     element("h3", { title: flowTip({ from: [path.from], to: [path.to] }, names) }, text.flow(names.node(path.from), names.node(path.to))),
-    flow?.recovered ? element("p", {}, metricName("recovery"), ` ${time(flow.recovery_time, units.time)}`) : flow?.lasting ? element("p", {}, text.demands.lasting) : "",
+    flow?.recovered ? element("p", {}, metricName("recovery"), ` ${time(flow.recovery_time, units.time)}`) : flow && stillLost(flow) ? element("p", {}, stillLost(flow)) : "",
     table(text.path.ways, heads(text.path.ways, number("th", text.path.share)), path.ways.map(one => element("tr", {}, element("td", {}, way(one.nodes, one.outcome, names)), number("td", percent(one.share))))),
     path.ways_total > path.ways.length ? note(text.path.more(path.ways_total - path.ways.length)) : "",
     update?.steps.length ? table(text.path.step, heads(text.path.step, text.path.node, number("th", units.time ?? "")), update.steps.map(step => element("tr", {}, element("td", { title: text.stepHelp[step.kind]?.join(" ") }, swatch(lookOf[step.kind]), text.steps[step.kind] ?? step.kind, text.parameters[step.kind] ? element("code", {}, text.parameters[step.kind]) : ""),

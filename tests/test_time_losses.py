@@ -133,10 +133,27 @@ def test_operation_overlap_counts_full_loss_and_only_one_total(tmp_path):
             "Action": "work",
             "Target": "node X",
             "Campaigns": "",
+            "Row": "participant",
             "Lost volume (Gb)": "24",
             "Sole cause (Gb)": "8",
+            "Question": "time",
+            "Time study": str(screen["study"]),
+            "Run": str(screen["run"]),
+            "Reducer": "sum",
+            "Scope": "run",
+            "From (s)": "0",
+            "To (s)": "8",
+            "Horizon (s)": "8",
+            "Run status": "complete",
+            "complete": "true",
+            "reason": "",
         }
     ]
+    interval = explorer.time_screen(by="operation", start="2", end="5", format="csv")
+    assert interval["filename"] == "run-works-interval.csv"
+    (row,) = DictReader(StringIO(interval["csv"]))
+    assert (row["Scope"], row["From (s)"], row["To (s)"]) == ("interval", "2", "5")
+    assert (row["Horizon (s)"], row["complete"]) == ("8", "true")
     event = explorer.failure("time", run=screen["run"], at="3")["time"]
     assert [row["event"] for row in event["events"]] == ["outage_start"]
     (ongoing,) = event["works"]
@@ -545,11 +562,14 @@ def test_run_window_extends_at_convergence_and_clips_quiet_loss(tmp_path):
     moving = explorer.time_screen(start="2", end="3")
     (period,) = moving["events"]["rows"]
     assert (period["start"]["exact"], period["end"]["exact"]) == ("1/1", "4/1")
+    assert period["duration"]["exact"] == "3/1"
+    assert period["peak_after_reading"]["gaps"][0]["kind"] == "not_in_interval"
     quiet = explorer.time_screen(start="5", end="7")
     (period,) = quiet["events"]["rows"]
     assert (period["start"]["exact"], period["end"]["exact"]) == ("5/1", "7/1")
     assert quiet["events"]["count"] == 0
     assert quiet["lost"]["exact"] == period["lost"]["exact"] == "16/1"
+    assert period["peak_during_reading"]["gaps"][0]["kind"] == "not_in_interval"
 
 
 @pytest.mark.parametrize(
@@ -738,7 +758,7 @@ def test_masked_work_end_does_not_join_running_failure_convergence(tmp_path):
     assert (ended["lost"]["exact"], ended["alone"]["exact"]) == ("0/1", "0/1")
     event = explorer.failure("time", run=screen["run"], at="26")["time"]
     (work,) = event["works"]
-    assert event["volume"] == 32
+    assert event["volume"]["value"] == 32
     assert work["key"] == {"kind": "work", "name": "m", "target": {"node": "Q"}}
     assert work["events"] == [{"at": "26", "kind": "task_end"}]
     assert (work["lost"]["exact"], work["alone"]["exact"]) == (

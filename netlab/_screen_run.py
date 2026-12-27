@@ -1,6 +1,6 @@
 """The checked view of one long run and its maintenance."""
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from csv import writer
@@ -14,6 +14,7 @@ from typing import Literal, cast
 
 from netlab_model import Model, Number, fraction_text, read_fraction
 
+from ._combined import PartReading, ReadingGap, combine_readings
 from ._failure_list import messages
 from ._losses import LossKey, _identity, losses
 from ._run_course import TrafficPeriod, _loss_integral
@@ -213,6 +214,7 @@ def _chart(
         "volume": Quantity(volume, unit),
         "has_loss": bool(volume),
         "share": volume / offered if offered else None,
+        "share_status": "no_traffic" if not offered else None,
         "time_with_loss": Quantity(time_with_loss, run.time_unit),
         "cuts": [
             fraction_text(unproject(places[-1] * index / pixels))
@@ -286,6 +288,7 @@ def _periods(
             {
                 "start": part.start,
                 "settled": part.settled,
+                "_convergence": part.convergence(run),
                 "unfinished": part.settled is None,
                 "end": part.end,
                 "events": events[index],
@@ -378,6 +381,57 @@ def _scoped_periods(
             row["after"] = Quantity(after - settled, unit)
 
 
+def _span_traffic(
+    rows: tuple[TrafficPeriod, ...], start: Fraction, end: Fraction
+) -> tuple[TrafficPeriod, ...]:
+    first = max(0, bisect_right(rows, start, key=lambda row: row.start.amount) - 1)
+    if first < len(rows) and rows[first].end.amount <= start:
+        first += 1
+    last = bisect_left(rows, end, key=lambda row: row.start.amount)
+    return rows[first:last]
+
+
+def _span_loss(
+    traffic: tuple[TrafficPeriod, ...],
+    measured: tuple[TrafficPeriod, ...] | None,
+    start: Fraction,
+    end: Fraction,
+    run: TimeRun,
+) -> Object:
+    """Measure an event interval with the offered volume of the whole network."""
+    if measured is None:
+        return {"status": "not_recorded"}
+    measured = _span_traffic(measured, start, end)
+    offered = sum(
+        (
+            (min(end, row.end.amount) - max(start, row.start.amount))
+            * row.offered.amount
+            for row in measured
+        ),
+        Fraction(),
+    )
+    lost, peak = Fraction(), Fraction()
+    moment = next(
+        (max(start, row.start.amount) for row in measured if row.offered.amount), start
+    )
+    for row in _span_traffic(traffic, start, end):
+        begin, finish = max(start, row.start.amount), min(end, row.end.amount)
+        if begin >= finish:
+            continue
+        rate = sum((value.amount for value in row.loss.values()), Fraction())
+        lost += (finish - begin) * rate
+        if row.offered.amount and (share := rate / row.offered.amount) > peak:
+            peak, moment = share, begin
+    return {
+        "status": None if offered else "no_traffic",
+        "lost": Quantity(lost, (run.rate_unit, run.time_unit)),
+        "offered": Quantity(offered, (run.rate_unit, run.time_unit)),
+        "share": lost / offered if offered else None,
+        "peak_share": peak if offered else None,
+        "peak_at": Quantity(moment, run.time_unit) if offered else None,
+    }
+
+
 def _period_window(
     periods: list[Object],
     events: Sequence[Object],
@@ -407,6 +461,11 @@ def _period_window(
         )
         if (settled := row.get("settled")) is not None:
             found["settled"] = Quantity(max(start, min(end, settled.amount)), unit)
+            found["during_outside"] = row["start"].amount < settled.amount <= start
+            found["after_outside"] = end <= settled.amount < row["end"].amount
+            found["no_change"] = (
+                row["start"].amount == settled.amount and start == settled.amount
+            )
         return found
 
     return (
@@ -421,38 +480,64 @@ def _period_window(
 
 
 def _period_readings(
-    periods: list[Object], traffic: tuple[TrafficPeriod, ...], run: TimeRun
+    periods: list[Object],
+    traffic: tuple[TrafficPeriod, ...],
+    measurement: tuple[TrafficPeriod, ...] | None,
+    run: TimeRun,
+    gap: ReadingGap | None,
 ) -> None:
-    starts = [row.start.amount for row in traffic]
+    covered_end = run.covered[1].amount
     for period in periods:
         if "settled" not in period:
             continue
         settled = period["settled"]
+        duration = _convergence_part(period)
+        unfinished = duration.gap if period["unfinished"] else None
         start, middle, end = (
             period["start"].amount,
             (settled or period["end"]).amount,
             period["end"].amount,
         )
-        peaks = [Fraction(), Fraction()]
-        for row in traffic[
-            max(0, bisect_right(starts, start) - 1) : bisect_right(starts, end)
-        ]:
-            offered = row.offered.amount
-            if not offered:
-                continue
-            share = (
-                sum((amount.amount for amount in row.loss.values()), Fraction())
-                / offered
-            )
-            for index, (left, right) in enumerate(((start, middle), (middle, end))):
-                if left < right and row.start.amount < right and row.end.amount > left:
-                    peaks[index] = max(peaks[index], share)
-        measured = period["lost"] is not None
-        period["peak_during"] = peaks[0] if measured else None
-        period["peak_after"] = peaks[1] if measured and settled is not None else None
-        period["duration"] = (
-            Quantity(middle - start, run.time_unit) if settled is not None else None
+        when = (
+            (
+                "during",
+                start,
+                middle,
+                "no_change" if period.get("no_change") else "no_time",
+            ),
+            ("after", middle, end, "no_time"),
         )
+        for phase, left, right, empty in when:
+            outside = period.get(f"{phase}_outside", False)
+            reading: Object = (
+                _span_loss(traffic, measurement, left, right, run)
+                if left < right
+                else {"status": "not_in_interval" if outside else empty}
+            )
+            missing = reading["status"]
+            stopped = gap if right == covered_end else None
+            phase_gap = ReadingGap(missing) if missing else None
+            if not outside:
+                if phase == "after":
+                    if unfinished is not None:
+                        phase_gap, missing = unfinished, unfinished.kind
+                    elif stopped and missing != "no_time":
+                        phase_gap = stopped
+                elif not missing and unfinished and unfinished.kind != "interrupted":
+                    phase_gap = unfinished
+            period[f"peak_{phase}"] = reading.get("peak_share")
+            period[f"peak_{phase}_status"] = missing
+            period[f"peak_{phase}_reading"] = combine_readings(
+                "largest", [PartReading(reading.get("peak_share"), phase_gap)]
+            ).view()
+        period["duration"] = duration.value
+        period["duration_reading"] = combine_readings("largest", [duration]).view()
+
+
+def _convergence_part(period: Object) -> PartReading:
+    if period.get("during_outside"):
+        return PartReading(None, ReadingGap("not_in_interval"))
+    return period["_convergence"]
 
 
 def _event_in_selection(
@@ -487,7 +572,7 @@ def _breakdown(
     project: Callable[[Fraction], Fraction],
     label: Callable[[object], str | None],
     *,
-    export: bool = False,
+    export: tuple[Literal["run", "interval"], str, int, int] | None = None,
 ) -> Object:
     table = model.tables()["nodes"]
     asns = {table.value("asn", index) for index in range(len(table))} - {None}
@@ -503,6 +588,12 @@ def _breakdown(
         else None
     )
     rows = result.rows if result is not None else ()
+    unknown = (
+        result.unknown
+        if result is not None and by in {"element", "operation"}
+        else None
+    )
+    no_failure = result.no_failure if result is not None and by == "element" else None
     bands = _failure_bands(run, start, end) if by == "element" else {}
     missing = bands.keys() - {_identity(row.key) for row in rows}
     if "element" in where:
@@ -548,6 +639,7 @@ def _breakdown(
         ((bands[key][0], zero, zero, None, None) for key in empty),
     )
     if export:
+        scope, question, study, run_index = export
         name = "works" if by == "operation" else by
         file = StringIO(newline="")
         csv = writer(file)
@@ -557,7 +649,62 @@ def _breakdown(
             if by == "operation"
             else ({"element": "Failure", "as": "AS", "node": "Node"}.get(by, "Demand"),)
         )
-        csv.writerow((*columns, f"Lost volume ({unit})", f"Sole cause ({unit})"))
+        csv.writerow(
+            (
+                *columns,
+                "Row",
+                f"Lost volume ({unit})",
+                f"Sole cause ({unit})",
+                "Question",
+                "Time study",
+                "Run",
+                "Reducer",
+                "Scope",
+                f"From ({run.time_unit})",
+                f"To ({run.time_unit})",
+                f"Horizon ({run.time_unit})",
+                "Run status",
+                "complete",
+                "reason",
+            )
+        )
+        gap = run.gap
+        scope_gap = gap if scope == "run" else None
+        interval = (
+            question,
+            study,
+            run_index,
+            "sum",
+            scope,
+            _csv_number(start),
+            _csv_number(end),
+            _csv_number(run.horizon.amount),
+            str(gap) if gap else "complete",
+        )
+
+        def loss_reading(amount: Quantity | None):
+            missing = scope_gap or (
+                ReadingGap("not_recorded") if amount is None else None
+            )
+            return combine_readings("sum", [PartReading(amount, missing)])
+
+        def loss_value(value: Quantity | Fraction | None) -> str | None:
+            return _csv_number(value.amount if isinstance(value, Quantity) else value)
+
+        def append(identity, kind, lost, alone, complete, reason):
+            csv.writerow(
+                (
+                    *identity,
+                    kind,
+                    loss_value(lost),
+                    loss_value(alone),
+                    *interval,
+                    str(complete).lower(),
+                    reason,
+                )
+            )
+
+        written = False
         for key, lost, alone, _, _ in sources:
             if by == "operation" and isinstance(key, Mapping):
                 names = key.get(
@@ -574,14 +721,55 @@ def _breakdown(
                     label(key)
                     or (_element_text(key) if isinstance(key, Mapping) else str(key)),
                 )
-            csv.writerow(
-                (
-                    *identity,
-                    _csv_number(lost.amount) if lost else None,
-                    _csv_number(alone.amount) if alone else None,
-                )
+            lost_reading, alone_reading = loss_reading(lost), loss_reading(alone)
+            append(
+                identity,
+                "participant",
+                lost_reading.value,
+                alone_reading.value,
+                lost_reading.complete and alone_reading.complete,
+                lost_reading.reason or alone_reading.reason,
             )
-        return {"csv": file.getvalue(), "filename": f"run-{name}.csv"}
+            written = True
+        unnamed = ("",) * len(columns)
+        if unknown is not None and unknown.amount:
+            append(
+                unnamed,
+                "unknown_participants",
+                unknown,
+                None,
+                False,
+                "unknown participants"
+                if scope_gap is None
+                else f"unknown participants; {scope_gap}",
+            )
+            written = True
+        if no_failure is not None and no_failure.amount:
+            reading = loss_reading(no_failure)
+            append(
+                unnamed,
+                "no_failed_participant",
+                reading.value,
+                None,
+                reading.complete,
+                reading.reason,
+            )
+            written = True
+        if not written:
+            reading = loss_reading(zero)
+            append(
+                unnamed,
+                "interval",
+                reading.value,
+                None,
+                reading.complete,
+                reading.reason,
+            )
+        suffix = ("-interval" if scope == "interval" else "") + (
+            "-stopped" if gap else ""
+        )
+        filename = f"run-{name}{suffix}"
+        return {"csv": file.getvalue(), "filename": f"{filename}.csv"}
 
     total = len(rows) + len(empty)
     selection = next(iter(where.items()), None)
@@ -601,12 +789,8 @@ def _breakdown(
             if selection is not None
             else {}
         ),
-        "unknown": result.unknown
-        if result is not None and by in {"element", "operation"}
-        else None,
-        "no_failure": result.no_failure
-        if result is not None and by == "element"
-        else None,
+        "unknown": unknown,
+        "no_failure": no_failure,
         **(
             {"operation": result.operation if result is not None else None}
             if operated
@@ -768,10 +952,14 @@ def _work(
     }
 
 
-def _run_order(runs: Sequence[TimeRun], index: int) -> tuple[bool, Fraction]:
+def _run_order(runs: Sequence[TimeRun], index: int) -> tuple[bool, bool, Fraction]:
     run = runs[index]
     lost = run.lost
-    return bool(run.weight), lost.amount if lost is not None else Fraction(-1)
+    return (
+        bool(run.weight),
+        run.complete,
+        lost.amount if lost is not None else Fraction(-1),
+    )
 
 
 def time_run_view(
@@ -880,6 +1068,7 @@ def time_run_view(
         periods, actual_events, left, right, chosen.time_unit
     )
     whole_coverage = begin == left < right == finish
+    requested_gap = chosen.gap if start is None and end is None else None
     where = {} if participant is None else {participant_by or by: selected}
     traffic_saved = measurement is not None and left < right
     if traffic_saved and where:
@@ -940,6 +1129,8 @@ def time_run_view(
         tracks,
         network_traffic=measurement if where else None,
     )
+    if not traffic_saved:
+        chart["share_status"] = "not_recorded"
     project = chart.pop("position")
     if at is None and schedule_view:
         losing = [
@@ -981,9 +1172,10 @@ def time_run_view(
         )
         index = min(len(bounds) - 2, bisect_right(bounds, moment) - 1)
         if schedule_view and index >= 0:
-            interval = bounds[index : index + 2]
+            interval = bounds[index], bounds[index + 1]
             instant["span"] = [Quantity(bound, chosen.time_unit) for bound in interval]
             instant["span_positions"] = [project(bound) for bound in interval]
+            instant["span_loss"] = _span_loss(traffic, measurement, *interval, chosen)
     volume = cast(Quantity, chart["volume"])
     element_label = element_labels(record.model)
 
@@ -1009,7 +1201,14 @@ def time_run_view(
             limit,
             project,
             label,
-            export=format == "csv",
+            export=(
+                "interval" if start is not None or end is not None else "run",
+                question,
+                study,
+                run,
+            )
+            if format == "csv"
+            else None,
         )
         if traffic_saved or converged and by == "element" and left < right
         else None
@@ -1059,16 +1258,26 @@ def time_run_view(
             if item[1]["events"] or item[1]["lost"] and item[1]["lost"].amount
         ]
         if by_peak:
-            _period_readings([row for _, row in ordered], traffic, chosen)
+            _period_readings(
+                [row for _, row in ordered], traffic, measurement, chosen, requested_gap
+            )
 
-        def rank(item: tuple[int, Object]) -> Fraction | float:
+        def rank(item: tuple[int, Object]) -> tuple[bool, Fraction | float]:
             _, row = item
             if event_order == "convergence":
-                return row["start"].amount - (row["settled"] or row["end"]).amount
+                reading = _convergence_part(row)
+                return False, -reading.value.amount if isinstance(
+                    reading.value, Quantity
+                ) else float("inf")
             if event_order == "loss":
-                return -row["lost"].amount if row["lost"] is not None else float("inf")
+                incomplete = requested_gap is not None and row["end"].amount == finish
+                return incomplete, -row["lost"].amount if row[
+                    "lost"
+                ] is not None else float("inf")
             peak = row.get(f"peak_{event_order}")
-            return -peak if peak is not None else float("inf")
+            return not row[f"peak_{event_order}_reading"][
+                "complete"
+            ], -peak if peak is not None else float("inf")
 
         ordered.sort(key=rank)
     if offset is None:
@@ -1081,20 +1290,41 @@ def time_run_view(
         dict(period, index=index) for index, period in ordered[offset : offset + limit]
     ]
     if not by_peak:
-        _period_readings(page, traffic, chosen)
-    duration = (
-        Quantity(
-            max(
-                (
-                    (item["settled"] or item["end"]).amount - item["start"].amount
-                    for item in window
-                ),
-                default=Fraction(),
-            ),
-            chosen.time_unit,
-        )
-        if converged
+        _period_readings(page, traffic, measurement, chosen, requested_gap)
+    for row in page:
+        if (part := row.pop("_convergence", None)) is not None:
+            row["lasted"] = part.value
+        gap = requested_gap if row["end"].amount == finish else None
+        if row["lost"] is None:
+            gap = gap or ReadingGap("not_recorded")
+        row["lost_reading"] = combine_readings(
+            "sum", [PartReading(row["lost"], gap)]
+        ).view()
+    if converged:
+        parts = [_convergence_part(row) for row in window]
+        if requested_gap and not any(part.gap == requested_gap for part in parts):
+            parts.append(PartReading(None, requested_gap))
+    else:
+        parts = [PartReading(None, ReadingGap("not_recorded"))]
+    convergence = combine_readings(
+        "largest", parts or [PartReading(None, ReadingGap("no_time"))]
+    )
+    duration = convergence.value
+    lost = (
+        volume
+        if traffic_saved
+        else chosen.lost
+        if not where and whole_coverage
         else None
+    )
+    loss_reading = combine_readings(
+        "sum",
+        [
+            PartReading(
+                lost,
+                requested_gap or (ReadingGap("not_recorded") if lost is None else None),
+            )
+        ],
     )
     track_rows = []
     if tracks is not None:
@@ -1176,14 +1406,14 @@ def time_run_view(
             **drawn(chosen),
             "complete": chosen.complete,
             "covered": chosen.covered,
-            "lost": volume
-            if traffic_saved
-            else chosen.lost
-            if not where and whole_coverage
-            else None,
+            "lost": lost,
+            "lost_reading": loss_reading.view(),
             "stable": chosen.convergence,
             "convergence_time": duration,
-            "convergence_at_least": any(row.get("unfinished") for row in window),
+            "convergence_reading": convergence.view(),
+            "convergence_at_least": any(
+                gap.kind in {"stopped", "not_reached"} for gap, _ in convergence.gaps
+            ),
             "variant": "schedule" if schedule_view else "recovery",
             "scheduled": scheduled,
             "tracks": track_rows,

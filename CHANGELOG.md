@@ -339,14 +339,16 @@ and with `random_failures` over time.
   answers** has every answer as `netlab run` prints it. A question with drawn demand lists
   its draws. For a plan, the page lists the rows with their states. **Compare with** sets
   another run of the model, or a run of another model, beside the figures and the failures,
-  and says why two readings have no difference.
+  and says why two readings have no difference. If runs stopped early or did not record the
+  loss, a number says **at least**, and the page counts the failures that it leaves out.
 - **Case** shows a failure before, during and after convergence, with the paths of a
   demand and the forwarding table of a node at any recorded time. It says why traffic is
   lost, which limits the case breaks, how much the failure counts and which others lose as
   much, and finds any object of the network. The network without failures opens at the
   largest scale of a `max_scale` question, with the links that hold it.
   When a demand needs several simultaneous forwarding updates to recover,
-  each of those routers counts it.
+  each of those routers counts it. Loss stands beside that of the same network
+  at the same time without the failure, with the outages and works of the question.
   For a tunnel, Last FIB update and Path show the wait for the controller,
   its computation and installation from the cycle recorded at that router.
   The steps show the part of each interval that falls within the selected period.

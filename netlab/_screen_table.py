@@ -11,10 +11,11 @@ from fractions import Fraction
 from functools import lru_cache
 from hashlib import sha256
 from io import StringIO
+from itertools import chain, repeat
 from statistics import median
-from typing import Any
+from typing import Any, cast
 
-from ._combined import combine_readings
+from ._combined import PartReading, ReadingGap, combine_readings
 from ._link_label import link_label
 from ._screen_data import (
     DISPLAY,
@@ -1204,6 +1205,7 @@ def _summary(
                 excluded.add(reading.reason)
             else:
                 missing[reading.reason or "reading-unavailable"] += 1
+        per_run = column.aggregate == "mean_per_run"
         recording = (
             (len(readings), len(readings) + sum(missing.values())) if missing else None
         )
@@ -1211,6 +1213,8 @@ def _summary(
             tuple(sorted(missing.items())) if missing.keys() != {"not-recorded"} else ()
         )
         if not readings:
+            if per_run:
+                recording = (0, run_count)
             units = _units_in(rows, column.key)
             reasons = missing or excluded
             reason = None
@@ -1224,6 +1228,7 @@ def _summary(
                 reason=reason,
                 recording=recording,
                 omissions=omissions,
+                recording_unit="runs" if per_run else None,
             )
             continue
         units = {unit for unit, _, _ in readings}
@@ -1291,11 +1296,18 @@ def _summary(
                         )
                         / weight
                     )
-            value = (
-                sum(values_by_run, Fraction()) / run_count
-                if values_by_run and run_count
-                else None
+            known = combine_readings(
+                "mean",
+                chain(
+                    map(PartReading, values_by_run),
+                    repeat(
+                        PartReading(None, ReadingGap("not_recorded")),
+                        run_count - len(values_by_run),
+                    ),
+                ),
             )
+            value = cast(Fraction | None, known.value)
+            recording = known.known, known.total
         else:
             value = median(values)
         output[column.key] = Reading(
@@ -1308,6 +1320,7 @@ def _summary(
                 (row[column.key].digits or 0 for _, _, row in readings), default=0
             )
             or None,
+            recording_unit="runs" if per_run else None,
         )
     return output
 
@@ -1525,6 +1538,8 @@ def _csv(
     value_key: str | None,
     *,
     fixed_header: bool = False,
+    grouped: bool = False,
+    column_names: Mapping[str, str] | None = None,
 ) -> str:
     from .views import _unit_text
 
@@ -1548,9 +1563,12 @@ def _csv(
         heading = (
             column.label
             if column.pivot and column.pivot["key"] == "failure_group"
-            else column.key
+            else (column_names or {}).get(column.key, column.key)
         )
         extra = []
+        statistic = column.view(rows)["summary_label"] if grouped else None
+        if statistic is not None:
+            extra.append("statistic")
         if len(units) > 1:
             extra.append("unit")
         if any(
@@ -1560,21 +1578,21 @@ def _csv(
             extra.append("recording")
         if any(
             isinstance(reading := row.get(column.key), Reading)
-            and reading.omission_message() is not None
+            and _csv_reading_reason(reading) is not None
             for row in header_rows
         ):
-            extra.append("reason")
+            extra.extend(("complete", "reason"))
         if any(
             isinstance(reading := row.get(column.key), Reading) and reading.evidence
             for row in header_rows
         ):
             extra.append("evidence")
         headings.extend([heading + suffix, *(f"{heading} {label}" for label in extra)])
-        layout.append((column, extra))
+        layout.append((column, extra, statistic))
     writer.writerow(distinct_labels(dict(enumerate(headings))).values())
     for row in rows:
         values = []
-        for column, extra in layout:
+        for column, extra, statistic in layout:
             value = (
                 row.get("failure_group_label") or row.get(column.key)
                 if column.key == "failure_group"
@@ -1596,16 +1614,37 @@ def _csv(
                     if reading.value is not None
                     else None,
                     "recording": reading.recording_label(),
-                    "reason": reading.omission_message() if "reason" in extra else None,
+                    "complete": str(
+                        reading.value is not None
+                        and _csv_reading_reason(reading) is None
+                    ).lower()
+                    if "complete" in extra
+                    else None,
+                    "reason": _csv_reading_reason(reading)
+                    if "reason" in extra
+                    else None,
                     "evidence": reading.evidence,
                 }
             else:
                 fields = {}
+            fields["statistic"] = statistic
             if isinstance(value, (list, dict)):
                 value = _key(value)
             values.extend([value, *(fields.get(field) for field in extra)])
         writer.writerow(values)
     return file.getvalue()
+
+
+def _csv_reading_reason(reading: Reading) -> str | None:
+    if reading.reason == "closed-link":
+        from ._screen_data import _reading_message
+
+        return _reading_message(reading.reason)
+    if (reason := reading.omission_message()) is not None:
+        return reason
+    if reading.recording and reading.recording[0] < reading.recording[1]:
+        return reading.recording_label()
+    return None
 
 
 def _sort_value(value: object) -> tuple[bool, Any]:
@@ -1769,8 +1808,10 @@ def table_view(
         if format == "csv" and csv_metadata is not None:
             csv_metadata["table"] = table
             if table == "equipment_summary":
-                metric = "power" if selection.get("cost_metric") == "power" else "cost"
-                csv_metadata["table"] = f"equipment_{metric}"
+                metric = selection.get("cost_metric", "capex")
+                csv_metadata["filename_stem"] = (
+                    "equipment_power" if metric == "power" else "equipment_cost"
+                )
         return study_table(
             study,
             selection,
@@ -2155,7 +2196,9 @@ def table_view(
             csv_missing.extend(missing)
         if csv_metadata is not None:
             csv_metadata["table"] = table
-        return _csv(rows, columns, raw_rows, value)
+        return _csv(
+            rows, columns, raw_rows, value, grouped=bool(group_by or pivot is not None)
+        )
     tag = sha256(
         _key(
             [
@@ -2249,6 +2292,7 @@ def table_view(
             dict(
                 choices=choices,
                 missing_count=sum(entry.get("cases", 1) for entry in missing),
+                missing_omitted=sum(entry.get("cases", 1) for entry in missing[25:]),
                 offset=offset,
                 previous=f"{tag}:{max(0, offset - limit)}" if offset else None,
             )

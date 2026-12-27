@@ -10,6 +10,7 @@ import { jobMessage } from "../../frame/jobs.js";
 import { isRecordChange, recordNotice } from "../../frame/record.js";
 import { tip } from "../../frame/tips.js";
 import { metric as plainMetric, metricName } from "../../metrics/metric.js";
+import { leftOut, lacking, numberOf, readingText } from "../../metrics/reading.js";
 import { roundingText } from "../../metrics/rounding.js";
 import { percent, ticks, time } from "../../metrics/values.js";
 import { isStudy } from "../study/running.js";
@@ -45,7 +46,7 @@ export function failureName({ causes, cause_sets: sets, standing }) {
 }
 
 /** What the figures of the page are called in a comparison of two records, and how the page writes them. */
-const figuresOf = { loss_after: "after", loss_before: "during", loss_simulated: "simulated", convergence: "convergence", loss_healthy: "healthy", loss_mean_demand: "healthy", utilization: "fullest", case_stretch: "stretch", excused: "excused" };
+const figuresOf = { loss_after: "after", loss_before: "during", loss_simulated: "simulated", convergence: "convergence", loss_healthy: "healthy", loss_mean_demand: "healthy", loss_outages: "healthy", loss_works: "healthy", loss_outages_works: "healthy", utilization: "fullest", case_stretch: "stretch", excused: "excused" };
 const fileName = path => path.split("/").at(-1).replace(/\.ya?ml$/, "");
 /** What the page calls the second record: another run of this model, or the file of another one. */
 function nameOther({ model, name }, own) {
@@ -92,24 +93,32 @@ export function mount(host, app) {
   const isShown = (list, chosen) => chosen && list.question === chosen.question && list.study === chosen.study;
   /** A measured value in a unit that is easy to read. The tooltip has it in the unit of the model. */
   const readable = (value, unit, said = one => one) => element("span", { title: time(value, unit) }, said(readableQuantities([{ approx: value, unit }])[0]));
-  const settled = ({ most, same, lower_bound: lowerBound }, unit) => lowerBound != null
-    ? readable(lowerBound, unit, text.atLeast)
-    : most === null ? text.unsettled : readable(most, unit, same ? undefined : text.upTo);
-
-  /** Why a loss has no number: nobody simulated or recorded it, or the run ended before the routes were at rest. */
-  const missing = ({ loss_recorded: recorded }) => recorded ? text.unsettled : text.notRecorded;
-  const missingDuring = ({ loss_recorded: recorded }) => recorded === null ? text.notTimed : recorded ? text.unmoved : text.notRecorded;
+  const settled = (time, unit) => numberOf(time) === null ? lacking(time)
+    : readable(numberOf(time), unit, time.bound === "at_least" ? text.atLeast : time.same ? undefined : text.upTo);
+  /** The largest loss of several failures. */
+  const lossText = reading => readingText(reading, percent, { largest: text.upTo });
+  const lostShare = share => share > 0 ? percent(share) : "0";
+  /** What stands below a reading that rests on a part of the failures: how many say nothing, and why. */
+  function unknown(reading, phase, none = text.noLossIn) {
+    const left = leftOut(reading, phase);
+    if (numberOf(reading) !== null || !left.length) return left;
+    return reading.known ? [`${none(reading.known, reading.total)}, ${left.join(", ")}`] : lacking(reading) === "–" ? left : [];
+  }
 
   function timeRuns(view, course, record, cases = false) {
     const data = view.course_runs;
     const amounts = readableQuantities(data.rows.map(row => row.lost));
     const opens = row => app.href("run", { record, question: course.question, study: course.study, run: row.run });
-    const reading = quantity => element("td", { class: "number", title: quantity && exactText(quantity) },
-      quantity == null ? text.notRecorded : percent(quantity.approx));
+    const reading = one => element("td", { class: "number" }, one ? readingText(one, percent) : text.notRecorded);
+    const stopped = row => row.reading.gap?.kind === "stopped" ? row.reading.gap : null;
+    const volume = (row, i) => element("td", { class: "number", title: row.lost && exactText(row.lost) },
+      numberOf(row.reading) === null && !stopped(row) ? lacking(row.reading) : row.reading.bound === "at_least" ? text.atLeast(amounts[i]) : stopped(row) ? "–" : amounts[i],
+      stopped(row) ? element("small", {}, text.runs.stopped(...readableQuantities([stopped(row).end, stopped(row).horizon]))) : "");
+    const early = leftOut(data.lost, "during");
     const body = data.rows.map((row, i) => element("tr", {},
       element("th", { scope: "row" }, element("a", { href: opens(row) }, runName({ ...row, case: row.run }))),
       ...cases ? [reading(row.readings.during), reading(row.readings.after)] : [],
-      element("td", { class: "number", title: row.lost && exactText(row.lost) }, row.lost == null ? text.notRecorded : amounts[i]),
+      volume(row, i),
       element("td", { class: "bars" }, svg("svg", { class: "bar", viewBox: "0 0 100 16", preserveAspectRatio: "none", "aria-hidden": "true" },
         svg("rect", { class: "after", width: row.bar.approx * 100, height: 16 }),
         ...row.broken ? [svg("path", { d: "M85 0h3l-5 16h-3z M91 0h3l-5 16h-3z", fill: "var(--paper)" })] : []))));
@@ -118,6 +127,7 @@ export function mount(host, app) {
       !cases && data.finish ? element("p", {}, element("strong", {}, text.runs.inTime), " · ", data.finish.text) : "",
       curves,
       cases ? element("p", {}, element("a", { href: app.href("results", { ...app.state, overview: null }) }, text.kinds.run(course.count))) : "",
+      early.length ? element("p", { class: "note" }, text.runs.partly(early.join(", "))) : "",
       element("table", { class: "rows losses", "aria-label": text.kinds.run(course.count) },
         element("thead", {}, element("tr", {}, element("th", { scope: "col" }, text.run),
           ...cases ? ["loss_before", "loss_after"].map(key => element("th", { scope: "col", class: "number" }, metricName(key))) : [],
@@ -129,21 +139,21 @@ export function mount(host, app) {
   function timeCurves(curves, course, opens, limit) {
     const peak = Math.max(...Object.values(curves).map(curve => curve.points[0]?.share.approx ?? 0));
     const lines = Object.entries(curves).map(([phase, curve]) => {
-      const { points, total } = curve;
+      const { points } = curve;
       const label = metricName(phase === "during" ? "loss_before" : "loss_after");
-      if (!total) return element("section", {}, element("h2", {}, label), element("p", { class: "note" }, text.notRecorded));
+      if (!points.length) return element("section", {}, element("h2", {}, label), element("p", { class: "note" }, lacking(curve)));
       const pointsText = points.map((point, index) => {
         const x = points.length === 1 ? 50 : index * 100 / (points.length - 1);
         const y = peak > 0 ? 98 - 96 * point.share.approx / peak : 98;
         return `${x},${y}`;
       });
       return element("section", {}, element("h2", {}, label),
-        element("p", {}, element("strong", {}, percent(points[0].share.approx)), " · ", text.runs.measured(total, course.count)),
+        element("p", {}, element("strong", {}, readingText(curve, percent)), " · ", [text.runs.measured(points.length, course.count), ...unknown(curve, "during")].join(" · ")),
         svg("svg", { class: "run-curve", viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img", "aria-label": label },
           svg("polyline", { points: pointsText.length === 1 ? [pointsText[0].replace(/^50/, "0"), pointsText[0].replace(/^50/, "100")].join(" ") : pointsText.join(" ") })),
         element("details", {}, element("summary", {}, text.runs.readings),
           element("ol", {}, ...points.slice(0, limit).map(point => element("li", {}, element("a", { href: opens(point) },
-            text.runs.name(point.run)), " ", element("span", { title: exactText(point.share) }, percent(point.share.approx)))))));
+            text.runs.name(point.run)), " ", element("span", { title: exactText(point.share) }, readingText(point.reading, percent)))))));
     });
     const cases = app.href("results", { record: app.state.record, question: course.question, study: course.study, overview: 1 });
     return element("div", { class: "run-comparison" }, ...lines, element("p", {}, element("a", { href: cases }, text.runs.cases)));
@@ -157,32 +167,34 @@ export function mount(host, app) {
     const scales = own.length ? [] : largest(question);
     return [...words(question.text), ...scales, ...own.flatMap(list => {
       const { after, during, convergence } = list.summary, joined = list.time_questions.includes(question.name), shown = isShown(list, chosen);
-      const lost = one => one.most > 0 ? text.upTo(percent(one.most)) : percent(0), said = list.several_events ? list.summary.peak_share != null && text.runs.lost(lost({ most: list.summary.peak_share })) : joined && list.question !== question.name ? during && text.moving(lost(during), settled(convergence, list.units.time))
-        : joined && after && text.loss(lost(after), during ? lost(during) : null);
+      const lost = (reading, said) => numberOf(reading) === null ? "" : said(lossText(reading)), over = joined && during.gaps.length + during.known > 0;
+      const said = (list.several_events ? [lost(list.summary.peak, text.runs.lost)] : joined && list.question !== question.name ? [lost(during, text.moving), over && convergence ? settled(convergence, list.units.time) : ""]
+        : joined ? [lost(after, text.loss), over ? lost(during, text.during) : ""] : []).filter(Boolean).flatMap((one, i) => [i ? ", " : " ", one]);
       // The words are of the question that the list belongs to, and not of one that only joins it.
       const { label = null, text: lines = [] } = list.question === question.name ? question.studies[list.study] ?? {} : {};
       const head = [label ? element("h3", {}, answerLine(label)) : "", ...words(lines)];
       if (alone(list)) return [...head, element("p", {}, element("a", { href: app.href("case", { record: app.state.record, question: list.question, study: list.study || null, case: 0, ...withVersus() }) }, text.healthy))];
       return [...head, element("p", {}, element("a", { href: app.href("results", { record: app.state.record, question: list.question, study: list.study || null }), "aria-current": shown ? "true" : null },
         // The figures of the list that is shown stand below.
-        text.kinds[kindOf(list)](list.failures)), said && !shown ? ` ${said}` : "")];
+        text.kinds[kindOf(list)](list.failures)), ...shown ? [] : said)];
     })];
   }
 
   /** Runs with a history of events. The page of a run shows them. */
   function histories(list, chosen) {
     // The network can also lose the most after the last change.
-    const highest = one => one.peak_share ?? 0, bars = list.rows.some(one => one.peak_share != null);
+    const highest = one => numberOf(one.readings.peak) ?? 0, bars = list.rows.some(one => numberOf(one.readings.peak) !== null);
     const at = one => app.href("run", { record: app.state.record, question: list.question, study: list.study || null, run: one.case });
     const marks = ticks(Math.max(0.001, ...list.rows.map(highest)), 5), end = marks.at(-1);
     return [element("table", { class: "rows losses", "aria-label": text.kinds.run(chosen.failures) },
       element("thead", {}, element("tr", {}, element("th", {}, text.failed.run), element("th", { class: "number" }, text.runs.highest), bars ? element("th", { class: "bars" }) : "")),
-      element("tbody", {}, ...list.rows.map(one => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, runName(one))), element("td", { class: "number strong" }, one.peak_share == null ? missing(one) : lostShare(one.peak_share)),
+      element("tbody", {}, ...list.rows.map(one => element("tr", {}, element("th", { scope: "row" }, element("a", { href: at(one) }, runName(one))), element("td", { class: "number strong" }, readingText(one.readings.peak, lostShare)),
         bars ? element("td", { class: "bars" }, svg("svg", { class: "bar", "aria-hidden": "true" }, svg("rect", { class: "after", width: `${highest(one) / end * 100}%`, height: 16 }))) : "")))), rest(list, text.run.toLowerCase())];
   }
   function rest(list, one) {
     const left = list.found - list.rows.length;
-    return left ? element("p", { class: "note" }, `${text.rest(left, percent(list.rest ?? 0), one)} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "";
+    const most = left && (numberOf(list.rest) === null ? unknown(list.rest, "after")[0] ?? lacking(list.rest) : numberOf(list.rest) ? lossText(list.rest) : text.noLoss);
+    return left ? element("p", { class: "note rest" }, `${text.rest(left, most[0].toLowerCase() + most.slice(1), one)} `, element("a", { href: app.href("results", { ...app.state, all: 1 }) }, text.all)) : "";
   }
 
   /** What has no answer, and the limits that an answer breaks. Nobody has to open anything to see them. */
@@ -244,7 +256,7 @@ export function mount(host, app) {
   }
 
   /** The loss at the end of a run stands apart only where it reads as another than the loss of the placement. */
-  const differs = (end, after) => Boolean(end && after) && percent(end) !== percent(after);
+  const differs = (end, after) => numberOf(end) !== null && numberOf(after) !== null && percent(numberOf(end)) !== percent(numberOf(after));
 
   /** What the second record has for the list that is shown. */
   const besideOf = (list, other) => other?.reply?.lists.find(one => isShown(one, list)) ?? null;
@@ -254,12 +266,15 @@ export function mount(host, app) {
   function whyApart(found, name) {
     if (!found?.reason) return null;
     const [one, two] = found.unanswered;
-    if (!one) return text.noComparison(found.reason);
+    if (!one) {
+      const { before = 0, after = 0 } = found.stopped ?? {}, whose = [...before ? [text.thisRun] : [], ...after ? [name] : []];
+      return text.noComparison(whose.length ? text.reasonIn(found.reason, whose.join(text.and)) : found.reason);
+    }
     if (two) return text.noComparison(text.neither);
     return text.noComparison(`${one.run === "after" ? name : text.thisRun} ${text.lacks[one.lacks]}${one.reason ? `: ${one.reason.replace(/\.$/, "")}` : ""}`);
   }
   const top = (value, said, least = 0) => value > least ? text.upTo(said) : said, amount = ({ approx, unit }) => readable(approx, unit, approx > 0 ? text.upTo : undefined);
-  const written = { convergence: amount, excused: amount, case_stretch: ({ approx }) => top(approx, text.times(approx), 1), loss_healthy: ({ approx }) => percent(approx), loss_mean_demand: ({ approx }) => percent(approx) };
+  const writes = { excused: amount, case_stretch: ({ approx }) => top(approx, text.times(approx), 1), loss_healthy: ({ approx }) => percent(approx), loss_mean_demand: ({ approx }) => percent(approx) };
 
   /** The record that stands beside this one, and what keeps the two apart. */
   function comparison(list, other) {
@@ -280,33 +295,45 @@ export function mount(host, app) {
 
   function figures(list, units, view, other) {
     const second = besideOf(list, other);
+    const written = { convergence: (time, more) => [settled(time, units.time), more], ...Object.fromEntries(["after", "during", "simulated"].map(name => [name, (loss, more) => [lossText(loss), more]])) };
+    /** What the second record says of itself. Its reasons stand at its number, because this record can have others. */
+    function theirs(name, said) {
+      const more = unknown(said, name === "during" || name === "convergence" ? "during" : "after", name === "convergence" ? text.restIn : undefined);
+      return element("span", {}, ...written[name](said, more.length ? ` · ${more.join(" · ")}` : ""));
+    }
     const metric = (id, value, options) => {
-      const node = plainMetric(id, value, options), one = second?.metrics[figuresOf[id]];
-      if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, written[id] ?? (({ approx }) => top(approx, percent(approx))), whyApart(second, other.name))));
+      const name = figuresOf[id], node = plainMetric(id, value, options), one = second?.metrics[name], said = second?.theirs[name], apart = second && whyApart(second, other.name);
+      if (said) node.append(element("small", { class: "vs" }, `${other.name}: `, tip(theirs(name, said), apart ?? (one?.reason ? text.noDifference(one.reason) : ""))));
+      else if (one) node.append(element("small", { class: "vs" }, `${other.name}: `, reading(one, writes[name] ?? (({ approx }) => top(approx, percent(approx))), apart)));
       return node;
     };
-    const { runs } = list, { after, during, simulated, convergence, excused, fullest, stretch } = list.summary, base = list.healthy?.after?.share ?? 0, one = caseWord(list.kind);
-    const loss = (id, found) => {
-      const count = base > 0 ? text.change(found.higher, found.lower, found.known, one) : text.lossIn(found.losing, found.known, one);
-      return metric(id, found.most > 0 ? text.upTo(percent(found.most)) : percent(0),
-        { below: found.unreached ? `${count} · ${text.notReached(found.unreached)}` : count });
+    const { runs } = list, { during, simulated, convergence, excused, fullest, stretch } = list.summary, one = caseWord(list.kind);
+    const loss = (id, found, phase, { counts = true } = {}) => {
+      const count = counts && numberOf(found) !== null ? [found.base !== 0 ? text.change(found.higher, found.lower, found.total, one) : text.lossIn(found.losing, found.total, one)] : [];
+      return metric(id, lossText(found), { below: [...count, ...unknown(found, phase)].join(" · ") || null });
     };
     const [run, count] = list.ask ? simulateAll(view, list) : [], part = runs.timed > 0 && runs.timed < runs.total;
-    const most = (id, found) => part ? metric(id, text.upTo(percent(found.most))) : loss(id, found);
-    const before = () => during ? most("loss_before", during) : run && !part ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : metric("loss_before", missingDuring(list.summary));
-    const timed = [before(), simulated?.differs && differs(simulated.most, after?.most) ? most("loss_simulated", simulated) : "",
-      ...convergence ? [metric("convergence", settled(convergence, units.time), { below: convergence.unfinished ? text.unfinished(convergence.unfinished) : null })] : []];
+    const most = (id, found, phase) => loss(id, part ? { ...found, gaps: found.gaps.filter(({ kind }) => kind !== "not_run") } : found, phase, { counts: !part });
+    const before = () => run && !part ? metric("loss_before", run, { below: count }) : list.kind === "demand" && !convergence ? "" : most("loss_before", during, "during");
+    const timed = [before(), simulated.differs && differs(simulated, list.summary.after) ? most("loss_simulated", simulated, "after") : "",
+      ...convergence ? [metric("convergence", settled(convergence, units.time), { below: unknown(part ? { ...convergence, gaps: convergence.gaps.filter(({ kind }) => kind !== "not_run") } : convergence, "during", text.restIn).join(" · ") || null })] : []];
     return element("div", { class: "figures" },
-      after ? loss("loss_after", after) : metric("loss_after", missing(list.summary)),
+      // Without a failure, the list answers for the network as it is.
+      list.failures || !list.healthy ? loss("loss_after", list.summary.after, "after") : loss("loss_after", list.healthy.readings.after, "after", { counts: false }),
       // What some of the runs say is told once for all that they measured, with an offer of the others.
       ...part ? [element("div", { class: "part", role: "group", "aria-label": text.part(runs.timed, runs.total) }, element("div", { class: "figures" }, ...timed), element("small", {}, text.part(runs.timed, runs.total), ...run ? [" ", run] : []))] : timed,
-      ...base > 0 ? [metric(drawn(list.kind) ? "loss_mean_demand" : "loss_healthy", percent(base))] : [],
+      // Rows with different times can have different losses without their failure, and each row says its own.
+      ...list.summary.after.base > 0 && list.failures ? [metric(calmMetric(list), percent(list.summary.after.base))] : [],
       ...fullest?.share != null ? [metric("utilization", text.upTo(percent(fullest.share)), { below: text.between(fullest.from, fullest.to) })] : [],
       ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, caseName(stretch)) : null })] : [],
       ...excused > 0 ? [metric("excused", readable(excused, units.rate, text.upTo))] : []);
   }
 
   const opens = (list, row) => app.href("case", { record: app.state.record, question: list.question, study: list.study || null, ...list.time_only ? { run: row.case } : { case: row.case }, ...withVersus() });
+
+  /** What a loss is compared with, by what the run without failures still has. */
+  const calmMetric = list => ({ outages: "loss_outages", works: "loss_works", outages_works: "loss_outages_works" })[list.healthy?.held] ?? (drawn(list.kind) ? "loss_mean_demand" : "loss_healthy");
+  const calmName = list => text.key[list.healthy?.held] ?? (drawn(list.kind) ? text.key.mean : text.key.healthy);
 
   /** The bar of a row: grey is lost without failures, red is added by the failure, dark red by rerouting. */
   function bar(row, base, end) {
@@ -317,36 +344,40 @@ export function mount(host, app) {
       ...during > after ? [svg("line", { class: "stem", x1: at(after), x2: at(during), y1: 8, y2: 8 })] : [], ...during > 0 ? [svg("circle", { class: "dot", cx: at(during), cy: 8, r: 4 })] : []);
   }
 
-  const lostShare = share => share > 0 ? percent(share) : "0";
   const span = (loss, unit) => loss?.interval ? text.span(time(loss.interval.start, unit), time(loss.interval.end, unit)) : null;
   /** The cell of a loss, and below it the loss at the `end` of the run where that is another. The time at which a loss of a simulation held is in its tooltip, and a placement has no time. */
-  const cell = (loss, unit, none, { strong = false, sets = null, end = null } = {}) => element("td", { class: `number ${strong ? "strong" : ""}`, title: span(loss, unit) }, loss ? lostShare(loss.share) : none,
+  const cell = (row, name, unit, { strong = false, sets = null, end = null, calm = null } = {}) => {
+    const reading = row.readings[name], part = sets && sets.timed > 0 && sets.timed < sets.total;
     // Some sets of causes of this case have no run, and one of them may lose more.
-    sets && sets.timed > 0 && sets.timed < sets.total ? element("small", {}, text.part(sets.timed, sets.total)) : "",
-    loss && end && differs(end.share, loss.share) ? element("small", { title: span(end, unit) }, text.atEnd(lostShare(end.share))) : "");
+    return element("td", { class: `number ${strong ? "strong" : ""}${numberOf(reading) === null ? " why" : ""}`, title: numberOf(reading) === null ? null : span(row[name], unit) }, part && numberOf(reading) === null && reading.gap.kind === "not_run" ? "–" : readingText(reading, lostShare),
+      part ? element("small", {}, text.part(sets.timed, sets.total)) : "",
+      calm && numberOf(reading) !== null ? element("small", {}, `${percent(row.base)} ${calm}`) : "",
+      end && differs(row.readings.simulated, reading) ? element("small", { title: span(end, unit) }, text.atEnd(readingText(row.readings.simulated, lostShare))) : "");
+  };
 
   function table(list, view, other) {
-    const { rows } = list, base = list.healthy?.after?.share ?? 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
+    const { rows } = list, base = Math.max(0, ...rows.map(row => row.base)), apiece = view.summary.after.base === null && base > 0, timed = rows.some(row => row.during), full = rows.some(row => row.fullest), traffic = rows.some(row => row.draw?.traffic);
     const second = besideOf(list, other), matched = second && new Map(second.rows.map(row => [row.case, row[full ? "fullest" : "after"]])), apart = whyApart(second, other?.name);
-    const theirs = row => second ? [element("td", { class: "number other" }, matched.get(row.case) ? reading(matched.get(row.case), ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")] : [];
+    const said = second && new Map(second.rows.map(row => [row.case, row.their_after]));
+    const theirs = row => second ? [element("td", { class: `number other${!full && said.get(row.case) && numberOf(said.get(row.case)) === null ? " why" : ""}` }, !full && said.get(row.case) ? tip(element("span", {}, readingText(said.get(row.case), lostShare)), apart ?? "") : matched.get(row.case) ? reading(matched.get(row.case), ({ approx }) => full ? percent(approx) : lostShare(approx), apart) : "–")] : [];
     const theirName = second ? [element("th", { class: "number other" }, tip(element("span", {}, other.name), other.about))] : [];
     // No scale stands where nothing was recorded, because it would look like no loss.
-    const bars = full || rows.some(row => row.after || row.during);
+    const bars = full || rows.some(row => [row.readings.after, row.readings.during].some(one => numberOf(one) !== null));
     const most = Math.max(base, ...rows.flatMap(row => [row.after?.share ?? 0, row.during?.share ?? 0])), marks = ticks(Math.max(most, 0.001), 5).filter(one => one <= 1), end = Math.max(marks.at(-1), most);
     const line = row => {
       const link = element("a", { href: opens(list, row) }, caseName(row));
       const node = element("tr", { class: "opens" }, element("th", { scope: "row" }, link), ...traffic ? [element("td", { class: "number" }, row.draw?.traffic ? quantityText(row.draw.traffic, "ratio") : "")] : [],
-        ...full ? [element("td", {}, row.fullest ? text.between(row.fullest.from, row.fullest.to) : ""), element("td", { class: "number strong" }, row.fullest?.share == null ? text.unmoved : percent(row.fullest.share)), ...theirs(row),
+        ...full ? [element("td", {}, row.fullest ? text.between(row.fullest.from, row.fullest.to) : ""), element("td", { class: "number strong" }, row.fullest?.share == null ? "–" : percent(row.fullest.share)), ...theirs(row),
           element("td", { class: "bars" }, svg("svg", { class: "bar room", "aria-hidden": "true" }, svg("rect", { class: "full", width: `${Math.min(1, row.fullest?.share ?? 0) * 100}%`, height: 16 })))]
-          : [...timed ? [cell(row.during, view.units.time, missingDuring(row), { sets: row.timed_sets })] : [], cell(row.after, view.units.time, missing(row), { strong: row.after?.share > base, end: row.simulated }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, base, end))] : []]);
+          : [...timed ? [cell(row, "during", view.units.time, { sets: row.timed_sets })] : [], cell(row, "after", view.units.time, { strong: row.after?.share > row.base, end: row.simulated, calm: apiece ? calmName(view) : null }), ...theirs(row), ...bars ? [element("td", { class: "bars" }, bar(row, row.base, end))] : []]);
       node.addEventListener("click", event => { if (event.target !== link) link.click(); });
       return node;
     };
     const scale = svg("svg", { class: "scale", "aria-hidden": "true" }, ...marks.map((one, i) => svg("text", { x: `${one / end * 100}%`, y: 12, "text-anchor": i ? i === marks.length - 1 ? "end" : "middle" : "start" }, `${Number((one * 100).toPrecision(3))}%`)));
     const heads = full ? [element("th", {}, text.fullest), element("th", { class: "number" }, metricName("utilization")), ...theirName, element("th", { class: "bars" })]
       : [...timed ? [element("th", { class: "number" }, metricName("loss_before"))] : [], element("th", { class: "number" }, metricName("loss_after")), ...theirName, ...bars ? [element("th", { class: "bars" }, scale)] : []];
-    const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, base));
-    const keys = [...base > 0 ? [key("common", drawn(view.kind) ? text.key.mean : text.key.healthy)] : [], ...rows.some(row => row.after?.share > base) ? [key("after", base > 0 ? text.key.added : text.key.after)] : [],
+    const key = (name, label) => element("span", {}, element("i", { class: name }), label), more = rows.some(row => row.during && row.after?.share > Math.max(row.during.share, row.base));
+    const keys = [...base > 0 ? [key("common", calmName(view))] : [], ...rows.some(row => row.after?.share > row.base) ? [key("after", base > 0 ? text.key.added : text.key.after)] : [],
       ...more ? [key("more", text.key.more)] : [], ...timed ? [key("dot", text.key.during)] : []];
     return [
       element("div", { class: "scroll" }, element("table", { class: `rows losses${second ? " two" : ""}`, "aria-label": text.kinds[kindOf(view)](view.failures) }, element("thead", {}, element("tr", {}, element("th", {}, text.failed[kindOf(view)]), ...traffic ? [element("th", { class: "number" }, text.draw.traffic)] : [], ...heads)), element("tbody", {}, ...rows.map(line)))),
@@ -522,5 +553,7 @@ export function mount(host, app) {
     await visit(listEarlier(view.source, record, visit).catch(() => earlier.replaceChildren()));
     await visit(compare(view, tables, file, state, visit));
   }
-  return { show };
+  const list = ["question", "study", "answer", "list", "overview"];
+  return { show, numbers: [[".figures, .failures, .scroll, .key, .rest", list], [".scroll tbody, .rest", ["find", "all"]],
+    [".vs, .other, .versus .note, .versus details", ["versus", "versus_revision"]]] };
 }

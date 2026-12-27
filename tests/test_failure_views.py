@@ -100,18 +100,22 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     assert _named(view) == [["A-B"], ["B-D"], ["A-C"], ["C-D"]]
     first, last = view["list"]["rows"][0], view["list"]["rows"][-1]
     assert (first["after"]["share"], first["during"]["share"]) == (0.25, 1)
-    assert first["peak_share"] == 1
+    assert first["readings"]["peak"] == {"value": 1, "bound": "exact", "gap": None}
     assert (last["after"]["share"], last["during"]["share"]) == (0, 0)
     summary = listed["summary"]
-    assert summary["after"] | {"most": None} == {
-        "most": None,
-        "known": 4,
-        "losing": 2,
-        "higher": 2,
-        "lower": 0,
-    }
+    after = summary["after"]
+    assert (after["value"]["approx"], after["bound"]) == (0.25, "exact")
+    assert [
+        after[name] for name in ("known", "total", "losing", "higher", "lower")
+    ] == [
+        4,
+        4,
+        2,
+        2,
+        0,
+    ]
     assert summary["simulated"]["differs"] == 0
-    assert summary["convergence"]["most"] == 3
+    assert summary["convergence"]["value"]["approx"] == 3
     assert [one["name"] for one in view["questions"]] == ["static", "timed", "growth"]
     assert "1.25" in " ".join(line["text"] for line in view["questions"][2]["text"])
 
@@ -120,7 +124,8 @@ def test_a_list_can_be_searched_and_cut(small):
     found = small.failures(query="d b")["list"]
     assert (found["found"], len(found["rows"])) == (1, 1)
     cut = small.failures(limit=1)["list"]
-    assert (cut["found"], len(cut["rows"]), cut["rest"]) == (4, 1, 1)
+    assert (cut["found"], len(cut["rows"])) == (4, 1)
+    assert (cut["rest"]["value"]["approx"], cut["rest"]["total"]) == (1, 3)
     with pytest.raises(ValueError, match="growth has no failures"):
         small.failures(question="growth")
 
@@ -138,11 +143,11 @@ def test_a_failure_has_its_neighbors_course_and_last_update(small):
         (0, 3, {"down": 8}),
         (3, 20, {"capacity": 2}),
     ]
-    assert time["volume"] == 3 * 8 + 17 * 2
+    assert time["volume"] == {"value": 58, "bound": "exact", "gap": None}
     assert time["whole_run"] is None
     assert time["duration"] == 20 and time["has_convergence"]
     assert time["worst_at"] == "0"
-    assert time["settled_at"] == "3"
+    assert (time["after_at"], time["after"]) == ("3", 3)
     assert [(part["share"], part["loss_shares"]) for part in time["course"]] == [
         (1, {"down": 1}),
         (0.25, {"capacity": 0.25}),
@@ -278,7 +283,28 @@ def test_controller_convergence_follows_the_last_event_before_read(
         assert (interrupted.start.amount, interrupted.end.amount) == (0, start)
         assert interrupted.settled is None and interrupted.lost_after is None
         assert interrupted.lost_before.amount == 24
-        assert explorer.failure("timed", run=0, at="0")["time"]["settled"] is None
+        case = explorer.failure("timed", run=0, at="0")
+        screen = explorer.time_screen(question="timed", run=0)
+        row = screen["events"]["rows"][0]
+        assert case["time"]["settled"] is None
+        for metric, run_metric in (
+            ("convergence", "duration"),
+            ("after", "peak_after"),
+        ):
+            reading = case["row"]["readings"][metric]
+            assert reading["value"] is reading["bound"] is None
+            assert reading["gap"]["kind"] == "interrupted"
+            assert row[f"{run_metric}_reading"]["gaps"][0]["kind"] == "interrupted"
+        assert case["row"]["readings"]["during"]["bound"] == "exact"
+        assert row["peak_during_reading"]["bound"] == "exact"
+        summary = next(
+            listed["summary"]
+            for listed in explorer.failures(question="timed")["lists"]
+            if listed["question"] == "timed"
+        )
+        for reading in (summary["convergence"], screen["convergence_reading"]):
+            assert reading["bound"] == "exact"
+            assert reading["value"]["approx"] == 12 - start
         with pytest.raises(ValueError, match="when the next event began"):
             explorer.failure_moment("timed", run=0, at="after", event="0")
     period = periods[bool(start)]
@@ -292,10 +318,13 @@ def test_controller_convergence_follows_the_last_event_before_read(
         0,
     )
     assert sum(period.lost_before.amount for period in periods) == run.lost.amount == 96
-    view = explorer.failure("timed", run=0, at=str(start))["time"]
+    case = explorer.failure("timed", run=0, at=str(start))
+    view = case["time"]
     assert view["settled"] == 12
     if end == 12:
-        assert view["settled_at"] is None
+        assert view["after_at"] is None
+        assert case["row"]["readings"]["convergence"]["value"] == 12
+        assert case["row"]["readings"]["after"]["gap"]["kind"] == "no_time"
     (update,) = view["last_updates"]
     assert [(step["kind"], step["start"], step["end"]) for step in update["steps"]] == [
         ("controller_read", start, 5),
@@ -765,7 +794,8 @@ def test_a_run_without_its_delivery_does_not_say_what_was_lost(tmp_path, small):
     assert (row["after"]["share"], row["settled"]) == (0.25, 3)
     assert listed["lists"][0]["summary"]["loss_recorded"] is False
     time = explorer.failure("static", case=row["case"])["time"]
-    assert (time["volume"], time["flows"], time["course"]) == (None, None, [])
+    assert (time["volume"]["value"], time["flows"], time["course"]) == (None, None, [])
+    assert time["volume"]["gap"]["kind"] == "not_recorded"
     for at in ("0", "3"):
         view = explorer.failure_moment("static", case=row["case"], at=at)
         assert (view["demands"], view["nodes"], view["places"]) == (None, None, None)
@@ -1658,7 +1688,8 @@ def test_the_placement_keeps_its_loss_beside_a_demand_that_changes(tmp_path):
     assert row["simulated"]["interval"] == {"start": 5, "end": 9}
     lists = {one["question"]: one for one in explorer.failures()["lists"]}
     summary = lists["start"]["summary"]
-    assert (summary["after"]["most"], summary["simulated"]["most"]) == (0.25, 0.625)
+    most = [summary[name]["value"]["approx"] for name in ("after", "simulated")]
+    assert most == [0.25, 0.625]
     assert summary["simulated"]["differs"] == 1
     # Without a placement, the run itself answers for the end.
     alone = explorer.failure("later")["row"]
@@ -2215,7 +2246,10 @@ def test_a_record_opens_with_the_first_list_of_the_file_that_lost_traffic(tmp_pa
     assert [one["question"] for one in view["lists"]] == [
         one for one in names if one != "growth"
     ]
-    peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
+    peaks = {
+        one["question"]: (value := one["summary"]["peak"]["value"]) and value["approx"]
+        for one in view["lists"]
+    }
     assert peaks["work/idle"] == 0 < peaks["small"] < peaks["large"]
     assert view["list"]["question"] == "small"
 
@@ -2256,7 +2290,10 @@ def test_a_record_opens_with_a_run_that_kept_only_its_lost_volume(tmp_path):
     }
     selected = TimeSelection(recovery=True)
     view = _publish(tmp_path, model, time_outputs=selected).failures()
-    peaks = {one["question"]: one["summary"]["peak_share"] for one in view["lists"]}
+    peaks = {
+        one["question"]: (value := one["summary"]["peak"]["value"]) and value["approx"]
+        for one in view["lists"]
+    }
     assert peaks == {"idle": 0, "timed": None}
     assert view["list"]["question"] == "timed"
 

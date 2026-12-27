@@ -10,6 +10,7 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
+from ._combined import PartReading, ReadingGap
 from .results import Quantity, _LossByReason
 
 if TYPE_CHECKING:
@@ -44,6 +45,38 @@ class ConvergencePeriod:
     lost_after: Quantity | None
     excused: Quantity | None
     peak: DirectionPeak | None
+    last_change: Quantity | None = None
+    """The last observed routing change, even if the run did not confirm settlement."""
+
+    def convergence(self, run: TimeRun) -> PartReading:
+        """The time from the start to the last route change, as `convergence_reading`."""
+        gap = convergence_gap(run, self.end.amount) if self.settled is None else None
+        if gap is not None and gap.kind == "interrupted":
+            return PartReading(None, gap)
+        last = self.settled or self.last_change
+        if last is None:
+            return convergence_reading(None, gap)
+        lasted = Quantity(last.amount - self.start.amount, last.unit)
+        return convergence_reading(lasted, gap)
+
+
+def convergence_gap(run: TimeRun, end: Fraction) -> ReadingGap:
+    """Why routes were still changing when a period ended."""
+    if end < run.covered[1].amount:
+        return ReadingGap("interrupted")
+    return run.gap or ReadingGap("not_reached")
+
+
+def convergence_reading(lasted: Quantity | None, gap: ReadingGap | None) -> PartReading:
+    """The convergence time, which every page takes from here.
+
+    ``lasted`` is the time from an event to the last change of a route that it caused.
+    ``gap`` says why the run does not know that the routes were at rest then. The time
+    is then a lower bound. Without any change there is no convergence to measure.
+    """
+    if lasted is not None and lasted.amount:
+        return PartReading(lasted, gap)
+    return PartReading(None, gap or ReadingGap("no_change"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +288,12 @@ def routing_periods(
     for origin, at in changes:
         index = bisect_right(cuts, origin) - 1
         latest[index] = max(latest.get(index, at), at)
+    if run.convergence is not None:
+        # Only the routes to destinations with traffic are recorded. The run knows when
+        # the last of all routes changed.
+        last = len(cuts) - 2
+        rest = max(cuts[last], run.convergence.amount)
+        latest[last] = max(latest.get(last, rest), rest)
 
     # Earlier periods the answer still accounts for ended before its last cause.
     interrupted: set[int] = set()
@@ -286,7 +325,8 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
     peaks = _peaks(run, cuts)
     unit = run.rate_unit, run.time_unit
     found = []
-    for index, (start, settled, end, events) in enumerate(windows):
+    for index, (start, changed, end, events) in enumerate(windows):
+        settled = changed
         if index == len(windows) - 1 and run.convergence is None:
             settled = None
         lost_before = lost_after = excused = None
@@ -310,6 +350,7 @@ def convergence_periods(run: TimeRun) -> tuple[ConvergencePeriod, ...] | None:
                 lost_after,
                 excused,
                 peaks.get(index),
+                None if changed is None else Quantity(changed, run.time_unit),
             )
         )
     return tuple(found)
