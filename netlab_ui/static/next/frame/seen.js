@@ -1,0 +1,54 @@
+// What an action acts on: what the person sees. An action is possible only while the fields hold what was checked, and
+// the answer of that check is on the screen.
+
+/**
+ * `holds()` gives what the fields and the file hold now, as plain values: the text, the file with its revision, and every
+ * choice that the answer depends on. `unfinished()` tells whether a field has something that is not taken yet.
+ * `changed()` is called when an answer was taken or dropped, and when an action begins or ends. After a change of its
+ * own fields a page asks `ready` at that event, and so its buttons are off at once.
+ */
+export function createSeen({ holds, unfinished = () => false, changed = () => {} }) {
+  const key = value => JSON.stringify(value);
+  let seen = null, acting = false;
+  const same = (one, more = {}) => !one.dropped && key({ ...one.asked, ...more }) === key(holds());
+  const current = () => seen && !acting && !unfinished() && same(seen) ? seen : null;
+
+  return {
+    /** Whether an action is possible. */
+    get ready() { return current() !== null; },
+    /** The answer that an action would act on now, or null. */
+    get answer() { return current()?.answer ?? null; },
+    /**
+     * The page shows the answer to a question now, where `asked` is what `holds()` gave when it was asked. Gives false for
+     * an answer about anything else than the present fields, which the page must not show.
+     */
+    take(asked, answer) {
+      if (key(asked) !== key(holds())) return false;
+      seen = { asked, answer, dropped: false };
+      changed();
+      return true;
+    },
+    /** The answer does not hold any more although the fields are the same, as after a change of a file that it was read with. */
+    drop() {
+      if (!seen) return;
+      seen.dropped = true;
+      seen = null;
+      changed();
+    },
+    /**
+     * What a button does: `run({ answer, still }, ...more)`. A press while the action is off does nothing, also later. The
+     * action sends what stands in `answer`, and before each further request it asks `still(more)`, where `more` has what it
+     * has changed itself, such as the revision after its own save.
+     */
+    act: run => async (...more) => {
+      const mine = current();
+      if (!mine) return undefined;
+      acting = true;
+      changed();
+      try { return await run({ answer: mine.answer, still: own => same(mine, own) }, ...more); } finally {
+        acting = false;
+        changed();
+      }
+    },
+  };
+}
