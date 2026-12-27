@@ -2,34 +2,19 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
-from hashlib import sha256
 from typing import TYPE_CHECKING
 
+from ._failure_laws import _digest
+from ._question_definition import definition, demand_facts, same_definition
 from ._view_summary import answer_readings
 
 if TYPE_CHECKING:
-    from ._screen_data import Object
+    from ._screen_data import Object, ScreenRow
     from .results import Run
 
 
-def _declaration(groups: Mapping, name: str) -> Mapping | None:
-    if name in groups:
-        return groups[name]
-    head, sep, rest = name.partition("/")
-    return (
-        _declaration(groups.get(head, {}).get("questions", {}), rest) if sep else None
-    )
-
-
-def _digest(value: object) -> str:
-    return sha256(
-        json.dumps(value, sort_keys=True, ensure_ascii=True).encode()
-    ).hexdigest()
-
-
-def question_facts(run: Run, doc: Object, report: Mapping) -> Object:
+def question_facts(run: Run, report: Mapping) -> tuple[Object, Object]:
     """Keep question definitions independently of the plan's choice of metrics."""
     from ._comparison import curve_facts
     from .metrics.model import _placement_availability, _UnavailableReading
@@ -37,60 +22,19 @@ def question_facts(run: Run, doc: Object, report: Mapping) -> Object:
 
     model = run.model
     if model is None:
-        return {}
-    written = json.loads(doc["provenance"]["model"]["document"])
-    # Capacity, routes and settings may change between designs. The populations,
-    # selection rules and conditions of an experiment must be the same.
-    demands = written.get("demands", {})
-    if isinstance(demands, dict):
-        demands = {
-            name: {key: value for key, value in body.items() if key != "rate"}
-            if isinstance(body, dict)
-            else body
-            for name, body in demands.items()
-        }
-    context = _digest(
-        [
-            list(model.nodes.addresses),
-            list(model.links.addresses),
-            list(model.demands.addresses),
-            demands,
-            written.get("failures", {}),
-            written.get("rules", []),
-        ]
+        return {}, {}
+    questions: Object = {}
+    inventories: Object = {}
+    link_roster = _digest(
+        sorted(model.links.identity(row) for row in range(len(model.links)))
     )
-    timed_context = None
-    questions = {}
-    table = model.questions
-    asked = set(table.addresses)
-    demand_scope = table.get_relation("demands")
     for name in run:
         outcome = run[name]
-        declaration = _declaration(written.get("questions", {}), name)
-        definition = None
-        if declaration is not None and name in asked:
-            if outcome.type == "loss_over_time" and timed_context is None:
-                timed_context = _digest(
-                    [
-                        model.units.effective_time,
-                        written.get("maintenance", {}),
-                        written.get("health", {}),
-                        written.get("campaigns", {}),
-                    ]
-                )
-            definition = _digest(
-                [
-                    context,
-                    timed_context if outcome.type == "loss_over_time" else None,
-                    declaration,
-                    None
-                    if demand_scope is None
-                    else sorted(
-                        model.demands.addresses[int(row)]
-                        for row in demand_scope.targets_at(table.row(name))
-                    ),
-                ]
-            )
+        effective = (
+            definition(model, outcome, inventories)
+            if outcome.status == "answered"
+            else None
+        )
         availability = availability_scope = None
         if outcome.type == "placement" and outcome.status == "answered":
             selected = (
@@ -115,7 +59,13 @@ def question_facts(run: Run, doc: Object, report: Mapping) -> Object:
                         [study.name, study.state, study.judged_cases[0].weight_kind]
                     )
         questions[name] = {
-            "definition": definition,
+            "definition": effective,
+            "demand": demand_facts(model, outcome, report),
+            "link_roster": link_roster,
+            "sampled": any(
+                study.iterations
+                for study in (*outcome.static_studies, *outcome.time_studies)
+            ),
             "type": outcome.type,
             "status": outcome.status,
             "reason": outcome.reason,
@@ -123,7 +73,7 @@ def question_facts(run: Run, doc: Object, report: Mapping) -> Object:
             "availability": availability,
             "availability_scope": availability_scope,
         }
-    return questions
+    return questions, inventories
 
 
 def names(ready: Mapping) -> list[str]:
@@ -139,28 +89,74 @@ def matching_question(
     if question is None:
         return False
 
-    def definitions(rows: Mapping, key: str) -> set[str]:
-        return {
-            definition
-            for row in rows.values()
-            if (definition := row.question_facts.get(key, {}).get("definition"))
-            is not None
-        }
+    return any(
+        same_question(a, question, b, name)
+        for a in ready.values()
+        for b in others.values()
+    )
 
-    return bool(definitions(ready, question) & definitions(others, name))
+
+def same_question(
+    own: ScreenRow | None, question: str, other: ScreenRow | None, chosen: str
+) -> bool:
+    if own is None or other is None:
+        return False
+    a = own.question_facts.get(question, {}).get("definition")
+    b = other.question_facts.get(chosen, {}).get("definition")
+    return (
+        a is not None
+        and b is not None
+        and same_definition(a, b, own.question_inventory, other.question_inventory)
+    )
 
 
 def same_point(
     ready: Mapping, question: str, left: str, others: Mapping, chosen: str, right: str
 ) -> bool:
-    own, other = ready.get(left), others.get(right)
-    a = None if own is None else own.question_facts.get(question, {}).get("definition")
-    b = (
-        None
-        if other is None
-        else other.question_facts.get(chosen, {}).get("definition")
-    )
-    return a is not None and a == b
+    return same_question(ready.get(left), question, others.get(right), chosen)
+
+
+def demand_difference(own: Object, other: Object) -> str | None:
+    a, b = own.get("demand"), other.get("demand")
+    if a is None or b is None:
+        return None
+    if a["ends"] != b["ends"]:
+        return "The offered demand has different endpoints"
+    if a["rates"] != b["rates"] or a["draws"] != b["draws"]:
+        return "The runs offer different demand"
+    return None
+
+
+def different_samples(first: Object, second: Object) -> bool:
+    return (first["sampled"] or second["sampled"]) and first["link_roster"] != second[
+        "link_roster"
+    ]
+
+
+def selections_added(before: Object, after: Object) -> list[Object]:
+    """Name extra selected equipment, including equipment unique to one network."""
+    found = []
+    for name, old in before["selected"].items():
+        new = after["selected"][name]
+        for side, addresses in (
+            ("own", old["members"].keys() - new["members"].keys()),
+            ("other", new["members"].keys() - old["members"].keys()),
+        ):
+            if addresses:
+                action = (
+                    "fails"
+                    if name.startswith("failure:") or name == "random"
+                    else "is selected"
+                )
+                found.append(
+                    {
+                        "side": side,
+                        "action": action,
+                        "addresses": sorted(addresses)[:3],
+                        "count": len(addresses),
+                    }
+                )
+    return found
 
 
 def describe(
@@ -195,19 +191,33 @@ def pair_readings(
     chosen: str,
     keys: Mapping,
     other_keys: Mapping,
-) -> list[Object]:
+) -> tuple[list[Object], list[str]]:
     """Pair only readings of an identical question, typed point and coverage."""
     right = {
         other_keys[row["row"]]: row for variant in other for row in variant["rows"]
     }
     paired = []
+    reasons: dict[str, None] = {}
     for variant in own:
         for row in variant["rows"]:
             match = right.get(keys[row["row"]])
-            if match is None or not same_point(
+            if match is None:
+                reasons["Some points have no matching reading"] = None
+                continue
+            if not same_point(
                 ready, question, row["row"], others, chosen, match["row"]
             ):
+                reasons["The questions have different definitions at some points"] = (
+                    None
+                )
                 continue
+            if why := demand_difference(
+                ready[row["row"]].question_facts[question],
+                others[match["row"]].question_facts[chosen],
+            ):
+                reasons[why] = None
+            if not row["readings"] or not match["readings"]:
+                reasons["Some points have no matching reading"] = None
             for left in row["readings"]:
                 for beside in match["readings"]:
                     facts = (
@@ -218,9 +228,14 @@ def pair_readings(
                         "covered",
                         "horizon",
                     )
-                    if not left["complete"] or any(
-                        left.get(key) != beside.get(key) for key in facts
+                    if (
+                        not left["complete"]
+                        or not beside["complete"]
+                        or any(left.get(key) != beside.get(key) for key in facts)
                     ):
+                        reasons[
+                            "The readings cover different cases or times, or coverage is incomplete"
+                        ] = None
                         continue
                     measured = left["values"].keys() & beside["values"].keys()
                     shared = [
@@ -231,6 +246,13 @@ def pair_readings(
                         and beside["values"][key] is not None
                         and left["values"][key]["unit"] == beside["values"][key]["unit"]
                     ]
+                    if any(
+                        left["values"][key] is not None
+                        and beside["values"][key] is not None
+                        and left["values"][key]["unit"] != beside["values"][key]["unit"]
+                        for key in measured
+                    ):
+                        reasons["Some readings use different units"] = None
                     if shared:
                         paired.append(
                             {
@@ -242,4 +264,4 @@ def pair_readings(
                                 "keys": shared,
                             }
                         )
-    return paired
+    return paired, list(reasons)

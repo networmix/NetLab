@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import pairwise
@@ -139,7 +139,7 @@ def _availability(
     """The curve of each variant over the points that every variant measured."""
     curves = {
         key: {
-            points[row.row]: found.availability
+            points[row.row]: row.row
             for row in rows
             if (found := ready.get(row.row)) is not None
             and found.availability is not None
@@ -151,15 +151,18 @@ def _availability(
     shared = common_points(curves.values())
     result = []
     for key, found in curves.items():
-        variant = key[1]
-        used = [curve for point, curve in found.items() if point in shared]
-        steps, error = _thin(_band(used), limit, levels) if used else ([], 0.0)
+        used = [row for point, row in found.items() if point in shared]
+        series = [
+            curve for row in used if (curve := ready[row].availability) is not None
+        ]
+        steps, error = _thin(_band(series), limit, levels) if series else ([], 0.0)
         result.append(
             {
-                "variant": variant,
+                "variant": key[1],
                 "runs": runs_view(len(used), len(groups[key])),
                 "steps": steps,
                 "error": error,
+                "used_rows": used,
             }
         )
     return result
@@ -468,6 +471,7 @@ def _beside(
     others: Sequence[Object],
     pairs: Any,
     compare: Any,
+    selected: set,
 ) -> list:
     """Each metric of another run beside this one, with the difference if it has one.
 
@@ -496,14 +500,17 @@ def _beside(
                 continue
             entry = {
                 "variant": cell["variant"],
+                "shown": _cell_key(match["variant"]) in selected,
                 "other": match["variant"],
                 "median": match["median"],
                 "text": match["text"],
                 "runs": match["runs"],
             }
             reason = _incomparable(metric, cell, other, match)
-            if reason is None:
-                reason = compare(name, cell, match)
+            compared, offers = compare(name, cell, match)
+            if offers:
+                entry["offered"] = offers
+            reason = compared if reason is None or offers else reason
             entry["comparable"] = reason is None
             if reason is None:
                 normalization = metric_facts(name).normalization
@@ -660,14 +667,18 @@ def _other_run(
     chosen: str | None,
     variant: str | None,
     seed_keys: Sequence[str],
+    network_changes: Callable[[str, str], Object] | None,
 ) -> Object:
     """Read both plans independently and name the points where their answers match."""
     from ._screen_questions import (
+        demand_difference,
         describe,
+        different_samples,
         matching_question,
         names,
         pair_readings,
         same_point,
+        selections_added,
     )
     from ._screen_study import screen_title
     from .views import _coordinate
@@ -704,34 +715,37 @@ def _other_run(
         if not variant or _variant_address(item) == variant
     ]
     selected = {_cell_key(item["variant"]) for item in their_variants}
+    their_addresses = {_cell_key(item["variant"]) for item in all_variants}
     same_axis = axis == other_axis
     pairs = {
         key: key
         for _, value in groups
-        if same_axis and (key := _cell_key(_coordinate(value))) in selected
+        if same_axis and (key := _cell_key(_coordinate(value))) in their_addresses
     }
     metric_pairs = pairs
-    if len(all_variants) == len(selected) == 1:
+    if len(all_variants) == 1:
         # A standalone record can supply a reference for each variant.
         # Only a shared typed point can supply a difference.
-        reference = next(iter(selected))
+        reference = next(iter(their_addresses))
         metric_pairs = {_cell_key(_coordinate(value)): reference for _, value in groups}
     other_metrics = _metrics(other, theirs, other_keys, other_axis, None)
     declared_here = bool(report.get("metrics")) and chosen == preferred
 
-    def compare(metric: str, left: Object, right: Object) -> str | None:
+    def compare(
+        metric: str, left: Object, right: Object
+    ) -> tuple[str | None, list[Object]]:
         if _cell_key(left["variant"]) not in pairs:
-            return "The other run has no such variant"
+            return "The other run has no such variant", []
         own_question = _metric_question(study.report, metric)
         their_question = _metric_question(report, metric)
         if own_question is None or their_question is None:
-            return "The recorded question is unavailable"
+            return "The recorded question is unavailable", []
         if (
             own_question == study.report.get("placement")
             and their_question == report.get("placement")
             and study.report.get("failure_study") != report.get("failure_study")
         ):
-            return "The questions measure different failure studies"
+            return "The questions measure different failure studies", []
         own_points = {
             keys[point["row"]][1]: point["row"]
             for point in left["points"]
@@ -742,26 +756,60 @@ def _other_run(
             for point in right["points"]
             if point["included"]
         }
+        offers = []
+        demand_reason = None
+        changed_samples = False
+        for point, name in own_points.items():
+            if point not in their_points:
+                continue
+            first = ready[name].question_facts.get(own_question)
+            second = others[their_points[point]].question_facts.get(their_question)
+            if first is None or second is None:
+                continue
+            changed_samples |= different_samples(first, second)
+            reason = demand_difference(first, second)
+            if reason:
+                demand_reason = demand_reason or reason
+                offers.append(
+                    {
+                        "row": name,
+                        "other_row": their_points[point],
+                        "own": first["demand"]["total"],
+                        "other": second["demand"]["total"],
+                    }
+                )
+        if own_points.keys() != their_points.keys():
+            return demand_reason, offers
         if not all(
             same_point(
                 ready, own_question, name, others, their_question, their_points[point]
             )
             for point, name in own_points.items()
         ):
-            return "The questions have different definitions"
-        return None
+            return "The questions have different definitions", offers
+        return demand_reason or (
+            "The samples come from different link sets" if changed_samples else None
+        ), offers
 
     own = current["descriptions"] or describe(ready, question, own_variants)
+    own_selected = [item for item in own if _cell_key(item["variant"]) in selected]
     descriptions = describe(others, chosen, their_variants)
-    paired = (
+    paired, reading_notes = (
         pair_readings(
-            own, descriptions, ready, question, others, chosen, keys, other_keys
+            own_selected,
+            descriptions,
+            ready,
+            question,
+            others,
+            chosen,
+            keys,
+            other_keys,
         )
         if question is not None
         and chosen in matching
         and same_axis
         and not (current["declared"] and declared_here)
-        else []
+        else ([], [])
     )
     curves = _question_curves(
         chosen, theirs, other_keys, others, report.get("bw_levels", ()), steps
@@ -775,24 +823,12 @@ def _other_run(
         if address not in selected:
             continue
         own_line = own_curves.get(address)
-        points = {
-            point: row
-            for row, (key, point) in keys.items()
-            if _cell_key(_coordinate(key[1])) == address
-            and question is not None
-            and ready.get(row) is not None
-            and ready[row].question_facts.get(question, {}).get("availability")
-            is not None
-        }
-        other_points = {
-            point: row
-            for row, (key, point) in other_keys.items()
-            if _cell_key(_coordinate(key[1])) == address
-            and chosen is not None
-            and others.get(row) is not None
-            and others[row].question_facts.get(chosen, {}).get("availability")
-            is not None
-        }
+        points = (
+            {keys[row][1]: row for row in own_line["used_rows"]}
+            if own_line is not None
+            else {}
+        )
+        other_points = {other_keys[row][1]: row for row in line["used_rows"]}
         shares_scale = (
             question is not None
             and chosen is not None
@@ -804,6 +840,14 @@ def _other_run(
             and points.keys() == other_points.keys()
             and all(
                 same_point(ready, question, row, others, chosen, other_points[point])
+                and not demand_difference(
+                    ready[row].question_facts[question],
+                    others[other_points[point]].question_facts[chosen],
+                )
+                and not different_samples(
+                    ready[row].question_facts[question],
+                    others[other_points[point]].question_facts[chosen],
+                )
                 and ready[row].question_facts[question]["availability_scope"]
                 == others[other_points[point]].question_facts[chosen][
                     "availability_scope"
@@ -812,6 +856,45 @@ def _other_run(
             )
         )
         (overlaid if shares_scale else separate).append(line)
+    differences = []
+    compared = {}
+    if chosen is not None and question is not None:
+        right = {key: name for name, key in other_keys.items() if name in others}
+        for name, key in keys.items():
+            if name not in ready or key not in right or not same_axis:
+                continue
+            before, after = ready[name], others[right[key]]
+            if not same_point(ready, question, name, others, chosen, after.row):
+                continue
+            if _cell_key(_coordinate(key[0][1])) not in selected:
+                continue
+            pair = before.model_digest, after.model_digest
+            if pair[0] == pair[1]:
+                continue
+            if pair not in compared:
+                compared[pair] = {
+                    "own": [],
+                    "other": [],
+                    "network": network_changes(before.revision, after.revision)
+                    if network_changes is not None
+                    else {},
+                    "different_samples": different_samples(
+                        before.question_facts[question], after.question_facts[chosen]
+                    ),
+                    "selection": selections_added(
+                        before.question_facts[question]["definition"],
+                        after.question_facts[chosen]["definition"],
+                    ),
+                }
+            entry = compared[pair]
+            if (
+                entry["network"].get("total")
+                or entry["selection"]
+                or entry["different_samples"]
+            ):
+                entry["own"].append(before.row)
+                entry["other"].append(after.row)
+        differences = [entry for entry in compared.values() if entry["own"]]
     return {
         "snapshot": other.snapshot,
         "title": screen_title(report, chosen, other.expected),
@@ -824,12 +907,14 @@ def _other_run(
         "variants": all_variants,
         "descriptions": descriptions if not declared_here else [],
         "paired": paired,
+        "reading_notes": reading_notes,
+        "network_differences": differences,
         "paired_variants": [
             item["variant"]
             for item in own_variants
             if _cell_key(item["variant"]) in pairs
         ],
-        "metrics": _beside(metrics, other_metrics, metric_pairs, compare)
+        "metrics": _beside(metrics, other_metrics, metric_pairs, compare, selected)
         if declared_here
         else [],
         "declared_metrics": other_metrics if declared_here else [],
@@ -894,6 +979,7 @@ def variants_view(
     pair: Object | None = None,
     steps: int = _STEPS,
     sources: int = _SOURCES,
+    network_changes: Callable[[str, str], Object] | None = None,
 ) -> Object:
     """Set the variants of a study side by side.
 
@@ -1141,5 +1227,6 @@ def variants_view(
             other_question,
             other_variant,
             seed_keys,
+            network_changes,
         ),
     }

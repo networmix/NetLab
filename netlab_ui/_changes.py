@@ -34,6 +34,8 @@ def model_changes(
     *,
     omit_additions: frozenset[str] = frozenset(),
     group_fields: bool = False,
+    omit_kinds: frozenset[str] = frozenset(),
+    count_fields: bool = False,
 ) -> dict:
     """List changes between models, optionally grouping equal field transitions."""
     from netlab_model import changes, model_document
@@ -41,11 +43,31 @@ def model_changes(
     found = tuple(
         one
         for one in changes(before, after)
-        if one.status != "added" or one.kind not in omit_additions
+        if one.kind not in omit_kinds
+        and (one.status != "added" or one.kind not in omit_additions)
     )
-    rows = (_group_fields(found) if group_fields else [(one, 1, []) for one in found])[
-        :MAX_CHANGES
-    ]
+    rows = _group_fields(found) if group_fields else [(one, 1, []) for one in found]
+    if count_fields:
+        counts: Counter[tuple[str, str, str]] = Counter()
+        for item, count, _ in rows:
+            if item.field == "attrs" and item.status == "changed":
+                before_attrs = item.before if isinstance(item.before, Mapping) else {}
+                after_attrs = item.after if isinstance(item.after, Mapping) else {}
+                for name in before_attrs.keys() | after_attrs.keys():
+                    if _value_key(before_attrs.get(name)) != _value_key(
+                        after_attrs.get(name)
+                    ):
+                        counts[item.kind, f"attrs.{name}", item.status] += count
+            else:
+                counts[item.kind, item.field or "", item.status] += count
+        return {
+            "total": len(found),
+            "fields": [
+                {"kind": kind, "field": name, "status": status, "count": count}
+                for (kind, name, status), count in sorted(counts.items())
+            ],
+        }
+    rows = rows[:MAX_CHANGES]
     added_demands = {}
     if any(one.kind == "demands" and one.status == "added" for one, _, _ in rows):
         added_demands = model_document(after).get("demands", {})

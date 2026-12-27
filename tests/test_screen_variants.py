@@ -501,6 +501,150 @@ def test_descriptive_comparison_uses_the_same_question_and_typed_points(solved):
     )
 
 
+@pytest.mark.parametrize(
+    "change, reason",
+    [
+        ("disjoint", "The questions have different definitions"),
+        ("rewired", "The questions have different definitions"),
+        ("groups", "The offered demand has different endpoints"),
+        ("ends", "The offered demand has different endpoints"),
+        ("rate", "The runs offer different demand"),
+        ("substitution", "The questions have different definitions"),
+        ("rules", None),
+        ("extra", None),
+        ("sampled", "The samples come from different link sets"),
+    ],
+)
+def test_study_checks_resolved_failures_and_demand(tmp_path, change, reason):
+    from copy import deepcopy
+
+    report = {
+        "metrics": ["delivered"],
+        "placement": "placed",
+        "failure_study": "f",
+    }
+    doc = {
+        "units": {"resolution": 1},
+        "network": {
+            "nodes": {
+                "A": {"attrs": {"g": "one"}},
+                "B": {"attrs": {"g": "one"}},
+                "T": {},
+            },
+            "links": {
+                "x": {"ends": ["A", "T"], "capacity": 4},
+                "y": {"ends": ["B", "T"], "capacity": 6},
+            },
+        },
+        "domains": {
+            "wan": {
+                "nodes": "**",
+                "forwarding": {"routing": "centralized_te", "admission": "controlled"},
+            }
+        },
+        "demands": {
+            "d": {
+                "source": {"nodes": ["A", "B"], "group_by": "attrs.g"},
+                "destination": "T",
+                "rate": 6,
+                "mode": "combine",
+            }
+        },
+        "failures": {"f": {"links": "x"}},
+        "questions": {
+            "placed": {"type": "placement", "demands": "**", "failures": "f"}
+        },
+    }
+    updated = deepcopy(doc)
+    if change == "disjoint":
+        updated["network"]["links"]["u"] = updated["network"]["links"].pop("x")
+        updated["failures"]["f"]["links"] = "u"
+    elif change == "rewired":
+        updated["network"]["links"]["x"]["ends"] = ["A", "B"]
+    elif change == "groups":
+        updated["network"]["nodes"]["B"]["attrs"]["g"] = "two"
+    elif change == "ends":
+        doc["demands"]["d"]["source"] = updated["demands"]["d"]["source"] = {
+            "nodes": "**",
+            "match": {"attrs.g": "one"},
+        }
+        updated["network"]["nodes"]["C"] = {"attrs": {"g": "one"}}
+    elif change == "rate":
+        updated["demands"]["d"]["rate"] = 4
+    elif change == "substitution":
+        for model, count in ((doc, 1), (updated, 2)):
+            model["vars"] = {"down": count}
+            model["failures"]["f"] = {"links": "**", "any": "$down"}
+    elif change == "rules":
+        for model, capacity in ((doc, 4), (updated, 7)):
+            for link in model["network"]["links"].values():
+                link.pop("capacity")
+            model["rules"] = [{"links": "**", "set": {"capacity": capacity}}]
+    else:
+        for model in (doc, updated):
+            model["failures"]["f"] = {"links": "**", "any": 1}
+            if change == "sampled":
+                model["questions"]["placed"].update(iterations=6, seed=7)
+        updated["network"]["links"]["w"] = {"ends": ["A", "B"], "capacity": 2}
+    pair = []
+    for label, model in (("first", doc), ("second", updated)):
+        job = ModelJob(
+            "same", model, tmp_path / f"{label}.run.json", workers=1, **readings(report)
+        )
+        run_jobs([job])
+        run = read_run(job.output)
+        assert run.status == "completed", run.issues
+        assert run["placed"].status == "answered", run["placed"].issues
+        settings = screen_report(report)
+        pair.append(
+            ScreenStudy.from_summaries(
+                [screen_summary(run, report=settings)], report=settings
+            )
+        )
+    other = variants_view(pair[0], other=pair[1], other_question="placed")["other"]
+    (metric,) = other["metrics"]
+    (cell,) = metric["variants"]
+    assert cell.get("reason") == reason
+    assert ("difference" in cell) is (reason is None)
+    if change in {"disjoint", "rewired", "substitution"}:
+        assert not other["matching"]
+    if change in {"groups", "ends", "rate"}:
+        (offers,) = cell["offered"]
+        assert offers["own"]["approx"] == 6
+        assert offers["other"]["approx"] == (4 if change == "rate" else 6)
+    if change in {"extra", "sampled"}:
+        (network,) = other["network_differences"]
+        assert network["different_samples"] is (change == "sampled")
+        (selection,) = network["selection"]
+        assert selection["action"] == "fails" and selection["count"] == 1
+        assert selection["side"] == "other" and selection["addresses"][0].startswith(
+            "w"
+        )
+
+
+def test_timed_campaign_compares_the_works_it_uses(tmp_path):
+    import yaml
+
+    source = Path(__file__).parent / "data/models/release.yaml"
+    studies = []
+    for label, duration in (("first", 20), ("second", 25)):
+        document = yaml.safe_load(source.read_text())
+        document["maintenance"]["install"]["duration"] = duration
+        job = ModelJob("same", document, tmp_path / f"{label}.run.json", workers=1)
+        run_jobs([job])
+        run = read_run(job.output)
+        assert run.status == "completed", run.issues
+        assert run["timed"].status == "answered", run["timed"].issues
+        studies.append(ScreenStudy.from_summaries([screen_summary(run)]))
+    same = variants_view(studies[0], other=studies[0])["other"]
+    assert same["question"] == "timed" and same["paired"]
+    changed = variants_view(studies[0], other=studies[1], other_question="timed")[
+        "other"
+    ]
+    assert changed["question"] == "timed"
+    assert not changed["matching"] and not changed["paired"]
+
+
 def _recalled(solved, variants, axis=None):
     """The four rows of the solved study as if their plan had these coordinates."""
     jobs, _, whole = solved
@@ -514,6 +658,65 @@ def _recalled(solved, variants, axis=None):
         expected=whole.expected,
         report=settings,
     )
+
+
+@pytest.mark.parametrize(
+    "kind", ["type", "axis", "point_definition", "units", "partial"]
+)
+def test_descriptive_pairs_require_exact_points_and_readings(solved, kind):
+    jobs, _, original = solved
+    report = {"coordinates": original.report["coordinates"], "axis": "design"}
+    summaries = [screen_summary(read_run(job.output), report=report) for job in jobs]
+    left = ScreenStudy.from_summaries(summaries, report=report)
+    right = json.loads(json.dumps(summaries))
+    settings = {**report, "coordinates": dict(report["coordinates"])}
+    target = right[0]["row"]
+    facts = right[0]["question_facts"]["placed"]
+    if kind == "type":
+        settings["coordinates"][target] = {
+            **settings["coordinates"][target],
+            "load": str(settings["coordinates"][target]["load"]),
+        }
+        right[0]["coordinates"] = settings["coordinates"][target]
+    elif kind == "axis":
+        settings["axis"] = "renamed_design"
+        for one in right:
+            coordinates = dict(one["coordinates"])
+            coordinates["renamed_design"] = coordinates.pop("design")
+            one["coordinates"] = settings["coordinates"][one["row"]] = coordinates
+    elif kind == "point_definition":
+        facts["definition"]["options"]["iterations"] = 2
+    elif kind == "units":
+        for reading in facts["readings"]:
+            for quantity in reading["values"].values():
+                quantity["unit"] = "Mb/s"
+    else:
+        for reading in facts["readings"]:
+            reading["complete"] = False
+    beside = ScreenStudy.from_summaries(right, report=settings)
+    view = variants_view(left, other=beside)["other"]
+    expected = set() if kind == "axis" else set(original.expected) - {target}
+    assert {pair["row"] for pair in view["paired"]} == expected
+    if kind in {"units", "partial"}:
+        assert view["reading_notes"]
+
+
+def test_a_curve_uses_the_same_points_as_its_overlay(solved):
+    jobs, plan, whole = solved
+    partial = _screen(plan.study, [job for job in jobs if job.row != "thin-8"])
+    view = variants_view(whole, other=partial)["other"]
+    assert view["availability"] == []
+    assert [line["runs"]["used"] for line in view["separate_availability"]] == [1, 1]
+
+
+def test_choosing_the_second_variant_keeps_all_matches(solved):
+    *_, study = solved
+    whole = variants_view(study, other=study)["other"]
+    chosen = variants_view(study, other=study, other_variant='["str","wide"]')["other"]
+    assert chosen["paired_variants"] == whole["paired_variants"]
+    assert [line["variant"] for line in chosen["availability"]] == [_coordinate("wide")]
+    for metric in chosen["metrics"]:
+        assert [line["shown"] for line in metric["variants"]] == [False, True]
 
 
 def _sent(value):

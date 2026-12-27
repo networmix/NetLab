@@ -232,6 +232,8 @@ class ScreenRow:
     availability: list[list[float]] | None = None
     unread: str | None = None
     question_facts: Object = field(default_factory=dict)
+    question_inventory: Object = field(default_factory=dict)
+    model_digest: str | None = None
 
 
 def screen_source_fact(run: Run) -> Object | None:
@@ -582,7 +584,8 @@ def summarize(run: Run, *, report: Mapping[str, Any] | None = None) -> ScreenRow
         {} if measured is None else scalar_facts(measured, report or {}),
         None if measured is None else curve_facts(measured),
         unread,
-        question_facts(run, doc, report or {}),
+        *question_facts(run, report or {}),
+        (doc["provenance"].get("model") or {}).get("sha256"),
     )
 
 
@@ -633,6 +636,8 @@ def pack_summary(row: ScreenRow) -> Object:
         availability=row.availability,
         unread=row.unread,
         question_facts=row.question_facts,
+        question_inventory=row.question_inventory,
+        model_digest=row.model_digest,
         observations=[
             dict(
                 ref=[
@@ -851,4 +856,6 @@ def unpack_summary(row: Object, *, group: str | None = None) -> ScreenRow:
         None if group is not None else row["availability"],
         row["unread"],
         {} if group is not None else row["question_facts"],
+        {} if group is not None else row["question_inventory"],
+        row["model_digest"],
     )

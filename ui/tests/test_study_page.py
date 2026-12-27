@@ -79,6 +79,14 @@ def test_two_runs_of_a_project_stand_side_by_side(project):
         0,
         0,
     ]
+    assert len(both["other"]["network_differences"]) == 2
+    for difference in both["other"]["network_differences"]:
+        assert {
+            "kind": "links",
+            "status": "changed",
+            "field": "capacity",
+            "count": 2,
+        } in difference["network"]["fields"]
 
     # A standalone record has readings, but its variant does not match the plan's axis.
     single = ready(workspace, {"other": files["alone/copy.run.json"]})["other"]

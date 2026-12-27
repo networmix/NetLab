@@ -28,11 +28,15 @@ function effectOf(effect, { better, share }, baseline) {
 }
 
 function besideOf(metric, other) {
-  if (!other) return "";
-  if (!other.comparable || !other.median) return tip(element("span", { class: "beside" }, text.vs("–")), other.reason);
-  const change = other.difference?.text, lines = [[text.otherRun, other.text], change ? [text.difference, change] : null].filter(Boolean);
-  const units = String(other.units) === String(metric.units) ? "" : ` ${other.units.join(", ")}`;
-  return tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
+  if (!other || other.shown === false) return "";
+  const offers = (other.offered ?? []).map(one => element("div", { class: "note" }, text.offers(one.row, quantityText(one.own, "number", true), one.other_row, quantityText(one.other, "number", true))));
+  const change = other.difference?.text;
+  const lines = [[text.otherRun, other.text], change ? [text.difference, change] : null].filter(Boolean);
+  const units = String(other.units) === String(metric.units) ? "" : ` ${other.units?.join(", ")}`;
+  const value = !other.comparable || !other.median
+    ? tip(element("span", { class: "beside" }, text.vs("–")), other.reason)
+    : tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
+  return offers.length ? element("div", {}, value, element("div", { class: "note" }, other.reason), ...offers) : value;
 }
 
 /** The parts of one cell: the median, the effect, the other run and the single runs. */
@@ -97,7 +101,7 @@ export function comparison(answer, { wide, chosen, every, choose }) {
 export function apart({ metrics, seeds, other }, { seed, versus }) {
   if (other && seed && !other.seeds.some(one => one.key === seed)) return element("p", { class: "note" }, text.noSeed(seeds.find(one => one.key === seed).value, versus));
   const shown = new Set(metrics.filter(has).map(one => one.metric));
-  const reasons = new Set((other?.metrics ?? []).filter(one => shown.has(one.metric)).flatMap(one => one.reason ? [one.reason] : one.variants.map(each => each.reason)).filter(Boolean));
+  const reasons = new Set((other?.metrics ?? []).filter(one => shown.has(one.metric)).flatMap(one => one.reason ? [one.reason] : one.variants.filter(each => each.shown !== false).map(each => each.reason)).filter(Boolean));
   return reasons.size ? element("p", { class: "note" }, `${text.apart}: ${[...reasons].join("; ")}`) : "";
 }
 
@@ -162,15 +166,32 @@ export function pairedReadings(paired, title, other) {
   if (!paired?.length) return "";
   return element("section", { class: "paired-answers" },
     element("h2", {}, text.questionComparison),
-    ...paired.map(pair => element("table", { "aria-label": `${pair.variant} · ${subject(pair.own)}` },
-      element("caption", {}, `${pair.variant} · ${subject(pair.own)}`),
+    ...paired.map(pair => element("table", { "aria-label": pair.variant },
+      element("caption", {}, pair.variant),
       element("thead", {}, element("tr", {}, element("td", {}),
-        element("th", { scope: "col" }, title, element("small", {}, pair.row)),
-        element("th", { scope: "col" }, other, element("small", {}, pair.other_row)))),
+        element("th", { scope: "col" }, title, element("small", {}, pair.row), element("small", {}, subject(pair.own))),
+        element("th", { scope: "col" }, other, element("small", {}, pair.other_row), element("small", {}, subject(pair.other))))),
       element("tbody", {}, ...pair.keys.map(key => element("tr", {},
         element("th", { scope: "row" }, quantities[key]),
         element("td", {}, measured(pair.own.values[key])), element("td", {}, measured(pair.other.values[key])),
       ))),
     )),
   );
+}
+
+/** Differences of the models used for the readings above. */
+export function networkDifferences(entries, ownName, otherName) {
+  const words = text.networkDifferences, names = { own: ownName, other: otherName };
+  const kind = name => words.kinds[name] ?? name;
+  return (entries ?? []).map(entry => {
+    const lines = (entry.network.fields ?? []).map(({ kind: section, status, field, count }) => status === "changed"
+      ? words.changed(field, count, kind(section))
+      : words.only(count, kind(section), status === "added" ? otherName : ownName));
+    for (const item of entry.selection) {
+      lines.push(words.also(item.addresses.join(", "), item.action, names[item.side], item.count - item.addresses.length));
+    }
+    if (entry.different_samples) lines.push(words.samples);
+    return element("details", { open: true }, element("summary", {}, words.summary(ownName, entry.own.join(", "), otherName, entry.other.join(", "))),
+      element("ul", {}, ...lines.map(line => element("li", {}, line))));
+  });
 }

@@ -1444,6 +1444,11 @@ class Workspace:
                     else row
                     for coordinates, row in zip(entries.values(), read, strict=True)
                 ]
+            artifacts = {
+                row["revision"]: (one.artifact, one.file_sha256)
+                for one, row in zip(entries, rows, strict=True)
+                if row["identity"] is not None
+            }
             receipts = {name: receipt for name, _, receipt, _ in planned}
             expected = tuple(receipts)
         else:
@@ -1454,8 +1459,9 @@ class Workspace:
                 expected_revision, revision, code="comparison_changed"
             )
             expected = (rows[0]["row"],)
+            artifacts = {revision: (artifact, None)}
         rows = tuple({**row, "demand_readings": None} for row in rows)
-        result = rows, expected, report, receipts, unavailable
+        result = rows, expected, report, receipts, unavailable, artifacts
         with self._changed:
             self._check_artifact(project, artifact)
             self._screen_beside = key, planned, found, result, revision
@@ -1608,6 +1614,7 @@ class Workspace:
             return True
 
         compared_revision = None
+        beside = None
         with self._changed:
             if request.get("snapshot") not in (None, state.snapshot):
                 raise WorkspaceError("Records changed", code="conflict", status=409)
@@ -1680,7 +1687,9 @@ class Workspace:
                     for key in revisions & state.artifacts.keys()
                 }
             if action == "variants":
-                if compared_revision is not None:
+                if beside is not None and compared_revision is not None:
+                    for artifact, _ in beside[-1].values():
+                        self._check_artifact(project, artifact)
                     reply["other_revision"] = compared_revision
                 for row in (row for one in reply["variants"] for row in one["rows"]):
                     found = state.artifacts.get(row["revision"])

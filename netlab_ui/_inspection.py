@@ -719,7 +719,35 @@ def _screen(operation: str, values: tuple) -> dict:
             return study_view(study, load=load, **request)
         if action == "variants":
             if (beside := request.pop("other", None)) is not None:
-                rows, expected, report, plan_receipts, unavailable = beside
+                from ._changes import model_changes
+
+                rows, expected, report, plan_receipts, unavailable, other_artifacts = (
+                    beside
+                )
+
+                def compare_networks(before: str, after: str) -> dict:
+                    first = load(before).model
+                    artifact, file_sha256 = other_artifacts[after]
+                    other_run, _ = checked(artifact, file_sha256, receipt=after)
+                    if first is None or other_run.model is None:
+                        return {}
+                    return model_changes(
+                        first,
+                        other_run.model,
+                        group_fields=True,
+                        count_fields=True,
+                        omit_kinds=frozenset(
+                            {
+                                "questions",
+                                "failures",
+                                "maintenance",
+                                "campaigns",
+                                "health",
+                            }
+                        ),
+                    )
+
+                request["network_changes"] = compare_networks
                 request["other"] = ScreenStudy.from_summaries(
                     rows,
                     expected=expected,

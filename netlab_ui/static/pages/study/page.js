@@ -8,7 +8,7 @@ import { recordNotice, recordNotices, recordStatus } from "../../frame/record.js
 import { chosenTab, tabs, upLink, without } from "../../frame/tabs.js";
 import { tip } from "../../frame/tips.js";
 import { tableAddress } from "../tables/page.js";
-import { apart, comparison, least, leftOut, pairedReadings, readingTable } from "./compare.js";
+import { apart, comparison, least, leftOut, networkDifferences, pairedReadings, readingTable } from "./compare.js";
 import { asked as askedCases, distribution } from "./cases.js";
 import { curves } from "./curve.js";
 import { equipment } from "./equipment.js";
@@ -186,7 +186,8 @@ export function mount(host, app) {
       const parts = element("div", { class: "overview" }, element("div", {}, controls, heading, ...body), plot);
       if (split) parts.style.gridTemplateColumns = `${table}px minmax(0, 1fr)`;
       return [parts, other ? otherStudy(other, every, room) : "", ...other?.paired.length ? [pairedReadings(other.paired,
-        text.studyQuestion(state.record, question), text.studyQuestion(state.versus, other.question))] : [], leftOut(answer)];
+        text.studyQuestion(state.record, question), text.studyQuestion(state.versus, other.question))] : [],
+        ...networkDifferences(other?.network_differences, state.record, state.versus), leftOut(answer)];
     }
 
     function otherStudy(other, every, room) {
@@ -210,6 +211,7 @@ export function mount(host, app) {
         element("h2", {}, other.question ? text.studyQuestion(name, other.question) : name),
         controls,
         !other.matching.length ? element("p", { class: "note" }, text.noMatchingQuestion) : unmatched ? element("p", { class: "note" }, text.differentQuestion) : "",
+        ...(other.reading_notes ?? []).map(note => element("p", { class: "note" }, note)),
         unmatchedVariants.length ? element("p", { class: "note" }, text.unmatchedVariants(unmatchedVariants.join(", "))) : "",
         !other.question ? "" : other.declared
           ? comparison({ ...other, other: null, metrics: otherMetrics, variants: selected },
