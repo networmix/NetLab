@@ -1,0 +1,43 @@
+// The network that `netlab.views.topology_view` gives, in the shape that levels, colors and edits read: one entry for
+// each place, cable, node and link, with the key path of its record in the file.
+const step = one => one !== null && typeof one === "object" ? String(one.position ?? one.value) : one;
+const written = (item, field = "address") => item.fields[field]?.places[0] ?? null;
+const record = item => {
+  const place = written(item);
+  return { path: place ? place.key_path.map(step) : null, line: place?.line ?? null, others: item.fields.address?.other_objects ?? 0 };
+};
+/** The point that an object states itself. A node in a place takes the point of the place, and `levels.js` finds it there. */
+const point = ({ geo_location: at }) => at && at.inherited_from === null
+  ? { lat: at.latitude, lon: at.longitude } : { lat: null, lon: null };
+const amount = quantity => quantity === null ? null : quantity.approx;
+
+/** One value for both directions of a link, or a pair when they differ. Null when a direction has none. */
+function both(directions, field) {
+  const [a, b] = directions.map(one => amount(one[field]));
+  return a === null || b === null ? null : a === b ? a : [a, b];
+}
+
+export const wireKey = identity => identity.join("|");
+
+/** Reads a view. Objects that it left out for their number are counted in `omitted`. */
+export function networkOf(view) {
+  const cable = item => item.ends !== null || item.segments.length > 0;
+  const places = view.physical.filter(item => !cable(item)).map(item => ({ id: item.address, ...record(item), ...point(item), label: item.label ?? null }));
+  const cables = view.physical.filter(cable).map(item => ({
+    id: item.address, ...record(item), ends: item.ends ?? [], segments: item.segments, length: amount(item.length),
+  }));
+  const named = item => ({
+    id: item.address, ...record(item), ...point(item), place: item.site, asn: item.asn, role: item.role, family: item.family,
+  });
+  const nodes = view.nodes.filter(item => item.is_leaf).map(named), holders = view.nodes.filter(item => !item.is_leaf).map(named);
+  const links = view.wires.map(item => {
+    const [id, a, b] = item.identity;
+    return {
+      key: wireKey(item.identity), id, a, b, wire: item.identity, ...record(item),
+      capacity: both(item.directions, "capacity"), delay: both(item.directions, "delay"),
+      over: [...new Set(item.carriers.map(one => one.address))].sort(),
+    };
+  });
+  const units = Object.fromEntries(["rate", "time", "length"].map(name => [name, view.units[name].effective]));
+  return { places, cables, nodes, holders, links, units, omitted: view.omitted };
+}
