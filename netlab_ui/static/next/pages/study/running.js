@@ -16,3 +16,6 @@ export function planOf(record, files) {
   const plans = files.filter(one => one.kind === "plan" && folderOf(one.name) === folderOf(record));
   return files.some(one => one.name === record) || plans.length !== 1 ? null : plans[0].name;
 }
+
+/** Whether an answer that is still being read has fewer runs than what the page already shows of the study. */
+export const behind = (shown, { progress }) => Boolean(shown && progress.running && progress.ready < shown.progress.ready);

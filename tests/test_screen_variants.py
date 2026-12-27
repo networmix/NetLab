@@ -10,9 +10,15 @@ from random import Random
 import pytest
 
 from netlab import ModelJob, compare, losses, read_run, readings, run_jobs
-from netlab._screen_study import ScreenStudy
+from netlab._screen_study import ScreenStudy, study_view
 from netlab._screen_variants import _thin
-from netlab.views import screen_report, screen_summary, summary_view, variants_view
+from netlab.views import (
+    screen_report,
+    screen_summary,
+    summary_view,
+    table_view,
+    variants_view,
+)
 
 F = Fraction
 METRICS = ["bac", "delivered", "draw_losses", "alpha_star"]
@@ -305,6 +311,152 @@ def test_the_added_capacity_is_of_the_asked_variants(tmp_path):
     assert sides(baseline=wide, pair={"after": _coordinate("ring")}) == ("wide", "ring")
     with pytest.raises(ValueError, match="no such variants"):
         sides(pair={"after": _coordinate("star")})
+
+
+def _parts(view, cases):
+    """The keys of the variants in every part of a study's page."""
+    pair = view["extra_capacity"]
+    rows = [
+        *view["bottleneck"]["unnamed"],
+        *(row for group in view["bottleneck"]["boundaries"] for row in group["rows"]),
+    ]
+    return [
+        {one["variant_key"] for one in view["variants"]},
+        {pair["before_key"], pair["after_key"]},
+        {row["variant_key"] for row in rows},
+        {one["variant_key"] for one in cases["distribution"]["series"]},
+        {one["variant_key"] for one in cases["failure_kinds"]},
+    ]
+
+
+def test_a_variant_has_one_key_in_every_answer(tmp_path):
+    # JSON does not tell 10.0 from 10 in a browser, so the key is a text.
+    variants = {10.0: (6, 4), 20.5: (10, 10)}
+    jobs, batch = linked_study(
+        tmp_path / "numbers", rates=(10,), variants=variants, baseline=10.0
+    )
+    study = _screen(batch.study, jobs)
+    view = variants_view(study)
+    cases = study_view(study, selection={"question": "placed", "study": "f"})
+    assert _parts(view, cases) == [{"10.0", "20.5"}] * 5
+
+
+def test_a_study_without_metrics_shows_what_its_records_have(solved):
+    jobs, _, whole = solved
+    settings = {"coordinates": whole.report["coordinates"]}
+    study = ScreenStudy.from_summaries(
+        [screen_summary(read_run(job.output), report=settings) for job in jobs],
+        expected=whole.expected,
+        report=settings,
+    )
+    view = variants_view(study)
+    assert view["metrics"] == [] and view["axis"] is None
+    assert not any(one["baseline"] for one in view["variants"])
+    # Every record answers one question under failures, so there is nothing to choose.
+    assert (view["question"], view["study"]) == ("placed", "f")
+    cases = study_view(study, selection={"question": "placed", "study": "f"})
+    parts = _parts(view, cases)
+    assert parts[3] == parts[0] and len(parts[0]) == len(whole.rows)
+
+
+def _recalled(solved, variants, axis=None):
+    """The four rows of the solved study as if their plan had these coordinates."""
+    jobs, _, whole = solved
+    settings = {
+        **{k: v for k, v in whole.report.items() if k not in {"axis", "baseline"}},
+        "coordinates": dict(zip(whole.expected, variants, strict=True)),
+        **({"axis": axis} if axis else {}),
+    }
+    return ScreenStudy.from_summaries(
+        [screen_summary(read_run(job.output), report=settings) for job in jobs],
+        expected=whole.expected,
+        report=settings,
+    )
+
+
+def _sent(value):
+    """What a browser sends back: it reads 20.0 as 20."""
+    whole = json.dumps(value)
+    return json.loads(
+        whole, parse_float=lambda s: int(float(s)) if float(s) % 1 == 0 else float(s)
+    )
+
+
+@pytest.mark.parametrize(
+    ("axis", "variants", "names"),
+    [
+        (
+            "design",
+            [{"design": one} for one in (20, "20", 20.0, True)],
+            ["20 (number)", "20 (text)", "20.0", "True"],
+        ),
+        (
+            None,
+            [
+                {"left": "a", "right": "b · right c"},
+                {"left": "a · right b", "right": "c"},
+                {"left": 1, "right": "c"},
+                {"left": "d", "right": "c"},
+            ],
+            [
+                'left "a" · right "b · right c"',
+                'left "a · right b" · right "c"',
+                "left 1 · right c",
+                "left d · right c",
+            ],
+        ),
+    ],
+)
+def test_variants_with_one_label_stay_apart(solved, axis, variants, names):
+    study = _recalled(solved, variants, axis)
+    chosen = {"question": "placed", "study": "f"}
+    view, cases = variants_view(study), study_view(study, selection=chosen)
+    assert [one["label"] for one in view["variants"]] == names
+    assert [one["label"] for one in cases["variants"]] == names
+    keys = [one["variant_key"] for one in view["variants"]]
+    assert len(set(keys)) == 4 and _parts(view, cases)[3] == set(keys)
+    # Every link leads to the rows of its own variant, also after a browser read it.
+    rows = dict(zip(keys, study.expected, strict=True))
+    for cell in cases["failure_kinds"]:
+        table = table_view(study, **_sent(cell["table_query"]), include_axes=True)
+        (row,) = {one["case_ref"]["record_revision"] for one in table["rows"]}
+        found = next(one for one in study.rows if one.row == rows[cell["variant_key"]])
+        assert row == found.revision
+        focus = {key: cell[key] for key in ("variant_key", "weight_kind", "kinds")}
+        opened = study_view(study, selection=chosen, focus=_sent(focus))
+        assert opened["participants"]["focus"]["variant_key"] == cell["variant_key"]
+
+
+def test_a_table_keeps_coordinates_with_one_label_apart(solved):
+    variants = [{"design": one} for one in (20, "20", 20.0, True)]
+    study = _recalled(solved, variants, "design")
+    asked = {"selection": {"question": "placed", "study": "f"}, "table": "cases"}
+    column = "coordinate:design"
+    grouped = table_view(study, **asked, group_by=[column], include_axes=True)
+    labels = {one["id"]: one.get("labels", {}).get(column) for one in grouped["rows"]}
+    assert labels == {
+        "[20]": "20 (number)",
+        '["20"]': "20 (text)",
+        "[20.0]": "20.0",
+        "[true]": None,
+    }
+    for one in grouped["rows"]:
+        opened = table_view(study, **_sent(one["table_query"]))
+        assert opened["matched"] == 4
+    pivoted = table_view(
+        study,
+        **asked,
+        group_by=["kind"],
+        pivot=column,
+        value="delivery",
+        include_axes=True,
+    )
+    assert {one["label"].partition(" · ")[2] for one in pivoted["columns"][1:]} == {
+        "20 (number)",
+        "20 (text)",
+        "20.0",
+        "True",
+    }
 
 
 def test_a_study_in_time_names_its_question(tmp_path):

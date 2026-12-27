@@ -394,7 +394,7 @@ def _read_report(value: object) -> StudyReport:
     from .results import _read_time_settings
     from .study import StudyReport
 
-    data = dict(_object(value, ("metrics",), tuple(StudyReport.__annotations__)))
+    data = dict(_object(value, (), tuple(StudyReport.__annotations__)))
     for field_name in ("metrics", "bw_levels"):
         if field_name in data:
             _array(data[field_name])
@@ -1045,7 +1045,7 @@ def read_plan(
             report,
             jobs,
             refused=unavailable,
-            automatic="baseline" not in report
+            automatic=("baseline" not in report or "metrics" not in report)
             and all(job._study is not None for job in jobs),
         )
         return StudyPlan._checked(

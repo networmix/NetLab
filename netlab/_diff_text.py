@@ -67,7 +67,7 @@ def _readings(metrics):
 
 
 def _source(info):
-    progress = "unfinished, expected count unknown, " if info["unfinished"] else ""
+    progress = "plan missing, expected count unknown, " if info["unfinished"] else ""
     unit = "record" if info["count"] == 1 else "records"
     return f"{info['source']['path']} ({progress}{info['count']} {unit})"
 

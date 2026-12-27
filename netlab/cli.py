@@ -321,7 +321,7 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
 
     from .jobs import ModelJob, _check_paths
     from .pipeline import InputError, preview
-    from .study_file import read_study_file, record_loads
+    from .study_file import declares_study, read_study_file, record_loads
 
     build = args.command == "build"
     loads = not build and args.loads
@@ -347,7 +347,7 @@ def _run_models(args: argparse.Namespace, _machine: bool) -> _Reply:
                 path, output_dir=args.output_dir, inputs=grants, max_rows=args.max_rows
             )
             expanded = list(file.jobs)
-            if file.settings.get("metrics"):
+            if expanded and declares_study(expanded[0]):
                 plans.append(args.output_dir / f"{path.stem}.plan.json")
         except Refused as error:
             if any(
@@ -570,7 +570,7 @@ def _run_files(
     digests = {}
     if (
         plan is not None
-        and "axis" in plan.report
+        and {"metrics", "axis"} <= plan.report.keys()
         # A study refused before any solve may never select its questions.
         and "completed" in published.values()
         and plan.receipts.keys() == published.keys() == {job.row for job in jobs}
@@ -631,6 +631,7 @@ def _run_files(
             if (
                 _machine
                 and plan is not None
+                and "metrics" in plan.report
                 and "axis" not in plan.report
                 and run.status == "completed"
             ):

@@ -15,5 +15,5 @@
 - Growth shows how far the traffic can grow and which links limit it. Not established means that NetLab did not find them. Below it is what the capacity of a variant adds to the baseline, and at what cost.
 - Equipment divides the cost and the power among the parts.
 ## Comparing two runs
-- Compare with puts the numbers of another run under those of this run. Variants are matched by name.
+- Compare with puts the numbers of another run under those of this run. Variants are matched by value and type.
 - A difference stands beside them only where both runs have the same unit, the same time horizon and the same points. Otherwise the reason is above the table.

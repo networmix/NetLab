@@ -103,7 +103,7 @@ class StudyClaim(TypedDict):
 class StudyReport(TypedDict):
     """What a study reads and compares: its metrics, questions, axis and claims."""
 
-    metrics: Sequence[str]
+    metrics: NotRequired[Sequence[str]]
     axis: NotRequired[str]
     baseline: NotRequired[Coordinate]
     claims: NotRequired[Mapping[str, StudyClaim]]
@@ -451,7 +451,17 @@ def _planned_report(
     authored: Iterable[ModelJob] | None = None,
     automatic: bool = False,
 ) -> StudyReport:
-    """Freeze the report and check the grid and executable jobs before dispatch."""
+    """Freeze the report and check the grid and executable jobs before dispatch.
+
+    A study that declares no metrics compares nothing. Its rows keep the outputs of
+    their own jobs, and the report has its other settings as they were written.
+    """
+    if automatic and "metrics" not in report:
+        return _normalized_report(
+            report,
+            _normalize_static_outputs(report.get("outputs"), publish=True),
+            _normalize_time_outputs(report.get("time_outputs")),
+        )
     selected, _ = _validate(report, automatic=automatic)
     if automatic and "baseline" not in report:
         plan, pairs = list(prepared), []
@@ -475,7 +485,14 @@ def _planned_report(
             )
         if not _same_typed(dict(row.metrics), selected["metrics"]):
             raise ValueError(f"Row {row.row!r} metric versions do not match the report")
+    return _normalized_report(report, selected["outputs"], selected.get("time_outputs"))
 
+
+def _normalized_report(
+    report: StudyReport,
+    outputs: StaticSelection | None,
+    time_outputs: TimeSelection | None,
+) -> StudyReport:
     normalized = cast(
         StudyReport,
         _input(
@@ -488,11 +505,9 @@ def _planned_report(
         ),
     )
     if "outputs" in report:
-        normalized["outputs"] = (
-            None if report["outputs"] is None else selected["outputs"]
-        )
+        normalized["outputs"] = None if report["outputs"] is None else outputs
     if "time_outputs" in report:
-        normalized["time_outputs"] = selected.get("time_outputs")
+        normalized["time_outputs"] = time_outputs
     return normalized
 
 
@@ -696,7 +711,7 @@ def _measurements(
         return _placement_availability(cases("placement"), curve=True)
 
     values = {}
-    for metric in report["metrics"]:
+    for metric in report.get("metrics", ()):
         kind = _metric_question(metric)
         try:
             if record.status != "completed":
@@ -1615,7 +1630,7 @@ def _inventory_files(
                 units={},
                 values={
                     name: {"status": "not established", "reason": entry.reason}
-                    for name in report["metrics"]
+                    for name in report.get("metrics", ())
                 },
             )
             continue
@@ -1708,6 +1723,11 @@ def _compare(
         declared_report = study.report
         report = declared_report if report is None else report
         rows = study.rows
+        if "metrics" not in report:
+            raise ValueError(
+                "The study declares no metrics to compare. Give a report with metrics, "
+                "an axis and a baseline"
+            )
     elif inventory is not None:
         if any(row.row is None for row in inventory.rows):
             raise ValueError("A comparison without a plan needs named publications")
@@ -1723,14 +1743,24 @@ def _compare(
     if report is None or declared_report is None:
         raise ValueError("Explicit planned rows require a report")
     formal = trusted and report is declared_report
-    selected, levels = _validate(declared_report)
+    if "metrics" in declared_report:
+        selected, levels = _validate(declared_report)
+    else:
+        # The plan promises no readings, so every record has what its own job kept.
+        selected, levels = (
+            StudyReadings(outputs=None, price_equipment=False, metrics={}),
+            {},
+        )
     if report is not declared_report:
         levels = _validate(report)[1]
     plan, keys, pairs, claim_pairs = _comparison_grid(
         cast(Iterable[ModelJob], rows), report
     )
     if study is None and any(
-        row._inputs is not None and row._inputs.declared_study for row in plan
+        row._inputs is not None
+        and row._inputs.declared_study
+        and (row._study is None or "metrics" in row._study["settings"])
+        for row in plan
     ):
         raise ValueError(
             "Rows from a declared study require their StudyPlan for comparison"
@@ -1844,7 +1874,7 @@ def _compare(
             "Comparison requires a mapping of row names to published Runs "
             "or a StudyPlan with a sequence of publication paths"
         )
-    names = _scalar_metrics(report["metrics"], levels)
+    names = _scalar_metrics(report.get("metrics", ()), levels)
     scalars = {
         row: {name: scalar_reading(found, name, levels) for name in names}
         for row, found in values.items()

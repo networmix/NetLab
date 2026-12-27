@@ -61,7 +61,7 @@ WRONG = [
         one("limits", [{"metric": "loss", "op": "ge", "exact": 0.9}]),
         "limits[0].exact: expected text",
     ),
-    ("study", one("focus", {}), "focus.variant: missing required field"),
+    ("study", one("focus", {}), "focus.variant_key: missing required field"),
     ("study", one("page", {"group": "g"}), "page.block: missing required field"),
     ("table", one("format", "xml"), "format: expected one of json, csv"),
     ("table", one("limit", "5"), "limit: expected a whole number"),

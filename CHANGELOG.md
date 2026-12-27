@@ -32,6 +32,7 @@ edits, each run is saved to a new directory, and time questions with
   grouping and pivots by every study axis. The CSV follows the same selection.
   A grouped value and the total in its source rows use the same runs. Links from
   Demands preserve the selected demand and failure group in Case.
+  Opening a grouped value keeps a matching filter once.
   Totals state how their values are combined and which weights they use.
   Missing results identify the location searched for each record and explain why
   it could not be opened or is still being read.
@@ -121,6 +122,10 @@ edits, each run is saved to a new directory, and time questions with
   `netlab build` save to a new directory such as `results/fabric-1` and print its
   name. Before, they wrote to the current directory and replaced earlier files. A
   given `--output-dir` must not hold a record or plan with the same name.
+- **Study without metrics**: every file that declares a study leaves a plan, from the
+  command line, Python and the workspace. Before, a study without metrics left only its
+  records. Its folder now opens as a study, `compare` says that it needs a report with
+  metrics, and `netlab diff` says if the plan of such a study is missing.
 - **`overwrite` in Python**: **BREAKING** `run_jobs` and `write_plan` no longer
   replace existing files. Pass `overwrite=True` to replace them.
 - **Settings of a run in Python**: **BREAKING** `run` and `ModelJob` take
@@ -319,6 +324,11 @@ edits, each run is saved to a new directory, and time questions with
   that it judges. Their breaks were added up under the first limit.
 - **First opening of a large study**: the screens of a study showed no numbers until
   nearly all records were read. They now show those of the records read so far.
+- **Variants with one label**: the number `20`, `20.0` and the text `"20"` in one axis
+  shared a name, and links from Study to Tables opened the wrong rows or none. The
+  screens now find a variant by its typed value and add the type where names coincide.
+- **`netlab diff` after a smaller grid**: the refusal of old records beside a new plan
+  names their files.
 - **Medians on the Study screen**: if a variant had no reading for a seed or a load,
   each median used the points of its own variant, so the variants were compared on
   different points. They now use the points that all variants have, as the text of a

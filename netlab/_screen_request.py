@@ -94,6 +94,7 @@ _SELECTION = _object(
         study=_optional(_TEXT),
         state=_list(),
         variants=_list(),
+        variant_keys=_list(_TEXT),
         seeds=_list(),
         coordinates=_map_of(_list()),
         axis=_optional(_TEXT),
@@ -132,6 +133,7 @@ _FILTER_FIELDS = dict(
     key=_TEXT,
     op=_choice("eq", "ne", "lt", "le", "gt", "ge", "contains"),
     value=_ANY,
+    typed=_TEXT,
     text=_TEXT,
     label=_TEXT,
 )
@@ -147,6 +149,23 @@ def _filter(value: Any, path: str) -> None:
 _COORDINATE = _object(dict(type=_TEXT, value=_ANY), {"type", "value"})
 _PAIR = _object(dict(before=_ANY, after=_ANY), {"before", "after"})
 
+_FOCUS = _object(
+    dict(
+        variant=_ANY,
+        variant_key=_TEXT,
+        kinds=_optional(_list(_TEXT)),
+        weight_kind=_WEIGHT_KIND,
+    )
+)
+
+
+def _focus(value: Any, path: str) -> None:
+    """A variant is given by its key or by its value."""
+    _FOCUS(value, path)
+    if not value.keys() & {"variant_key", "variant"}:
+        raise ValueError(f"{_join(path, 'variant_key')}: missing required field")
+
+
 _REQUESTS = {
     "study": _object(
         dict(
@@ -155,16 +174,7 @@ _REQUESTS = {
             metric=_optional(_TEXT),
             limits=_optional(_list(_LIMIT)),
             limit=_optional(_WHOLE),
-            focus=_optional(
-                _object(
-                    dict(
-                        variant=_ANY,
-                        kinds=_optional(_list(_TEXT)),
-                        weight_kind=_WEIGHT_KIND,
-                    ),
-                    {"variant"},
-                )
-            ),
+            focus=_optional(_focus),
             pair=_optional(_PAIR),
             page=_optional(
                 _object(

@@ -330,8 +330,9 @@ type, failure study and maintenance state. Rows without a partner are listed.
 The records must lie directly in the directory. `diff` checks them against the plan, and
 refuses the comparison if a planned record is missing or replaced, if two rows have the
 same coordinates, if a record is a link, or if the rows of a source come from different
-versions of it. A study with metrics but no plan is marked as unfinished, and the rows
-that it has are compared.
+versions of it. A record of the same source that its plan does not have, for example one
+left from a larger grid, is refused by name. For a study without its plan the report says
+`plan missing, expected count unknown` and compares the rows that are there.
 
 ### What the report shows
 
@@ -553,11 +554,13 @@ names the field.
 | `table` | `selection` (required), `table`, `filters`, `sort`, `group_by`, `pivot`, `value`, `limit`, `cursor`, `format` | `tables` lists the tables and `available_columns` the columns for filters and grouping. `rows` has one page of up to `limit` rows, and `next` is the `cursor` of the next page. |
 | `case` | `ref` (required), `demand`, `map`, `loads` | `statement` says what was lost and `losses` by which demands. `cases` lists the other cases, `timeline` the intervals of a time run, and `map` and `loads` the drawing and the link loads. With `"loads": true` the case is solved again if the record has no loads. |
 
-A `selection` can have `question`, `study`, `state`, `variants` and `seeds`. If it is
-`{}`, a table covers all questions, and a study opens the first one. Each entry of
-`variants[].values` has a `table_query`, a complete table request for the rows behind
-the number. A number has `exact`, `approx` and `unit`. A table cell without a reading
-has a `reason` and a `message` instead.
+A `selection` can have `question`, `study`, `state`, `variants`, `variant_keys` and
+`seeds`. A variant key is the `variant_key` of an answer, a text that keeps the types:
+`20`, `20.0` and `"20"` are three variants. If the selection is `{}`, a table covers all
+questions, and a study opens the first one. Each entry of `variants[].values` has a
+`table_query`, a complete table request for the rows behind the number. A number has
+`exact`, `approx` and `unit`. A table cell without a reading has a `reason` and a
+`message` instead.
 
 An answer also has a `snapshot` of its records. If you put it in the next request, the
 command refuses records that have changed since then, with exit code 2.

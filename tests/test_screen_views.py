@@ -622,8 +622,8 @@ def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
     fields = {column["key"]: column for column in page["available_columns"]}
     assert not fields.keys() & {"seed", "variant", "lost"}
     assert fields["coordinate:seed"]["choices"] == [
-        {"value": 11, "rows": 2},
-        {"value": "11", "rows": 2},
+        {"value": 11, "typed": "11", "label": "11 (number)", "rows": 2},
+        {"value": "11", "typed": '"11"', "label": "11 (text)", "rows": 2},
     ]
     assert fields["coordinate:loss"]["label"] == "loss (axis)"
     assert not fields["scale"]["available"]
@@ -662,6 +662,37 @@ def test_table_axes_keep_typed_coordinates_and_metric_names_separate(checked):
         for column in measures
         if row.get(column["key"], {}).get("exact")
     } == {"3/1"}
+
+
+@pytest.mark.parametrize(("design", "typed"), [(0, "0"), (20.0, "20.0")])
+def test_grouped_table_link_keeps_one_copy_of_an_existing_filter(
+    checked, design, typed
+):
+    _, _, original, selection = checked
+    study = ScreenStudy.from_rows(
+        [replace(original.rows[0], coordinates={"design": design})]
+    )
+    grouped = table_view(
+        study,
+        selection=selection,
+        include_axes=True,
+        filters=[
+            {"key": "coordinate:design", "text": f"={typed}"},
+            {"key": "case", "op": "ge", "value": 0},
+        ],
+        group_by=["coordinate:design", "kind"],
+    )
+    assert len(grouped["rows"]) == 2
+    for row in grouped["rows"]:
+        opened = table_view(study, **row["table_query"])
+        assert opened["filters"][0]["typed"] == typed
+        assert [(f["key"], f["op"], f["value"]) for f in opened["filters"]] == [
+            ("coordinate:design", "eq", design),
+            ("case", "ge", 0),
+            ("kind", "eq", row["kind"]),
+        ]
+        assert opened["total"] == 1
+        assert opened["summary"]["loss"] == row["loss"]
 
 
 def test_table_cells_keep_their_reducers_when_opened(checked):

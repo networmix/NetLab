@@ -150,6 +150,8 @@ def capacity_view(
         "label": "What does the extra capacity buy?",
         "before": variants[before],
         "after": variants[after],
+        "before_key": before,
+        "after_key": after,
         "fields": _fields(
             json_value(summarize_pairs(found)),
             sum(before in point and after in point for _, point in points.values()),

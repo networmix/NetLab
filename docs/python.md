@@ -337,7 +337,9 @@ and `results` are tuples of paths or documents, in order, and the worker loads t
 invalid argument of the whole call, or two rows with one name, raise an error before
 anything is saved. If only the inputs or settings of one row are bad, the row is saved
 as refused with its issues, and the others run. `batch.plan` has the jobs as they were
-run. If you pass a `report`, `batch.study` has the [plan of the study](study_plan.md).
+run. If you pass a `report`, or the jobs come from a file that [declares a
+study](study_file.md#read-the-results), `batch.study` has the [plan of the
+study](study_plan.md).
 
 `price_equipment=True` adds CAPEX and watts to the record, and `max_rows` changes the
 [row limit](cli.md#raise-the-row-limit) of the models that the row builds. `outputs`
@@ -396,8 +398,9 @@ after another on the thread that called `run_jobs`. An event has `kind`, `row`, 
   its status. A row whose build failed has no `solve`;
 - `published` follows when the record is saved, also for a refused row. Only this event
   has `content_sha256`, which is the `Run.content_sha256` of the record. If `run_jobs` got
-  a `report`, the event has it as `report`, with the questions that the metrics read. If
-  the record cannot be saved, the event does not come;
+  a `report`, or the jobs come from a file with a `study`, the event has the settings as
+  `report`, with the questions that the metrics read. If the record cannot be saved, the
+  event does not come;
 - `cancelled` replaces what is still missing when the batch is cancelled.
 
 Events are equal if their first four fields are.
@@ -1313,8 +1316,9 @@ the jobs and `rows` are `None`.
 
 [`read_study_file`](study_file.md#read-a-study-file-in-python) reads a model with a
 `recipe` or a `study` section. Its `jobs` are ordinary jobs, which you pass to
-`run_jobs` with `steps=study.steps`. If the file declares metrics, `batch.study` has the
-plan. The file and the inputs of its steps must not change until the rows are saved.
+`run_jobs` with `steps=study.steps`. If the file [declares a
+study](study_file.md#read-the-results), `batch.study` has the plan. The file and the
+inputs of its steps must not change until the rows are saved.
 
 ## Compose recipe steps
 

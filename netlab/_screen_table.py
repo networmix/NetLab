@@ -38,6 +38,7 @@ from ._screen_study import (
     page_start,
     screen_title,
     variant_label,
+    variant_names,
 )
 from .results import Run
 
@@ -121,9 +122,7 @@ class Column:
             **(
                 {
                     "pivot": self.pivot,
-                    "filters": [
-                        dict(key=self.pivot["key"], op="eq", value=self.pivot["value"])
-                    ],
+                    "filters": [_equal_to(self.pivot["key"], self.pivot["value"])],
                 }
                 if self.pivot is not None
                 else {}
@@ -211,6 +210,14 @@ _TABLES = {
 }
 
 
+def _equal_to(key: str, value: Any) -> Object:
+    """A filter for one value. A coordinate has its type as text: JSON loses 20.0."""
+    clause: Object = dict(key=key, op="eq", value=value)
+    if key == "variant" or key.startswith(_COORDINATE):
+        clause["typed"] = _key(value)
+    return clause
+
+
 def _parse_filters(
     filters: Sequence[Object], columns: Sequence[Object]
 ) -> list[Object]:
@@ -241,6 +248,11 @@ def _parse_filters(
         key = item.get("key")
         if not isinstance(key, str) or key not in fields:
             raise ValueError(f"{key}: unknown table column")
+        if "typed" in item:
+            try:
+                item = {**item, "value": json.loads(item["typed"])}
+            except ValueError as error:
+                raise ValueError(f"{key}: typed needs the JSON of a value") from error
         column = fields[key]
         if column.get("mixed_units"):
             raise ValueError(
@@ -305,6 +317,11 @@ def _parse_filters(
                     value=text,
                     text=original,
                     label=column["label"],
+                    **(
+                        {"typed": _key(text)}
+                        if key == "variant" or key.startswith(_COORDINATE)
+                        else {}
+                    ),
                 )
             )
     return parsed
@@ -910,15 +927,23 @@ def _summary(
     return output
 
 
-def _wire(row: Mapping[str, Any]) -> Object:
+def _wire(row: Mapping[str, Any], names: Mapping[str, Mapping[str, str]]) -> Object:
+    """A row for the page. ``labels`` has the coordinates that JSON cannot tell apart."""
     result = {
         key: value.view() if isinstance(value, Reading) else value
         for key, value in row.items()
         if key not in {"_failure_groups", "failure_group_alone"}
     }
     if "variant" in row:
-        result["variant_label"] = variant_label(row["variant"])
-    return result
+        result["variant_label"] = names["variant"][_key(row["variant"])]
+    labels = {}
+    for key, value in row.items():
+        if key == "variant" or key not in names:
+            continue
+        name = names[key].get(_key(value))
+        if name is not None and (type(value) is float or name != variant_label(value)):
+            labels[key] = name
+    return {**result, "labels": labels} if labels else result
 
 
 def _weight_kind(rows: Sequence[Object]) -> str | None:
@@ -957,6 +982,11 @@ def _aggregate(
         groups_of_runs[key].add(row["row"])
         if pivot in run_dimensions:
             runs_by_pivot[(*key, _key(row.get(pivot)))].add(row["row"])
+    existing_equalities = {
+        (item["key"], _key(item["value"]))
+        for item in query["filters"]
+        if item.get("op") == "eq"
+    }
 
     def prefix(key: str, group: list[Object]) -> Object:
         values = {field: group[0].get(field) for field in group_by}
@@ -975,8 +1005,9 @@ def _aggregate(
                 "filters": [
                     *query["filters"],
                     *[
-                        dict(key=field, op="eq", value=value)
+                        _equal_to(field, value)
                         for field, value in values.items()
+                        if (field, _key(value)) not in existing_equalities
                     ],
                 ],
             },
@@ -1008,6 +1039,8 @@ def _aggregate(
         if pivot == "failure_group"
         else {}
     )
+    if pivot == "variant" or pivot.startswith(_COORDINATE):
+        labels = variant_names(categories.values())
     metric = next(
         (col for col in columns if col.kind == "metric" and col.key == value), None
     )
@@ -1218,7 +1251,9 @@ def _column_has_values(column: Column, rows: Sequence[Object]) -> bool:
 
 
 def _axis_fields(
-    coordinates: Mapping[str, Object], counts: Mapping[str, int]
+    coordinates: Mapping[str, Object],
+    counts: Mapping[str, int],
+    names: Mapping[str, Mapping[str, str]],
 ) -> Object:
     fields: Object = {}
     for row, count in counts.items():
@@ -1228,7 +1263,16 @@ def _axis_fields(
             seen = field["choices"]
             if seen is None:
                 continue
-            choice = seen.setdefault(_key(value), {"value": value, "rows": 0})
+            typed = _key(value)
+            choice = seen.setdefault(
+                typed,
+                {
+                    "value": value,
+                    "typed": typed,
+                    "label": names[key][typed],
+                    "rows": 0,
+                },
+            )
             choice["rows"] += count
             if len(seen) > _FILTER_CHOICES:
                 field["choices"] = None
@@ -1335,6 +1379,7 @@ def table_view(
             Column("max_concurrent", "Maximum simultaneous tasks", "metric", "max"),
         )
     coordinate_values: dict[str, Object] = {}
+    called = {"variant": study.variant_names(axis)}
     if include_axes:
         planned = {
             name: coordinates
@@ -1345,6 +1390,16 @@ def table_view(
             row: {_COORDINATE + key: value for key, value in entry.items()}
             for row, entry in planned.items()
         }
+        # The names do not depend on the selection, so a link keeps them.
+        whole = [entry for _, _, entry, _, _ in study.selected_rows({}, axis)]
+        called.update(
+            {
+                _COORDINATE + name: variant_names(
+                    entry[name] for entry in whole if name in entry
+                )
+                for name in names
+            }
+        )
         repeated = {"lost"}
         if "seed" in names:
             repeated.add("seed")
@@ -1560,7 +1615,7 @@ def table_view(
         if demand_cases is not None:
             for base, _, _, demands in demand_cases:
                 counts[base["row"]] += len(demands)
-        axes = _axis_fields(coordinate_values, counts)
+        axes = _axis_fields(coordinate_values, counts, called)
         demand_dimensions = {"demand", "from", "to"} if demand_cases else set()
         selectable = {*demand_dimensions, "failure_group"}
         available_columns = [
@@ -1684,8 +1739,8 @@ def table_view(
             }
             for column in columns
         ],
-        rows=[_wire(row) for row in page],
-        summary=_wire(_summary(matched, source_columns, selected_runs)),
+        rows=[_wire(row, called) for row in page],
+        summary=_wire(_summary(matched, source_columns, selected_runs), called),
         total=total,
         next=f"{tag}:{stop}" if stop < total else None,
     )

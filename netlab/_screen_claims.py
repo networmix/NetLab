@@ -239,7 +239,7 @@ def apply_plan_claims(
     readings: dict[str, Object],
     selected_points: StudyPoints,
 ) -> Sequence[Object]:
-    from ._screen_study import _key, point_medians
+    from ._screen_study import _key, only_variant, point_medians
     from .metrics.paired import (
         PairedClaim,
         compare_claims,
@@ -283,7 +283,7 @@ def apply_plan_claims(
                 table_query=dict(
                     snapshot=study.snapshot,
                     table="cases",
-                    selection={**chosen, "variants": [variant["key"]]},
+                    selection=only_variant(chosen, variant["key"]),
                     filters=[dict(key="healthy", op="eq", value=True)],
                 ),
             )

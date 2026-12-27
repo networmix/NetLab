@@ -12,7 +12,8 @@ const filtersOf = value => value ? JSON.parse(value) : [];
 const selectionOf = value => value ? JSON.parse(value) : {};
 const serial = value => JSON.stringify(value);
 const count = value => value.toLocaleString("en-US");
-const sent = ({ key, op, value, any }) => any ? { any: any.map(sent) } : { key, op, value };
+// The typed text of a value keeps 20.0 apart from 20, which are one number here.
+const sent = ({ key, op, value, typed, any }) => any ? { any: any.map(sent) } : typed ? { key, op, typed } : { key, op, value };
 
 export const up = ({ record }) => ({ page: "results", state: { record } });
 
@@ -158,8 +159,8 @@ export function mount(host, app) {
     const suggestions = element("select", { "aria-label": text.filterChoices, class: "tables-choices", hidden: "" });
     function offerValues(column) {
       const choices = column?.choices ?? [];
-      suggestions.replaceChildren(element("option", { value: "" }, text.filterChoices), ...choices.map(({ value, rows }) =>
-        element("option", { value: `=${serial(value)}` }, text.choice(nameText(value), count(rows)))));
+      suggestions.replaceChildren(element("option", { value: "" }, text.filterChoices), ...choices.map(({ value, typed, label, rows }) =>
+        element("option", { value: `=${typed ?? serial(value)}` }, text.choice(label ?? nameText(value), count(rows)))));
       suggestions.hidden = !choices.length;
       search.placeholder = column?.kind === "metric" ? text.measureFilter : text.filterValue;
     }
@@ -212,6 +213,7 @@ export function mount(host, app) {
         if (row === footer) return column.key === lead
           ? { text: text.all } : { ...extra, note: !absent(value) ? column.summary_label : undefined };
         if (column.key === "variant") extra.text = row.variant_label;
+        else if (row.labels?.[column.key]) extra.text = row.labels[column.key];
         if (column.key === "failure_group" && row.failure_group_label) extra.text = row.failure_group_label;
         if (row.table_query && metric && !absent(value)) extra.href = app.href("tables", tableAddress(state.record, {
           ...row.table_query, filters: [...row.table_query.filters, ...(column.filters ?? [])],
