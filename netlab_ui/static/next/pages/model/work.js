@@ -134,7 +134,7 @@ export function createWork(host, app) {
       if (at.join("/") !== (state().at ?? "")) desk.go(at);
     },
     onLayer: ({ color, hidden, stacked }) => app.move({ color: color === null ? "none" : color, hide: hidden.join() || null, stacked: stacked ? "1" : null }, { replace: true }),
-    edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.close(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
+    edit: { onLink: (a, b) => forms.newLink(a, b), onEmpty: ({ spot }) => { if (forms.open) forms.leave(); else if (spot && !map.level.at.length && valid && !readOnly()) forms.newPlace(spot); } },
   });
   desk.compare = createCompare(desk);
   const forms = desk.forms = createForms(desk), card = createCard(desk), finder = createFinder(desk), record = createRecord(desk), outline = createOutline(listHost, desk);
@@ -160,7 +160,7 @@ export function createWork(host, app) {
         // The page draws the variant that a person chose, also when it has another number now.
         if (next !== row) queueMicrotask(() => app.move({ row: next ? String(next) : null }, { replace: true }));
         desk.partial = upto() !== null;
-        map.replace(answer, { whole: first });
+        map.replace(answer, { whole: first, read: desk.view });
         if (wanted) { const next = wanted; wanted = null; desk.select(next); }
       }
       map.lock(!valid || readOnly());
