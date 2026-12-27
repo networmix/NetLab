@@ -151,6 +151,49 @@ questions:
     ]
 
 
+def test_check_warns_about_a_name_that_no_row_has(tmp_path, capsys):
+    source = tmp_path / "designs.yaml"
+    source.write_text(
+        """
+components: {Router: {capex: 10}}
+network:
+  nodes: {A: {attrs.role: pop}, B: {attrs.role: pop}}
+  links: {ab: {ends: [A, B], capacity: 1, attrs.kind: inter_metro_corridor}}
+domains: {net: {nodes: '**', forwarding: {routing: shortest_paths}}}
+recipe:
+  - wiring: {pop: $pop}
+  - equipment:
+      platforms: {cor: Router, core: Router, leaf: Router, spine: Router}
+      unused: allow
+study: {vars: {pop: [single_router, clos_l16_s4]}}
+""",
+        encoding="utf-8",
+    )
+    # A single router has no leaves and spines. The Clos has no cores.
+    message = (
+        "recipe[1] equipment: platforms names 'cor', which matches nothing in any row"
+    )
+    main(["check", str(source)])
+    assert capsys.readouterr().err == f"Warning: {message}\n"
+    main(["check", str(source), "--json"])
+    entry = {"step": 1, "option": "platforms", "name": "cor", "message": message}
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["unused_names"] == [entry]
+
+    source.write_text(source.read_text().replace("cor: Router, ", ""))
+    main(["check", str(source), "--json"])
+    assert "unused_names" not in json.loads(capsys.readouterr().out)["data"]
+
+    source.write_text(
+        source.read_text().replace("[single_router, clos_l16_s4]", "[clos_l16_s4]")
+    )
+    main(["check", str(source)])
+    assert capsys.readouterr().err == (
+        "Warning: recipe[1] equipment: platforms names 'core', which matches nothing "
+        "in the model\n"
+    )
+
+
 def test_preview_build_and_case_inspection_share_checked_values(tmp_path):
     source = tmp_path / "сеть.yaml"
     source.write_bytes(DIAMOND.read_bytes())

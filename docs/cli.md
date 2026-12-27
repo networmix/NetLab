@@ -21,10 +21,12 @@ tree with the [development environment](development.md) active.
 tests/data/models/placement_diamond.yaml`. It solves nothing and writes no record. For a
 [study file](study_file.md) it checks every row. If the file has a recipe, it runs the
 build steps, and `--deadline SECONDS` limits their time. Warnings about the model go to
-stderr.
+stderr. So does a warning for each name that a step with `unused: allow` left out in every
+row, such as a misspelt role in the `platforms` of `equipment`.
 
 With `--json` each row has its `warnings` and its full `topology`, as Python's
-`topology_view(topology(model))` gives it. For a limited part of a large network, use
+`topology_view(topology(model))` gives it. Names left out in every row are listed in
+`unused_names`, each with its `step`, `option`, `name` and `message`. For a limited part of a large network, use
 [`preview_topology_view`](python.md#inspect-a-prepared-topology) in Python.
 
 ## Run authored models

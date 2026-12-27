@@ -1367,6 +1367,34 @@ def _trace_from_steps(steps: Sequence[Mapping]) -> _Trace:
     )
 
 
+_Unused = frozenset[tuple[int, str, str, str]]
+
+
+def _unused_names(steps: Sequence[Mapping]) -> _Unused:
+    """The entries of a recipe that matched nothing: step index, step, option, name."""
+    return frozenset(
+        (index, step["name"], option, name)
+        for index, step in enumerate(steps)
+        for option, names in step.get("unused_names", {}).items()
+        for name in names
+    )
+
+
+def _unused_in_all(rows: Sequence[_Unused]) -> list[dict]:
+    """The entries that matched nothing in every row, as ``netlab check`` shows them."""
+    found = sorted(frozenset.intersection(*rows)) if rows else []
+    return [
+        {
+            "step": index,
+            "option": option,
+            "name": name,
+            "message": f"recipe[{index}] {step}: {option} names {name!r}, which matches "
+            + ("nothing in any row" if len(rows) > 1 else "nothing in the model"),
+        }
+        for index, step, option, name in found
+    ]
+
+
 def _build_trace(record: Run) -> _Trace | None:
     if record.status == "completed" and (build := _published(record).get("build")):
         return _trace_from_steps(build["steps"])

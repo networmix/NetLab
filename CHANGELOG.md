@@ -114,6 +114,10 @@ edits, each run is saved to a new directory, and time questions with
 
 - Draw a model, topology or case through `topology_view`, with effective units and source places.
 
+- **Names that match nothing**: with `unused: allow`, the steps `equipment` and `ports`
+  leave out names that a row does not have. The run record lists them in `unused_names`
+  of the step, and `netlab check` warns about a name that was left out in every row. See
+  [Check a source before running](docs/cli.md#check-a-source-before-running).
 - **Plans below the demand**: if a run keeps the plans of meshes with
   `StaticSelection(plan=True)`, its summary names the case and the demand whose LSPs miss
   the most bandwidth, and `case.lsp_plans` has all of them. Without the plans, the

@@ -686,7 +686,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     from .pipeline import InputError, preview
     from .results import _warning_message
     from .run_record import _digest
-    from .study import _same_model_rows
+    from .study import _same_model_rows, _unused_in_all
     from .study_file import _FilePairs, coordinates_label, read_study_file
     from .topology import topology
     from .views import questions_view, topology_view
@@ -695,6 +695,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     grants = (source, *args.input)
     rows = []
     traces = {}
+    unused = []
     digests = {}
     lines = []
     messages = []
@@ -714,6 +715,7 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
                 build_timeout=args.deadline,
                 inputs=grants,
                 _traces=traces,
+                _unused=unused,
                 _warnings=warnings,
             )
             warnings = [{**row, "message": _warning_message(row)} for row in warnings]
@@ -752,6 +754,9 @@ def _cmd_check(args: argparse.Namespace, _machine: bool) -> _Reply:
     except RuntimeError as error:
         return _problem(1, "execution", str(error))
     data = rows[0] if len(rows) == 1 else {"rows": rows, **_same_model_rows(digests)}
+    if ignored := _unused_in_all(unused):
+        data["unused_names"] = ignored
+        messages.extend(entry["message"] for entry in ignored)
     lines.extend(_same_model_lines(data))
     return _Reply(data=data, text="\n".join(lines), warnings=messages)
 

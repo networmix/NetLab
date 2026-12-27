@@ -77,7 +77,7 @@ def _text_keys(value: object) -> bool:
     return True
 
 
-_STEP_FACTS = ("failure_pools", "augmented_links")
+_STEP_FACTS = ("failure_pools", "augmented_links", "unused_names")
 """What a step of a build trace can add to its digests."""
 
 
@@ -108,6 +108,15 @@ def _check_build_steps(
             raise ValueError(
                 f"build.steps[{index}].augmented_links must give each link's "
                 "capacity before and after"
+            )
+        unused = step.get("unused_names", {})
+        if not isinstance(unused, dict) or any(
+            not isinstance(names, list) or any(type(name) is not str for name in names)
+            for names in unused.values()
+        ):
+            raise ValueError(
+                f"build.steps[{index}].unused_names must give a list of names for "
+                "each option"
             )
         if not _text_keys(step["parameters"]):
             raise ValueError(
