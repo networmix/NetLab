@@ -8,7 +8,7 @@ import os
 import pickle
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from functools import partial
 from importlib import import_module
@@ -48,31 +48,33 @@ def _encode(value: Any, *, ascii_only: bool = True) -> bytes:
     ).encode("utf-8", "backslashreplace")
 
 
+def _source_names(model: Any, files: Sequence[str]) -> dict[str, str]:
+    """Name the file that each source of a model was copied from: itself, then its libraries.
+
+    A model that a recipe or a row of a study made has no such file.
+    """
+    sources = model.sources
+    if len(sources) != len(files) or len({one.name for one in sources}) != len(files):
+        return {}
+    if any(
+        source.library != (index > 0) or source.part or source.data is None
+        for index, source in enumerate(sources)
+    ):
+        return {}
+    return {source.name: file for source, file in zip(sources, files, strict=True)}
+
+
 def _preview_source_names(model: Any, provenance: dict) -> dict[str, str]:
     if provenance["source"]["kind"] != "model":
         return {}
     checked = [provenance["source"], *provenance["libraries"]]
-    sources = model.sources
-    if len(sources) != len(checked):
+    names = _source_names(model, [grant["source"] for grant in checked])
+    if names and any(
+        f"sha256:{digest(source.data)}" != grant["sha256"]
+        for source, grant in zip(model.sources, checked, strict=True)
+    ):
         return {}
-    names = {}
-    for index, (source, grant) in enumerate(zip(sources, checked, strict=True)):
-        if (
-            source.library != (index > 0)
-            or source.part
-            or source.data is None
-            or source.name in names
-            or f"sha256:{digest(source.data)}" != grant["sha256"]
-        ):
-            return {}
-        names[source.name] = grant["source"]
     return names
-
-
-def _checked_places(places: list[dict], names: dict[str, str]) -> list[dict]:
-    if any(place["source"] not in names for place in places):
-        return []
-    return [{**place, "source": names[place["source"]]} for place in places]
 
 
 def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
@@ -80,28 +82,17 @@ def _preview_view(model: Any, provenance: dict, options: dict) -> dict:
 
     from netlab import warnings
 
+    from ._drawing import checked_places, name_sources
+
     views = import_module("netlab.views")
     reply = views.preview_topology_view(model, **options)
     names = _preview_source_names(model, provenance)
     for location in reply["locations"]:
         for reading in (location["declaration"], *location["fields"].values()):
-            reading["places"] = _checked_places(reading["places"], names)
+            reading["places"] = checked_places(reading["places"], names)
             if not reading["places"]:
                 reading["status"] = "unknown"
-    for kind in ("nodes", "wires", "physical"):
-        for item in reply["topology"][kind]:
-            for field, reading in item["fields"].items():
-                bound = {**reading, "places": _checked_places(reading["places"], names)}
-                if "values_from" in reading:
-                    definition = reading["values_from"]
-                    places = _checked_places(definition["places"], names)
-                    bound["values_from"] = {
-                        **definition,
-                        "places": sorted(
-                            places, key=lambda p: (p["source"], p["line"], p["column"])
-                        ),
-                    }
-                item["fields"][field] = bound
+    name_sources(reply["topology"], names)
     try:
         document_sha256 = (
             f"sha256:{digest(write_model(model, compact=True).encode('utf-8'))}"
@@ -300,7 +291,8 @@ def _render(operation: str, values: tuple) -> dict:
         if operation == "drawing":
             from ._drawing import drawing
 
-            return {**drawing(model), **rows, "row": row}
+            files = [str(path) for path in (job.model, *job.libraries)]
+            return {**drawing(model, _source_names(model, files)), **rows, "row": row}
         if operation == "preview":
             declared = rows["rows"]
             shown = None if declared is None else declared[row]["name"]

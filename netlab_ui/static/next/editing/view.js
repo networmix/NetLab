@@ -15,12 +15,12 @@ function alone({ id, path, others }) {
 
 /** Reads the answer of `/preview/drawing` about the text of `draft`. */
 export function modelView(answer, draft) {
-  const network = networkOf(answer), generated = draft.stepped;
+  const network = networkOf(answer);
   const placed = item => {
     const path = item.path && item.source === answer.source ? inner(item.path) : null;
-    // A generated model has one source for what its steps made and for what the file adds.
-    const known = path && (!generated || draft.pair(path)) ? path : null;
-    const one = { ...item, path: known, line: known && (generated ? draft.lineOf(draft.pair(known).key.range[0]) : item.line) };
+    // What a step makes and what the file adds have one source, and in a row of a study no place has a line.
+    const pair = path && (draft.stepped || !item.line) ? draft.pair(path) : null, known = pair || path && item.line && !draft.stepped ? path : null;
+    const one = { ...item, path: known, line: pair ? draft.lineOf(pair.key.range[0]) : known && item.line };
     return { ...one, own: alone(one) };
   };
   const kinds = Object.fromEntries(["places", "cables", "nodes", "holders", "links"].map(kind => [kind, network[kind].map(placed)]));
