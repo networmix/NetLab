@@ -4,7 +4,7 @@ import { emptyAnswer } from "../../editing/view.js";
 
 const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
 
-/** The files of the shown folder that a text names, such as the map of a recipe. */
+/** The files beside the model that a text names, such as the map of a recipe. */
 export function filesNamed(text, files, own) {
   const words = new Set(text.match(/[^\s'"[\]{},]+/g) ?? []);
   return files.filter(one => ["model", "input"].includes(one.kind) && one.id !== own && words.has(one.name));
@@ -15,7 +15,7 @@ export function filesNamed(text, files, own) {
  * { issues } for a text that NetLab refuses, and `onWait` is called when a question begins or ends.
  */
 export function createCheck(request, question, { onAnswer, onWait }) {
-  let wanted = null, answered = null, timer = null, busy = false;
+  let wanted = null, answered = null, timer = null, busy = false, settled = [];
   const key = ({ text, id, revision, row }) => JSON.stringify([text, id, revision, row]);
 
   async function ask({ text, id, revision, row, files }) {
@@ -47,14 +47,17 @@ export function createCheck(request, question, { onAnswer, onWait }) {
     }
     busy = false;
     onWait();
+    for (const done of settled.splice(0)) done();
   }
 
   return {
     get waiting() { return busy || wanted !== null; },
+    /** Resolves when NetLab has answered about the newest text. */
+    async settled() { while (this.waiting) await new Promise(done => { settled.push(done); }); },
     /** Asks about what the page shows now, after `delay` milliseconds without another change. */
     start(delay = 0) {
       const now = question(), asked = key(now);
-      if (asked === answered) { wanted = null; return; }
+      if (asked === answered) { wanted = null; for (const done of settled.splice(0)) done(); return; }
       answered = null;
       if (wanted?.key !== asked) wanted = { key: asked, question: now };
       clearTimeout(timer);

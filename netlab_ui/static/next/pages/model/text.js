@@ -44,6 +44,9 @@ export const text = {
       maintenance: "Work that takes parts of the network out of service.", campaigns: "Software changes that reach nodes in stages.", health: "When a group of nodes or links counts as unhealthy.",
     },
   },
+  run: {
+    one: "Run", many: n => `Run ${n.toLocaleString("en-US")}`, save: "Save and run", tip: "Saves the model and runs it.", ask: "Add a question to run the model.", mend: "Correct the errors to run the model.",
+  },
   record: {
     unset: "Not set", yes: "Yes", no: "No", standard: value => `Default: ${value}`, default: "Default", add: "+ Add a field", find: "Find a field", reset: "Remove this value", yaml: "Show in YAML", duplicate: "Duplicate", remove: "Delete",
     more: name => `More for ${name}`, value: "Value", unit: "Unit", rule: n => `Rule ${n}`, needNumber: "Enter a number.", needWhole: "Enter a whole number.", units: { W: "W", percent: "%" },

@@ -90,6 +90,12 @@ def test_model_job_publishes_the_selected_questions_for_cli(service, tmp_path):
         directory = Path(completed["location"])
         (record,) = directory.iterdir()
         assert row["record"]["name"] == record.name
+        path = record.relative_to(tmp_path).as_posix()
+        assert row["record"]["path"] == path
+        (listed,) = [
+            one for one in workspace.project_view()["inventory"] if one["name"] == path
+        ]
+        assert listed["kind"] == "run"
         assert workspace.project_view()["rows"][0]["id"] == row["id"]
 
     answer = subprocess.run(

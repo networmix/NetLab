@@ -4,24 +4,25 @@ import { button, dialog, element, keepFocus, openMenu } from "./controls.js";
 import { createDraft } from "./draft.js";
 import { fileAddress } from "./files.js";
 import { createHelp } from "./help.js";
+import { createJobs, shownBy } from "./jobs.js";
 import { readAddress, writeAddress } from "./address.js";
 import { text } from "./text.js";
 import { setTheme, theme, themes } from "./theme.js";
-import { tip, watchTips } from "./tips.js";
-import { createVisit } from "./visit.js";
+import { hideTip, tip, watchTips } from "./tips.js";
+import { createVisit, patient } from "./visit.js";
 
 const folder = new URL("../pages/", import.meta.url);
 
 export async function openFrame(root, { transport, files, pages }) {
-  const draft = createDraft(), known = new Map(pages.map(one => [one.id, one])), open = new Map();
+  const request = patient(transport.request), draft = createDraft(), known = new Map(pages.map(one => [one.id, one])), open = new Map();
   const header = element("header", { class: "top" }), host = element("main", { class: "pages" });
   const notice = element("div", { class: "notice", role: "status", hidden: "" }), footer = element("footer", { class: "status" });
   const help = createHelp([new URL("help.txt", import.meta.url), ...pages.map(one => new URL(`${one.id}/help.txt`, folder))]);
   const last = {};  // The address that a section showed last, so that its tab returns to it.
-  let page = pages[0], state = {}, visit = createVisit(transport.request), followed = null, loading = false;
+  let page = pages[0], state = {}, visit = createVisit(request), followed = null, loading = false;
 
   const app = {
-    request: transport.request, download: transport.download, stream: transport.stream, files, draft,
+    request, download: transport.download, stream: transport.stream, files, draft,
     /** The state of the page: texts by name. */
     get state() { return state; },
     /** The address of a page in a state, for a link. */
@@ -31,7 +32,26 @@ export async function openFrame(root, { transport, files, pages }) {
     /** Opens a page in a state. */
     open: go,
     say, refresh, leaving, help: help.open,
+    /** Starts the run of a saved file, which the frame then follows. */
+    async run(body) { here = location.hash; await jobs.start(body); },
+    get running() { return jobs.running; },
   };
+  let here = null;  // Where the person pressed Run. The results open by themselves only when they are still there.
+  const jobs = createJobs(transport, files.project.job, {
+    onChange: () => refresh(),
+    async onRecord(path, job) {
+      await files.refresh(transport).catch(() => {});  // The records can be opened by their paths.
+      if (here === location.hash && !draft.changed) go(shownBy(job), { record: path });
+    },
+    onEnd(job) {
+      refresh();
+      const path = job.rows.find(row => row.record)?.record.path, opened = path && state.record === path;
+      if (job.status === "cancelled" || job.status === "completed" && opened) return;
+      const message = job.reason ?? (path ? text.run.done : text.run.none);
+      say(message, ...path && !opened ? [button(text.run.open, () => { notice.hidden = true; go(shownBy(job), { record: path }); })] : []);
+    },
+    onLost: again => say(text.run.lost, button(text.start.again, () => { notice.hidden = true; again(); })),
+  });
 
   function go(id, next = {}, { replace = false } = {}) {
     const address = writeAddress(id, next);
@@ -75,7 +95,8 @@ export async function openFrame(root, { transport, files, pages }) {
       return;
     }
     visit.end();
-    const mine = visit = createVisit(transport.request);
+    hideTip();
+    const mine = visit = createVisit(request);
     if (!open.has(next.id)) open.set(next.id, load(next.id).catch(error => { open.delete(next.id); throw error; }));
     try {
       const made = await mine(open.get(next.id));
@@ -105,8 +126,14 @@ export async function openFrame(root, { transport, files, pages }) {
     keepFocus(header, () => header.replaceChildren(logo(), fileButton(), sections(), element("div", { class: "right" },
       ...actions.map(action), iconButton(text.theme.title, "◐", themeMenu), iconButton(text.help.title, "?", () => help.toggle(page.id)))));
     const kept = draft.changed ? text.unsaved : draft.file && page.section === "model" ? text.saved : "";
-    footer.replaceChildren(...current.status?.() ?? [], element("span", {}, loading ? text.loading : kept));
+    keepFocus(footer, () => footer.replaceChildren(...current.status?.() ?? [], element("span", {}, loading ? text.loading : kept), ...jobs.running ? progress() : []));
     document.title = [state.record ?? state.file ?? draft.file, "NetLab"].filter(Boolean).join(" · ");
+  }
+
+  function progress() {
+    const [done, total] = jobs.progress, said = jobs.stopping ? text.run.stopping : total > 1 ? text.run.ready(done, total) : text.run.running;
+    return [element("span", { role: "status", "aria-label": text.run.progress, class: "progress" }, said),
+      button(text.run.stop, () => attempt(jobs.stop), { "data-action": "stop", disabled: jobs.stopping ? "" : null })];
   }
 
   const logo = () => element("span", { class: "logo", "aria-hidden": "true" }, "N");
@@ -150,7 +177,7 @@ export async function openFrame(root, { transport, files, pages }) {
   }
 
   function fileMenu(anchor) {
-    const { files: list, examples } = files.project, open = createVisit(transport.request);  // Until the menu closes.
+    const { files: list, examples } = files.project, open = createVisit(request);  // Until the menu closes.
     const item = (label, run) => button(label, run, { role: "menuitem" });
     const heading = label => element("p", { class: "note" }, label);
     const close = openMenu(anchor, text.file.menu, [

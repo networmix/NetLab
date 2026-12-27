@@ -34,7 +34,7 @@ export function modelView(answer, draft) {
     domains: answer.domains.map(({ address, ...one }) => ({ name: address, ...one })),
     questions: answer.questions, failures: answer.failures,
     times: Object.fromEntries(Object.entries(answer.times).map(([field, one]) => [field, ours(one)])),
-    rows: answer.rows ?? [], row: answer.row ?? 0,
+    study: Boolean(answer.rows), rows: answer.rows ?? [], row: answer.row ?? 0,
     /** The units that the file states. Those of the network, in `units`, include what NetLab takes without them. */
     stated: Object.fromEntries(Object.entries(answer.units).map(([name, one]) => [name, one.stated])),
   };

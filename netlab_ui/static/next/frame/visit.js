@@ -2,6 +2,19 @@
 // is no longer asked for. So whatever a page waits for goes through its visit, and after its end nothing goes on.
 
 /**
+ * Asks again for some seconds while the server is busy. It reads one record or model at a time, and may still read for
+ * a page that was closed or loaded again.
+ */
+export const patient = (request, { tries = 20, pause = 400 } = {}) => async (path, body, options) => {
+  for (let left = tries; ; left -= 1) {
+    try { return await request(path, body, options); } catch (error) {
+      if (error.code !== "busy" || !left || options?.signal?.aborted) throw error;
+      await new Promise(done => { setTimeout(done, pause); });
+    }
+  }
+};
+
+/**
  * `await visit(work)` gives the result of some work, or stops the caller with an AbortError when the visit is over.
  * `visit.request` asks the server in the same way, and the server drops a question that nobody waits for.
  */
