@@ -315,7 +315,7 @@ def test_case_screen_puts_health_and_work_on_the_axis_of_the_losses(tmp_path):
         item["period"]: {kind: n for kind, n in item["counts"].items() if n}
         for item in group["steps"]
     }
-    assert steps["[0, 300) s"] == {"work": 1}
+    assert steps["[0 s, 5 min)"] == {"work": 1}
     assert steps["[25 min, 30 min)"] == {"down": 1}
     assert steps["[30 min, 38 min)"] == {"down": 1, "unhealthy": 1}
     assert steps["[40 min, 45 min)"] == {"work": 1, "unhealthy": 1, "drained": 1}

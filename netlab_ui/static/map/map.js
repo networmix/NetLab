@@ -29,7 +29,7 @@ const lowMap = 480;
  * legendAction(layer) adds an editing control to the active legend. An optional overlay shares the map's canvas
  * and keeps labels out of the area that it occupies.
  */
-export function createMap(host, { view, network: prepared, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null, drawingFallback = null, legendBelow = false, overlay = null }) {
+export function createMap(host, { view, network: prepared, layers = {}, onSelect = () => {}, onOpen = () => {}, onLayer = () => {}, edit = null, drawingFallback = null, legendBelow = false, overlay = null, shortFailureCounts = false }) {
   const landPath = svg("path", { class: "land" }), statePath = svg("path", { class: "states" }), sea = svg("rect", { class: "sea" }), ground = svg("g", {}, sea, landPath, statePath), marks = svg("g");
   const edge = svg("rect", {});  // The lower plane ends where the window of the flat map does.
   const root = svg("svg", { class: "drawing", role: "group", "aria-label": text.title }, svg("clipPath", { id: "map-plane" }, edge), ground, marks);
@@ -292,7 +292,8 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
       return pickable({ class: classes("mark", isChosen(item) && "chosen", !count && "empty", item.way && "bend", said.failed ? "failed" : said.some && "partly", paints?.[0].look === "as-none" && "unnumbered"), "data-key": item.key, transform: `translate(${x} ${y})` }, measured ? `${said.said}\n${measured.label}` : said.said,
         ...measured ? [svg("circle", { class: "measure-node", r: reach + 3 + 15 * Math.sqrt(measured.share) })] : [],
         ...id !== "path" && said.missing > 0 ? [svg("circle", { class: "missing", r: reach + 4 + 20 * Math.sqrt(said.missing) })] : [],
-        svg("circle", { class: "reach", r: item.way ? 6 : 17 }), ...dot(reach, paints), ...count > 1 ? [svg("text", { y: 4 }, String(count))] : []);
+        svg("circle", { class: "reach", r: item.way ? 6 : 17 }), ...dot(reach, paints), ...count > 1 ? [svg("text", { y: 4 }, String(count))] : [],
+        ...shortFailureCounts && said.some ? [svg("text", { class: "some", y: reach + 13 }, said.some)] : []);
     });
     const wires = now.bundles.filter(one => spots.has(one.a.key) && spots.has(one.b.key)).map(one => wire(one, paint)), cables = drawnCables(), way = ways(id, wires), counts = countsOf(wires, way.lost), lines = all => all.map(one => one.line);
     const names = placeLabels(placed.filter(item => !item.way).map(item => ({ ...spots.get(item.key), label: `${shortName(item.name, 22)}    ` })), width, height, [...counts.taken, ...covered()])
@@ -545,7 +546,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
    *  A page that has read the network already gives it, and then finds its own records in what is drawn. */
   function replace(next, { whole = false, read = networkOf(next) } = {}) {
     network = read;
-    look = readState(state, network);
+    look = readState(state, network, shortFailureCounts);
     enter();
     while (at.length && !now.items.length) { at = at.slice(0, -1); enter(); }
     if (whole && width) fit();
@@ -556,7 +557,7 @@ export function createMap(host, { view, network: prepared, layers = {}, onSelect
   return {
     node,
     /** Shows a state on top of the network, or the network alone for null. `state.js` describes it. */
-    show(next) { state = next; look = readState(state, network); paintState(); },
+    show(next) { state = next; look = readState(state, network, shortFailureCounts); paintState(); },
     /** Marks an object, or nothing for null, and brings it into sight unless `find` is false. */
     select(object, { find = true } = {}) { if (!same(object, chosen)) { chosen = object; sought = seeking = find && Boolean(object); paintState(); } },
     /** Marks links and cables that belong to what is selected, by the keys of `network.js`. */

@@ -2626,10 +2626,10 @@ def check_outages(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         expect(
             interval.get_by_role("columnheader", name="Lost volume")
         ).to_have_attribute("aria-sort", "descending")
-        button(interval, "Convergence time").click()
+        button(interval, "Convergence time, ms").click()
         expect(page).to_have_url(re.compile(r"order=convergence"))
         expect(
-            interval.get_by_role("columnheader", name="Convergence time")
+            interval.get_by_role("columnheader", name="Convergence time, ms")
         ).to_have_attribute("aria-sort", "descending")
         time_order = button(interval, "Time")
         time_order.press("Enter")

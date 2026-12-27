@@ -107,6 +107,29 @@ textarea { width: 100%; font: var(--text-small)/20px var(--mono); }
 .metric-label:hover { color: var(--accent); }
 .metric-value { display: block; min-height: 32px; font-size: var(--text-figure); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 32px; }
 
+:is(.results, .run) .figures { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-12); margin: var(--space-3) 0 var(--space-4); }
+:is(.results, .run) .head { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); align-items: center; margin-bottom: var(--space-4); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
+:is(.results, .run) .head .segmented { max-width: 100%; overflow-x: auto; }
+:is(.results, .run) .head .segmented button { flex: none; white-space: nowrap; }
+
+:where(.results, .run) .rows { width: 100%; border-collapse: collapse; }
+:where(.results, .run) .rows th { font-weight: 500; text-align: start; }
+:where(.results, .run) .rows thead th { color: var(--muted); }
+:where(.results, .run) .rows :is(th, td) { padding: var(--space-1) var(--space-6) var(--space-1) 0;
+  border-bottom: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
+:where(.results, .run) .rows p { margin: 0; }
+:where(.results, .run) .rows .number { text-align: end; font-variant-numeric: tabular-nums; }
+:where(.results, .run) .rows td.number { white-space: nowrap; }
+
+:where(.results, .run, .case) .key { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4);
+  margin-top: var(--space-3); color: var(--muted); font-size: var(--text-small); }
+:where(.results, .run, .case) .key span { display: inline-flex; gap: var(--space-2); align-items: center; }
+:where(.results, .run) .key i { width: 12px; height: 12px; border-radius: var(--round-mark); }
+
+@media (max-width: 599px) {
+  :is(.results, .run) .figures { gap: var(--space-3) var(--space-6); }
+}
+
 /* A finger needs more room than a pointer, and a phone larger type. iOS enlarges the page at a field with type below 16. */
 @media (pointer: coarse) {
   :root { --control: 44px; --control-small: 44px; --control-least: 32px; --text-mark: 12px; --text-small: 13px; --text-body: 15px; --text-head: 17px; --text-title: 20px; --text-figure: 24px; }

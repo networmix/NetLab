@@ -68,8 +68,8 @@ span.go { opacity: .45; }
 .case .deletion { fill: var(--deletion); background: var(--deletion); }
 .case .controller { fill: var(--controller); background: var(--controller); }
 .case .install { fill: var(--install); background: var(--install); }
-.case .key { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: 0; color: var(--muted); font-size: var(--text-small); }
-.case .key span { display: inline-flex; align-items: center; }
+.case .key { margin: 0; }
+.case .key span { gap: 0; }
 .swatch { display: inline-block; flex: none; width: 12px; height: 12px; margin-right: var(--space-2); border-radius: var(--round-mark); }
 .swatch.healthy { height: 0; border-top: 1px dashed var(--muted); }
 
