@@ -66,7 +66,9 @@ def report_choices(text):
             ModelJob("study", path, Path(folder, "study.run.json")),
             inputs=None,
             source=text.encode(),
-            prepare=lambda job, source: _draft_model(job, None, source, None, None, None),
+            prepare=lambda job, source: _draft_model(
+                job, None, source, None, None, None
+            ),
         )
 
 
