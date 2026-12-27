@@ -84,7 +84,7 @@ def test_study_keeps_missing_foreign_damaged_and_version_distinct(study):
         row.status == "ready"
         for row in read_study(imported, records=sorted(folder.glob("*.run.json"))).rows
     )
-    for selection in ({}, []):
+    for selection in ({}, [], ()):
         assert all(
             row.status == "missing"
             for row in read_study(plan_path, records=selection).rows
@@ -96,6 +96,11 @@ def test_study_accepts_renames_and_keeps_unassigned_and_duplicate_files(study):
     folder = plan_path.parent
     moved = folder / "renamed.run.json"
     (folder / "a1.run.json").rename(moved)
+    for source in (folder, plan_path):
+        discovered = read_study(source)
+        assert all(row.status == "ready" for row in discovered.rows)
+        assert discovered.rows[0].path == moved
+        assert discovered.unassigned == ()
     bad = folder / "damaged.run.json"
     bad.write_text('{"schema":"netlab-run/8",')
     found = read_study(plan_path, records=[moved, bad])
@@ -157,3 +162,27 @@ def test_compare_study_excludes_only_unavailable_pairs(study):
             plan,
             [path for path in paths if path.name not in ("b1.run.json", "b2.run.json")],
         )
+
+
+def test_compare_study_rechecks_the_row_at_each_path(study):
+    plan_path, digest = study
+    folder = plan_path.parent
+    paths = {
+        path.name.removesuffix(".run.json"): path for path in folder.glob("*.run.json")
+    }
+    pinned = read_plan(plan_path, expected_sha256=digest)
+    inventories = [
+        read_study(plan_path, records=paths),
+        read_study(pinned, records=paths),
+        read_study(list(paths.values())),
+    ]
+    first, second = paths["a2"], paths["b2"]
+    first_bytes, second_bytes = first.read_bytes(), second.read_bytes()
+    first.write_bytes(second_bytes)
+    second.write_bytes(first_bytes)
+    for inventory in inventories:
+        report = _REPORT if inventory.plan is None else None
+        with pytest.raises(
+            ValueError, match=r"a2\.run\.json: expected row 'a2', found 'b2'"
+        ):
+            compare(inventory, report=report, processes=2)

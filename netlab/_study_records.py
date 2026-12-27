@@ -109,7 +109,7 @@ def _missing(row: StudyRecord) -> StudyRecord:
 
 
 def _inventory(
-    plan: StudyPlan | None, records: _Records, folder: Path | None
+    plan: StudyPlan | None, records: _Records | None, folder: Path | None
 ) -> StudyRecords:
     rows = {} if plan is None else {job.row: job for job in plan.rows}
     receipts = {} if plan is None else plan.receipts
@@ -123,12 +123,11 @@ def _inventory(
     for name, path in paths.items():
         names[path.name].append(name)
 
-    discover = isinstance(records, tuple) and not records
-    sibling = discover and folder is not None
+    sibling = records is None and folder is not None
     choices: Sequence[tuple[str | None, _Path]]
     if isinstance(records, Mapping):
         choices = tuple(records.items())
-    elif not discover:
+    elif records is not None:
         choices = tuple((None, path) for path in records)
     else:
         authored = plan is not None and plan._destinations is not None  # pyright: ignore[reportPrivateUsage]
@@ -146,6 +145,8 @@ def _inventory(
     for explicit, given in choices:
         path = Path(given).absolute()
         found = _read(path, sibling=sibling)
+        if records is None and found.status == "missing":
+            continue
         if plan is None:
             standalone.append(found)
             if found.row is not None:
@@ -213,15 +214,16 @@ def _inventory(
 def read_study(
     source: StudyPlan | _Path | Sequence[_Path],
     *,
-    records: _Records = (),
+    records: _Records | None = None,
     inputs: Collection[Path] | Mapping[Path, str] = (),
 ) -> StudyRecords:
     """Open a plan, a folder or an explicit sequence of publication paths.
 
     A folder may contain one `plan.json` or `*.plan.json`. With a plan file,
     look for publications alongside it. `records` can replace that discovery
-    with an explicit row-to-path mapping or sequence of paths. For a sequence,
-    match an expected output name first, then the verified row name. A
+    with an explicit row-to-path mapping or sequence of paths, including an
+    empty collection to select no publications. For a sequence, match an
+    expected output name first, then the verified row name. A
     `StudyPlan` made by `run_jobs` can use its original publication paths.
     `inputs` passes approved original inputs to `read_plan` for a plan file.
     """
@@ -251,6 +253,6 @@ def read_study(
                 read_plan(plans[0], inputs=inputs) if plans else None, records, path
             )
         return _inventory(read_plan(path, inputs=inputs), records, path.parent)
-    if records or inputs:
+    if records is not None or inputs:
         raise ValueError("give records or inputs with a study plan or folder")
     return _inventory(None, source, None)

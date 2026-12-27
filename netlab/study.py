@@ -1503,9 +1503,14 @@ def _read_comparison_row(
     probabilities: tuple[float, ...],
     project: _Project | None = None,
     verify_plan: bool = True,
+    expected_row: str | None = None,
 ) -> tuple[str | None, _FileReadings | ValueError | None]:
     record = read_run(path)
     name = record.row
+    if expected_row is not None and name != expected_row:
+        return expected_row, ValueError(
+            f"{path}: expected row {expected_row!r}, found {name!r}"
+        )
     if name is None or name not in expected:
         return name, None
     row, receipt, evidence = expected[name]
@@ -1548,7 +1553,7 @@ def _check_comparison_cancelled(cancel: Event | None) -> None:
 
 
 def _read_comparison_files(
-    paths: Sequence[str | Path],
+    paths: Sequence[str | Path] | Mapping[Path, str],
     expected: _ExpectedRows,
     report: StudyReport,
     selected: StudyReadings,
@@ -1575,6 +1580,7 @@ def _read_comparison_files(
             tasks = []
             for path in paths:
                 _check_comparison_cancelled(cancel)
+                expected_row = paths[Path(path)] if isinstance(paths, Mapping) else None
                 tasks.append(
                     queue.submit(
                         _read_comparison_row,
@@ -1585,6 +1591,7 @@ def _read_comparison_files(
                         probabilities,
                         project,
                         verify_plan,
+                        expected_row,
                     )
                 )
             for path, future in zip(paths, tasks, strict=True):
@@ -1621,14 +1628,14 @@ def _inventory_files(
     report: StudyReport,
     *,
     trusted: bool,
-) -> tuple[_ExpectedRows, list[Path], dict[str, _FileReadings]]:
+) -> tuple[_ExpectedRows, dict[Path, str], dict[str, _FileReadings]]:
     entries = {entry.row: entry for entry in inventory.rows}
     _require_record_names({row.row for row in plan}, cast(Collection[str], entries))
     study = inventory.plan
     receipts = study.receipts if study is not None else None
     omitted: dict[str, _FileReadings] = {}
     expected: _ExpectedRows = {}
-    paths = []
+    paths = {}
     for row in plan:
         entry = entries[row.row]
         if entry.status != "ready":
@@ -1644,7 +1651,11 @@ def _inventory_files(
             )
             continue
         assert entry.path is not None and entry.revision is not None
-        paths.append(entry.path)
+        if entry.path in paths:
+            raise ValueError(
+                f"{entry.path}: publication was assigned to more than one row"
+            )
+        paths[entry.path] = row.row
         expected[row.row] = (
             row,
             entry.revision if receipts is None else receipts[row.row],
