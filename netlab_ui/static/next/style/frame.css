@@ -22,6 +22,8 @@ body { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height:
 .parts [aria-current] { color: var(--accent); border-color: var(--accent); }
 
 .status { grid-row: 4; display: flex; gap: var(--space-4); align-items: center; min-height: 32px; padding: var(--space-1) var(--space-6); border-top: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.status .progress { margin-left: auto; }
+.status button { min-height: var(--control-small); }
 .notice { position: fixed; z-index: 20; bottom: 46px; left: 50%; transform: translateX(-50%); display: flex; gap: var(--space-3); align-items: center; width: max-content; max-width: min(640px, 100vw - 32px); padding: var(--space-2) var(--space-4); background: var(--warn-light); border: 1px solid var(--warn-line); border-radius: var(--round-panel); box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .notice .close { margin-left: auto; }
 

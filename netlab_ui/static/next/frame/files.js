@@ -12,6 +12,12 @@ export function createFiles(transport, project) {
     isResult: file => file.kind === "run" || file.kind === "plan",
     /** The path in the project of a file of the shown folder. */
     pathOf: file => project.inventory.find(one => one.id === file.id)?.name ?? file.name,
+    /** The files in the folder of a file, or those of the shown folder for a model that has no file yet. */
+    beside(path) {
+      if (!path) return project.files;
+      const folder = path.slice(0, path.lastIndexOf("/") + 1);
+      return project.inventory.filter(one => one.name.startsWith(folder) && !one.name.slice(folder.length).includes("/")).map(one => ({ ...one, name: one.name.slice(folder.length) }));
+    },
     /** Reads the shown folder again. */
     async refresh(visit) {
       project = await visit.request("/files", {});

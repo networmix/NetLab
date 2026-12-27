@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/next/frame/files.js";
-import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
+import { createVisit, patient } from "../../../netlab_ui/static/next/frame/visit.js";
 import { pages } from "../../../netlab_ui/static/next/pages/index.js";
 
 const page = id => new URL(`../../../netlab_ui/static/next/pages/${id}/page.js`, import.meta.url);
@@ -152,4 +152,25 @@ test("whatever a page waits for goes through its visit", () => {
     const text = readFileSync(page(id), "utf8");
     assert.deepEqual(text.match(/^.*(?:\bawait (?!visit[(.])|\.then\().*$/gm) ?? [], [], id);
   }
+});
+
+test("a busy server is asked again, until the visit is over", async () => {
+  const busy = () => Object.assign(new Error("Busy"), { code: "busy" });
+  let calls = 0;
+  const late = patient(async () => { calls += 1; if (calls < 3) throw busy(); return "answer"; }, { pause: 0 });
+  assert.deepEqual([await late("/a", {}), calls], ["answer", 3]);
+  const never = patient(async () => { calls += 1; throw busy(); }, { tries: 4, pause: 0 });
+  calls = 0;
+  await assert.rejects(never("/a", {}), /Busy/);
+  assert.equal(calls, 5);
+  const refused = patient(async () => { calls += 1; throw new Error("No"); }, { pause: 0 });
+  calls = 0;
+  await assert.rejects(refused("/a", {}), /No/);
+  assert.equal(calls, 1);
+  const visit = createVisit(never);
+  calls = 0;
+  const asked = visit.request("/a", {});
+  visit.end();
+  await assert.rejects(asked, { name: "AbortError" });
+  assert.ok(calls <= 1, String(calls));
 });

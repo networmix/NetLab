@@ -10,6 +10,10 @@ export const text = {
     noKey: "Open the address that netlab ui printed.", ended: "This session has ended. Run netlab ui again.",
     storage: "Allow this page to store data, and open the address again.", failed: "The project did not open.", again: "Try again",
   },
+  run: {
+    progress: "Progress", running: "Running", ready: (done, total) => `${done} of ${total} runs finished`, stop: "Stop", stopping: "Stopping",
+    done: "The run has finished.", open: "Open the results", none: "The run gave no results.", lost: "NetLab does not answer.",
+  },
   help: {
     title: "Help", more: "More", find: "Search Help", nothing: "Nothing found", back: "All topics", guides: "Guides", metrics: "Metrics",
   },
