@@ -1872,9 +1872,10 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
 
     timed = root / "results-timed"
     timed.mkdir()
-    (timed / "net.yaml").write_text(RESULTS_MODEL, encoding="utf-8")
+    (timed / "arpanet.yaml").write_text(RESULTS_MODEL, encoding="utf-8")
     with workspace(browser, entrypoint, root / "results-timed-ui", timed) as page:
-        run_model(page, "net.yaml")
+        page.set_viewport_size({"width": 390, "height": 844})
+        run_model(page, "arpanet.yaml")
         during = page.get_by_role(
             "group", name="Lost traffic during convergence", exact=True
         )
@@ -1897,7 +1898,18 @@ def check_results(browser: Browser | BrowserType, entrypoint: Path, root: Path) 
         expect(rows.first.locator("td.number")).to_have_text(
             [re.compile(r"^[\d.]+%$")] * 2
         )
-        assert "by-link-over-time" in (timed / "net.yaml").read_text(encoding="utf-8")
+        assert "by-link-over-time" in (timed / "arpanet.yaml").read_text(
+            encoding="utf-8"
+        )
+        saved = page.locator(".notice").filter(
+            has_text="arpanet.yaml is saved with the question"
+        )
+        undo = button(saved, "Undo")
+        expect(undo).to_be_visible()
+        assert undo.evaluate(
+            "node => { const text = document.createRange(); text.selectNodeContents(node); return text.getClientRects().length === 1; }"
+        )
+        fits(page)
     print("PASS Results simulate all failures of a question", flush=True)
 
 

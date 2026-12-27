@@ -59,7 +59,7 @@ small, .note { color: var(--muted); font-size: var(--text-small); line-height: 1
 
 button, select, input, textarea { font: inherit; color: inherit; }
 button, select { cursor: pointer; }
-button { min-height: var(--control); border: 1px solid var(--line); border-radius: var(--round); background: var(--surface); padding: var(--space-half) var(--space-3); font-weight: 500; }
+button { overflow-wrap: normal; word-break: normal; min-height: var(--control); border: 1px solid var(--line); border-radius: var(--round); background: var(--surface); padding: var(--space-half) var(--space-3); font-weight: 500; }
 button:hover:not(:disabled) { border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.primary:hover:not(:disabled) { background: var(--accent-deep); }
