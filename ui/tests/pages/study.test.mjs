@@ -401,7 +401,7 @@ test("an incomparable median stays on its own plan and both offers are visible",
       offered: [{ row: "first", other_row: "second", own: offered("first", 10), other: offered("second", 8) }],
     }] }] },
   }, { wide: true, every: true, choose() {} });
-  assert.match(result.textContent, /vs –/);
+  assert.doesNotMatch(result.textContent, /vs/);
   assert.match(result.textContent, /The runs offer different demand/);
   assert.match(result.textContent, /10 Gb\/s.*8 Gb\/s/);
   assert.doesNotMatch(result.textContent, /999/);

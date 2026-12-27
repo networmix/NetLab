@@ -48,8 +48,8 @@ function besideOf(metric, other) {
   const change = other.difference?.text;
   const lines = [[text.otherRun, other.text], change ? [text.difference, change] : null].filter(Boolean);
   const units = String(other.units) === String(metric.units) ? "" : ` ${other.units?.join(", ")}`;
-  const value = !other.comparable || !other.median
-    ? tip(element("span", { class: "beside" }, text.vs("–")), other.reason)
+  // Without a counterpart the cell keeps its own number, and `apart` says why above the table.
+  const value = !other.comparable || !other.median ? ""
     : tip(element("span", { class: "beside" }, text.vs(`${medianOf(metric, other)}${units}`), ...change ? [" ", element("span", { class: "effect" }, `(${effectText(other.difference, metric.share)})`)] : [], over(other.runs)), other.reason, { lines });
   // Several pairs of rows are often rounded alike.
   const rounded = [...new Set((other.roundings ?? []).map(roundingText))].map(one => element("div", { class: "note" }, one));
