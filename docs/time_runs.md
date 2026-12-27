@@ -142,7 +142,9 @@ has its horizon, the period that it `covered` and the reason if it stopped early
 is the loss in the covered period, or `None` if the run has no baseline to compare with.
 `TimeRun.complete` is true if the run covered its whole window and has the status
 `converged` or `deadline_exceeded`. A partial run can be read but is not reused as a
-complete one.
+complete one. `TimeRun.gap` then says why it stopped and what time it covered, and
+[`combine_readings`](python.md#combine-readings-when-some-are-unknown) keeps this beside
+a largest value or a total over several runs.
 
 With `time_outputs` a run also keeps its delivery and the forwarding tables, as the
 script shows for the instants 1/2 and 3. `delivery` then has the rates of every demand

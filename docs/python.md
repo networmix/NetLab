@@ -297,6 +297,49 @@ each failure once, the shares describe this list and not how often the network f
 combinations of failures, and `case.cause_weights` has each combination for a
 calculation of your own.
 
+## Combine readings when some are unknown
+
+A largest loss over ten runs of which two stopped early is only a lower bound.
+`combine_readings(how, parts)` takes one `PartReading` for each run, case or period and
+returns a value together with what is missing. `how` is `largest`, `sum`, `count` or
+`mean`:
+
+```python
+from fractions import Fraction
+
+from netlab import PartReading, Quantity, ReadingGap, combine_readings
+
+at = tuple(Quantity(Fraction(n), "ms") for n in (0, 50))
+stopped = ReadingGap("stopped", "budget_exceeded", at, Quantity(Fraction(200), "ms"))
+lost = combine_readings(
+    "largest",
+    [
+        PartReading(Fraction(1, 4)),
+        PartReading(Fraction(0)),
+        PartReading(None, stopped),
+        PartReading(None, ReadingGap("no_traffic")),
+    ],
+)
+print(lost.bound, lost.value)  # at_least 1/4
+print(lost.known, lost.total)  # 2 3
+print(lost.reason)
+# 1 stopped at 50 of 200 ms (budget_exceeded); 1 no traffic offered
+```
+
+- `stopped`, `not_reached`, `not_recorded` and `not_run` stand for a value that nobody
+  knows. A largest value, a sum or a count is then `at_least` its `value`. If all that is
+  known is 0, this says nothing about the others, and `value` and `bound` are None. `count`
+  has the number of readings above 0.
+- A stopped run can also have a value: `PartReading(run.lost, run.gap)` is the loss until it
+  stopped. It counts for the bound but not as `known`.
+- A mean stands on the `known` readings alone. It has a `bound` only if they are all.
+- `no_traffic`, `no_change` and `no_time` mean that there is nothing to measure, and
+  `total` leaves them out.
+- The readings need one unit and cannot be negative.
+
+`TimeRun.gap` is None for a run that covered its whole window. `view()` gives a reading as
+JSON, and `reason` has all gaps in one line for a table or a CSV file.
+
 ## Run model jobs in Python
 
 `run_jobs` runs independent rows, each described by a `ModelJob`, in separate processes
