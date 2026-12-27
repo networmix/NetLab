@@ -1518,6 +1518,7 @@ class Failures:
             "end": _number(end),
             "position": here,
             "total": len(begun),
+            "events": sum(len(one.events) for one in periods),
             "previous": instant(begun[earlier]) if earlier >= 0 else None,
             "next": instant(begun[later]) if later < len(begun) else None,
             "peaks": [0 if one is None else _number(one.share) for one in peaks]

@@ -6,7 +6,7 @@ import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/addre
 import { recordNotice, recordNotices, recordStatus } from "../../../netlab_ui/static/frame/record.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../../netlab_ui/static/map/network.js";
 import { readState } from "../../../netlab_ui/static/map/state.js";
-import { exactNumber, percent, ticks, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
+import { exactNumber, percent, ticks, time, timeAtMost, volume, volumeExactly } from "../../../netlab_ui/static/metrics/values.js";
 import { beside, drawn, limiting, partsOf, up } from "../../../netlab_ui/static/pages/case/page.js";
 import { demandAddress, demandChoice } from "../../../netlab_ui/static/pages/case/demand.js";
 import { demandsPanel, limitPanel, limitsPanel, linksPanel, lossPanel, nodesPanel, pathPanel, verdictOf } from "../../../netlab_ui/static/pages/case/panels.js";
@@ -626,4 +626,11 @@ test("missing input names distinguish reasons even when no message was recorded"
     ["not_answered", issue("delay", "rate")],
     ["not_answered", issue("rate")],
   ), ['row-1, row-2Run not answeredMissing inputs: "delay", "rate"', 'row-3Run not answeredMissing inputs: "rate"']);
+});
+
+test("a time that is promised as the longest is rounded up", () => {
+  assert.equal(time(18.000004, "ms"), "18 ms");
+  assert.equal(timeAtMost(18.000004, "ms"), "18.00001 ms", "the run takes 4500001/250000 ms");
+  assert.equal(timeAtMost(12345691, "ms"), "12,345,700 ms");
+  for (const [value, said] of [[12, "12 s"], [0.6, "0.6 s"], [12.6, "12.6 s"], [350, "350 s"]]) assert.equal(timeAtMost(value, "s"), said, "a short number stays as it is");
 });
