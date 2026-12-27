@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property, partial
+from json import dumps
 from math import isfinite
 from types import MappingProxyType
 from typing import (
@@ -576,6 +577,55 @@ class _LiveStudy:
 
 
 @dataclass(frozen=True, slots=True)
+class CaseRef:
+    """Address of an observation within a checked record.
+
+    Study and index are zero-based positions. State holds the canonical JSON
+    of each recorded task, keeping coordinate types distinct.
+    """
+
+    record_revision: str
+    question: str
+    study: int
+    state: tuple[str, ...]
+    kind: Literal["placement", "replay", "max_scale", "max_flow", "time"]
+    index: int
+
+
+class CaseCause(TypedDict):
+    failure: str
+    effect: str
+    element: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class RemovedElements:
+    nodes: tuple[str, ...]
+    links: tuple[tuple[str, ...], ...]
+    edges: tuple[_Direction, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Removed:
+    down: RemovedElements
+    drop: RemovedElements
+    circuits: tuple[tuple[tuple[str, ...], str, int], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Fullest:
+    direction: _Direction
+    load: Quantity
+    capacity: Quantity
+    share: Fraction | None
+    reason: Literal["failed", "closed"] | None = None
+
+
+def _ref_state(tasks: Sequence[Any]) -> tuple[str, ...]:
+    return tuple(dumps(task, sort_keys=True, separators=(",", ":")) for task in tasks)
+
+
+@dataclass(frozen=True, slots=True)
 class LspPlan:
     """What the LSPs of a mesh from one head to one tail are planned with.
 
@@ -633,6 +683,12 @@ class Case:
     _has_loads: bool = field(repr=False)
     _live: _LiveStudy | None = field(default=None, repr=False)
     _delay_bounds: tuple[_DelayBound, ...] = field(default=(), repr=False)
+    _ref: CaseRef | None = field(default=None, repr=False, kw_only=True)
+
+    @property
+    def ref(self) -> CaseRef | None:
+        """Address in its checked record, if the case has been published."""
+        return self._ref
 
     @property
     def kind(self) -> _CaseKind:
@@ -707,7 +763,8 @@ class Case:
         return self._index
 
     @property
-    def causes(self) -> tuple[_Data, ...]:
+    def causes(self) -> tuple[CaseCause, ...]:
+        """The failure, effect and structured element of each recorded cause."""
         return _facts(self._case["causes"])
 
     @property
@@ -748,6 +805,39 @@ class Case:
     @property
     def circuits(self) -> tuple[_Data, ...]:
         return _facts(self._case["circuits"])
+
+    @property
+    def removed(self) -> Removed:
+        """Exact comparable removal facts, independent of failure names and order."""
+
+        def link(reference: _Data) -> tuple[str, ...]:
+            return (reference["link"], *sorted(reference.get("ends", ())))
+
+        def elements(held: _Data) -> RemovedElements:
+            return RemovedElements(
+                tuple(sorted(held["nodes"])),
+                tuple(sorted(map(link, held["links"]))),
+                tuple(
+                    sorted(
+                        (
+                            (edge["link"], edge["from"], edge.get("to"))
+                            for edge in held["edges"]
+                        ),
+                        key=lambda edge: (edge[0], edge[1], edge[2] or ""),
+                    )
+                ),
+            )
+
+        return Removed(
+            elements(self._case["down"]),
+            elements(self._case["drop"]),
+            tuple(
+                sorted(
+                    (link(row["link"]), row["carrier"], row["down"])
+                    for row in self._case["circuits"]
+                )
+            ),
+        )
 
     @property
     def trace(self) -> _Data | None:
@@ -1077,6 +1167,45 @@ class Case:
         self._check("capacities", "placement", "max_scale")
         held = {**self._case, "drained": self._study["drained"]}
         return _capacities(self.model, held, self._q, self._unit)
+
+    @property
+    def fullest(self) -> Fullest | None:
+        """The fullest of the recorded directions with exact rate and capacity."""
+        loads: defaultdict[_Direction, Fraction] = defaultdict(Fraction)
+        for scope in self.loads.values():
+            for direction, amount in scope.items():
+                loads[direction] += amount.amount
+        capacities = self.capacities
+        if not capacities:
+            return None
+
+        def rank(direction: _Direction) -> tuple:
+            capacity = capacities[direction].amount
+            load = loads[direction]
+            link, sender, receiver = direction
+            return (
+                not (load and not capacity),
+                not capacity,
+                -load / capacity if capacity else 0,
+                link,
+                sender,
+                receiver or "",
+            )
+
+        direction = min(capacities, key=rank)
+        capacity = capacities[direction]
+        load = Quantity(Fraction(loads[direction]), self._unit)
+        if capacity.amount:
+            return Fullest(direction, load, capacity, load.amount / capacity.amount)
+        held = {
+            **self._case,
+            "down": {"nodes": (), "links": (), "edges": ()},
+            "circuits": (),
+            "drained": self._study["drained"],
+        }
+        open_ = _capacities(self.model, held, self._q, self._unit)
+        reason = "failed" if open_[direction].amount else "closed"
+        return Fullest(direction, load, capacity, None, reason)
 
 
 def _capacities(
@@ -1488,6 +1617,13 @@ class TimeRun:
     _campaigns: Sequence[_Data] = field(default=(), repr=False)
     _set_fields: Sequence[_Data] = field(default=(), repr=False)
     _finish_by: _Amount | None = field(default=None, repr=False)
+    _ref: CaseRef | None = field(default=None, repr=False, kw_only=True)
+    _q: Fraction | None = field(default=None, repr=False, kw_only=True)
+
+    @property
+    def ref(self) -> CaseRef | None:
+        """Address in its checked record, if this time run was published."""
+        return self._ref
 
     @property
     def rate_unit(self) -> str:
@@ -1818,6 +1954,9 @@ def _time_study(
     worst_loss: _Amount | None,
     weighted_loss: _Amount | None,
     largest_convergence: _Amount | None,
+    revision: str | None = None,
+    study_index: int = 0,
+    q: Fraction | None = None,
 ) -> TimeStudy:
     source = _load_source(study, limit)
     stated = (
@@ -1825,7 +1964,28 @@ def _time_study(
         result.get("fields", ()),
         result.get("finish_by"),
     )
-    runs = tuple(TimeRun(row, model, source, *stated) for row in study["runs"])
+    runs = tuple(
+        TimeRun(
+            row,
+            model,
+            source,
+            *stated,
+            _q=q,
+            _ref=None
+            if revision is None
+            else CaseRef(
+                revision,
+                row["context"]["question"],
+                study_index,
+                _ref_state((row["context"]["task"],))
+                if "task" in row["context"]
+                else (),
+                "time",
+                index,
+            ),
+        )
+        for index, row in enumerate(study["runs"])
+    )
     if not runs:
         return TimeStudy(
             study.get("seed"), study.get("iterations"), runs, None, None, None
@@ -1882,6 +2042,7 @@ class Outcome:
     _model: Model | None = field(default=None, repr=False)
     _time_unit: str | None = field(default=None, repr=False)
     _load_limit: LoadSizeLimit | None = field(default=None, repr=False)
+    _record_revision: str | None = field(default=None, repr=False)
 
     @property
     def issues(self) -> tuple[Issue, ...]:
@@ -2014,6 +2175,7 @@ class Outcome:
         result = self._inner["result"]
         studies = result["studies"]
         bounds = self._delay_bounds(self._model) if "delay_bounds" in result else ()
+        revision = self._record_revision
         return tuple(
             Case(
                 study,
@@ -2024,10 +2186,23 @@ class Outcome:
                 self._time_unit,
                 self._has_loads,
                 _delay_bounds=bounds,
+                _ref=None
+                if revision is None
+                else CaseRef(
+                    revision,
+                    self.name,
+                    study_index,
+                    state,
+                    result["kind"],
+                    case["index"],
+                ),
                 model=self._model,
                 question=self.name,
             )
-            for study in (studies if index is None else (studies[index],))
+            for study_index, study in (
+                enumerate(studies) if index is None else ((index, studies[index]),)
+            )
+            for state in (_ref_state(study["state"]),)
             for case in study["cases"]
         )
 
@@ -2087,12 +2262,17 @@ class Outcome:
                     study,
                     self._model,
                     self._load_limit,
+                    revision=self._record_revision,
+                    study_index=index,
+                    q=self.q,
                     **metrics,
                 )
-                for study, metrics in zip(
-                    self._inner["result"]["studies"],
-                    self._observation["time_metrics"],
-                    strict=True,
+                for index, (study, metrics) in enumerate(
+                    zip(
+                        self._inner["result"]["studies"],
+                        self._observation["time_metrics"],
+                        strict=True,
+                    )
                 )
             )
 
@@ -2122,6 +2302,7 @@ class Outcome:
                     worst_loss=metrics.worst_loss,
                     weighted_loss=metrics.weighted_loss,
                     largest_convergence=metrics.largest_convergence,
+                    q=self.q,
                 )
             )
         return tuple(studies)
@@ -2188,6 +2369,36 @@ class Run(Mapping[str, Outcome]):
 
     def __contains__(self, key: object) -> bool:
         return self.get(key) is not None
+
+    def case(self, ref: CaseRef) -> Case | TimeRun:
+        """Resolve a case or time-run reference from this record."""
+        if not isinstance(ref, CaseRef) or ref.record_revision != self.content_sha256:
+            raise ValueError("The case reference belongs to another record revision")
+        outcome = self._outcomes.get(ref.question)
+        if (
+            outcome is not None
+            and outcome._inner is not None
+            and type(ref.study) is int
+            and type(ref.index) is int
+            and ref.study >= 0
+            and ref.index >= 0
+            and (ref.kind == "time") == (outcome.type == "loss_over_time")
+        ):
+            try:
+                if ref.kind == "time":
+                    row = outcome.time_studies[ref.study].runs[ref.index]
+                else:
+                    studies = outcome._inner["result"]["studies"]
+                    if ref.index >= len(studies[ref.study]["cases"]):
+                        raise IndexError
+                    offset = sum(len(study["cases"]) for study in studies[: ref.study])
+                    row = outcome.cases[offset + ref.index]
+            except IndexError:
+                pass
+            else:
+                if row.ref == ref:
+                    return row
+        raise ValueError("The case reference was not found in this record")
 
     def loads_of(self, case: Case) -> dict[tuple[str, str], dict[_Direction, Quantity]]:
         """Read a case's loads or recompute them from this checked record."""
@@ -2416,6 +2627,7 @@ def _from_record(
                 _inner=inner,
                 _model=model,
                 _time_unit=time_unit,
+                _record_revision=record["content_sha256"],
                 _load_limit=None
                 if name not in limits
                 else LoadSizeLimit(
