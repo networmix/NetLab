@@ -427,6 +427,11 @@ the panel goes on under the new address: `desk.follow` for a record, and `rename
 drawn after the check. A card is about the records of the text that it was drawn from, so a further change of it waits
 until it is drawn again and is then made.
 
+Nothing unfinished stays in the panel over a change that the page has not made itself, because the same address can then
+mean another record. Undo and Redo first take back everything unfinished in the panel, also a value that NetLab is being
+asked about, and leave the text alone. Only the next press goes a step in the text. Typing in the text and reading the
+file again take it back too, and the page names the fields.
+
 `frame/send.js` is the only way of a page to save or run a model, as `app.save` and `app.run`. Both take what `act` gave
 to the action. They send the text of that answer, with the versions of the files that it was read with when it was
 checked, and nothing when the page holds something else by then. The server compares the versions once more before it

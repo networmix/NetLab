@@ -4,7 +4,7 @@
 - The panel on the right has the properties of what is selected.
 - The text in the YAML tab and the screen are the same file. A change on one side is seen on the other, and comments and the order of the file stay.
 ## Changes and mistakes
-- Undo and Redo in the header work for every change, on the map, in the panel and in the text.
+- Undo and Redo in the header work for every change, on the map, in the panel and in the text. If a field of the panel is not finished, they first take back what you typed there.
 - Deleting something also deletes what cannot be without it, for example the links of a node and the demands that name it. The button says what else goes, and Undo brings all of it back.
 - `⋯` beside a field removes its value, varies it between runs or shows its line.
 - When NetLab refuses a value, the problem is written at the field, and the part in the outline gets a red mark. The network from before the refused step stays on the screen.

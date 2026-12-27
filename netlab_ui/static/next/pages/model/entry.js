@@ -4,6 +4,8 @@ import { button, element } from "../../frame/controls.js";
 import { text } from "./text.js";
 
 const entries = new WeakSet(), undone = new WeakMap();  // Why a field is marked and where that is written, by its node.
+const refusedIn = node => node.hasAttribute("aria-invalid");
+const nameOf = node => node.getAttribute("aria-label") ?? node.closest(".field").querySelector("span").textContent;
 const told = node => node.dispatchEvent(new Event("entry", { bubbles: true }));
 
 /** Shows why a value is not in the model, with the way back to the one that is. */
@@ -30,7 +32,7 @@ export function entry(node, take) {
   const typed = node.tagName !== "SELECT";
   entries.add(node);
   // The value that the model has, the one that it does not take, and whether another one follows that is being asked about.
-  let held = node.value, refused = null, next = false;
+  let held = node.value, refused = null, next = false, turn = 0;  // An answer about a value that was taken back changes nothing.
   const back = () => { node.value = held; refused = null; clear(node); told(node); };
   const refuse = said => {
     refused = { value: node.value, said };
@@ -47,11 +49,12 @@ export function entry(node, take) {
     if ("asking" in node.dataset) { next = true; node.setCustomValidity(text.wait); told(node); return; }
     const said = take();
     if (!said?.then) { done(said); return; }
-    const asked = node.value;
+    const asked = node.value, mine = turn;
     node.setCustomValidity(text.wait);
     node.dataset.asking = "";
     told(node);
     said.catch(error => error.message).then(answer => {
+      if (turn !== mine) return;
       delete node.dataset.asking;
       if (node.value === asked) { next = false; done(answer); return; }
       if (answer !== false && typeof answer !== "string") held = asked;
@@ -69,11 +72,23 @@ export function entry(node, take) {
   });
   node.addEventListener("keep", event => { node.value = event.detail.value; refuse(event.detail.said); });
   node.addEventListener("again", use);
+  node.addEventListener("back", event => {
+    if (!("asking" in node.dataset) && !refusedIn(node) && node.value === held) return;
+    event.preventDefault();
+    turn += 1;
+    next = false;
+    delete node.dataset.asking;
+    back();
+  });
   return node;
 }
 
 /** Whether the panel waits for an answer about a value, so that it cannot be drawn again. */
 export const asking = host => host.querySelector("[data-asking]") !== null;
+
+/** Gives back the model's value to every field that shows another one, also while it is asked about. Returns the names of the fields. */
+export const takeBack = host => [...host.querySelectorAll("input, textarea, select")]
+  .filter(node => entries.has(node) && !node.dispatchEvent(new Event("back", { cancelable: true }))).map(nameOf);
 
 /** Uses the values once more that had to wait for the network. */
 export function takeWaiting(host) {
@@ -95,7 +110,7 @@ export function keepEntries(host, draw, { moved = false, gone = null } = {}) {
       return [moved ? i : `${name}|${n}`, node];
     }));
   };
-  const kept = [...named()].filter(([, node]) => node.getAttribute("aria-invalid")).map(([name, node]) => [name, node.getAttribute("aria-label"), { value: node.value, said: undone.get(node).said }]);
+  const kept = [...named()].filter(([, node]) => node.getAttribute("aria-invalid")).map(([name, node]) => [name, nameOf(node), { value: node.value, said: undone.get(node).said }]);
   draw();
   const now = kept.length ? named() : new Map();
   for (const [name, , detail] of kept) now.get(name)?.dispatchEvent(new CustomEvent("keep", { detail }));

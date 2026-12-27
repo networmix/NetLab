@@ -137,6 +137,9 @@ export function createRecord(desk) {
     });
   }
 
+  /** A record as one text, when it has no fields of its own. */
+  const whole = (value, set) => { const node = raw(value, set); node.setAttribute("aria-label", words.value); return node; };
+
   /** The panel of a step. The drawing shows the network right after it. */
   function step(path) {
     const [, at] = path, recipe = read().value(["recipe"]), entry = Array.isArray(recipe) ? recipe[at] : null;
@@ -144,7 +147,7 @@ export function createRecord(desk) {
     const spec = stepOf(entry), inner = [...path, spec.name], value = entry[spec.name] ?? {};
     const move = to => { desk.edit(draft => draft.shift(["recipe"], at, to)); desk.follow({ kind: "record", address: `recipe/${to}` }); };
     return [element("small", { class: "kind" }, words.step(at + 1)), tip(element("h3", {}, spec.label), spec.about),
-      ...spec.fields.length && isMap(value) ? fields(fieldsFor(spec, value), inner, value) : [raw(value, next => put(inner, next ?? {}))],
+      ...spec.fields.length && isMap(value) ? fields(fieldsFor(spec, value), inner, value) : [whole(value, next => put(inner, next ?? {}))],
       element("div", { class: "buttons" },
         button(words.yaml, () => desk.reveal(read().lineOf(read().pair(path).value.range[0]))),
         button(words.earlier, () => move(at - 1), { disabled: at === 0 ? "" : null }), button(words.later, () => move(at + 1), { disabled: at === recipe.length - 1 ? "" : null }),
@@ -203,7 +206,7 @@ export function createRecord(desk) {
       const inner = section === "vars" ? [row({ name: path[1], label: words.value, types: ["any"], allowed: [] }, path, value)]
         : section === "failures" && Array.isArray(value.modes) ? mix(path, value, { put, desk, names: namesFor })
         : section === "failures" && isMap(value) ? [...whatFails(value, change, { names: namesFor }), ...fields(all().map(one => ({ ...one, common: false })), path, value, { hide: ["nodes", "links", "physical", "domains", "match", "any"] })]
-        : kind && isMap(value) && section !== "blueprints" ? fields(all(), path, value) : [raw(value, change)];
+        : kind && isMap(value) && section !== "blueprints" ? fields(all(), path, value) : [whole(value, change)];
       return [named ? tip(element("small", { class: "kind" }, said), about ?? "") : "", head, ...inner, buttons(path, value)];
     },
   };

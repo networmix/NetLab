@@ -27,7 +27,7 @@ import { createCheck, keyOf, subjectOf } from "./check.js";
 import { createCompare } from "./compare.js";
 import { createFinder } from "./finder.js";
 import { chooseFiles, chosenFiles } from "./inputs.js";
-import { asking, keepEntries, takeWaiting } from "./entry.js";
+import { asking, keepEntries, takeBack, takeWaiting } from "./entry.js";
 import { createForms } from "./forms.js";
 import { pasteList } from "./list.js";
 import { createOutline } from "./outline.js";
@@ -60,16 +60,31 @@ export function createWork(host, app) {
   const page = element("div", { class: "work" }, listHost, textHost, middle, side);
   host.append(page);
 
-  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, moved = null, outdated = null, saving = null, options = standard;  // `wanted` is the object of the card under its new name, once it is drawn.
+  let shownFile = "", opening = null, valid = true, refusals = [], ready = false, row = 0, wanted = null, whole = false, second, focus = null, typing = null, late = false, drawnFor = null, held = null, back = false, changing = 0, moved = null, outdated = null, saving = null, given = 0, options = standard;  // `wanted` is the object of the card under its new name, once it is drawn.
   const state = () => app.state, readOnly = () => (draft.file ?? "").endsWith(".json");
 
-  const source = createSource(textHost, said => {
+  const source = createSource(textHost, (said, own) => {
     if (!ready) return;
+    // The page knows where its own change puts the record of the panel, and nobody knows it of another one.
+    if (!own) sayLost(giveBack());
     draft.edit(said);
     forms.close();
     check.start(150);
     app.refresh();
-  });
+  }, () => giveBack().length > 0);
+  /**
+   * Takes back everything in the panel that is not in the text, as Restore does for one field. Undo does this first, so that
+   * nothing unfinished gets to another record with an earlier text. Returns the names of the fields.
+   */
+  function giveBack() {
+    const lost = takeBack(side);
+    if (!lost.length) return lost;
+    given += 1;
+    typing = null;
+    forms.close(false);
+    return lost;
+  }
+  const sayLost = lost => { if (lost.length) app.say(text.lost(text.list(lost))); };
   /** A chosen step shows the network right after it: the number of steps that are made then, or null for all. */
   function upto() {
     const at = /^record:recipe\/(\d+)$/.exec(state().select ?? "")?.[1];
@@ -97,13 +112,14 @@ export function createWork(host, app) {
     async change(change, { renamed = null, apart = false } = {}) {
       // The change is made for the network on the page, which may be that of an earlier text.
       if (check.waiting) return text.wait;
-      const before = source.text, mine = draft.opening, from = state().select, next = new Draft(before);
+      const before = source.text, mine = draft.opening, from = state().select, turn = given, next = new Draft(before);
       let problem = change(next)?.problem;
       if (!problem) {
         changing += 1;
         app.refresh();
         try { problem = await check.refusal(next.file); } finally { changing -= 1; app.refresh(); }
       }
+      if (given !== turn) return false;  // The person has taken it back.
       if (problem) return problem;
       if (source.text !== before || draft.opening !== mine) return text.moved;
       forms.close(null);
@@ -265,7 +281,7 @@ export function createWork(host, app) {
     };
     let lost = [];
     keepFocus(side, () => { if (same) lost = keepEntries(side, draw, { ...change, moved: "gone" in change }); else draw(); });
-    if (lost.length) app.say(text.lost(text.list(lost)));
+    sayLost(lost);
     if (!check.waiting) takeWaiting(side);
     side.scrollTop = top;
     if (focus) { record.focusField(focus); focus = null; }
@@ -328,6 +344,8 @@ export function createWork(host, app) {
     const file = draft.file ?? "";
     // The steps of Undo belong to one opening of one file. A new model that was just saved has a name now, and keeps them.
     if (!ready || source.text !== draft.text || opening !== draft.opening || shownFile && shownFile !== file) {
+      // The same file was read again, and its records can stand elsewhere.
+      if (ready && shownFile === file) sayLost(giveBack());
       ready = false;
       source.open(draft.text, readOnly() ? "json" : "yaml");
       ready = true;
@@ -398,7 +416,7 @@ export function createWork(host, app) {
     actions() {
       const { answer } = seen, waits = answer ? null : unfinished() ? text.held.field : text.held.check, problem = answer ? obstacle(answer) : waits, some = answer && !answer.study && chosen(answer, options);
       return [
-        { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo"), run: source.undo },
+        { id: "undo", icon: "↶", label: text.actions.undo, disabled: !source.can("undo") && !unfinished(), run: source.undo },
         { id: "redo", icon: "↷", label: text.actions.redo, disabled: !source.can("redo"), run: source.redo },
         { id: "save", label: text.actions.save, disabled: !(draft.changed || typed()) || !kept.ready, waits: halfway() ? text.held.field : null, run: onSave },
         {

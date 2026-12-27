@@ -2507,6 +2507,11 @@ blueprints:
 
 ACTIONS_OTHER = "network: {nodes: {a: {}}}\n"
 ACTIONS_NAMES = "network: {nodes: {a: {}, b: {}}}\n"
+ACTIONS_STEPS = """network: {nodes: {a: {}, b: {}}, links: {ab: {ends: [a, b], capacity: 10}}}
+recipe:
+  - add: {demands: {alpha: {source: a, destination: b, rate: 2}}}
+  - add: {demands: {beta: {source: b, destination: a, rate: 2}}}
+"""
 
 
 def check_model_actions(
@@ -2520,6 +2525,7 @@ def check_model_actions(
         (project / "lib.yaml").write_text(ACTIONS_LIBRARY, encoding="utf-8")
         (project / "other.yaml").write_text(ACTIONS_OTHER, encoding="utf-8")
         (project / "names.yaml").write_text(ACTIONS_NAMES, encoding="utf-8")
+        (project / "steps.yaml").write_text(ACTIONS_STEPS, encoding="utf-8")
         with workspace(
             browser,
             entrypoint,
@@ -2540,6 +2546,7 @@ def check_model_actions(
         ) as page:
             page.set_viewport_size({"width": width, "height": 844})
             model_names(page, project / "names.yaml")
+            model_history(page, project / "steps.yaml")
     print("PASS actions of the model page at 1280 and 390 px", flush=True)
 
 
@@ -2608,6 +2615,43 @@ def model_names(page: Page, file: Path) -> None:
             "a:", f"{new}:"
         )
         old = new
+
+
+def model_history(page: Page, file: Path) -> None:
+    """Undo first takes back what is not finished, so that no other record gets it."""
+    page.evaluate(
+        "location.hash = '#/model?file=steps.yaml&left=none&select=record:recipe/1'"
+    )
+    value = page.locator(".side textarea")
+    marked = page.locator(".side .entry")
+    undo = page.locator("[data-action=undo]")
+    status = page.locator("footer.status")
+    expect(value).to_have_value(re.compile("beta"))
+    unfinished = value.input_value().replace("beta", "gamma") + " {"
+    value.fill(unfinished)
+    value.press("Tab")
+    expect(marked).to_have_count(1)
+    page.get_by_role("button", name="Earlier", exact=True).click()
+    expect(page).to_have_url(re.compile("recipe/0$"))
+    expect(value).to_have_value(unfinished)
+    undo.click()
+    expect(marked).to_have_count(0)
+    expect(value).to_have_value(re.compile("beta"))
+    expect(status).to_contain_text("Not saved")
+    undo.click()
+    expect(value).to_have_value(re.compile("alpha"))
+    expect(marked).to_have_count(0)
+    expect(status).not_to_contain_text("Not saved")
+    assert file.read_text(encoding="utf-8") == ACTIONS_STEPS
+
+    # A file that is read again can have other records at the same addresses.
+    value.fill(unfinished)
+    value.press("Tab")
+    expect(marked).to_have_count(1)
+    page.locator("[data-action=file]").click()
+    page.get_by_role("menuitem", name="steps.yaml", exact=True).click()
+    expect(page.get_by_text("What you typed in")).to_be_visible()
+    expect(marked).to_have_count(0)
 
 
 def model_actions(page: Page, project: Path) -> None:
