@@ -1753,6 +1753,7 @@ class Workspace:
                         beside.report,
                         beside.plan_receipts,
                         beside.unavailable,
+                        beside.running,
                     ),
                 }
             try:
@@ -1849,6 +1850,7 @@ class Workspace:
     def _screen_failure_page(self, request: dict, state: _ScreenState) -> dict:
         from netlab.views import (
             ScreenConflict,
+            ScreenReading,
             ScreenRecordConflict,
             ScreenStudy,
             study_view,
@@ -1875,6 +1877,10 @@ class Workspace:
         except ScreenRecordConflict as error:
             raise WorkspaceError(
                 str(error), code="mixed_records", status=409
+            ) from error
+        except ScreenReading as error:
+            raise WorkspaceError(
+                str(error), code="record-reading", status=409
             ) from error
         except ScreenConflict as error:
             raise WorkspaceError(str(error), code="conflict", status=409) from error

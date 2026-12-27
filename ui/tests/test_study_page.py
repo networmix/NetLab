@@ -41,7 +41,7 @@ def project(tmp_path):
 
 def ready(workspace, request):
     reply = workspace.screen_variants(request)
-    while reply["progress"]["running"]:
+    while reply["progress"]["running"] or reply.get("other_running"):
         wait_for_screen_rows(workspace, timeout=60)
         reply = workspace.screen_variants(request)
     return reply

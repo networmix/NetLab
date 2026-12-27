@@ -99,6 +99,19 @@ export function mount(host, app) {
     const query = { ...asked(state), ...target };
     const beside = files.find(one => one.name === state.versus);
     if (state.versus && !beside) app.say(text.lost);
+    async function readVariants(body) {
+      while (true) {
+        try {
+          return await visit.request("/screens/variants", body);
+        } catch (error) {
+          if (error.code !== "record-reading") throw error;
+          if (!host.querySelector(".study-reading")) {
+            host.prepend(element("p", { class: "note study-reading", role: "status" }, text.readingTab));
+          }
+          await visit(new Promise(done => { setTimeout(done, pause[0]); }));
+        }
+      }
+    }
     const before = drawn?.state.record === state.record ? null : drawn?.answer;  // The same study, before its plan stood.
     let answer = null, took = 0, waited = false;
     // The other run can take long to read, so the page shows this one first.
@@ -109,7 +122,7 @@ export function mount(host, app) {
         await visit(new Promise(done => { setTimeout(done, Math.min(Math.max(pause[0], 2 * took), pause[1])); }));
       }
       const began = performance.now();
-      answer = await visit.request("/screens/variants", query);
+      answer = await visit(readVariants(query));
       took = performance.now() - began;
       if (!behind(before, answer)) draw({ key, state, title, files, answer, waiting: Boolean(beside) });
     }
@@ -120,7 +133,7 @@ export function mount(host, app) {
       let revision = state.versus_revision;
       do {
         const began = performance.now();
-        answer = await visit.request("/screens/variants", { ...query, other: beside.id, other_revision: revision });
+        answer = await visit(readVariants({ ...query, other: beside.id, other_revision: revision }));
         if (!revision && answer.other_revision) visit.pin({ versus_revision: answer.other_revision });
         revision = answer.other_revision;
         if (revision) visit.compared = { ...beside, revision };

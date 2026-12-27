@@ -135,14 +135,51 @@ def test_tables_for_one_record_use_only_that_record_and_match_cli_csv(
         for job, cap, place in zip(jobs, (10, 20), ("west", "east"), strict=True):
             record = files[job.output.name]
             workspace.open_file({"id": record})
+            deferred = [
+                csv_request,
+                {
+                    **options,
+                    "group_by": [],
+                    "filters": [{"key": "coordinate:cap", "text": "10"}],
+                },
+                {**options, "group_by": [], "sort": [{"key": "coordinate:cap"}]},
+                {
+                    **options,
+                    "group_by": [],
+                    "pivot": "coordinate:place",
+                    "value": "loss",
+                },
+                {**options, "group_by": ["unknown"]},
+            ]
             if job is jobs[0]:
+                service = SimpleNamespace(
+                    workspace=workspace,
+                    assets={},
+                    authority=HOST,
+                    origin=ORIGIN,
+                    token=TOKEN,
+                )
                 try:
-                    cold = workspace.screen_table({**csv_request, "record": record})
-                    assert not list(DictReader(cold["csv"].splitlines()))
+                    for query in deferred:
+                        status, _, body = post(
+                            service,
+                            "/api/v1/screens/table",
+                            dumps({**query, "record": record}).encode(),
+                        )
+                        assert (status, loads(body)["error"]["code"]) == (
+                            409,
+                            "record-reading",
+                        )
                 finally:
                     release.set()
-            workspace.screen_table({**options, "record": record})
+            workspace.screen_table({"selection": {}, "record": record})
             wait_for_screen_rows(workspace, timeout=15)
+            if job is jobs[0]:
+                for query in deferred[1:-1]:
+                    assert workspace.screen_table({**query, "record": record})["rows"]
+                with pytest.raises(WorkspaceError, match="Group and pivot") as error:
+                    workspace.screen_table({**deferred[-1], "record": record})
+                assert (error.value.status, error.value.code) == (400, "invalid")
             exported = workspace.screen_table({**csv_request, "record": record})["csv"]
             table = workspace.screen_table({**options, "record": record})
             assert table["progress"] == {"ready": 1, "total": 1, "running": False}
@@ -187,7 +224,9 @@ def test_refused_record_csv_explains_the_missing_result_in_http_and_cli(
             "format": "csv",
             "include_axes": True,
         }
-        workspace.screen_table({"record": entry["id"], "table": "cases", "selection": {}})
+        workspace.screen_table(
+            {"record": entry["id"], "table": "cases", "selection": {}}
+        )
         wait_for_screen_rows(workspace, timeout=15)
         status, headers, exported = post(
             service,
@@ -253,7 +292,9 @@ def test_opening_a_new_revision_replaces_the_same_path_only(tmp_path):
         workspace.close()
 
 
-def test_reopen_record_addresses_after_opening_more_than_32_files(tmp_path, monkeypatch):
+def test_reopen_record_addresses_after_opening_more_than_32_files(
+    tmp_path, monkeypatch
+):
     _, record, run = publish_study(tmp_path)
     project = tmp_path / "project"
     project.mkdir()
@@ -758,7 +799,9 @@ def test_studies_with_different_reports_finish_in_alternating_tabs(
         try:
             for target in requests:
                 assert workspace.screen_variants(target)["progress"] == {
-                    "ready": 0, "total": 2, "running": True
+                    "ready": 0,
+                    "total": 2,
+                    "running": True,
                 }
             assert workspace._screen_rows_active == 3
         finally:
@@ -783,7 +826,8 @@ def test_eviction_drops_queued_rows_and_ignores_a_finishing_read(
 
     monkeypatch.setattr(workspace_module, "_SCREEN_READERS", 1)
     monkeypatch.setattr(
-        workspace_module, "_SCREEN_SUMMARY_BYTES",
+        workspace_module,
+        "_SCREEN_SUMMARY_BYTES",
         2 * workspace_module._SCREEN_STUDY_OVERHEAD,
     )
     # Charge just the fixed overhead here to exercise eviction independently of
@@ -1462,11 +1506,17 @@ def test_single_plan_with_a_foreign_record_keeps_its_snapshot(three_records):
             "selection": {},
             **address,
         }
-        result = workspace.screen_table(request)
-        if result["progress"]["running"]:
-            wait_for_screen_rows(workspace, timeout=30)
+        try:
             result = workspace.screen_table(request)
-        return result
+        except WorkspaceError as error:
+            if error.code != "record-reading":
+                raise
+            assert error.status == 409
+        else:
+            if not result["progress"]["running"]:
+                return result
+        wait_for_screen_rows(workspace, timeout=30)
+        return workspace.screen_table(request)
 
     with closing(open_workspace(plan)) as workspace:
         table = runs(workspace)

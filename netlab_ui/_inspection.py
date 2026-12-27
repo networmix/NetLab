@@ -581,6 +581,7 @@ def _screen(operation: str, values: tuple) -> dict:
     from netlab import RecordError
     from netlab.views import (
         ScreenConflict,
+        ScreenReading,
         ScreenRecordConflict,
         ScreenStudy,
         failure_population_view,
@@ -719,13 +720,14 @@ def _screen(operation: str, values: tuple) -> dict:
             return study_view(study, load=load, **request)
         if action == "variants":
             if (beside := request.pop("other", None)) is not None:
-                rows, expected, report, plan_receipts, unavailable = beside
+                rows, expected, report, plan_receipts, unavailable, running = beside
                 request["other"] = ScreenStudy.from_summaries(
                     rows,
                     expected=expected,
                     report=report,
                     plan_receipts=plan_receipts,
                     unavailable=unavailable,
+                    running=running,
                 )
             return variants_view(study, **request)
         missing: list[dict] = []
@@ -736,6 +738,8 @@ def _screen(operation: str, values: tuple) -> dict:
                 "csv_reasons": sorted({item["reason"] for item in missing}),
             }
         return view
+    except ScreenReading as error:
+        raise WorkspaceError(str(error), code="record-reading", status=409) from error
     except ScreenRecordConflict as error:
         raise WorkspaceError(str(error), code="mixed_records", status=409) from error
     except ScreenConflict as error:
