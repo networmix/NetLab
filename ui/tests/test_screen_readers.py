@@ -1,7 +1,9 @@
 """Warm readers reuse processes and keep failures local to one request."""
 
 from concurrent.futures import ThreadPoolExecutor
+from multiprocessing import active_children
 from pathlib import Path
+from sys import platform
 from threading import Event
 
 import pytest
@@ -15,6 +17,7 @@ def _serve(pipe, memory):
     import pickle
     from time import sleep
 
+    inspection.enter_worker(memory)
     with pipe:
         while True:
             operation, values, staging = pickle.loads(pipe.recv_bytes())
@@ -36,13 +39,15 @@ def readers(monkeypatch):
         pool.close()
 
 
-def ask(readers, tmp_path, operation="plan", *, seconds=10, closing=lambda: False):
+def ask(
+    readers, tmp_path, operation="plan", *, seconds=10, memory=inspection.PROCESS_MEMORY
+):
     return readers.exchange(
         operation,
         (tmp_path / "entered",),
         str(tmp_path),
-        closing=closing,
-        memory=inspection.PROCESS_MEMORY,
+        closing=lambda: False,
+        memory=memory,
         seconds=seconds,
     )["value"]["pid"]
 
@@ -91,7 +96,22 @@ def test_memory_failure_discards_the_process(readers, tmp_path, monkeypatch):
     assert ask(readers, tmp_path) != pid
 
 
-def test_stop_reaps_active_and_idle_workers(readers, tmp_path, monkeypatch):
+@pytest.mark.skipif(platform != "darwin", reason="macOS samples resident memory")
+def test_real_resident_limit_reaps_a_reader(readers, tmp_path):
+    with pytest.raises(WorkspaceError) as error:
+        ask(readers, tmp_path, memory=1024**2)
+    assert error.value.code == "too_large"
+    assert ask(readers, tmp_path) in {child.pid for child in active_children()}
+
+
+def test_stop_reaps_idle_worker(readers, tmp_path):
+    pid = ask(readers, tmp_path)
+    assert pid in {child.pid for child in active_children()}
+    readers.close()
+    assert pid not in {child.pid for child in active_children()}
+
+
+def test_stop_reaps_active_worker(readers, tmp_path, monkeypatch):
     entered = Event()
     receive = inspection._receive_reply
 
