@@ -588,7 +588,8 @@ def test_the_worst_case_is_the_first_least_share(groups):
     )
     # Each study's line names the same case and group, by the case's position
     # in the whole answer.
-    assert verdicts(groups, "groups") == [
+    judged = [line for line in verdicts(groups, "groups") if " cases (worst: " in line]
+    assert judged == [
         "under cle-once during upgrade of cle: violated in 2 of 2 cases "
         "(worst: case 0, no failure; 50 of 100 Gb/s for gold within 10 ms)",
         "under pit-once during upgrade of cle: violated in 2 of 2 cases (worst: "
@@ -1145,6 +1146,8 @@ def test_verdict_line_names_the_worst_delay_case(record):
     assert verdicts(record, "two_sets") == [
         "under cle-once: violated in 1 of 2 cases (worst: case 1, "
         "physical NYC-CLE down; 40 of 80 Gb/s within 10 ms)",
+        "under cle-once: traffic lost with chance 0%",
+        "under cle-once: max_delay 10 ms broken with chance 100%",
         "under pit-once: held in 2 of 2 cases (worst: case 2, no failure; "
         "80 of 80 Gb/s within 10 ms)",
     ]

@@ -304,8 +304,8 @@ def _draw_losses(
     view = losses_view(losses, report.get("bw_levels") or (_LEVEL,))
     rows = [row for name in ("classes", "limits") for row in view[name]]
     if losses.basis == "cases":
-        # That line also says it all if one case has the whole chance or none loses.
-        several = sum(case.weight > 0 for case in study.judged_cases) > 1
+        # That line also says it all if there is one case or none loses.
+        several = len(study.judged_cases) > 1
         rates = [losses.classes[0].loss_probability, losses.violation_rate]
         if not several or not any(rate is not None and rate.share for rate in rates):
             return view, []

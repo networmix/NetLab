@@ -108,9 +108,12 @@ def test_several_failure_studies_are_each_named():
     run = netlab.run(nm.read_model(MODELS / "delay_bound.yaml"), names="two_sets")
     studies = _question(summary_view(run), "two_sets")["studies"]
     assert [study["name"] for study in studies] == ["cle-once", "pit-once"]
-    first, second = answer_text(run, "two_sets")
-    assert first.startswith("under cle-once: ")
-    assert second.startswith("under pit-once: ")
+    first, *_, last = lines = answer_text(run, "two_sets")
+    assert first.startswith("under cle-once: violated")
+    assert last.startswith("under pit-once: held")
+    assert all(
+        line.startswith(("under cle-once: ", "under pit-once: ")) for line in lines
+    )
 
 
 def test_a_number_that_the_answer_lacks_is_not_shown():

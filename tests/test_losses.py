@@ -309,6 +309,40 @@ def test_listed_failures_count_by_their_chances(tmp_path):
     ]
 
 
+def test_the_chance_of_one_listed_failure_is_printed(tmp_path):
+    # The only failure has the whole weight, and the verdict counts the healthy
+    # network beside it.
+    document = {
+        "units": {"resolution": 1, "rate": "Gb/s"},
+        "network": {
+            "nodes": {"A": {}, "T": {}},
+            "links": {
+                name: {"ends": ["A", "T"], "capacity": 10} for name in ("a", "b")
+            },
+        },
+        "domains": {
+            "wan": {
+                "nodes": "**",
+                "forwarding": {"routing": "centralized_te", "admission": "controlled"},
+            }
+        },
+        "failures": {"f": {"links": "a", "any": 1}},
+        "demands": {"d": {"source": "A", "destination": "T", "rate": 20}},
+        "questions": {
+            "q": {
+                "type": "placement",
+                "demands": "**",
+                "failures": "f",
+                "max_loss_ratio": 0.15,
+            }
+        },
+    }
+    lines = summary_text(summary_view(_saved(document, tmp_path)))
+    assert "violated in 1 of 2 cases" in lines
+    assert "traffic lost with chance 100%, 50.0% of the offered volume" in lines
+    assert "max_loss_ratio 15% broken with chance 100%" in lines
+
+
 @pytest.mark.parametrize(
     ("options", "message"),
     [

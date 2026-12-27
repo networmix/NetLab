@@ -580,6 +580,8 @@ def test_run_prints_verdict_lines_and_keeps_exit_codes(tmp_path, capsys):
         "                 traffic lost in 68.8% of draws, 30.0% of the offered volume",
         "                 max_loss 0 Gb/s broken in 68.8% of draws",
         "  under_cut      violated in 1 of 2 cases",
+        "                 traffic lost with chance 100%, 30.0% of the offered volume",
+        "                 max_loss 0 Gb/s broken with chance 100%",
         "  under_m3       held in 2 of 2 cases",
         f"  {tmp_path / 'failover.run.json'}",
     ]
