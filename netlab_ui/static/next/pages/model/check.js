@@ -21,9 +21,10 @@ const blank = text => !text.replace(/^\s*#.*$/gm, "").trim();
  * { issues, read } for a text that NetLab refuses, with the versions of the files that it was read with, and the question. `onWait` is called when a question begins or ends,
  * and `onStale` when one of those files has another version now. The other runs of a study are built one after another, and
  * so is the whole of a recipe that stops after a step. `onRow(row, issue)` tells of each, with null for a good one. The server stops
- * such a build when anything else is asked, and then it is asked for again. `saving()` is the save that is under way, or null.
+ * such a build when anything else is asked, and then it is asked for again. `onMissingRow()` selects the first
+ * row after a refused drawing address. `saving()` is the save that is under way, or null.
  */
-export function createCheck(request, question, { onAnswer, onWait, onRow, onStale, saving = () => null }) {
+export function createCheck(request, question, { onAnswer, onWait, onRow, onStale, onMissingRow, saving = () => null }) {
   let round = 0, read = null, wanted = null, answered = null, timer = null, busy = false;
 
   /**
@@ -45,7 +46,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       return { read, answer: await request(path, { text, ...id ? { id, revision } : {}, row, ...upto == null ? {} : { upto }, ...read }) };
     } catch (error) {
       // Without an answer about the text itself, the next look at the page asks again.
-      return error.issues?.length ? { read, issues: error.issues } : { read, issues: [{ message: error.message, places: [] }], lost: true, stopped: error.code === "cancelled" };
+      return error.issues?.length ? { read, issues: error.issues } : { read, issues: [{ message: error.message, places: [] }], lost: true, stopped: error.code === "cancelled", missingRow: error.code === "row_not_found" };
     }
   }
 
@@ -77,6 +78,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow, onStal
       wanted = null;
       // The person may have opened another file, and then nobody asks about this one any more.
       if (asked.key !== keyOf(question())) continue;
+      if (said.missingRow && asked.question.row !== 0) { onMissingRow(); continue; }
       if (!said.lost) { answered = asked.key; read = said.read; }
       onAnswer(said, asked.question);
       last = { question: asked.question, rows: said.answer?.rows?.length ?? 0, whole: Boolean(said.answer) && asked.question.upto != null, shown: said.answer?.row ?? asked.question.row };

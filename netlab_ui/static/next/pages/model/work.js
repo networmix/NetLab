@@ -172,6 +172,7 @@ export function createWork(host, app) {
     saving: () => saving,
     onStale() { drawingKey = null; ways.forget(); forms.close(); seen.drop(); },
     onWait: () => app.refresh(),
+    onMissingRow() { held = null; app.move({ row: null }, { replace: true }); },
     onRow(at, issue) { built.set(at, issue); if (issue && !desk.partial) paint(); else app.refresh(); },
     onAnswer({ answer, issues: said, read }, asked) {
       valid = !said;

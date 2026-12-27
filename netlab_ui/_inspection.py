@@ -193,16 +193,13 @@ def _draft(
     *,
     build_timeout: int | None = 10,
     upto: int | None = None,
-    fallback: bool = False,
 ) -> tuple[Any, dict]:
     """Build one row of a file and list the rows it declares."""
     rows, prepared = study_rows(job, inputs, text)
     if rows is None:
         row = 0
     elif row >= len(rows):
-        if not fallback:
-            raise WorkspaceError("The study has no such row.")
-        row = 0
+        raise WorkspaceError("The study has no such row.", code="row_not_found")
     netlab = import_module("netlab")
     model = netlab.preview(
         job if rows is None else rows[row],
@@ -214,7 +211,6 @@ def _draft(
     )
     declared = prepared["rows"]
     return model, {
-        **({"row": row} if fallback else {}),
         "rows": [
             {key: row[key] for key in ("name", "label", "coordinates")}
             for row in declared
@@ -402,7 +398,6 @@ def _render(operation: str, values: tuple) -> dict:
             row,
             build_timeout=options.pop("build_timeout"),
             upto=options.pop("upto", None),
-            fallback=operation == "drawing",
         )
         if operation == "validate":
             return {"study": _declares_study(text, job.model.name)}
@@ -410,7 +405,11 @@ def _render(operation: str, values: tuple) -> dict:
             from ._drawing import drawing
 
             files = [str(path) for path in (job.model, *job.libraries)]
-            return {**drawing(model, _source_names(model, files)), **rows}
+            return {
+                **drawing(model, _source_names(model, files)),
+                **rows,
+                "row": row if rows["rows"] is not None else 0,
+            }
         if operation == "preview":
             declared = rows["rows"]
             shown = None if declared is None else declared[row]["name"]

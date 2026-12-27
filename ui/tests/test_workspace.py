@@ -1172,9 +1172,11 @@ def test_a_drawing_lists_the_rows_with_their_coordinates(tmp_path):
             {"c": 2, "design": "large"},
         ]
         assert view["row"] == 3
-        edited = workspace.preview_drawing(
-            {"text": text.replace("[1, 2]", "[1]"), "row": 3}
-        )
+        shorter = text.replace("[1, 2]", "[1]")
+        with pytest.raises(WorkspaceError, match="no such row") as missing:
+            workspace.preview_drawing({"text": shorter, "row": 3})
+        assert missing.value.code == "row_not_found"
+        edited = workspace.preview_drawing({"text": shorter, "row": 0})
         assert edited["row"] == 0
         assert len(edited["rows"]) == 2
         with pytest.raises(WorkspaceError, match="no such row"):
