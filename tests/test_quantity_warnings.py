@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from netlab_model import read_model
 
 from netlab import read_run, warnings
@@ -18,9 +19,17 @@ demands: {flow: {source: A, destination: B, rate: 6, scale: 2}}
 """
 
 
-def test_model_check_run_and_preview_warn_with_same_values(tmp_path: Path, capsys):
+@pytest.mark.parametrize("with_question", [False, True])
+def test_model_check_run_and_preview_warn_with_same_values(
+    tmp_path: Path, capsys, with_question
+):
     source = tmp_path / "network.yaml"
-    source.write_text(_MODEL)
+    text = _MODEL
+    if with_question:
+        text += """domains: {transport: {nodes: '**', forwarding: {routing: shortest_paths}}}
+questions: {busy: {type: placement, demands: flow}}
+"""
+    source.write_text(text)
     observed = list(warnings(read_model(source)))
     assert [
         (row["code"], row["amount"], row["limit"], row["unit"]) for row in observed
@@ -29,6 +38,13 @@ def test_model_check_run_and_preview_warn_with_same_values(tmp_path: Path, capsy
         ("traffic-exceeds-links", "12", "10", "Mb/s"),
         ("platform-too-small", "100", "99", "Mb/s"),
     ]
+    traffic = observed[1]
+    if with_question:
+        assert traffic["question"] == "busy"
+        assert "question 'busy'" in traffic["message"]
+    else:
+        assert "question" not in traffic
+        assert "all demands are sent together" in traffic["message"]
     main(["check", str(source), "--json"])
     assert json.loads(capsys.readouterr().out)["data"]["warnings"] == observed
 

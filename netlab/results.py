@@ -266,16 +266,17 @@ def _warning_records(
     for warning in (*model.warnings, *platform_warnings(model)):
         warning = replace(warning, place=locate(warning.place))
         if isinstance(warning, QuantityWarning):
-            records.append(
-                {
-                    "code": warning.code,
-                    "place": _issue_place(warning.place, warning.code),
-                    "record": warning.record,
-                    "amount": number_text(warning.amount),
-                    "limit": number_text(warning.limit),
-                    "unit": warning.unit,
-                }
-            )
+            row = {
+                "code": warning.code,
+                "place": _issue_place(warning.place, warning.code),
+                "record": warning.record,
+                "amount": number_text(warning.amount),
+                "limit": number_text(warning.limit),
+                "unit": warning.unit,
+            }
+            if warning.question is not None:
+                row["question"] = warning.question
+            records.append(row)
             continue
         records.append(
             {
@@ -326,6 +327,7 @@ def _warning_message(record: _Data) -> str:
                 Fraction(record["amount"]),
                 Fraction(record["limit"]),
                 record["unit"],
+                question=record.get("question"),
             )
         )
     ends = tuple(

@@ -399,7 +399,9 @@ returns as usual.
 `netlab.warnings(model)` gives the warnings shown by `netlab check`,
 `netlab run` and the model preview. A saved run exposes them as
 `run.warnings`. Quantity warnings include exact `amount` and `limit`
-strings, the `unit` and the source `place`. For `platform-too-small`,
+strings, the `unit` and the source `place`. A `traffic-exceeds-links`
+warning includes `question` when a declared question selects the demands.
+For `platform-too-small`,
 NetLab reads a platform's TopoGen `attrs.capacity` in the effective model
 rate unit and compares the installed capacity to the sum of attached wire
 capacities, taking the larger direction of each wire.

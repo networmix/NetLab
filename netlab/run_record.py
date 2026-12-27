@@ -933,7 +933,14 @@ def _readable_warning(warning: object) -> bool:
         "power-max-below-power",
         "platform-too-small",
     ):
-        if warning.keys() != {"code", "place", "record", "amount", "limit", "unit"}:
+        fields = {"code", "place", "record", "amount", "limit", "unit"}
+        if "question" in warning:
+            if warning["code"] != "traffic-exceeds-links" or not _input_name(
+                warning["question"]
+            ):
+                return False
+            fields.add("question")
+        if warning.keys() != fields:
             return False
         if not _input_name(warning["unit"]) or not all(
             isinstance(warning[key], str)
