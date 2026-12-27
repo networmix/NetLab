@@ -1,6 +1,18 @@
 // Gives a record another name everywhere in a model, where the file means this record and not only its letters.
 import { base, readNames, uses } from "./names.js";
+import { tupleKey } from "../identity.js";
 import { written } from "./yaml.js";
+
+/** Address changes for the nodes that come from one renamed record, optionally in just one blueprint copy. */
+export function nodeRenames({ nodes, holders }, path, name, copy = null) {
+  const record = tupleKey(path), renamed = new Map();
+  for (const node of [...nodes, ...holders]) {
+    if (!node.path || tupleKey(node.path) !== record || copy && !node.id.startsWith(`${copy}/`)) continue;
+    const at = node.id.lastIndexOf("/") + 1, leaf = node.id.slice(at);
+    renamed.set(node.id, node.id.slice(0, at) + name + leaf.slice(base(leaf).length));
+  }
+  return renamed;
+}
 
 /**
  * Renames the record at `path` of the model: ["network", "nodes", "A"], ["questions", "lost"], or one that a

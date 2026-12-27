@@ -52,7 +52,23 @@ const amountText = amount => amount.toLocaleString("en-US", { maximumSignificant
 const zeroCapacity = { exact: "0/1", approx: 0 };
 const capacityValue = amount => amount.approx === null ? amount.exact.replace(/\/1$/, "") : amountText(amount.approx);
 
-function wireCapacities(wires) {
+function renamedWire(wire, nodes) {
+  // A holder is also part of the address of every wire and node inside it.
+  const address = value => {
+    for (let at = value; at; at = at.slice(0, Math.max(at.lastIndexOf("/"), 0))) {
+      if (nodes.has(at)) return nodes.get(at) + value.slice(at.length);
+    }
+    return value;
+  };
+  const [link, from, to] = wire, parent = link.lastIndexOf("/");
+  return [parent < 0 ? link : address(link.slice(0, parent)) + link.slice(parent), address(from), address(to)];
+}
+
+function wireCapacities(wires, renamed) {
+  if (renamed?.size) wires = wires.map(({ identity, directions }) => ({
+    identity: renamedWire(identity, renamed),
+    directions: directions.map(one => ({ ...one, identity: renamedWire(one.identity, renamed) })),
+  }));
   return new Map(wires.map(({ identity: [link, a, b], directions }) => [
     wireKey([link, ...[a, b].sort()]), a <= b ? directions : [...directions].reverse(),
   ]));
@@ -402,7 +418,7 @@ export function createWork(host, app) {
       if (problem) return problem;
       if (source.text !== before || draft.opening !== mine) return text.moved;
       forms.close(null);
-      wanted = renamed && { from, path: renamed };
+      wanted = renamed && { from, path: renamed, nodes: result?.nodes, before, after: next.file };
       commit(next, apart || renamed !== null);
       if (deleted !== null && next.changes) sayDeletion(deleted, from, result?.affected);
       return null;
@@ -525,9 +541,11 @@ export function createWork(host, app) {
         held = answer.rows ? { row: next, coordinates: answer.rows[next].coordinates } : null;
         const scope = JSON.stringify([asked.opening, asked.upto, held?.coordinates ?? null, asked.chosen]);
         const unit = desk.view.units.rate, { totals } = answer;
-        const current = { scope, text: asked.text, totals, unit, capacities: wireCapacities(answer.wires), omitted: answer.omitted.wires };
+        const current = { scope, text: asked.text, totals, unit, wires: answer.wires, capacities: wireCapacities(answer.wires), omitted: answer.omitted.wires };
         if (reading?.scope === scope) {
-          const capacity = capacityChanges(reading, current);
+          const names = wanted && wanted.before === reading.text && wanted.after === asked.text ? wanted.nodes : null;
+          const previous = names?.size ? { ...reading, capacities: wireCapacities(reading.wires, names) } : reading;
+          const capacity = capacityChanges(previous, current);
           if (reading.text !== asked.text) {
             changes = Object.entries(totals).flatMap(([name, value]) => {
               if (name === "capacity") return capacity;
