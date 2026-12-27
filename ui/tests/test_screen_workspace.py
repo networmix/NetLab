@@ -1384,10 +1384,13 @@ def test_summary_cache_reuses_only_the_checked_publication(tmp_path, monkeypatch
         (entry,) = folder.iterdir()
         assert not sidecar.exists() and len(reads) == 1
         assert summary() == cold and len(reads) == 1
-        # `netlab screens` takes the summary that the workspace has stored.
+        # The CLI reads the shared summary on disk. Workspace packs its copy.
+        assert cold["_packed_questions"] and not cold["question_facts"]
+        unpacked = _inspection._unpack_screen_questions(cold, compare=True)
+        del unpacked["_packed_questions"]
         with monkeypatch.context() as command:
             command.setattr("netlab.run_record._decode_record", None)
-            assert list(_screen_cache.record_summaries([record], {})) == [cold]
+            assert list(_screen_cache.record_summaries([record], {})) == [unpacked]
         original_entry = entry.read_bytes()
         header, payload = original_entry.split(b"\n", 1)
         changed = loads(payload)
