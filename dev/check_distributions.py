@@ -85,7 +85,15 @@ def check_archives(wheel: Path, sdist: Path) -> None:
         (metadata,) = (
             name for name in wheel_members if name.endswith(".dist-info/METADATA")
         )
-        license_prefix = metadata.removesuffix("METADATA") + "licenses/"
+        metadata_prefix = metadata.removesuffix("METADATA")
+        package_prefixes = ("netlab/", "netlab_ui/")
+        extra = sorted(
+            name
+            for name in wheel_members
+            if not name.startswith((*package_prefixes, metadata_prefix))
+        )
+        assert not extra, f"{wheel}: unexpected files {extra}"
+        license_prefix = metadata_prefix + "licenses/"
         assert {
             name.removeprefix(license_prefix)
             for name in wheel_members
@@ -93,9 +101,7 @@ def check_archives(wheel: Path, sdist: Path) -> None:
         } == set(LICENSES)
 
         for name in wheel_members:
-            if name.startswith(
-                ("netlab_ui/static/", "netlab_ui/examples/", license_prefix)
-            ):
+            if name.startswith((*package_prefixes, license_prefix)):
                 relative = name.removeprefix(license_prefix)
                 expected_bytes = (CHECKOUT / relative).read_bytes()
                 assert binary.read(name) == expected_bytes, (wheel, name)

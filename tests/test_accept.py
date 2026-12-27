@@ -207,6 +207,7 @@ def test_verdict_names_the_checked_sources_and_failures(
     assert "2 uncommitted paths ignored" in output
     assert "each-test-once" in output
     assert f"Local checks on {accept.os.uname().sysname}" in output
+    assert "Unchecked here are the GitHub Actions runs on Linux and macOS." in output
     for stage in ("node", "browser"):
         assert [
             line.split()[0] for line in output.splitlines() if stage in line.split()

@@ -433,7 +433,10 @@ def main() -> int:
             print(
                 f"{label:7} {name:16} {row.status:8} {row.seconds:8.2f}  {note}".rstrip()
             )
-    print(f"Local checks on {os.uname().sysname}. CI runs separately.")
+    print(
+        f"Local checks on {os.uname().sysname}. "
+        "Unchecked here are the GitHub Actions runs on Linux and macOS."
+    )
     if interrupted:
         failures.insert(0, "interrupted")
     failures = failures or unrun

@@ -57,6 +57,23 @@ install_built() {
   "$python" -m pip check
 }
 
+# Discover Node tests and account for every other file in the UI test tree.
+ui_node_tests() {
+  find ui/tests -name __pycache__ -prune -o \( -type f -o -type l \) \
+     ! -name '.DS_Store' -print0 | while IFS= read -r -d '' path; do
+    case "$path" in
+      */test_*.mjs|*.test.mjs) printf '%s\0' "$path" ;;
+      */test_*.py|*_test.py|*/conftest.py|ui/tests/browser_smoke.py) ;;
+      ui/tests/pages/network_view.py|ui/tests/pages/study_view.py) ;;
+      ui/tests/pages/dialog.mjs|ui/tests/pages/document.mjs|\
+      ui/tests/pages/netlab.mjs|ui/tests/pages/only.mjs) ;;
+      ui/tests/pages/models/entangled.yaml|ui/tests/pages/models/fibre.yaml|\
+      ui/tests/pages/models/sites.yaml) ;;
+      *) echo "No installed test stage for $path" >&2; return 1 ;;
+    esac
+  done
+}
+
 tests_python="${NETLAB_TEST_VENV:-$work/netlab-tests}"
 case "$tests_python" in /*) ;; *) tests_python="$checkout/$tests_python" ;; esac
 tests_python="$tests_python/bin/python"
@@ -64,6 +81,7 @@ wheel=("$packages/dist"/netlab-*.whl)
 
 case "$2" in
   packages|local-packages)
+    ui_node_tests > /dev/null
     rm -rf "$packages"
     new_environment "$work/netlab-build"
     python="$work/netlab-build/bin/python"
@@ -169,8 +187,20 @@ PY
     mkdir ui
     cp -R "$checkout/ui/tests" ui/tests
     ln -s "$installed/netlab_ui" netlab_ui
-    NETLAB_PYTHON="$python" node --test --test-reporter=tap ui/tests/*.mjs ui/tests/pages/*.test.mjs |
-      tee node.tap
+    ui_node_tests > node-files
+    files=()
+    while IFS= read -r -d '' path; do
+      files+=("$path")
+    done < node-files
+    test -s node-files || { echo "No UI Node test files found" >&2; exit 1; }
+    NETLAB_PYTHON="$python" node --test --test-reporter=tap "${files[@]}" | tee node.tap
+    for path in "${files[@]}"; do
+      # Node reports the file as a passing subtest if it registers no tests.
+      if grep -Fqx "# Subtest: $path" node.tap; then
+        echo "No tests ran in $path" >&2
+        exit 1
+      fi
+    done
     grep -Eq '^# tests [1-9][0-9]*$' node.tap
     grep -qx '# skipped 0' node.tap
     grep -qx '# todo 0' node.tap
