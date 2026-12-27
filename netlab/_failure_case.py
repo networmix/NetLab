@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from ._case_time import static_case
 from ._failure_list import (
+    STRETCH_SHARE,
     Failure,
     FailureList,
     Followed,
@@ -623,6 +624,7 @@ class Failures:
             "stretch": None
             if longest is None
             else {
+                "share": STRETCH_SHARE,
                 "most": _number(cast(Fraction, longest.stretch)),
                 "case": longest.position,
                 "causes": named["causes"][longest.position],
@@ -706,6 +708,7 @@ class Failures:
             "study": listed.study,
             "kind": named["kind"],
             "units": {"rate": listed.rate_unit, "time": listed.time_unit},
+            "stretch_share": STRETCH_SHARE,
             "healthy": None
             if listed.healthy is None
             else self._row(listed.healthy, named),

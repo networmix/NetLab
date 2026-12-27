@@ -76,7 +76,7 @@ export function mount(host, app) {
       ...convergence ? [metric("convergence", settled(convergence, units.time), { below: convergence.unfinished ? text.unfinished(convergence.unfinished) : null })] : [],
       ...base > 0 ? [metric("loss_healthy", percent(base))] : [],
       ...fullest?.share != null ? [metric("utilization", text.upTo(percent(fullest.share)), { below: text.between(fullest.from, fullest.to) })] : [],
-      ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, failureName(stretch.causes)) : null })] : [],
+      ...stretch ? [metric("case_stretch", stretch.most > 1 ? text.upTo(text.times(stretch.most)) : text.times(stretch.most), { share: stretch.share, below: stretch.most > 1 ? element("a", { href: opens(list, stretch) }, failureName(stretch.causes)) : null })] : [],
       ...excused > 0 ? [metric("excused", text.upTo(amount(excused, units.rate)))] : []);
   }
 

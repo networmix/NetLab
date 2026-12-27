@@ -4,14 +4,16 @@ A case is the network with some elements down, or with none.
 - Before failure, During convergence and After convergence are parts of one time axis. An answer without time has no middle part.
 - Drag the marker on the time axis, or press the left and right arrow keys on it. It stops where a route or a loss changes.
 - Below the axis, each row is a FIB update that ended a loss, with the steps that led to it. A click shows the path that it repaired.
+- Events lists all events of the run. A click on a time shows the network at it.
+- Not recorded means that the run did not keep this part. Not simulated means that no run over time has this failure.
 - The arrows beside the title go to the next failure in the order of the list.
 
 # Parts of a case {case_parts}
-- Loss: the links and nodes at which traffic is lost at this time, the reason, and the demands that lose it.
-- Demands: when each demand had a working route again. What a full link drops does not count.
+- Loss: the links and nodes at which traffic is lost at this time, the reason, and the demands that lose it beside what they receive without failures.
+- Demands: when each demand had a working route again. What a full link drops does not count and is shown as Congestion only.
 - Path: the way of one demand at this time and each change of it. In a loop each path is split by the same weights as all other traffic.
-- Nodes: what each node receives. A click on a node opens its forwarding table at this time.
-- Links: the load of each link in both directions.
+- Nodes: what each node receives. A click on a node opens its forwarding table at this time and the load of its links.
+- Links: what failed, and the load of each link in both directions.
 ## Reasons of loss
 - Blackhole: a router still sends traffic to an element that is down.
 - Micro-loop: routers with old and new routes send traffic to each other.

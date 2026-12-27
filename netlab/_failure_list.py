@@ -27,6 +27,10 @@ _WHOLE: Mapping[str, Any] = {
 }
 
 
+STRETCH_SHARE = 0.99
+"""The share of delivered traffic whose path stretch a row states."""
+
+
 class Loss(NamedTuple):
     """The traffic of the whole network at once, without that of failed nodes."""
 
@@ -320,9 +324,7 @@ def gather(run: Run) -> list[FailureList]:
     for listed in timed:
         # Of several studies with these failures, the one with the same name comes first.
         order = sorted(static, key=lambda one: one[0].name != listed.name)
-        joined = any(
-            _join(one, removed, listed) for one, removed in order
-        )
+        joined = any(_join(one, removed, listed) for one, removed in order)
         if not joined:
             apart.append(listed)
     return [*(one for one, _ in static), *apart]

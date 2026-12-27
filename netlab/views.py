@@ -2315,14 +2315,19 @@ class RunExplorer:
 
         ``lists`` names the lists: one for each study of a ``placement`` or
         ``loss_over_time`` question. A run over time joins the case of a placement
-        that takes the same elements down for the same traffic, and has no list of
-        its own then. ``list`` is that of ``question`` and ``study``, or the first.
+        that takes the same elements down for the same traffic. If all runs of a
+        question join a list, ``time_questions`` of the list names the question.
+        ``list`` is that of ``question`` and ``study``, or the first.
         Its ``rows`` start with the greatest loss after convergence, ``after``.
         ``during`` is the greatest loss at any moment before. ``query`` keeps the
         rows with all its words in the names of the failed elements, ``found`` counts
         them, and ``rest`` is the greatest loss of those past ``limit``. Without any
         loss, the rows start with the fullest link instead. With ``several_events``
-        the rows of a list are runs with a history of events.
+        the rows of a list are runs with a history of events. ``loss_recorded`` is
+        ``None`` for a failure that no run over time simulated and ``False`` for one
+        whose run kept no delivery. ``during`` is ``None`` then, and also if traffic
+        lost its routes at no moment. ``stretch`` is the 99th percentile of the path
+        stretch of a case.
         """
         return self._failure_reader().results(
             question=question, study=study, query=query, limit=limit
@@ -2345,7 +2350,9 @@ class RunExplorer:
         interval, the ``instants`` at which a rate, a route or an element changed,
         when each demand had its route again, and the FIB updates that ended losses
         with the steps before them. Of a run with several events it is the
-        convergence period that contains ``at``. ``failure_group`` is the key of a
+        convergence period that contains ``at``, ``history`` has all events of the
+        run, and ``static`` names the case of a placement with the same elements
+        down. What the run did not record is ``None``. ``failure_group`` is the key of a
         group of alike failures, as in a row of the table of demands. ``group`` then
         names its nodes and wires.
         """
@@ -2376,6 +2383,10 @@ class RunExplorer:
         each node receives, the demands that lose traffic and the ``places`` where
         it is lost. ``loads`` solves a static case again if they are not recorded.
         ``leaf`` adds the path of a demand with its changes, and ``node`` its FIB.
+        ``demands`` has at most ``limit`` rows, those with all the words of
+        ``query`` in the name or the ends of the demand. ``healthy`` of a row is
+        what the demand receives without failures. ``demands`` and ``nodes`` are
+        ``None`` if the run did not record them.
         """
         return self._failure_reader().moment(
             question,

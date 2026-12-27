@@ -744,7 +744,9 @@ assert "blackhole" in [way["outcome"] for way in view["path"]["ways"]]
 `at` is `before`, `after` or an exact time of the run such as `1/3`. A static case has
 only the first two. Of a run with several events, the time chooses the event, from its
 start until the next one begins. Paths and FIBs need `recovery`, and the places where
-traffic is lost need `loads`. Without `time_outputs` these parts are `None`. A path of a
+traffic is lost need `loads`. What was not recorded is `None`, and never taken from
+another answer: without `delivery`, `row["during"]` and `view["demands"]` are `None` and
+`row["loss_recorded"]` is `False`. It is `None` if nobody simulated the failure. A path of a
 demand is known only over time.
 
 ### Read a case

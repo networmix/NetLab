@@ -107,7 +107,7 @@ export function mount(host, app) {
   function figures() {
     const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, settled, fullest, stretch, loss_recorded: recorded } = row;
     // The placement answers for the network after convergence, whatever time is shown.
-    const placed = [full(fullest, course), stretch ? metric("case_stretch", text.times(stretch), course ? { below: text.when.after } : {}) : ""];
+    const placed = [full(fullest, course), stretch ? metric("case_stretch", text.times(stretch), { share: known.failure.stretch_share, below: course ? text.when.after : null }) : ""];
     if (whole) return element("div", { class: "figures" }, metric("loss_healthy", after ? percent(after.share) : text.notRecorded), ...placed);
     return element("div", { class: "figures" }, metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
       metric("loss_before", during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded),

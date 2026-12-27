@@ -1,5 +1,6 @@
 """The list of failures, one failure over time and the network at one moment."""
 
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -397,3 +398,82 @@ def test_a_run_with_several_events_lists_them_and_its_static_case(tmp_path):
     assert case["row"]["causes"][0]["ends"] == ["B", "D"]
     assert static["after"]["share"] == case["row"]["after"]["share"] == 0.25
     assert explorer.failure("events", run=run, at="30")["time"]["static"] is None
+
+
+def _walk(explorer, question=None):
+    """Compare each number of a list with those of the pages behind it."""
+    seen = 0
+    for one in explorer.failures()["lists"]:
+        if question not in (None, one["question"]):
+            continue
+        where = (one["question"], one["study"])
+        rows = explorer.failures(question=where[0], study=where[1])["list"]["rows"]
+        for row in rows:
+            address = {name: row[name] for name in ("case", "run") if name in row}
+            case = explorer.failure(*where, **address)
+            assert {
+                name: case["row"][name] for name in ("after", "during", "settled")
+            } == {name: row[name] for name in ("after", "during", "settled")}
+            course = (case["time"] or {}).get("course") or []
+            for step in course:
+                middle = str(Fraction((step["start"] + step["end"]) / 2))
+                view = explorer.failure_moment(*where, **address, at=middle)
+                lost = sum(step["loss"].values())
+                assert _lost(view) == pytest.approx([lost] * 3)
+                seen += 1
+            if course and row["during"]:
+                worst = max(
+                    sum(step["loss"].values()) / step["offered"]
+                    for step in course
+                    if step["start"] < row["settled"]
+                )
+                assert row["during"]["share"] == pytest.approx(worst)
+            if row["after"] and row["loss_recorded"] is not False:
+                after = explorer.failure_moment(*where, **address, at="after")
+                assert _lost(after)[0] == pytest.approx(row["after"]["lost"])
+                seen += 1
+    return seen
+
+
+def _lost(view):
+    """Return the loss by demand, by the node that it ends at, and by place."""
+    return [
+        sum(row["offered"] - row["delivered"] for row in view["demands"]["rows"]),
+        sum(row["offered"] - row["delivered"] for row in view["nodes"]),
+        sum(row["lost"] for row in view["places"] or ()),
+    ]
+
+
+def test_every_total_is_the_sum_of_its_rows_and_a_row_agrees_with_its_page(
+    tmp_path, small
+):
+    assert _walk(small) > 8
+    model = yaml.safe_load(_MODEL)
+    model["demands"]["back"] = {"source": "D", "destination": "A", "rate": 3}
+    model["failures"]["pairs"] = {"links": "**", "any": 2}
+    for question in ("static", "timed"):
+        model["questions"][question] |= {"demands": ["big", "back"]}
+        model["questions"][question]["failures"] = "pairs"
+    assert _walk(_publish(tmp_path, model, **_ALL)) > 12
+
+
+def test_questions_about_other_failures_share_one_list(tmp_path):
+    model = yaml.safe_load(_MODEL)
+    model["failures"] |= {
+        "first": {"links": "ab", "any": 1},
+        "second": {"links": "bd", "any": 1},
+        "either": {"links": ["ab", "bd"], "any": 1},
+    }
+    timed = model["questions"].pop("timed")
+    for name in ("first", "second"):
+        model["questions"][name] = timed | {"failures": name}
+    model["questions"]["static"]["failures"] = "either"
+    explorer = _publish(tmp_path, model, **_ALL)
+    (one,) = explorer.failures()["lists"]
+    assert one["time_questions"] == ["first", "second"]
+    rows = explorer.failures()["list"]["rows"]
+    assert [row["during"]["share"] for row in rows] == [1, 1]
+    # An address with the run of either question opens the same failure.
+    opened = explorer.failure("second", run=1)["row"]
+    assert opened["causes"][0]["ends"] == ["B", "D"]
+    assert opened["case"] in [row["case"] for row in rows]

@@ -4,7 +4,8 @@ import { test } from "node:test";
 
 import { exactNumber, percent, ticks, volume } from "../../../netlab_ui/static/next/metrics/values.js";
 import { up } from "../../../netlab_ui/static/next/pages/case/page.js";
-import { leafKey, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
+import { demandsPanel, leafKey, linksPanel, lossPanel, nodesPanel, readLeaf } from "../../../netlab_ui/static/next/pages/case/panels.js";
+import "./document.mjs";
 
 test("a small loss is not zero, and an almost full link is not full", () => {
   assert.deepEqual([0, 1e-9, 0.001, 0.2236, 0.99999, 1, 1.2].map(percent), ["0%", "<0.1%", "0.1%", "22.4%", ">99.9%", "100%", "100%"]);
@@ -47,4 +48,32 @@ test("a moment of a run leads back to the run at that time", () => {
   assert.deepEqual(up({ ...state, at: "before", event: "3600" }), { page: "run", state: { ...run, at: "3600" } });
   assert.deepEqual(up({ ...state, at: "after" }), { page: "run", state: run });
   assert.deepEqual(up(run), { page: "results", state: { record: "a.run.json", question: "nights", study: "1" } });
+});
+
+const parts = { units: { rate: "Gb/s", time: "s" }, network: { nodes: [{ address: "A" }, { address: "B" }] }, words: [], link: change => JSON.stringify(change), find: () => "", leaves: false };
+const shown = nodes => nodes.map(one => one.textContent ?? String(one)).join("|");
+
+test("a part of a case that the run did not record says so and claims no loss", () => {
+  const moment = { demands: null, nodes: null, places: null, loads: null, down: { wires: [], nodes: [], physical: [] } }, course = { flows: null, routes: true };
+  assert.equal(shown(lossPanel({ ...parts, moment, course })), "Lost traffic is not recorded");
+  assert.match(shown(lossPanel({ ...parts, moment: { ...moment, demands: { rows: [], found: 0, total: 0 } }, course })), /^Nothing is lost$/);
+  assert.equal(shown(demandsPanel({ ...parts, moment, course })), "Recovery times are not recorded");
+  // Every node still leads to its forwarding table.
+  const nodes = shown(nodesPanel({ ...parts, moment, course }));
+  assert.match(nodes, /Received traffic is not recorded/);
+  assert.match(nodes, /NodeAB/);
+});
+
+test("a demand that only congestion cuts is not without loss", () => {
+  const flow = (name, more) => ({ leaf: [`x${name}`, 0], from: [name], to: ["Z"], recovered: null, lasting: false, volume: 0, ...more });
+  const rows = [flow("A"), flow("B", { volume: 5 }), flow("C", { recovered: "3", volume: 9 }), flow("D", { lasting: true, volume: 9, to: ["Y"] })];
+  const said = shown(demandsPanel({ ...parts, words: ["x"], course: { start: 0, flows: { rows, total: 4, losing: 3 } } }));
+  for (const one of [/AZNo loss/, /BZCongestion only/, /CZ3 s/, /DYNot recovered/]) assert.match(said, one);
+});
+
+test("the links of a case start with all that failed", () => {
+  const moment = { down: { wires: [["bd", "B", "D"], ["uv", "U", "V"]] }, loads: [{ wire: ["ab", "A", "B"], directions: [[5, 10], [0, 10]] }, { wire: ["bd", "B", "D"], directions: [[0, 0], [0, 0]] }] };
+  const said = shown(linksPanel({ ...parts, moment }));
+  assert.match(said, /^\|Failed links \(2\)\|B – DbdU – Vuv/);
+  assert.match(said, /A → B51050.0%/);
 });

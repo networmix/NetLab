@@ -1,7 +1,7 @@
 // What each metric is called, what it shows and how NetLab gets it. The ids of NetLab's own readings are those of its
 // reports. A share of cases or of traffic that a report chooses is an argument, so that no text claims another one.
 const percent = share => `${Number((share * 100).toFixed(6))}%`;
-const levels = { bw_at: 0.99, cost_reliable: 0.99, power_reliable: 0.99, stretch: 0.99 };
+const levels = { bw_at: 0.99, cost_reliable: 0.99, power_reliable: 0.99, stretch: 0.99, case_stretch: 0.99 };
 
 const list = {
   loss_probability: () => ["Loss probability", "The share of random cases in which some traffic is lost.",
@@ -54,7 +54,7 @@ const list = {
     "The capacity of the links is divided by the traffic that has to cross them. Traffic can stop growing earlier for another reason, for example because it is split equally over several paths."],
   stretch: share => [`Path stretch (p${share.slice(0, -1)})`, `How many times longer than the shortest path the traffic goes: ${share} of the traffic of a case stays within this value.`,
     "The routing cost of a path is divided by the lowest cost for that pair without failures. Over the cases NetLab takes the median. The cost is the routing metric and not a time."],
-  case_stretch: () => ["Path stretch (p99)", "How many times longer than the shortest path the traffic goes: 99% of the traffic of the case stays within this value.",
+  case_stretch: share => [`Path stretch (p${share.slice(0, -1)})`, `How many times longer than the shortest path the traffic goes: ${share} of the traffic of the case stays within this value.`,
     "The routing cost of a path is divided by the lowest cost for that pair without failures. The cost is the routing metric and not a time."],
   best_path_share: () => ["Shortest path share (best_path_share)", "The share of delivered traffic that uses a path of the lowest cost.",
     "The cost of a path is compared with the lowest cost for that pair without failures. Over the cases NetLab takes the median."],

@@ -6,21 +6,9 @@ import { createDraft } from "../../../netlab_ui/static/next/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/next/frame/files.js";
 import { createVisit } from "../../../netlab_ui/static/next/frame/visit.js";
 import { pages } from "../../../netlab_ui/static/next/pages/index.js";
+import { Node } from "./document.mjs";
 
 const page = id => new URL(`../../../netlab_ui/static/next/pages/${id}/page.js`, import.meta.url);
-
-// The little of a document that a page draws with.
-class Node {
-  constructor(tag) { Object.assign(this, { tag, attributes: {}, children: [], dataset: {}, listeners: {} }); }
-  setAttribute(name, value) { this.attributes[name] = value; }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = nodes; }
-  addEventListener(name, run) { this.listeners[name] = run; }
-  matches() { return true; }
-  contains() { return false; }
-  get textContent() { return this.children.map(one => one.textContent ?? String(one)).join(""); }
-}
-globalThis.document = { createElement: tag => new Node(tag) };
 
 /** A project of two models and two records whose answers come when the test lets them. */
 function workspace() {
