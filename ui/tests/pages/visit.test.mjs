@@ -5,7 +5,7 @@ import test from "node:test";
 import { readAddress, writeAddress } from "../../../netlab_ui/static/frame/address.js";
 import { createDraft } from "../../../netlab_ui/static/frame/draft.js";
 import { createFiles } from "../../../netlab_ui/static/frame/files.js";
-import { readRecord } from "../../../netlab_ui/static/frame/record.js";
+import { createInputVersions, inputsMatch, readRecord } from "../../../netlab_ui/static/frame/record.js";
 import { createVisit, patient } from "../../../netlab_ui/static/frame/visit.js";
 import { pages } from "../../../netlab_ui/static/pages/index.js";
 
@@ -317,6 +317,32 @@ test("a busy server is asked again, until the visit is over", async () => {
   visit.end();
   await assert.rejects(asked, { name: "AbortError" });
   assert.ok(calls <= 1, String(calls));
+});
+
+test("the versions of the inputs wait for a busy server and for a record that is being replaced", async () => {
+  const refusal = code => Object.assign(new Error(code), { code });
+  const asked = async (...replies) => {
+    const visit = createVisit(async () => {
+      const reply = replies.length > 1 ? replies.shift() : replies[0];
+      if (typeof reply === "string") throw refusal(reply);
+      return { changes: reply };
+    });
+    visit.record = { id: "a", name: "a.run.json", revision: "r", source: { read: true } };
+    const versions = createInputVersions(() => {});
+    await versions.read(visit);
+    return versions.root.hidden ? "" : versions.root.textContent;
+  };
+  assert.equal(await asked("busy", "busy", []), "");
+  await assert.rejects(asked("conflict", "record_changed"), { code: "record_changed" });
+  assert.equal(await asked("conflict"), "Input versions unavailable", "what does not settle is said");
+  const replies = ["conflict", { changes: [] }];
+  const visit = createVisit(async () => {
+    const reply = replies.shift();
+    if (typeof reply === "string") throw refusal(reply);
+    return reply;
+  });
+  visit.record = { id: "a", revision: "r", source: { read: true } };
+  assert.equal(await inputsMatch(visit), true);
 });
 
 
