@@ -26,7 +26,7 @@ from ._study_records import StudyRecord, StudyRecords, read_study
 from .artifacts import _capture_installation
 from .jobs import JobEvent, ModelJob, run_jobs
 from .metrics.model import StaticStudy
-from .pipeline import InputError, builtin_steps, preview
+from .pipeline import InputError, builtin_steps, census_available, preview
 from .plan import StudyPlan, read_plan, write_plan
 from .results import (
     Batch,
@@ -142,6 +142,7 @@ __all__ = [
     "__version__",
     "builtin_steps",
     "cable_routes",
+    "census_available",
     "check_failure_over_time",
     "check_row",
     "compare",

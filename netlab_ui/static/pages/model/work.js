@@ -120,9 +120,11 @@ export function createWork(host, app) {
       const before = source.text, mine = draft.opening, from = state().select, turn = given, next = new Draft(before);
       let problem = change(next)?.problem;
       if (!problem) {
+        const checking = app.place;
         changing += 1;
         app.refresh();
         try { problem = await check.refusal(next.file); } finally { changing -= 1; app.refresh(); }
+        if (checking?.aborted) return false;
       }
       if (given !== turn) return false;  // The person has taken it back.
       if (problem) return problem;
@@ -392,7 +394,7 @@ export function createWork(host, app) {
     drawing.hidden = now.view === "settings";
     sheet.hidden = !drawing.hidden;
     map.open(readDrawingPath(now.at) ?? []);
-    check.show(app.place);
+    check.show(app.place, app.draftCheck);
     paint();
     if (beside === "yaml" && /^[1-9]\d*$/.test(now.line)) {
       source.reveal(Number(now.line), Number(now.column) || 1);

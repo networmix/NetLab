@@ -108,7 +108,7 @@ def test_a_run_over_time_joins_the_case_with_the_same_elements_down(small):
     }
     assert summary["convergence"]["most"] == 3
     assert [one["name"] for one in view["questions"]] == ["growth", "static", "timed"]
-    assert "1.25" in " ".join(view["questions"][0]["text"])
+    assert "1.25" in " ".join(line["text"] for line in view["questions"][0]["text"])
 
 
 def test_a_list_can_be_searched_and_cut(small):
@@ -658,7 +658,7 @@ def test_a_scale_that_fits_never_reads_as_the_next_one(tmp_path):
         one for one in explorer.failures()["questions"] if one["name"] == "growth"
     ]
     assert question["scales"][0]["factor"] == scale["factor"] == held["scale"]
-    assert question["text"][0].startswith("scale 1.2509 ")
+    assert question["text"][0]["text"].startswith("scale 1.2509 ")
     # The server keeps what a table shows of a record as JSON.
     packed = json.dumps(
         pack_summary(summarize(read_run(tmp_path / "failures.run.json")))
@@ -1511,7 +1511,7 @@ def test_the_limits_of_a_case_have_what_breaks_them(tmp_path):
     broken = (
         "violated: max_delay 2 ms for 100% of ** · 14 of 38 Gb/s for ** within 2 ms"
     )
-    assert study["text"][0].startswith(broken)
+    assert study["text"][0]["text"].startswith(broken)
 
     limits = view.failure("near", case=0)["limits"]
     loss, group, slow = limits["rows"]
@@ -1555,7 +1555,7 @@ def test_a_limit_of_the_delay_says_how_much_has_to_arrive(tmp_path):
     source["questions"]["near"]["delay_percentile"] = 30
     view = _publish(tmp_path, source)
     (question,) = view.failures()["questions"]
-    said = question["studies"][0]["text"][0]
+    said = question["studies"][0]["text"][0]["text"]
     assert said.startswith("held · 14 of 38 Gb/s for ** within 2 ms, at least 30% need")
     limits = view.failure("near", case=0)["limits"]
     _, group, _ = limits["rows"]
@@ -1598,7 +1598,7 @@ def test_a_limit_and_the_loss_beside_it_keep_their_order(tmp_path):
     said = {
         one["name"]: one["studies"][0]["text"] for one in view.failures()["questions"]
     }
-    assert "max_loss_ratio 16.666666%" in said["tight"][0]
+    assert "max_loss_ratio 16.666666%" in said["tight"][0]["text"]
 
 
 @pytest.mark.parametrize(
@@ -1667,4 +1667,4 @@ def test_a_case_without_limits_has_no_verdict(small):
 def test_every_question_says_its_answer_in_words(small):
     said = {one["name"]: one for one in small.failures()["questions"]}
     assert all(one["text"] or one["studies"] for one in said.values())
-    assert said["growth"]["text"][0].startswith("scale 1.25")
+    assert said["growth"]["text"][0]["text"].startswith("scale 1.25")
