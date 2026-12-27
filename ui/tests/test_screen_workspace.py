@@ -489,7 +489,7 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
             (item["row"], item["reason"], item["args"]["path"])
             for item in misplaced["missing"]
         } == {
-            (job.row, "record-not-found", str(plan.with_name(job.output.name)))
+            (job.row, "record-missing", str(plan.with_name(job.output.name)))
             for job in jobs
         }
 
@@ -521,12 +521,12 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
         assert current["progress"]["running"] is False
         reasons = {item["row"]: item for item in current["missing"]}
         assert {name: item["reason"] for name, item in reasons.items()} == {
-            missing.row: "record-not-found",
-            version.row: "record-wrong-version",
+            missing.row: "record-missing",
+            version.row: "record-version",
             damaged.row: "record-damaged",
-            another.row: "record-receipt-mismatch",
+            another.row: "record-foreign",
         }
-        assert reasons[version.row]["args"]["actual"] == "netlab-run/0"
+        assert reasons[version.row]["args"]["found"] == "netlab-run/0"
         assert str(missing.output) in reasons[missing.row]["message"]
         assert {row["row"] for row in current["rows"]} == {job.row for job in unchanged}
     finally:

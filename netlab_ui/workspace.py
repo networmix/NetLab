@@ -84,7 +84,7 @@ def _record_lookup_problem(
     code = getattr(error, "code", "record-read-failed")
     if code == "not_found":
         return dict(
-            reason="record-not-found",
+            reason="record-missing",
             message=f"Record not found at {path}.",
             args={"path": path},
         )
@@ -1028,12 +1028,12 @@ class Workspace:
             if row["revision"] != entry.receipt:
                 raise WorkspaceError(
                     "The record does not match the plan receipt.",
-                    code="record-receipt-mismatch",
+                    code="record-foreign",
                 )
             if row["row"] != entry.name:
                 raise WorkspaceError(
                     "Published row does not match the selected plan row.",
-                    code="record-row-mismatch",
+                    code="record-foreign",
                 )
         except (WorkspaceError, OSError) as error:
             args = {"path": str(entry.artifact.path)}

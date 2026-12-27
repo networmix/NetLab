@@ -1199,6 +1199,8 @@ def _write(text: str, stream: TextIO) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    from .run_record import RecordError
+
     parser = _parser()
     options = list(sys.argv[1:] if argv is None else argv)
     end = options.index("--") if "--" in options else len(options)
@@ -1241,6 +1243,8 @@ def main(argv: list[str] | None = None) -> None:
             print(f"{error.parser.prog}: error: {error}", file=sys.stderr)
             raise SystemExit(2) from None
         reply = _problem(2, "usage", str(error))
+    except RecordError as error:
+        reply = _Reply(2, issues=[_Diagnostic(error.issue)])
     except (OSError, ValueError) as error:
         reply = _problem(2, "validation", str(error))
     except KeyboardInterrupt:

@@ -140,6 +140,8 @@ edits, each run is saved to a new directory, and time questions with
 
 - `netlab.cable_routes` suggests ways over laid cables between two places and
   reports their shared cables and length evidence.
+- `read_study` checks saved study publications and keeps missing, foreign and
+  damaged rows with their reasons. `compare` can use the available pairs.
 
 - Draw a model, topology or case through `topology_view`, with domain membership,
   effective units and source places.

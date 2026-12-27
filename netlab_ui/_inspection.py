@@ -345,7 +345,7 @@ def _render(operation: str, values: tuple) -> dict:
 
 
 def _screen(operation: str, values: tuple) -> dict:
-    from netlab.run_record import RunRecordVersionError
+    from netlab import RecordError
     from netlab.views import (
         ScreenConflict,
         ScreenRecordConflict,
@@ -369,28 +369,18 @@ def _screen(operation: str, values: tuple) -> dict:
                 raise ScreenConflict("Records changed")
             try:
                 run = _read_run(target)
-            except RunRecordVersionError as error:
-                if operation != "screen_summary":
-                    raise
-                raise WorkspaceError(
-                    error.detail,
-                    code="record-wrong-version",
-                    issues=[
-                        {"args": {"expected": error.expected, "actual": error.actual}}
-                    ],
-                ).for_file(artifact.path) from error
-            except ValueError as error:
-                if operation != "screen_summary":
-                    raise
+            except RecordError as error:
                 message = str(error).removeprefix(f"{target}: ")
                 raise WorkspaceError(
-                    f"The record is damaged. {message}", code="record-damaged"
+                    message,
+                    code=error.issue["rule"],
+                    issues=[{**error.issue, "message": message}],
                 ).for_file(artifact.path) from error
             if receipt is not None and run.content_sha256 != receipt:
                 if operation == "screen_summary":
                     raise WorkspaceError(
                         "The record does not match the plan receipt.",
-                        code="record-receipt-mismatch",
+                        code="record-foreign",
                         issues=[
                             {
                                 "args": {
@@ -486,12 +476,23 @@ def _send_result(
                 "rule": refusal.rule,
                 "message": refusal.message,
                 "places": [asdict(place) for place in refusal.places],
+                **({"args": dict(refusal.args)} if refusal.args else {}),
             }
             for refusal in error.refusals
         ]
         failure = [str(error), "invalid", _issues(issues), 400]
     except (ValueError, KeyError, IndexError, OSError) as error:
-        failure = [str(error), "invalid", _issues(getattr(error, "issues", ())), 400]
+        from netlab import RecordError
+
+        if isinstance(error, RecordError):
+            failure = [str(error), error.issue["rule"], _issues((error.issue,)), 400]
+        else:
+            failure = [
+                str(error),
+                "invalid",
+                _issues(getattr(error, "issues", ())),
+                400,
+            ]
     except MemoryError:
         failure = [
             f"The local operation exceeded its {memory}-byte memory budget.",

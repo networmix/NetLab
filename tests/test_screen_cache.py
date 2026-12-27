@@ -6,10 +6,19 @@ import os
 import subprocess
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
-from netlab import _screen_cache, read_plan, read_run, run_jobs, run_record, write_plan
+from netlab import (
+    RecordError,
+    _screen_cache,
+    read_plan,
+    read_run,
+    run_jobs,
+    run_record,
+    write_plan,
+)
 from netlab.cli import main
 from netlab.study_file import read_study_file
 from netlab.tasks import TaskQueue
@@ -390,3 +399,46 @@ def test_a_read_restores_the_garbage_collector(records, tmp_path, monkeypatch):
         first = queue.submit(gc.get_threshold).result()
         queue.submit(_screen_cache._summary, path, {}).result()
         assert queue.submit(gc.get_threshold).result() == first
+
+
+@pytest.mark.parametrize(
+    ("payload", "rule"),
+    [
+        (b'{"schema":"netlab-run/7"}', "record-version"),
+        (b'{"schema":"netlab-run/8",', "record-damaged"),
+    ],
+)
+def test_summary_parts_and_cli_keep_record_refusal(
+    records, folder, monkeypatch, tmp_path, capsys, payload, rule
+):
+    _, (path, _) = records
+    revision = read_run(path).content_sha256
+    path.write_bytes(payload)
+    original, opened = Path.open, []
+
+    def open_counted(self, *args, **kwargs):
+        if self == path:
+            opened.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_counted)
+    with pytest.raises(RecordError) as direct:
+        read_run(path)
+    request = tmp_path / "request.json"
+    request.write_text(json.dumps(SELECTION))
+    for read in (
+        lambda: next(_screen_cache.record_summaries([path], {})),
+        lambda: _screen_cache.record_parts(
+            "loads", {revision: (path, {"revision": revision})}
+        ),
+    ):
+        opened.clear()
+        with pytest.raises(RecordError) as refused:
+            read()
+        assert refused.value.issue == direct.value.issue
+        assert opened == [path]
+    with pytest.raises(SystemExit) as refused:
+        main(["--json", "screens", "study", str(path), "--request", str(request)])
+    assert refused.value.code == 2
+    assert json.loads(capsys.readouterr().out)["issues"] == [direct.value.issue]
+    assert direct.value.issue["rule"] == rule

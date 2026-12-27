@@ -12,8 +12,9 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from functools import cache
-from hashlib import file_digest, sha256
+from hashlib import sha256
 from importlib.resources import files
+from io import BytesIO
 from pathlib import Path
 from secrets import token_hex
 from typing import TYPE_CHECKING, Any
@@ -207,39 +208,27 @@ def record_allocations() -> Iterator[None]:
         gc.set_threshold(*thresholds)
 
 
-def _digest(path: Path) -> str | None:
-    """Hash a regular file. Reading a pipe here would leave nothing to check."""
-    try:
-        if not path.is_file():
-            return None
-        with path.open("rb") as file:
-            return file_digest(file, "sha256").hexdigest()
-    except OSError:
-        return None  # Reading the record names the reason.
-
-
-def _checked(path: Path, make: Callable[[Run, str], dict]) -> dict:
+def _checked(
+    path: Path,
+    make: Callable[[Run, str], dict],
+    stored: Callable[[str], dict | None] | None = None,
+) -> dict:
     """Read and check a record in full, and make an entry for the hash of its bytes.
 
     The file is read once. Its name can lead to another file a moment later, so
     the hash of an entry has to belong to the very bytes that were checked.
     """
-    from .run_record import _decode_record, _located, _read_record
+    from .run_record import _read_checked
 
     with record_allocations():
-        data = path.read_bytes()
-        file_sha256 = sha256(data).hexdigest()
-        record = _read_record(path, data)
-        del data  # Building the model needs the memory.
-        with _located(str(path)):
-            run = _decode_record(record)
+        with BytesIO(path.read_bytes()) as data:
+            file_sha256 = sha256(data.getbuffer()).hexdigest()
+            cached = None if stored is None else stored(file_sha256)
+            if cached is not None:
+                return cached
+            run = _read_checked(path, data)
         # A first answer goes through the same text as a repeated one.
         return json.loads(_encode(make(run, file_sha256)))
-
-
-def _stored_summary(path: Path, report: Mapping[str, Any]) -> dict | None:
-    file_sha256 = _digest(path)
-    return None if file_sha256 is None else read_summary(file_sha256, report)
 
 
 def _summary(path: Path, report: Mapping[str, Any]) -> dict:
@@ -252,14 +241,7 @@ def _summary(path: Path, report: Mapping[str, Any]) -> dict:
         write_part("loads", file_sha256, summary["revision"], recorded_loads(run))
         return summary
 
-    return _checked(path, make)
-
-
-def _stored_part(path: Path, part: str, summary: Mapping[str, Any]) -> dict | None:
-    file_sha256 = _digest(path)
-    if file_sha256 is None:
-        return None
-    return read_part(part, file_sha256, summary["revision"])
+    return _checked(path, make, lambda digest: read_summary(digest, report))
 
 
 def _part(path: Path, part: str, summary: Mapping[str, Any]) -> dict:
@@ -280,44 +262,33 @@ def _part(path: Path, part: str, summary: Mapping[str, Any]) -> dict:
         write_part(part, file_sha256, revision, value)
         return value
 
-    return _checked(path, make)
+    return _checked(path, make, lambda digest: read_part(part, digest, revision))
 
 
 def _each(
-    stored: Callable[..., dict | None],
     read: Callable[..., dict],
     tasks: Sequence[tuple[Any, ...]],
     processes: int,
 ) -> Iterator[dict]:
-    """Yield results in order. Only what is not stored is read in full."""
+    """Yield results in order and check each file's bytes on one worker."""
     if processes == 1:
         for task in tasks:
-            result = stored(*task)
-            yield read(*task) if result is None else result
+            yield read(*task)
         return
-    found = [stored(*task) for task in tasks]
-    missing = found.count(None)
-    if not missing:
-        yield from filter(None, found)
+    if not tasks:
         return
 
     from pebble import ProcessExpired
 
     from .tasks import TaskQueue
 
-    with TaskQueue(min(processes, missing)) as queue:
-        futures = [
-            queue.submit(read, *task) if result is None else None
-            for task, result in zip(tasks, found, strict=True)
-        ]
-        for (path, *_), result, future in zip(tasks, found, futures, strict=True):
-            if future is not None:
-                try:
-                    result = future.result()
-                except ProcessExpired as error:
-                    raise ValueError(f"{path}: reading worker died: {error}") from error
-            assert result is not None
-            yield result
+    with TaskQueue(min(processes, len(tasks))) as queue:
+        futures = [queue.submit(read, *task) for task in tasks]
+        for (path, *_), future in zip(tasks, futures, strict=True):
+            try:
+                yield future.result()
+            except ProcessExpired as error:
+                raise ValueError(f"{path}: reading worker died: {error}") from error
 
 
 def record_summaries(
@@ -325,7 +296,7 @@ def record_summaries(
 ) -> Iterator[dict]:
     """Summarize records in order for ``ScreenStudy.from_summaries``."""
     tasks = [(path, report) for path in paths]
-    return _each(_stored_summary, _summary, tasks, processes)
+    return _each(_summary, tasks, processes)
 
 
 def record_parts(
@@ -333,5 +304,5 @@ def record_parts(
 ) -> dict[str, dict]:
     """Read one part of several records, given by revision with their summaries."""
     tasks = [(path, part, summary) for path, summary in rows.values()]
-    found = _each(_stored_part, _part, tasks, processes)
+    found = _each(_part, tasks, processes)
     return dict(zip(rows, found, strict=True))

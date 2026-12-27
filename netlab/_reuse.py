@@ -6,6 +6,7 @@ import json
 import os
 import re
 from collections.abc import Mapping
+from io import BytesIO
 from pathlib import Path
 from stat import S_ISREG
 from typing import TYPE_CHECKING
@@ -108,7 +109,7 @@ def earlier_answers(
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
             if not S_ISREG(os.fstat(stream.fileno()).st_mode):
                 return None
-            record = _read_record(path, stream.read())
+            record = _read_record(path, BytesIO(stream.read()))
         if (
             record["schema"] != RUN_SCHEMA
             or record["status"] != "completed"

@@ -16,6 +16,7 @@ from threading import Event
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from ._draws import Draws, compare_draws, draws_demand, read_draws
+from ._study_records import StudyRecords
 from .failure_law import _resolved_law
 from .inputs import _init_input_staging, _SourceVersions
 from .jobs import (
@@ -1474,7 +1475,7 @@ class _FileReadings:
 
 _Project = Callable[["ModelJob", "Run"], Any]
 _ModelEvidence = tuple[tuple[str, str] | None, float | None]
-_ExpectedRows = dict[str, tuple[ModelJob, str, _ModelEvidence]]
+_ExpectedRows = dict[str, tuple[ModelJob, str, _ModelEvidence | None]]
 
 
 def _check_source_versions(rows: Iterable[ModelJob]) -> None:
@@ -1501,15 +1502,26 @@ def _read_comparison_row(
     selected: StudyReadings,
     probabilities: tuple[float, ...],
     project: _Project | None = None,
+    verify_plan: bool = True,
+    expected_row: str | None = None,
 ) -> tuple[str | None, _FileReadings | ValueError | None]:
     record = read_run(path)
     name = record.row
+    if expected_row is not None and name != expected_row:
+        return expected_row, ValueError(
+            f"{path}: expected row {expected_row!r}, found {name!r}"
+        )
     if name is None or name not in expected:
         return name, None
     row, receipt, evidence = expected[name]
     try:
-        _check_row(row, record, receipt=receipt, evidence=evidence, cache={})
-        checks = _check_run(record, report, selected, formal=True)
+        if verify_plan:
+            _check_row(row, record, receipt=receipt, evidence=evidence, cache={})
+        elif record.content_sha256 != receipt:
+            raise ValueError(
+                f"{path}: the publication changed since the study was read"
+            )
+        checks = _check_run(record, report, selected, formal=verify_plan)
     except ValueError as error:
         # The parent validates the inventory first, then reports row errors in
         # plan order. Omit the traceback and any objects retained by it.
@@ -1541,7 +1553,7 @@ def _check_comparison_cancelled(cancel: Event | None) -> None:
 
 
 def _read_comparison_files(
-    paths: Sequence[str | Path],
+    paths: Sequence[str | Path] | Mapping[Path, str],
     expected: _ExpectedRows,
     report: StudyReport,
     selected: StudyReadings,
@@ -1549,6 +1561,8 @@ def _read_comparison_files(
     processes: int,
     cancel: Event | None,
     project: _Project | None,
+    *,
+    verify_plan: bool = True,
 ) -> dict[str, _FileReadings]:
     from pebble import ProcessExpired
 
@@ -1566,6 +1580,7 @@ def _read_comparison_files(
             tasks = []
             for path in paths:
                 _check_comparison_cancelled(cancel)
+                expected_row = paths[Path(path)] if isinstance(paths, Mapping) else None
                 tasks.append(
                     queue.submit(
                         _read_comparison_row,
@@ -1575,6 +1590,8 @@ def _read_comparison_files(
                         selected,
                         probabilities,
                         project,
+                        verify_plan,
+                        expected_row,
                     )
                 )
             for path, future in zip(paths, tasks, strict=True):
@@ -1605,9 +1622,51 @@ def _read_comparison_files(
     return observed
 
 
+def _inventory_files(
+    inventory: StudyRecords,
+    plan: Sequence[ModelJob],
+    report: StudyReport,
+    *,
+    trusted: bool,
+) -> tuple[_ExpectedRows, dict[Path, str], dict[str, _FileReadings]]:
+    entries = {entry.row: entry for entry in inventory.rows}
+    _require_record_names({row.row for row in plan}, cast(Collection[str], entries))
+    study = inventory.plan
+    receipts = study.receipts if study is not None else None
+    omitted: dict[str, _FileReadings] = {}
+    expected: _ExpectedRows = {}
+    paths = {}
+    for row in plan:
+        entry = entries[row.row]
+        if entry.status != "ready":
+            omitted[row.row] = _FileReadings(
+                None,
+                row.coordinates,
+                None,
+                {},
+                {
+                    name: {"status": "not established", "reason": entry.reason}
+                    for name in report["metrics"]
+                },
+            )
+            continue
+        assert entry.path is not None and entry.revision is not None
+        if entry.path in paths:
+            raise ValueError(
+                f"{entry.path}: publication was assigned to more than one row"
+            )
+        paths[entry.path] = row.row
+        expected[row.row] = (
+            row,
+            entry.revision if receipts is None else receipts[row.row],
+            study._row_evidence(row.row) if study is not None and trusted else None,
+        )
+    return expected, paths, omitted
+
+
 def compare(
-    rows: StudyPlan | Iterable[ModelJob],
-    records: Mapping[str, Run] | Sequence[str | Path],
+    rows: StudyRecords | StudyPlan | Iterable[ModelJob],
+    records: Mapping[str, Run] | Sequence[str | Path] | None = None,
     *,
     report: StudyReport | None = None,
     processes: int = 1,
@@ -1631,13 +1690,18 @@ def compare(
     sequence of record paths. Paths are opened and checked in up to ``processes``
     workers, and the name of each row is read from its record. Setting ``cancel``
     stops the comparison and raises ``concurrent.futures.CancelledError``.
+
+    With ``StudyRecords``, give no separate ``records``. Missing or refused rows
+    appear with their reasons and are excluded from paired estimates. A study
+    with no plan needs an explicit report and named records with coordinates.
+    Comparisons from an unpinned plan or from records alone are descriptive.
     """
     return _compare(rows, records, report=report, processes=processes, cancel=cancel)
 
 
 def _compare(
-    rows: StudyPlan | Iterable[ModelJob],
-    records: Mapping[str, Run] | Sequence[str | Path],
+    rows: StudyRecords | StudyPlan | Iterable[ModelJob],
+    records: Mapping[str, Run] | Sequence[str | Path] | None,
     *,
     report: StudyReport | None = None,
     processes: int = 1,
@@ -1654,21 +1718,42 @@ def _compare(
     if cancel is not None and not isinstance(cancel, Event):
         raise ValueError("cancel must be a threading.Event or None")
     _check_comparison_cancelled(cancel)
-    study = rows if isinstance(rows, StudyPlan) else None
+    inventory = rows if isinstance(rows, StudyRecords) else None
+    study = (
+        inventory.plan
+        if inventory is not None
+        else (rows if isinstance(rows, StudyPlan) else None)
+    )
+    if inventory is not None and records is not None:
+        raise ValueError("StudyRecords already specifies the publications")
     declared_report = report
+    trusted = study is not None and study._trusted
     if study is not None:
-        if not study._trusted:
+        if not trusted and inventory is None:
             raise ValueError(
                 "Comparison requires a locally produced StudyPlan "
                 "or an independently pinned plan digest"
             )
-        study._require_representable()
+        if trusted:
+            study._require_representable()
         declared_report = study.report
         report = declared_report if report is None else report
         rows = study.rows
+    elif inventory is not None:
+        if any(row.row is None for row in inventory.rows):
+            raise ValueError("A comparison without a plan needs named publications")
+        rows = [
+            ModelJob(
+                cast(str, row.row),
+                {},
+                cast(Path, row.path),
+                coordinates=dict(row.coordinates),
+            )
+            for row in inventory.rows
+        ]
     if report is None or declared_report is None:
         raise ValueError("Explicit planned rows require a report")
-    formal = study is not None and report is declared_report
+    formal = trusted and report is declared_report
     selected, levels = _validate(declared_report)
     if report is not declared_report:
         levels = _validate(report)[1]
@@ -1684,7 +1769,7 @@ def _compare(
     receipts = study.receipts if study is not None else None
     if receipts is not None and receipts.keys() != keys.keys():
         raise ValueError("Publication receipts must cover exactly the planned rows")
-    if study is not None:
+    if trusted:
         _check_source_versions(plan)
     probabilities = tuple(levels.values())
     projections = {}
@@ -1731,19 +1816,31 @@ def _compare(
         coordinates = {name: record.coordinates for name, record in records.items()}
         if project is not None:
             projections = {row.row: project(row, records[row.row]) for row in plan}
-    elif (
+    elif inventory is not None or (
         study is not None
         and receipts is not None
         and isinstance(records, Sequence)
         and not isinstance(records, (str, bytes))
         and all(isinstance(path, (str, Path)) for path in records)
     ):
-        expected = {
-            row.row: (row, receipts[row.row], study._row_evidence(row.row))
-            for row in plan
-        }
+        expected: _ExpectedRows
+        if inventory is not None:
+            expected, paths, omitted = _inventory_files(
+                inventory, plan, report, trusted=trusted
+            )
+        else:
+            assert (
+                study is not None
+                and receipts is not None
+                and isinstance(records, Sequence)
+            )
+            expected = {
+                row.row: (row, receipts[row.row], study._row_evidence(row.row))
+                for row in plan
+            }
+            paths, omitted = tuple(records), {}
         observed = _read_comparison_files(
-            tuple(records),
+            paths,
             expected,
             report,
             selected,
@@ -1751,7 +1848,10 @@ def _compare(
             processes,
             cancel,
             project,
+            verify_plan=trusted,
         )
+        observed.update(omitted)
+        observed = {name: observed[name] for name in keys}
         digests = {name: observed[name].model_digest for name in keys}
         unavailable = {name for name, digest in digests.items() if digest is None}
         built_pairs = _shared_build_pairs(plan, pairs, report, unavailable)
