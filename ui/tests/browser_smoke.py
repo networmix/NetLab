@@ -2152,7 +2152,7 @@ demands: {load: {source: a, destination: b, rate: 1}}
 failures: {cut: {links: near}}
 questions: {placed: {type: placement, demands: load, failures: cut}}
 """
-    places = {"a": (40.71, -74.01), "b": (40.74, -74.17), "c": (47.61, -122.33)}
+    places = {"a": (40.71, -74.01), "b": (40.74, -74.17), "c": (33.94, -118.4)}
     for name, nodes in (
         (
             "map",
@@ -2200,6 +2200,15 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
     assert result["lost"].status == "completed", result["lost"].reason
     above = """cross => [...cross.closest('svg').querySelectorAll('.mark, .box')].every(
         mark => mark.compareDocumentPosition(cross) & Node.DOCUMENT_POSITION_FOLLOWING)"""
+    whole = """cross => {
+        const box = one => one.getBoundingClientRect(), a = box(cross);
+        const window = box(cross.closest('.viewport'));
+        const said = box(cross.closest('svg').querySelector('.many'));
+        return a.top >= window.top && a.bottom <= window.bottom
+            && a.left >= window.left && a.right <= window.right
+            && (a.right <= said.left || said.right <= a.left
+                || a.bottom <= said.top || said.bottom <= a.top);
+    }"""
     apart = """drawing => {
         const boxes = [...drawing.querySelectorAll('.box > rect:first-of-type, .dot')]
             .map(one => one.getBoundingClientRect());
@@ -2238,6 +2247,7 @@ questions: {placed: {type: placement, demands: load, failures: cut}}
             cross = page.locator("svg.drawing:visible .way-blackhole .cross")
             expect(cross).to_have_count(1)
             assert cross.evaluate(above), "a node covers the cross of lost traffic"
+            assert cross.evaluate(whole), "the cross is cut or covers what failed"
     print("PASS a failed link between near nodes is seen and selected", flush=True)
 
 
