@@ -7,6 +7,21 @@ export const project = ([lat, lon]) => {
 export const unproject = ([x, y]) => [
   Math.atan(Math.sinh((0.5 - y / world) * 2 * Math.PI)) * 180 / Math.PI, (x % world + world) % world / world * 360 - 180];
 
+/**
+ * The camera that shows a mark, or a line with room between its ends, inside the window. It is the same camera if that
+ * is so already. `points` are on the map of the camera: one for a mark, and the whole line from end to end.
+ */
+export function cameraFor(camera, points, width, height) {
+  const [[x0, x1], [y0, y1]] = [0, 1].map(axis => { const all = points.map(point => point[axis]); return [Math.min(...all), Math.max(...all)]; });
+  const [a, b] = [points[0], points.at(-1)], apart = Math.hypot(b[0] - a[0], b[1] - a[1]), [aside, above] = [width, height].map(size => Math.min(60, size / 4));
+  const most = Math.min((width - 2 * aside) / (x1 - x0), (height - 2 * above) / (y1 - y0)), scale = Math.min(Math.max(camera.scale, apart ? 64 / apart : 0), most);
+  if (scale !== camera.scale) return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale };
+  // The shortest way brings it in.
+  const into = (at, low, high, room) => Math.min(Math.max(at, high - room / scale), low + room / scale);
+  const [x, y] = [into(camera.x, x0, x1, width / 2 - aside), into(camera.y, y0, y1, height / 2 - above)];
+  return x === camera.x && y === camera.y ? camera : { x, y, scale };
+}
+
 /** Where the map begins, so that its side lies in the widest gap between the places. Zero is the usual map, from the date line. */
 export function sideOf(spots) {
   const xs = [...new Set(spots.map(spot => project(spot)[0]))].sort((a, b) => a - b);
