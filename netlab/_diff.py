@@ -343,7 +343,7 @@ def _folder(
                 count=len(rows),
                 unfinished=first["plan"] is None
                 and first["identity"]["kind"] == "study"
-                and bool(first["report"].get("metrics")),
+                and bool(first["report"] or first["coordinates"]),
             ),
         )
     return result

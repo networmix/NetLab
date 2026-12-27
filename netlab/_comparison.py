@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from math import isfinite
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .metrics.catalog import metric as metric_facts
 from .metrics.distributions import common_points, middle_value
@@ -15,7 +15,6 @@ from .metrics.distributions import common_points, middle_value
 if TYPE_CHECKING:
     from .metrics.paired import Normalization, SeedValue
     from .results import Quantity
-    from .study import StudyReport
 
 _Pairs = Sequence[tuple[str, str]]
 
@@ -301,7 +300,7 @@ def scalar_facts(
     from .study import _levels, _scalar_metrics
 
     levels = _levels(report.get("bw_levels", ()))
-    names = _scalar_metrics(cast("StudyReport", report)["metrics"], levels)
+    names = _scalar_metrics(report.get("metrics", ()), levels)
     return {name: scalar_reading(measured, name, levels) for name in names}
 
 

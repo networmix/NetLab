@@ -674,6 +674,12 @@ def _study_document(job: ModelJob) -> Document:
     return read_document(job._inputs.read(path), name=str(path))
 
 
+def declares_study(job: ModelJob) -> bool:
+    """Whether the file of a row has a study: rows by coordinates, or its settings."""
+    study = job._study
+    return study is not None and bool(study["settings"] or study["coordinates"])
+
+
 def record_loads(job: ModelJob) -> ModelJob:
     """Have a row record its delivery and the loads of all links over time.
 
@@ -696,8 +702,11 @@ def record_loads(job: ModelJob) -> ModelJob:
 
 
 def _model_report(job: ModelJob, model: Model) -> dict | None:
-    if job._study is None or "metrics" not in job._study["settings"]:
+    if job._study is None:
         return None
+    if "metrics" not in job._study["settings"]:
+        # No metric reads a question, so there is no name to complete.
+        return deepcopy(job._study["settings"])
     from .plan import _read_report, _report_record
 
     doc = _study_document(job)

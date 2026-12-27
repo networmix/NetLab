@@ -1734,7 +1734,7 @@ def _execute_jobs(
     pairs = None
     if (
         preparation is not None
-        and "shared_through" in preparation.report
+        and {"metrics", "shared_through"} <= preparation.report.keys()
         and all(j._study is not None for j in ready)
     ):
         from .study_file import _FilePairs
@@ -2282,10 +2282,12 @@ def run_jobs(
         for job, effective in zip(normalized_rows, normalized, strict=True)
     ]
     if report is None and normalized_rows and not prior_submission:
+        from .study_file import declares_study
+
         first = normalized_rows[0]._study
         if (
             first is not None
-            and "metrics" in first["settings"]
+            and declares_study(normalized_rows[0])
             and all(
                 j._study is not None
                 and _same_typed(j._study["settings"], first["settings"])

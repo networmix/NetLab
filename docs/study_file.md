@@ -110,10 +110,11 @@ were already published stay on disk, and no plan is written.
 
 ## Read the results
 
-For each file with metrics, `run` and `build` write `NAME.plan.json` beside the records.
-It keeps the selected questions, the metrics, the baseline and the claims, and the
-`Plan` line of the output gives its SHA-256. With a baseline the command then compares
-the rows, and `--jobs` also limits the number of workers of this comparison.
+For each file with a study, `run` and `build` write `NAME.plan.json` beside the records.
+It keeps the rows and what the study declares: the selected questions, the metrics, the
+baseline and the claims. The `Plan` line of the output gives its SHA-256. With metrics
+and a baseline the command then compares the rows, and `--jobs` also limits the number
+of workers of this comparison.
 
 You can repeat the comparison later from the saved files. It checks every record against
 the plan and the plan against the digest, so keep the digest apart from the results. Run
@@ -174,6 +175,6 @@ completes the report with the names of the question and the failure study, or re
 original file, pass it as `source=`.
 
 To save the results, call `netlab.run_jobs(study.jobs, steps=study.steps)`. The batch
-contains a plan if the file names metrics. Each job carries the path and the digest of
+contains a plan if the file has a `study`. Each job carries the path and the digest of
 the file, and the rows fail if the file has changed in the meantime. If you limited the
 inputs of the reader with `inputs=`, pass the same value to `run_jobs`.

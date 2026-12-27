@@ -632,6 +632,50 @@ def test_separate_plans_and_unpaired_readings_in_one_directory(tmp_path, capsys)
     ]
 
 
+def test_a_study_without_metrics_leaves_its_plan(tmp_path, capsys):
+    source = tmp_path / "loads.yaml"
+    source.write_text(
+        (EXAMPLES / "capacity.yaml").read_text().split("  metrics:")[0]
+        + "  baseline: {cap: 8}\n"
+    )
+    data = _invoke(capsys, "run", source, "--output-dir", tmp_path / "out")
+    assert data["plan"]["metrics"] == [] and "comparison" not in data
+    plan = read_plan(
+        data["plan"]["path"], inputs=[source], expected_sha256=data["plan"]["sha256"]
+    )
+    assert plan.report == {"axis": "cap", "baseline": 8}
+    assert [row.coordinates for row in plan.rows] == [{"cap": n} for n in (8, 10, 16)]
+    records = {row.row: read_run(row.output) for row in plan.rows}
+    assert plan.receipts == {name: run.content_sha256 for name, run in records.items()}
+
+    with pytest.raises(ValueError, match="declares no metrics to compare"):
+        compare(plan, records)
+    # A comparison that is chosen later says so.
+    report = {**plan.report, "metrics": ["delivered"], "placement": "placed"}
+    result = compare(plan, records, report=report)
+    assert all(pair["post_hoc"] for pair in result["claims"].values())
+    assert {row["delivered"]["status"] for row in result["rows"].values()} == {
+        "established"
+    }
+
+
+def test_python_leaves_the_same_plan_and_a_single_recipe_leaves_none(tmp_path):
+    source = tmp_path / "loads.yaml"
+    text = (EXAMPLES / "capacity.yaml").read_text()
+    source.write_text(text.split("  metrics:")[0])
+    batch = run_jobs(read_study_file(source, output_dir=tmp_path).jobs)
+    assert batch.study is not None and batch.study.report == {}
+    assert batch.study.receipts.keys() == batch.keys()
+
+    # Without a study there is one row and nothing that ties it to others.
+    source.write_text(
+        (EXAMPLES / "two-nodes.yaml").read_text()
+        + "recipe: [{add: {physical: {x: {attrs.seed: 1}}}}]\n"
+    )
+    single = read_study_file(source, output_dir=tmp_path / "single").jobs
+    assert run_jobs(single).study is None
+
+
 def test_study_plan_cannot_replace_a_step_input(tmp_path, capsys):
     source = tmp_path / "example.yaml"
     source.write_text(
@@ -1176,6 +1220,22 @@ def test_shared_boundary_at_second_build(tmp_path, capsys, varied_start):
                 "pairs-1.run.json"
             ]
     assert not list(tmp_path.rglob("*.plan.json"))
+
+
+def test_without_metrics_a_boundary_waits_for_the_comparison(tmp_path, capsys):
+    source = tmp_path / "pairs.yaml"
+    text = _generated() + "  shared_through: add\n"
+    source.write_text(text.replace("  metrics: [delivered]\n", ""))
+    _invoke(capsys, "check", source, "--deadline", 15)
+    data = _invoke(capsys, "run", source, "--output-dir", tmp_path / "out")
+    plan = read_plan(
+        data["plan"]["path"], inputs=[source], expected_sha256=data["plan"]["sha256"]
+    )
+    assert plan.report["shared_through"] == "add"
+    report = {**plan.report, "metrics": ["delivered"], "placement": "placed"}
+    records = {row.row: read_run(row.output) for row in plan.rows}
+    with pytest.raises(ValueError, match="'add'"):
+        compare(plan, records, report=report)
 
 
 @pytest.mark.parametrize("baseline", ["A", "C"])

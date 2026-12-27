@@ -395,8 +395,9 @@ after another on the thread that called `run_jobs`. An event has `kind`, `row`, 
   its status. A row whose build failed has no `solve`;
 - `published` follows when the record is saved, also for a refused row. Only this event
   has `content_sha256`, which is the `Run.content_sha256` of the record. If `run_jobs` got
-  a `report`, the event has it as `report`, with the questions that the metrics read. If
-  the record cannot be saved, the event does not come;
+  a `report`, or the jobs come from a file with a `study`, the event has the settings as
+  `report`, with the questions that the metrics read. If the record cannot be saved, the
+  event does not come;
 - `cancelled` replaces what is still missing when the batch is cancelled.
 
 Events are equal if their first four fields are.
@@ -1262,7 +1263,7 @@ the jobs and `rows` are `None`.
 
 [`read_study_file`](study_file.md#read-a-study-file-in-python) reads a model with a
 `recipe` or a `study` section. Its `jobs` are ordinary jobs, which you pass to
-`run_jobs` with `steps=study.steps`. If the file declares metrics, `batch.study` has the
+`run_jobs` with `steps=study.steps`. If the file has a `study`, `batch.study` has the
 plan. The file and the inputs of its steps must not change until the rows are saved.
 
 ## Compose recipe steps

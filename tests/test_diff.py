@@ -347,15 +347,18 @@ def test_cancel_active_read_cleans_up_staging(runs, monkeypatch, tmp_path):
     assert not list(tmp_path.glob("netlab-diff-*"))
 
 
-def test_a_study_without_metrics_has_no_expected_plan(tmp_path, monkeypatch):
+def test_a_study_without_metrics_has_a_plan(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     source = Path("test.yaml")
     source.write_text(CAPACITY.read_text().split("  metrics:")[0])
     main(["run", str(source)])
     folder = "results/test-1"
     (group,) = netlab.diff(folder, folder)["groups"]
-    assert group["before"]["plan"] is None
+    assert group["before"]["plan"] is not None
     assert not group["before"]["unfinished"]
+    Path(folder, "test.plan.json").unlink()
+    (group,) = netlab.diff(folder, folder)["groups"]
+    assert group["before"]["plan"] is None and group["before"]["unfinished"]
 
 
 def test_changed_recipe_input_and_build_refusal(tmp_path, monkeypatch):

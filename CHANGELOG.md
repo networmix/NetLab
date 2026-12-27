@@ -108,6 +108,10 @@ edits, each run is saved to a new directory, and time questions with
   `netlab build` save to a new directory such as `results/fabric-1` and print its
   name. Before, they wrote to the current directory and replaced earlier files. A
   given `--output-dir` must not hold a record or plan with the same name.
+- **Study without metrics**: every file with a `study` section leaves a plan, from the
+  command line, Python and the workspace. Before, a study without metrics left only its
+  records. Its folder now opens as a study, `compare` says that it needs a report with
+  metrics, and `netlab diff` calls such a study unfinished if its plan is missing.
 - **`overwrite` in Python**: **BREAKING** `run_jobs` and `write_plan` no longer
   replace existing files. Pass `overwrite=True` to replace them.
 - **Settings of a run in Python**: **BREAKING** `run` and `ModelJob` take

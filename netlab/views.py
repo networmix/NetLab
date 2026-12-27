@@ -2684,7 +2684,7 @@ def plan_view(plan: StudyPlan) -> dict:
             for job in plan.rows
         },
         "readings": _items(report, *REPORT_SELECTORS),
-        "metrics": list(report["metrics"]),
+        "metrics": list(report.get("metrics", ())),
     }
 
 
@@ -2700,7 +2700,7 @@ def comparison_view(result: Mapping, *, plan: StudyPlan) -> dict:
     report = plan.report
     rows, _, _, claim_pairs = _comparison_grid(plan.rows, report)
     levels = _validate(report)[1]
-    scalars = _scalar_metrics(report["metrics"], levels)
+    scalars = _scalar_metrics(report.get("metrics", ()), levels)
     readings = result["rows"]
     values = _metric_values(rows, readings, scalars, levels)
     pair_claims: dict[tuple[str, str], dict] = {}

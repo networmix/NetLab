@@ -1749,7 +1749,7 @@ def comparison_summary(
     groups[baseline] = []
     for job in plan:
         groups.setdefault(keys[job.row][0], []).append(job)
-    scalars = _scalar_metrics(report["metrics"], levels)
+    scalars = _scalar_metrics(report.get("metrics", ()), levels)
     values = _metric_values(plan, result["rows"], scalars, levels)
     metrics = [
         _medians(
