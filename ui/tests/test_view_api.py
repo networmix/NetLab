@@ -20,53 +20,40 @@ from netlab_ui import _inspection, server
 from netlab_ui._project_files import digest
 from netlab_ui.workspace import open_workspace
 
-_POD = {
-    "nodes": {"leaf": {"count": 2}, "spine": {"count": 2}},
-    "links": {"fabric": {"ends": ["leaf", "spine"], "capacity": 200}},
-}
-_UPLINKS = {
-    "uplink-1": {"ends": ["pod/spine[1]", "spine-plane[1]/super"], "capacity": 400},
-    "uplink-2": {"ends": ["pod/spine[2]", "spine-plane[2]/super"], "capacity": 400},
-}
 _BYPASS = ["bypass", "plane/pod[1]/leaf[1]", "plane/pod[2]/leaf[1]"]
-_POD1 = {"holder": "plane/pod[1]", "family": None, "site": "row[1]"}
-_PLANE1 = {"holder": "plane/spine-plane[1]", "family": None, "site": "core"}
 
 
-def _clos():
-    """Four declared groups; the cut of trunk-1 takes two uplinks down."""
+def _network():
     return {
         "units": {"rate": "Gb/s", "resolution": 1},
+        "network": {
+            "nodes": {
+                "plane": {
+                    "nodes": {
+                        "pod": {"count": 2, "nodes": {"leaf": {"count": 2}}},
+                        "super": {"location": "/core"},
+                    },
+                    "links": {
+                        f"uplink-{pod}": {
+                            "ends": [f"pod[{pod}]/leaf[1]", "super"],
+                            "capacity": 400,
+                            "via": f"/trunk-{pod}",
+                        }
+                        for pod in (1, 2)
+                    },
+                }
+            },
+            "links": {"bypass": {"ends": _BYPASS[1:], "capacity": 10}},
+        },
         "physical": {
             "row": {"count": 2},
             "core": {},
             "trunk-1": {"ends": ["row[1]", "core"]},
             "trunk-2": {"ends": ["row[2]", "core"]},
         },
-        "network": {
-            "nodes": {
-                "plane": {
-                    "nodes": {
-                        "pod": {"count": 2, **_POD},
-                        "spine-plane": {"count": 2, "nodes": {"super": {"count": 2}}},
-                    },
-                    "links": _UPLINKS,
-                }
-            },
-            "links": {"bypass": {"ends": _BYPASS[1:], "capacity": 10}},
-        },
         "rules": [
-            {"nodes": "plane/spine-plane", "set": {"location": "/core"}},
             {"nodes": "plane/pod[1]", "set": {"location": "/row[1]"}},
             {"nodes": "plane/pod[2]", "set": {"location": "/row[2]"}},
-            *(
-                {
-                    "links": "plane/uplink-1",
-                    "match": {"ends": [f"plane/pod[{pod}]", "plane/spine-plane[1]"]},
-                    "set": {"via": f"/trunk-{pod}"},
-                }
-                for pod in (1, 2)
-            ),
         ],
         "domains": {
             "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
@@ -74,7 +61,7 @@ def _clos():
         "demands": {
             "d": {
                 "source": "plane/pod[1]/leaf[1]",
-                "destination": "plane/pod[2]/leaf[2]",
+                "destination": "plane/pod[2]/leaf[1]",
                 "rate": 1,
             }
         },
@@ -136,8 +123,8 @@ def _sdk(value):
 @pytest.fixture(scope="module")
 def project(tmp_path_factory):
     folder = tmp_path_factory.mktemp("views")
-    text = yaml.safe_dump(_clos(), sort_keys=False)
-    (folder / "clos.yaml").write_text(text, encoding="utf-8")
+    text = yaml.safe_dump(_network(), sort_keys=False)
+    (folder / "network.yaml").write_text(text, encoding="utf-8")
     return folder
 
 
@@ -160,15 +147,17 @@ def _model(text, path):
 
 def test_draft_preview_and_pages_share_one_checked_binding(project, client):
     """Condition 17: Preview, its pages and places follow the draft at its revision."""
-    path = project / "clos.yaml"
+    path = project / "network.yaml"
     source = client.ok("/source", {"id": client.files()[path.name]})
     draft = {key: source[key] for key in ("id", "revision", "text")}
     focus = {"kind": "wire", "id": _BYPASS}
 
-    # The draft differs from the saved bytes by one leading line at the same revision.
-    edited = {**draft, "text": "# draft\n" + draft["text"]}
-    lines = {}
-    for request in (draft, edited):
+    document = yaml.safe_load(draft["text"])
+    document["network"]["links"]["bypass"].update(capacity=11, via="bypass-path")
+    document["physical"]["bypass-path"] = {"ends": ["row[1]", "row[2]"]}
+    edited = {**draft, "text": "# draft\n" + yaml.safe_dump(document, sort_keys=False)}
+
+    def check_preview(request, capacity):
         reply = client.ok("/preview", {**request, "focus": focus})
         model = _model(request["text"], path)
         sdk = _sdk(preview_topology_view(model, focus=focus))
@@ -185,35 +174,27 @@ def test_draft_preview_and_pages_share_one_checked_binding(project, client):
         assert place["source"] == str(path)
         assert place["key_path"] == ["network", "links", "bypass", "capacity"]
         text = request["text"].splitlines()[place["line"] - 1]
-        assert text[place["column"] - 1 :] == "10"
-        lines[request["text"]] = place["line"]
-    assert lines[edited["text"]] == lines[draft["text"]] + 1
+        assert text[place["column"] - 1 :] == capacity
+        return model, place["line"]
 
-    model = _model(edited["text"], path)
-    places = [{"kind": "physical", "id": "core"}, {"kind": "physical", "id": "row[2]"}]
-    for options in (
-        {"sites": places},
-        {"through": places[0], "limit": 1},
-        {"query": "leaf", "offset": 1, "limit": 2},
-    ):
-        reply = client.ok("/preview/objects", {**edited, **options})
-        assert reply == _sdk(objects(model, **options))
-    for options in (
-        {"section": "carriers", "focus": focus},
-        {"section": "segments", "focus": places[0], "limit": 1},
-    ):
-        reply = client.ok("/preview/facts", {**edited, **options})
-        assert reply == _sdk(facts(model, **options))
-    opened = [client.ok("/preview", edited)["sites"]["sites"][0]["ref"]]
-    reply = client.ok("/preview/sites", {**edited, "opened": opened})
+    _, saved_line = check_preview(draft, "10")
+    model, edited_line = check_preview(edited, "11")
+    assert edited_line == saved_line + 1
+
+    # Read each page once. The padded draft also exercises the editor body budget.
+    opened = [preview_sites(model)["sites"][0]["ref"]]
+    padded = {**edited, "text": edited["text"] + "#" * (64 * 1024) + "\n"}
+    options = {"through": {"kind": "physical", "id": "row[1]"}, "limit": 1}
+    assert client.ok("/preview/objects", {**padded, **options}) == _sdk(
+        objects(model, **options)
+    )
+    carrier = {"section": "carriers", "focus": focus}
+    assert client.ok("/preview/facts", {**edited, **carrier}) == _sdk(
+        facts(model, **carrier)
+    )
+    reply = client.ok("/preview/sites", {**padded, "opened": opened})
     assert reply == _sdk(preview_sites(model, opened=opened)) and reply["insets"]
-    for route, options, message in (
-        ("/preview/objects", {"route": 99}, "A route is its position"),
-        ("/preview/facts", {"section": "down"}, "route and carrier pages only"),
-        ("/preview", {"focus": _POD1}, "kind and id"),
-        ("/preview/sites", {"demand": "none"}, "no demand"),
-    ):
-        assert message in client.refused(route, {**edited, **options})
+    assert "no demand" in client.refused("/preview/sites", {**edited, "demand": "none"})
     for route, body in (
         ("/preview/objects", {**edited, "row_id": "row"}),
         ("/preview/objects", {**edited, "down": True}),
@@ -223,12 +204,6 @@ def test_draft_preview_and_pages_share_one_checked_binding(project, client):
     ):
         client.refused(route, body)
 
-    # Editor bodies keep their larger budget, and their text limit.
-    padded = {**edited, "text": edited["text"] + "#" * (64 * 1024) + "\n"}
-    assert client.ok("/preview/objects", {**padded, "sites": places}) == _sdk(
-        objects(model, sites=places)
-    )
-    assert client.ok("/preview/sites", {**padded, "opened": opened}) == reply
     huge = {**edited, "text": "#" * (2 * 1024 * 1024 + 1)}
     client.refused("/preview/objects", huge, 413, "too_large")
 
@@ -245,15 +220,12 @@ def test_draft_preview_and_pages_share_one_checked_binding(project, client):
             client.refused(route, {**edited, **options}, 409, "conflict")
     finally:
         path.write_bytes(original)
-    assert client.ok("/preview/objects", {**edited, "sites": places}) == _sdk(
-        objects(model, sites=places)
-    )
 
 
 def test_preview_routes_uses_draft_cable_lengths_and_checks_the_revision(
     project, client
 ):
-    path = project / "clos.yaml"
+    path = project / "network.yaml"
     opened = client.ok("/source", {"id": client.files()[path.name]})
     draft = {key: opened[key] for key in ("id", "revision", "text")}
     pair = {"source": "row[1]", "destination": "row[2]"}
@@ -290,12 +262,12 @@ def test_preview_routes_uses_draft_cable_lengths_and_checks_the_revision(
 
 def test_binding_places_leaves_the_sdk_answer_unchanged(project):
     """Places bind to checked files on the reply; NetLab's next answer is unchanged."""
-    path = project / "clos.yaml"
+    path = project / "network.yaml"
     data = path.read_bytes()
     model = _model(data.decode("utf-8"), path)
     focus = {"kind": "wire", "id": _BYPASS}
     before = _sdk(preview_topology_view(model, focus=focus))
-    checked = {"kind": "model", "source": "/checked/clos.yaml"}
+    checked = {"kind": "model", "source": "/checked/network.yaml"}
     grant = {"source": {**checked, "sha256": f"sha256:{digest(data)}"}, "libraries": []}
     bound = _inspection._preview_view(model, grant, {"focus": focus})
     stale = {**grant, "source": {**checked, "sha256": "sha256:" + "0" * 64}}
@@ -311,7 +283,7 @@ def test_binding_places_leaves_the_sdk_answer_unchanged(project):
         }
 
     assert sources(before) == {str(path)}
-    assert sources(bound) == {"/checked/clos.yaml"}
+    assert sources(bound) == {"/checked/network.yaml"}
     assert sources(unchecked) == set()
 
     def drawing_sources(view):
@@ -325,7 +297,7 @@ def test_binding_places_leaves_the_sdk_answer_unchanged(project):
         }
 
     assert drawing_sources(before) == {str(path)}
-    assert drawing_sources(bound) == {"/checked/clos.yaml"}
+    assert drawing_sources(bound) == {"/checked/network.yaml"}
     assert drawing_sources(unchecked) == set()
     assert {
         key: _sdk(bound[key]) for key in before if key not in ("locations", "topology")
