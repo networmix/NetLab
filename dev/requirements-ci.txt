@@ -2,5 +2,5 @@
 netgraph-core @ git+https://github.com/networmix/NetGraph-Core.git@b7a388d611a71f987c8fb7413f98a674396c82bc
 netlab-model @ git+https://github.com/networmix/NetLab-Model.git@a5ecd92fd8ba974ace413ea95ecea795a72f260f
 netlab-sim @ git+https://github.com/networmix/NetLab-Sim.git@0097cb83c54ad87f54e5822d3d01b5bb8b5c2825
-netlab-topogen @ git+https://github.com/networmix/NetLab-TopoGen.git@957cdb99dbd3f09d76fa2b069c9f162498601865
+netlab-topogen @ git+https://github.com/networmix/NetLab-TopoGen.git@1d4ea7aa4c278647c98c65aed6f781d4462497ed
 ngraph @ git+https://github.com/networmix/NetGraph.git@e6727ccf6b2df3796abbec5a4b1f99089d32bbb9
