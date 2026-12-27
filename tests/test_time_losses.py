@@ -97,18 +97,88 @@ def test_destination_restart_loss_belongs_to_the_repair_period(tmp_path):
     assert _amounts(loss) == {"B": (120, 120)}
 
 
+def test_loss_while_a_bgp_decision_has_no_known_cause(tmp_path):
+    doc = _document()
+    doc["units"]["time"] = "ms"
+    doc["network"] = {
+        "nodes": {
+            node: {
+                "asn": 65100 if node == "O" else 65000,
+                "detection_time": detection,
+                "fib_update_time": 10 if node == "B" else 0,
+                "local_repair": False,
+                "switchover": False,
+            }
+            for node, detection in zip("ABCO", (20, 5, 0, 20), strict=True)
+        },
+        "links": {
+            wire: {
+                "ends": list(wire),
+                "metric": metric,
+                "capacity": 10**7,
+                "delay": delay,
+            }
+            for wire, metric, delay in (
+                ("AB", 2, 1),
+                ("AC", 1, 1),
+                ("BC", 3, 1),
+                ("AO", 1, 2),
+                ("BO", 1, 2),
+            )
+        },
+    }
+    doc["domains"]["net"].update(
+        forwarding={
+            "routing": "bgp",
+            "igp": "open_r",
+            "admission": "none",
+            "multipath": True,
+        },
+        decision_delay=10,
+        controller_period=100,
+        controller_delay=20,
+        meshes={
+            "te": {
+                "demands": "**",
+                "routing": "centralized_te",
+                "admission": "none",
+                "count": 1,
+            }
+        },
+    )
+    doc["demands"] = {
+        "in": {"source": "O", "destination": "A", "rate": 15120},
+        "out": {"source": "A", "destination": "O", "rate": 15120},
+    }
+    doc["failures"] = {"restart": {"nodes": "B"}, "cut": {"links": "AC"}}
+    doc["questions"]["time"].update(
+        horizon=100,
+        outages=[
+            {"failures": "restart", "start": 0, "end": 12},
+            {"failures": "cut", "start": 15, "end": 27},
+        ],
+    )
+    run = _run(tmp_path, doc)
+    loss = netlab.losses(run, by="failure", within=(12, 15))
+    assert (loss.lost.amount, loss.no_failure.amount, loss.unknown.amount) == (
+        22680,
+        0,
+        22680,
+    )
+
+
 def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
     run = _run(tmp_path, _document())
     result = netlab.losses(run, by="failure")
     assert result.basis == "time"
     assert result.attribution == "whole_network"
-    assert (result.total_weight, result.unanswered, result.weight) == (8, 0, 6)
+    assert (result.total_weight, result.unanswered, result.loss_weight) == (8, 0, 6)
     assert result.lost == run.lost == netlab.Quantity(Fraction(48), ("Gb/s", "s"))
     assert result.offered.amount == 64
     assert (result.no_failure.amount, result.unknown.amount) == (0, 0)
     assert _amounts(result) == {"a": (32, 16), "b": (32, 16)}
     assert [
-        (row.weight, row.alone_weight, row.present, row.worst_lost.amount)
+        (row.loss_weight, row.alone_weight, row.present_weight, row.worst_lost.amount)
         for row in result.rows
     ] == [
         (4, 2, 4, 16),
@@ -134,7 +204,7 @@ def test_overlapping_outages_have_exact_half_open_volumes(tmp_path):
         beyond=Fraction(1, 2),
         within=(netlab.Quantity(Fraction(6), "s"), 8),
     )
-    assert (threshold.lost.amount, threshold.weight, threshold.total_weight) == (
+    assert (threshold.lost.amount, threshold.loss_weight, threshold.total_weight) == (
         8,
         1,
         2,

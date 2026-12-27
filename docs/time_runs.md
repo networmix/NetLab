@@ -141,6 +141,9 @@ the installed routes at node A, including changes at `at`. Without an
 instant it gives the initial routes. A route with protocol `local` delivers
 at its own node. It can be absent while the node rebuilds after a restart.
 A mesh table also records whether the node can decapsulate arriving tunnels.
+It keeps the weights of the selected tunnels and the share that has no LSP.
+The node's own route lists the links with an installed adjacency SID, so a
+tunnel walk can stop where the next segment is unavailable.
 `traffic` gives the total offered, delivered, excused and lost rates in each
 interval.
 
@@ -174,8 +177,9 @@ earlier failure participates if traffic was already lost immediately before
 the period started. That check uses the whole network, including traffic
 excluded by `where`. After convergence, every active failure participates.
 For time runs, `no_failure` means nothing was down at that moment and no
-failure participates in recovery. A finished outage can still receive a loss
-while routes are rebuilding.
+failure participates in recovery. Loss during an unattributed BGP decision
+that changes a route counts toward `unknown`. A finished outage can still
+receive a loss while routes are rebuilding.
 
 Use `by="period"` with recorded recovery to group by convergence period.
 The `worst` interval of a row is the first period with its largest loss

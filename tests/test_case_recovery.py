@@ -219,3 +219,77 @@ def test_walk_requires_an_installed_local_route_after_restart(tmp_path, mesh):
     assert recovered.decapsulates == (mesh is not None)
     after_repair = timed.convergence_periods[-1]
     assert (after_repair.start.amount, after_repair.settled.amount) == (5, 35)
+
+
+@pytest.mark.parametrize("multipath", (False, True))
+def test_walk_records_unusable_mesh_branches(tmp_path, multipath):
+    model = _network()
+    model["units"]["time"] = "ms"
+    nodes, wires = (
+        ("ABCO", ("AB", "BC", "AO", "CO")) if multipath else ("DAB", ("DA", "AB"))
+    )
+    model["network"] = {
+        "nodes": {
+            node: {
+                "detection_time": 0 if node == "D" else 20,
+                "fib_update_time": 0,
+                "local_repair": False,
+                "switchover": False,
+                **({"asn": 65100 if node == "O" else 65000} if multipath else {}),
+            }
+            for node in nodes
+        },
+        "links": {
+            name: {"ends": list(name), "delay": 1, "metric": 1, "capacity": 1000}
+            for name in wires
+        },
+    }
+    domain = model["domains"]["net"]
+    domain.update(
+        spf_delay=10,
+        controller_period=100,
+        controller_delay=20,
+        meshes={
+            "te": {
+                "demands": "d",
+                "routing": "centralized_te",
+                "admission": "none",
+                "count": 1,
+            }
+        },
+    )
+    if multipath:
+        domain.update(
+            decision_delay=10,
+            forwarding={
+                "routing": "bgp",
+                "igp": "open_r",
+                "admission": "none",
+                "multipath": True,
+            },
+        )
+    source, target = ("B", "O") if multipath else ("D", "B")
+    model["demands"] = {"d": {"source": source, "destination": target, "rate": 100}}
+    model["failures"] = {"restart": {"nodes": "C" if multipath else "A"}}
+    timed = model["questions"]["timed"]
+    timed.update(
+        horizon=600,
+        outages=[{"failures": "restart", "start": 0, "end": 400 if multipath else 12}],
+    )
+    model["questions"] = {"timed": timed}
+    _, record = _publish(tmp_path, model)
+    (run,) = record["timed"].time_studies[0].runs
+    at = Quantity(150 if multipath else 15, "ms")
+    (leaf,) = run.leaves
+    missing = Fraction(1, 2) if multipath else Fraction(1)
+    row = next(
+        row
+        for row in run.delivery
+        if row.interval[0].amount <= at.amount < row.interval[1].amount
+    )
+    assert row.loss["no_route"].amount == missing * row.offered.amount
+    paths = run.recovery.walk(leaf, at)
+    assert sum(path.share for path in paths if path.outcome == "no_route") == missing
+    assert (
+        sum(path.share for path in paths if path.outcome == "delivered") == 1 - missing
+    )

@@ -29,6 +29,7 @@ class RouteTunnel:
     links: tuple[str, ...]
     lsps: tuple[int, ...]
     endpoints: tuple[tuple[str, ...], ...] = ()
+    weight: Fraction | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +40,8 @@ class Route:
     next_hops: tuple[NextHop, ...]
     tunnels: tuple[RouteTunnel, ...] = ()
     decapsulates: bool = False
+    no_route_weight: Fraction = Fraction(0)
+    tunnel_egress: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +134,8 @@ class Recovery:
             or route.next_hops
             or route.tunnels
             or route.decapsulates
+            or route.no_route_weight
+            or route.tunnel_egress
         }
 
     def _check_instant(self, at: Quantity) -> None:
@@ -215,6 +220,15 @@ class Recovery:
             if mesh is not None
             else {}
         )
+        egress = (
+            {
+                node: set(route.tunnel_egress)
+                for node, table in self.initial.items()
+                if (route := table.get(node)) is not None
+            }
+            if mesh is not None
+            else {}
+        )
         for change in self.changes:
             if change.instant.amount > at.amount:
                 break
@@ -224,6 +238,8 @@ class Recovery:
                 routes[change.node] = change.mesh_routes[mesh, destination]
             if mesh is not None and (mesh, change.node) in change.mesh_routes:
                 terminals[change.node] = change.mesh_routes[mesh, change.node]
+            if mesh is not None and change.node in change.routes:
+                egress[change.node] = set(change.routes[change.node].tunnel_egress)
 
         found: list[RecoveryPath] = []
         pending: list[
@@ -258,15 +274,26 @@ class Recovery:
                                 strict=True,
                             )
                         ),
-                        Fraction(len(tunnel.lsps)),
+                        tunnel.weight
+                        if tunnel.weight is not None
+                        else Fraction(len(tunnel.lsps)),
                         tunnel.tail,
                     )
                     for tunnel in route.tunnels
                 ]
-                total = sum(weight for _, weight, _ in branches)
+                total = sum(weight for _, weight, _ in branches) + route.no_route_weight
                 if not total:
                     found.append(RecoveryPath(path, links, share, "no_route"))
                     continue
+                if route.no_route_weight:
+                    found.append(
+                        RecoveryPath(
+                            path,
+                            links,
+                            share * route.no_route_weight / total,
+                            "no_route",
+                        )
+                    )
                 for hops, weight, tail in reversed(branches):
                     if not weight:
                         continue
@@ -279,12 +306,21 @@ class Recovery:
                             link,
                             next((end for end in target if end != sender), None),
                         )
-                        wires += (link,)
                         if (link, sender, receiver) in closed:
                             found.append(
-                                RecoveryPath(branch, wires, portion, "blackhole")
+                                RecoveryPath(
+                                    branch, wires + (link,), portion, "blackhole"
+                                )
                             )
                             break
+                        if tail is not None and (link, target) not in egress.get(
+                            sender, ()
+                        ):
+                            found.append(
+                                RecoveryPath(branch, wires, portion, "no_route")
+                            )
+                            break
+                        wires += (link,)
                         branch += (receiver,)
                     else:
                         if tail is not None and branch[-1] != tail:
@@ -306,6 +342,7 @@ def _routes(
     plain: dict[str, Route] = {}
     meshed: dict[tuple[str, str], Route] = {}
     for row in rows:
+        weights = row.get("tunnel_weights")
         route = Route(
             row.get("protocol"),
             tuple(
@@ -318,10 +355,16 @@ def _routes(
                     tuple(link["link"] for link in tunnel["links"]),
                     tuple(tunnel["lsps"]),
                     tuple(tuple(link.get("ends", ())) for link in tunnel["links"]),
+                    None if weights is None else Fraction(weights[index]),
                 )
-                for tunnel in row.get("tunnels", ())
+                for index, tunnel in enumerate(row.get("tunnels", ()))
             ),
             row.get("decapsulates", False),
+            Fraction(row.get("no_route_weight", 0)),
+            tuple(
+                (link["link"], tuple(link.get("ends", ())))
+                for link in row.get("tunnel_egress", ())
+            ),
         )
         destination = row["destination"]
         if "mesh" in row:
