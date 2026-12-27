@@ -21,8 +21,11 @@ if TYPE_CHECKING:
         TimedFault,
     )
 
-FAILURE_RULES = ("invalid-failure", "unknown-element", "ambiguous-failure")
-"""The rules by which one failure of a question is refused, and not the question."""
+NO_TIME_QUESTION = "no-time-question"
+"""The rule by which a placement is refused that no question over time can follow.
+
+Every other refusal is about the model, such as a time that it does not state.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +115,33 @@ def _one_failure(cause: Mapping[str, object], model: Model) -> dict:
         elif len(rows) != 1:
             _refuse("ambiguous-failure", f"Name both ends of {name!r}", name)
     return failure
+
+
+def check_placement(model: Model, question: str) -> None:
+    """Refuse a question that has no counterpart over time, whatever the model states.
+
+    It reads the definition of the question alone and builds no other model.
+    """
+    from netlab_model import planned_demands
+
+    def refuse(message: str) -> NoReturn:
+        _refuse(NO_TIME_QUESTION, message, question)
+
+    table = model.questions
+    row = table.row(question)
+    if (
+        not _stated(table, row, "type")
+        or table.column("type").value_at(row) != "placement"
+    ):
+        refuse("A time question can follow a computed placement")
+    for field in ("forwarding", "maintenance", "at"):
+        if _stated(table, row, field):
+            refuse(f"Cannot reproduce placement with {field}")
+    if _stated(table, row, "scale") and table.column("scale").value_at(row) != 1:
+        refuse("A time question has no placement scale field")
+    demands = planned_demands(model, question).demands
+    if demands.drawn_scales or demands.profiles:
+        refuse("A fixed static case needs constant, undrawn demand")
 
 
 def failure_members(model: Model, causes: Sequence[Mapping[str, object]]) -> list[dict]:
@@ -409,7 +439,6 @@ def failure_over_time(
         ask,
         build_model,
         model_document,
-        planned_demands,
         resolved_network,
     )
 
@@ -427,35 +456,11 @@ def failure_over_time(
     ):
         _refuse("invalid-question", f"No question named {question!r}")
     question = question.removeprefix("/")
-    row = model.questions.row(question)
-    table = model.questions
-    if (
-        not _stated(table, row, "type")
-        or table.column("type").value_at(row) != "placement"
-    ):
-        _refuse(
-            "not-implemented",
-            "A time question can follow a computed placement",
-            question,
-        )
-    for field in ("forwarding", "maintenance", "at"):
-        if _stated(table, row, field):
-            _refuse(
-                "not-implemented", f"Cannot reproduce placement with {field}", question
-            )
-    if _stated(table, row, "scale") and table.column("scale").value_at(row) != 1:
-        _refuse(
-            "not-implemented", "A time question has no placement scale field", question
-        )
-    planned = planned_demands(model, question).demands
-    if planned.drawn_scales or planned.profiles:
-        _refuse(
-            "not-implemented",
-            "A fixed static case needs constant, undrawn demand",
-            question,
-        )
+    check_placement(model, question)
     members = failure_members(model, causes)
 
+    row = model.questions.row(question)
+    table = model.questions
     document: dict = model_document(model)
     questions, failures = (
         document.setdefault("questions", {}),

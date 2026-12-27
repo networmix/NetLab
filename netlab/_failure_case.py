@@ -501,7 +501,6 @@ class Failures:
         self._loads: tuple[Case, dict] | None = None
         self._largest: dict[tuple[str, int], FailureList | None] = {}
         self._shares: dict[str, Callable[[Mapping], Fraction] | None] = {}
-        self._follows_question: dict[str, bool] = {}
         self._groups: FailureGroups | None = None
 
     def _list(self, question: object, study: object) -> FailureList:
@@ -1000,38 +999,23 @@ class Failures:
         return self.run.model
 
     def _follows(self, listed: FailureList, one: Failure) -> bool:
-        """Whether ``failure_over_time`` can ask what this failure does over time.
+        """Whether a question over time can follow this failure.
 
-        What it refuses about the question it refuses for every case, so it is asked
-        about one case of each question.
+        ``failure_over_time`` makes the same check first. What else it refuses, such as
+        a missing time, the person can put right, and it says so when it is asked.
         """
         from netlab_model import Refused
 
-        from ._failure_over_time import (
-            FAILURE_RULES,
-            failure_members,
-            failure_over_time,
-        )
+        from ._failure_over_time import check_placement, failure_members
 
-        known = self._follows_question.get(listed.question)
-        if one.healthy or not one.causes or known is False:
+        if one.healthy or not one.causes:
             return False
-        causes = self._one_set(one)
         try:
-            failure_members(self._model, causes)
+            check_placement(self._model, listed.question)
+            failure_members(self._model, self._one_set(one))
         except Refused:
             return False
-        if known is None:
-            try:
-                failure_over_time(self._model, listed.question, causes)
-                known = True
-            except Refused as refused:
-                known = False
-                if any(one.rule in FAILURE_RULES for one in refused.refusals):
-                    # Another failure of this question can still be asked about.
-                    return known
-            self._follows_question[listed.question] = known
-        return known
+        return True
 
     def _scale_of(self, listed: FailureList, one: Failure) -> dict | None:
         """The largest scale that fits, and the links that hold it."""

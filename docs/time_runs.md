@@ -67,7 +67,9 @@ different one. A run that reaches the horizon without settling reports
 `deadline_exceeded`.
 
 The placement needs constant, undrawn demand with unit scale. Replayed
-forwarding, maintenance and snapshots taken at a selected time are refused.
+forwarding, maintenance and snapshots taken at a selected time are refused with the
+rule `no-time-question`, because no change of the network helps. Other refusals name
+what to change, such as a `detection_time` that the model does not state.
 A link can go down in both directions. A one-way link effect can drop traffic.
 The [routing limits of NetLab-Sim](https://github.com/networmix/NetLab-Sim/blob/v0.4.0/docs/reference.md#supported-routing)
 apply to the generated question.

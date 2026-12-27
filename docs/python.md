@@ -791,7 +791,8 @@ assert "blackhole" in [way["outcome"] for way in view["path"]["ways"]]
 `after` of a joined case is the loss of the placement. `simulated` is the loss at the end
 of the run, which differs if the demand changes with time. A loss that a run answers has
 the `interval` in which it held. `ask` in `failure()` is given only if nobody simulated the
-failure and `failure_over_time()` can prepare the question.
+failure and a question over time can follow it. `failure_over_time()` can still name a time
+that the model has to state first.
 
 `at` is `before`, `after` or an exact time of the run such as `1/3`. A static case has
 only the first two. Of a run with several events, the time chooses the event, from its

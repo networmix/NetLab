@@ -97,8 +97,9 @@ edits, each run is saved to a new directory, and time questions with
   by their definitions. Equal totals of other demands, seeds or times joined them before,
   and Case then showed the loss of another question. The placement keeps its own loss, and
   the loss at the end of the simulation, `simulated`, stands beside it with its `interval`.
-  **Simulate** is offered where `failure_over_time` can prepare the question. A case is
-  also found by its title.
+  **Simulate** is offered unless `failure_over_time` refuses the placement with the rule
+  `no-time-question`. If the model lacks a time, it is offered and names the time. A case
+  is also found by its title.
 - Case finds any node, place, link, cable or demand of the network. A place lists its
   nodes, a link its cables, and a cable the links that it carries.
   `RunExplorer.failure_demands` finds the demands.

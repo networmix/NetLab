@@ -1094,7 +1094,11 @@ def test_a_simulation_is_offered_only_where_it_can_be_asked(tmp_path):
     asked = {"type": "placement", "demands": "big", "failures": "cut"}
     explorer = _asked(
         tmp_path,
-        {"big": big, "later": later, "drawn": big | {"scale": _DRAWN}},
+        {
+            "big": big,
+            "later": later,
+            "drawn": big | {"scale": _DRAWN},
+        },
         {
             "yes": asked,
             "sampled": asked | {"iterations": 4, "seed": 3},
@@ -1109,12 +1113,27 @@ def test_a_simulation_is_offered_only_where_it_can_be_asked(tmp_path):
         try:
             failure_over_time(explorer._run.model, question, case.causes)
             accepted = True
-        except Refused:
+        except Refused as error:
             accepted = False
+            assert [one.rule for one in error.refusals] == ["no-time-question"]
         view = explorer.failure(question, case=case.index)
         offered[question] = view["ask"] is not None
         assert offered[question] == accepted
     assert [name for name, said in offered.items() if said] == ["sampled", "yes"]
+
+
+def test_a_simulation_is_offered_if_the_model_only_lacks_a_time(tmp_path, monkeypatch):
+    model = yaml.safe_load(_MODEL)
+    del model["rules"], model["questions"]["timed"]
+    explorer = _publish(tmp_path, model)
+    # The page of a case does not wait for a model with the new question.
+    monkeypatch.setattr("netlab_model.build_model", None)
+    monkeypatch.setattr("netlab_model.model_document", None)
+    asked = explorer.failure("static")["ask"]
+    monkeypatch.undo()
+    with pytest.raises(Refused, match="Write detection_time on 'A'") as error:
+        failure_over_time(explorer._run.model, asked["question"], asked["causes"])
+    assert [one.rule for one in error.value.refusals] == ["missing-fact"]
 
 
 def test_the_answer_of_a_gate_is_not_that_of_the_question(tmp_path):
