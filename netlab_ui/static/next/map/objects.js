@@ -1,5 +1,6 @@
 // The objects of a drawing by their addresses: { kind: "node" | "wire" | "physical", address }. A mark or a line for
 // several nodes or links has the kind "nodes" or "wires" and a list of addresses.
+import { levelOf } from "../editing/levels.js";
 import { wireKey } from "./network.js";
 
 /** What a mark, a line or a cable of the drawing stands for, with the addresses of `topology_view`. */
@@ -18,4 +19,16 @@ export function drawnOf(now, object) {
   if (kind === "wire" || kind === "wires") return now.bundles.find(bundle => bundle.links.some(link => link.key === wireKey(first)));
   return now.items.find(item => item.placeId === address) ?? now.cables.find(group => group.cables.some(cable => cable.id === address))
     ?? now.items.find(item => item.placeId && address.startsWith(`${item.placeId}/`));
+}
+
+/** The path of the level where an object stands by itself. A link or a cable is drawn where the paths of its ends part. */
+export function placeOf(index, { kind, address }) {
+  const steps = id => id.split("/").map(step => `>${step}`), trail = name => index.byName.get(name).trail;
+  if (kind === "node") return levelOf(trail(address));
+  const [first] = ["wires", "nodes"].includes(kind) ? address : [address];
+  if (kind === "nodes") return levelOf(trail(first));
+  const ends = kind === "physical" ? index.view.cables.find(cable => cable.id === address)?.ends.map(steps) : first.slice(1).map(trail);
+  if (ends?.length !== 2) return levelOf(steps(address));
+  const [a, b] = ends;
+  return a.slice(0, a.findIndex((step, i) => step !== b[i]));
 }

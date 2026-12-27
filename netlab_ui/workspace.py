@@ -53,6 +53,8 @@ _SCREEN_READERS = 3
 # Keep a second tab's record without retaining a model for every visited row.
 _OPEN_RUNS = 2
 _CASE_WAIT_POLL = 0.1
+# A reading in the background may end by itself in this time before another stops it.
+_BACKGROUND_GRACE = 0.5
 _TERMINAL = frozenset({"cancelled", "completed", "failed"})
 _AUXILIARY_ROLES = ("inputs", "libraries", "results")
 _AUXILIARY = frozenset(_AUXILIARY_ROLES)
@@ -303,6 +305,7 @@ class _RunSession:
 @dataclass
 class _Inspection:
     key: str | None
+    background: bool = False
     stop: Event = field(default_factory=Event)
     finished: Event = field(default_factory=Event)
 
@@ -679,6 +682,8 @@ class Workspace:
             return
         self._waiting_cases.append(inspection)
         try:
+            if self._inspection is not None and self._inspection.background:
+                self._inspection.stop.set()
             while True:
                 if self._closing.is_set():
                     raise _busy()
@@ -690,17 +695,37 @@ class Workspace:
             self._waiting_cases.remove(inspection)
             self._reader_changed.notify_all()
 
+    def _take_reader(self, inspection: _Inspection) -> None:
+        """Take the reader now. A reading in the background gives way to any other."""
+        running = self._inspection
+        if (
+            running is not None
+            and running.background
+            and not inspection.background
+            and self._reader.locked()
+        ):
+
+            def ended() -> bool:
+                return self._inspection is not running
+
+            if not self._reader_changed.wait_for(ended, _BACKGROUND_GRACE):
+                running.stop.set()
+                self._reader_changed.wait_for(ended)
+        if self._closing.is_set() or not self._reader.acquire(blocking=False):
+            raise _busy()
+
     @contextmanager
     def _reading(
         self,
         operation: object = None,
         *,
+        background: bool = False,
         wait_for_case: bool = False,
         abandoned: Callable[[], bool] | None = None,
         record: tuple[ProjectFiles, Relative] | None = None,
     ):
         key = None if operation is None else _text(operation, limit=64)
-        inspection = _Inspection(key)
+        inspection = _Inspection(key, background)
         with self._changed:
             if self._closing.is_set():
                 raise _busy()
@@ -725,8 +750,8 @@ class Workspace:
                     self._preparation_waiters -= 1
             if wait_for_case:
                 self._wait_for_case_reader(inspection, abandoned)
-            elif not self._reader.acquire(blocking=False):
-                raise _busy()
+            else:
+                self._take_reader(inspection)
             self._inspection = inspection
         try:
             yield inspection.stop
@@ -1883,11 +1908,20 @@ class Workspace:
         return self._read_draft(body, "drawing", {"row", "upto"}, inspection)
 
     def preview_row(self, body: object, *, inspection: object = None) -> dict:
-        """Build one row of a draft, and refuse the draft if the row cannot be built."""
-        return self._read_draft(body, "validate", {"row"}, inspection)
+        """Build one row of a draft while nobody asks for anything else.
+
+        A row that cannot be built refuses the draft.
+        """
+        return self._read_draft(body, "validate", {"row"}, inspection, background=True)
 
     def _read_draft(
-        self, body: object, operation: str, options: set[str], inspection: object
+        self,
+        body: object,
+        operation: str,
+        options: set[str],
+        inspection: object,
+        *,
+        background: bool = False,
     ) -> dict:
         from netlab import ModelJob
 
@@ -1898,7 +1932,7 @@ class Workspace:
         _index(row)
         if upto is not None:
             _index(upto)
-        with self._reading(inspection) as stop:
+        with self._reading(inspection, background=background) as stop:
             with self._changed:
                 project, folder = self._project, self._folder
             inputs: dict[Path, str] | tuple[Path, ...]

@@ -63,12 +63,12 @@ export function createOutline(host, desk) {
   }
   const named = name => Object.entries(read().section(name)).map(([key, one]) => part(key, notes[name]?.(one, read()), `${name}/${key}`));
 
-  const count = (label, n, more = "") => element("p", { class: "count" }, label, element("small", {}, `${n.toLocaleString("en-US")}${more}`));
+  const count = (label, n, what, more = "") => part(label, `${n.toLocaleString("en-US")}${more}`, `list/${what}`);
   /** The sets of demands that a step made. They have no lines of their own. */
   function madeSets() {
     const own = new Set(Object.keys(read().section("demands"))), sets = new Map();
     for (const { name } of desk.view.demands) { const [set] = name.split("/"); if (!own.has(set)) sets.set(set, (sets.get(set) ?? 0) + 1); }
-    return [...sets].map(([name, n]) => count(name, n));
+    return [...sets].map(([name, n]) => count(name, n, `demands/${name}`, desk.view.omitted.demands ? "+" : ""));
   }
 
   function paint() {
@@ -83,7 +83,7 @@ export function createOutline(host, desk) {
     const made = stepsOf(draft.value(["recipe"])).map(([one, i]) => { const spec = stepOf(one); return part(spec.label, brief(text.record.choices[one[spec.name]?.[spec.note]] ?? each(draft, one[spec.name]?.[spec.note])), `recipe/${i}`); });
     keepFocus(host, () => host.replaceChildren(
       made.length || more || !view.nodes.length && !view.places.length ? section("recipe", made) : "",
-      section("network", counts.map(([name, n, more]) => count(words.counted[name], n, more))),
+      section("network", counts.map(([name, n, more]) => count(words.counted[name], n, name, more))),
       ...["domains", "demands", "failures", "questions"].map(name => section(name, [...named(name), ...name === "demands" ? madeSets() : []])),
       section("compare", desk.compare.axes().map(([name, note]) => part(name, note, `compare/${name}`))),
       desk.view.questions.length || desk.compare.chosen().length ? section("metrics", [part(desk.compare.chosen().join(", ") || text.record.unset, "", "metrics")]) : "",

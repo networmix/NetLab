@@ -5,7 +5,7 @@ import { changes } from "../../editing/changes.js";
 import { opened } from "../../editing/levels.js";
 import { removal } from "../../editing/removal.js";
 import { renameRecord } from "../../editing/rename.js";
-import { parts, routes, setRoute } from "../../editing/routes.js";
+import { linksOver, parts, routes, setRoute } from "../../editing/routes.js";
 import { changeLabel, deleteLabel } from "../../editing/text.js";
 import { number } from "../../editing/yaml.js";
 import { described } from "../../editing/copies.js";
@@ -182,8 +182,9 @@ export function createCard(desk) {
   function cableCard({ a, b, cables }) {
     const { view } = desk, unit = view.units.length;
     return [element("h3", {}, text.link.between(a.name, b.name)), ...cables.map(cable => {
-      const carried = view.links.filter(link => link.over.some(name => parts(view, name).includes(cable.id)));
-      const total = carried.every(link => typeof link.capacity === "number") ? carried.reduce((sum, link) => sum + link.capacity, 0) : null;
+      const over = linksOver(view, cable.id), carried = over.map(({ link }) => link);
+      // A link that partly runs elsewhere has no known share of its capacity here.
+      const total = over.every(({ link, whole }) => whole && typeof link.capacity === "number") ? carried.reduce((sum, link) => sum + link.capacity, 0) : null;
       return element("fieldset", {}, element("legend", {}, cable.id),
         numberField(text.cable.length, cable.length, value => value > 0, value => desk.edit(draft => { if (!view.stated.length) changes.measure(draft, "length", unit); draft.set([...cable.path, "length"], number(value)); }), { unit, locked: !cable.own }),
         element("p", {}, `${text.status.links(carried.length)}${carried.length ? `: ${some(carried.map(link => text.link.between(link.a, link.b)))}` : ""}`),

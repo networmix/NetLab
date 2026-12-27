@@ -10,6 +10,7 @@ import { kindOf } from "../../editing/schema.js";
 import { designs, fieldsFor, sitesOf, stepOf } from "../../editing/steps.js";
 import { deleteLabel } from "../../editing/text.js";
 import { studyFields } from "./compare.js";
+import { createLists } from "./lists.js";
 import { mix, whatFails } from "./failures.js";
 import { clean, unitChoices, unused } from "./parts.js";
 import { choice, control, raw } from "./values.js";
@@ -25,7 +26,7 @@ export const pathOf = address => {
 };
 
 export function createRecord(desk) {
-  const asked = new Map(), read = () => desk.source.draft;  // The fields that a person has just asked for, by the path of their record.
+  const list = createLists(desk), asked = new Map(), read = () => desk.source.draft;  // The fields that a person has just asked for, by the path of their record.
   const wanted = path => { const key = path.join("/"); if (!asked.has(key)) asked.set(key, new Set()); return asked.get(key); };
 
   /** What a field can name, by the name of the field. */
@@ -186,6 +187,7 @@ export function createRecord(desk) {
     focusField,
     /** The panel of the record at an address, or null if the text has none. */
     panel(address) {
+      if (address.startsWith("list/")) return list(address.slice("list/".length));
       const path = pathOf(address), [section] = path, kind = kindOf(section), draft = read();
       if (section === "recipe") return desk.schema ? step(path) : null;
       if (section === "study") return !desk.schema ? null : path.length > 1 ? desk.compare.panel(path[2], variedRow) : metrics();

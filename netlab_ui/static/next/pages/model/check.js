@@ -16,10 +16,11 @@ export function filesNamed(text, files, own) {
  * `question()` is what the page shows: { text, id, revision, row, upto, files }, where `upto` is the number of steps
  * after which it stops. `onAnswer` gets { answer } for a network, or
  * { issues } for a text that NetLab refuses, and `onWait` is called when a question begins or ends. The other runs of a
- * study are built one after another while nothing else is asked, and `onRow(row, issue)` tells of each, with null for a good one.
+ * study are built one after another, and `onRow(row, issue)` tells of each, with null for a good one. The server stops
+ * such a build when anything else is asked, and then it is asked for again.
  */
 export function createCheck(request, question, { onAnswer, onWait, onRow }) {
-  let round = 0, under = null, wanted = null, answered = null, timer = null, busy = false, settled = [];
+  let round = 0, wanted = null, answered = null, timer = null, busy = false, settled = [];
   const key = ({ text, id, revision, row, upto }) => JSON.stringify([text, id, revision, row, upto]);
 
   async function ask({ text, id, revision, row, upto, files }, path = "/preview/drawing") {
@@ -32,7 +33,7 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
       return { answer: await request(path, { text, ...id ? { id, revision } : {}, row, ...upto == null ? {} : { upto }, inputs }) };
     } catch (error) {
       // Without an answer about the text itself, the next look at the page asks again.
-      return error.issues?.length ? { issues: error.issues } : { issues: [{ message: error.message, places: [] }], lost: true };
+      return error.issues?.length ? { issues: error.issues } : { issues: [{ message: error.message, places: [] }], lost: true, stopped: error.code === "cancelled" };
     }
   }
 
@@ -41,9 +42,12 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
     const mine = round += 1;
     for (let row = 0; row < Math.min(rows, most); row += 1) {
       if (row === asked.row) continue;
-      under = ask({ ...asked, row, upto: null }, "/preview/row");  // The server reads one at a time.
-      const said = await under;
-      if (mine !== round || said.lost) return;
+      let said;
+      do {
+        said = await ask({ ...asked, row, upto: null }, "/preview/row");
+        if (mine !== round || key(asked) !== key(question())) return;
+      } while (said.stopped);
+      if (said.lost) return;
       onRow(row, said.issues?.[0] ?? null);
     }
   }
@@ -54,7 +58,6 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
     round += 1;
     onWait();
     let last = null;
-    await under;
     while (wanted !== null) {
       const asked = wanted, said = await ask(asked.question);
       if (wanted !== asked) continue;
@@ -85,6 +88,6 @@ export function createCheck(request, question, { onAnswer, onWait, onRow }) {
       timer = setTimeout(run, delay);
     },
     /** Tells why NetLab refuses a text, or null, before it takes the place of the present one. */
-    async refusal(text) { round += 1; await under; return (await ask({ ...question(), text, upto: null })).issues?.[0].message ?? null; },
+    async refusal(text) { return (await ask({ ...question(), text, upto: null })).issues?.[0].message ?? null; },
   };
 }
