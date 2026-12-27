@@ -15,7 +15,7 @@ export const text = {
   taken: name => `${name} already exists.`, moved: "The text has changed, so choose again.", needZero: "Enter zero or a larger number.", needCount: "Enter a whole number above zero.", wait: "Wait until the network is checked.",
   held: { check: "Possible when the network on the page is checked.", field: "Possible when the open field is finished." }, copies: "Copies",
   actions: { undo: "Undo", redo: "Redo", save: "Save" },
-  save: { title: "Save the model", copy: "Save a copy", name: "File name", first: "model.yaml", form: "End the name with .yaml.", folder: "Open a project folder to save the model." },
+  save: { title: "Save the model", copy: "Save a copy", name: "File name", first: "model.yaml", form: "Enter a file name without folder separators.", folder: "Open a project folder to save the model." },
   bar: { source: "YAML", map: "Map", diagram: "Diagram", settings: "Settings", variant: "Variant" },
   census: {
     build: "Build the map", stop: "Stop", unbuilt: "Map not built", before: "Drawing from before the change", variant: name => `Map of ${name} not built`,
