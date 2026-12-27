@@ -31,7 +31,7 @@ export const text = {
   rank: (at, all) => `${at} of ${all}`, previous: one => `Previous ${one}`, next: one => `Next ${one}`,
   studyList: "Study cases", seed: value => `seed ${value}`,
   when: { title: "Time", before: "Before failure", beforeEvent: "Before the event", beforePeriod: "Before this period", mean: "Mean demand", draw: "This draw", during: "During convergence", now: time => `At ${time}`, after: "After convergence" },
-  earlier: "Earlier", later: "Later", unfinished: "Not reached before the end of the run", notTimed: "Not simulated", notRecorded: "Not recorded", unmoved: "–", span: (from, to) => `${from} to ${to}`,
+  earlier: "Earlier", later: "Later", unfinished: "Not reached before the end of the run", notRecorded: "Not recorded", ofTime: (some, all) => `${some} of ${all}`, stopped: (at, all) => `The run stopped at ${at} of ${all}.`, span: (from, to) => `${from} to ${to}`,
   times: value => `${Number(Number(value).toPrecision(3))}×`, at: (name, when) => `${name}, ${when}`,
   find: "Find", found: n => many(n, "row"), nothing: "Nothing found", all: "Show all",
   history: { title: n => `Events (${n})`, name: "Events", first: n => `First ${n}` },
@@ -39,11 +39,13 @@ export const text = {
   scale: {
     back: "Results", links: "Tightest links", between: "Between places", more: n => `+ ${many(n, "more pair")} of places`,
   },
+  // What the network without this failure still has at that time.
+  without: { before: "Before the event", outages: "With outages only", works: "With works only", outages_works: "With outages and works only" },
   scaleTabs: { limit: "Limit", nodes: "Nodes", links: "Links" },
   expansion: (name, part) => `${name} (expansion ${part})`,
   tabs: { nodes: "Nodes", demands: "Demands", path: "Path", fib: "FIB", loss: "Loss", links: "Links" },
   causes: { down: "Blackhole", loop: "Micro-loop", no_route: "No route", capacity: "Congestion", lost_path: "No path", lost_capacity: "Not enough capacity", drop: "Dropped", hard_drain: "Drained" },
-  chart: { lost: "Lost traffic", time: unit => ["Time", unit].filter(Boolean).join(", "), unknown: "Lost traffic over time is not recorded", healthy: "without failures", mean: "at mean demand", last: "Last FIB update", overlap: "A demand can appear in several rows for updates it needed or could have used to recover.", down: "Down", demands: n => many(n, "demand"), fewer: "Show fewer", more: n => `and ${n} more` },
+  chart: { lost: "Lost traffic", time: unit => ["Time", unit].filter(Boolean).join(", "), unknown: "Lost traffic over time is not recorded", last: "Last FIB update", overlap: "A demand can appear in several rows for updates it needed or could have used to recover.", down: "Down", demands: n => many(n, "demand"), fewer: "Show fewer", more: n => `and ${n} more` },
   steps: {
     detection: "Failure detection", link_down: "Link-down delay", member_up: "LAG member recovery", hold: "Hold timer", discovery: "Neighbor discovery", hello: "Hello propagation", adjacency: "Adjacency announcement",
     session: "BGP session establishment", flooding: "IGP flooding", spf: "SPF delay", route_delete: "Route delete delay", bgp_decision: "BGP decision process", bgp_update: "BGP UPDATE propagation",
@@ -69,7 +71,7 @@ export const text = {
     title: "Limits", held: "Limits held", violated: "Limits violated", limit: "Limit", result: "Result", value: "In this case", broken: "violated", kept: "held", within: (some, all) => `${some} of ${all} in time`,
     late: limit => `Late, ${limit}`, offered: "Offered", missing: "Late", find: "Find late demands",
   },
-  demands: { from: "From", to: "To", corner: "Src \\ Dst", none: "No loss", lasting: "Not recovered", upTo: value => `up to ${value}`, noTimes: "This answer has no times", notRecorded: "Recovery times are not recorded", full: "Congestion only", other: n => `${many(n, "demand")} without loss` },
+  demands: { from: "From", to: "To", corner: "Src \\ Dst", none: "No loss", lasting: "Not recovered", nextEvent: "Not recovered before the next event", upTo: value => `up to ${value}`, noTimes: "This answer has no times", notRecorded: "Recovery times are not recorded", full: "Congestion only", other: n => `${many(n, "demand")} without loss` },
   path: { choose: "Choose a demand", none: "Paths are not recorded", ways: "Paths at this time", changes: "Path over time", step: "Step", node: "Node", share: "Share", ends: { delivered: "", no_route: "no route", blackhole: "blackhole", loop: "loop" }, more: n => `+ ${many(n, "path")}` },
   nodes: { title: "Traffic to each node", node: "Node", received: "Delivered", offered: "Offered", all: "All nodes", updates: "FIB updates", none: "No FIB updates", unknown: "FIBs are not recorded", notRecorded: "Received traffic is not recorded", several: "No demand ends at a single node", more: n => many(n, "more node"), of: name => `Links of ${name}`, routes: n => many(n, "destination") },
   fib: {

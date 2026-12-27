@@ -16,7 +16,7 @@ from netlab_model import Model, Number, fraction_text, read_fraction
 
 from ._failure_list import messages
 from ._losses import LossKey, _identity, losses
-from ._run_course import TrafficPeriod, _loss_integral
+from ._run_course import TrafficPeriod, _loss_integral, routing_periods
 from ._screen_data import Object
 from ._screen_study import ScreenConflict
 from ._screen_table import _csv_number
@@ -407,6 +407,11 @@ def _period_window(
         )
         if (settled := row.get("settled")) is not None:
             found["settled"] = Quantity(max(start, min(end, settled.amount)), unit)
+            # A phase without time was cut off here, or the run itself had none.
+            if start >= settled.amount > row["start"].amount:
+                found["outside"] = "during"
+            elif row["end"].amount > settled.amount >= end:
+                found["outside"] = "after"
         return found
 
     return (
@@ -447,9 +452,22 @@ def _period_readings(
             for index, (left, right) in enumerate(((start, middle), (middle, end))):
                 if left < right and row.start.amount < right and row.end.amount > left:
                     peaks[index] = max(peaks[index], share)
-        measured = period["lost"] is not None
-        period["peak_during"] = peaks[0] if measured else None
-        period["peak_after"] = peaks[1] if measured and settled is not None else None
+        outside = period.pop("outside", None)
+        gaps = {
+            "during": None if start < middle else "outside" if outside else "no_change",
+            "after": "not_reached"
+            if settled is None
+            else None
+            if middle < end
+            else "outside"
+            if outside
+            else "no_time",
+        }
+        if period["lost"] is None:
+            gaps = {name: gap or "not_recorded" for name, gap in gaps.items()}
+        period["gaps"] = gaps
+        for name, peak in zip(("during", "after"), peaks, strict=True):
+            period[f"peak_{name}"] = peak if gaps[name] is None else None
         period["duration"] = (
             Quantity(middle - start, run.time_unit) if settled is not None else None
         )
@@ -1082,20 +1100,25 @@ def time_run_view(
     ]
     if not by_peak:
         _period_readings(page, traffic, chosen)
-    duration = (
-        Quantity(
-            max(
-                (
-                    (item["settled"] or item["end"]).amount - item["start"].amount
-                    for item in window
-                ),
-                default=Fraction(),
-            ),
-            chosen.time_unit,
-        )
-        if converged
-        else None
-    )
+    unfinished = any(row.get("unfinished") for row in window)
+    duration = None
+    if converged:
+        # A run that ended before convergence knows only its last change of a route.
+        windows = routing_periods(chosen, chosen.recovery) if unfinished else ()
+        latest = {start: at for start, at, *_ in windows or () if at > start}
+        lasted = [
+            at - item["start"].amount
+            for item in window
+            if (
+                at := item["settled"].amount
+                if item["settled"]
+                else latest.get(item["start"].amount)
+            )
+            is not None
+        ]
+        if lasted or not unfinished:
+            longest = max(lasted, default=Fraction())
+            duration = Quantity(longest, chosen.time_unit)
     track_rows = []
     if tracks is not None:
         by_member: dict[str, list[Object]] = {}
@@ -1183,7 +1206,7 @@ def time_run_view(
             else None,
             "stable": chosen.convergence,
             "convergence_time": duration,
-            "convergence_at_least": any(row.get("unfinished") for row in window),
+            "convergence_at_least": unfinished,
             "variant": "schedule" if schedule_view else "recovery",
             "scheduled": scheduled,
             "tracks": track_rows,

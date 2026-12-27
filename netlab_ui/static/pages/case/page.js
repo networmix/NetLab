@@ -21,6 +21,7 @@ import { createMap } from "../../map/map.js";
 import { placeOf } from "../../map/objects.js";
 import { readWireKey, recordNetworkOf, wireKey } from "../../map/network.js";
 import { metric, metricName } from "../../metrics/metric.js";
+import { numberOf, readingText } from "../../metrics/reading.js";
 import { amount, exactNumber, percent, ticks, time, volume, volumeExactly } from "../../metrics/values.js";
 import { isLong, quantityText, readableQuantityFormatter, timeText } from "../../quantity.js";
 import { demandAddress, demandChoice, sameDemand } from "./demand.js";
@@ -43,6 +44,8 @@ const own = ["at", "event", "tab", ...object, "demand", "demand_part", "whole_de
 
 /** The parts that are about one demand, which the map draws and the time chart marks. */
 const picks = tab => tab === "path" || tab === "demands";
+/** The metric of what is lost without this failure, by what else there is then. */
+const references = { before: "loss_before_event", outages: "loss_outages", works: "loss_works", outages_works: "loss_outages_works" };
 const isWord = at => at === "before" || at === "after";
 /** Whether two exact times are equal, such as 12 and 12/1. */
 const isSame = (one, other) => exactNumber(one) === exactNumber(other);
@@ -155,8 +158,8 @@ export function mount(host, app) {
   function usual() {
     const { row, time: course, is_healthy: healthy } = known.failure;
     if (healthy) return "before";
-    // A run that ended before convergence has nothing after it.
-    if (course && course.settled === null) return row.during?.lost > 0 ? worst() : instants().at(-1).exact;
+    // A run that ended before convergence has nothing after it, and an event can come as soon as the routes are at rest.
+    if (course && !course.after_at) return row.during?.lost > 0 ? worst() : instants().at(-1).exact;
     const last = row.simulated ?? row.after;
     if (!course || last?.lost > 0) return row.after ? "after" : worst();
     return row.during?.lost > 0 ? worst() : "after";
@@ -168,11 +171,11 @@ export function mount(host, app) {
   function onAxis(at) {
     const course = known.failure.time;
     if (!course || at === "before") return null;
-    return at === "after" ? course.settled ?? course.end : exactNumber(at);
+    return at === "after" ? course.after ?? course.end : exactNumber(at);
   }
   const choose = (at, options) => app.move({ at, event: isWord(at) ? event() : null }, options);
   function step(by, now) {
-    const next = beside(instants(), now === "after" ? known.failure.time.settled_at : now, by);
+    const next = beside(instants(), now === "after" ? known.failure.time.after_at : now, by);
     if (next) choose(next.exact, { replace: true });
   }
 
@@ -184,8 +187,8 @@ export function mount(host, app) {
     if (healthy) return "";
     // The words mean one event. A run that has not kept its events apart only has its times.
     const whole = several() && !course.part;
-    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? crowded() ? text.when.beforePeriod : text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && course.settled === null ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
-    const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.settled_at : now, by) ? null : "" });
+    const phase = known.moment.phase, choices = whole ? [] : [...known.failure.has_before ? [["before", known.failure.before_mean_demand ? text.when.mean : course?.part ? crowded() ? text.when.beforePeriod : text.when.beforeEvent : text.when.before]] : [], ...course?.has_convergence ? [["during", text.when.during]] : [], ...course && !course.after_at ? [] : [["after", stands() ? text.when.draw : text.when.after]]];
+    const walk = (by, sign, label) => button(sign, () => step(by, now), { class: "icon", "aria-label": label, title: label, disabled: beside(instants(), now === "after" ? course.after_at : now, by) ? null : "" });
     return element("div", { class: "when" }, choices.length ? segmented(text.when.title, choices.map(([id, label]) => ({ id, label })), phase, id => choose(id === "during" ? worst() : id)) : "",
       course && phase !== "before" ? element("div", { class: "walk" }, walk(-1, "‹", text.earlier), element("output", {}, time(onAxis(now) - origin(), units.time)), walk(1, "›", text.later)) : "");
   }
@@ -274,18 +277,25 @@ export function mount(host, app) {
   const results = () => known.failure.scale ? { page: "results", state: { record: app.state.record, ...pick(app.state, compared) } } : several() ? runOf({ ...app.state, run: app.state.run ?? known.failure.run }) : ({ page: "results", state: { record: app.state.record, question: known.failure.list.question, study: known.failure.list.study || null, ...pick(app.state, compared) } });
 
   function figures() {
-    const { row, healthy, time: course, units, is_healthy: whole } = known.failure, base = healthy?.after?.share ?? 0, { after, during, simulated, settled, fullest, loss_recorded: recorded } = row, last = simulated ?? after;
+    const { row, healthy, reference, time: course, units, is_healthy: whole } = known.failure, base = reference?.loss?.share ?? 0, { after, simulated, fullest, readings } = row, last = simulated ?? after;
     // The placement answers for the network after convergence, whatever time is shown.
-    const placed = full(fullest, course), least = row.draw ? "loss_mean_demand" : "loss_healthy";
-    if (whole) return element("div", { class: "figures" }, metric(least, after ? percent(after.share) : text.notRecorded), placed);
+    const placed = full(fullest, course), least = references[whole ? healthy?.held : reference?.kind] ?? (row.draw ? "loss_mean_demand" : "loss_healthy");
+    if (whole) return element("div", { class: "figures" }, metric(least, readingText(readings.after, percent)), placed);
     // While traffic is still lost at the end, the volume only tells how long the simulation is. An event of a run begins with it.
-    const lost = course?.volume > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(course.volume, units.rate, units.time) }, volume(course.volume, units.rate, units.time))) : "";
-    return element("div", { class: "figures" }, course?.whole_run ? lost : "", metric("loss_after", after ? percent(after.share) : recorded ? text.unfinished : text.notRecorded),
-      stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : during ? percent(during.share) : !course ? text.notTimed : recorded ? text.unmoved : text.notRecorded),
+    const amiss = numberOf(course?.volume), lost = amiss > 0 && !(last?.lost > 0) ? metric("lost_volume", element("span", { title: volumeExactly(amiss, units.rate, units.time) }, readingText(course.volume, one => volume(one, units.rate, units.time)))) : "";
+    return element("div", { class: "figures" }, course?.whole_run ? lost : "", metric("loss_after", readingText(readings.after, percent)),
+      stands() && !course ? "" : metric("loss_before", known.failure.ask ? known.follow = followButton() : readingText(readings.during, percent)),
       differs(row) ? metric("loss_simulated", percent(simulated.share)) : "",
-      course ? metric("convergence", several() && !course.part ? text.notRecorded : settled === null ? text.unfinished : time(settled, units.time)) : "", placed, base > 0 ? metric(least, percent(base)) : "",
+      course ? metric("convergence", several() && !course.part ? text.notRecorded : readingText(readings.convergence, one => time(one, units.time))) : "", placed, base > 0 ? metric(least, percent(base)) : "",
       course?.whole_run ? "" : lost, after?.excused > 0 ? metric("excused", amount(after.excused, units.rate)) : "", app.state.case_walk ? frequency(known.walk?.often) : "");
   }
+  /** Up to where a run that was stopped has the numbers above. */
+  function stopped() {
+    const { time: course, units } = known.failure;
+    return !course || course.complete ? "" : element("p", { class: "note stopped" }, text.stopped(time(simulated(course), units.time), time(course.horizon, units.time)));
+  }
+  /** The time that a run covers, also when the page shows one event of it. */
+  const simulated = course => course.whole_run ? course.whole_run.end - course.whole_run.start : course.duration;
   /** How often the variant has this case, over all its runs, as the list of the study counts it. */
   const frequency = often => often ? element("div", { class: "metric", role: "group", "aria-label": text.often.title },
     element("div", { class: "metric-name" }, tip(element("span", { class: "metric-label" }, text.often.title), text.often.tip)),
@@ -304,7 +314,7 @@ export function mount(host, app) {
       ...row.during?.interval ? [[metricName("loss_before"), span(row.during.interval)]] : [],
       ...row.after?.interval ? [[metricName("loss_after"), span(row.after.interval)]] : [],
       ...row.simulated && !differs(row) ? [[metricName("loss_simulated"), percent(row.simulated.share)]] : [],
-      ...course ? [[text.simulatedTime, time(course.duration, units.time)]] : [],
+      ...course ? [[text.simulatedTime, course.complete ? time(simulated(course), units.time) : text.ofTime(time(simulated(course), units.time), time(course.horizon, units.time))]] : [],
       ...course?.static?.after ? [[text.when.after, element("a", { href: app.href("case", { record: app.state.record, ...place(course.static), ...pick(app.state, compared) }) }, text.twin(course.static.question, percent(course.static.after.share)))]] : [],
       ...factors?.total === 1 ? [[text.factors.demand, text.factors.of(factors.rows[0].address, quantityText(factors.rows[0].factor, "ratio"))]] : row.draw?.traffic ? [[text.factors.demand, text.factors.traffic(quantityText(row.draw.traffic, "ratio"))]] : [],
       ...same?.next && !app.state.case_walk ? [[text.same, element("a", { href: to(same.next) }, text.sameLoss(same.failures, one))]] : [],
@@ -335,6 +345,9 @@ export function mount(host, app) {
     const { row, asked_set: one } = known.failure, called = withNames(row, known.names ?? addresses), title = one ? text.simulate.one(failureName({ ...called, cause_sets: [one] }), row.cause_sets.length) : failureName(called);
     return simulate(app, { ...known.failure, still, started }, `${text.simulate.run}: ${title}`, shown).catch(error => { if (error.name !== "AbortError") app.say(error.message); });
   }
+  /** What a loss of this case is compared with: its name in a column and beside the dashed line. */
+  const withoutName = kind => known.failure.row.draw && !(kind in text.without) ? text.loss.mean : text.without[kind] ?? text.loss.healthy;
+  const withoutSteps = ({ reference, time: { start, end } }) => reference?.course.length ? reference.course : reference?.loss ? [{ start, end, share: reference.loss.share }] : [];
   const full = (one, course) => one?.share != null ? metric("utilization", percent(one.share), { below: fullestName(one, course) }) : "";
   function fullestName({ from, to }, course) {
     const { node } = known.names ?? addresses, said = text.flow(node(from), node(to)), below = course ? text.at(said, text.when.after.toLowerCase()) : said, title = tipOf(text.flow(from, to), said);
@@ -373,7 +386,7 @@ export function mount(host, app) {
       limit: () => limitPanel({ ...all, scale: failure.scale, chosen }),
       loss: () => [
         ...limitsPanel({ ...all, limits: isJudged(now) ? failure.limits : null, chosen: demandChoice(state), findLate: () => app.move({ late: 1 }) }),
-        ...lossPanel({ ...all, chosen: demandChoice(state), drawn: Boolean(failure.row.draw) }),
+        ...lossPanel({ ...all, chosen: demandChoice(state), without: withoutName(moment.reference) }),
         workReadings(failure.time?.works ?? [], failure.time?.work_unknown, failure.units.time),
       ],
       demands: () => demandsPanel({ ...all, chosen: moment.path?.leaf }), path: () => pathPanel({ ...all, update: known.update }),
@@ -416,7 +429,7 @@ export function mount(host, app) {
     const { failure } = known;
     timeline?.destroy();
     timeline = failure.time?.course.length ? createTimeline({
-      course: failure.time, down: outages(failure.time), origin: origin(), healthy: failure.healthy?.after?.share ?? 0, drawn: Boolean(failure.row.draw), unit: failure.units.time,
+      course: failure.time, down: outages(failure.time), origin: origin(), without: withoutSteps(failure), withoutName: withoutName(failure.reference?.kind), unit: failure.units.time,
       onTime(when, last) {
         // The marker follows the pointer. The network of that time is asked for when it rests.
         const at = before(when);
@@ -450,7 +463,7 @@ export function mount(host, app) {
     const updates = failure.time?.last_updates.filter(one => sameDemand(one.leaf, moment.path?.leaf));
     known.update = updates?.find(one => one.node === state.node) ?? updates?.[0] ?? null;
     keepFocus(host, () => {
-      scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures(), more());
+      scene.top.replaceChildren(...head(), recordNotice(app, known.notice), figures(), stopped(), more());
       scene.phases.replaceChildren(phases(now));
       scene.parts.replaceChildren(tabs(app, "case", list, { label: text.parts }));
       drawPanel(state, now);

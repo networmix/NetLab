@@ -2,6 +2,7 @@
 import { chooser, exactText } from "../../dom.js";
 import { atLeastMinute, isLong, nameText, numberFormat, quantityText, readableQuantities, readableQuantityFormatter, timeText, timeTexts, unitText } from "../../quantity.js";
 import { metric } from "../../metrics/metric.js";
+import { gapText } from "../../metrics/reading.js";
 import { percent } from "../../metrics/values.js";
 import { button, element, focusOn, input, segmented } from "../../frame/controls.js";
 import { recordNotice, recordStatus } from "../../frame/record.js";
@@ -92,8 +93,8 @@ function eventTable(app, state, events, instant, saved, clock, showVolume) {
         href: app.href("run", { ...state, from: row.start.exact, to: row.end.exact, offset: null, breakdown_offset: null }) }, clock(row.start)),
       index === current ? element("div", { class: "run-at", title: exactText(instant.at) }, text.at(timeText(instant.at))) : ""),
     ...events.convergence && saved ? [
-      cell(row.peak_during, quantityText(row.peak_during, "percent")),
-      cell(row.peak_after, quantityText(row.peak_after, "percent"), "number run-after", row.unfinished ? text.notSettled : text.notRecorded),
+      cell(row.peak_during, quantityText(row.peak_during, "percent"), "number", gapText(row.gaps.during)),
+      cell(row.peak_after, quantityText(row.peak_after, "percent"), "number run-after", gapText(row.gaps.after)),
     ] : [],
     ...events.convergence ? [cell(row.duration, milliseconds(row.duration), "number", row.unfinished ? text.notSettled : text.notRecorded)] : [],
     ...saved ? [cell(row.lost, showVolume(row.lost))] : [],
@@ -431,7 +432,7 @@ export function mount(host, app) {
             : text.finishStatus[data.work.finish.status], { label: text.by }) : ""] : [
         metric("run_loss", reading(share, shareText), { label: zoomed ? text.intervalShare : text.share }),
         metric("loss_time", reading(timeWithLoss, readableQuantities([timeWithLoss])[0])),
-        metric("convergence", reading(data.convergence_time, data.convergence_time
+        metric("convergence", data.convergence_at_least && !data.convergence_time ? text.notSettled : reading(data.convergence_time, data.convergence_time
           ? (data.convergence_at_least ? text.atLeast : text.upTo)(readableQuantities([data.convergence_time])[0]) : ""))]),
       element("div", { class: "run-choices" }, ...choices),
       element("div", { class: `run-layout ${isSchedule ? "run-schedule-layout" : ""}` },

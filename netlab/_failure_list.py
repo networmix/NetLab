@@ -213,9 +213,13 @@ class Followed:
         have been at rest since then.
         """
         unit = self.run.time_unit
-        if self.settled is not None and self.one_state:
+        if self.settled is not None and (self.one_state or self.period is not None):
             return PartReading(Quantity(self.settled - self.start, unit))
-        windows = routing_periods(self.run, self.run.recovery)
+        windows = [
+            window
+            for window in routing_periods(self.run, self.run.recovery) or ()
+            if self.period is None or window[0] == self.start
+        ]
         if windows:
             longest = max(settled - start for start, settled, *_ in windows)
             return PartReading(Quantity(longest, unit), self.unsettled)
@@ -339,7 +343,7 @@ class Failure:
             "simulated": self.timed.loss_after,
             "convergence": self.timed.convergence,
         }[name]
-        if part.gap is None and not self.simulated_whole:
+        if part.gap is None and not self.by_run and not self.simulated_whole:
             # Another set of its causes has no run, and can lose more.
             return PartReading(part.value, ReadingGap("not_run"))
         return part

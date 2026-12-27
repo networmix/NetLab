@@ -1,0 +1,43 @@
+// The words of a reading of which a part can be unknown. NetLab decides what is known: `value`, whether it is a `bound`,
+// and the `gaps`. A page only writes that, with the same words everywhere.
+const many = (n, one) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
+const unreached = "Not reached before the end of the run";
+const words = {
+  stopped: unreached, not_reached: unreached, not_recorded: "Not recorded", not_run: "Not simulated",
+  no_traffic: "No traffic offered", no_change: "No route changed", no_time: "No time before the next event", outside: "Not in this interval",
+};
+/** Why a reading has no value, in words. */
+export const gapText = kind => words[kind];
+const nothing = new Set(["no_traffic", "no_change", "no_time"]);  // There is nothing to measure, so nothing is unknown.
+const short = {
+  after: { stopped: n => `${n} not reached`, not_reached: n => `${n} not reached` },
+  during: { stopped: n => `${many(n, "run")} ended earlier`, not_reached: n => `${many(n, "run")} ended earlier` },
+};
+const counted = { not_recorded: n => `${n} not recorded`, not_run: n => `${n} not simulated` };
+
+/** The reading as a number, or null where there is none. */
+export const numberOf = reading => reading?.value?.approx ?? reading?.value ?? null;
+const gapsOf = reading => reading.gaps ?? (reading.gap ? [reading.gap] : []);
+
+/** Why a reading has no value. Of several reasons no one stands for all, and `leftOut` tells them. */
+export function lacking(reading) {
+  const gaps = gapsOf(reading), unknown = gaps.filter(one => !nothing.has(one.kind)), said = new Set((unknown.length ? unknown : gaps).map(one => words[one.kind]));
+  return said.size === 1 && !reading.known ? [...said][0] : said.size ? "–" : words.not_run;
+}
+
+/** A value, `at least` a value if it can be larger, or why there is none. `largest` is written for one of several. */
+export function readingText(reading, write, { largest = value => value } = {}) {
+  const value = numberOf(reading);
+  if (value === null) return lacking(reading);
+  return reading.bound === "at_least" ? `at least ${write(value)}` : value > 0 ? largest(write(value)) : write(value);
+}
+
+/** How many of the readings are unknown, for each reason. `phase` is what they measure: `after` or `during` convergence. */
+export function leftOut(reading, phase) {
+  const counts = new Map();
+  for (const { kind, count } of gapsOf(reading)) if (!nothing.has(kind)) {
+    const name = kind === "stopped" ? "not_reached" : kind;
+    counts.set(name, (counts.get(name) ?? 0) + count);
+  }
+  return [...counts].map(([kind, count]) => (short[phase][kind] ?? counted[kind])(count));
+}
