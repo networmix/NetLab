@@ -1181,6 +1181,26 @@ def test_a_drawing_warns_of_a_cable_shorter_than_the_way_between_its_ends(tmp_pa
         workspace.close()
 
 
+def test_routes_over_cables_are_found_before_a_model_has_a_file(tmp_path):
+    text = (
+        "physical:\n"
+        "  a: {}\n  b: {}\n  c: {}\n"
+        "  ab: {ends: [a, b], length: 5}\n"
+        "  bc: {ends: [b, c], length: 7}\n"
+        "network: {nodes: {A: {location: /a}, C: {location: /c}}}\n"
+    )
+    workspace = open_workspace(tmp_path)
+    try:
+        pair = {"source": "a", "destination": "c"}
+        (route,) = workspace.preview_cable_routes({"text": text, **pair})["routes"]
+        assert (route["cables"], route["through"]) == (["ab", "bc"], ["b"])
+        assert route["length"]["approx"] == 12
+        with pytest.raises(WorkspaceError):
+            workspace.preview_cable_routes({"text": text, "source": "a"})
+    finally:
+        workspace.close()
+
+
 def test_a_draft_lists_what_it_changes_in_its_file(tmp_path):
     saved = (
         "network: {nodes: {A: {}, B: {}}, links: {ab: {ends: [A, B], capacity: $c}}}\n"

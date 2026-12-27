@@ -4,7 +4,7 @@ import { button, element, field, form, input, select } from "../../frame/control
 import { changes } from "../../editing/changes.js";
 import { addCopy, copyOf, keepers, obstacle, patterns, separate, setInCopy, share } from "../../editing/copies.js";
 import { kilometres } from "../../editing/levels.js";
-import { addCable, routes, setRoute } from "../../editing/routes.js";
+import { addCable, cableName, setRoute } from "../../editing/routes.js";
 import { number } from "../../editing/yaml.js";
 import { findPlaces } from "../../map/cities.js";
 import { amount, chosenUnit, clean, perKilometre, recordsOf, span, unitOf } from "./parts.js";
@@ -14,11 +14,13 @@ const systems = view => [...new Set(view.nodes.map(node => node.asn).filter(asn 
 /** A new node joins the only AS of a network, and none when there are several. */
 export const onlySystem = view => { const all = systems(view); return all.length === 1 ? all[0] : null; };
 
-/** A route over cables as a person reads it. */
-export function routeName(way, unit) {
-  const name = way.through.length ? text.cable.through(text.list(way.through)) : way.cables[0];
-  return way.length == null ? name : text.cable.by(name, Math.round(way.length).toLocaleString("en-US"), unit);
+/** A route over cables as a person reads it, with the cables that it shares with the first one of a list. */
+export function routeName(way) {
+  const words = text.cable, name = way.through.length ? words.through(text.list(way.through)) : cableName(way.cables[0]), shared = way.shared[0] ?? [];
+  const said = way.length === null ? words.unknown(name) : words[way.estimated.length ? "about" : "by"](name, Math.round(way.length.approx).toLocaleString("en-US"), way.length.unit);
+  return shared.length ? words.shares(said, shared.length > 2 ? words.cables(shared.length) : text.list(shared.map(cableName))) : said;
 }
+export const routeOptions = ways => ways.map((way, i) => [String(i), routeName(way)]);
 
 export function createForms(desk) {
   let open = null;
@@ -131,7 +133,15 @@ export function createForms(desk) {
     const [left, right] = [a, b].map(endsOf), from = select(left.options, left.options[0][0]), to = select(right.options, right.options[0][0]);
     const last = view.links.at(-1)?.capacity, capacity = input({ value: typeof last === "number" ? String(last) : "", inputmode: "decimal", "data-first": "" }), rate = unitOf(view, "rate");
     const delay = input({ inputmode: "decimal" }), time = unitOf(view, "time"), pattern = select([], ""), patternField = field(text.copy.pattern, pattern);
-    const ways = places ? routes(view, a.placeId, b.placeId) : [], way = select([...ways.map((one, i) => [String(i), routeName(one, view.units.length)]), ["", text.cable.none]], ways.length ? "0" : "");
+    const way = select([["", text.cable.none]], ""), wayField = field(text.cable.route, way), unread = element("p", { class: "note", role: "status" });
+    let ways = [], failed = null;
+    wayField.hidden = true;
+    const finding = places ? desk.ways.find(a.placeId, b.placeId).then(found => {
+      ways = found ?? [];
+      wayField.hidden = !ways.length;
+      way.prepend(...routeOptions(ways).map(([value, label]) => element("option", { value }, label)));
+      if (ways.length) way.value = "0";
+    }, error => { unread.textContent = failed = error.message; }) : null;
     const paired = () => {
       const m = left.sizes.get(from.value) ?? 1, n = right.sizes.get(to.value) ?? 1;
       patternField.hidden = m === 1 && n === 1;
@@ -140,7 +150,9 @@ export function createForms(desk) {
     for (const node of [from, to]) node.addEventListener("change", paired);
     paired();
     show(popup(title, [kinds, element("div", { class: "pair" }, field(words.from, from), field(words.to, to)), patternField,
-      field(words.capacity, capacity, null, rate), field(words.delay, delay, null, time), ways.length ? field(text.cable.route, way) : ""], words.go, async () => {
+      field(words.capacity, capacity, null, rate), field(words.delay, delay, null, time), wayField, unread], words.go, async () => {
+      await finding;
+      if (failed) { const said = failed; failed = null; return said; }  // The next press adds the link without a cable.
       const stated = delay.value.trim() !== "";
       if (!(amount(capacity.value) > 0) || stated && !(amount(delay.value) >= 0)) return text.needNumber;
       const link = { a: from.value, b: to.value, capacity: amount(capacity.value), delay: stated ? amount(delay.value) : null, unit: chosenUnit(rate), same: !patternField.hidden && pattern.value === "same" };
@@ -184,12 +196,19 @@ export function createForms(desk) {
   }
 
   /** Moves a node. Its links over cables take the shortest way from the new place, or none, after a question. */
-  function move(node, place) {
+  async function move(node, place) {
     const { view } = desk, words = text.cable, far = link => desk.map.index.byName.get(link.a === node.id ? link.b : link.a).place;
     const plan = recordsOf(view.links.filter(link => (link.a === node.id || link.b === node.id) && link.over.length && link.path?.[0] === "network"))
-      .map(({ path, links: [link] }) => ({ path, name: text.link.between(link.a, link.b), way: routes(view, place, far(link))[0] }));
+      .map(({ path, links: [link] }) => ({ path, name: text.link.between(link.a, link.b), to: far(link) }));
+    try {
+      for (const one of plan) {
+        const ways = await desk.ways.find(place, one.to);
+        if (!ways) { refused(text.moved); return; }
+        [one.way] = ways;
+      }
+    } catch (error) { refused(error.message); return; }
     if (!plan.length) { desk.edit(draft => changes.move(draft, { path: node.path, place })); return; }
-    show(popup(words.move(node.id, place), [element("p", {}, words.routes), element("ul", {}, ...plan.map(one => element("li", {}, `${one.name}: ${one.way ? routeName(one.way, view.units.length) : words.none}`)))], words.moveGo, () => desk.change(draft => {
+    show(popup(words.move(node.id, place), [element("p", {}, words.routes), element("ul", {}, ...plan.map(one => element("li", {}, `${one.name}: ${one.way ? routeName(one.way) : words.none}`)))], words.moveGo, () => desk.change(draft => {
       changes.move(draft, { path: node.path, place });
       for (const one of plan) setRoute(draft, { path: one.path, cables: one.way?.cables ?? [] });
     }), "popup wide"));

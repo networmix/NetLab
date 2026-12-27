@@ -62,9 +62,3 @@ export function modelText(document, { near, cities, capacity, unit }) {
     "  links:", ...lines(rows, (name, one) => one),
   ].join("\n") + "\n";
 }
-
-/** The format of a pasted list, as the reader of NetLab has to be told: "gml", "csv" or "text". */
-export function formatOf(list) {
-  if (/\bgraph\s*\[/.test(list)) return "gml";
-  return list.split("\n").find(line => line.trim() && !line.trim().startsWith("#"))?.includes(",") ? "csv" : "text";
-}

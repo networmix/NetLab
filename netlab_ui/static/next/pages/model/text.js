@@ -23,7 +23,8 @@ export const text = {
   link: { title: "New link", from: "From", to: "To", capacity: "Capacity", delay: "Delay", go: "Add link", needNodes: name => `${name} has no nodes.`, to_: "Add a link to", choose: "Choose a node", between: (a, b) => `${a} – ${b}`, total: "Total capacity" },
   cable: {
     link: "Link", cable: "Cable", go: "Add cable", length: "Length", straight: "Length, straight line", route: "Route", none: "No cable", several: "Several cables",
-    take: n => `Use for ${count(n, "link")} between these places`, through: names => `Through ${names}`, by: (way, length, unit) => `${way}, ${length} ${unit}`,
+    take: n => `Use for ${count(n, "link")} between these places`, through: names => `Through ${names}`, by: (way, length, unit) => `${way}, ${length} ${unit}`, about: (way, length, unit) => `${way}, about ${length} ${unit}`,
+    unknown: way => `${way}, length not known`, shares: (way, names) => `${way}, shares ${names} with the first`, cables: n => count(n, "cable"),
     move: (node, place) => `Move ${node} to ${place}`, routes: "New routes", moveGo: "Move",
   },
   copy: {

@@ -1946,9 +1946,6 @@ class Workspace:
         choices = _options(request, required | options)
         if "row" in choices:
             _index(choices["row"])
-        if operation == "preview_cable_routes":
-            for name in _ROUTE_ENDS:
-                _text(choices[name])
         values: tuple = ({**choices, "build_timeout": self._draft_seconds},)
         with self._reading(inspection, background=background) as stop:
             with self._changed:
@@ -2034,13 +2031,16 @@ class Workspace:
         operation: str,
         options: set[str],
         inspection: object,
+        required: frozenset[str] = frozenset(),
         *,
         background: bool = False,
     ) -> dict:
         from netlab import ModelJob
 
         named = isinstance(body, dict) and "id" in body
-        request = _body(body, _DRAFT if named else {"text"}, _AUXILIARY | options)
+        needed = (_DRAFT if named else {"text"}) | required
+        request = _body(body, needed, _AUXILIARY | options)
+        choices = {name: _text(request[name]) for name in required}
         data = _source_bytes(request["text"])
         row, upto = request.get("row", 0), request.get("upto")
         _index(row)
@@ -2077,7 +2077,7 @@ class Workspace:
                 data,
                 job,
                 inputs,
-                {"row": row, "build_timeout": None, "upto": upto},
+                {**choices, "row": row, "build_timeout": None, "upto": upto},
                 source=job.output,
                 closing=self._closing,
                 cancel=stop,
@@ -2137,12 +2137,9 @@ class Workspace:
         )
 
     def preview_cable_routes(self, body: object, *, inspection: object = None) -> dict:
-        return self._inspect_draft(
-            body,
-            "preview_cable_routes",
-            frozenset({"row"}),
-            _ROUTE_ENDS,
-            inspection=inspection,
+        """Suggest routes over the cables of a draft, or of a new model that has no file yet."""
+        return self._read_draft(
+            body, "preview_cable_routes", {"row", "upto"}, inspection, _ROUTE_ENDS
         )
 
     def _creation_entry(self, request: dict, kind: str) -> _Entry:

@@ -33,6 +33,7 @@ import { askOptions, chosen, missing, run, standard } from "./run.js";
 import { save, saveCopy } from "./save.js";
 import { paintSettings, settingsOf } from "./settings.js";
 import { createSource } from "./source.js";
+import { createWays } from "./ways.js";
 import { text } from "./text.js";
 
 /** What is selected, as the address has it: an object of the drawing, or a record of the text. A mark for several objects is known by the first of them. */
@@ -146,7 +147,10 @@ export function createWork(host, app) {
   loadCities().then(found => { desk.cities = found; }, () => {});  // Without the cities a place still has a name and a point.
 
   let built = new Map();  // What NetLab said about the runs that are not on the screen: null for a good one.
-  const check = createCheck(app.request, () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()) }), {
+  const question = () => ({ text: source.text, id: draft.id, revision: draft.revision, row: row < runsOf(axesOf(source.draft)) ? row : 0, upto: upto(), files: files.beside(draft.file), chosen: chosenFiles(state()) }), ways = createWays(app.request, question);
+  /** The routes over cables between two places. `known` gives those that need no waiting. */
+  desk.ways = { known: (a, b) => desk.view.cables.length ? ways.known(a, b) : [], find: async (a, b) => desk.view.cables.length && a !== b ? ways.find(a, b) : [] };
+  const check = createCheck(app.request, question, {
     onWait: () => app.refresh(),
     onRow(at, issue) { built.set(at, issue); if (issue) paint(); else app.refresh(); },
     onAnswer({ answer, issues: said }) {

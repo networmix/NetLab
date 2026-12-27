@@ -1,6 +1,6 @@
 // The dialog that makes a model of a pasted list of links. NetLab reads the list, and the dialog says what it has found.
 import { button, dialog, element, field, form, input } from "../../frame/controls.js";
-import { formatOf, listed, modelText } from "../../editing/list.js";
+import { listed, modelText } from "../../editing/list.js";
 import { amount, chosenUnit, unitOf } from "./parts.js";
 import { emptyAnswer, modelView } from "../../editing/view.js";
 import { Draft } from "../../editing/draft.js";
@@ -38,7 +38,7 @@ export function pasteList(desk) {
     said.textContent = "";
     if (!list.trim()) { describe(); return null; }
     try {
-      const answer = await desk.app.request("/import-list", { text: list, format: formatOf(list) });
+      const answer = await desk.app.request("/import-list", { text: list });
       if (mine !== turn) return null;
       read = answer;
     } catch (error) {
