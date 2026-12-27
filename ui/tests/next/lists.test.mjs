@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Draft } from "../../../netlab_ui/static/next/editing/draft.js";
 import { indexModel, level } from "../../../netlab_ui/static/next/editing/levels.js";
-import { linksOver } from "../../../netlab_ui/static/next/editing/routes.js";
+import { cableName, linksOver, routeAround } from "../../../netlab_ui/static/next/editing/routes.js";
 import { modelView } from "../../../netlab_ui/static/next/editing/view.js";
 import { drawnOf, placeOf } from "../../../netlab_ui/static/next/map/objects.js";
 import { matching, objectsOf } from "../../../netlab_ui/static/next/pages/model/lists.js";
@@ -58,4 +58,10 @@ test("a link over ports inside two routes partly runs over the cables of each", 
   const cable = (id, segments = []) => ({ id, segments, ends: [] }), link = { id: "l", over: ["r/p1", "s/p1"] }, other = { id: "m", over: ["r/p2"] };
   const view = { cables: [cable("c"), cable("d"), cable("r", ["c"]), cable("s", ["d", "c"]), cable("r/p1"), cable("r/p2"), cable("s/p1")], links: [link, other] }, said = id => linksOver(view, id).map(one => [one.link.id, one.whole]);
   assert.deepEqual([said("c"), said("d"), said("r"), said("r/p2"), said("none")], [[["l", true], ["m", true]], [["l", false]], [["l", false], ["m", true]], [["m", true]], []]);
+});
+
+test("a port is named as a person reads it, and belongs to its route", () => {
+  assert.deepEqual(["r/port:a%252Fb%5B1%5D", "100%", "duct"].map(cableName), ["r/port:a/b[1]", "100%", "duct"]);
+  const view = { cables: [{ id: "r" }, { id: "r/p" }] };
+  assert.deepEqual(["r/p", "r", "A/x"].map(id => routeAround(view, id)?.id ?? null), ["r", null, null]);
 });

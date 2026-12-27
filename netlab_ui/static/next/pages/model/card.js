@@ -5,7 +5,7 @@ import { changes } from "../../editing/changes.js";
 import { opened } from "../../editing/levels.js";
 import { removal } from "../../editing/removal.js";
 import { renameRecord } from "../../editing/rename.js";
-import { linksOver, parts, routes, setRoute } from "../../editing/routes.js";
+import { cableName, linksOver, parts, routeAround, routes, setRoute } from "../../editing/routes.js";
 import { changeLabel, deleteLabel } from "../../editing/text.js";
 import { number } from "../../editing/yaml.js";
 import { described } from "../../editing/copies.js";
@@ -19,11 +19,11 @@ const shown = value => value == null ? "" : Array.isArray(value) ? value.join(" 
 export function createCard(desk) {
   const { forms } = desk, read = () => desk.source.draft, inCopy = id => copyOf(desk.view, read(), id);
   const place = id => desk.map.index.byName.get(id).place;
-  const lineButton = one => one?.line == null ? "" : button(text.status.line(one.line), () => desk.reveal(one.line));
+  const lineButton = one => !(one?.line > 0) || one.source !== desk.view.source ? "" : button(text.status.line(one.line), () => desk.reveal(one.line));
 
   /** A field with a number. Nothing changes when `accepts` refuses what a person typed. */
   function numberField(label, value, accepts, change, { unit, locked } = {}) {
-    const node = input({ value: shown(value), inputmode: "decimal", "aria-label": label, readonly: locked ? "" : null });
+    const node = input({ value: locked && typeof value === "number" ? value.toLocaleString("en-US") : shown(value), inputmode: "decimal", "aria-label": label, readonly: locked ? "" : null });
     node.addEventListener("change", () => { const typed = amount(node.value); if (accepts(typed)) change(typed); else node.value = shown(value); });
     return field(label, node, null, unit ? element("span", {}, unit) : undefined);
   }
@@ -181,16 +181,18 @@ export function createCard(desk) {
 
   function cableCard({ a, b, cables }) {
     const { view } = desk, unit = view.units.length;
-    return [element("h3", {}, text.link.between(a.name, b.name)), ...cables.map(cable => {
+    // The ports and waves of one route are shown as that route.
+    const shown = [...Map.groupBy(cables, cable => cable.own ? cable : routeAround(view, cable.id) ?? cable).keys()];
+    return [element("h3", {}, text.link.between(a.name, b.name)), ...shown.slice(0, 12).map(cable => {
       const over = linksOver(view, cable.id), carried = over.map(({ link }) => link);
       // A link that partly runs elsewhere has no known share of its capacity here.
       const total = over.every(({ link, whole }) => whole && typeof link.capacity === "number") ? carried.reduce((sum, link) => sum + link.capacity, 0) : null;
-      return element("fieldset", {}, element("legend", {}, cable.id),
+      return element("fieldset", {}, element("legend", {}, cableName(cable.id)),
         numberField(text.cable.length, cable.length, value => value > 0, value => desk.edit(draft => { if (!view.stated.length) changes.measure(draft, "length", unit); draft.set([...cable.path, "length"], number(value)); }), { unit, locked: !cable.own }),
         element("p", {}, `${text.status.links(carried.length)}${carried.length ? `: ${some(carried.map(link => text.link.between(link.a, link.b)))}` : ""}`),
         total ? element("p", {}, `${text.link.total}: ${total.toLocaleString("en-US")} ${view.units.rate}`) : "",
         cable.own ? remove("cables", [cable.path], 1) : lineButton(cable));
-    })];
+    }), shown.length > 12 ? element("p", {}, text.more(shown.length - 12)) : ""];
   }
 
   /** The panel for a mark, a line or a cable of the drawing. */
