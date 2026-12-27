@@ -16,6 +16,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Literal,
+    Never,
     NotRequired,
     TypedDict,
     TypeGuard,
@@ -1495,6 +1496,21 @@ def _live_loads(
     }
 
 
+def _refuse_write(*_: object, **__: object) -> Never:
+    raise TypeError("The recorded loss is read only")
+
+
+class _LossByReason(dict[str, Quantity]):
+    """A dictionary to read only. Its copies and its pickled form are again such."""
+
+    __slots__ = ()
+    __setitem__ = __delitem__ = __ior__ = cast(Any, _refuse_write)
+    clear = pop = popitem = setdefault = update = cast(Any, _refuse_write)
+
+    def __reduce__(self) -> tuple:
+        return _LossByReason, (dict(self),)
+
+
 @dataclass(frozen=True, slots=True)
 class TimeDelivery:
     """What one expansion of a demand offered and delivered in one interval."""
@@ -1755,7 +1771,9 @@ class TimeRun:
     """One run of a time question, for an exact case or for one draw.
 
     A run can stop before its horizon. ``covered`` is the period it measured, and
-    ``complete`` says whether that is the whole window.
+    ``complete`` says whether that is the whole window. ``delivery``, ``traffic`` and
+    ``recovery`` are read once and kept. Threads that ask for one of them first at the
+    same time can get separate, equal objects.
     """
 
     _row: _Data = field(repr=False)
@@ -1955,11 +1973,9 @@ class TimeRun:
                 Quantity(read_fraction(row["offered"]), unit),
                 Quantity(read_fraction(row["delivered"]), unit),
                 Quantity(read_fraction(row["excused"]), unit),
-                MappingProxyType(
-                    {
-                        reason: Quantity(read_fraction(amount), unit)
-                        for reason, amount in row["loss"].items()
-                    }
+                _LossByReason(
+                    (reason, Quantity(read_fraction(amount), unit))
+                    for reason, amount in row["loss"].items()
                 ),
             )
             for row in rows

@@ -1,8 +1,9 @@
 """Checked focus uses the saved model, outage schedule and delivery evidence."""
 
 import json
-from copy import deepcopy
-from dataclasses import replace
+import pickle
+from copy import copy, deepcopy
+from dataclasses import asdict, replace
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
@@ -605,9 +606,26 @@ def test_a_run_reads_its_long_rows_once_and_gives_them_read_only(tmp_path):
     timed = run["timed"].time_studies[0].runs[0]
     for name in ("delivery", "traffic", "recovery"):
         assert getattr(timed, name) is getattr(timed, name)
-    for row in (*timed.delivery, *timed.traffic):
-        with pytest.raises(TypeError):
-            row.loss["drop"] = None
+    rows = (*timed.delivery, *timed.traffic)
+    assert any(row.loss for row in rows)
+    for row in rows:
+        plain = dict(row.loss)
+        for write in (
+            lambda loss: loss.__setitem__("drop", None),
+            lambda loss: loss.update(drop=None),
+            lambda loss: loss.setdefault("drop", None),
+            lambda loss: loss.clear(),
+            lambda loss: loss.__ior__({"drop": None}),
+        ):
+            with pytest.raises(TypeError):
+                write(row.loss)
+        assert row.loss == plain
+        assert row == deepcopy(row) == copy(row) == pickle.loads(pickle.dumps(row))
+        amounts = {
+            name: {"amount": loss.amount, "unit": loss.unit}
+            for name, loss in plain.items()
+        }
+        assert asdict(row)["loss"] == amounts
     assert replace(timed).delivery == timed.delivery
     assert replace(timed).delivery is not timed.delivery
 
