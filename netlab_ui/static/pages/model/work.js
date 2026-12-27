@@ -601,7 +601,7 @@ export function createWork(host, app) {
       const label = (kind, name) => desk.schema?.fieldsOf(kindOf(kind) ?? kind, {}).find(one => one.name === name)?.label ?? text.words(name);
       if (check.waiting || valid && desk.partial && !built.has(row)) said.push(text.status.check);
       return [element("div", { class: "model-edit-summary" },
-        ...shown.map(([name, value, short]) => button(more && short
+        ...shown.map(([name, value, short]) => button(shown.length === 3 && short
           ? element("span", { class: "edit-total-pair" }, ...short.map(part => element("span", {}, part)))
           : element("span", {}, value), openTotals,
         { class: "quiet edit-total", title: value, "aria-label": value, "aria-haspopup": "dialog", "data-action": `edit-total:${name}` })),

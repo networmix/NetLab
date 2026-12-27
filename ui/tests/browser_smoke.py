@@ -3445,6 +3445,30 @@ def check_model_edit_summary(
             initial_map = heights(main, status, drawing)
             open_yaml(page)
             initial_editor = heights(main, status, editor_frame)
+            previews = status.locator(".edit-total-pair")
+            more_actions = status.locator(".more-edit-totals")
+            for count in (3, 4):
+                replace_source(editor, original.replace(": 30}", ": 60}", count))
+                if count == 3:
+                    expect(more_actions).to_have_count(0)
+                else:
+                    expect(more_actions).to_have_text("and 1 more")
+                expect(previews.locator(":scope > span:first-child")).to_have_text(
+                    [f"{name} → a" for name in edges[:3]]
+                )
+                expect(previews.locator(":scope > span:last-child")).to_have_text(
+                    ["30 → 60 Gb/s"] * 3
+                )
+                if count == 3:
+                    assert previews.locator("span").evaluate_all(
+                        "lines => lines.every(line => line.scrollWidth <= line.clientWidth)"
+                    )
+                assert heights(main, status, editor_frame) == initial_editor
+                replace_source(editor, original)
+                expect(
+                    button(status, "Capacity edge00 → a 60 → 30 Gb/s")
+                ).to_be_visible()
+            print(f"PASS 3 and 4 edit totals use two lines at {width} px", flush=True)
             changed = original.replace(": 30}", ": 60}")
             replace_source(editor, changed)
             expect(button(status, "Capacity edge00 → a 30 → 60 Gb/s")).to_be_visible()
