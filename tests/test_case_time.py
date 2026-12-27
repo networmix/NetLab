@@ -3,6 +3,7 @@
 import json
 from copy import deepcopy
 from fractions import Fraction
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,7 +15,7 @@ from netlab._screen_case import _period_text, record_case_view
 from netlab._screen_time import _forecasts, _profile, _row
 from netlab.artifacts import fingerprint
 from netlab.run_record import _content_digest
-from netlab.views import RunExplorer, timeline_view
+from netlab.views import RunExplorer, outcome_view, timeline_view
 
 
 def _model(unit="s", rate=2):
@@ -596,6 +597,106 @@ def _shown(run, **interval):
     return record_case_view(
         run, RunExplorer(run), ref=ref, snapshot="s", title="t", variant=None, map=False
     )["timeline"]
+
+
+def test_time_readers_with_split_and_coalesced_delivery(tmp_path):
+    model = _model()
+    model["network"]["nodes"]["C"] = dict(model["network"]["nodes"]["B"])
+    model["network"]["links"]["other"] = {"ends": ["A", "C"], "capacity": 10}
+    model["demands"]["silver"] = {"source": "A", "destination": "C", "rate": 3}
+    for question in model["questions"].values():
+        question["demands"] = "**"
+    path, coalesced = _publish(tmp_path, model)
+    record = json.loads(path.read_text())
+    question = next(item for item in record["questions"] if item["name"] == "timed")
+    document = question["observation"]["document"]
+    timed = document["answers"][0]["result"]["studies"][0]["runs"][0]
+    steady = [row for row in timed["delivery"] if row["leaf"]["demand"] == "silver"]
+    assert [row["interval"] for row in steady] == [[0, 4]]
+    bounds = (0, 1, 2, 3, 4)
+    timed["delivery"] = [
+        {**row, "interval": [start, end]}
+        for start, end in pairwise(bounds)
+        for row in timed["delivery"]
+        if row["interval"][0] <= start < end <= row["interval"][1]
+    ]
+    question["expected"]["answer_sha256"] = fingerprint(document)
+    record["content_sha256"] = _content_digest(record)
+    path.write_text(json.dumps(record))
+    split = read_run(path)
+
+    compact_outcome, split_outcome = (run["timed"] for run in (coalesced, split))
+    assert outcome_view(compact_outcome, detail=True) == outcome_view(
+        split_outcome, detail=True
+    )
+    views = [
+        timeline_view(outcome, 0, 0) for outcome in (compact_outcome, split_outcome)
+    ]
+    raw_delivery = [view.pop("delivery") for view in views]
+    assert views[0] == views[1]
+    assert all(not view["gaps"] for view in raw_delivery)
+    screens = [_shown(run) for run in (coalesced, split)]
+    assert screens[0]["static"]["ref"]["case_index"] == 1
+    assert screens[1]["static"]["ref"]["case_index"] == 1
+    explorers = [RunExplorer(run) for run in (coalesced, split)]
+    assert explorers[0].case_rows("static") == explorers[1].case_rows("static")
+    for start, end in pairwise(bounds):
+        instant = Fraction(start + end, 2)
+        rates = []
+        for view in raw_delivery:
+            rates.append(
+                {
+                    row["demand"]: (
+                        row["offered"]["exact"],
+                        row["delivered"]["exact"],
+                        row["excused"]["exact"],
+                        row["loss"],
+                    )
+                    for row in view["value"]
+                    if Fraction(row["interval"][0]["exact"])
+                    <= instant
+                    < Fraction(row["interval"][1]["exact"])
+                }
+            )
+        assert rates[0] == rates[1]
+        assert rates[0]["silver"][:3] == ("3/1", "3/1", "0/1")
+        for screen in screens:
+            interval = next(
+                row
+                for row in screen["intervals"]
+                if Fraction(row["start"]["exact"])
+                <= instant
+                < Fraction(row["stop"]["exact"])
+            )
+            lost = 2 if 1 <= instant < 3 else 0
+            assert [
+                Fraction(interval[key]["exact"])
+                for key in ("offered", "delivered", "lost")
+            ] == [5, 5 - lost, lost]
+        assert explorers[0].sites_at("timed", 0, 0, instant) == explorers[1].sites_at(
+            "timed", 0, 0, instant
+        )
+
+    comparisons = []
+    for run, explorer in zip((coalesced, split), explorers, strict=True):
+        reply = explorer.focus_context(
+            {
+                **_selection(run),
+                "flow": {"demand": "gold", "expansion": 0},
+                "instant": "5/2 s",
+            },
+            find_time=True,
+        )
+        assert reply["status"] == "accepted"
+        comparisons.append(
+            {
+                key: value
+                for key, value in reply["comparison"].items()
+                if key != "sample"
+            }
+        )
+    assert comparisons[0] == comparisons[1]
+    assert comparisons[0]["loss"]["window"]["amount"]["exact"] == "4/1"
 
 
 def test_an_interval_names_the_static_case_with_its_failure(tmp_path):

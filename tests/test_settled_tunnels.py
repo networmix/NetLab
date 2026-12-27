@@ -190,12 +190,14 @@ def behind_borders(draw, doc):
 
 def settled(row):
     """The last constant rates of a run, by demand."""
-    end = max(tuple(item["interval"]) for item in row.delivery)
-    return {
-        item["leaf"]["demand"]: item["delivered"]
-        for item in row.delivery
-        if tuple(item["interval"]) == end
-    }
+    end = row.covered[1]
+    rates = {}
+    for item in row.delivery:
+        start, stop = item["interval"]
+        if start < end <= stop:
+            name = item["leaf"]["demand"]
+            rates[name] = rates.get(name, 0) + item["delivered"]
+    return rates
 
 
 def compare(seed, kind, routing="shortest_paths", borders=False):
