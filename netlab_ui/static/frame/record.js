@@ -148,21 +148,29 @@ export function recordNotice(app, notice) {
   return notice ? noticeGroup(app, [notice]) : "";
 }
 
+function issueReason({ message, rule, names = [] }) {
+  const inputs = [...new Set(names)].sort();
+  const label = message ?? (rule === "missing_input" && inputs.length ? text.record.missingInputs : rule);
+  return [label, inputs];
+}
+
 function noticeGroup(app, notices) {
   const [{ status, no_questions: noQuestions }] = notices, words = text.record;
   const model = (file, state, label) => element("a", { href: app.href("model", { file, ...state }) }, label);
   const reasons = new Map(), sources = new Set();
   for (const { issues, source } of notices) {
     if (source) sources.add(source);
-    for (const { message, rule, places = [] } of issues) {
-      const label = message ?? rule, links = reasons.get(label) ?? new Map();
-      for (const { file, line, column } of places) {
-        if (file) links.set(JSON.stringify([file, line, column]), { file, line, column });
+    for (const issue of issues) {
+      const reason = issueReason(issue), key = JSON.stringify(reason);
+      const entry = reasons.get(key) ?? { reason, links: new Map() };
+      for (const { file, line, column } of issue.places ?? []) {
+        if (file) entry.links.set(JSON.stringify([file, line, column]), { file, line, column });
       }
-      reasons.set(label, links);
+      reasons.set(key, entry);
     }
   }
-  const issues = [...reasons].map(([message, links]) => element("li", {}, recordReason(message),
+  const issues = [...reasons.values()].map(({ reason: [label, inputs], links }) => element("li", {},
+    recordReason(inputs.length ? `${label}: ${inputs.map(name => JSON.stringify(name)).join(", ")}` : label),
     ...[...links.values()].map(({ file, line, column }) => element("span", {}, " ", ...line > 0
       ? [model(file, { left: "yaml", line, column }, words.line(file, line)), words.historicalLine]
       : [model(file, {}, file)]))));
@@ -182,7 +190,7 @@ export function recordNotices(app, notices) {
   if (!notices) return "";
   const groups = new Map();
   for (const notice of notices.rows) {
-    const reasons = [...new Set(notice.issues.map(one => one.message ?? one.rule))].sort();
+    const reasons = [...new Set(notice.issues.map(one => JSON.stringify(issueReason(one))))].sort();
     const key = JSON.stringify([notice.status, notice.no_questions, reasons]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(notice);

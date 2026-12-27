@@ -502,3 +502,35 @@ test("records with equal reasons share one card and keep distinct links", () => 
   assert.deepEqual(addresses, ["old.yaml", "new.recipe.yaml"]);
   assert.match(cards.textContent, /3 of 26 runs shown/);
 });
+
+
+function noticeCards(...records) {
+  return recordNotices({}, {
+    total: records.length,
+    rows: records.map(([status, issue], i) => ({
+      row: `row-${i + 1}`, status, source: null, no_questions: false, issues: [issue],
+    })),
+  }).children.filter(node => node.tag === "section").map(node => node.textContent);
+}
+
+test("records with different refusal reasons have separate cards", () => {
+  assert.deepEqual(noticeCards(
+    ["refused", { message: "Capacity must be positive." }],
+    ["refused", { message: "Delay is missing." }],
+  ), ["row-1Run refusedCapacity must be positive.", "row-2Run refusedDelay is missing."]);
+});
+
+test("records with the same reason and different statuses have separate cards", () => {
+  const issue = { message: "The run could not continue." };
+  assert.deepEqual(noticeCards(["refused", issue], ["timeout", issue]),
+    ["row-1Run refusedThe run could not continue.", "row-2Run timed outThe run could not continue."]);
+});
+
+test("missing input names distinguish reasons even when no message was recorded", () => {
+  const issue = (...names) => ({ rule: "missing_input", names });
+  assert.deepEqual(noticeCards(
+    ["not_answered", issue("rate", "delay")],
+    ["not_answered", issue("delay", "rate")],
+    ["not_answered", issue("rate")],
+  ), ['row-1, row-2Run not answeredMissing inputs: "delay", "rate"', 'row-3Run not answeredMissing inputs: "rate"']);
+});

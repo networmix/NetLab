@@ -831,7 +831,7 @@ def variants_view(
         for metric in ("capex", "power")
     }
     metrics = _metrics(study, groups, keys, axis, base)
-    run_status = Counter(row.status for row in study.rows)
+    run_status = Counter(row.status for row in study.rows if row.identity is not None)
     return {
         "snapshot": study.snapshot,
         "title": screen_title(report, planned.get("question"), study.expected),
@@ -839,7 +839,7 @@ def variants_view(
         "progress": study.progress,
         "run_status": {
             **{name: run_status[name] for name in STATUSES},
-            "missing": len(study.expected) - len(study.rows),
+            "missing": len(study.expected) - run_status.total(),
         },
         "axes": [
             {**item, "values": [_coordinate(value) for value in item["values"]]}

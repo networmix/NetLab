@@ -186,3 +186,68 @@ test("a busy server is asked again, until the visit is over", async () => {
   await assert.rejects(asked, { name: "AbortError" });
   assert.ok(calls <= 1, String(calls));
 });
+
+
+const descendants = node => [node, ...(node.children ?? []).flatMap(descendants)];
+
+async function rendered(id, replies, state = {}) {
+  const host = new Node("section"), name = id === "run" ? "A.run.json" : "A.plan.json";
+  const request = async path => {
+    assert.ok(Object.hasOwn(replies, path), path);
+    return replies[path];
+  };
+  const visit = createVisit(request);
+  visit.record = { kind: id === "run" ? "run" : "plan", id: "A", revision: "checked" };
+  const address = { record: name, ...state };
+  await mounts.get(id)(host, { href: writeAddress, state: address }).show(address, visit);
+  return descendants(host);
+}
+
+async function studyProgress(run_status, total) {
+  const nodes = await rendered("study", {
+    "/results": { files: [] },
+    "/screens/variants": {
+      variants: [], sources: [], metrics: [], questions: [], seeds: [],
+      run_status, progress: { total, running: false },
+    },
+  });
+  return nodes.find(node => node.attributes?.["aria-label"] === "Study progress")?.textContent;
+}
+
+test("Study names every kind of result in its progress line", async () => {
+  assert.equal(await studyProgress({ completed: 3, refused: 2, timeout: 1, failed: 1, not_answered: 2, missing: 1 }, 10),
+    "3 of 10 runs finished · 2 refused · 1 timed out · 1 failed · 2 not answered · 1 without a checked record");
+});
+
+test("Study distinguishes a timed out run from a failed run", async () => {
+  assert.equal(await studyProgress({ completed: 1, timeout: 2, failed: 3 }, 6),
+    "1 of 6 runs finished · 2 timed out · 3 failed");
+});
+
+test("Tables groups only missing rows that have the same reason", async () => {
+  const nodes = await rendered("tables", {
+    "/screens/table": {
+      ...table("Cases"), missing_count: 3,
+      missing: [
+        { row: "north", message: "Delay is missing." },
+        { row: "east", message: "Capacity is missing." },
+        { row: "west", message: "Delay is missing." },
+      ],
+    },
+  });
+  const missing = nodes.find(node => node.attributes?.class === "tables-missing");
+  assert.deepEqual(descendants(missing).filter(node => node.tag === "li").map(node => node.textContent),
+    ["north, west · Delay is missing.", "east · Capacity is missing."]);
+});
+
+test("Run displays the diagnostic for its refused question", async () => {
+  const nodes = await rendered("run", {
+    "/screens/record": { notice: null },
+    "/screens/run": {
+      questions: [],
+      question_notice: { name: "moving", status: "refused", messages: ["Write detection_time on 'a'."] },
+    },
+  }, { question: "moving" });
+  const notice = nodes.find(node => node.attributes?.class === "run-status-notice");
+  assert.equal(notice?.textContent, "movingQuestion refusedWrite detection_time on 'a'.");
+});

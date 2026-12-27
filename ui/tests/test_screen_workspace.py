@@ -782,6 +782,14 @@ def test_tables_first_explains_the_state_of_twenty_plan_records(tmp_path, monkey
         assert reasons[version.row]["args"]["found"] == "netlab-run/0"
         assert str(missing.output) in reasons[missing.row]["message"]
         assert {row["row"] for row in current["rows"]} == {job.row for job in unchanged}
+        assert workspace.screen_variants({})["run_status"] == {
+            "completed": 16,
+            "refused": 0,
+            "timeout": 0,
+            "failed": 0,
+            "not_answered": 0,
+            "missing": 4,
+        }
     finally:
         release.set()
         workspace.close()

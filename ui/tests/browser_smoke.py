@@ -1414,7 +1414,7 @@ def check_changed_and_missing(
         expect(table(page, "Cases")).to_be_visible()
         assert "snapshot=" not in page.url
         page.goto(address, wait_until="domcontentloaded")
-        progress(page, "1 of 2 runs finished · 1 refused")
+        progress(page, "1 of 2 runs finished · 1 without a checked record")
         expect(page).to_have_url(address)
         left = page.locator("section.left")
         expect(left).to_contain_text("The record is not the one that the study saved")
@@ -1643,15 +1643,16 @@ questions:
                 results.get_by_role("row").filter(has_text="moving")
             ).to_contain_text("Write detection_time on 'a'", timeout=JOB_WAIT)
             solved = parse_qs(urlsplit(page.url).fragment.partition("?")[2])
-            selected = urlencode({"record": solved["record"][0], "question": "moving"})
-            page.goto(f"{address}#/run?{selected}")
-            question_notice = page.locator(
-                "section.page.run:not([hidden]) .run-status-notice"
-            )
-            expect(question_notice.get_by_role("status")).to_have_text(
-                "Question refused"
-            )
-            expect(question_notice).to_contain_text("Write detection_time on 'a'")
+            for selection in ({"question": "moving"}, {}):
+                selected = urlencode({"record": solved["record"][0], **selection})
+                page.goto(f"{address}#/run?{selected}")
+                question_notice = page.locator(
+                    "section.page.run:not([hidden]) .run-status-notice"
+                )
+                expect(question_notice.get_by_role("status")).to_have_text(
+                    "Question refused"
+                )
+                expect(question_notice).to_contain_text("Write detection_time on 'a'")
             page.goto(f"{address}#/model?file=solve.yaml")
             page.get_by_role("button", name="Run options").click()
             page.get_by_label("Time limit of one run").fill("0.00001")

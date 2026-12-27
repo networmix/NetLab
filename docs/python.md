@@ -757,7 +757,9 @@ marks a record without a model or question outcomes. `failures()` also returns
 this `notice`. When `empty` is true, it returns empty `questions` and `lists`,
 with `list` set to `None`. If an explicitly selected question was refused or
 unanswered, `time_screen(question=...)` returns a `question_notice` with its name,
-status and diagnostic messages.
+status and diagnostic messages. When all timed questions were refused or unanswered,
+`time_screen()` without a question returns the notice for the first timed question
+in the record.
 
 `failures()` lists the failures of a `placement` or `loss_over_time` question with the
 greatest loss first, and says what the other questions answered. `failure()` opens one of

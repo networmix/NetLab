@@ -22,7 +22,7 @@ export const text = {
     changed: "Records changed after this link was made", current: "Show current records",
     status: { refused: "Run refused", timeout: "Run timed out", failed: "Run failed", not_answered: "Run not answered" },
     noQuestions: "The model has no questions.", addQuestion: "Add a question", whereToAdd: "To add a question, open the model and use + in Questions.", model: "Open the model",
-    historicalLine: " (line at the time of the run)", fullReason: "Show full reason",
+    historicalLine: " (line at the time of the run)", fullReason: "Show full reason", missingInputs: "Missing inputs",
     line: (file, line) => `${file}, line ${line}`, more: (shown, total) => `${shown} of ${total} runs shown`,
   },
   help: {

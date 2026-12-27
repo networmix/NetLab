@@ -425,6 +425,12 @@ def time_run_view(
         raise ValueError(
             "Choose an exact participant from the loss breakdown"
         ) from error
+    if question is None:
+        timed = [
+            answer for answer in record.values() if answer.type == "loss_over_time"
+        ]
+        if timed and all(answer.status != "answered" for answer in timed):
+            question = timed[0].name
     if question is not None and (answer := record.get(question)) is not None:
         if answer.status in {"refused", "not_answered"}:
             return {

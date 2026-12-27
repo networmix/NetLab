@@ -58,3 +58,44 @@ def test_record_with_model_questions_but_no_outcomes_has_no_notice(tmp_path):
     without_outcomes = replace(run, _outcomes={})
     assert RunExplorer(without_outcomes).failures()["notice"] is None
     assert screen_summary(without_outcomes)["notice"] is None
+
+
+@pytest.fixture
+def refused_time_question(tmp_path):
+    source = tmp_path / "model.yaml"
+    source.write_text(
+        "units: {rate: Gb/s, time: s}\n"
+        "network:\n  nodes: {a: {}, b: {}}\n  links:\n"
+        "    ab: {ends: [a, b], capacity: 10, delay: 0}\n"
+        "domains:\n  all: {nodes: '**', forwarding: {routing: shortest_paths}}\n"
+        "demands:\n  load: {source: a, destination: b, rate: 1}\n"
+        "questions:\n"
+        "  placed: {type: placement, demands: load}\n"
+        "  moving: {type: loss_over_time, demands: load, failures: loss, horizon: 20}\n"
+        "failures:\n  loss: {links: ab}\n"
+    )
+    path = tmp_path / "model.run.json"
+    run_jobs((ModelJob("row", source, path, workers=1),))
+    run = read_run(path)
+    assert run.status == "completed" and run["placed"].status == "answered"
+    assert run["moving"].status == "refused"
+    return run
+
+
+def test_run_screen_reports_the_reason_for_a_selected_question(refused_time_question):
+    view = RunExplorer(refused_time_question).time_screen(question="moving")
+    assert view["question_notice"]["name"] == "moving"
+    assert view["question_notice"]["status"] == "refused"
+    assert any(
+        "Write detection_time on 'a'" in reason
+        for reason in view["question_notice"]["messages"]
+    )
+
+
+def test_run_screen_opens_the_refusal_when_no_timed_question_was_answered(
+    refused_time_question,
+):
+    explorer = RunExplorer(refused_time_question)
+    assert explorer.time_screen() == explorer.time_screen(question="moving")
+    assert explorer.time_screen()["question_notice"]["status"] == "refused"
+    assert "question_notice" not in explorer.time_screen(question="placed")
