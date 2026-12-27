@@ -71,7 +71,8 @@ for (const { id, section } of pages) {
       waiting.shift()();
     }
     await shown;
-    assert.equal(section === "model" ? app.draft.text : files(app)[0], section === "model" ? "text of B.yaml" : `B.${end}`);
+    if (id === "input") assert.equal(host.children.at(-1).textContent, "text of B.yaml");
+    else assert.equal(section === "model" ? app.draft.text : files(app)[0], section === "model" ? "text of B.yaml" : `B.${end}`);
     assert.ok(!JSON.stringify(host).includes(`A.${end}`));
   });
 }
