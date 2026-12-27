@@ -59,9 +59,10 @@ directly into `OUT`. If one of the names is already in use there, the command st
 before it solves anything, and a record that another process writes in the meantime is
 not replaced.
 
-Each row is saved when it is finished, and the plan of a study at the end. After an
-interruption the finished records remain. A new directory in which nothing was saved is
-removed.
+Each row is saved when it is finished, and the plan of a study [with the first of
+them](study_plan.md#finish-an-interrupted-study). After an interruption the finished
+records and the plan remain, and the directory opens as an unfinished study. A new
+directory in which nothing was saved is removed.
 
 Records can be large: twenty of 50 MB take about 1 GB. You can delete a directory of
 results that you no longer need. In a directory with other files, delete only your own
@@ -331,8 +332,9 @@ The records must lie directly in the directory. `diff` checks them against the p
 refuses the comparison if a planned record is missing or replaced, if two rows have the
 same coordinates, if a record is a link, or if the rows of a source come from different
 versions of it. A record of the same source that its plan does not have, for example one
-left from a larger grid, is refused by name. For a study without its plan the report says
-`plan missing, expected count unknown` and compares the rows that are there.
+left from a larger grid, is refused by name. For a study without its plan the report
+says `plan missing, expected count unknown` and compares the rows that are there. For an
+unfinished study it says `unfinished, 1 of 3 records`.
 
 ### What the report shows
 
@@ -601,7 +603,7 @@ seeds](time_runs.md#repeat-a-drawn-time-question-with-several-seeds).
 | 0 | Success. This includes a violated bound, the inspection of a refused run and a valid comparison whose claim is not established. |
 | 1 | A failure of the execution or the publication, or a `run` or `build` with an unsuccessful row, a question without an answer or a time run that does not cover its window. |
 | 2 | An error in the usage, the input or a saved file, such as duplicate names, an output that is also an input, or a plan with another digest. |
-| 130 | Interrupted. Records that were already saved stay. |
+| 130 | Interrupted. Records that were already saved stay, with the plan of the study. |
 
 With `--json`, stdout has one object with `schema: "netlab-cli/1"`, `command`, `ok`,
 `data` and `issues`. `ok` is true only if the exit code is 0. If the command as a whole

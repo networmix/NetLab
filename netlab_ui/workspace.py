@@ -1046,12 +1046,20 @@ class Workspace:
     def result_files(self, body: object) -> dict:
         """The plans and run records of the project, without the records of a plan.
 
-        A folder that has a plan is a study, and the plan stands for its records.
+        A folder that has a plan is a study, and the plan stands for its records. The
+        plan of the running study changes with every row, so it waits for the end.
         """
         _body(body, frozenset())
         with self._changed:
             if self._single is not None:
                 return {"files": [], "truncated": False}
+            with self._progress:
+                job = self._job
+                changing = (
+                    None
+                    if job is None or job.status in _TERMINAL
+                    else Path(job.location).name
+                )
             folders: deque[Relative] = deque([()])
             found, truncated = [], False
             while folders:
@@ -1063,7 +1071,11 @@ class Workspace:
                     continue
                 truncated |= limited
                 folders.extend((*folder, n) for n, kind in listed if kind == "folder")
-                plans = [name for name, kind in listed if kind == "plan"]
+                plans = [
+                    name
+                    for name, kind in listed
+                    if kind == "plan" and folder != (changing,)
+                ]
                 names = plans or [name for name, kind in listed if kind == "run"]
                 kind = "plan" if plans else "run"
                 found.extend(_Entry((*folder, name), kind) for name in names)

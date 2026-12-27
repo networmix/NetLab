@@ -376,10 +376,10 @@ the jobs.
 ## Choose how to publish
 
 By default `run_jobs` and `write_plan` write only to names that are not in use, so use a
-new directory for each batch. `run_jobs` checks all output names before it starts any
-work or sends an event, and `write_plan` checks its name before it writes. If a file
-appears at one of the names in the meantime, it is kept and the write fails. Records
-that were already saved remain.
+new directory for each batch. `run_jobs` checks all output names and `plan_path` before
+it starts any work or sends an event, and `write_plan` checks its name before it writes.
+If a file appears at one of the names in the meantime, it is kept and the write fails.
+Records that were already saved remain.
 
 `overwrite=True` replaces a file in one step. This can make an [earlier
 plan](study_plan.md#save-the-study) unusable, because it refers to the old record. Any
@@ -420,8 +420,9 @@ stopped at regular checks, so a stage can run slightly longer than its limit.
 To stop a batch, pass a `threading.Event` as `cancel` and set it. NetLab stops the
 workers, sends `cancelled` for every row that is not saved, in the order of the jobs,
 and raises `concurrent.futures.CancelledError`. Saved records remain. A cancelled row
-has no record, and a cancelled study no plan. If all rows were already saved, the batch
-returns as usual.
+has no record. With `plan_path` a cancelled study keeps [its
+plan](study_plan.md#finish-an-interrupted-study). If all rows were already saved, the
+batch returns as usual.
 
 ## Preview and grant inputs
 

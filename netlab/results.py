@@ -2616,12 +2616,14 @@ class Batch(Mapping[str, Run]):
     """The published runs of a batch by row name, in the order they were submitted.
 
     ``plan`` has the jobs as they were run. ``study`` is the plan of a declared
-    study, or None if the batch was run without a report.
+    study, or None if the batch was run without a report. ``plan_sha256`` is the
+    digest of its file, if ``run_jobs`` was given a path for it.
     """
 
     _runs: Mapping[str, Run | _PublishedRow] = field(repr=False)
     _plan: tuple[ModelJob, ...] = field(repr=False)
     study: StudyPlan | None
+    plan_sha256: str | None
     _generated: frozenset[str] = field(repr=False)
 
     def __init__(
@@ -2630,6 +2632,7 @@ class Batch(Mapping[str, Run]):
         plan: tuple[ModelJob, ...],
         *,
         study: StudyPlan | None = None,
+        plan_sha256: str | None = None,
         generated: frozenset[str] = frozenset(),
     ) -> None:
         order = tuple(job.row for job in plan)
@@ -2644,6 +2647,7 @@ class Batch(Mapping[str, Run]):
         )
         object.__setattr__(self, "_plan", deepcopy(plan))
         object.__setattr__(self, "study", study)
+        object.__setattr__(self, "plan_sha256", plan_sha256)
         object.__setattr__(self, "_generated", generated)
 
     @property

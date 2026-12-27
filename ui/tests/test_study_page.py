@@ -321,6 +321,60 @@ study: {vars: {capacity: [6, 10]}}
         workspace.close()
 
 
+def test_a_cancelled_study_opens_with_the_runs_that_it_has(tmp_path, monkeypatch):
+    (tmp_path / "study.yaml").write_text(
+        """
+network:
+  nodes: {a: {}, b: {}}
+  links: {ab: {ends: [a, b], capacity: $capacity}}
+domains:
+  net: {nodes: "**", forwarding: {routing: shortest_paths}}
+demands: {main: {source: a, destination: b, rate: 10}}
+questions: {placed: {type: placement, demands: main}}
+study: {vars: {capacity: ROWS}}
+""".replace("ROWS", str(list(range(6, 38))))
+    )
+    workspace = open_workspace(tmp_path)
+    monkeypatch.setattr(workspace, "_rows_at_once", 1)
+    job_event, published, go_on = workspace._job_event, Event(), Event()
+
+    def held(*args):
+        job_event(*args)
+        if args[6] == "published":
+            published.set()
+            assert go_on.wait(60)
+
+    monkeypatch.setattr(workspace, "_job_event", held)
+    try:
+        (entry,) = workspace.project_view()["files"]
+        draft = workspace.source({"id": entry["id"]})
+        job = workspace.start(
+            {"study": {key: draft[key] for key in ("id", "revision")}}
+        )
+        assert published.wait(60)
+        # The plan is there already, but it changes with every row of this job.
+        (folder,) = (one for one in tmp_path.iterdir() if one.is_dir())
+        assert (folder / "plan.json").exists()
+        assert {one["kind"] for one in workspace.result_files({})["files"]} == {"run"}
+        workspace.cancel(job["id"])
+        go_on.set()
+        while workspace.job_snapshot(job["id"])["status"] != "cancelled":
+            sleep(0.05)
+        (plan,) = workspace.result_files({})["files"]
+        assert plan["kind"] == "plan"
+        workspace.open_file({"id": plan["id"]})
+        reply = ready(workspace, {})
+        done = reply["progress"]["ready"]
+        assert reply["progress"] == {"ready": done, "total": 32, "running": False}
+        assert 1 <= done < 32
+        rows = [row for one in reply["variants"] for row in one["rows"]]
+        rules = [one["issues"][0]["rule"] for one in rows if one["issues"]]
+        assert rules == ["record-not-published"] * (32 - done)
+    finally:
+        go_on.set()
+        workspace.close()
+
+
 def test_a_run_of_no_project_file_is_refused(project):
     _, workspace = project
     files = {one["name"]: one["id"] for one in workspace.result_files({})["files"]}

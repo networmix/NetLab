@@ -1219,7 +1219,8 @@ def test_shared_boundary_at_second_build(tmp_path, capsys, varied_start):
             assert [p.name for p in (tmp_path / cmd).glob("*.run.json")] == [
                 "pairs-1.run.json"
             ]
-    assert not list(tmp_path.rglob("*.plan.json"))
+            plan = read_plan(tmp_path / cmd / "pairs.plan.json")
+            assert list(plan.receipts) == ["pairs-1"]
 
 
 def test_without_metrics_a_boundary_waits_for_the_comparison(tmp_path, capsys):

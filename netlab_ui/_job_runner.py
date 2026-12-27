@@ -110,12 +110,10 @@ def _execute(
             cancel=cancel,
             output_parent=output_parent,
             overwrite=False,
+            plan_path=plan_path,
         )
-        if batch.study is not None:
-            sha256 = netlab.write_plan(
-                plan_path, batch.study, output_parent=output_parent, overwrite=False
-            )
-            send.send(("plan", sha256))
+        if batch.plan_sha256 is not None:
+            send.send(("plan", batch.plan_sha256))
         send.send(("completed", None))
     except CancelledError:
         send.send(("cancelled", None))

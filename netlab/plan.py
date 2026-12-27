@@ -10,6 +10,7 @@ from fractions import Fraction
 from inspect import signature
 from math import isfinite
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING, Any, cast
 
 from .artifacts import (
@@ -669,12 +670,13 @@ def _read_effective(value: object) -> dict | None:
 
 
 def _receipts(value: object, names: Sequence[str]) -> dict[str, str]:
+    """The digest of every published record. An unfinished study does not have all."""
     data = _mapping(value)
-    if set(names) != data.keys() or any(
+    if not data.keys() <= set(names) or any(
         not _RECORD_DIGEST(_text(seal)) for seal in data.values()
     ):
         raise ValueError(
-            "publication receipts must cover exactly the planned rows with valid SHA-256"
+            "publication receipts must name planned rows and have valid SHA-256"
         )
     return data
 
@@ -806,6 +808,7 @@ def _finish_study(
     receipts: Mapping[str, str],
     refused: Collection[str],
 ) -> StudyPlan:
+    """The plan with the receipts so far. A row has its evidence once it is published."""
     names = tuple(preparation.rows)
     if tuple(job.row for job in effective) != names:
         raise ValueError("effective study rows must match the submitted rows in order")
@@ -817,11 +820,14 @@ def _finish_study(
         effective, preparation.rows.values(), preparation.submitted, strict=True
     ):
         row = dict(stored)
+        published = job.row in receipts
+        if not published:
+            row.update(effective=None, model_limit=None)
         binding = submitted._inputs
         assert binding is not None
         if row["job"] is not None:
             originals.update(_authorize(submitted, row["files"], binding))
-        if submitted.recipe and job.build_steps:
+        if published and submitted.recipe and job.build_steps:
             row["steps"] = {
                 "trace": _input(job.build_steps, "prepared build steps"),
                 "files": _input(job.build_input_files, "prepared build files"),
@@ -863,24 +869,11 @@ def write_plan(
     existing file is replaced only with ``overwrite=True``. ``output_parent`` is
     the (device, inode) that the directory of the plan must have.
     """
-    from .inputs import _Inputs
-
     _validate_overwrite(overwrite)
     if not isinstance(plan, StudyPlan) or plan._destinations is None:
         raise ValueError("only a locally produced study plan can be saved")
     plan._require_representable()
-    destinations = plan._destinations
     destination = Path(path)
-    encoded = (
-        json.dumps(
-            plan._study_plan_document,
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-        )
-        + "\n"
-    ).encode("utf-8")
-
     restricted = any(
         job._inputs is not None and job._inputs.allowed is not None
         for job in plan._jobs
@@ -892,6 +885,64 @@ def write_plan(
         if restricted or output_parent is not None or not overwrite
         else None
     )
+    return _save_plan(plan, destination, target, output_parent)
+
+
+class _PlanFile:
+    """The plan of a batch on the disk, replaced as a whole while rows are published.
+
+    A plan has all rows, so its size grows with the study and so does the time to
+    write it. Writes take at most about a twentieth of the time of the batch.
+    """
+
+    def __init__(
+        self, path: Path, *, output_parent: tuple[int, int] | None, overwrite: bool
+    ) -> None:
+        self.output_parent = output_parent
+        self.target = _AtomicTarget.capture(
+            path, output_parent=output_parent, overwrite=overwrite
+        )
+        self.sha256: str | None = None
+        self._next = 0.0
+
+    @property
+    def due(self) -> bool:
+        return monotonic() >= self._next
+
+    def write(self, plan: StudyPlan) -> None:
+        began = monotonic()
+        plan._require_representable()
+        self.sha256 = _save_plan(
+            plan, self.target.path, self.target, self.output_parent
+        )
+        # The next write replaces this file and no other.
+        self.target = _AtomicTarget.capture(
+            self.target.path, output_parent=self.output_parent, overwrite=True
+        )
+        ended = monotonic()
+        self._next = ended + 20 * (ended - began)
+
+
+def _save_plan(
+    plan: StudyPlan,
+    destination: Path,
+    target: _AtomicTarget | None,
+    output_parent: tuple[int, int] | None,
+) -> str:
+    from .inputs import _Inputs
+
+    assert plan._destinations is not None
+    destinations = plan._destinations
+    encoded = (
+        json.dumps(
+            plan._study_plan_document,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        + "\n"
+    ).encode("utf-8")
+
     if target is not None:
         destination = target.path
     protected = (*plan._originals, *destinations)
@@ -1014,6 +1065,10 @@ def read_plan(
                         binding.require(_path(item["path"]))
             effective = _read_effective(row["effective"])
             limit = row["model_limit"]
+            if effective is not None and job.row not in _mapping(data["receipts"]):
+                raise ValueError(
+                    f"Row {job.row!r} has model evidence without a publication receipt"
+                )
             if effective is None:
                 if limit is not None:
                     raise ValueError(

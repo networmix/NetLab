@@ -17,15 +17,31 @@ with it checks.
 
 1. Define the [report](studies.md#what-a-report-can-read) and pass `readings(report)` to
    each `ModelJob`. Give every row its coordinates, such as `{"design": "shared"}`.
-2. Run `batch = run_jobs(jobs, report=report, inputs=files)`, where `files` lists the
-   paths of the models and of everything that they are built from.
-3. Call `digest = write_plan("study/plan.json", batch.study)`. It returns the SHA-256 of
-   the plan as 64 hexadecimal digits.
+2. Run `batch = run_jobs(jobs, report=report, inputs=files, plan_path="study/plan.json")`,
+   where `files` lists the paths of the models and of everything that they are built from.
+3. Keep `batch.plan_sha256`, the SHA-256 of the plan as 64 hexadecimal digits.
 
 Keep the plan, all records and the original files at their paths, and store the digest
-apart from them. The digest is what shows later that nobody has replaced the plan. If
-the batch is cancelled before every row is published, `run_jobs` raises `CancelledError`
-and there is no plan.
+apart from them. The digest is what shows later that nobody has replaced the plan.
+Without `plan_path` nothing is saved while the batch runs, and `write_plan(path,
+batch.study)` saves the plan afterwards and returns its digest.
+
+## Finish an interrupted study
+
+The plan is on the disk from the first published row on, and NetLab replaces it as a
+whole while more rows follow. It has all rows of the study, and the digests of the
+records so far. If you cancel the batch or press Ctrl+C, the last write has every record.
+If the process is killed, the plan can lack the records of the last moments: NetLab
+spends at most about a twentieth of the time on these writes, which matters only for
+studies with hundreds of short rows.
+
+The folder opens as a study, for example with 1 of 2 runs, and `compare` refuses the plan
+as unfinished. To finish the study, run the same jobs again with the same `plan_path`,
+`overwrite=True` and `previous={"shared": Path("study/shared.run.json")}`, which names
+the records that are there. NetLab takes their answers over if the model and the packages
+are the same.
+
+## Replace files
 
 Neither function replaces an existing file by default. With `overwrite=True`, a new
 record can take the place of one that an earlier plan refers to, and that plan can no
